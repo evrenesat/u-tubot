@@ -5,7 +5,8 @@ cuts and answers then run on it instead of the owner's modelgate budget, and the
 budget and request cap (``[usage]``) still apply. The key is needed to make the call, so it is stored
 on the server (never logged, never returned in an API response or a log line) exactly like the env-var
 provider keys are held in memory: the self-hosted backend is trusted, and the key travels to the
-upstream either way.
+upstream either way. When a secret store master key is configured the key is encrypted at rest in
+it (see `secretstore`); without it the key stays in the sqlite file, which is mode 0600.
 
 Two things ride a per-request context variable (mirroring ``classes.bind_class``): the caller's user
 name and, when they have one, their upstream. Both are bound at the top of a request and at the top of
@@ -155,7 +156,8 @@ class UserProviders:
 
     def set(self, user: str, base_url: str, api_key: str) -> dict[str, Any]:
         """Store (or replace) a user's upstream. `base_url` is trimmed of surrounding spaces; the
-        key is stored and hashed, never returned."""
+        key is hashed for the fingerprint and kept in the secret store when one is configured
+        (else plain in the sqlite file), never returned."""
         base = base_url.strip().rstrip("/")
         if not base:
             raise ValueError("a base url is required")
