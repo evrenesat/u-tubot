@@ -407,7 +407,7 @@ async def test_admin_users_report_usage_over_the_window(env):
     two_days_ago = (datetime.now(UTC) - timedelta(days=2)).strftime("%Y-%m-%d")
     env.svc.db.execute(
         "INSERT INTO user_usage(user,day,cost,calls) VALUES('owner',?,0.5,2)",
-        [two_days_ago, 0.5, 2],
+        [two_days_ago],
     )
     users = {u["name"]: u for u in (await env.client.get("/v1/admin/users")).json()["users"]}
     owner = users["owner"]
