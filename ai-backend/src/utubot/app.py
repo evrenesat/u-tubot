@@ -105,7 +105,7 @@ from .prompts import (
     PromptStore,
     validate_prompt_set,
 )
-from .secretstore import SecretStore
+from .secretstore import SecretStore, SecretsUnavailable
 from .security import (
     CLIENT_HEADER,
     PROXY_SECRET_HEADER,
@@ -638,7 +638,13 @@ def create_app(
         limit = cfg.per_user_requests_per_min(user.name)
         if limit > 0:
             svc.limiter.check(f"usr:{user.name}", limit)
-        live = await run_in_threadpool(svc.user_providers.get_live, user.name)
+        try:
+            live = await run_in_threadpool(svc.user_providers.get_live, user.name)
+        except SecretsUnavailable:
+            log.warning(
+                "own upstream for %s unreadable at rest; using the server default", user.name
+            )
+            live = None
         bind_call(user.name, UserProvider(*live) if live else None)
         return user
 
