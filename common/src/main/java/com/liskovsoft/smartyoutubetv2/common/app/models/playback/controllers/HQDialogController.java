@@ -48,10 +48,19 @@ public class HQDialogController extends BasePlayerController {
         fitVideoIntoDialog();
 
         addQualityCategories();
-        addAudioLanguage();
-        addPresetsCategory();
+        if (!isFilm()) {
+            addAudioLanguage();
+        }
+
+        if (!isFilm()) {
+            addPresetsCategory();
+        }
+
         addVideoZoomCategory();
-        addNetworkEngine();
+        if (!isFilm()) {
+            addNetworkEngine();
+        }
+
         addVideoBufferCategory();
         addAudioDelayCategory();
         addPitchEffectCategory();
@@ -62,6 +71,11 @@ public class HQDialogController extends BasePlayerController {
         appendOptions(mCategories);
 
         mAppDialogPresenter.showDialog(getContext().getString(R.string.playback_settings), this::onDialogHide);
+    }
+
+    /** A film plays a direct stream: its quality dialog keeps the file's formats and the playback tweaks, hides the YouTube-only ones */
+    private boolean isFilm() {
+        return getVideo() != null && getVideo().isFilm();
     }
 
     private void addQualityCategories() {

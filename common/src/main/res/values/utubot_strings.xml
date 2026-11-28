@@ -313,6 +313,7 @@
     <string name="utubot_films_no_addon">Set the stream addon in your u·tubot web settings (Accounts and services), or in Settings, Updates, Films developer entry</string>
     <string name="utubot_films_title">Films</string>
     <string name="utubot_films_open_home">Open Films</string>
+    <string name="utubot_films_search_voice">Search with your voice</string>
     <string name="utubot_films_turn_on">Turn on Settings, Updates, Films developer entry to use Films</string>
     <string name="utubot_inbox_title">Inbox</string>
     <string name="utubot_inbox_message">Your ready results: cuts, summaries, research and captions</string>

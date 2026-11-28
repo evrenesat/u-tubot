@@ -34,12 +34,21 @@ public final class UtubotFilmPlay {
     public final long startMs;
     /** The size of the stream file, 0 when the addon did not say */
     public final long sizeBytes;
+    /** The catalogue year, kept for the player's title; empty when the catalogue did not say */
+    private volatile String mYear = "";
+    /** The episode's catalogue title, kept for the player's title; empty for a film or when unknown */
+    private volatile String mEpisodeTitle = "";
     private volatile long mReleaseDurationMs;
     private volatile float mStreamFps;
     private volatile String mSubtitleLanguage = "";
 
     public UtubotFilmPlay(String progressId, String type, String titleId, String name, @Nullable String poster, int season, int episode,
                           String streamUrl, String streamName, long startMs, long sizeBytes) {
+        this(progressId, type, titleId, name, poster, season, episode, streamUrl, streamName, startMs, sizeBytes, "", "");
+    }
+
+    public UtubotFilmPlay(String progressId, String type, String titleId, String name, @Nullable String poster, int season, int episode,
+                          String streamUrl, String streamName, long startMs, long sizeBytes, @Nullable String year, @Nullable String episodeTitle) {
         this.progressId = progressId == null ? "" : progressId;
         this.type = type == null ? UtubotRealDebridClient.TYPE_MOVIE : type;
         this.titleId = titleId == null || titleId.isEmpty() ? this.progressId : titleId;
@@ -51,11 +60,13 @@ public final class UtubotFilmPlay {
         this.streamName = streamName == null ? "" : streamName;
         this.startMs = Math.max(0, startMs);
         this.sizeBytes = Math.max(0, sizeBytes);
+        this.mYear = year == null ? "" : year;
+        this.mEpisodeTitle = episodeTitle == null ? "" : episodeTitle;
     }
 
     /** The same title on another stream, from where the viewer is */
     public UtubotFilmPlay withStream(String url, String streamName, long sizeBytes, long startMs) {
-        return new UtubotFilmPlay(progressId, type, titleId, name, poster, season, episode, url, streamName, startMs, sizeBytes);
+        return new UtubotFilmPlay(progressId, type, titleId, name, poster, season, episode, url, streamName, startMs, sizeBytes, mYear, mEpisodeTitle);
     }
 
     /** The backend's {@code source_kind} of a cut: the source is a film, not a YouTube video */
@@ -130,6 +141,22 @@ public final class UtubotFilmPlay {
 
     public boolean isSeries() {
         return UtubotRealDebridClient.TYPE_SERIES.equals(type);
+    }
+
+    public String year() {
+        return mYear;
+    }
+
+    public void setYear(@Nullable String year) {
+        mYear = year == null ? "" : year;
+    }
+
+    public String episodeTitle() {
+        return mEpisodeTitle;
+    }
+
+    public void setEpisodeTitle(@Nullable String episodeTitle) {
+        mEpisodeTitle = episodeTitle == null ? "" : episodeTitle;
     }
 
     /** "Name", or "Name  S2 E5" for an episode */

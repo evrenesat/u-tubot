@@ -1,3 +1,14 @@
+## 2026-11-28 (Films polish, #309)
+
+- Continue watching now keeps a series with its next episode. `UtubotFilmsProgress` remembers each series' episode list (`utubot_films_episodes`, written by `rememberEpisodes`) and the row names the next episode ("Next: S01E02 Title"), so a finished series resumes without the network. A film is unchanged.
+- Voice search in the Films home: a microphone button next to the search field starts a voice query through `ModernVoiceSearch` (made public for reuse; `start`, `stop`, `Callback` public). It uses the recognizer chosen in the search settings (system in-app, the system voice screen, or the Gotev library) and the result runs the existing search; `onActivityResult` feeds the system voice screen's results back.
+- The film settings dialog (the player's quality button) hides the YouTube-only tweaks for a film: the presets and network-engine categories and the global audio-language list (not the file's real tracks), guarded in `HQDialogController.onHighQualityClicked` by `isFilm()` and the `UtubotFilmPlayback.YOUTUBE_ONLY` set. A film keeps its own formats and the language choice is made from the file's tracks elsewhere.
+- The player title is built from the file name when the catalogue gives no title (`UtubotFilmTitle`): `SxxEyy`, `1x02`, a bare year and a quality, joined as "Title &mdash; SxxEyy &mdash; episode title" or "Title (year)". The catalogue title wins when present.
+
+- Hooks: `HQDialogController` (film-guarded categories), `FilmsHomeActivity` (mic button, voice start and result), `PlaybackFragment` (film title from the file name), new `UtubotFilmTitle` and `UtubotFilmPlayback`.
+- Tests: `UtubotFilmTitleTest`, `UtubotFilmPlaybackTest`, `UtubotFilmsProgressTest`. Build: `:smarttubetv:assembleStutubotDebug :common:testStutubotDebugUnitTest` green.
+- Not done: a parsed title only rearranges the tokens it recognises (it does not clean a messy file name beyond dropping the release quality/year); the mic has no distinct on/off icon; the language list is hidden entirely for a film (intended: a direct stream has no global language list to show).
+
 ## 2026-11-28 (working badge over films, #306)
 
 - Cause: the badge was skipped for `PlaybackActivity` only. `AppDialogActivity` (streams, subtitles, cuts pickers) is another activity, so it got its own badge while a film was behind it. And the count included requests nobody waits for. On the emulator, during one film the backend saw `GET /v1/videos/<film id>/cuts` six times (the cut follower and `refreshCuts` on every player start, counted), plus `GET /v1/films/subtitles` and the subtitle file (already `quiet`). Other counted background calls: the cut request poll (`UtubotCutFollower`, `UtubotCutNotices`), caption fetch and upload, remote caption bytes, inbox read/dismiss. Also `UtubotClient` ended a request it never began when the client was quiet (caption bytes, `executeResponse`), which could take a count from a real request.

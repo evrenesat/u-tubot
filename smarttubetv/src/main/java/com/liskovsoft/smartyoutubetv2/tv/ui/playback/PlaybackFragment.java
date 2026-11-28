@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.playback;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClockPolicy;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmTitle;
 import android.media.session.PlaybackState;
 import android.os.Build.VERSION;
 import android.content.Context;
@@ -970,9 +971,17 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
         mExoPlayerController.setVideo(video);
 
         if (mPlayerGlue != null && video != null) {
-            // Preserve player formatting
-            mPlayerGlue.setTitle(video.getTitleFull() != null ? video.getTitleFull() : "...");
-            mPlayerGlue.setSubtitle(video.getSecondTitleFull() != null ? createSubtitle(video) : "...");
+            if (video.isFilm() && video.film != null) {
+                // The catalogue title on top, short format chips below; the file name is only the fallback (see UtubotFilmTitle)
+                UtubotFilmTitle.Line line = UtubotFilmTitle.build(video.film.name, video.film.year(), video.film.isSeries(), video.film.season,
+                        video.film.episode, video.film.episodeTitle(), video.film.streamName, video.film.sizeBytes);
+                mPlayerGlue.setTitle(line.main != null && !line.main.isEmpty() ? line.main : "...");
+                mPlayerGlue.setSubtitle(line.subtitle != null && !line.subtitle.isEmpty() ? line.subtitle : "...");
+            } else {
+                // Preserve player formatting
+                mPlayerGlue.setTitle(video.getTitleFull() != null ? video.getTitleFull() : "...");
+                mPlayerGlue.setSubtitle(video.getSecondTitleFull() != null ? createSubtitle(video) : "...");
+            }
             mPlayerGlue.setFilmMode(video.isFilm());
             initializeGlobalClock();
             initializeGlobalEndingTime();

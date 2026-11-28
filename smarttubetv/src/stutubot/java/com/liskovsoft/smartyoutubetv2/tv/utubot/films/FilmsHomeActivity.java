@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.utubot.films;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
@@ -8,9 +9,11 @@ import android.os.Looper;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.View;
+import android.widget.Toast;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -23,6 +26,9 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Entry;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.tv.ui.modern.search.ModernVoiceSearch;
+
+import android.speech.RecognizerIntent;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -36,6 +42,7 @@ import java.util.concurrent.Executors;
 public class FilmsHomeActivity extends Activity {
     private static final String TAG = "UtubotFilmsHome";
     private static final String ERROR_TAG = "error";
+    private static final int REQUEST_VOICE = 1;
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService mIo = Executors.newFixedThreadPool(3);
@@ -46,6 +53,8 @@ public class FilmsHomeActivity extends Activity {
     private LinearLayout mResultsSlot;
     private TextView mStatus;
     private EditText mSearch;
+    private ImageView mMic;
+    private ModernVoiceSearch mVoice;
     private boolean mInitialFocusDone;
     private boolean mFocusOnRetry;
     private boolean mDestroyed;
@@ -98,6 +107,17 @@ public class FilmsHomeActivity extends Activity {
         title.setPadding(0, 0, FilmsUi.dp(this, 28), 0);
         bar.addView(title);
 
+        mMic = new ImageView(this);
+        mMic.setImageResource(com.liskovsoft.smartyoutubetv2.tv.R.drawable.modern_ic_mic);
+        mMic.setContentDescription(getString(R.string.utubot_films_search_voice));
+        mMic.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams micParams = new LinearLayout.LayoutParams(FilmsUi.dp(this, 44), FilmsUi.dp(this, 44));
+        micParams.setMargins(FilmsUi.dp(this, 16), 0, FilmsUi.dp(this, 12), 0);
+        mMic.setBackground(FilmsUi.rounded(this, FilmsUi.CARD, android.graphics.Color.TRANSPARENT, 0));
+        mMic.setOnClickListener(v -> startVoice());
+        FilmsUi.focusRing(mMic, mMic, FilmsUi.CARD, null, null);
+        bar.addView(mMic, micParams);
+
         EditText search = new EditText(this);
         search.setHint("Search films and series");
         search.setHintTextColor(FilmsUi.TEXT_DIM);
@@ -131,6 +151,42 @@ public class FilmsHomeActivity extends Activity {
         mStatus.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
+    private void startVoice() {
+        mSearch.setText("");
+        mSearch.requestFocus();
+
+        if (mVoice == null) {
+            mVoice = new ModernVoiceSearch(this, new ModernVoiceSearch.Callback() {
+                @Override
+                public void onListening(boolean listening) {
+                    mStatus.setText(listening ? "Listening…" : "");
+                }
+
+                @Override
+                public void onPartialResult(String text) {
+                    mSearch.setText(text);
+                }
+
+                @Override
+                public void onResult(String text) {
+                    search(text);
+                }
+
+                @Override
+                public void onStartIntent(Intent intent) {
+                    try {
+                        startActivityForResult(intent, REQUEST_VOICE);
+                    } catch (ActivityNotFoundException e) {
+                        Log.w(TAG, "No voice recognizer: " + e.getMessage());
+                        Toast.makeText(FilmsHomeActivity.this, "No voice input available", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+        }
+
+        mVoice.start();
+    }
+
     private LinearLayout slot() {
         LinearLayout slot = new LinearLayout(this);
         slot.setOrientation(LinearLayout.VERTICAL);
@@ -157,10 +213,15 @@ public class FilmsHomeActivity extends Activity {
         mContinueSlot.removeAllViews();
         List<View> cards = new ArrayList<>();
 
-        for (Entry entry : mProgress.continueWatching()) {
-            String subtitle = entry.season > 0 ? "S" + entry.season + " E" + entry.episode : entry.timeLeft();
-            cards.add(FilmsUi.posterCard(this, entry.name, subtitle, entry.poster, entry.share(), false,
-                    v -> openDetails(entry.type, entry.titleId, entry.name, entry.poster)));
+        for (UtubotFilmsProgress.Row row : mProgress.continueRow(System.currentTimeMillis())) {
+            cards.add(FilmsUi.posterCard(this, row.name, row.subtitle(), row.poster, row.share(), false,
+                    v -> openDetails(row.type, row.titleId, row.name, row.poster),
+                    v -> {
+                        mProgress.removeFromContinue(row.titleId, System.currentTimeMillis());
+                        Toast.makeText(this, row.name + " removed from Continue watching", Toast.LENGTH_SHORT).show();
+                        showContinueWatching();
+                        return true;
+                    }));
         }
 
         if (!cards.isEmpty()) {
@@ -365,9 +426,25 @@ public class FilmsHomeActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_VOICE && resultCode == Activity.RESULT_OK && data != null) {
+            List<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+
+            if (matches != null && !matches.isEmpty()) {
+                search(matches.get(0));
+            }
+        }
+
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
     protected void onDestroy() {
         mDestroyed = true;
         mIo.shutdownNow();
+        if (mVoice != null) {
+            mVoice.stop();
+        }
         super.onDestroy();
     }
 }
