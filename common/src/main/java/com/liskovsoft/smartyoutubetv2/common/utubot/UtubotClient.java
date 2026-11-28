@@ -1138,7 +1138,7 @@ public class UtubotClient {
             return;
         }
 
-        String operation = request.method() + " " + path.replaceFirst("^" + API_PREFIX, "").replaceAll("[0-9A-Za-z_-]{11}", "{id}");
+        String operation = request.method() + " " + maskIds(path.replaceFirst("^" + API_PREFIX, ""));
         String message = abbreviate(error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
 
         if (!sThrottle.shouldReport(operation, message, System.currentTimeMillis())) {
@@ -1282,5 +1282,25 @@ public class UtubotClient {
         } catch (JSONException e) {
             return message;
         }
+    }
+
+    /**
+     * Mask 11-character path segments (video ids, request ids) as `{id}` so the ledger operation
+     * does not carry PII. Only whole segments are masked, never a run of 11 characters inside a
+     * longer token.
+     */
+    private static String maskIds(String path) {
+        String[] parts = path.split("/", -1);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) sb.append('/');
+            String part = parts[i];
+            if (part.length() == 11 && part.matches("[0-9A-Za-z_-]+")) {
+                sb.append("{id}");
+            } else {
+                sb.append(part);
+            }
+        }
+        return sb.toString();
     }
 }

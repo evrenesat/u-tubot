@@ -46,7 +46,6 @@ function installFetch(recent) {
         period_days: 14,
         counts: counts(),
         recent: recent.slice(offset, offset + limit),
-        youtube_forbidden: [],
       }),
     };
   };

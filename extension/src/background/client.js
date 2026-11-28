@@ -112,7 +112,7 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
       return;
     }
 
-    const operation = `${method} ${path.replace(/[0-9A-Za-z_-]{11}/g, "{id}")}`;
+    const operation = `${method} ${path.split("/").map(seg => seg.length === 11 && /^[0-9A-Za-z_-]+$/.test(seg) ? "{id}" : seg).join("/")}`;
     const message = abbreviate(String(error?.message ?? error?.name ?? "error"));
 
     if (!shouldReport(operation, message)) {

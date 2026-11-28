@@ -59,6 +59,16 @@ async def wait_ready(env, request_id: str, *, wait_ms: int = 5000):
     return r.json()
 
 
+async def _forbidden(cuts_env) -> None:
+    # No captions to fetch; the audio download is refused by YouTube (HTTP 403).
+    cuts_env.fetcher.text = None
+
+    async def forbidden(video_id, out_dir, started=None):
+        raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA)
+
+    cuts_env.svc.jobs.pipeline.downloader = forbidden
+
+
 class TestCreateAndBuild:
     async def test_preset_builds_to_ready(self, cuts_env):
         segs = set_transcript(cuts_env.fetcher)
@@ -1506,12 +1516,7 @@ class TestForbiddenTranscriptFallback:
 
     async def _forbidden(self, cuts_env) -> None:
         # No captions to fetch; the audio download is refused by YouTube (HTTP 403).
-        cuts_env.fetcher.text = None
-
-        async def forbidden(video_id, out_dir, started=None):
-            raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA)
-
-        cuts_env.svc.jobs.pipeline.downloader = forbidden
+        await _forbidden(cuts_env)
 
     async def test_a_forbidden_download_waits_for_the_tv_captions_and_builds(self, cuts_env):
         cuts_env.fetcher.meta_extra = {"duration_s": 60}
@@ -1520,7 +1525,7 @@ class TestForbiddenTranscriptFallback:
             "summary": "The demo part.",
             "kept_s": 15,
         }
-        await self._forbidden(cuts_env)
+        await _forbidden(cuts_env)
         r = await post_cut(cuts_env, preset="cut-demo")
         request_id = r.json()["request_id"]
 
@@ -1545,7 +1550,7 @@ class TestForbiddenTranscriptFallback:
             "kept_s": 15,
         }
         assert (await self._upload(cuts_env)).json()["stored"] is True
-        await self._forbidden(cuts_env)  # the server could not download anything now
+        await _forbidden(cuts_env)  # the server could not download anything now
         r = await post_cut(cuts_env, preset="cut-demo", force=True)
         doc = await wait_ready(cuts_env, r.json()["request_id"], wait_ms=5000)
         assert doc["state"] == "ready", doc.get("error")
@@ -1560,7 +1565,7 @@ class TestForbiddenTranscriptFallback:
     async def test_a_forbidden_download_without_tv_captions_fails(self, cuts_env):
         cuts_env.fetcher.meta_extra = {"duration_s": 60}
         cuts_env.cfg.cuts.client_captions_wait_s = 0.2
-        await self._forbidden(cuts_env)
+        await _forbidden(cuts_env)
         r = await post_cut(cuts_env, preset="cut-demo")
         request_id = r.json()["request_id"]
 
@@ -1573,7 +1578,7 @@ class TestForbiddenTranscriptFallback:
     async def test_a_dismissed_cut_stops_waiting_for_the_tv_captions(self, cuts_env):
         cuts_env.fetcher.meta_extra = {"duration_s": 60}
         cuts_env.cfg.cuts.client_captions_wait_s = 30.0
-        await self._forbidden(cuts_env)
+        await _forbidden(cuts_env)
         r = await post_cut(cuts_env, preset="cut-demo")
         request_id = r.json()["request_id"]
         await _waiting_for_captions(cuts_env, request_id)
@@ -1583,3 +1588,50 @@ class TestForbiddenTranscriptFallback:
         assert r.status_code == 200, r.text
         doc = await wait_ready(cuts_env, request_id, wait_ms=2000)
         assert doc["state"] == "dismissed"
+
+
+class TestCutLedger:
+    """Cut failures (refused and generic) are recorded in the error ledger."""
+
+    async def test_a_refused_cut_records_a_ledger_entry(self, cuts_env):
+        cuts_env.fetcher.meta_extra = {"duration_s": 60}
+        cuts_env.cfg.cuts.client_captions_wait_s = 0.2
+        await _forbidden(cuts_env)
+        r = await post_cut(cuts_env, preset="cut-demo")
+        request_id = r.json()["request_id"]
+
+        # It waits briefly for the TV's captions, then fails with a refused cut.
+        doc = await wait_ready(cuts_env, request_id, wait_ms=5000)
+        assert doc["state"] == "failed"
+        assert "no captions" in doc["error"].lower()
+
+        # The failure appears in the ledger with the cut component and the video id.
+        page = (await cuts_env.client.get("/v1/admin/ledger", params={"period_days": 7})).json()
+        (entry,) = page["recent"]
+        assert entry["component"] == "cut"
+        assert entry["operation"] == "cut"
+        assert entry["video_id"] == VID
+        assert "no captions" in entry["message"].lower()
+        assert entry["job_id"] is not None
+
+    async def test_a_generic_cut_failure_records_a_ledger_entry(self, cuts_env):
+        # Force a generic failure by making the transcript fetch fail in a way that is not
+        # a CutRefused or LLMError (e.g. an unexpected exception in the build path).
+        cuts_env.fetcher.meta_extra = {"duration_s": 60}
+
+        async def _boom(video_id, out_dir, started=None):
+            raise RuntimeError("boom")
+
+        cuts_env.svc.jobs.pipeline.downloader = _boom
+        r = await post_cut(cuts_env, preset="cut-demo")
+        request_id = r.json()["request_id"]
+
+        doc = await wait_ready(cuts_env, request_id, wait_ms=5000)
+        assert doc["state"] == "failed"
+
+        page = (await cuts_env.client.get("/v1/admin/ledger", params={"period_days": 7})).json()
+        (entry,) = page["recent"]
+        assert entry["component"] == "cut"
+        assert entry["operation"] == "cut"
+        assert entry["video_id"] == VID
+        assert "could not be built" in entry["message"]

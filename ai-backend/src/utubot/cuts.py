@@ -46,6 +46,7 @@ from .films import (
     release_fits,
 )
 from .inbox import KIND_CUT, InboxService, thumbnail_for
+from .ledger import LedgerService
 from .llm import INTERACTIVE, LLMClient, LLMError
 from .media_archive import MediaArchive
 from .prompts import CUT_PRESET_INSTRUCTIONS, Prompt, PromptStore
@@ -1394,12 +1395,14 @@ class CutService:
         gate: YoutubeGate | None = None,
         inbox: InboxService | None = None,
         films: FilmSubtitles | None = None,
+        ledger: LedgerService | None = None,
     ):
         self.cfg, self.db, self.llm = cfg, db, llm
         self.films = films or FilmSubtitles(cfg.films)
         self.transcripts, self.prompts, self.jobs = transcripts, prompts, jobs
         self.auth, self.archive, self.gate = auth, archive, gate
         self.inbox = inbox
+        self.ledger = ledger
         self._watched_running = 0
         self._user_running: dict[str, int] = {}
         # Whether the build that holds the single watched slot for a request currently holds it:
@@ -2808,6 +2811,14 @@ class CutService:
             [message, now, now, job_id],
         )
         self.jobs.events.record(job_id, events.FAILED_STAGE, events.FAILED, {"message": message})
+        if self.ledger is not None:
+            self.ledger.record(
+                "cut",
+                "cut",
+                video_id=row["video_id"],
+                message=message,
+                detail=f"job_id={job_id}",
+            )
 
     def _dismissed(self, request_id: str) -> bool:
         row = self.db.one("SELECT state FROM cut_requests WHERE id=?", [request_id])

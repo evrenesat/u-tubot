@@ -283,9 +283,4 @@ async def test_admin_ledger_recent_is_paged_with_offset(env):
     ).status_code == 400
 
 
-async def test_admin_page_carries_the_youtube_forbidden_metric(env):
-    from utubot.usage import METRIC_YOUTUBE_FORBIDDEN, Usage
 
-    Usage(env.svc.db).add(METRIC_YOUTUBE_FORBIDDEN, 3)
-    page = (await env.client.get("/v1/admin/ledger", params={"period_days": 7})).json()
-    assert page["youtube_forbidden"][0]["count"] == 3

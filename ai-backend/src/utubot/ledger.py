@@ -49,6 +49,24 @@ KNOWN_CATEGORIES = frozenset(
     }
 )
 
+# The components the ledger records a failure under. A client-supplied component outside this set is
+# folded to "client" so a wrong value cannot pollute the admin page's category breakdown.
+LEDGER_COMPONENTS = frozenset(
+    {
+        "client",
+        "job",
+        "youtube",
+        "llm",
+        "transcript",
+        "cut",
+        "download",
+        "sync",
+        "assess",
+        "speech",
+        "content",
+    }
+)
+
 CATEGORY_LABELS: dict[str, str] = {
     CATEGORY_YOUTUBE_REFUSED: "YouTube refused",
     CATEGORY_RATE_LIMITED: "Rate limited",

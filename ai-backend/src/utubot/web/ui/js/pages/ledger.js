@@ -115,16 +115,7 @@ function summaryCard(doc) {
   );
 }
 
-// The usage counter of YouTube refusing a cut's download with 403 (#226), shown beside the ledger and not duplicated in it.
-function forbiddenCard(doc) {
-  const rows = doc.youtube_forbidden || [];
-  if (!rows.length) return null;
-  return card(
-    "YouTube 403 on cut downloads",
-    h("div", { class: "stack" }, ...rows.map((r) => statRow(r.day, fmtNumber(r.count)))),
-    note("Counted by the usage meter, not by the ledger; the same refusals that open the YouTube gate appear above as YouTube refused."),
-  );
-}
+
 
 export async function render(view, { rest }) {
   let period = rest[1] ? Number(rest[1]) : 14;
@@ -170,7 +161,6 @@ export async function render(view, { rest }) {
       note("Every failure the backend knows about and every failure the TV and the extension report. Categories are mapped from the error text; the rest is flagged for triage."),
       summaryCard(doc),
       countsTable(doc),
-      forbiddenCard(doc),
       recentCard(recent, hasMore),
     );
   }
