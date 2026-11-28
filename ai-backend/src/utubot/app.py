@@ -61,6 +61,7 @@ from .models import (
     AskRequest,
     AssessRequest,
     CaptionsRequest,
+    CategorizeRequest,
     CutChannelMode,
     CutChoiceRequest,
     CutCreateRequest,
@@ -514,7 +515,7 @@ def create_app(
         limit = cfg.usage.user_requests_per_min
         if limit > 0:
             svc.limiter.check(f"usr:{user.name}", limit)
-        live = svc.user_providers.get_live(user.name)
+        live = await run_in_threadpool(svc.user_providers.get_live, user.name)
         bind_call(user.name, UserProvider(*live) if live else None)
         return user
 
@@ -998,15 +999,12 @@ def create_app(
     @app.post("/v1/admin/ledger/{failure_id}/categorize")
     async def admin_ledger_categorize(
         failure_id: int,
-        body: dict[str, Any],
+        body: CategorizeRequest,
         admin: UserConfig = Depends(admin_user),
     ):
         """Triage: sort one flagged/unknown failure into a real category."""
-        category = (body.get("category") or "").strip()
-        if not category:
-            raise HTTPException(400, "give a category")
         try:
-            changed = svc.ledger.reclassify(failure_id, category, admin.name)
+            changed = svc.ledger.reclassify(failure_id, body.category, admin.name)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {"ok": True, "changed": changed}

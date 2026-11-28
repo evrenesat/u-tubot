@@ -159,6 +159,19 @@ class LedgerReport(BaseModel):
         return value
 
 
+class CategorizeRequest(BaseModel):
+    """The admin's triage of one flagged/unknown failure: which known category it belongs to."""
+
+    category: str
+
+    @field_validator("category")
+    @classmethod
+    def _category(cls, value):
+        if value.strip() not in KNOWN_CATEGORIES:
+            raise ValueError("category is not one of the known categories")
+        return value.strip()
+
+
 class ImportRequest(BaseModel):
     url: str
 

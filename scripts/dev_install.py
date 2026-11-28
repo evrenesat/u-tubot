@@ -113,7 +113,7 @@ def _run_adb(adb: str, args: list[str], timeout: int) -> int:
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"  adb failed: {exc}", file=sys.stderr)
         return 1
-    for line in (done.stdout or "") + (done.stderr or ""):
+    for line in ((done.stdout or "") + (done.stderr or "")).splitlines():
         if line.strip():
             print(f"  {line.rstrip()}")
     return done.returncode

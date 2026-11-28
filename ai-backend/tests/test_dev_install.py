@@ -198,6 +198,24 @@ def test_main_keeps_going_on_a_failed_device(tmp_path: Path, monkeypatch: pytest
     assert len(calls) == 4
 
 
+def test_run_adb_prints_each_output_line_once(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    # adb output is printed line by line, not one character per line.
+    monkeypatch.setattr(
+        dev_install.subprocess,
+        "run",
+        lambda argv, **kw: subprocess.CompletedProcess(
+            argv, 0, "connected to 10.0.0.20:5555\n", "Warning: line one\n"
+        ),
+    )
+    assert dev_install._run_adb("adb", ["connect", "10.0.0.20:5555"], 60) == 0
+    out, err = capsys.readouterr()
+    assert "connected to 10.0.0.20:5555" in out
+    assert "Warning: line one" in out
+    assert len(out.splitlines()) == 2
+
+
 def test_main_missing_device_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
