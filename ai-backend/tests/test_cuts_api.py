@@ -1607,31 +1607,32 @@ class TestCutLedger:
 
         # The failure appears in the ledger with the cut component and the video id.
         page = (await cuts_env.client.get("/v1/admin/ledger", params={"period_days": 7})).json()
-        (entry,) = page["recent"]
-        assert entry["component"] == "cut"
+        cut_entries = [e for e in page["recent"] if e["component"] == "cut"]
+        assert len(cut_entries) == 1
+        entry = cut_entries[0]
         assert entry["operation"] == "cut"
         assert entry["video_id"] == VID
         assert "no captions" in entry["message"].lower()
         assert entry["job_id"] is not None
 
-    async def test_a_generic_cut_failure_records_a_ledger_entry(self, cuts_env):
-        # Force a generic failure by making the transcript fetch fail in a way that is not
-        # a CutRefused or LLMError (e.g. an unexpected exception in the build path).
-        cuts_env.fetcher.meta_extra = {"duration_s": 60}
-
-        async def _boom(video_id, out_dir, started=None):
-            raise RuntimeError("boom")
-
-        cuts_env.svc.jobs.pipeline.downloader = _boom
+    async def test_a_busy_model_records_a_ledger_entry(self, cuts_env):
+        # The model is busy; the cut fails with an LLMError and the ledger records it.
+        set_transcript(cuts_env.fetcher)
+        cuts_env.llm.busy_first = 99
+        cuts_env.cfg.llm.retry_max_attempts = 1
+        cuts_env.cfg.llm.retry_base_s = 0.1
+        cuts_env.cfg.llm.retry_max_s = 0.1
         r = await post_cut(cuts_env, preset="cut-demo")
         request_id = r.json()["request_id"]
 
         doc = await wait_ready(cuts_env, request_id, wait_ms=5000)
         assert doc["state"] == "failed"
+        assert "busy" in doc["error"].lower()
 
         page = (await cuts_env.client.get("/v1/admin/ledger", params={"period_days": 7})).json()
-        (entry,) = page["recent"]
-        assert entry["component"] == "cut"
+        cut_entries = [e for e in page["recent"] if e["component"] == "cut"]
+        assert len(cut_entries) == 1
+        entry = cut_entries[0]
         assert entry["operation"] == "cut"
         assert entry["video_id"] == VID
-        assert "could not be built" in entry["message"]
+        assert "busy" in entry["message"].lower()

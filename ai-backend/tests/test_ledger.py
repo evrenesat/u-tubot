@@ -281,6 +281,3 @@ async def test_admin_ledger_recent_is_paged_with_offset(env):
     assert (
         await env.client.get("/v1/admin/ledger", params={"period_days": 7, "offset": -1})
     ).status_code == 400
-
-
-
