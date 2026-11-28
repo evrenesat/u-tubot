@@ -1,3 +1,14 @@
+## 2026-11-28 (Stremio library import, #308, r0)
+
+- The owner's Stremio watch state goes into the u·tubot films store: the watchlist becomes **My list**, where you stopped becomes **Continue watching**, plus watched marks. Import only for now; a two-way sync is a later investigation (`ai/STREMIO_PLAN.md`).
+- The server signs in to Stremio (`POST https://stremio.com/api/auth`), keeps only the returned auth key encrypted in the secret store as `films_stremio_auth`, and never stores, shows or logs the password. The key stays server-side: it is not delivered to the TV and not in the settings schema (D4). The TV reads the store and (checkpoint 1) triggers import through the endpoint.
+- Backend: `stremio.py` (login, library read via `datastoreGet`, and the mapping), `stremio_routes.py` (`POST /v1/films/stremio/login`, `POST /v1/films/stremio/import`, `GET /v1/films/stremio/status`), `urlguard.py` (`guarded_request` with a size cap and query merge for the two Stremio hosts), `config.py`/`config.example.toml` (`[films.stremio]`), wired in `app.py`.
+- Mapping: a movie becomes one films entry (id = IMDb id, position from `timeOffset`, not watched); a series episode becomes an entry (id = `imdb:season:episode`, watched at ≥ 0.9 or in `watchedAnyway`), and the series also gets a resume entry from its `timeOffset`. A key that is not an IMDb movie or episode is counted as unmapped and shown as a number (D6, D7).
+- Web UI: a **Stremio** card on the Settings "Accounts and services" page (its own form, not the generic secret row): sign in with email + password, then an Import button and the counts (watchlist, continue watching, watched, unmapped). The password field is cleared after a successful sign in.
+- Tests: `ai-backend/tests/test_stremio.py` (login success/failure, the library read, the mapping of a movie, a series with watched episodes and a resume offset, unmapped keys); `ai-backend/tests/js/settings.test.mjs` (the card signs in, imports and shows the counts; a connected account shows the Import button; a login failure keeps the form and shows the server message). JS suite 27 pass; backend `ruff check`/`ruff format --check` clean.
+- Parity: TV + web UI + backend. The browser extension shows no films section (IMDb films, not a YouTube video), so its row is "Not applicable" in the parity matrix, per the contract's "Clients" section.
+- Not done: the TV Import button and counts (checkpoint 1); a two-way sync (checkpoint 2).
+
 ## 2026-11-28 (films polish: voice search, film settings, titles, subtitles, episodes, #309 items 2-5, 7-9)
 
 - Voice search (2): the films home has a Speak button and opens the mic at once when "Instant voice search" is on (the same `SearchData` setting and `ModernVoiceSearch` as the YouTube search); typing still works.
