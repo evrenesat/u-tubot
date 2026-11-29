@@ -98,6 +98,9 @@ class CutCreateRequest(BaseModel):
     # a film's cut: carry the ready cut of this other release of the title to this release by aligning
     # their subtitles; a bad fit builds the cut again with the model
     adjust_from: str | None = Field(None, max_length=32)
+    # An alias named on purpose for this request (a cloud one, say); allowed ones are listed in
+    # `[cuts] choosable_models`. Empty means the server's `[llm.cuts]` model, which is local.
+    model: str | None = Field(None, max_length=80, pattern=r"^[A-Za-z0-9._:/@+-]+$")
 
 
 class CutPromptBody(BaseModel):

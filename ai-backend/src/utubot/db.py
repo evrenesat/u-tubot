@@ -276,6 +276,7 @@ CUT_REQUEST_COLUMNS = {
     "force": "INTEGER NOT NULL DEFAULT 0",
     "refetch": "INTEGER NOT NULL DEFAULT 0",
     "adjust_from": "TEXT",
+    "model": "TEXT",
 }
 CUTS_COLUMNS = {
     "mode": "TEXT NOT NULL DEFAULT 'quick'",

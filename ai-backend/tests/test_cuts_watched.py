@@ -462,3 +462,34 @@ class TestWatchedSlotLifecycle:
         doc = await wait_ready(watched_env, second["request_id"])
         assert doc["state"] == "ready", doc.get("error")
         assert watched_env.svc.cuts._watched_running == 0
+
+
+class TestShortAnswer:
+    async def _build(self, env, tmp_path, frac):
+        await store_video(env, tmp_path)
+        set_transcript(env.fetcher)
+        env.cfg.cuts.watched.short_accept_frac = frac
+        env.llm.cut_answer = {
+            "parts": [{"from": 1, "to": 4, "label": "Most of it"}],
+            "summary": "Shorter than asked.",
+            "kept_s": 20,
+        }
+        r = await env.client.post(
+            f"/v1/videos/{VID}/cuts",
+            json={"prompt": "half the length", "mode": "watched"},
+        )
+        assert r.status_code == 200, r.text
+        return await wait_ready(env, r.json()["request_id"])
+
+    async def test_a_little_short_after_the_retry_is_accepted(self, watched_env, tmp_path):
+        doc = await self._build(watched_env, tmp_path, 0.65)
+        assert doc["state"] == "ready", doc["error"]
+        job = (await watched_env.client.get(f"/v1/jobs/{doc['job_id']}")).json()
+        assert any(
+            e.get("detail", {}).get("problem") == "shorter than asked" for e in job["events"]
+        )
+
+    async def test_far_short_after_the_retry_still_fails(self, watched_env, tmp_path):
+        doc = await self._build(watched_env, tmp_path, 0.95)
+        assert doc["state"] == "failed"
+        assert "kept only" in doc["error"]

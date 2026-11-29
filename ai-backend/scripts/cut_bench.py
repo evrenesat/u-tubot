@@ -16,6 +16,17 @@ chat-completions call per request (the same shape the backend sends):
 
 The key is read from the named environment variable and never logged. Results print per
 request; pass --json to also write the full result document.
+
+Local engines only: every answer must carry an `X-Modelgate-Engine` header naming a local engine
+(`LOCAL_ENGINES`, extended with --local-engine), or the run stops. A cloud alias, or a local alias
+that fell back to a cloud engine, therefore never produces a score by accident; pass
+--allow-cloud to score a cloud model on purpose.
+
+Real transcripts (no hand marks, so only length, parts, failures and time are meaningful) come
+from a read-only copy of the server database:
+
+    uv run python scripts/cut_bench.py --model utubot-local --real-db temp/server.sqlite \\
+        --real VIDEO_ID:cut-highlights-5,cut-answer
 """
 
 from __future__ import annotations
@@ -23,27 +34,68 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from utubot.cutbench import LONG_TRANSCRIPT, TRANSCRIPTS, RequestResult, summarize  # noqa: E402
+from utubot.cutbench import (  # noqa: E402
+    LONG_TRANSCRIPT,
+    TRANSCRIPTS,
+    BenchRequest,
+    BenchTranscript,
+    RequestResult,
+    preset_instruction,
+    summarize,
+)
+
+# modelgate engine names that run on the owner's own machines (X-Modelgate-Engine header).
+LOCAL_ENGINES = frozenset({"xtx-strata", "mac-omlx", "mac-ds4"})
+DEFAULT_MAX_TOKENS = 2500  # `[llm.cuts] max_tokens`
+DEFAULT_EFFORT = "none"  # `[llm.cuts] reasoning_effort`
+ENGINE_HEADER = "x-modelgate-engine"
 
 
-def _client_model_fn(client: httpx.Client, model: str, timeout_s: float):
-    """The model call the scorer uses: messages in, `(text, usage)` out."""
+class CloudEngineError(RuntimeError):
+    """An answer came from an engine that is not on the local list."""
+
+
+def _client_model_fn(
+    client: httpx.Client,
+    model: str,
+    timeout_s: float,
+    *,
+    max_tokens: int | None = DEFAULT_MAX_TOKENS,
+    effort: str | None = DEFAULT_EFFORT,
+    local_engines: frozenset[str] | None = LOCAL_ENGINES,
+    engines: Counter | None = None,
+):
+    """The model call the scorer uses: messages in, `(text, usage)` out.
+
+    `local_engines` None lets any engine answer; otherwise an answer from another engine (or
+    one with no engine header) raises `CloudEngineError` and ends the run."""
 
     def call(messages: list[dict[str, str]]) -> tuple[str, dict]:
-        response = client.post(
-            "/chat/completions",
-            json={"model": model, "messages": messages},
-            timeout=timeout_s,
-        )
+        body: dict = {"model": model, "messages": messages}
+        if max_tokens:
+            body["max_tokens"] = max_tokens
+        if effort:
+            body["reasoning_effort"] = effort
+        response = client.post("/chat/completions", json=body, timeout=timeout_s)
         response.raise_for_status()
+        engine = response.headers.get(ENGINE_HEADER, "")
+        if engines is not None:
+            engines[engine or "unknown"] += 1
+        if local_engines is not None and engine not in local_engines:
+            raise CloudEngineError(
+                f"{model} was answered by engine {engine or 'unknown'!r}, which is not a local"
+                " engine; use --allow-cloud to score a cloud model on purpose"
+            )
         data = response.json()
         text = data["choices"][0]["message"]["content"] or ""
         usage = data.get("usage") or {}
@@ -76,6 +128,29 @@ def main() -> int:
     )
     parser.add_argument("--timeout-s", type=float, default=900.0, help="per-request timeout")
     parser.add_argument(
+        "--max-tokens", type=int, default=DEFAULT_MAX_TOKENS, help="answer cap (0 sends none)"
+    )
+    parser.add_argument(
+        "--reasoning-effort", default=DEFAULT_EFFORT, help="reasoning_effort sent ('' sends none)"
+    )
+    parser.add_argument(
+        "--allow-cloud", action="store_true", help="accept answers from non-local engines"
+    )
+    parser.add_argument(
+        "--local-engine",
+        action="append",
+        default=[],
+        help="one more engine name that counts as local (X-Modelgate-Engine)",
+    )
+    parser.add_argument("--real-db", default=None, help="read-only copy of the server database")
+    parser.add_argument(
+        "--real",
+        action="append",
+        default=[],
+        metavar="VIDEO_ID:PRESET[,PRESET]",
+        help="a real transcript from --real-db, cut with these presets (repeatable)",
+    )
+    parser.add_argument(
         "--json", dest="json_path", default=None, help="write the full results document here"
     )
     args = parser.parse_args()
@@ -99,20 +174,43 @@ def main() -> int:
         started = time.monotonic()
         documents: list[dict] = []
         summaries: list[dict] = []
+        real = real_transcripts(args.real_db, args.real) if args.real else []
+        local = None if args.allow_cloud else LOCAL_ENGINES | frozenset(args.local_engine)
         for model in models:
             print(f"\n=== {model} ===")
             results: list[RequestResult] = []
-            for transcript in [*TRANSCRIPTS, *([LONG_TRANSCRIPT] if args.long else [])]:
+            real_results: list[RequestResult] = []
+            engines: Counter = Counter()
+            model_fn = _client_model_fn(
+                client,
+                model,
+                args.timeout_s,
+                max_tokens=args.max_tokens or None,
+                effort=args.reasoning_effort or None,
+                local_engines=local,
+                engines=engines,
+            )
+            marked = [*TRANSCRIPTS, *([LONG_TRANSCRIPT] if args.long else [])]
+            for transcript in [*marked, *real]:
                 t0 = time.monotonic()
-                got = score_all_for_model(client, model, args.timeout_s, [transcript])
-                results.extend(got)
+                got = score_all_for_model(model_fn, model, [transcript])
+                (real_results if transcript in real else results).extend(got)
                 for row in got:
-                    print("  " + row.row())
+                    print("  " + row.row() + f" {row.wall_s:.1f}s kept {row.kept_s}")
                 print(f"  ({transcript.id} scored in {time.monotonic() - t0:.0f}s)")
             summary = summarize(results)
+            summary["engine_seconds"] = round(sum(r.wall_s for r in [*results, *real_results]), 1)
+            summary["engines"] = dict(engines)
+            if real_results:
+                summary["real"] = summarize(real_results)
             summaries.append(summary)
             documents.append(
-                {"model": model, "summary": summary, "results": [vars(r) for r in results]}
+                {
+                    "model": model,
+                    "summary": summary,
+                    "results": [vars(r) for r in results],
+                    "real_results": [vars(r) for r in real_results],
+                }
             )
             print(
                 f"--- {model}: keep {summary['mean_keep']:.2f} skip {summary['mean_skip']:.2f}"
@@ -138,12 +236,47 @@ def main() -> int:
     return 0
 
 
-def score_all_for_model(
-    client: httpx.Client, model: str, timeout_s: float, transcripts
-) -> list[RequestResult]:
+def real_transcripts(db_path: str | None, specs: list[str]) -> list[BenchTranscript]:
+    """Transcripts of the server's database as bench inputs with empty marks."""
+    if not db_path:
+        raise SystemExit("--real needs --real-db")
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    out: list[BenchTranscript] = []
+    for spec in specs:
+        video_id, _, presets = spec.partition(":")
+        row = db.execute("SELECT segments FROM transcripts WHERE video_id=?", [video_id]).fetchone()
+        meta = db.execute("SELECT json FROM video_meta WHERE video_id=?", [video_id]).fetchone()
+        if row is None or not row[0] or meta is None:
+            raise SystemExit(f"no timed transcript and facts for {video_id} in {db_path}")
+        facts = json.loads(meta[0])
+        requests = [
+            BenchRequest(
+                name=preset,
+                instruction=preset_instruction(preset),
+                preset_id=preset,
+                keep=[],
+                skip=[],
+            )
+            for preset in presets.split(",")
+            if preset
+        ]
+        out.append(
+            BenchTranscript(
+                id=f"real-{video_id}",
+                title=facts.get("title", ""),
+                channel=facts.get("channel", ""),
+                duration_s=float(facts["duration_s"]),
+                description=facts.get("description") or "",
+                segments=[(float(a), float(b), text) for a, b, text in json.loads(row[0])],
+                requests=requests,
+            )
+        )
+    return out
+
+
+def score_all_for_model(model_fn, model: str, transcripts) -> list[RequestResult]:
     from utubot.cutbench import score_transcript
 
-    model_fn = _client_model_fn(client, model, timeout_s)
     results: list[RequestResult] = []
     for transcript in transcripts:
         results.extend(score_transcript(transcript, model_fn, model))

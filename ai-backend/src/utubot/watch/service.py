@@ -24,10 +24,13 @@ from ..captions import events
 from ..config import Config
 from ..cuts import (
     CUT_JSON_RULES,
+    CUT_MODEL,
     CUT_SYSTEM,
     CutFormatError,
     CutRefused,
     cut_document,
+    cuts_model,
+    cuts_task,
     finalize_parts,
     keep_guards,
     parse_chapters,
@@ -446,7 +449,7 @@ class WatchedBuilder:
             tdt,
         )
         chapters = parse_chapters(meta.get("description"))
-        model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
+        model = cuts_model(self.cfg)
         saved = next((p for p in cuts.presets(row["user"]) if p.id == preset_id), None)
         target_s = cuts.target_for(preset_id, duration_s, instruction, saved)
         desc_key = tdt_cache_key(self.cfg, entry["sha256"], self.cfg.llm.cuts_vision.model, thash)
@@ -566,7 +569,7 @@ class WatchedBuilder:
         measured length when the answer is below the band. Over `max_input_tokens`, the visual
         summary of collapsed `talking_head` runs is dropped first; still over, the build refuses.
         """
-        task = self.cfg.llm.cuts
+        task = cuts_task(self.cfg)
         if task is None:
             raise CutRefused("Cuts are not configured on this server (no [llm.cuts] model).")
         watched = self.cfg.cuts.watched
@@ -615,14 +618,22 @@ class WatchedBuilder:
 
         async def ask(problem: str | None) -> tuple[Any, list[Any]]:
             data = await self.llm.chat_json(
-                task, messages_for(problem), priority=INTERACTIVE, feature=task.feature
+                task,
+                messages_for(problem),
+                model=CUT_MODEL.get(),
+                priority=INTERACTIVE,
+                feature=task.feature,
             )
             try:
                 return data, parse_cut_answer(data, units)
             except CutFormatError as exc:
                 trace.emit(STAGE_MODEL, events.WARN, problem=exc.problem, repair=1)
                 data = await self.llm.chat_json(
-                    task, messages_for(exc.problem), priority=INTERACTIVE, feature=task.feature
+                    task,
+                    messages_for(exc.problem),
+                    model=CUT_MODEL.get(),
+                    priority=INTERACTIVE,
+                    feature=task.feature,
                 )
                 try:
                     return data, parse_cut_answer(data, units)
@@ -649,6 +660,14 @@ class WatchedBuilder:
                 problem = (
                     f"it keeps only {int(total_s)} s in total but the task needs about "
                     f"{target_s} s (between {int(low)} and {int(high)} s); keep more parts."
+                )
+            elif total_s >= target_s * watched.short_accept_frac:
+                trace.emit(
+                    STAGE_MODEL,
+                    events.WARN,
+                    problem="shorter than asked",
+                    kept_s=int(total_s),
+                    target_s=target_s,
                 )
             else:
                 raise CutRefused(

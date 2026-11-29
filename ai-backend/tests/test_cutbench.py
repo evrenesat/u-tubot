@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import re
 
+import pytest
+
 from utubot.config import CutsConfig
 from utubot.cutbench import (
     LONG_TRANSCRIPT,
@@ -359,3 +361,53 @@ class TestLongVideo:
         request = LONG_TRANSCRIPT.requests[0]
         result = score_request(LONG_TRANSCRIPT, request, fake_model("no json here"), "fake")
         assert result.refused and "Part 1" in result.refused
+
+
+def _load_cut_bench():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "cut_bench.py"
+    spec = importlib.util.spec_from_file_location("cut_bench_script", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _bench_client(engine: str | None, seen: list[dict]):
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        headers = {"X-Modelgate-Engine": engine} if engine else {}
+        body = {"choices": [{"message": {"content": "{}"}}], "usage": {}}
+        return httpx.Response(200, json=body, headers=headers)
+
+    return httpx.Client(base_url="http://gw/v1", transport=httpx.MockTransport(handler))
+
+
+class TestBenchLocalOnly:
+    def test_local_engine_answers_and_is_counted(self):
+        from collections import Counter
+
+        bench, seen, engines = _load_cut_bench(), [], Counter()
+        with _bench_client("mac-omlx", seen) as client:
+            fn = bench._client_model_fn(client, "alias", 5.0, engines=engines)
+            fn([{"role": "user", "content": "x"}])
+        assert engines == {"mac-omlx": 1}
+        assert seen[0]["max_tokens"] == bench.DEFAULT_MAX_TOKENS
+        assert seen[0]["reasoning_effort"] == "none"
+
+    @pytest.mark.parametrize("engine", ["lithos", None])
+    def test_cloud_or_unknown_engine_stops_the_run(self, engine):
+        bench = _load_cut_bench()
+        with _bench_client(engine, []) as client:
+            fn = bench._client_model_fn(client, "alias", 5.0)
+            with pytest.raises(bench.CloudEngineError):
+                fn([{"role": "user", "content": "x"}])
+
+    def test_allow_cloud_lets_any_engine_answer(self):
+        bench = _load_cut_bench()
+        with _bench_client("lithos", []) as client:
+            fn = bench._client_model_fn(client, "alias", 5.0, local_engines=None)
+            assert fn([{"role": "user", "content": "x"}])[0] == "{}"

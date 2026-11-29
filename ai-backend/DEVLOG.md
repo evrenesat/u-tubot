@@ -21,6 +21,14 @@
 - "Since your last look": the newest entry time per tab is kept in the browser (`localStorage`); entries younger than the last visit show a New pill. The first visit marks nothing.
 - Links: a change links to its PR and a release to its GitHub page when the repository is configured. The stored changes carry no PR number yet (`pr` is null), so PR links appear once the release notes store it; release links work now.
 - Tests: `tests/js/changelog.test.mjs`. The web demo (`tests/webui_demo.py`) now seeds app releases, deploys and TV versions (0.3.3 and 0.3.0). Screenshots: `/tmp/utubot-films/web-settings/changelog/`.
+## 2026-11-29 (cuts on local engines, #355)
+
+- Why: the owner wants many director's cuts without paying for them in Lithos credits, and wants every experiment and eval local until the prompts and tooling are good. Cloud stays a deliberate choice.
+- Measured (`fixtures/cuts/CHOICE-2026-11-29.md`): the 19 marked requests plus three real transcripts on Bonsai (XTX), Ornith-1.5, GLM 5.3 Flash and DeepSeek V4.1 Flash (Mac oMLX). Pick: Bonsai on the XTX with Ornith as the local fallback, alias `utubot-local` on modelgate (priority 5, session affinity); live `[llm.cuts]` now uses it. The what-to-expect table is in that file.
+- `scripts/cut_bench.py`: sends `max_tokens`/`reasoning_effort` like the backend, counts the answering engines, writes engine seconds, and stops the run when an answer comes from a non-local engine (`LOCAL_ENGINES`, `--local-engine`, `--allow-cloud`); `--real-db`/`--real` run real transcripts from a database copy.
+- `POST /v1/videos/{id}/cuts` takes `model`: one request on a named alias, no fallback, allowed only when `[cuts] choosable_models` lists it; stored in `cut_requests.model` (additive), cached under that model (`CUT_MODEL` context, `cuts_task`). `[cuts] reuse_models` keeps cuts of an earlier `[llm.cuts]` model showing as ready.
+- Watched cuts, first real run on local engines (a 14 min video): every other grid failed. Cause: Ornith writes `visual_summary` past 240 characters and the strict check rejected it twice (28 of 66 scenes unseen, the build failed after 5 min). Fix: `clip_text` shortens summary and on-screen text at a word instead of rejecting (66 of 66 grids described in a replay), and each unseen grid now logs its reason. Second failure: the editor kept 244 s of a 300 s target after the retry and the build was refused; `[cuts.watched] short_accept_frac` (0.75) accepts an answer that short, with a warning event. End to end on svc (isolated copy, offline): ready, 276 s kept, 13 parts, about 6 min total.
+- Not done: a model picker in the phone and TV cut sheets (tracked as an issue); the backend does not send `x-session-id`, so modelgate affinity is idle; a prime-class watched run; a film.
 
 ## 2026-11-29 (Films library states, #351 part 1)
 
