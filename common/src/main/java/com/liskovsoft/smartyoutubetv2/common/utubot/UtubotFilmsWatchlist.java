@@ -28,12 +28,32 @@ public class UtubotFilmsWatchlist {
         mPrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    /** Replace the imported library with the mapped items */
+    /** Replace the imported library with the mapped items; the Continue watching list stays as it was */
     public void apply(List<UtubotStremioClient.ImportedItem> items) {
-        try {
-            JSONArray json = new JSONArray();
+        mPrefs.edit().putString("items", toJson(items)).apply();
+    }
 
-            for (UtubotStremioClient.ImportedItem item : items) {
+    /** Replace the library and, when the server sent one, Stremio's Continue watching list */
+    public void apply(UtubotStremioClient.ImportResult result) {
+        SharedPreferences.Editor editor = mPrefs.edit().putString("items", toJson(result.items));
+
+        if (result.continueItems != null) {
+            editor.putString("continue", toJson(result.continueItems));
+        }
+
+        editor.putLong("synced_at", System.currentTimeMillis()).apply();
+    }
+
+    /** When this TV last took the library from the server (epoch ms), 0 when never */
+    public long syncedAtMs() {
+        return mPrefs.getLong("synced_at", 0);
+    }
+
+    private static String toJson(List<UtubotStremioClient.ImportedItem> items) {
+        JSONArray json = new JSONArray();
+
+        for (UtubotStremioClient.ImportedItem item : items) {
+            try {
                 json.put(new JSONObject()
                         .put("id", item.id)
                         .put("type", item.type)
@@ -44,19 +64,25 @@ public class UtubotFilmsWatchlist {
                         .put("episode", item.episode)
                         .put("position", item.positionMs)
                         .put("watched", item.watched)
-                        .put("lastWatched", item.lastWatched));
+                        .put("lastWatched", item.lastWatched)
+                        .put("duration", item.durationMs)
+                        .put("mtime", item.mtimeMs));
+            } catch (JSONException e) {
+                // an item with unusable text is not remembered
             }
-
-            mPrefs.edit().putString("items", json.toString()).apply();
-        } catch (JSONException e) {
-            // an item with unusable text is not remembered
         }
+
+        return json.toString();
     }
 
     /** All imported items, in the order the backend returned them */
     public List<UtubotStremioClient.ImportedItem> all() {
+        return read("items");
+    }
+
+    private List<UtubotStremioClient.ImportedItem> read(String key) {
         List<UtubotStremioClient.ImportedItem> items = new ArrayList<>();
-        String text = mPrefs.getString("items", null);
+        String text = mPrefs.getString(key, null);
 
         if (text == null) {
             return items;
@@ -72,7 +98,7 @@ public class UtubotFilmsWatchlist {
                         item.optString("titleId", item.optString("id", "")), item.optString("name", ""),
                         item.optString("poster", ""), item.optInt("season", 0), item.optInt("episode", 0),
                         item.optLong("position", 0), item.optBoolean("watched", false),
-                        item.optLong("lastWatched", 0)));
+                        item.optLong("lastWatched", 0), item.optLong("duration", 0), item.optLong("mtime", 0)));
             }
         } catch (JSONException e) {
             // an unreadable store is treated as empty
@@ -96,8 +122,20 @@ public class UtubotFilmsWatchlist {
         return new ArrayList<>(byTitle.values());
     }
 
-    /** The resume positions for the "Continue watching" row, newest first, one per title id */
+    /**
+     * The "Continue watching" row from the library: Stremio's own list when the server sent one (it has the
+     * partly watched films and the series whose next episode is queued, newest first), else the older rule
+     * of the resume positions in the imported items.
+     */
     public List<UtubotStremioClient.ImportedItem> resume() {
+        if (mPrefs.contains("continue")) {
+            return read("continue");
+        }
+
+        return legacyResume();
+    }
+
+    private List<UtubotStremioClient.ImportedItem> legacyResume() {
         List<UtubotStremioClient.ImportedItem> byTitle = new ArrayList<>();
         Map<String, UtubotStremioClient.ImportedItem> seen = new LinkedHashMap<>();
 

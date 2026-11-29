@@ -436,6 +436,8 @@ class StremioConfig(BaseModel):
     datastore_url: str = Field(default="https://api.strem.io/api/datastoreGet")
     timeout_s: float = Field(default=20.0, gt=0.0)
     max_library_bytes: int = Field(default=8 * 1024 * 1024, ge=1024 * 1024)
+    refresh_interval_s: float = Field(default=24 * 3600.0, gt=0.0)
+    refresh_check_s: float = Field(default=3600.0, gt=0.0)
 
 
 class FilmsConfig(BaseModel):

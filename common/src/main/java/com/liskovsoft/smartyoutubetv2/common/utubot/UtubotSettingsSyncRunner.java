@@ -144,6 +144,12 @@ public final class UtubotSettingsSyncRunner {
 
         mNetwork.execute(() -> {
             UtubotSettingsSync.Status status = mSync.syncOnce();
+
+            if (status != UtubotSettingsSync.Status.FAILED && status != UtubotSettingsSync.Status.NOT_PAIRED) {
+                // The films library follows the same cycle; a copy younger than a quarter of an hour is kept
+                UtubotFilmsLibrarySync.runInApp(mContext, UtubotFilmsLibrarySync.CYCLE_MIN_AGE_MS);
+            }
+
             mIsRunning.set(false);
             mMain.post(() -> afterRound(status));
         });

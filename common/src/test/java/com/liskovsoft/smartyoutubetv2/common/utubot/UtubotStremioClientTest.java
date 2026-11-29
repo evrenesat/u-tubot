@@ -101,6 +101,42 @@ public class UtubotStremioClientTest {
     }
 
     @Test
+    public void libraryReadsTheKeptLibraryAndStremiosContinueWatchingList() throws Exception {
+        String body = "{\"connected\":true,\"synced_at\":1.0,\"watchlist\":1,\"resume\":1,\"watched\":0,\"unmapped\":0,"
+                + "\"items\":[{\"id\":\"tt0111161\",\"type\":\"movie\",\"title_id\":\"tt0111161\",\"name\":\"Film\",\"poster\":\"\",\"season\":0,\"episode\":0,\"position_ms\":0,\"watched\":false,\"last_watched\":\"2026-11-20T19:30:00.000Z\",\"last_watched_ms\":1000}],"
+                + "\"continue\":[{\"id\":\"tt0944947:1:3\",\"type\":\"series\",\"title_id\":\"tt0944947\",\"name\":\"Show\",\"poster\":\"\",\"season\":1,\"episode\":3,\"position_ms\":1,\"duration_ms\":0,\"mtime_ms\":5000},"
+                + "{\"id\":\"tt0111161\",\"type\":\"movie\",\"title_id\":\"tt0111161\",\"name\":\"Film\",\"poster\":\"\",\"season\":0,\"episode\":0,\"position_ms\":3600000,\"duration_ms\":7200000,\"mtime_ms\":4000}]}";
+
+        mServer.on("/v1/films/library", request -> {
+            mMethod.set(request.method);
+            return new TinyHttpServer.Response(200, body);
+        });
+
+        ImportResult result = client().library();
+
+        assertEquals("GET", mMethod.get());
+        assertTrue(result.connected);
+        assertEquals(1, result.items.size());
+        assertEquals(1000L, result.items.get(0).lastWatched);
+        assertEquals(2, result.continueItems.size());
+
+        ImportedItem next = result.continueItems.get(0);
+
+        assertEquals("S01E03", next.episodeLabel());
+        assertEquals(0f, next.share(), 0f);
+        assertEquals(5000L, next.mtimeMs);
+        assertEquals(0.5f, result.continueItems.get(1).share(), 0.001f);
+    }
+
+    @Test
+    public void libraryOfAnAccountThatIsNotConnectedSaysSo() throws Exception {
+        mServer.on("/v1/films/library", request -> new TinyHttpServer.Response(200,
+                "{\"connected\":false,\"synced_at\":null,\"items\":[],\"continue\":[]}"));
+
+        assertFalse(client().library().connected);
+    }
+
+    @Test
     public void aNonSuccessfulAnswerFailsWithoutTheAddress() throws Exception {
         mServer.on("/v1/films/stremio/status", request -> new TinyHttpServer.Response(500, "boom"));
 

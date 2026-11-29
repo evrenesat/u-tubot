@@ -142,4 +142,38 @@ public class UtubotFilmsWatchlistTest {
         // the title-level item is absent, so the episode carries the title name and poster
         assertEquals("Show", mWatchlist.titles().get(0).name);
     }
+
+    @Test
+    public void aSyncedContinueListIsTheRowAsStremioOrdersIt() {
+        List<ImportedItem> continueItems = Arrays.asList(
+                new ImportedItem("tt9:1:2", "series", "tt9", "Show", "", 1, 2, 1, false, 0, 0, 9000),
+                new ImportedItem("tt1", "movie", "tt1", "One", "", 0, 0, 20 * MINUTE, false, 0, 90 * MINUTE, 8000));
+
+        mWatchlist.apply(new UtubotStremioClient.ImportResult(1, 1, 0, 0,
+                Arrays.asList(item("tt1", "movie", "tt1", "One", "", 0, 0, 0, false, 1)), continueItems, true));
+
+        List<ImportedItem> row = mWatchlist.resume();
+
+        assertEquals(2, row.size());
+        assertEquals("Show", row.get(0).name);
+        assertEquals("One", row.get(1).name);
+        assertEquals(90 * MINUTE, row.get(1).durationMs);
+        assertTrue(mWatchlist.syncedAtMs() > 0);
+    }
+
+    @Test
+    public void anEmptySyncedContinueListEmptiesTheRow() {
+        mWatchlist.apply(new UtubotStremioClient.ImportResult(0, 0, 0, 0, new ArrayList<>(),
+                new ArrayList<>(), true));
+
+        assertTrue(mWatchlist.resume().isEmpty());
+    }
+
+    @Test
+    public void aServerWithoutAContinueListKeepsTheOlderRule() {
+        mWatchlist.apply(Arrays.asList(
+                item("tt1", "movie", "tt1", "One", "", 0, 0, 20 * MINUTE, false, 3)));
+
+        assertEquals(1, mWatchlist.resume().size());
+    }
 }

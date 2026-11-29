@@ -18,6 +18,8 @@ from utubot.config import StremioConfig
 from utubot.stremio import (
     StremioClient,
     StremioError,
+    continue_watching,
+    is_in_continue_watching,
     map_item,
     map_library,
     parse_episode_id,
@@ -395,3 +397,77 @@ class TestIds:
         assert parse_episode_id("tt0944947:1:2") == ("tt0944947", 1, 2)
         assert parse_episode_id("tt0111161") is None
         assert parse_episode_id("") is None
+
+
+def item_at(item_id, kind, name, mtime, **fields):
+    """A library item with its own ``_mtime``; ``fields`` override item-level keys, ``state`` the state."""
+    state = fields.pop("state", {})
+    raw = library_item(item_id, kind, name, **state)
+    raw["_mtime"] = mtime
+    raw.update(fields)
+    return raw
+
+
+class TestContinueWatching:
+    """The rule of stremio-core ``LibraryItem::is_in_continue_watching`` and the model that lists it."""
+
+    def test_a_partly_watched_movie_is_in_the_list(self):
+        raw = library_item(MOVIE, "movie", "Shawshank", timeOffset=5_400_000, duration=8_000_000)
+        [entry] = continue_watching([raw])
+        assert (entry.id, entry.title_id, entry.type) == (MOVIE, MOVIE, "movie")
+        assert (entry.position_ms, entry.duration_ms) == (5_400_000, 8_000_000)
+
+    def test_no_progress_means_not_in_the_list(self):
+        assert continue_watching([library_item(MOVIE, "movie", "Seen", timesWatched=2)]) == []
+
+    def test_a_removed_item_is_out_unless_it_is_temporary(self):
+        removed = item_at(MOVIE, "movie", "Gone", "2026-11-20T10:00:00Z", removed=True)
+        removed["state"]["timeOffset"] = 1000
+        temp = item_at(
+            "tt0068646", "movie", "Peeked", "2026-11-20T10:00:00Z", removed=True, temp=True
+        )
+        temp["state"]["timeOffset"] = 1000
+        assert [e.title_id for e in continue_watching([removed, temp])] == ["tt0068646"]
+
+    def test_the_type_other_is_out(self):
+        raw = library_item("custom:1", "other", "Home video", timeOffset=5000)
+        assert not is_in_continue_watching(parse_library([raw])[0])
+        assert continue_watching([raw]) == []
+
+    def test_a_series_that_advanced_to_the_next_episode_stays_with_that_episode(self):
+        raw = library_item(
+            SERIES, "series", "Show", timeOffset=1, video_id=f"{SERIES}:1:3", duration=0
+        )
+        [entry] = continue_watching([raw])
+        assert (entry.id, entry.season, entry.episode) == (f"{SERIES}:1:3", 1, 3)
+        assert entry.position_ms == 1
+
+    def test_a_finished_series_with_no_offset_is_out(self):
+        raw = library_item(SERIES, "series", "Show", timeOffset=0, video_id=f"{SERIES}:1:3")
+        assert continue_watching([raw]) == []
+
+    def test_a_series_whose_video_is_not_one_of_its_episodes_stays_on_the_title(self):
+        raw = library_item(SERIES, "series", "Show", timeOffset=9000, video_id="other:1:1")
+        [entry] = continue_watching([raw])
+        assert (entry.id, entry.season, entry.episode) == (SERIES, 0, 0)
+
+    def test_the_order_is_newest_modification_first_and_the_list_is_cut_at_100(self):
+        raws = [
+            item_at(
+                f"tt{1000000 + n}",
+                "movie",
+                f"M{n}",
+                f"2026-11-{1 + n % 28:02d}T10:{n % 60:02d}:00Z",
+            )
+            for n in range(120)
+        ]
+        for raw in raws:
+            raw["state"]["timeOffset"] = 1000
+        entries = continue_watching(raws)
+        assert len(entries) == 100
+        stamps = [e.mtime_ms for e in entries]
+        assert stamps == sorted(stamps, reverse=True)
+
+    def test_an_id_that_is_not_imdb_is_left_out(self):
+        raw = library_item("kitsu:1", "series", "Anime", timeOffset=5000)
+        assert continue_watching([raw]) == []

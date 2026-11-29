@@ -27,6 +27,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog.Item;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Entry;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsLibrarySync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsWatchlist;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
@@ -144,7 +145,7 @@ public class FilmsHomeActivity extends Activity {
         LinearLayout.LayoutParams micParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         micParams.setMargins(FilmsUi.dp(this, 12), 0, 0, 0);
         bar.addView(mic, micParams);
-        mImportButton = FilmsUi.button(this, "Import Stremio", FilmsUi.BODY_SP, v -> startImport());
+        mImportButton = FilmsUi.button(this, "Sync Stremio", FilmsUi.BODY_SP, v -> startImport());
         bar.addView(mImportButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         mRows.addView(bar);
 
@@ -224,6 +225,7 @@ public class FilmsHomeActivity extends Activity {
             showContinueWatching();
             showMyList();
             refreshConnection();
+            syncLibrary();
 
             if (!mInitialFocusDone) {
                 if (mContinueSlot.getChildCount() > 0) {
@@ -234,6 +236,39 @@ public class FilmsHomeActivity extends Activity {
                     focusFirstCard(mMyListSlot.getChildAt(1));
                 }
             }
+        }
+    }
+
+    /** Takes the library the server keeps, with no button; the rows are drawn again when it changed anything */
+    private void syncLibrary() {
+        mIo.execute(() -> {
+            boolean changed = UtubotFilmsLibrarySync.runInApp(this, UtubotFilmsLibrarySync.OPEN_MIN_AGE_MS);
+
+            if (changed) {
+                mHandler.post(() -> {
+                    if (mDestroyed) {
+                        return;
+                    }
+
+                    showContinueWatching();
+                    showMyList();
+                    focusFirstWhenEmpty();
+                });
+            }
+        });
+    }
+
+    private void focusFirstWhenEmpty() {
+        if (mInitialFocusDone) {
+            return;
+        }
+
+        if (mContinueSlot.getChildCount() > 0) {
+            mInitialFocusDone = true;
+            focusFirstCard(mContinueSlot.getChildAt(1));
+        } else if (mMyListSlot.getChildCount() > 0) {
+            mInitialFocusDone = true;
+            focusFirstCard(mMyListSlot.getChildAt(1));
         }
     }
 
@@ -278,7 +313,7 @@ public class FilmsHomeActivity extends Activity {
                 if (connected) {
                     setStatus("");
                 } else {
-                    setStatus("Connect your Stremio account in the web settings, then import.");
+                    setStatus("Connect your Stremio account in the web settings.");
                 }
             });
         });
@@ -306,7 +341,7 @@ public class FilmsHomeActivity extends Activity {
                 return;
             }
 
-            mWatchlist.apply(result.items);
+            mWatchlist.apply(result);
             mHandler.post(() -> {
                 mImporting = false;
                 showMyList();
@@ -352,14 +387,14 @@ public class FilmsHomeActivity extends Activity {
             seen.add(row.titleId);
         }
 
-        // The resume positions the owner left in their Stremio library: no duration on this TV, so
-        // the card shows the title to resume from rather than a progress bar.
+        // Stremio's own Continue watching, as the server keeps it: a bar where Stremio knows the length, the
+        // episode label for a series, nothing for a series whose next episode is only queued.
         for (UtubotStremioClient.ImportedItem item : mWatchlist.resume()) {
             if (seen.contains(item.titleId)) {
                 continue;
             }
 
-            cards.add(FilmsUi.posterCard(this, item.name, "", item.poster, 0f, false,
+            cards.add(FilmsUi.posterCard(this, item.name, item.episodeLabel(), item.poster, item.share(), false,
                     v -> openDetails(item.type, item.titleId, item.name, item.poster)));
             seen.add(item.titleId);
         }

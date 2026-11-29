@@ -259,6 +259,8 @@ max_tokens = 2000
 # datastore_url = "https://api.strem.io/api/datastoreGet"
 # timeout_s = 20.0
 # max_library_bytes = 8388608      # the library answer is held to this size
+# refresh_interval_s = 86400       # the stored library is read again this often (and after each web import)
+# refresh_check_s = 3600           # how often the server looks for a library that is due
 
 # The cuts list is immutable once built, so a GET carries a strong ETag and `Cache-Control: max-age`;
 # the client re-validates with If-None-Match and gets 304 while nothing changed (offline-first, issue 146).

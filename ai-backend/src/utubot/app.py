@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -110,6 +111,7 @@ from .settings import SettingsError, SettingsService
 from .settingsschema import default_schema
 from .speech import SpeechError, SpeechService
 from .status import StatusService, UpdatesStatus
+from .stremio_library import FilmsLibrary
 from .stremio_routes import install_stremio_routes
 from .transcribe import TranscribeRefused, Transcription
 from .transcripts import Fetcher, TranscriptService
@@ -414,7 +416,10 @@ def create_app(
             logging.getLogger(__name__).exception("recording the deploy failed")
         svc.jobs.start()
         svc.cuts.start()
+        library_task = asyncio.create_task(FilmsLibrary(svc).run())
         yield
+        library_task.cancel()
+        await asyncio.gather(library_task, return_exceptions=True)
         await svc.cuts.stop()
         await svc.jobs.stop()
         await svc.assessor.drain()

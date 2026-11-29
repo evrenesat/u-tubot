@@ -30,6 +30,7 @@ import json
 import re
 import zlib
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -57,6 +58,9 @@ SERIES_TYPE = "series"
 MOVIE_TYPE = "movie"
 WATCHED_PARTS = 3
 FIRST_SEASON = 1
+# stremio-core CATALOG_PREVIEW_SIZE (src/constants.rs): the Continue watching list is cut here.
+CONTINUE_WATCHING_LIMIT = 100
+OTHER_TYPE = "other"
 
 
 class StremioError(RuntimeError):
@@ -118,6 +122,8 @@ class LibraryItem:
     name: str
     poster: str
     removed: bool = False
+    temp: bool = False
+    mtime_ms: int = 0
     time_offset_ms: int = 0
     duration_ms: int = 0
     times_watched: int = 0
@@ -146,6 +152,8 @@ class LibraryItem:
             name=name,
             poster=str(raw.get("poster") or ""),
             removed=bool(raw.get("removed")),
+            temp=bool(raw.get("temp")),
+            mtime_ms=iso_to_ms(raw.get("_mtime")),
             time_offset_ms=_non_negative_int(state.get("timeOffset")),
             duration_ms=_non_negative_int(state.get("duration")),
             times_watched=_non_negative_int(state.get("timesWatched")),
@@ -154,6 +162,17 @@ class LibraryItem:
             watched=parse_watched_field(state.get("watched")),
             last_watched=str(state.get("lastWatched") or ""),
         )
+
+
+def iso_to_ms(value: Any) -> int:
+    """Epoch milliseconds of a Stremio ISO timestamp (``2026-11-20T19:30:00.000Z``); 0 when unreadable."""
+    if not isinstance(value, str) or not value:
+        return 0
+
+    try:
+        return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * MS_PER_S)
+    except ValueError:
+        return 0
 
 
 def _non_negative_int(value: Any) -> int:
@@ -177,6 +196,7 @@ class FilmImport:
     position_ms: int
     watched: bool
     last_watched: str = ""
+    last_watched_ms: int = 0
 
     @property
     def is_episode(self) -> bool:
@@ -236,6 +256,7 @@ def map_item(item: LibraryItem) -> list[FilmImport]:
             position_ms=position_ms,
             watched=watched,
             last_watched=item.last_watched,
+            last_watched_ms=iso_to_ms(item.last_watched),
         )
 
     if item.type != SERIES_TYPE:
@@ -270,14 +291,87 @@ def map_item(item: LibraryItem) -> list[FilmImport]:
     return list(by_id.values())
 
 
-def parse_library(payload: Any) -> list[LibraryItem]:
-    """The library items of a ``datastoreGet`` result (a list), in order; removed ones are left out."""
+def parse_all(payload: Any) -> list[LibraryItem]:
+    """Every library item of a ``datastoreGet`` result (a list), removed and temporary ones too."""
     if not isinstance(payload, list):
         return []
 
     items = (LibraryItem.parse(raw) for raw in payload)
 
-    return [item for item in items if item is not None and not item.removed]
+    return [item for item in items if item is not None]
+
+
+def parse_library(payload: Any) -> list[LibraryItem]:
+    """The library items of a ``datastoreGet`` result (a list), in order; removed ones are left out."""
+    return [item for item in parse_all(payload) if not item.removed]
+
+
+@dataclass
+class ContinueEntry:
+    """One card of Stremio's Continue watching: the library item and the video it stands on."""
+
+    id: str
+    type: str
+    title_id: str
+    name: str
+    poster: str
+    season: int
+    episode: int
+    position_ms: int
+    duration_ms: int
+    mtime_ms: int
+
+
+def is_in_continue_watching(item: LibraryItem) -> bool:
+    """Stremio's own rule, ``LibraryItem::is_in_continue_watching`` in stremio-core
+    (``src/types/library/library_item.rs``): not of type ``other``, not removed (a removed item
+    that is ``temp`` counts), and ``state.timeOffset`` above zero. Watching a series to its end
+    advances ``state.video_id`` to the next episode and sets ``timeOffset`` to 1 ms
+    (``advance_to_video``), so a series with a queued next episode passes the same test; a movie
+    that was finished or marked watched has ``timeOffset`` 0 and leaves. Live items (``tv``) are
+    excluded by the model (``!item.is_live()``).
+    """
+    return (
+        item.type in (MOVIE_TYPE, SERIES_TYPE)
+        and (not item.removed or item.temp)
+        and item.time_offset_ms > 0
+    )
+
+
+def continue_watching(payload: Any) -> list[ContinueEntry]:
+    """The Continue watching list of a library: the items passing the rule, newest ``_mtime`` first.
+
+    This is ``library_items_update`` in ``src/models/continue_watching_preview.rs``: filter, order
+    by modification time (descending; the notification release date it also uses needs a
+    notifications feed this server does not read), keep ``CATALOG_PREVIEW_SIZE`` (100). Items
+    whose id is not an IMDb id cannot be played here and are left out.
+    """
+    entries: list[ContinueEntry] = []
+
+    for item in parse_all(payload):
+        if not is_in_continue_watching(item) or not IMDB_ID_RE.match(item.id):
+            continue
+
+        episode = parse_episode_id(item.video_id) if item.type == SERIES_TYPE else None
+        on_episode = episode is not None and episode[0] == item.id
+        entries.append(
+            ContinueEntry(
+                id=item.video_id if on_episode else item.id,
+                type=item.type,
+                title_id=item.id,
+                name=item.name,
+                poster=item.poster,
+                season=episode[1] if on_episode and episode else 0,
+                episode=episode[2] if on_episode and episode else 0,
+                position_ms=item.time_offset_ms,
+                duration_ms=item.duration_ms,
+                mtime_ms=item.mtime_ms,
+            )
+        )
+
+    entries.sort(key=lambda entry: entry.mtime_ms, reverse=True)
+
+    return entries[:CONTINUE_WATCHING_LIMIT]
 
 
 def map_library(payload: Any) -> tuple[list[FilmImport], int]:
