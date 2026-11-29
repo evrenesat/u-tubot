@@ -1,5 +1,9 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import androidx.annotation.Nullable;
+
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+
 /**
  * A poster of the Films section of the main browse screen: what the film details screen needs to open. It marks the card
  * ({@code Video.filmCard}); the card is never played from YouTube.
@@ -15,5 +19,13 @@ public final class UtubotFilmCard {
         this.id = id;
         this.name = name;
         this.poster = poster;
+    }
+
+    /**
+     * Whether the YouTube-only features (the Glance and Summary triggers, cut badges, the video menu, watched-on-YouTube marks)
+     * apply to the card. A film poster has none of them.
+     */
+    public static boolean hasYouTubeFeatures(@Nullable Video video) {
+        return video != null && video.filmCard == null;
     }
 }

@@ -16,6 +16,7 @@ import androidx.annotation.VisibleForTesting;
 import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCard;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.misc.MotherActivity;
 import com.liskovsoft.smartyoutubetv2.common.utubot.PanelCoordinator;
@@ -669,7 +670,9 @@ public class UtubotPanelController implements UtubotUiHost.Host {
     @Nullable
     static Video findVideo(View view) {
         View card = findVideoView(view);
+        Video video = card != null ? (Video) card.getTag(R.id.utubot_card_video) : null;
 
-        return card != null ? (Video) card.getTag(R.id.utubot_card_video) : null;
+        // A film poster has no Glance, no summary: those are for YouTube videos
+        return UtubotFilmCard.hasYouTubeFeatures(video) ? video : null;
     }
 }

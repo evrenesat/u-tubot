@@ -110,6 +110,15 @@ public class UtubotPanelControllerTest {
         return video;
     }
 
+    @Test
+    public void aFilmPosterNeverGetsTheGlanceOrSummaryTrigger() {
+        Video film = com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse.card("movie", "tt1", "Farscape", "", "Film", 0f);
+        Video youtube = video("abc", "A video");
+
+        assertEquals(null, UtubotPanelController.findVideo(focusable(mActivity, film)));
+        assertSame(youtube, UtubotPanelController.findVideo(focusable(mActivity, youtube)));
+    }
+
     @After
     public void tearDown() {
         if (mController != null) {
