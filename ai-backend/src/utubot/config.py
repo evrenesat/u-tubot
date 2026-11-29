@@ -443,6 +443,12 @@ class StremioConfig(BaseModel):
 
     auth_url: str = Field(default="https://api.strem.io/api/login")
     datastore_url: str = Field(default="https://api.strem.io/api/datastoreGet")
+    # The owner's Stremio library is the "want to watch" and "watched" mirror of the films states
+    # (film_states.py). Writing back is a second, public Stremio endpoint on the same host: the auth
+    # key cannot be sent elsewhere, so the put path is pinned like the read (stremio-core
+    # ``DatastoreRequest::Write`` -> ``{"type":"DatastorePut","authKey","collection":"libraryItem",
+    # "items"}``, ``src/types/api/request.rs``).
+    datastore_put_url: str = Field(default="https://api.strem.io/api/datastorePut")
     addon_collection_url: str = Field(default="https://api.strem.io/api/addonCollectionGet")
     # the catalog rows of the user's add-ons (stremio_catalogs.py)
     max_catalog_bytes: int = Field(default=2 * 1024 * 1024, ge=65536)
@@ -910,6 +916,9 @@ class UserPolicy(BaseModel):
     captions_translate_to: str | None = Field(None, max_length=MAX_LANGUAGE_CHARS)
     update_checks: bool = True
     cut_mode: Literal["quick", "watched"] | None = None
+    # Sync the films library states (want to watch, watched) with the owner's Stremio library.
+    # `None` follows the server default; `false` makes the u·tubot server the only truth.
+    stremio_sync: bool | None = None
 
     @field_validator("captions_translate_to")
     @classmethod

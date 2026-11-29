@@ -18,15 +18,19 @@ Endpoints:
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from .film_stremio import FilmsStateStremioSync
 from .stremio import StremioClient
 from .stremio_catalogs import FilmsCatalogs
 from .stremio_library import STREMIO_SECRET, FilmsLibrary
 from .urlguard import system_resolver
+
+log = logging.getLogger(__name__)
 
 MAX_EMAIL_CHARS = 254
 MAX_PASSWORD_CHARS = 512
@@ -39,6 +43,7 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
     secrets = svc.secrets
     library = FilmsLibrary(svc)
     catalogs = FilmsCatalogs(svc)
+    states_sync = FilmsStateStremioSync(svc)
 
     def client() -> StremioClient:
         return StremioClient(
@@ -96,7 +101,8 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
         """The kept library (mapped items, Continue watching, counts) the TV syncs without a button.
 
         ``connected`` is false without a Stremio account. A connected account that was never read
-        is read once here.
+        is read once here. Reading it also runs the Stremio states sync (issue 351): Stremio's watch
+        state comes into the films store and the server's own changes go back to Stremio.
         """
         if not library.connected(user.name):
             return {"connected": False, "synced_at": None, "items": [], "continue": []}
@@ -109,6 +115,12 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
             except Exception as exc:  # noqa: BLE001
                 return stremio_error(exc)
 
+        try:
+            await states_sync.sync(user.name)
+        except Exception as exc:  # noqa: BLE001 - a sync failure must not hide the library
+            log.warning("stremio states sync failed: %s", exc.message if isinstance(exc, StremioError) else type(exc).__name__)
+
+        stored.pop("library", None)
         return {"connected": True, **stored}
 
     @app.get("/v1/films/catalogs")

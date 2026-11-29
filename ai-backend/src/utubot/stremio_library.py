@@ -57,7 +57,9 @@ def continue_json(entry: Any) -> dict[str, Any]:
 
 
 def build_payload(raw_library: Any) -> dict[str, Any]:
-    """The stored shape of a library read: mapped items, Stremio's Continue watching, the counts."""
+    """The stored shape of a library read: mapped items, Stremio's Continue watching, the counts, and the
+    raw ``libraryItem`` list (``library``) the states sync reuses to derive ``want_to_watch`` from each
+    item's ``removed`` flag without a second fetch."""
     items, unmapped = map_library(raw_library)
     cont = continue_watching(raw_library)
 
@@ -68,6 +70,7 @@ def build_payload(raw_library: Any) -> dict[str, Any]:
         "unmapped": unmapped,
         "items": [item_json(item) for item in items],
         "continue": [continue_json(entry) for entry in cont],
+        "library": raw_library if isinstance(raw_library, list) else [],
     }
 
 

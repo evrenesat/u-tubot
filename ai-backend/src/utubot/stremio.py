@@ -475,6 +475,35 @@ class StremioClient:
 
         return result
 
+    async def put_library_items(self, auth_key: str, items: list[dict[str, Any]]) -> list[Any]:
+        """Write libraryItem updates to the owner's Stremio library (``datastorePut``).
+
+        stremio-core ``DatastoreRequest::Write`` (``src/types/api/request.rs``, serialized as
+        ``{"type":"DatastorePut","authKey","collection":"libraryItem","items"}``) answered with an
+        ``APIResult`` whose ``result`` carries the stored items back (their ``_id`` and ``_mtime``,
+        so the caller can tell a write it made apart from a later Stremio edit). The items are the
+        u·tubot mirror of the films states: ``want_to_watch`` is the libraryItem's ``removed`` flag
+        (``false`` to add, ``true`` to remove), ``watched`` is ``state.timesWatched`` /
+        ``state.flaggedWatched`` (a movie) or the series ``state.watched`` bitfield "where supported".
+        """
+        if not items:
+            return []
+
+        result = await self._post(
+            self.cfg.datastore_put_url,
+            {
+                "type": "DatastorePut",
+                "authKey": auth_key,
+                "collection": LIBRARY_COLLECTION,
+                "items": items,
+            },
+            limit=self.cfg.max_library_bytes,
+            too_large="The Stremio library write was too large.",
+        )
+
+        stored = result.get("libraryItem") if isinstance(result, dict) else result
+        return stored if isinstance(stored, list) else [stored] if stored else []
+
     async def addon_collection(self, auth_key: str) -> list[dict[str, Any]]:
         """The raw add-on descriptors of the account, in the order Stremio shows them.
 
