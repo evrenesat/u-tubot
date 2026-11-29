@@ -62,6 +62,7 @@ public class FilmsHomeActivity extends Activity {
     private TextView mImportButton;
     private EditText mSearch;
     private boolean mInitialFocusDone;
+    private boolean mKeyPressed;
     private boolean mFocusOnRetry;
     private boolean mImporting;
     private boolean mDestroyed;
@@ -258,18 +259,31 @@ public class FilmsHomeActivity extends Activity {
         });
     }
 
+    /**
+     * The synced Continue watching row can arrive after another row took the first focus: it still gets it,
+     * unless the viewer has already pressed a key on this screen.
+     */
     private void focusFirstWhenEmpty() {
-        if (mInitialFocusDone) {
+        if (mInitialFocusDone && mKeyPressed) {
             return;
         }
 
         if (mContinueSlot.getChildCount() > 0) {
             mInitialFocusDone = true;
             focusFirstCard(mContinueSlot.getChildAt(1));
-        } else if (mMyListSlot.getChildCount() > 0) {
+        } else if (!mInitialFocusDone && mMyListSlot.getChildCount() > 0) {
             mInitialFocusDone = true;
             focusFirstCard(mMyListSlot.getChildAt(1));
         }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+            mKeyPressed = true;
+        }
+
+        return super.dispatchKeyEvent(event);
     }
 
     private void showMyList() {
