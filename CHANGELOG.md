@@ -7,8 +7,6 @@ release key; the certificate SHA-256 is in each release's notes on GitHub. User-
 
 ## Unreleased
 
-## Unreleased
-
 - Accounts and services (Account page, web UI): set your Real-Debrid API token and the stream add-on address (Torrentio, Comet
   or MediaFusion); the token may be part of it. It is sent to your TV, encrypted on the server, and the TV puts it in the add-on
   address and the Real-Debrid client. The server never uses your Real-Debrid token — it goes only from your TV. The page shows only
