@@ -25,7 +25,7 @@ public final class UtubotFilmTitle {
     private static final Pattern EPISODE_X = Pattern.compile("(?i)(?<![a-z0-9])(\\d{1,2})x(\\d{2,3})(?![0-9a-z])");
     private static final Pattern YEAR = Pattern.compile("(?<![0-9])((?:19|20)\\d{2})(?![0-9])");
     private static final Pattern RESOLUTION = Pattern.compile("(?i)(?<![a-z0-9])(2160|1440|1080|720|576|480)[pi](?![a-z0-9])|(?<![a-z0-9])(4k|uhd)(?![a-z0-9])");
-    private static final Pattern EMOJI_SIZE = Pattern.compile("💾\\s*([0-9]+(?:[.,][0-9]+)?)\\s*(GB|MB)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern EMOJI_SIZE = Pattern.compile("💾\\s*([0-9]+(?:[.,][0-9]+)?)\\s*(TB|GB|MB)", Pattern.CASE_INSENSITIVE);
 
     private UtubotFilmTitle() {
     }
@@ -181,7 +181,7 @@ public final class UtubotFilmTitle {
         return matcher.group(1) != null ? matcher.group(1) + "p" : "4K";
     }
 
-    private static long sizeFromName(String name) {
+    static long sizeFromName(String name) {
         Matcher matcher = EMOJI_SIZE.matcher(name);
 
         if (!matcher.find()) {
@@ -190,7 +190,10 @@ public final class UtubotFilmTitle {
 
         double value = Double.parseDouble(matcher.group(1).replace(',', '.'));
 
-        return Math.round(value * ("GB".equalsIgnoreCase(matcher.group(2)) ? GIB : MIB));
+        String unit = matcher.group(2).toUpperCase(Locale.ROOT);
+        long scale = "TB".equals(unit) ? GIB * KIB : "GB".equals(unit) ? GIB : MIB;
+
+        return Math.round(value * scale);
     }
 
     static String size(long bytes) {

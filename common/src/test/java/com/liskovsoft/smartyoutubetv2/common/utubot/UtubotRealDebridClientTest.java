@@ -331,4 +331,20 @@ public class UtubotRealDebridClientTest {
         assertTrue(client.resolvesToPlaceholder(new Stream("x", base() + "/resolve/x", 2160, 0)));
         assertFalse(client.resolvesToPlaceholder(new Stream("y", base() + "/ok/y", 2160, 0)));
     }
+
+    @Test
+    public void everyStreamRowShowsASizeWhenOneIsKnown() {
+        Stream bytes = new Stream("Movie 2160p", "https://h/a", 2160, 11L * 1024 * 1024 * 1024);
+        Stream described = new Stream("Torrentio 4k Movie 2160p \uD83D\uDCBE 61.4 GB", "https://h/b", 2160, 0);
+        Stream tera = new Stream("Remux \uD83D\uDCBE 1.2 TB", "https://h/c", 2160, 0);
+        Stream unknown = new Stream("Movie 1080p", "https://h/d", 1080, 0);
+
+        assertTrue(bytes.chipsLine().endsWith("11.0 GB"));
+        assertTrue(described.chipsLine().endsWith("61.4 GB"));
+        assertTrue(described.display().endsWith("[61.4 GB]"));
+        assertEquals(Math.round(1.2 * 1024L * 1024 * 1024 * 1024), tera.shownSizeBytes());
+        assertEquals(0, described.sizeBytes);
+        assertEquals(0, unknown.shownSizeBytes());
+        assertFalse(unknown.chipsLine().contains("GB"));
+    }
 }

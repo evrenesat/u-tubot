@@ -1,3 +1,9 @@
+## 2026-11-29 (file size on every stream row, reports check, #357 part 1)
+
+- Reports: the claim "uploads stopped after v0.3.83" does not hold. The server holds reports 12 to 39 from v0.3.82 to v0.3.96, the newest at 20:28 (`utubot reports list`), and its journal shows `POST /v1/device/reports` answered 200 for each. `ReportUploader` needs no change. What looked like silence: the 4K stalls are not crashes (`crashes=0 errors=0`); they sit in the events and in the `failures` of report 34 and 35 (stall watchdog, `reload_video`). The one real crash in them is a NullPointerException in `SubtitleManager.forceCenterAlignment` on a PGS cue (report 35, 19:18:35), which returns the viewer to the film details.
+- Sizes: a stream row showed a size only when the add-on gave `behaviorHints.videoSize`. `Stream.shownSizeBytes()` now falls back to the size the description states (`\uD83D\uDCBE 61.4 GB`, also MB and TB), used by the details list, the player Streams dialog, the cut stream question and `display()`. `sizeBytes` itself is unchanged because cut release keys are made from it. A stream whose add-on says no size at all still shows none.
+- Tests: `UtubotRealDebridClientTest.everyStreamRowShowsASizeWhenOneIsKnown`.
+
 ## 2026-11-29 (cut picker: Watch the full version, the active cut marked, a Cut chip, #348)
 
 - While a cut is on, the first row of the picker is "Watch the full version": one press takes the cut off (`UtubotCutController.watchFullVersion`) and the playback stays where it is. The row of the active cut has a check, a bold title and "Playing now" under it (the "(on)" suffix is gone) and is the focused row when the picker opens (`AppDialogPresenter.setFocusedItem`). Films and YouTube videos alike.
