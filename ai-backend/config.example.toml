@@ -251,12 +251,12 @@ max_tokens = 2000
 # fps_tolerance = 0.01             # subtitle and stream frame rates may differ by this fraction
 # apply_tolerance_ms = 30000       # a film cut applies to a stream this close in length
 
-# The owner's Stremio account: log in (api/auth) and read the library (datastoreGet on libraryItem)
+# The owner's Stremio account: log in (api/login) and read the library (datastoreGet on libraryItem)
 # to import the watchlist and the resume/watched state into the films screens. The server keeps only
 # the returned auth key (encrypted, secretstore); the password never leaves the login call.
 # [films.stremio]
-# auth_url = "https://stremio.com/api/auth"
-# datastore_url = "https://lib.stremio.com/api/datastoreGet"
+# auth_url = "https://api.strem.io/api/login"
+# datastore_url = "https://api.strem.io/api/datastoreGet"
 # timeout_s = 20.0
 # max_library_bytes = 8388608      # the library answer is held to this size
 

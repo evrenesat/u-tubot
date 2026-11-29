@@ -1,9 +1,14 @@
-"""The Stremio account: log in, read the library, and map it to u·tubot films and episodes."""
+"""The Stremio account: log in, read the library, and map it to u·tubot films and episodes.
+
+The fixtures follow the public stremio-core types (``AuthRequest::Login``, ``AuthResponse``,
+``APIResult``, ``DatastoreRequest``, ``LibraryItem``, ``WatchedField``); no real account is used.
+"""
 
 from __future__ import annotations
 
 import base64
 import json
+import zlib
 
 import httpx
 import pytest
@@ -17,79 +22,136 @@ from utubot.stremio import (
     map_library,
     parse_episode_id,
     parse_library,
-    parse_watched_key,
+    parse_watched_field,
+    watched_episodes,
 )
 
-AUTH_URL = "https://stremio.com/api/auth"
-DATASTORE_URL = "https://lib.stremio.com/api/datastoreGet"
+AUTH_URL = "https://api.strem.io/api/login"
+DATASTORE_URL = "https://api.strem.io/api/datastoreGet"
+SERIES = "tt0944947"
+MOVIE = "tt0111161"
 
 
 def cfg() -> StremioConfig:
     return StremioConfig(auth_url=AUTH_URL, datastore_url=DATASTORE_URL)
 
 
-def b64url(text: str) -> str:
-    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+def watched_field(anchor: str, anchor_length: int, set_bits: list[int]) -> str:
+    """A stremio-core ``WatchedField``: ``anchor:length:base64(zlib(bitfield))``."""
+    bits = bytearray((max(set_bits, default=0) // 8) + 1)
+    for index in set_bits:
+        bits[index // 8] |= 1 << (index % 8)
+    packed = base64.b64encode(zlib.compress(bytes(bits))).decode()
+    return f"{anchor}:{anchor_length}:{packed}"
+
+
+def library_item(item_id: str, kind: str, name: str, **state) -> dict:
+    """A recorded-shape ``libraryItem`` entry as ``datastoreGet`` returns it."""
+    base_state = {
+        "lastWatched": "2026-11-20T19:30:00.000Z",
+        "timeWatched": 0,
+        "timeOffset": 0,
+        "overallTimeWatched": 0,
+        "timesWatched": 0,
+        "flaggedWatched": 0,
+        "duration": 0,
+        "video_id": None,
+        "watched": None,
+        "noNotif": False,
+    }
+    return {
+        "_id": item_id,
+        "name": name,
+        "type": kind,
+        "poster": "https://images.example.com/poster.jpg",
+        "posterShape": "poster",
+        "removed": False,
+        "temp": False,
+        "_ctime": "2026-01-02T10:00:00.000Z",
+        "_mtime": "2026-11-20T19:30:00.000Z",
+        "state": {**base_state, **state},
+        "behaviorHints": {"defaultVideoId": None, "hasScheduledVideos": False},
+    }
 
 
 class Login:
-    """A fake Stremio auth endpoint: a successful answer, or a failure to configure."""
+    """A fake Stremio login endpoint: a ``result`` answer, or an ``error`` answer."""
 
-    def __init__(self, status: str = "OK", auth: str = "the-auth-key", error: object = None):
+    def __init__(self, auth: str = "the-auth-key", error: dict | None = None):
         self.seen: dict | None = None
-        self.response = {"status": status, "auth": auth}
-        if error is not None:
-            self.response["error"] = error
+        self.url: str | None = None
+        self.method: str | None = None
+        user = {"_id": "u1", "email": "owner@example.com", "fbId": None}
+        self.response = {"error": error} if error else {"result": {"authKey": auth, "user": user}}
 
     def transport(self):
         def handler(request: httpx.Request) -> httpx.Response:
             self.seen = json.loads(request.content)
+            self.method = request.method
+            self.url = str(request.url)
             return httpx.Response(200, json=self.response)
 
         return httpx.MockTransport(handler)
 
 
 class Library:
-    """A fake Stremio datastore endpoint."""
+    """A fake Stremio ``datastoreGet`` endpoint."""
 
-    def __init__(self, payload: dict):
-        self.seen_query: dict | None = None
-        self.inner = json.dumps(payload).encode()
+    def __init__(self, items: list[dict]):
+        self.seen: dict | None = None
+        self.method: str | None = None
+        self.items = items
 
     def transport(self):
         def handler(request: httpx.Request) -> httpx.Response:
-            self.seen_query = dict(
-                pair.split("=", 1) for pair in request.url.query.decode().split("&")
-            )
-            return httpx.Response(
-                200,
-                json={"payload": b64url(self.inner.decode()), "signature": "sig"},
-            )
+            self.seen = json.loads(request.content)
+            self.method = request.method
+            return httpx.Response(200, json={"result": self.items})
 
         return httpx.MockTransport(handler)
 
 
+class TestConfig:
+    def test_the_defaults_point_at_the_real_api_host(self):
+        defaults = StremioConfig()
+        assert defaults.auth_url == "https://api.strem.io/api/login"
+        assert defaults.datastore_url == "https://api.strem.io/api/datastoreGet"
+
+
 class TestLogin:
-    async def test_login_returns_the_auth_key_and_sends_email_and_password(self):
+    async def test_login_posts_the_login_request_and_returns_the_auth_key(self):
         fake = Login()
         client = StremioClient(cfg(), transport=fake.transport(), resolver=public)
         auth = await client.login("owner@example.com", "p@ss word 2")
         assert auth == "the-auth-key"
+        assert fake.method == "POST"
         assert fake.seen == {
-            "event": "login",
-            "payload": {"email": "owner@example.com", "password": "p@ss word 2"},
+            "type": "Login",
+            "email": "owner@example.com",
+            "password": "p@ss word 2",
+            "facebook": False,
         }
 
     async def test_a_login_error_reports_its_message(self):
-        fake = Login("Error", None, error={"message": "Wrong email or password."})
+        fake = Login(error={"message": "Wrong passphrase", "code": 2})
         client = StremioClient(cfg(), transport=fake.transport(), resolver=public)
         with pytest.raises(StremioError) as exc:
             await client.login("a@b.com", "nope")
-        assert exc.value.message == "Wrong email or password."
+        assert exc.value.message == "Wrong passphrase"
         assert exc.value.reason == "auth"
 
+    async def test_an_error_answer_with_a_http_error_status_is_still_an_auth_error(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(401, json={"error": {"message": "User not found", "code": 1}})
+
+        client = StremioClient(cfg(), transport=httpx.MockTransport(handler), resolver=public)
+        with pytest.raises(StremioError) as exc:
+            await client.login("a@b.com", "x")
+        assert exc.value.reason == "auth"
+        assert exc.value.message == "User not found"
+
     async def test_no_auth_key_is_a_login_failure(self):
-        fake = Login("OK", "")
+        fake = Login(auth="")
         client = StremioClient(cfg(), transport=fake.transport(), resolver=public)
         with pytest.raises(StremioError) as exc:
             await client.login("a@b.com", "x")
@@ -104,7 +166,7 @@ class TestLogin:
             await client.login("a@b.com", "x")
         assert exc.value.reason == "format"
 
-    async def test_a_http_failure_is_a_service_error_and_never_quotes_the_key(self):
+    async def test_a_http_failure_is_a_service_error(self):
         def handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(500, text="boom")
 
@@ -123,99 +185,213 @@ class TestLogin:
             await client.login("a@b.com", "x")
         assert exc.value.reason == "service"
 
+    async def test_the_default_host_passes_the_address_guard(self):
+        fake = Login()
+        client = StremioClient(StremioConfig(), transport=fake.transport(), resolver=public)
+        assert await client.login("a@b.com", "x") == "the-auth-key"
+        assert fake.url is not None and "/api/login" in fake.url
+
 
 class TestLibrary:
-    async def test_it_reads_the_library_with_the_auth_key_and_decodes_the_payload(self):
-        payload = {"libraryItem": {"tt0111161": {"type": "movie", "name": "Shawshank"}}}
-        fake = Library(payload)
+    async def test_it_posts_the_datastore_get_request_with_the_auth_key(self):
+        items = [library_item(MOVIE, "movie", "Shawshank")]
+        fake = Library(items)
         client = StremioClient(cfg(), transport=fake.transport(), resolver=public)
         result = await client.library("the-auth-key")
-        assert result == payload
-        query = fake.seen_query
-        assert query["auth"] == "the-auth-key"
-        # The payload is the read of the libraryItem key.
-        assert json.loads(base64.urlsafe_b64decode(query["payload"] + "==")) == {
-            "op": "read",
-            "key": "libraryItem",
+        assert result == items
+        assert fake.method == "POST"
+        assert fake.seen == {
+            "authKey": "the-auth-key",
+            "collection": "libraryItem",
+            "ids": [],
+            "all": True,
         }
 
-    async def test_a_datastore_error_is_a_service_error(self):
+    async def test_a_bad_key_error_is_an_auth_error(self):
         def handler(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(401, text="unauthorized")
+            return httpx.Response(
+                200, json={"error": {"message": "Session does not exist", "code": 1}}
+            )
 
         client = StremioClient(cfg(), transport=httpx.MockTransport(handler), resolver=public)
         with pytest.raises(StremioError) as exc:
             await client.library("bad-key")
+        assert exc.value.reason == "auth"
+
+    async def test_a_result_that_is_not_a_list_is_a_format_error(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"result": {"nope": 1}})
+
+        client = StremioClient(cfg(), transport=httpx.MockTransport(handler), resolver=public)
+        with pytest.raises(StremioError) as exc:
+            await client.library("k")
+        assert exc.value.reason == "format"
+
+    async def test_a_datastore_http_error_is_a_service_error(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(503, text="down")
+
+        client = StremioClient(cfg(), transport=httpx.MockTransport(handler), resolver=public)
+        with pytest.raises(StremioError) as exc:
+            await client.library("k")
         assert exc.value.reason == "service"
 
 
-class TestMapping:
-    async def test_a_movie_maps_to_its_resume_position(self):
+class TestWatchedField:
+    def test_it_decodes_the_anchor_and_the_bits(self):
+        field = parse_watched_field(watched_field("tt0944947:1:5", 5, [0, 1, 4]))
+        assert field is not None
+        assert field.anchor_video == "tt0944947:1:5"
+        assert field.anchor_length == 5
+        assert [field.get(i) for i in range(6)] == [True, True, False, False, True, False]
+
+    def test_garbage_is_not_a_field(self):
+        assert parse_watched_field(None) is None
+        assert parse_watched_field("") is None
+        assert parse_watched_field("tt1:1") is None
+        assert parse_watched_field("tt1:x:AAAA") is None
+        assert parse_watched_field("tt1:1:not base64!") is None
+        assert parse_watched_field("tt1:1:" + base64.b64encode(b"not zlib").decode()) is None
+
+    def test_season_one_from_the_first_episode_maps_every_set_bit(self):
         item = parse_library(
-            {
-                "libraryItem": {
-                    "tt0111161": {"type": "movie", "name": "Shawshank", "timeOffset": 5400}
-                }
-            }
+            [
+                library_item(
+                    SERIES,
+                    "series",
+                    "GoT",
+                    watched=watched_field(f"{SERIES}:1:5", 5, [0, 1, 4]),
+                )
+            ]
         )[0]
-        mapped = map_item(item)
-        assert len(mapped) == 1
-        entry = mapped[0]
-        assert entry.id == "tt0111161"
+        assert watched_episodes(item) == {(1, 1), (1, 2), (1, 5)}
+
+    def test_a_later_season_anchor_proves_only_the_anchor(self):
+        # Index 12 is not "episode 3" of season 2: the earlier seasons' lengths are unknown.
+        item = parse_library(
+            [
+                library_item(
+                    SERIES,
+                    "series",
+                    "GoT",
+                    watched=watched_field(f"{SERIES}:2:3", 13, [0, 1, 12]),
+                )
+            ]
+        )[0]
+        assert watched_episodes(item) == {(2, 3)}
+
+    def test_an_unset_anchor_bit_or_foreign_anchor_proves_nothing(self):
+        unset = parse_library(
+            [library_item(SERIES, "series", "x", watched=watched_field(f"{SERIES}:2:3", 13, [0]))]
+        )[0]
+        foreign = parse_library(
+            [library_item(SERIES, "series", "x", watched=watched_field("tt9999999:1:2", 2, [1]))]
+        )[0]
+        assert watched_episodes(unset) == set()
+        assert watched_episodes(foreign) == set()
+
+
+class TestMapping:
+    def test_a_movie_maps_to_its_resume_position(self):
+        item = parse_library(
+            [library_item(MOVIE, "movie", "Shawshank", timeOffset=5_400_000, duration=8_520_000)]
+        )[0]
+        (entry,) = map_item(item)
+        assert entry.id == MOVIE
         assert entry.type == "movie"
         assert entry.position_ms == 5_400_000
         assert entry.watched is False
+        assert entry.last_watched == "2026-11-20T19:30:00.000Z"
+        assert entry.poster == "https://images.example.com/poster.jpg"
 
-    async def test_a_series_maps_every_watched_episode_and_the_resume(self):
+    def test_a_played_movie_is_watched(self):
+        item = parse_library([library_item(MOVIE, "movie", "Shawshank", timesWatched=1)])[0]
+        assert map_item(item)[0].watched is True
+        flagged = parse_library([library_item(MOVIE, "movie", "Shawshank", flaggedWatched=1)])[0]
+        assert map_item(flagged)[0].watched is True
+
+    def test_a_series_maps_watched_episodes_and_the_resume_episode(self):
         item = parse_library(
-            {
-                "libraryItem": {
-                    "tt0944947": {
-                        "type": "series",
-                        "name": "Game of Thrones",
-                        "timeOffset": 3450,
-                        "watched": {"S1E1": 1.0, "S1E2": 0.2, "S1E3": 0.95},
-                        "watchedAnyway": {"S1E5": True},
-                    }
-                }
-            }
+            [
+                library_item(
+                    SERIES,
+                    "series",
+                    "Game of Thrones",
+                    timeOffset=3_450_000,
+                    duration=3_600_000,
+                    video_id=f"{SERIES}:1:3",
+                    watched=watched_field(f"{SERIES}:1:2", 2, [0, 1]),
+                )
+            ]
         )[0]
-        mapped = map_item(item)
-        ids = {m.id for m in mapped}
-        # Every episode in the two maps (S1E2 is below the watched share, so it is not watched) plus
-        # the series-level resume entry from timeOffset.
-        assert ids == {
-            "tt0944947:1:1",
-            "tt0944947:1:2",
-            "tt0944947:1:3",
-            "tt0944947:1:5",
-            "tt0944947",
-        }
-        by_id = {m.id: m for m in mapped}
-        assert by_id["tt0944947:1:1"].watched is True
-        assert by_id["tt0944947:1:2"].watched is False
-        assert by_id["tt0944947:1:5"].watched is True  # watchedAnyway
-        assert by_id["tt0944947"].position_ms == 3_450_000
+        by_id = {m.id: m for m in map_item(item)}
+        assert set(by_id) == {f"{SERIES}:1:1", f"{SERIES}:1:2", f"{SERIES}:1:3"}
+        assert by_id[f"{SERIES}:1:1"].watched is True
+        assert by_id[f"{SERIES}:1:2"].watched is True
+        resume = by_id[f"{SERIES}:1:3"]
+        assert resume.watched is False
+        assert resume.position_ms == 3_450_000
+        assert (resume.season, resume.episode) == (1, 3)
+        assert resume.title_id == SERIES
 
-    async def test_map_library_counts_the_unmapped_items(self):
-        payload = {
-            "libraryItem": {
-                "tt0111161": {"type": "movie", "name": "Shawshank", "timeOffset": 100},
-                "tt0944947": {"type": "series", "name": "GoT", "watched": {"S1E1": 1.0}},
-                "local123": {"type": "movie", "name": "A Local File"},
-            }
-        }
+    def test_a_resume_on_an_already_watched_episode_keeps_both(self):
+        item = parse_library(
+            [
+                library_item(
+                    SERIES,
+                    "series",
+                    "GoT",
+                    timeOffset=60_000,
+                    video_id=f"{SERIES}:1:2",
+                    watched=watched_field(f"{SERIES}:1:2", 2, [0, 1]),
+                )
+            ]
+        )[0]
+        by_id = {m.id: m for m in map_item(item)}
+        assert by_id[f"{SERIES}:1:2"].watched is True
+        assert by_id[f"{SERIES}:1:2"].position_ms == 60_000
+
+    def test_the_one_millisecond_offset_after_advancing_is_no_resume(self):
+        item = parse_library(
+            [library_item(SERIES, "series", "GoT", timeOffset=1, video_id=f"{SERIES}:1:4")]
+        )[0]
+        assert map_item(item) == []
+
+    def test_a_series_without_an_episode_video_id_resumes_at_series_level(self):
+        item = parse_library(
+            [library_item(SERIES, "series", "GoT", timeOffset=90_000, video_id=SERIES)]
+        )[0]
+        (entry,) = map_item(item)
+        assert entry.id == SERIES
+        assert entry.position_ms == 90_000
+        assert entry.is_episode is False
+
+    def test_removed_items_and_malformed_entries_are_left_out(self):
+        removed = library_item(MOVIE, "movie", "Gone")
+        removed["removed"] = True
+        items = parse_library(
+            [removed, "junk", {"name": "no id"}, library_item(MOVIE, "movie", "")]
+        )
+        assert items == []
+
+    def test_map_library_counts_the_unmapped_items(self):
+        payload = [
+            library_item(MOVIE, "movie", "Shawshank", timeOffset=100_000),
+            library_item(SERIES, "series", "GoT", video_id=f"{SERIES}:1:1", timeOffset=5_000),
+            library_item("kitsu:1234", "series", "An Anime"),
+            library_item("local123", "movie", "A Local File"),
+            library_item("tt7654321", "other", "Odd"),
+        ]
         mapped, unmapped = map_library(payload)
-        assert unmapped == 1  # the non-IMDb id
-        assert any(m.id == "tt0111161" for m in mapped)
+        assert unmapped == 3
+        assert {m.id for m in mapped} == {MOVIE, f"{SERIES}:1:1"}
+
+    def test_map_library_of_a_non_list_is_empty(self):
+        assert map_library({"libraryItem": {}}) == ([], 0)
 
 
 class TestIds:
     def test_parse_episode_id_splits_a_series_id_and_leaves_a_movie(self):
         assert parse_episode_id("tt0944947:1:2") == ("tt0944947", 1, 2)
         assert parse_episode_id("tt0111161") is None
-
-    def test_parse_watched_key_reads_s_e_numbers(self):
-        assert parse_watched_key("S1E12") == (1, 12)
-        assert parse_watched_key("s2e4") == (2, 4)
-        assert parse_watched_key("nope") is None
+        assert parse_episode_id("") is None
