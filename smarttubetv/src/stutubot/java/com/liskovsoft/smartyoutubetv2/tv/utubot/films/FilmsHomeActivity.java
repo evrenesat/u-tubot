@@ -392,8 +392,7 @@ public class FilmsHomeActivity extends Activity {
         setStatus("");
         mIo.execute(() -> {
             try {
-                List<Item> found = new ArrayList<>(mCatalog.search(UtubotRealDebridClient.TYPE_MOVIE, text));
-                found.addAll(mCatalog.search(UtubotRealDebridClient.TYPE_SERIES, text));
+                List<Item> found = mStremioClient.search(text);
                 mHandler.post(() -> showResults(text, found));
             } catch (Exception e) {
                 Log.w(TAG, "Search failed: " + e.getMessage());
@@ -436,12 +435,33 @@ public class FilmsHomeActivity extends Activity {
 
         setStatus("");
         mResultsSlot.addView(FilmsUi.rowHeader(this, "Search results for \"" + text + "\""));
-        View row = row(cards(found, true));
-        mResultsSlot.addView(row);
+
+        // The add-ons' results come in their order; split them into the Movies and Series rows, keeping that order
+        List<Item> movies = new ArrayList<>();
+        List<Item> series = new ArrayList<>();
+        for (Item item : found) {
+            if (item.isSeries()) {
+                series.add(item);
+            } else {
+                movies.add(item);
+            }
+        }
+
+        View firstRow = null;
+        if (!movies.isEmpty()) {
+            View row = row(cards(movies, true));
+            mResultsSlot.addView(row);
+            firstRow = row;
+        }
+        if (!series.isEmpty()) {
+            mResultsSlot.addView(row(cards(series, true)));
+        }
         mResultsSlot.addView(searchYouTubeEntry(text));
         // The first result owns the focus; a row loading later never takes it away
         mInitialFocusDone = true;
-        focusFirstCard(row);
+        if (firstRow != null) {
+            focusFirstCard(firstRow);
+        }
     }
 
     private void loadRow(String type, String catalog, String header, boolean takeFocus) {

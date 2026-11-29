@@ -237,4 +237,91 @@ public class UtubotStremioClientTest {
         assertEquals(0, result.items.size());
         assertTrue(result.items.isEmpty());
     }
+
+    @Test
+    public void searchReadsTheAddonsInTheirOrder() throws Exception {
+        AtomicReference<String> query = new AtomicReference<>();
+        mServer.on("/v1/films/search", request -> {
+            query.set(request.query);
+            return new TinyHttpServer.Response(200, "{\"items\":["
+                    + "{\"id\":\"tt101\",\"type\":\"movie\",\"name\":\"Film One\",\"poster\":\"http://p/1.jpg\",\"year\":\"2020\"},"
+                    + "{\"id\":\"tt102\",\"type\":\"series\",\"name\":\"Show One\",\"poster\":\"http://p/2.jpg\",\"year\":\"2021\"},"
+                    + "{\"id\":\"tt103\",\"type\":\"movie\",\"name\":\"Film Two\",\"poster\":\"\",\"year\":\"2019\"}],"
+                    + "\"has_more\":false}");
+        });
+
+        List<UtubotFilmsCatalog.Item> found = client().search("dexter");
+
+        assertTrue(query.get().contains("search=dexter"));
+        assertEquals(3, found.size());
+        assertEquals("tt101", found.get(0).id);
+        assertEquals("movie", found.get(0).type);
+        assertEquals("Film One", found.get(0).name);
+        assertEquals("2020", found.get(0).year);
+        assertEquals("http://p/1.jpg", found.get(0).poster);
+        assertFalse(found.get(0).isSeries());
+        assertTrue(found.get(1).isSeries());
+        assertEquals("tt103", found.get(2).id);
+        assertEquals("", found.get(2).poster);
+        assertEquals(0, found.get(0).episodes.size());
+    }
+
+    @Test
+    public void searchCarriesTheDeviceTokenAndUsesAGet() throws Exception {
+        AtomicReference<String> auth = new AtomicReference<>();
+        mServer.on("/v1/films/search", request -> {
+            auth.set(request.headers.get("authorization"));
+            mMethod.set(request.method);
+            mPath.set(request.path);
+            return new TinyHttpServer.Response(200, "{\"items\":[],\"has_more\":false}");
+        });
+
+        client().search("dexter");
+
+        assertEquals("Bearer the-token", auth.get());
+        assertEquals("GET", mMethod.get());
+        assertEquals("/v1/films/search", mPath.get());
+    }
+
+    @Test
+    public void searchOfAnEmptyResultHasNoItems() throws Exception {
+        mServer.on("/v1/films/search", request -> new TinyHttpServer.Response(200, "{\"items\":[],\"has_more\":false}"));
+
+        List<UtubotFilmsCatalog.Item> found = client().search("dexter");
+
+        assertTrue(found.isEmpty());
+    }
+
+    @Test
+    public void searchWithoutItemsIsEmpty() throws Exception {
+        mServer.on("/v1/films/search", request -> new TinyHttpServer.Response(200, "{\"has_more\":false}"));
+
+        List<UtubotFilmsCatalog.Item> found = client().search("dexter");
+
+        assertTrue(found.isEmpty());
+    }
+
+    @Test
+    public void searchOfANonSuccessfulAnswerFails() throws Exception {
+        mServer.on("/v1/films/search", request -> new TinyHttpServer.Response(400, "not connected"));
+
+        try {
+            client().search("dexter");
+            fail("expected an IOException");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("HTTP 400"));
+        }
+    }
+
+    @Test
+    public void searchOfAnAnswerThatIsNotJsonFails() throws Exception {
+        mServer.on("/v1/films/search", request -> new TinyHttpServer.Response(200, "<html>nope</html>"));
+
+        try {
+            client().search("dexter");
+            fail("expected an IOException");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("not readable"));
+        }
+    }
 }

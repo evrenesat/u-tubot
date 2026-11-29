@@ -22,7 +22,8 @@ import okhttp3.Response;
 
 /**
  * The u·tubot backend's Stremio library endpoints for the films watch: whether the owner's Stremio
- * account is connected ({@link #status}) and, on demand, the mapped library ({@link #importLibrary}).
+ * account is connected ({@link #status}), the mapped library ({@link #importLibrary}), and the owner's
+ * add-ons' search ({@link #search}).
  * The Stremio auth key never passes through here: the server logs in with it, imports on the
  * owner's behalf, and returns only the mapped titles.
  */
@@ -32,6 +33,7 @@ public class UtubotStremioClient {
     private static final String LIBRARY_PATH = "/v1/films/library";
     private static final String CATALOGS_PATH = "/v1/films/catalogs";
     private static final String CATALOG_PATH = "/v1/films/catalog";
+    private static final String SEARCH_PATH = "/v1/films/search";
     private static final String API_PREFIX = "/v1/films/stremio";
     private static final int TIMEOUT_MS = 20_000;
     private static final int POOL_MAX_IDLE = 5;
@@ -99,6 +101,34 @@ public class UtubotStremioClient {
             }
 
             return new CatalogPage(posters, root.optBoolean("has_more", false));
+        } catch (JSONException e) {
+            throw new IOException("The backend answer is not readable");
+        }
+    }
+
+    /** The owner's Stremio add-ons' search, in the order of the account's add-ons (`GET /v1/films/search`); the server asks each add-on that can search, so the result mixes the types of every add-on in that order */
+    public List<UtubotFilmsCatalog.Item> search(String text) throws IOException {
+        HttpUrl url = HttpUrl.parse(mBaseUrl + SEARCH_PATH);
+
+        if (url == null) {
+            throw new IOException("The backend address is not a valid web address");
+        }
+
+        Request request = new Request.Builder().url(url.newBuilder().addQueryParameter("search", text).build()).get().build();
+
+        try {
+            JSONObject root = new JSONObject(send(request));
+            JSONArray items = root.optJSONArray("items");
+            List<UtubotFilmsCatalog.Item> result = new ArrayList<>();
+
+            for (int i = 0; items != null && i < items.length(); i++) {
+                JSONObject item = items.getJSONObject(i);
+                result.add(new UtubotFilmsCatalog.Item(item.optString("type", TYPE_MOVIE), item.optString("id", ""),
+                        item.optString("name", ""), item.optString("year", ""), item.optString("poster", ""), "", "", "", "",
+                        new ArrayList<>()));
+            }
+
+            return result;
         } catch (JSONException e) {
             throw new IOException("The backend answer is not readable");
         }
