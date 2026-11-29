@@ -225,7 +225,7 @@ class UserProviders:
         key = row["api_key"]
         if not key and self._encrypting():
             key = self._store.get(user, PROVIDER_KEY) or ""
-        return (row["base_url"], key, row["model"]) if key else None
+        return (row["base_url"], key, row["model"] or "") if key else None
 
     def describe(self, user: str) -> dict[str, Any] | None:
         """What the UI can show for a user's upstream: the host, the pinned model (empty when the
@@ -238,7 +238,7 @@ class UserProviders:
         return {
             "host": _host_of(row["base_url"]),
             "key_sha256": row["api_key_hash"][:KEY_HASH_PREFIX],
-            "model": row["model"],
+            "model": row["model"] or "",
         }
 
     def list(self) -> list[str]:
