@@ -1,3 +1,12 @@
+## 2026-11-29 (Films is a real section of the main browse screen, #328 part b)
+
+- Cause of the second press: the rail item was an "app" (`openSectionApp`) that started `FilmsHomeActivity`; the section page behind it had nothing to show. Now Films is a `TYPE_ROW` section like the YouTube ones: focusing the rail item draws its rows at once (`BrowsePresenter.updateFilmsRows`): Continue watching first, then the library by type (Movies, Series), then a Search tile that opens the films search screen. The rows come from this TV's copy of the server's library (`UtubotFilmsBrowse`), and are drawn again when the no-button sync round changed it; a failed round shows its one plain line.
+- A poster (`Video.filmCard`) opens the film details screen; a long press opens no YouTube menu. The section is not cached like the YouTube ones (it is local data). `openSectionApp` and its hooks in both fragments are removed; `UtubotFilmsSection.open` stays for the settings entry.
+- Add-on catalog rows are part c.
+- Tests: `BrowsePresenterFilmsEntryTest` (rows at once with no activity, their order, a poster opens the details, the search tile, a long press), `:common:testStutubotDebugUnitTest` and `:smarttubetv:assembleStutubotDebug` pass.
+- Emulator (real ai-backend, paired TV, Stremio HTTP fixtures): `/tmp/utubot-films/shots9/b-1-films-focused-rows.png` (one focus on Films shows Continue watching and the library), `b-3b.png` (the search tile). One OK on a poster started `FilmDetailsActivity`.
+- Known gap: posters are portrait but the browse cards are the 16:9 YouTube cards, so they are cropped.
+
 ## 2026-11-29 (Stremio sync with no button, What's new loads, no uncached Real-Debrid streams, #328 part a, #330)
 
 - Sync: the "Sync Stremio" button is gone from the films home. The library is copied from the server when the films home opens and on the settings-sync cycle (unchanged). A failed round now shows one plain line (`UtubotFilmsLibrarySync.Outcome.notice`: not signed in, server not reachable, or try again), never a status code or the address; a round that was not due or an account that is not connected stays silent. The "connect your account" hint only comes from a successful status call that says "not connected".

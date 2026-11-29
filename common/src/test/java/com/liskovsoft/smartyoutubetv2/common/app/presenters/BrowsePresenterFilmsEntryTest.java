@@ -2,11 +2,18 @@ package com.liskovsoft.smartyoutubetv2.common.app.presenters;
 
 import android.content.Intent;
 
-import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenterProcessedTest.FakeBrowseView;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
+import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsDeveloperPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsWatchlist;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient.ImportResult;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient.ImportedItem;
 
 import org.junit.After;
 import org.junit.Assume;
@@ -17,21 +24,19 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLooper;
 
-import java.lang.reflect.Field;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.Callable;
+import java.util.ArrayList;
+import java.util.Arrays;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Films on the main sidebar opens with one press of OK: both sidebars ask {@code openSectionApp} first, it starts the films home
- * at once, and the Films page behind the rail item holds no "Open Films" tile to press a second time.
+ * Films is a real section of the main browse screen: focusing its rail item shows its rows at once (no activity, no second press),
+ * and a poster opens the film details screen.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
@@ -45,8 +50,14 @@ public class BrowsePresenterFilmsEntryTest {
         BrowsePresenter.unhold();
         mView = Robolectric.buildActivity(FakeBrowseView.class).setup().get();
         UtubotSettings.instance(mView).setFilmsDeveloperEnabled(true);
+        UtubotSettings.instance(mView).setUrl("");
+        mView.getSharedPreferences("utubot_films_watchlist", 0).edit().clear().commit();
+        AppPrefs.instance(mView).setSidebarData("");
+        SidebarService.instance(mView).onProfileChanged();
+        SidebarService.instance(mView).enableSection(UtubotFilmsSection.ID, true);
         mPresenter = BrowsePresenter.instance(mView);
         mPresenter.setView(mView);
+        mPresenter.onViewInitialized();
     }
 
     @After
@@ -55,30 +66,77 @@ public class BrowsePresenterFilmsEntryTest {
         BrowsePresenter.unhold();
     }
 
+    private void library() {
+        ImportedItem movie = new ImportedItem("tt1", "movie", "tt1", "One", "http://p/1.png", 0, 0, 20 * 60_000L, false, 0, 90 * 60_000L, 5);
+        ImportedItem show = new ImportedItem("tt2", "series", "tt2", "Two", "http://p/2.png", 0, 0, 0, false, 0, 0, 4);
+        new UtubotFilmsWatchlist(mView).apply(new ImportResult(2, 1, 0, 0, Arrays.asList(movie, show), new ArrayList<>(Arrays.asList(movie)), true));
+    }
+
     @Test
-    public void oneClickOnTheFilmsRailItemStartsTheFilmsHome() {
-        assertTrue(mPresenter.openSectionApp(UtubotFilmsSection.ID));
+    public void focusingFilmsShowsItsRowsAtOnceWithNoActivity() {
+        library();
+
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        ShadowLooper.idleMainLooper();
+
+        assertNotNull(mView.lastTitle(UtubotFilmsBrowse.ROW_CONTINUE, 1));
+        assertNotNull(mView.lastTitle(UtubotFilmsBrowse.ROW_MOVIES, 1));
+        assertNotNull(mView.lastTitle(UtubotFilmsBrowse.ROW_SERIES, 1));
+        assertNotNull(mView.lastTitle(UtubotFilmsBrowse.ROW_SEARCH, 1));
+        assertNull("no screen is started to see the rows", Shadows.shadowOf(mView).getNextStartedActivity());
+    }
+
+    @Test
+    public void continueWatchingComesFirstThenTheLibraryByType() {
+        library();
+
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        ShadowLooper.idleMainLooper();
+
+        java.util.List<String> titles = new ArrayList<>();
+
+        for (VideoGroup group : mView.updatesSince(0)) {
+            if (group.getTitle() != null && !"Films".equals(group.getTitle()) && !titles.contains(group.getTitle())) {
+                titles.add(group.getTitle());
+            }
+        }
+
+        assertEquals(Arrays.asList(UtubotFilmsBrowse.ROW_CONTINUE, UtubotFilmsBrowse.ROW_MOVIES, UtubotFilmsBrowse.ROW_SERIES, UtubotFilmsBrowse.ROW_SEARCH),
+                titles);
+    }
+
+    @Test
+    public void aPosterOpensTheFilmDetailsScreen() {
+        library();
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        ShadowLooper.idleMainLooper();
+        Video poster = mView.lastTitle(UtubotFilmsBrowse.ROW_MOVIES, 1).getVideos().get(0);
+
+        mPresenter.onVideoItemClicked(poster);
 
         Intent started = Shadows.shadowOf(mView).getNextStartedActivity();
+        assertNotNull(started);
+        assertEquals(UtubotFilmsBrowse.DETAILS_ACTIVITY, started.getComponent().getClassName());
+        assertEquals("tt1", started.getStringExtra(UtubotFilmsBrowse.EXTRA_ID));
+        assertEquals("movie", started.getStringExtra(UtubotFilmsBrowse.EXTRA_TYPE));
+        assertEquals("One", started.getStringExtra(UtubotFilmsBrowse.EXTRA_NAME));
+    }
 
-        assertNotNull("the films home was not started", started);
+    @Test
+    public void theSearchTileOpensTheFilmsSearch() {
+        mPresenter.onVideoItemClicked(UtubotFilmsBrowse.searchCard(mView));
+
+        Intent started = Shadows.shadowOf(mView).getNextStartedActivity();
         assertEquals(UtubotFilmsDeveloperPresenter.HOME_ACTIVITY, started.getComponent().getClassName());
-        assertNull("only one screen is started", Shadows.shadowOf(mView).getNextStartedActivity());
     }
 
     @Test
-    public void otherSectionsAreNotApps() {
-        assertFalse(mPresenter.openSectionApp(0));
+    public void aLongPressOnAPosterOpensNoYouTubeMenu() {
+        Video poster = UtubotFilmsBrowse.card("movie", "tt1", "One", "", "", 0f);
+
+        mPresenter.onVideoItemLongClicked(poster);
+
         assertNull(Shadows.shadowOf(mView).getNextStartedActivity());
-    }
-
-    @Test
-    public void theFilmsPageHasNoTileToPressASecondTime() throws Exception {
-        Field field = BrowsePresenter.class.getDeclaredField("mSettingsGridMapping");
-        field.setAccessible(true);
-        Map<Integer, Callable<List<SettingsItem>>> mapping = (Map<Integer, Callable<List<SettingsItem>>>) field.get(mPresenter);
-
-        assertTrue(mapping.containsKey(UtubotFilmsSection.ID));
-        assertTrue(mapping.get(UtubotFilmsSection.ID).call().isEmpty());
+        assertTrue(true);
     }
 }

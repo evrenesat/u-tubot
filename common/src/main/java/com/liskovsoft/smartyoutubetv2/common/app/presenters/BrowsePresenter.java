@@ -11,6 +11,7 @@ import com.liskovsoft.mediaserviceinterfaces.oauth.Account;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.mediaserviceinterfaces.data.ItemGroup;
 import com.liskovsoft.sharedutils.helpers.Helpers;
+import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.sharedutils.locale.LocaleUtility;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.rx.RxHelper;
@@ -60,7 +61,11 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SectionFilterData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBrowseCache;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsLibrarySync;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsWatchlist;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxOpen;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
@@ -374,7 +379,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
              mSectionsMapping.put(UtubotInboxSection.ID, inbox);
 
              mSectionsMapping.put(UtubotFilmsSection.ID, new BrowseSection(UtubotFilmsSection.ID,
-                     getContext().getString(R.string.utubot_films_title), BrowseSection.TYPE_SETTINGS_GRID, R.drawable.icon_playlist));
+                     getContext().getString(R.string.utubot_films_title), BrowseSection.TYPE_ROW, R.drawable.icon_playlist, false));
          }
 
         if (getSidebarService().isSettingsSectionEnabled()) {
@@ -490,10 +495,6 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private void initSettingsGridMapping() {
         mSettingsGridMapping.put(MediaGroup.TYPE_SETTINGS, () -> mDataSourcePresenter.getSettingItems(getContext()));
 
-        if (UtubotSettings.isBuiltIn()) {
-            // Films is an app of its own: one OK on the rail item opens it (openSectionApp), so its page holds no "Open Films" tile
-            mSettingsGridMapping.put(UtubotFilmsSection.ID, Collections::emptyList);
-        }
     }
 
     private void initLocalGridMapping() {
@@ -725,6 +726,12 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return;
         }
 
+        // A poster of the Films section opens the film details screen (or the films search)
+        if (item.filmCard != null) {
+            UtubotFilmsBrowse.onClicked(getContext(), item);
+            return;
+        }
+
         // A Processed tile is about what was processed: it opens with its HQ captions selected, and the player's cut controller
         // offers a ready cut as it does at any video start (#64)
         if (UtubotProcessedOpen.isProcessed(item)) {
@@ -919,8 +926,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
     @Override
     public void onVideoItemLongClicked(Video item) {
-        if (getContext() == null) {
-            return;
+        if (getContext() == null || item.filmCard != null) {
+            return; // the YouTube video menu has nothing for a poster
         }
 
         if (belongsToChannelUploads(item)) { // We need to be sure we exactly on Channels section
@@ -1047,19 +1054,6 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         updateCurrentSection();
         restoreSelectedItems(); // Don't place anywhere else
-    }
-
-    /**
-     * A rail click on a section that is an app of its own (Films): opens it. False for every other section.
-     */
-    public boolean openSectionApp(int sectionId) {
-        if (sectionId != UtubotFilmsSection.ID || !UtubotSettings.isBuiltIn()) {
-            return false;
-        }
-
-        UtubotFilmsSection.open(getContext());
-
-        return true;
     }
 
     @Override
@@ -1367,7 +1361,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     }
 
     private boolean isCacheableSection(BrowseSection section) {
-        if (section == null || section.getId() == MediaGroup.TYPE_HIDDEN_VIDEOS || mLocalGridMappings.containsKey(section.getId())) {
+        if (section == null || section.getId() == MediaGroup.TYPE_HIDDEN_VIDEOS || section.getId() == UtubotFilmsSection.ID || mLocalGridMappings.containsKey(section.getId())) {
             return false;
         }
 
@@ -1542,6 +1536,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                     break;
                 }
 
+                if (section.getId() == UtubotFilmsSection.ID) {
+                    updateFilmsRows(section);
+                    break;
+                }
+
                 Observable<List<MediaGroup>> groups = mRowMapping.get(section.getId());
                 updateVideoRows(section, groups, section.isAuthOnly());
                 break;
@@ -1574,6 +1573,55 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         getView().updateSection(videoGroup);
         getView().showProgressBar(false);
         saveCachedGroups(section, Collections.singletonList(videoGroup));
+    }
+
+    /**
+     * The Films section: Continue watching, the library by type and a search tile, drawn at once from this TV's copy of the server's
+     * library, and drawn again when a round of the no-button sync changed it. A failed round says so in one plain line.
+     */
+    private void updateFilmsRows(BrowseSection section) {
+        disposeActions();
+        getView().showProgressBar(false);
+        showFilmsRows(section);
+
+        Context appContext = getContext().getApplicationContext();
+        Disposable sync = Observable.fromCallable(() -> UtubotFilmsLibrarySync.outcomeInApp(appContext, UtubotFilmsLibrarySync.OPEN_MIN_AGE_MS))
+                .subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(outcome -> {
+                    if (getView() == null || mCurrentSection == null || mCurrentSection.getId() != UtubotFilmsSection.ID) {
+                        return;
+                    }
+
+                    if (outcome.isFailed()) {
+                        MessageHelpers.showLongMessage(getContext(), outcome.notice);
+                    } else if (outcome.changed) {
+                        showFilmsRows(section);
+                    }
+                }, error -> Log.e(TAG, "Films sync failed: %s", error.getMessage()));
+
+        mActions.add(sync);
+    }
+
+    private void showFilmsRows(BrowseSection section) {
+        VideoGroup clear = VideoGroup.from(section);
+        clear.setAction(VideoGroup.ACTION_REPLACE);
+        getView().updateSection(clear);
+
+        List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(getContext()),
+                new UtubotFilmsWatchlist(getContext()), System.currentTimeMillis());
+
+        for (UtubotFilmsBrowse.RowData data : rows) {
+            VideoGroup row = VideoGroup.from(new ArrayList<>(data.cards), section, -1);
+            row.setId(row.hashCode());
+            row.setTitle(data.title);
+            getView().updateSection(row);
+        }
+
+        VideoGroup search = VideoGroup.from(new ArrayList<>(Collections.singletonList(UtubotFilmsBrowse.searchCard(getContext()))), section, -1);
+        search.setId(search.hashCode());
+        search.setTitle(UtubotFilmsBrowse.ROW_SEARCH);
+        getView().updateSection(search);
     }
 
     /**

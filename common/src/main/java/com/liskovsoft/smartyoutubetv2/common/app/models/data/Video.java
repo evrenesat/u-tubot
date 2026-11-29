@@ -115,6 +115,8 @@ public final class Video {
     public boolean incognito;
     /** A film or an episode played from a direct stream, not from YouTube (see UtubotFilmPlay), or null */
     public com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay film;
+    /** A poster of the Films section of the main browse screen (see UtubotFilmsBrowse), or null */
+    public com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCard filmCard;
     public String likeCount;
     public String dislikeCount;
     public String subscriberCount;
@@ -232,6 +234,7 @@ public final class Video {
         video.mediaItem = item.mediaItem;
         video.group = item.group;
         video.film = item.film;
+        video.filmCard = item.filmCard;
 
         return video;
     }
