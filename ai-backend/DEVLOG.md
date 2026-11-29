@@ -1,3 +1,12 @@
+## 2026-11-29 (Films library states, #351 part 1)
+
+- Why: the owner wants Want to watch, Watched, Liked and Disliked on titles, with the u·tubot server as the truth (Stremio sync is part 2).
+- Server: tables `film_titles` and `film_states` (additive) behind `film_states.py`; rows keep on/off, time, origin and a per-user `seq` (the change feed). Rules: liked and disliked exclude each other, watched combines with either and is per episode for a series, newest change wins (`stale`), client time clamped to 5 minutes ahead. API in `film_state_routes.py`: `GET/PUT /v1/films/states`, `DELETE /v1/films/states/{id}`, `GET /v1/films/states/titles`. Contract: `ai/CONTRACT.md`.
+- Web: a Films page under More lists titles with the same four toggles and a remove button; it says Stremio has no like or dislike.
+- TV: `UtubotFilmStates` (copy, optimistic, queue) and `UtubotFilmStatesSync` (send queue, take feed; a 400 drops the change); the poster menu and the details screen carry the toggles; the Films section has the rows Want to watch, Watched, Liked; disliked titles are hidden from catalog and search rows unless `films_show_disliked` is on (device setting, in the Films developer settings).
+- Tests: `tests/test_film_states.py`, `UtubotFilmStatesTest`, `UtubotFilmMenuTest`; `test_settings_schema.py` lists the new device-only key.
+- Not done: nothing marks a film watched by itself when playback ends (the toggle is manual); Stremio sync is part 2.
+
 ## 2026-11-29 (Films search through the owner's add-ons, #344)
 
 - Cause: the Films search screen (`FilmsHomeActivity`) searched the configured plain catalogue address (Cinemeta, `films_catalog_url`) directly, for movies and then for series, and joined both answers into one row of 40 titles: about 20 movie titles (many unrelated, e.g. "The Haunted Palace") came before the first series, so "Dexter" the series sat after them. It never asked the owner's add-ons, and its row sat below Continue watching and My list.

@@ -48,6 +48,7 @@ from .db import MAX_CHANNEL_ID_CHARS, Database
 from .devicereports import DeviceReports, install_report_routes
 from .devicesettings import DeviceSettings, install_settings_routes
 from .feature import feature_run
+from .film_state_routes import install_film_state_routes
 from .filmroutes import install_film_routes
 from .films import SOURCE_KIND_FILM, FilmSubtitles, film_source
 from .inbox import (
@@ -1786,6 +1787,7 @@ def create_app(
     install_report_routes(app, deps)
     install_film_routes(app, deps)
     install_stremio_routes(app, deps)
+    install_film_state_routes(app, deps)
     return app
 
 

@@ -45,14 +45,14 @@ public class UtubotFilmMenuTest {
     }
 
     @Test
-    public void aFilmMenuHasDetailsRemoveAndMarkWatched() {
-        assertEquals(java.util.Arrays.asList("Details", "Remove from Continue watching", "Mark watched"),
+    public void aFilmMenuHasDetailsRemoveMarkWatchedAndTheToggles() {
+        assertEquals(java.util.Arrays.asList("Details", "Remove from Continue watching", "Mark watched", "Add to Want to watch", "Like", "Dislike"),
                 labels(UtubotFilmsBrowse.card("movie", "tt1", "Farscape", "", "Film", 0f)));
     }
 
     @Test
     public void aSeriesCannotBeMarkedWatchedAsAWhole() {
-        assertEquals(java.util.Arrays.asList("Details", "Remove from Continue watching"),
+        assertEquals(java.util.Arrays.asList("Details", "Remove from Continue watching", "Add to Want to watch", "Like", "Dislike"),
                 labels(UtubotFilmsBrowse.card("series", "tt2", "Farscape", "", "Series", 0f)));
     }
 

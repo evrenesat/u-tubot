@@ -58,6 +58,7 @@ public class UtubotSettings {
     private static final String KEY_DEVELOPMENT_MODE = "development_mode";
     private static final String KEY_UPDATE_CHECKS = "update_checks";
     private static final String KEY_FILMS_DEV = "films_developer";
+    private static final String KEY_FILMS_SHOW_DISLIKED = "films_show_disliked";
     private static final String KEY_FILMS_CLOCK = "films_clock";
     private static final String KEY_FILMS_ADDON = "films_addon_url";
     private static final String KEY_FILMS_RD_TOKEN = "films_rd_token";
@@ -736,6 +737,15 @@ public class UtubotSettings {
 
     public void setFilmClockEnabled(boolean enabled) {
         mPrefs.edit().putBoolean(KEY_FILMS_CLOCK, enabled).apply();
+    }
+
+    /** Whether disliked titles still show in the catalog and search rows of the Films section (kept on this TV, not synced) */
+    public boolean isFilmsShowDisliked() {
+        return mPrefs.getBoolean(KEY_FILMS_SHOW_DISLIKED, false);
+    }
+
+    public void setFilmsShowDisliked(boolean show) {
+        mPrefs.edit().putBoolean(KEY_FILMS_SHOW_DISLIKED, show).apply();
     }
 
     public void setFilmsDeveloperEnabled(boolean enabled) {

@@ -29,6 +29,9 @@ public final class UtubotFilmsBrowse {
     public static final String ROW_MOVIES = "Library: Movies";
     public static final String ROW_SERIES = "Library: Series";
     public static final String ROW_SEARCH = "Search";
+    public static final String ROW_WANT = "Want to watch";
+    public static final String ROW_WATCHED = "Watched";
+    public static final String ROW_LIKED = "Liked";
 
     /** One row: its title and its cards */
     public static final class RowData {
@@ -46,6 +49,11 @@ public final class UtubotFilmsBrowse {
 
     /** The rows that come from this TV's copy of the library; a row with no card is left out */
     public static List<RowData> libraryRows(UtubotFilmsProgress progress, UtubotFilmsWatchlist watchlist, long nowMs) {
+        return libraryRows(progress, watchlist, null, nowMs);
+    }
+
+    /** The same, plus the rows of the library states (Want to watch, Watched, Liked) after Continue watching; {@code states} may be null */
+    public static List<RowData> libraryRows(UtubotFilmsProgress progress, UtubotFilmsWatchlist watchlist, @Nullable UtubotFilmStates states, long nowMs) {
         List<RowData> rows = new ArrayList<>();
         List<Video> continueCards = new ArrayList<>();
         List<String> seen = new ArrayList<>();
@@ -65,6 +73,12 @@ public final class UtubotFilmsBrowse {
 
         add(rows, ROW_CONTINUE, continueCards);
 
+        if (states != null) {
+            add(rows, ROW_WANT, stateCards(states.titles(UtubotFilmStates.WANT_TO_WATCH)));
+            add(rows, ROW_WATCHED, stateCards(states.titles(UtubotFilmStates.WATCHED)));
+            add(rows, ROW_LIKED, stateCards(states.titles(UtubotFilmStates.LIKED)));
+        }
+
         List<Video> movies = new ArrayList<>();
         List<Video> series = new ArrayList<>();
 
@@ -77,6 +91,16 @@ public final class UtubotFilmsBrowse {
         add(rows, ROW_SERIES, series);
 
         return rows;
+    }
+
+    private static List<Video> stateCards(List<UtubotFilmStates.Title> titles) {
+        List<Video> cards = new ArrayList<>();
+
+        for (UtubotFilmStates.Title title : titles) {
+            cards.add(card(title.type, title.id, title.name, title.poster, UtubotStremioClient.TYPE_SERIES.equals(title.type) ? "Series" : "Film", 0f));
+        }
+
+        return cards;
     }
 
     private static void add(List<RowData> rows, String title, List<Video> cards) {

@@ -426,6 +426,27 @@ final class FilmsUi {
         return button;
     }
 
+    /** A compact toggle: an icon and a short label; on is a filled accent chip with a white icon, off a dim chip */
+    static View stateChip(Context context, int iconRes, String label, boolean on, View.OnClickListener onClick) {
+        LinearLayout chip = new LinearLayout(context);
+        chip.setOrientation(LinearLayout.HORIZONTAL);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setPadding(dp(context, 14), dp(context, 8), dp(context, 16), dp(context, 8));
+        int tint = on ? TEXT : TEXT_DIM;
+        android.widget.ImageView icon = new android.widget.ImageView(context);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(tint);
+        chip.addView(icon, new LinearLayout.LayoutParams(dp(context, 22), dp(context, 22)));
+        TextView text = text(context, label, BODY_SP, tint, on);
+        text.setSingleLine();
+        text.setPadding(dp(context, 8), 0, 0, 0);
+        chip.addView(text);
+        focusRing(chip, chip, on ? ACCENT : CHIP, null);
+        chip.setOnClickListener(onClick);
+
+        return chip;
+    }
+
     static String clock(long millis) {
         long seconds = millis / 1000;
         long hours = seconds / 3600;

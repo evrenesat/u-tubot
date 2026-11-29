@@ -24,6 +24,7 @@ import android.widget.TextView;
 
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog.Item;
@@ -443,8 +444,20 @@ public class FilmsHomeActivity extends Activity {
         View first = null;
 
         for (UtubotStremioClient.SearchRow found : rows) {
+            List<UtubotStremioClient.ImportedItem> shown = new ArrayList<>();
+
+            for (UtubotStremioClient.ImportedItem item : found.items) {
+                if (!UtubotFilmStates.hides(this, item.titleId)) {
+                    shown.add(item);
+                }
+            }
+
+            if (shown.isEmpty()) {
+                continue;
+            }
+
             mResultsSlot.addView(FilmsUi.rowHeader(this, found.title + " for \"" + text + "\""));
-            View row = row(resultCards(found.items));
+            View row = row(resultCards(shown));
             mResultsSlot.addView(row);
             first = first == null ? row : first;
         }

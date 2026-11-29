@@ -5,6 +5,7 @@ import * as account from "./pages/account.js";
 import * as admin from "./pages/admin.js";
 import * as cuts from "./pages/cuts.js";
 import * as devices from "./pages/devices.js";
+import * as films from "./pages/films.js";
 import * as history from "./pages/history.js";
 import * as filtering from "./pages/filtering.js";
 import * as home from "./pages/home.js";
@@ -30,6 +31,7 @@ const ROUTES = [
   { path: "jobs", label: "Job", icon: "captions", page: job, parent: "captions", hidden: true },
   { path: "settings", label: "Settings", icon: "settings", page: settings, settingsOnly: true },
   { path: "tvs", label: "TVs", icon: "tv", page: devices },
+  { path: "films", label: "Films", icon: "films", page: films },
   { path: "history", label: "Voice", icon: "mic", page: history, voiceOnly: true },
   { path: "updates", label: "Updates", icon: "updates", page: updates },
   { path: "account", label: "Account", icon: "account", page: account },

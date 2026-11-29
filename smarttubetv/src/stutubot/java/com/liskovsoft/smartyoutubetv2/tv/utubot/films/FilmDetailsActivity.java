@@ -32,6 +32,8 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStreamPick;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamLength;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStatesSync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMenu;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
@@ -79,7 +81,22 @@ public class FilmDetailsActivity extends Activity {
     private LinearLayout mStreamList;
     private TextView mStreamStatus;
     private TextView mPlay;
+    private static final java.util.Map<String, String> STATE_LABELS = new java.util.HashMap<>();
+    private static final java.util.Map<String, Integer> STATE_ICONS = new java.util.HashMap<>();
+
+    static {
+        STATE_LABELS.put(UtubotFilmStates.WANT_TO_WATCH, "Want");
+        STATE_ICONS.put(UtubotFilmStates.WANT_TO_WATCH, R.drawable.utubot_film_state_want);
+        STATE_ICONS.put(UtubotFilmStates.WATCHED, R.drawable.utubot_film_state_watched);
+        STATE_ICONS.put(UtubotFilmStates.LIKED, R.drawable.utubot_film_state_like);
+        STATE_ICONS.put(UtubotFilmStates.DISLIKED, R.drawable.utubot_film_state_dislike);
+        STATE_LABELS.put(UtubotFilmStates.WATCHED, "Watched");
+        STATE_LABELS.put(UtubotFilmStates.LIKED, "Like");
+        STATE_LABELS.put(UtubotFilmStates.DISLIKED, "Dislike");
+    }
+
     private TextView mCuts;
+    private LinearLayout mStatesRow;
     private ImageView mBackdrop;
     private boolean mDestroyed;
     private boolean mFallbackAsked;
@@ -239,6 +256,13 @@ public class FilmDetailsActivity extends Activity {
         cutsParams.leftMargin = FilmsUi.dp(this, 16);
         actions.addView(mCuts, cutsParams);
         info.addView(actions, playParams);
+        mStatesRow = new LinearLayout(this);
+        mStatesRow.setOrientation(LinearLayout.HORIZONTAL);
+        mStatesRow.setClipChildren(false);
+        LinearLayout.LayoutParams statesParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statesParams.topMargin = FilmsUi.dp(this, 10);
+        info.addView(mStatesRow, statesParams);
+        drawStates();
         top.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         mContent.addView(top);
 
@@ -516,7 +540,52 @@ public class FilmDetailsActivity extends Activity {
         return null;
     }
 
+    /** The toggles of the library states: Want to watch, Watched (the shown episode for a series), Like, Dislike. A press shows at once; the server follows. */
+    private void drawStates() {
+        if (mStatesRow == null || mId == null) {
+            return;
+        }
+
+        mStatesRow.removeAllViews();
+        UtubotFilmStates states = new UtubotFilmStates(this);
+        boolean series = mItem != null ? mItem.isSeries() : UtubotRealDebridClient.TYPE_SERIES.equals(mType);
+        String type = series ? UtubotRealDebridClient.TYPE_SERIES : UtubotRealDebridClient.TYPE_MOVIE;
+        String name = mItem != null ? mItem.name : mName == null ? "" : mName;
+        String poster = mItem != null && !mItem.poster.isEmpty() ? mItem.poster : mPoster;
+        List<String> list = new ArrayList<>();
+        list.add(UtubotFilmStates.WANT_TO_WATCH);
+
+        if (!series || mEpisode != null) {
+            list.add(UtubotFilmStates.WATCHED);
+        }
+
+        list.add(UtubotFilmStates.LIKED);
+        list.add(UtubotFilmStates.DISLIKED);
+
+        for (String state : list) {
+            boolean episodeWatched = series && UtubotFilmStates.WATCHED.equals(state);
+            String videoId = episodeWatched ? mEpisode.videoId(mId) : "";
+            boolean on = states.isOn(mId, videoId, state);
+            String label = STATE_LABELS.get(state);
+
+            if (episodeWatched) {
+                label += " S" + mEpisode.season + " E" + mEpisode.number;
+            }
+
+            View button = FilmsUi.stateChip(this, STATE_ICONS.get(state), label, on, v -> {
+                states.set(mId, videoId, state, !on, type, name, poster, System.currentTimeMillis());
+                UtubotFilmStatesSync.flushAsync(this);
+                drawStates();
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.rightMargin = FilmsUi.dp(this, 10);
+            mStatesRow.addView(button, params);
+        }
+    }
+
     private void updatePlayLabel() {
+        drawStates();
+
         if (firstCached() == null || mItem == null) {
             return;
         }

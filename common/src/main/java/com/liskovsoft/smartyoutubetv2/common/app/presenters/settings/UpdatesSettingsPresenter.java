@@ -113,6 +113,9 @@ public class UpdatesSettingsPresenter extends BasePresenter<Void> {
             if (mSettings.isFilmsDeveloperEnabled()) {
                 settingsPresenter.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.utubot_films_open),
                         option -> UtubotFilmsDeveloperPresenter.instance(getContext()).show()));
+                settingsPresenter.appendSingleSwitch(UiOptionItem.from(getContext().getString(R.string.utubot_films_show_disliked),
+                        getContext().getString(R.string.utubot_films_show_disliked_desc),
+                        option -> mSettings.setFilmsShowDisliked(option.isSelected()), mSettings.isFilmsShowDisliked()));
             }
         }
 
