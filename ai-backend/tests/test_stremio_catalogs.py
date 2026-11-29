@@ -63,6 +63,30 @@ def metas(prefix: str, skip: int, count: int = 3):
     ] + [{"id": "kitsu:1", "type": "movie", "name": "Not IMDb"}]
 
 
+def search_metas(kind: str, text: str):
+    """The add-on's search answer for `text`: the real Cinemeta order for `dexter`, otherwise a stable list by type."""
+    if kind == "movie" and text == "dexter":
+        return [
+            {"id": "tt0157953", "type": "movie", "name": "Dexter", "poster": "https://img.example/d1.jpg", "releaseInfo": "1989"},
+            {"id": "kitsu:1", "type": "movie", "name": "Not IMDb"},
+        ]
+    if kind == "series" and text == "dexter":
+        return [
+            {"id": "tt0944947", "type": "series", "name": "Dexter: New Blood", "poster": "https://img.example/d2.jpg", "releaseInfo": "2018"},
+            {"id": "tt0944948", "type": "series", "name": "Dexter: Original Sin", "poster": "", "releaseInfo": "2017"},
+            {"id": "tt0944949", "type": "series", "name": "Dexter: Resurrection", "poster": "https://img.example/d3.jpg", "releaseInfo": "2019"},
+        ]
+    return [
+        {
+            "id": f"tt{9000000}",
+            "type": kind,
+            "name": f"{text} {kind}",
+            "poster": f"https://img.example/{kind}.jpg",
+            "releaseInfo": "2026",
+        }
+    ]
+
+
 class Stremio:
     """Stremio's API and the add-ons' catalog hosts, as one fake HTTP transport."""
 
@@ -88,6 +112,9 @@ class Stremio:
             if "/catalog/" in path:
                 extra = path.rsplit("/", 1)[1].removesuffix(".json")
                 skip = int(dict(p.split("=") for p in extra.split("&") if "=" in p).get("skip", 0))
+                if extra.startswith("search="):
+                    text = extra.split("=", 1)[1]
+                    return httpx.Response(200, json={"metas": search_metas(path.split("/")[2], text)})
                 return httpx.Response(200, json={"metas": metas(path.split("/")[3], skip)})
             return httpx.Response(404, json={})
 
@@ -118,7 +145,7 @@ class TestRows:
             "Featured - Movies",
             "Featured - Series",
         ]
-        assert titles[6:] == ["Documentaries - Movies"]
+        assert titles[6:] == ["Documentaries - Movies", "Search - Movies", "Search - Series", "Search - Movies"]
         assert rows[0].addon == "Cinemeta"
         assert rows[0].genres and "Action" in rows[0].genres
         assert rows[0].pageable and rows[-1].pageable
@@ -131,8 +158,13 @@ class TestRows:
         assert new.default_genre == "2026", "a required genre starts on its first option"
         top = next(r for r in rows_from_collection(COLLECTION, 40) if r.catalog_id == "top")
         assert top.default_genre == ""
-        assert "find" not in ids
+        assert "find" not in ids, "a required-search catalog is not a regular row"
         assert all(r.addon != "Subs" for r in rows)
+        search = [r for r in rows if r.searchable]
+        # Cinemeta searches movie and series; the other add-on's find (movie) is searchable too
+        assert [r.type for r in search] == ["movie", "series", "movie"]
+        assert [r.catalog_id for r in search] == ["top", "top", "find"]
+        assert [r.addon for r in search] == ["Cinemeta", "Cinemeta", "Documentary Shelf"]
 
     def test_the_row_limit_and_unusable_addresses(self):
         assert len(rows_from_collection(COLLECTION, 2)) == 2
@@ -169,7 +201,8 @@ async def test_rows_come_from_the_addon_collection_with_the_stored_key(env):
     body = r.json()
     assert body["connected"] is True
     assert body["rows"][0]["title"] == "Popular - Movies" and body["rows"][0]["addon"] == "Cinemeta"
-    assert body["rows"][-1]["title"] == "Documentaries - Movies"
+    assert body["rows"][-1]["title"] == "Search - Movies", "search rows come after the catalog rows"
+    assert body["rows"][-1]["searchable"] is True
     assert "authKey" not in json.dumps(body) and "the-auth-key" not in json.dumps(body)
 
 
@@ -276,3 +309,49 @@ async def test_the_auth_key_is_sent_only_to_stremios_own_host(env):
     for host, _path, body in fake.requests:
         if body and "authKey" in body:
             assert host == "api.strem.io"
+
+
+def _names(items):
+    return [i["name"] for i in items]
+
+
+async def test_search_asks_the_addons_in_their_order(env):
+    fake = Stremio()
+    await connect(env, fake)
+    r = await env.client.get("/v1/films/search", params={"search": "dexter"})
+    assert r.status_code == 200, r.text
+    items = r.json()["items"]
+    # The Cinemeta search answers come first, in add-on order (movie, then series), and in the add-on's own result order
+    assert _names(items)[:4] == ["Dexter", "Dexter: New Blood", "Dexter: Original Sin", "Dexter: Resurrection"]
+    assert [i["type"] for i in items[:4]] == ["movie", "series", "series", "series"]
+    # The "Not IMDb" entry is dropped
+    assert all(i["id"].startswith("tt") for i in items)
+    # The add-on was asked for both movie and series search, in add-on order
+    assert fake.catalog_requests() == [
+        "/catalog/movie/top/search=dexter.json",
+        "/catalog/series/top/search=dexter.json",
+        "/catalog/movie/find/search=dexter.json",
+    ]
+
+
+async def test_search_without_an_account_is_refused(env):
+    r = await env.client.get("/v1/films/search", params={"search": "dexter"})
+    assert r.status_code == 400 and "Connect your Stremio account first." in r.json()["error"]
+
+
+async def test_search_with_blank_text_is_refused(env):
+    fake = Stremio()
+    await connect(env, fake)
+    r = await env.client.get("/v1/films/search", params={"search": "  "})
+    assert r.status_code == 502 and "Enter a word to search." in r.json()["error"]
+    assert fake.catalog_requests() == [], "a blank search never reaches the add-on"
+
+
+async def test_search_drops_the_no_imdb_entries(env):
+    fake = Stremio()
+    await connect(env, fake)
+    items = (await env.client.get("/v1/films/search", params={"search": "dexter"})).json()["items"]
+    assert items[1]["name"] == "Dexter: New Blood"  # the Not IMDb entry is out
+    assert items[1]["poster"].startswith("https://")
+    # A poster-less series still comes through: the TV renders it as a title tile
+    assert items[2]["poster"] == ""

@@ -27,6 +27,7 @@ TYPE_LABELS = {"movie": "Movies", "series": "Series"}
 MAX_CACHED_PAGES = 512
 SKIP_EXTRA = "skip"
 GENRE_EXTRA = "genre"
+SEARCH_EXTRA = "search"
 
 
 @dataclass
@@ -41,6 +42,7 @@ class CatalogRow:
     pageable: bool = False
     default_genre: str = ""
     genre_required: bool = False
+    searchable: bool = False
 
     def public(self) -> dict[str, Any]:
         return {
@@ -51,6 +53,7 @@ class CatalogRow:
             "genres": self.genres,
             "pageable": self.pageable,
             "default_genre": self.default_genre,
+            "searchable": self.searchable,
         }
 
 
@@ -98,9 +101,20 @@ def _base_url(transport_url: str) -> str | None:
     return url.rstrip("/")
 
 
+def _is_search_catalog(catalog: dict[str, Any]) -> bool:
+    """Whether a catalog is the add-on's search: it needs the ``search`` extra (Cinemeta supports it on ``top``)."""
+    extras = {extra.get("name"): extra for extra in _extra_list(catalog)}
+    supported = {str(name) for name in catalog.get("extraSupported") or []}
+    return "search" in extras or "search" in supported
+
+
 def rows_from_collection(addons: list[dict[str, Any]], limit: int) -> list[CatalogRow]:
-    """The rows of an add-on collection, in Stremio's order: add-ons as listed, catalogs as the manifest lists them."""
+    """The rows of an add-on collection, in Stremio's order: add-ons as listed, catalogs as the manifest lists them.
+
+    The search catalogs are added at the end, one per type (movie, series), in add-on order, so a search goes to the
+    add-ons' own search in the order the account has them (Cinemeta first)."""
     rows: list[CatalogRow] = []
+    search_rows: list[CatalogRow] = []
 
     for index, descriptor in enumerate(addons):
         manifest = descriptor.get("manifest")
@@ -123,7 +137,7 @@ def rows_from_collection(addons: list[dict[str, Any]], limit: int) -> list[Catal
 
             extras = {extra.get("name"): extra for extra in _extra_list(catalog)}
             genres = [str(g) for g in (extras.get(GENRE_EXTRA) or {}).get("options") or []]
-            supported = {str(name) for name in catalog.get("extraSupported") or []}
+            supported = {str(n) for n in catalog.get("extraSupported") or []}
             pageable = SKIP_EXTRA in extras or SKIP_EXTRA in supported
             kind = catalog["type"]
             rows.append(
@@ -138,13 +152,40 @@ def rows_from_collection(addons: list[dict[str, Any]], limit: int) -> list[Catal
                     pageable=pageable,
                     default_genre=default_genre or "",
                     genre_required=default_genre is not None,
+                    searchable=_is_search_catalog(catalog),
                 )
             )
 
-            if len(rows) >= limit:
-                return rows
+    for index, descriptor in enumerate(addons):
+        manifest = descriptor.get("manifest")
+        base = _base_url(str(descriptor.get("transportUrl") or ""))
 
-    return rows
+        if not isinstance(manifest, dict) or base is None or not _has_catalog_resource(manifest):
+            continue
+
+        for kind in TYPES:
+            for catalog in manifest.get("catalogs") or []:
+                if not isinstance(catalog, dict) or catalog.get("type") != kind or not _is_search_catalog(catalog):
+                    continue
+                search_rows.append(
+                    CatalogRow(
+                        key=f"{index}:{kind}:search",
+                        addon=str(manifest.get("name") or ""),
+                        base_url=base,
+                        type=kind,
+                        catalog_id=str(catalog.get("id") or "top"),
+                        title=f"Search - {TYPE_LABELS[kind]}",
+                        genres=[],
+                        pageable=False,
+                        default_genre="",
+                        genre_required=False,
+                        searchable=True,
+                    )
+                )
+                break
+
+    rows.extend(search_rows)
+    return rows[:limit]
 
 
 def poster_item(meta: Any) -> dict[str, Any] | None:
@@ -173,6 +214,10 @@ def page_url(row: CatalogRow, skip: int, genre: str) -> str:
         extras.append(f"{SKIP_EXTRA}={skip}")
     tail = f"/{'&'.join(extras)}" if extras else ""
     return f"{row.base_url}/catalog/{row.type}/{quote(row.catalog_id, safe='')}{tail}.json"
+
+
+def search_url(row: CatalogRow, text: str) -> str:
+    return f"{row.base_url}/catalog/{row.type}/{quote(row.catalog_id, safe='')}/search={quote(text, safe='')}.json"
 
 
 class FilmsCatalogs:
@@ -250,8 +295,26 @@ class FilmsCatalogs:
             "has_more": row.pageable and bool(items),
         }
 
-    async def _fetch(self, row: CatalogRow, skip: int, genre: str) -> list[dict[str, Any]]:
-        url = page_url(row, skip, genre)
+    async def search(self, user: str, text: str) -> dict[str, Any]:
+        """The add-ons' own search, in the order of the account's add-ons: one row per type (movie, series) that can search."""
+        text = text.strip()
+        if not text:
+            raise StremioError("Enter a word to search.", reason="format")
+        rows = await self.rows(user)
+        search_rows = [row for row in rows if row.key.endswith(":search")]
+        if not search_rows:
+            raise StremioError("Your Stremio add-ons do not support search.", reason="format")
+
+        items: list[dict[str, Any]] = []
+        for row in search_rows:
+            items.extend(await self._fetch(row, search=text))
+            if len(items) >= self._cfg().max_catalog_items:
+                break
+        items = items[: self._cfg().max_catalog_items]
+        return {"items": items, "has_more": False}
+
+    async def _fetch(self, row: CatalogRow, skip: int = 0, genre: str = "", *, search: str = "") -> list[dict[str, Any]]:
+        url = search_url(row, search) if search else page_url(row, skip, genre)
         host = urlsplit(url).hostname or ""
         cfg = self._cfg()
         try:
