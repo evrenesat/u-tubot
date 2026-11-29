@@ -235,8 +235,7 @@ def example_config(tmp_path, monkeypatch) -> Config:
 
 
 @pytest.fixture
-def cfg(tmp_path, monkeypatch) -> Config:
-    monkeypatch.setenv("UTUBOT_SERVICE_KEY", "test-service-key")
+def cfg(tmp_path) -> Config:
     c = Config()
     c.server.data_dir = str(tmp_path / "data")
     c.llm.providers["default"].base_url = "http://mock/v1"

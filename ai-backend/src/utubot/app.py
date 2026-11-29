@@ -86,7 +86,6 @@ from .models import (
     PolicyPatch,
     ProviderBody,
     QueryMeta,
-    ServicesBody,
     SummaryAdhoc,
 )
 from .processed import ProcessedService
@@ -118,7 +117,6 @@ from .transcripts import Fetcher, TranscriptService
 from .urlguard import Resolver, system_resolver
 from .usage import METRIC_YOUTUBE_FORBIDDEN, Usage
 from .userproviders import UserBudgetError, UserProvider, UserProviders, bind_call
-from .userservices import ServiceCipher, ServiceSecretsError, UserServices
 from .videoref import VIDEO_ID_RE
 from .voice import VoiceService, install_voice_routes
 from .webauth import (
@@ -245,7 +243,6 @@ class Services:
     artifacts: ArtifactCache
     ledger: LedgerService
     user_providers: UserProviders
-    userservices: UserServices
     device_reports: Any = None
     device_settings: Any = None
     secrets: Any = None
@@ -304,12 +301,6 @@ def build_services(
         )
     user_providers = UserProviders(db, secret_store)
     user_providers.migrate_keys()
-    service_key = cfg.service_key()
-    if not service_key:
-        raise RuntimeError(
-            "UTUBOT_SERVICE_KEY is not set: the per-user service secrets cannot be stored"
-        )
-    userservices = UserServices(db, ServiceCipher(service_key))
     assessor = Assessor(cfg, db, llm, transcripts)
     content = ContentService(cfg, db, llm, transcripts, prompts, transcription)
     return Services(
@@ -355,7 +346,6 @@ def build_services(
         secrets=secret_store,
         device_reports=DeviceReports(cfg.reports, db),
         stremio_transport=stremio_transport,
-        userservices=userservices,
     )
 
 
@@ -926,36 +916,6 @@ def create_app(
         if svc.user_providers.remove(user.name):
             return {"ok": True}
         raise HTTPException(404, "no own upstream stored")
-
-    @app.get("/v1/me/services")
-    async def me_services(user: UserConfig = Depends(current_user)):
-        """The caller's stored service secrets shown without their values: each is set or not, with a few
-        trailing characters, and when it was last changed. The TV reads the plaintext with GET /v1/me/services/raw."""
-        return {
-            "services": svc.userservices.describe(user.name),
-            "updated_at": svc.userservices.updated_at(user.name),
-        }
-
-    @app.put("/v1/me/services")
-    async def me_services_set(body: ServicesBody, user: UserConfig = Depends(current_user)):
-        """Store or clear the caller's service secrets (Real-Debrid token, stream add-on address). The values are
-        encrypted at rest; the web UI sees only that each is set, and only the caller's TV reads them back."""
-        for key, value in body.root.items():
-            try:
-                svc.userservices.set(user.name, key, value)
-            except ServiceSecretsError as exc:
-                raise HTTPException(400, str(exc)) from exc
-        svc.auth.touch_settings(user.name)
-        return {
-            "services": svc.userservices.describe(user.name),
-            "updated_at": svc.userservices.updated_at(user.name),
-        }
-
-    @app.get("/v1/me/services/raw")
-    async def me_services_raw(user: UserConfig = Depends(current_user)):
-        """The caller's stored service secrets as-is, for their own TV to use: the Real-Debrid token it puts in the
-        add-on address, and the add-on address itself. Never the web UI, and never another user's."""
-        return svc.userservices.get_all(user.name)
 
     @app.post("/v1/pair")
     async def pair(body: PairRequest, request: Request):

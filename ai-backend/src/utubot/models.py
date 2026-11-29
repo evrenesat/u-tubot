@@ -245,11 +245,6 @@ class ProviderBody(BaseModel):
     api_key: str = Field(min_length=1, max_length=4096)
 
 
-class ServicesBody(RootModel[dict[str, str | None]]):
-    """The caller's service secrets to store or clear, keyed by service (``realdebrid_token``, ``addon_url``).
-    A null or empty value clears that service; unknown keys are refused."""
-
-
 class UserPatch(BaseModel):
     admin: bool | None = None
     prime: bool | None = None

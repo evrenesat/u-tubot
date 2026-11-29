@@ -157,8 +157,7 @@ class TestCutRepair:
         assert repair_env.svc.db.one("SELECT * FROM cuts WHERE cache_key='orphan'") is None
 
 
-def test_cli_repair_dry_run_reports_and_changes_nothing(tmp_path, capsys, monkeypatch):
-    monkeypatch.setenv("UTUBOT_SERVICE_KEY", "test-service-key")
+def test_cli_repair_dry_run_reports_and_changes_nothing(tmp_path, capsys):
     path = tmp_path / "config.toml"
     path.write_text(
         f'[server]\ndata_dir = "{tmp_path}/d"\n'
