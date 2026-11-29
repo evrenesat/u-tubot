@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -9,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from . import __version__, appchannel, appsync
+from . import appchannel, appsync, buildinfo
 from .captions.engines import AsrRouter
 from .config import Config
 from .db import Database
@@ -28,6 +29,12 @@ STARTED_AT = time.time()
 def day_start(now: float | None = None) -> float:
     moment = datetime.fromtimestamp(now or time.time(), UTC)
     return moment.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+@functools.cache
+def running_version() -> str:
+    """The deployed build's version (the same one /v1/health reports), read once per process."""
+    return buildinfo.detect().version
 
 
 class StatusService:
@@ -63,7 +70,7 @@ class StatusService:
         )
         gate = self.gate
         return {
-            "version": __version__,
+            "version": running_version(),
             "uptime_s": int(time.time() - STARTED_AT),
             "youtube": {
                 "offline": gate.offline,
