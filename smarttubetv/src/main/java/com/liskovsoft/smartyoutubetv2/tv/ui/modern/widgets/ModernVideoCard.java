@@ -53,6 +53,12 @@ import com.liskovsoft.smartyoutubetv2.tv.util.ViewUtil;
  * The focus ring and the playlist stack are drawn outside of the thumbnail bounds.
  */
 public class ModernVideoCard extends LinearLayout {
+    private static final int POSTER_WIDTH_PARTS = 2;
+    private static final int POSTER_HEIGHT_PARTS = 3;
+    /** A poster is this share of the video card's width: about 7 posters in a row at 1920 px */
+    private static final float POSTER_WIDTH_SHARE = 0.28f;
+    private int mRequestedWidth;
+    private int mRequestedHeight;
     public static final int KIND_VIDEO = 0;
     public static final int KIND_PLAYLIST = 1;
     public static final int KIND_CHANNEL = 2;
@@ -276,6 +282,10 @@ public class ModernVideoCard extends LinearLayout {
         // A touch device has no Info or Menu key: the u·tubot symbol on the card opens the Summary view (a long press opens the menu),
         // the same code path as the key
         setupUtubotSummaryControl(video);
+
+        if (video.filmCard != null && mRequestedWidth > 0) {
+            setThumbSize(mRequestedWidth, mRequestedHeight);
+        }
     }
 
     /**
@@ -285,7 +295,8 @@ public class ModernVideoCard extends LinearLayout {
     private void setupUtubotSummaryControl(Video video) {
         ImageView control = findViewById(R.id.modern_card_utubot_summary);
 
-        if (!Helpers.isTouchSupported(getContext())) {
+        // A film poster has no Summary: the symbol is for YouTube videos
+        if (!Helpers.isTouchSupported(getContext()) || video.filmCard != null) {
             control.setVisibility(View.GONE);
             control.setOnClickListener(null);
             return;
@@ -311,9 +322,16 @@ public class ModernVideoCard extends LinearLayout {
      * Card size depends on the focus state of its shelf. Channels keep a fixed size.
      */
     public void setThumbSize(int width, int height) {
+        mRequestedWidth = width;
+        mRequestedHeight = height;
+
         if (mKind == KIND_CHANNEL) {
             width = mChannelSize;
             height = mChannelSize;
+        } else if (mVideo != null && mVideo.filmCard != null) {
+            // A film poster is portrait (2:3), as the films screens draw it: several fit in a row
+            width = Math.round(width * POSTER_WIDTH_SHARE);
+            height = width * POSTER_HEIGHT_PARTS / POSTER_WIDTH_PARTS;
         }
 
         setSize(mThumbFrame, width, height);

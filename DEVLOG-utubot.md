@@ -5,7 +5,7 @@
 - Add-on catalog rows are part c.
 - Tests: `BrowsePresenterFilmsEntryTest` (rows at once with no activity, their order, a poster opens the details, the search tile, a long press), `:common:testStutubotDebugUnitTest` and `:smarttubetv:assembleStutubotDebug` pass.
 - Emulator (real ai-backend, paired TV, Stremio HTTP fixtures): `/tmp/utubot-films/shots9/b-1-films-focused-rows.png` (one focus on Films shows Continue watching and the library), `b-3b.png` (the search tile). One OK on a poster started `FilmDetailsActivity`.
-- Known gap: posters are portrait but the browse cards are the 16:9 YouTube cards, so they are cropped.
+- Posters are portrait 2:3 cards (`ModernVideoCard.setThumbSize`, `VideoCardPresenter`), without the u·tubot Summary symbol; the rail item has the movie icon (`ModernIcons`). A library card says Film or Series under the title (the stored library has no year).
 
 ## 2026-11-29 (Stremio sync with no button, What's new loads, no uncached Real-Debrid streams, #328 part a, #330)
 

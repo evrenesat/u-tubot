@@ -177,7 +177,9 @@ public class VideoCardPresenter extends LongClickPresenter {
 
         // A touch device has no Info or Menu key: the u·tubot symbol on the card opens the Summary view (a long press opens the menu),
         // the same code path as the key
-        setupUtubotSummaryControl(cardView, video, context);
+        if (video.filmCard == null) { // a film poster has no Summary: it is for YouTube videos
+            setupUtubotSummaryControl(cardView, video, context);
+        }
 
         cardView.setTitleText(video.getTitle());
         cardView.setContentText(getContentText(context, video, cardView.isSelected()));
@@ -192,7 +194,10 @@ public class VideoCardPresenter extends LongClickPresenter {
             cardView.setMute(mCardPreviewType == MainUIData.CARD_PREVIEW_MUTED);
         }
 
-        cardView.setMainImageDimensions(mWidth, mHeight);
+        // A film poster is portrait (2:3), as the films screens draw it, so several fit in a row
+        int width = video.filmCard != null ? posterWidth() : mWidth;
+        int height = video.filmCard != null ? width * POSTER_HEIGHT_PARTS / POSTER_WIDTH_PARTS : mHeight;
+        cardView.setMainImageDimensions(width, height);
 
         if (context instanceof Activity && ((Activity) context).isDestroyed()) {
             // Glide.with(context): IllegalArgumentException: You cannot start a load for a destroyed activity
@@ -235,7 +240,7 @@ public class VideoCardPresenter extends LongClickPresenter {
                     // (e.g. back in a section) shows it at once rather than reading it from disk or downloading it again
                     .skipMemoryCache(false)
                     // improve image compression on low end devices
-                    .override(mWidth, mHeight)
+                    .override(width, height)
                     // com.liskovsoft.smartyoutubetv2.tv.util.CacheGlideModule
                     // Cache makes app crashing on old android versions
                     .diskCacheStrategy(VERSION.SDK_INT > 21 ? getDiskCacheStrategy(url) : DiskCacheStrategy.NONE)
@@ -271,6 +276,15 @@ public class VideoCardPresenter extends LongClickPresenter {
 
         // Cleanup Glide resources. https://chatgpt.com/share/682120c5-e428-8010-b848-371b2dec0cd5
         Glide.with(cardView.getContext().getApplicationContext()).clear(cardView.getMainImageView());
+    }
+
+    private static final int POSTER_WIDTH_PARTS = 2;
+    private static final int POSTER_HEIGHT_PARTS = 3;
+    /** A poster is this share of the video card's width: about 7 posters per row at 1920 px */
+    private static final float POSTER_WIDTH_SHARE = 0.28f;
+
+    private int posterWidth() {
+        return Math.round(mWidth * POSTER_WIDTH_SHARE);
     }
 
     private static final String UTUBOT_SUMMARY_TAG = "utubot_card_summary_control";
