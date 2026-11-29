@@ -68,6 +68,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsLibrarySync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsWatchlist;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxOpen;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
@@ -1623,6 +1624,27 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         mActions.add(sync);
         loadFilmsCatalogs(section, appContext);
+    }
+
+    /**
+     * The search and mic buttons of the top bar. The search follows the section it starts from: Films searches films and series, every other
+     * section searches YouTube. A mic press starts one recording at once on either path.
+     */
+    public void onTopBarSearch(boolean voice) {
+        Context context = getContext();
+
+        if (context == null) {
+            return;
+        }
+
+        if (UtubotSearchRoute.forSection(mCurrentSection != null ? mCurrentSection.getId() : -1,
+                UtubotSettings.instance(context).isFilmsDeveloperEnabled()) == UtubotSearchRoute.Target.FILMS) {
+            UtubotFilmsBrowse.openSearch(context, voice);
+        } else if (voice) {
+            SearchPresenter.instance(context).startVoice();
+        } else {
+            SearchPresenter.instance(context).startSearch(null);
+        }
     }
 
     private boolean isFilmsSectionShown() {

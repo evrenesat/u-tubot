@@ -21,6 +21,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
 import com.liskovsoft.smartyoutubetv2.common.misc.CrashRestorer;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SearchData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
 import com.liskovsoft.smartyoutubetv2.tv.adapter.VideoGroupObjectAdapter;
 import com.liskovsoft.smartyoutubetv2.tv.presenter.ShortsCardPresenter;
 import com.liskovsoft.smartyoutubetv2.tv.presenter.VideoCardPresenter;
@@ -311,7 +312,7 @@ public class SearchTagsFragment extends SearchTagsFragmentBase {
             // Show suggested videos on empty search
             loadSearchResult("");
 
-            if (enableRecognition && isRecognitionAvailable()) {
+            if (enableRecognition && UtubotSearchRoute.canListen(mSearchData.getSpeechRecognizerType(), isRecognitionAvailable())) {
                 startRecognition();
             } else {
                 focusOnSearchField();

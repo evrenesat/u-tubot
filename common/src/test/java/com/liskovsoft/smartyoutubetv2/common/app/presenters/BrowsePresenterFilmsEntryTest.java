@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.app.presenters;
 
 import android.content.Intent;
 
+import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenterProcessedTest.FakeBrowseView;
@@ -130,6 +131,50 @@ public class BrowsePresenterFilmsEntryTest {
 
         Intent started = Shadows.shadowOf(mView).getNextStartedActivity();
         assertEquals(UtubotFilmsDeveloperPresenter.HOME_ACTIVITY, started.getComponent().getClassName());
+    }
+
+    @Test
+    public void theMicOfTheTopBarInFilmsOpensTheFilmsSearchListeningAtOnce() {
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        ShadowLooper.idleMainLooper();
+        while (Shadows.shadowOf(mView).getNextStartedActivity() != null) { }
+
+        mPresenter.onTopBarSearch(true);
+
+        Intent started = Shadows.shadowOf(mView).getNextStartedActivity();
+        assertEquals(UtubotFilmsDeveloperPresenter.HOME_ACTIVITY, started.getComponent().getClassName());
+        assertTrue(started.getBooleanExtra(UtubotFilmsBrowse.EXTRA_VOICE, false));
+        assertNull("one screen, one press", Shadows.shadowOf(mView).getNextStartedActivity());
+    }
+
+    @Test
+    public void theSearchOfTheTopBarInFilmsOpensTheFilmsSearchWithoutListening() {
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        ShadowLooper.idleMainLooper();
+        while (Shadows.shadowOf(mView).getNextStartedActivity() != null) { }
+
+        mPresenter.onTopBarSearch(false);
+
+        Intent started = Shadows.shadowOf(mView).getNextStartedActivity();
+        assertEquals(UtubotFilmsDeveloperPresenter.HOME_ACTIVITY, started.getComponent().getClassName());
+        assertEquals(false, started.getBooleanExtra(UtubotFilmsBrowse.EXTRA_VOICE, true));
+    }
+
+    @Test
+    public void theTopBarOutsideFilmsNeverOpensTheFilmsSearch() {
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HOME);
+        ShadowLooper.idleMainLooper();
+        while (Shadows.shadowOf(mView).getNextStartedActivity() != null) { }
+
+        mPresenter.onTopBarSearch(true);
+        mPresenter.onTopBarSearch(false);
+
+        Intent started;
+
+        while ((started = Shadows.shadowOf(mView).getNextStartedActivity()) != null) {
+            assertTrue(started.toString(), started.getComponent() == null
+                    || !UtubotFilmsDeveloperPresenter.HOME_ACTIVITY.equals(started.getComponent().getClassName()));
+        }
     }
 
     @Test

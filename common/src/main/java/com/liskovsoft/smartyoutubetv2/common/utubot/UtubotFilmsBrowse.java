@@ -23,6 +23,8 @@ public final class UtubotFilmsBrowse {
     public static final String EXTRA_ID = "id";
     public static final String EXTRA_NAME = "name";
     public static final String EXTRA_POSTER = "poster";
+    /** On the films search screen: start listening at once (the press was on a mic button) */
+    public static final String EXTRA_VOICE = "voice";
     public static final String ROW_CONTINUE = "Continue watching";
     public static final String ROW_MOVIES = "Library: Movies";
     public static final String ROW_SERIES = "Library: Series";
@@ -124,10 +126,17 @@ public final class UtubotFilmsBrowse {
         return video;
     }
 
+    /** Opens the films search screen; with voice it starts one recording at once */
+    public static void openSearch(Context context, boolean voice) {
+        context.startActivity(new Intent().setClassName(context, UtubotFilmsDeveloperPresenter.HOME_ACTIVITY)
+                .putExtra(EXTRA_VOICE, voice)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
     /** A click on a card: the details screen, or the films search for the search tile */
     public static void onClicked(Context context, Video card) {
         if (card.filmCard != null && "search".equals(card.filmCard.type)) {
-            context.startActivity(new Intent().setClassName(context, UtubotFilmsDeveloperPresenter.HOME_ACTIVITY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            openSearch(context, false);
             return;
         }
 
