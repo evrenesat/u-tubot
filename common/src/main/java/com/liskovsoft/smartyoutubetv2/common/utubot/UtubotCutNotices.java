@@ -365,7 +365,7 @@ public final class UtubotCutNotices {
     private void fetchRequest(String requestId, int waitMs, UtubotCutWatcher.Callback callback) {
         UtubotClient client = UtubotManager.instance(mContext).newClient().background();
 
-        Observable.<CutRequest>fromCallable(() -> client.cut(requestId, waitMs))
+        UtubotRx.<CutRequest>fromCallable(() -> client.cut(requestId, waitMs))
                 .subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
                 .subscribe(callback::onResult, error -> {
                     Log.d(TAG, "No cut request %s: %s", requestId, error.getMessage());

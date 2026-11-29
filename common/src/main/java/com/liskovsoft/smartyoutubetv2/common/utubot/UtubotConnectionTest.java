@@ -36,7 +36,7 @@ public final class UtubotConnectionTest {
         MessageHelpers.showMessage(context, context.getString(R.string.utubot_testing));
         UtubotClient client = UtubotManager.instance(context).newClient();
         RxHelper.disposeActions(previous);
-        return Observable.fromCallable(() -> test(context, client))
+        return UtubotRx.fromCallable(() -> test(context, client))
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(message -> MessageHelpers.showLongMessage(context, message),

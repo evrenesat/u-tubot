@@ -67,7 +67,7 @@ public final class UtubotWhatsNew {
         }
 
         sIsLoading = true;
-        Observable.fromCallable(() -> UtubotChangelog.parse(UtubotManager.instance(appContext).newClient().changelogJson(UtubotChangelog.KIND_APP)))
+        UtubotRx.fromCallable(() -> UtubotChangelog.parse(UtubotManager.instance(appContext).newClient().changelogJson(UtubotChangelog.KIND_APP)))
                 .subscribeOn(Schedulers.io())
                 .subscribe(entries -> Utils.post(() -> show(appContext, installed, entries)), error -> {
                     // Not marked as seen: it is offered again at the next check

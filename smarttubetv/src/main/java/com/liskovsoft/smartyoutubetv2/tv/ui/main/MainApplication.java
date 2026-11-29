@@ -52,6 +52,8 @@ import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 import org.conscrypt.Conscrypt;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRx;
+import com.liskovsoft.sharedutils.rx.RxHelper;
 
 import java.lang.Thread.UncaughtExceptionHandler;
 import java.security.Provider;
@@ -100,6 +102,7 @@ public class MainApplication extends MultiDexApplication implements Configuratio
         }
 
         setupGlobalExceptionHandler();
+        UtubotRx.install(RxHelper::setupGlobalErrorHandler);
         setupViewManager();
         UtubotAppHooks.install(this);
 

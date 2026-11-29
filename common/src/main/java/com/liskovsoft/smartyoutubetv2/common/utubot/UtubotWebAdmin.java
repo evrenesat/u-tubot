@@ -61,7 +61,7 @@ public final class UtubotWebAdmin {
         final UtubotClient client = UtubotManager.instance(context).newClient();
         RxHelper.disposeActions(sAction);
         MessageHelpers.showMessage(context, context.getString(R.string.utubot_web_admin_opening));
-        sAction = Observable.fromCallable(() -> client.webLogin())
+        sAction = UtubotRx.fromCallable(() -> client.webLogin())
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(result -> openLink(context, client.getBaseUrl(), result.token), error -> {
