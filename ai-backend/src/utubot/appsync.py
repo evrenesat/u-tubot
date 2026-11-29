@@ -236,6 +236,52 @@ def pick_release(
     return best
 
 
+def _bump(version: tuple[int, int, int]) -> tuple[int, int, int]:
+    major, minor, patch = version
+    return (major, minor, patch + 1)
+
+
+def _tag(version: tuple[int, int, int]) -> str:
+    return f"{TAG_PREFIX}{version[0]}.{version[1]}.{version[2]}"
+
+
+def fetch_direct_releases(
+    cfg: Config, client: httpx.Client, repo: str, channel_version: tuple[int, int, int] | None
+) -> list[dict]:
+    """Direct GitHub lookups that do not depend on the release list's ordering.
+
+    The list endpoint (`/releases?per_page=N`) sometimes lags: a freshly published release stays absent from it for
+    a long time while `GET /releases/latest` and `GET /releases/tags/<tag>` already answer. So we ask, in addition,
+    for the latest release and for the tags a few steps after the channel's current one, and take the newest of
+    everything by version. Returns the matching release objects (to be merged with the list).
+    """
+    headers = _api_headers(cfg)
+    releases: list[dict] = []
+    try:
+        response = _request(client, f"{GITHUB_API}/repos/{repo}/releases/latest", headers)
+        data = response.json()
+    except (TransientError, SyncError, json.JSONDecodeError):
+        data = None
+    if isinstance(data, dict):
+        releases.append(data)
+    if channel_version is not None:
+        for offset in (1, 2, 3):
+            version = channel_version
+            for _ in range(offset):
+                version = _bump(version)
+            tag = _tag(version)
+            try:
+                response = _request(
+                    client, f"{GITHUB_API}/repos/{repo}/releases/tags/{tag}", headers
+                )
+                data = response.json()
+            except (TransientError, SyncError, json.JSONDecodeError):
+                continue
+            if isinstance(data, dict):
+                releases.append(data)
+    return releases
+
+
 def _asset_url(repo: str, tag: str, asset: dict) -> str:
     """The public download URL of an asset, accepted only when it points into this repository's releases."""
     url = str(asset.get("browser_download_url", ""))
@@ -531,10 +577,19 @@ def _download(client: httpx.Client, url: str, dest: Path, max_bytes: int) -> str
     return digest.hexdigest()
 
 
-def prune_old_versions(app_dir: Path, keep: int) -> list[str]:
-    """Delete the APK files of all but the newest `keep` versions; other files are never touched."""
-    if keep <= 0 or not app_dir.is_dir():
+def prune_old_versions(
+    app_dir: Path, keep: int, keep_versions: set[str] | None = None
+) -> list[str]:
+    """Delete the APK files of all but the newest `keep` versions and every version in `keep_versions`.
+
+    `keep_versions` is the set of version names each paired TV currently runs (from the device reports); those
+    APKs are never deleted so a paired TV always has its own version downloadable. When `keep` is zero or less and
+    there are no paired TVs, nothing is pruned (the previous behaviour). Other files are never touched.
+    Returns the names of the files that were removed.
+    """
+    if not app_dir.is_dir():
         return []
+    keep_versions = keep_versions or set()
     by_version: dict[tuple[int, int, int], list[Path]] = {}
     for path in app_dir.iterdir():
         match = APK_FILE_RE.match(path.name)
@@ -542,12 +597,33 @@ def prune_old_versions(app_dir: Path, keep: int) -> list[str]:
             version = parse_version(match[1])
             if version:
                 by_version.setdefault(version, []).append(path)
-    removed = []
-    for version in sorted(by_version, reverse=True)[keep:]:
-        for path in by_version[version]:
+    # With no count and no paired-TV versions there is nothing to base pruning on: keep everything (as before).
+    if keep <= 0 and not keep_versions:
+        return []
+    kept: set[tuple[int, int, int]] = set()
+    if keep > 0:
+        for version in sorted(by_version, reverse=True)[:keep]:
+            kept.add(version)
+    for version in keep_versions:
+        parsed = parse_version(version)
+        if parsed is not None:
+            kept.add(parsed)
+    removed: list[str] = []
+    for version, paths in by_version.items():
+        if version in kept:
+            continue
+        for path in paths:
             path.unlink()
             removed.append(path.name)
     return sorted(removed)
+
+
+def paired_tv_versions(db: Database) -> set[str]:
+    """The set of app versions each paired TV currently reports (from the device reports table)."""
+    rows = db.all(
+        "SELECT DISTINCT app_version FROM device_reports WHERE app_version IS NOT NULL AND app_version != ''"
+    )
+    return {str(row["app_version"]) for row in rows}
 
 
 def sync_github(
@@ -620,6 +696,17 @@ def sync_github(
             state.rate_limit_notice = 0
         if not dry_run and cfg.app_dir.exists():
             state.save(cfg)
+        latest = appchannel.load_latest(cfg)
+        channel_version = parse_version(str(latest.get("version_name", ""))) if latest else None
+        listed_tags = {str(r.get("tag_name")) for r in releases if isinstance(r, dict)}
+        # GitHub's release list can lag a freshly published release; ask for the latest release and the tags a
+        # few steps after the channel's current one and merge them into the list before picking.
+        direct = fetch_direct_releases(cfg, client, repo, channel_version)
+        if direct:
+            for rel in direct:
+                if not isinstance(rel, dict) or str(rel.get("tag_name")) in listed_tags:
+                    continue
+                releases.append(rel)
         picked = pick_release(releases, include_prerelease)
         if picked is None:
             if not dry_run:
@@ -631,7 +718,6 @@ def sync_github(
         info = release_info(client, repo, release, version)
         if not dry_run:
             record_history(cfg, releases, include_prerelease, info)
-        latest = appchannel.load_latest(cfg)
         channel = (
             f"channel at {latest.get('version_name')} (versionCode {latest.get('version_code')})"
             if latest
@@ -642,16 +728,29 @@ def sync_github(
             if info.has_manifest
             else f"{CHECKSUMS} (no {RELEASE_MANIFEST}; versionCode derived)"
         )
-        head = f"{release['tag_name']}: {info.version_name}, versionCode {info.version_code}, from {source}; {channel}"
+        # Notice when the picked release came from the direct lookups, not the (possibly lagging) list.
+        source_note = (
+            ", release not in the list (GitHub's list lags; taken from the direct lookups)"
+            if str(release.get("tag_name")) not in listed_tags
+            else ""
+        )
+        head = f"{release['tag_name']}: {info.version_name}, versionCode {info.version_code}, from {source}{source_note}; {channel}"
         if not is_newer(info, latest):
             if not dry_run:
                 state.save(cfg)
-            return SyncResult(
-                "up-to-date",
-                info.version_name,
-                info.version_code,
-                notices + [head, "nothing to do"],
-            )
+                # Prune runs on every sync so the old APKs never pile up, even when nothing new was published.
+                removed = prune_old_versions(
+                    cfg.app_dir, cfg.app.keep_versions, paired_tv_versions(Database(cfg.db_path))
+                )
+                lines = notices + [head, "nothing to do"]
+                if removed:
+                    lines.append(f"removed old APK files: {', '.join(removed)}")
+                return SyncResult(
+                    "up-to-date",
+                    info.version_name,
+                    info.version_code,
+                    lines,
+                )
         names = ", ".join(f.name for f in info.files)
         if dry_run:
             lines = [
@@ -697,7 +796,9 @@ def sync_github(
                 appchannel.publish(cfg, apks, info.version_name, info.version_code, info.changelog)
             except appchannel.PublishError as exc:
                 raise SyncError(str(exc)) from exc
-        removed = prune_old_versions(app_dir, cfg.app.keep_versions)
+        removed = prune_old_versions(
+            app_dir, cfg.app.keep_versions, paired_tv_versions(Database(cfg.db_path))
+        )
         lines = notices + [head, f"published {info.version_name} ({info.version_code}): {names}"]
         if removed:
             lines.append(f"removed old APK files: {', '.join(removed)}")
