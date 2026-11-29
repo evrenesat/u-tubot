@@ -82,9 +82,14 @@ public class FilmDetailsActivity extends Activity {
     private TextView mStreamStatus;
     private TextView mPlay;
     private static final java.util.Map<String, String> STATE_LABELS = new java.util.HashMap<>();
+    private static final java.util.Map<String, Integer> STATE_ICONS = new java.util.HashMap<>();
 
     static {
-        STATE_LABELS.put(UtubotFilmStates.WANT_TO_WATCH, "Want to watch");
+        STATE_LABELS.put(UtubotFilmStates.WANT_TO_WATCH, "Want");
+        STATE_ICONS.put(UtubotFilmStates.WANT_TO_WATCH, R.drawable.utubot_film_state_want);
+        STATE_ICONS.put(UtubotFilmStates.WATCHED, R.drawable.utubot_film_state_watched);
+        STATE_ICONS.put(UtubotFilmStates.LIKED, R.drawable.utubot_film_state_like);
+        STATE_ICONS.put(UtubotFilmStates.DISLIKED, R.drawable.utubot_film_state_dislike);
         STATE_LABELS.put(UtubotFilmStates.WATCHED, "Watched");
         STATE_LABELS.put(UtubotFilmStates.LIKED, "Like");
         STATE_LABELS.put(UtubotFilmStates.DISLIKED, "Dislike");
@@ -567,15 +572,13 @@ public class FilmDetailsActivity extends Activity {
                 label += " S" + mEpisode.season + " E" + mEpisode.number;
             }
 
-            TextView button = FilmsUi.button(this, (on ? "\u2713 " : "") + label, FilmsUi.BODY_SP, v -> {
+            View button = FilmsUi.stateChip(this, STATE_ICONS.get(state), label, on, v -> {
                 states.set(mId, videoId, state, !on, type, name, poster, System.currentTimeMillis());
                 UtubotFilmStatesSync.flushAsync(this);
                 drawStates();
             });
-            button.setSingleLine();
-            button.setPadding(FilmsUi.dp(this, 18), FilmsUi.dp(this, 10), FilmsUi.dp(this, 18), FilmsUi.dp(this, 10));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            params.rightMargin = FilmsUi.dp(this, 12);
+            params.rightMargin = FilmsUi.dp(this, 10);
             mStatesRow.addView(button, params);
         }
     }
