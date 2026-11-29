@@ -266,6 +266,64 @@ def seed_voice(db, now: float) -> None:
         )
 
 
+APP_RELEASES = [
+    ("0.3.0", 30, ["New: Director's cuts on the TV", "Fixed: captions lagging on long videos"]),
+    ("0.3.1", 22, ["Fixed: the side panel stayed open after a back press"]),
+    (
+        "0.3.2",
+        14,
+        [
+            "New: prompt sets can be refreshed from the TV",
+            "New: faster side panel",
+            "Fixed: wrong language on auto captions",
+        ],
+    ),
+    (
+        "0.3.3",
+        8,
+        ["New: the TV follows your web settings", "Changed: update checks run once a day"],
+    ),
+    (
+        "0.3.4",
+        2,
+        [
+            "New: the Films section shows what to continue",
+            "Fixed: cut picker opened on the wrong row",
+            "+ 3 smaller fixes",
+        ],
+    ),
+]
+BACKEND_DEPLOYS = [
+    (
+        "0.3.202611221030+a1b2c3d",
+        6,
+        ["New: web settings page", "Fixed: job list showed finished jobs twice"],
+    ),
+    ("0.3.202611261715+b2c3d4e", 3, ["New: TV settings sync", "Changed: faster summary panel"]),
+    ("0.3.202611291915+c3d4e5f", 0.2, ["New: library states for films", "Maintenance only"]),
+]
+
+
+def seed_changelog(db, now: float) -> None:
+    """App releases and backend deploys, for the Changelog page; the TVs of `seed_settings` run 0.3.3 and 0.3.0."""
+    from utubot import changelog
+
+    for version, days, notes in APP_RELEASES:
+        changelog.record_app_release(db, version, notes, now - days * 86400, overwrite=True)
+    for version, days, notes in BACKEND_DEPLOYS:
+        db.execute(
+            "INSERT OR REPLACE INTO changelog(kind, version, at, commit_sha, changes) VALUES('backend', ?, ?, ?, ?)",
+            [
+                version,
+                now - days * 86400,
+                version.split("+")[1],
+                json.dumps(
+                    changelog.releasenotes.as_changes(changelog.releasenotes.normalize(notes))
+                ),
+            ],
+        )
+
+
 def seed_settings(svc, now: float) -> None:
     """Two TVs on the Settings page: one in step with the server (an app of schema 2, with its own
     update interval and cut keys) and one that has been off for days on an app of schema 1, with its
@@ -282,7 +340,7 @@ def seed_settings(svc, now: float) -> None:
 
     first = {
         "schema_version": 2,
-        "app_version": "0.9.14",
+        "app_version": "0.3.3",
         "initial": True,
         "changes": [
             change("ai.mark_only", True),
@@ -297,7 +355,7 @@ def seed_settings(svc, now: float) -> None:
         bedroom,
         {
             "schema_version": 1,
-            "app_version": "0.9.12",
+            "app_version": "0.3.0",
             "initial": True,
             "changes": [change("ai.wait_ms", 800)],
         },
@@ -1127,6 +1185,7 @@ def seed(cfg: Config, app, mock: MockOpenAI) -> None:
         )
     seed_voice(db, now)
     seed_settings(svc, now)
+    seed_changelog(svc.db, now)
     jobs = [
         (
             "transcript",

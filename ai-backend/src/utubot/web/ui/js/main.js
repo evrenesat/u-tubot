@@ -15,6 +15,7 @@ import * as models from "./pages/models.js";
 import * as more from "./pages/more.js";
 import * as prompts from "./pages/prompts.js";
 import * as settings from "./pages/settings.js";
+import * as changelog from "./pages/changelog.js";
 import * as transcripts from "./pages/transcripts.js";
 import * as updates from "./pages/updates.js";
 import { applyTheme } from "./theme.js";
@@ -34,6 +35,7 @@ const ROUTES = [
   { path: "films", label: "Films", icon: "films", page: films },
   { path: "history", label: "Voice", icon: "mic", page: history, voiceOnly: true },
   { path: "updates", label: "Updates", icon: "updates", page: updates },
+  { path: "changelog", label: "Changelog", icon: "changelog", page: changelog },
   { path: "account", label: "Account", icon: "account", page: account },
   { path: "admin", label: "Admin", icon: "admin", page: admin, adminOnly: true },
 ];
