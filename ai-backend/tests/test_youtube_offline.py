@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import httpx
 import pytest_asyncio
 
@@ -16,7 +14,8 @@ from utubot.youtube_fixtures import OfflineYoutubeFetcher, default_fixture_dir
 TOKEN = "utb_testtoken"
 
 
-def offline_cfg(tmp_path: Path) -> Config:
+def offline_cfg(tmp_path, monkeypatch) -> Config:
+    monkeypatch.setenv("UTUBOT_SERVICE_KEY", "test-service-key")
     cfg = Config()
     cfg.youtube.offline = True
     cfg.youtube.fixtures_dir = str(default_fixture_dir())
@@ -28,15 +27,15 @@ def offline_cfg(tmp_path: Path) -> Config:
     return cfg
 
 
-def test_build_services_wires_the_offline_fetcher(tmp_path):
-    cfg = offline_cfg(tmp_path)
+def test_build_services_wires_the_offline_fetcher(tmp_path, monkeypatch):
+    cfg = offline_cfg(tmp_path, monkeypatch)
     svc = build_services(cfg)
     assert isinstance(svc.transcripts.fetcher, OfflineYoutubeFetcher)
     assert svc.gate.offline is True
 
 
-def test_status_reports_offline(tmp_path):
-    cfg = offline_cfg(tmp_path)
+def test_status_reports_offline(tmp_path, monkeypatch):
+    cfg = offline_cfg(tmp_path, monkeypatch)
     svc = build_services(cfg)
     assert (
         StatusService(cfg, svc.db, svc.gate, svc.llm.usage, svc.transcription.engines).home(
@@ -44,7 +43,7 @@ def test_status_reports_offline(tmp_path):
         )["youtube"]["offline"]
         is True
     )
-    online = offline_cfg(tmp_path)
+    online = offline_cfg(tmp_path, monkeypatch)
     online.youtube.offline = False
     svc2 = build_services(online)
     assert (
@@ -56,9 +55,9 @@ def test_status_reports_offline(tmp_path):
 
 
 @pytest_asyncio.fixture
-async def offline_env(tmp_path, mock_llm, clock):
+async def offline_env(tmp_path, mock_llm, clock, monkeypatch):
     """The real app, offline, with no fetcher of its own: fixtures and the mock LLM answer."""
-    cfg = offline_cfg(tmp_path)
+    cfg = offline_cfg(tmp_path, monkeypatch)
     asr = make_asr(cfg.captions, transport=httpx.ASGITransport(app=mock_llm.app))
     app = create_app(
         cfg,

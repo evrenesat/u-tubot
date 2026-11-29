@@ -6,6 +6,20 @@
 - The dead hand-written skip list is gone: `UtubotRealDebridSkips`, its test and settings entry, the developer-presenter row, the strings and `SponsorBlockController.applyHandWrittenSkips`; director's cuts replace it (#295).
 - Tests: `UtubotFilmsCatalogTest`, `UtubotRealDebridClientTest` (the chips line), `VideoLoaderControllerTest`; `:common:testStutubotDebugUnitTest` and the `stutubot` debug APK green.
 
+## 2026-11-29 (the account's Real-Debrid token and stream add-on reach the TV, issue #276)
+
+- The web UI's "Accounts and services" edits the Real-Debrid token and the stream add-on address (Torrentio, Comet or MediaFusion, the
+  token may be part of it). They are stored encrypted at rest on the backend and delivered to the user's TV, which is the only thing
+  that uses them (Real-Debrid allows one IP at a time, so r22): the server never makes a call with the token.
+- `UtubotServicesSync` (new) fetches them on start and every minute (`UtubotClient.fetchServiceSecrets`, `GET /v1/me/services/raw`, a
+  fresh `UtubotClient` each tick so the token is the current one) and writes only the non-empty server values into the Films prefs
+  (`KEY_FILMS_ADDON`, `KEY_FILMS_RD_TOKEN`). The web UI is the source of truth and the TV entry stays the fallback; a fetch that finds
+  no token or no address does nothing, and a failure logs only the failure kind, never its message (an error body may carry the token).
+- `ServiceSecrets.fromJson` applies to the Films prefs only the values the server sent, so a cleared web field clears the TV entry.
+- Tests: `UtubotServicesSyncTest` (Robolectric) — the sync writes both values, writes nothing when absent, and a failing fetch that
+  carries the secret in its message logs only the failure kind (the secret is not in the captured log).
+- Docs: `ai/CONTRACT.md` (`/v1/me/services` + raw, the Clients note), `ai/APP_INTEGRATION.md` (the sync hook), `CHANGELOG.md`.
+
 ## 2026-11-28 (Stremio import on the TV, #308, checkpoint 1)
 
 - The TV now triggers the import: an **Import Stremio** button on the films home calls the backend's `POST /v1/films/stremio/import`, applies the mapped items to this TV, and shows the counts (watchlist, continue watching, watched, unmapped) in the status line.

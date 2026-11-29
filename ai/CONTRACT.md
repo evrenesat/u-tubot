@@ -490,6 +490,10 @@ contract is built for both. Exceptions, each with its reason:
 The extension sends the bearer token from its background context only, to the backend's own origin, with no cookies
 (`credentials: "omit"`) and never as `?token=`. It needs no CORS headers from the backend.
 
+- "Accounts and services" (the Real-Debrid token and the stream add-on address, `GET/PUT/GET /v1/me/services` and
+  `/raw`): edited on the web UI's Account page and consumed by the TV, which writes them to its Real-Debrid client and the
+  add-on address. The extension manages no account-level secrets of its own; it has neither the page nor a use for them.
+
 ## Addendum (backend implementation, 2026-11-12)
 
 - Public endpoints (no token): `GET /setup.json`, `GET /v1/health`, `POST /v1/pair`,
@@ -1305,9 +1309,17 @@ secret store as `films_stremio_auth`, server-side only, never delivered to a TV 
 - `GET /v1/me/devices` -> `{"devices":[{"id","user","device","created_at","last_used"}]}`, `DELETE /v1/me/devices/{id}` (own devices
   only), `POST /v1/me/pair` -> `{"user","code","expires_in_s"}` (a one-time pairing code for the caller).
 - `GET /v1/me/provider` -> the caller's own upstream as `{"host","key_sha256"}` (a short key fingerprint, never the key) or
-  `{"configured": false}`; `PUT /v1/me/provider` `{"base_url","api_key"}` stores it and returns that plus `"configured": true`
-  (`400` for a base url without a scheme or an empty key); `DELETE /v1/me/provider` clears it (`404` when none) and returns the
-  server default for the caller's next calls. The key is stored on the server, never returned.
+   `{"configured": false}`; `PUT /v1/me/provider` `{"base_url","api_key"}` stores it and returns that plus `"configured": true`
+   (`400` for a base url without a scheme or an empty key); `DELETE /v1/me/provider` clears it (`404` when none) and returns the
+   server default for the caller's next calls. The key is stored on the server, never returned.
+- The user's service secrets — the Real-Debrid token and the stream add-on address (Torrentio, Comet or MediaFusion), keyed
+   `realdebrid_token` and `addon_url` — are edited on the web UI's "Accounts and services" and delivered to their own TV. The
+   values are encrypted at rest and per user; the server never uses them (Real-Debrid allows one IP at a time, so r22): it only
+   stores them and forwards the plaintext to the TV. `GET /v1/me/services` -> `{"services":{realdebrid_token:{set,trailer,updated_at},
+   addon_url:{...}}, "updated_at":1700000000.0}` — for each stored key, that it is set and its last four characters, never the value;
+   `PUT /v1/me/services` `{"realdebrid_token":"...","addon_url":"..."}` stores each (a null or empty value clears it) and returns the
+   same masked view (`400` for an unknown key or a value that is too long); `GET /v1/me/services/raw` -> `{"realdebrid_token":"...","addon_url":"..."}`
+   (the plaintext, only the caller's own TV reads it). Another user's secrets never leave their own row.
 - `POST /v1/prompts/validate` with a prompt set -> `{"ok":true,"id","name","prompts":2}` or `400` with the validator's messages.
 - `POST /v1/videos/resolve` `{"text":"https://youtu.be/..."}` -> `{"video_id":"..."}` (an id, or a watch, shorts, live, embed or
   youtu.be link; `400` otherwise; nothing is fetched).

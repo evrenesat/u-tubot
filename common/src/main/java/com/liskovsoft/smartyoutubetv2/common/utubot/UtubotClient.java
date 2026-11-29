@@ -854,6 +854,21 @@ public class UtubotClient {
 
     //endregion
 
+    //region Service secrets
+
+    /**
+     * The caller's stored service secrets, as-is, for the TV to use ({@link ServiceSecrets#REALDEBRID_TOKEN_KEY} and
+     * {@link ServiceSecrets#ADDON_URL_KEY}, see {@code GET /v1/me/services/raw}). The add-on address may hold the Real-Debrid key
+     * itself, so neither value is ever logged or put into an error message.
+     *
+     * @param timeoutMs the whole call is cancelled after it, 0 for the client's defaults
+     */
+    public ServiceSecrets fetchServiceSecrets(int timeoutMs) throws IOException {
+        return parse(() -> ServiceSecrets.fromJson(new JSONObject(send(builder("/me/services/raw", true), timeoutMs))));
+    }
+
+    //endregion
+
     //region Inbox
 
     /**

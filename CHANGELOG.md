@@ -7,7 +7,10 @@ release key; the certificate SHA-256 is in each release's notes on GitHub. User-
 
 ## Unreleased
 
-- Real-Debrid token and stream add-on address can be entered once on the web Settings page ("Accounts and services"); your TVs get them and the films developer entry uses them, no typing. A TV that already has a token asks once whether to keep it on your server.
+- Accounts and services (Account page, web UI): set your Real-Debrid API token and the stream add-on address (Torrentio, Comet
+  or MediaFusion); the token may be part of it. It is sent to your TV, encrypted on the server, and the TV puts it in the add-on
+  address and the Real-Debrid client. The server never uses your Real-Debrid token — it goes only from your TV. The page shows only
+  that each is set and its last four characters, never the value, and another account's secrets never appear here.
 - Settings from the web reach the TV within seconds while the app is open (it keeps one request open at the server). The web Settings page now also sets the update check interval, development mode, browse refresh, text scroll speed and the keys that jump between cut parts for each TV, and "Check for u·tubot updates" (Settings, Updates) follows the server too. A TV keeps the values it already had.
 - Caption storage in Settings, u·tubot: the HQ captions kept on the TV now show their size, videos and tracks, with a warning past
   200 MiB. "Delete old captions" removes tracks older than 30 days, 90 days or 1 year, or all of them, after a confirmation and reports
