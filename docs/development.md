@@ -69,8 +69,10 @@ the mock script stays the lighter stand-in for panel checks.
 `googlevideo.com`, `ytimg.com` and `youtube-nocookie.com` (and their subdomains) at three points: the yt-dlp `YoutubeDL`
 methods `extract_info`, `download`, `urlopen` and `process_ie_result`; the httpx sync and async transports; and name resolution
 (`socket.getaddrinfo` and `socket.gethostbyname`). Each refusal is recorded in `VIOLATIONS`, so the test errors at teardown even
-when the code under test caught the error (a broad `except` cannot hide it). The guard does not see raw IP literals, subprocesses such as an
-`ffmpeg -i <url>`, or a stand-in `yt_dlp.YoutubeDL` a test installs itself, so keep those out of tests.
+when the code under test caught the error (a broad `except` cannot hide it). The fixture swaps in a fresh list for each test under a
+lock, and a guard keeps the list of the test that installed it, so a background thread that outlives its test cannot record into the
+next one. A guard self-test that provokes refusals on purpose calls `expect_refusals()` to drop them. The guard does not see raw IP
+literals, subprocesses such as an `ffmpeg -i <url>`, or a stand-in `yt_dlp.YoutubeDL` a test installs itself, so keep those out of tests.
 
 To test code that fetches a video, use a stand-in, not the network:
 
@@ -80,7 +82,8 @@ To test code that fetches a video, use a stand-in, not the network:
 - yt-dlp itself: monkeypatch `pipeline_mod.yt_dlp.YoutubeDL` with a class that runs the match filter and hooks (see `tests/test_media.py`).
 
 A test that must replay a recorded cassette through a transport that does touch a YouTube host opts out of the guard for that
-test only, with `@pytest.mark.youtube_fixture` (registered in `ai-backend/pyproject.toml`). Nothing uses it yet; the cassettes in
+test only, with `@pytest.mark.youtube_fixture` (registered in `ai-backend/pyproject.toml`); `test_network_guard.py` covers that
+opt-out and checks the guard is back in the next test. The cassettes in
 `ai-backend/fixtures/youtube/` need no opt-out because the replay path makes no request. Recording a cassette
 (`utubot youtube-record`) stays an owner action, run by hand.
 

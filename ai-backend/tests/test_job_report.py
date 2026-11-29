@@ -15,7 +15,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.conftest import OTHER_TOKEN, PASSWORD, TOKEN, anon_client
+from tests.conftest import OTHER_TOKEN, PASSWORD, TOKEN, anon_client, expect_refusals
 from tests.test_asr_engines import FakeEngine, engine_cfg, make_wav, router
 from tests.test_webui import WEB, _resolve, asset_urls, module_imports
 from utubot.auth import hash_token
@@ -757,8 +757,6 @@ def test_a_cookie_is_redacted_to_the_end_of_its_line_only():
 async def test_no_test_can_reach_youtube(tmp_path):
     import yt_dlp
 
-    from tests.conftest import VIOLATIONS
-
     try:
         with pytest.raises(AssertionError, match="never reach YouTube"):
             yt_dlp.YoutubeDL({"quiet": True}).extract_info("https://www.youtube.com/watch?v=" + VID)
@@ -767,7 +765,7 @@ async def test_no_test_can_reach_youtube(tmp_path):
         with pytest.raises(AssertionError, match="never reach YouTube"):
             httpx.Client().get("https://www.youtube.com/api/timedtext")
     finally:
-        VIOLATIONS.clear()  # the refusals above are expected; the fixture must not fail on them
+        expect_refusals()  # the refusals above are expected; the fixture must not fail on them
 
 
 def test_clean_drops_secret_looking_keys_and_keeps_plain_facts():

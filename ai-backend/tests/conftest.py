@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import socket
+import threading
 from pathlib import Path
 
 import httpx
@@ -29,11 +30,29 @@ YDL_METHODS = ("extract_info", "download", "urlopen", "process_ie_result")
 RESOLVERS = ("getaddrinfo", "gethostbyname")
 NO_YOUTUBE = "tests and demos never reach YouTube: use a fake fetcher, downloader or yt-dlp"
 # A test that replays a recorded cassette (or otherwise must touch a YouTube host) opts out with
-# `@pytest.mark.youtube_fixture`; the guard is then off for that test only. No test uses it yet.
+# `@pytest.mark.youtube_fixture`; the guard is then off for that test only.
 YOUTUBE_FIXTURE_MARK = "youtube_fixture"
 # Every refused request of the running test, kept even when the code under test caught the error
 # (a broad `except` would hide the AssertionError, so the autouse fixture fails the test from here).
+# The fixture swaps in a fresh list for each test under the lock; a guard installed by an earlier
+# test keeps appending to that earlier test's list, so a background thread that outlives its test
+# cannot record into the next one.
 VIOLATIONS: list[str] = []
+VIOLATIONS_LOCK = threading.Lock()
+
+
+def fresh_violations() -> list[str]:
+    """Swap in a fresh list for the running test and return it."""
+    global VIOLATIONS
+    with VIOLATIONS_LOCK:
+        VIOLATIONS = []
+        return VIOLATIONS
+
+
+def expect_refusals() -> None:
+    """Forget the refusals this test made on purpose; the fixture fails only on the others."""
+    with VIOLATIONS_LOCK:
+        VIOLATIONS.clear()
 
 
 def normal_host(host: str) -> str:
@@ -50,21 +69,22 @@ def is_youtube_host(host: str) -> bool:
     return any(name == s or name.endswith("." + s) for s in YOUTUBE_HOST_SUFFIXES)
 
 
-def refuse_request(detail: str) -> None:
-    """Record the attempt, then raise so the caller stops at once."""
+def refuse_request(detail: str, violations: list[str] | None = None) -> None:
+    """Record the attempt against the test's list (default: the running one), then raise."""
     message = f"{NO_YOUTUBE} ({detail})" if detail else NO_YOUTUBE
-    VIOLATIONS.append(message)
+    with VIOLATIONS_LOCK:
+        (VIOLATIONS if violations is None else violations).append(message)
     raise AssertionError(message)
 
 
-def block_youtube():
+def block_youtube(violations: list[str] | None = None):
     """Make any real request to YouTube (yt-dlp, timedtext, googlevideo) fail loudly.
 
     yt-dlp's extract/download/urlopen raise, the real httpx transports refuse YouTube hosts, and
     the resolver refuses to look a YouTube name up at all (a last line for anything unpatched).
-    Each refusal is also appended to `VIOLATIONS`, which the autouse fixture turns into a test
-    failure. Tests that stand in for `yt_dlp.YoutubeDL` replace the class itself and are not
-    affected. Returns the function that undoes it.
+    Each refusal is also appended to `violations` (default: the running `VIOLATIONS` list), which
+    the autouse fixture turns into a test failure. Tests that stand in for `yt_dlp.YoutubeDL`
+    replace the class itself and are not affected. Returns the function that undoes it.
     """
     real_ydl = yt_dlp.YoutubeDL
     originals = {name: getattr(real_ydl, name) for name in YDL_METHODS}
@@ -73,11 +93,11 @@ def block_youtube():
     real_resolvers = {name: getattr(socket, name) for name in RESOLVERS}
 
     def refuse(*_args, **_kwargs):
-        refuse_request("")
+        refuse_request("", violations)
 
     def guard(host: str) -> None:
         if is_youtube_host(host):
-            refuse_request(host)
+            refuse_request(host, violations)
 
     def sync_guarded(self, request):
         guard(request.url.host)
@@ -120,17 +140,17 @@ def block_youtube():
 
 @pytest.fixture(autouse=True)
 def no_youtube(request):
+    violations = fresh_violations()
     if request.node.get_closest_marker(YOUTUBE_FIXTURE_MARK):
         yield
         return
-    VIOLATIONS.clear()
-    restore = block_youtube()
+    restore = block_youtube(violations)
     try:
         yield
     finally:
         restore()
-        found = list(VIOLATIONS)
-        VIOLATIONS.clear()
+        with VIOLATIONS_LOCK:
+            found = list(violations)
     if found:
         pytest.fail(
             "the test tried to reach YouTube "
