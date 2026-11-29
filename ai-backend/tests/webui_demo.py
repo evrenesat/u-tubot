@@ -149,7 +149,7 @@ def build(data: Path):
     # refuse every cut as "removes almost everything").
     fetcher.meta_extra = {"duration_s": 120}
 
-    async def never_downloads(video_id, out_dir, started=None):
+    async def never_downloads(video_id, out_dir, started=None, player=None):
         await asyncio.sleep(3600)
 
     app = create_app(

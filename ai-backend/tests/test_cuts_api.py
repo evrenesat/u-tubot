@@ -1439,7 +1439,7 @@ class TestForbiddenTranscriptFallback:
         # No captions to fetch; the audio download is refused by YouTube (HTTP 403).
         cuts_env.fetcher.text = None
 
-        async def forbidden(video_id, out_dir, started=None):
+        async def forbidden(video_id, out_dir, started=None, player=None):
             raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA)
 
         cuts_env.svc.jobs.pipeline.downloader = forbidden

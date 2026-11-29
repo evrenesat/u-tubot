@@ -350,7 +350,7 @@ class Rig:
             self.fetches.append(video_id)
             return FetchResult({"title": "t", "duration_s": 60}, "[00:00] caption text", "en")
 
-        async def downloader(video_id, out_dir, started):
+        async def downloader(video_id, out_dir, started, player=None):
             started()
             self.started_flag.set()
             await self.release.wait()

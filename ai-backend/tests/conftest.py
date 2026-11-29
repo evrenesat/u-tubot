@@ -257,7 +257,7 @@ def anon_client(
 async def env(cfg, mock_llm, fetcher, clock, tmp_path):
     asr = make_asr(cfg.captions, transport=httpx.ASGITransport(app=mock_llm.app))
 
-    async def fake_download(video_id, out_dir, started=None):
+    async def fake_download(video_id, out_dir, started=None, player=None):
         import subprocess
 
         path = out_dir / "audio.wav"

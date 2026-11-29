@@ -209,7 +209,7 @@ async def test_the_first_job_downloads_and_stores_the_second_reads_the_archive(e
     pipeline = env.svc.jobs.pipeline
     calls: list[str] = []
 
-    async def counting(video_id, out_dir, started=None):
+    async def counting(video_id, out_dir, started=None, player=None):
         calls.append(video_id)
         import subprocess
 
@@ -261,7 +261,7 @@ async def test_a_full_archive_fails_the_job_before_any_download(env, monkeypatch
     env.svc.archive.store(OTHER, write_media(Path(env.cfg.data_dir), "filler", b"x" * 10))
     calls: list[str] = []
 
-    async def counting(video_id, out_dir, started=None):
+    async def counting(video_id, out_dir, started=None, player=None):
         calls.append(video_id)
         raise AssertionError("no download may start")
 

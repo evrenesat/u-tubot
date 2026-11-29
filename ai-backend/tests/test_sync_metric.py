@@ -146,7 +146,7 @@ class Harness:
         )
         self.log = JobEvents(self.db, self.cfg.captions)
 
-    async def download(self, video_id, out_dir, started):
+    async def download(self, video_id, out_dir, started, player=None):
         started()
         path = out_dir / "audio.wav"
         path.write_bytes(self.audio.read_bytes())

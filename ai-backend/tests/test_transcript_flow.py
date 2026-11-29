@@ -257,11 +257,11 @@ async def test_job_whose_download_is_blocked_goes_back_to_the_queue(env):
     real = pipeline.downloader
     attempts = []
 
-    async def flaky(video_id, out_dir, started):
+    async def flaky(video_id, out_dir, started, player=None):
         attempts.append(video_id)
         if len(attempts) == 1:
             raise YoutubeBlocked(REASON_RATE_LIMITED, 300)
-        return await real(video_id, out_dir, started)
+        return await real(video_id, out_dir, started, player)
 
     pipeline.downloader = flaky
     await env.client.post(f"/v1/videos/{VID}/transcribe")
@@ -284,7 +284,7 @@ async def test_a_failed_transcription_is_reported_and_can_be_retried(env):
     env.fetcher.text = None
     await summary(env)
 
-    async def broken(video_id, out_dir, started):
+    async def broken(video_id, out_dir, started, player=None):
         raise RuntimeError("yt-dlp exploded with https://x.example/a?token=SECRET")
 
     env.svc.jobs.pipeline.downloader = broken
@@ -513,7 +513,7 @@ async def test_a_403_on_the_media_url_fails_the_one_video_and_leaves_the_breaker
     await summary(env)
     calls = []
 
-    async def forbidden(video_id, out_dir, started):
+    async def forbidden(video_id, out_dir, started, player=None):
         calls.append(video_id)
         raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA)
 
@@ -556,7 +556,7 @@ async def test_a_job_hitting_a_transient_error_is_requeued_up_to_the_attempt_cap
     await summary(env)
     calls = []
 
-    async def flaky(video_id, out_dir, started):
+    async def flaky(video_id, out_dir, started, player=None):
         calls.append(video_id)
         raise YoutubeDelayed(REASON_NETWORK, 30)
 
@@ -580,7 +580,7 @@ async def test_a_job_that_keeps_being_blocked_gives_up_instead_of_looping_foreve
     await summary(env)
     calls = []
 
-    async def blocked(video_id, out_dir, started):
+    async def blocked(video_id, out_dir, started, player=None):
         calls.append(video_id)
         raise YoutubeBlocked(REASON_RATE_LIMITED, 300)
 
@@ -596,7 +596,7 @@ async def test_a_job_over_the_duration_limit_fails_that_video_only(env):
     env.fetcher.text = None
     await summary(env)
 
-    async def too_long(video_id, out_dir, started):
+    async def too_long(video_id, out_dir, started, player=None):
         raise YoutubeVideoError(REASON_TOO_LONG)
 
     env.svc.jobs.pipeline.downloader = too_long
@@ -632,13 +632,13 @@ async def test_a_transcribe_job_never_overwrites_captions_stored_meanwhile(env):
     await summary(env)
     real = env.svc.jobs.pipeline.downloader
 
-    async def downloader(video_id, out_dir, started):
+    async def downloader(video_id, out_dir, started, player=None):
         env.svc.db.execute(
             "INSERT OR REPLACE INTO transcripts(video_id,lang,source,text,fetched_at)"
             " VALUES(?,?,?,?,?)",
             [video_id, "en", "youtube_captions", "[00:00] real captions", time.time()],
         )
-        return await real(video_id, out_dir, started)
+        return await real(video_id, out_dir, started, player)
 
     env.svc.jobs.pipeline.downloader = downloader
     await env.client.post(f"/v1/videos/{VID}/transcribe")

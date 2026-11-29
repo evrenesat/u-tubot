@@ -163,7 +163,7 @@ async def test_a_captions_job_keeps_the_caption_text_when_the_audio_cannot_be_fe
     env.fetcher.segments = [(0.0, 4.0, "hello there my friend")]
     respond_with_cues(env.llm, ["Hello there, my friend."])
 
-    async def broken_downloader(vid, out, started):
+    async def broken_downloader(vid, out, started, player=None):
         raise YoutubeVideoError("unavailable")
 
     env.svc.jobs.pipeline.downloader = broken_downloader

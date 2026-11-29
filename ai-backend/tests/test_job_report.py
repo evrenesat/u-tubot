@@ -195,9 +195,9 @@ async def test_the_audio_event_says_whether_the_audio_came_from_the_archive(env)
     env.fetcher.text = None
     real = env.svc.jobs.pipeline.downloader
 
-    async def archived(video_id, out_dir, started):
+    async def archived(video_id, out_dir, started, player=None):
         events.note(source=events.AUDIO_FROM_ARCHIVE)
-        return await real(video_id, out_dir, started)
+        return await real(video_id, out_dir, started, player)
 
     env.svc.jobs.pipeline.downloader = archived
     job_id = (await env.client.post(f"/v1/videos/{VID}/transcribe")).json()["job_id"]
@@ -407,7 +407,7 @@ async def test_a_restart_while_running_is_logged_as_a_retry(env):
 async def test_transient_failures_are_logged_as_retries_and_the_last_one_as_a_failure(env):
     env.fetcher.text = None
 
-    async def flaky(video_id, out_dir, started):
+    async def flaky(video_id, out_dir, started, player=None):
         raise YoutubeDelayed(REASON_NETWORK, 30)
 
     env.svc.jobs.pipeline.downloader = flaky
@@ -798,7 +798,7 @@ def test_clean_drops_secret_looking_keys_and_keeps_plain_facts():
 async def test_a_failing_download_leaves_no_url_or_token_in_any_event(env):
     env.fetcher.text = None
 
-    async def broken(video_id, out_dir, started):
+    async def broken(video_id, out_dir, started, player=None):
         raise RuntimeError(f"yt-dlp exploded on {SECRET_URL} using {TOKEN}")
 
     env.svc.jobs.pipeline.downloader = broken
