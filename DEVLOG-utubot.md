@@ -1,11 +1,3 @@
-## 2026-11-29 (voice backend setting, #383)
-
-- New per-user setting `voice.speech_alias` (policy field `speech_alias`, web only, Advanced page, "Voice backend"). Unset it follows `[speech] alias`; `POST /v1/speech` sends the user's alias to modelgate. A write must name an alias in modelgate's speech list (skipped when modelgate cannot list).
-- New `GET /v1/speech/backends` reads modelgate's `GET /v1/audio/models` (cached 30 s): alias, class, balanced flag and engine names. The Services page (#384) can reuse the route.
-- Failover and load balancing between the Mac Whisper and the XTX Nemotron engines live in modelgate (alias `stt`, Mac first, spill to XTX); see modelgate PR 28.
-- Tests: `tests/test_speech.py` (choice sent, default, unlisted refused, reset, list, older modelgate), `tests/js/settings.test.mjs` (`backendOptions`).
-
-## 2026-11-29 (film cut menu: one id definition, the menu opens at once, #378)
 ## 2026-11-29 (describe by voice: the dialog buttons are reachable, long recordings, #379 part 1)
 
 - Cause (owner photo, "Edit the description" on a film): the sheet was a view added to the player's content, and the player activity sees every key first: `PlaybackActivity.dispatchKeyEvent` hands the key to the playback fragment, which shows its controls and takes the focus (the Play button in the photo). The D-pad never reached Stop or "Use this"; recording ended only by itself. The sheet itself also asked for no focus and its buttons showed none.
@@ -16,7 +8,14 @@
 - Emulator (x86 TV image, classic skin, uid nobody, loopback-only firewall rules, real local ai-backend with only the speech model call stubbed, film from the local mock add-on; DPAD and ENTER only): Up showed the player controls, five Rights and OK on the "u" button opened "Director's cut", four Downs and OK on "Describe by voice..." opened the dialog with focus on STOP, the hint "Listening... press OK to stop", the level bar and "0:03 of 2:00". The emulator has no microphone signal, so the recording ended by the silence gate and the screen showed "The recording had no speech" with focus on RECORD AGAIN; Back closed the dialog and the player kept its state. The review screen (text field, USE THIS) cannot be reached there without a signal; its focus order is covered by `UtubotCutSpeechViewTest`. Screenshots: `/tmp/utubot-films/shots18/` (`q5-cutmenu`, `v1-recording`, `v3-up`).
 - Part 2 (the "Your cuts" list, queueing, web) follows in its own pull request.
 
-## 2026-11-29 (Films freeze: the library states are parsed once, rows built off the main thread)
+## 2026-11-29 (voice backend setting, #383)
+
+- New per-user setting `voice.speech_alias` (policy field `speech_alias`, web only, Advanced page, "Voice backend"). Unset it follows `[speech] alias`; `POST /v1/speech` sends the user's alias to modelgate. A write must name an alias in modelgate's speech list (skipped when modelgate cannot list).
+- New `GET /v1/speech/backends` reads modelgate's `GET /v1/audio/models` (cached 30 s): alias, class, balanced flag and engine names. The Services page (#384) can reuse the route.
+- Failover and load balancing between the Mac Whisper and the XTX Nemotron engines live in modelgate (alias `stt`, Mac first, spill to XTX); see modelgate PR 28.
+- Tests: `tests/test_speech.py` (choice sent, default, unlisted refused, reset, list, older modelgate), `tests/js/settings.test.mjs` (`backendOptions`).
+
+## 2026-11-29 (film cut menu: one id definition, the menu opens at once, #378)
 
 - Cause (owner's TV logcat, 0.3.104): every "Update section Films" stalled the main thread for about 9 s ("Skipped ~552 frames", ~28 MB of garbage). `BrowsePresenter.filmsCatalogGroup` called `UtubotFilmStates.hides` for every catalog card; each call built a new `UtubotFilmStates` and `isOn` parsed the whole stored JSON again. Since the library sync (#353/#354) that JSON holds the whole library (300+ entries with names and posters). `SearchPresenter` did the same per result.
 - Now: `UtubotFilmStates` keeps one static parsed copy per stored key, read-only and shared, valid while the stored text is the one it came from (same reference, else equal). `set`, `settle` and `applyFeed` work on a copy under the lock and store the new copy with the new text. Callers check against one disliked-id set per refresh (`hiddenIds`), not per card.
