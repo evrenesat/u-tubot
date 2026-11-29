@@ -29,6 +29,7 @@ import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.sharedutils.helpers.PermissionHelpers;
 import com.liskovsoft.smartyoutubetv2.common.misc.MotherActivity;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SearchData;
+import com.liskovsoft.smartyoutubetv2.tv.ui.modern.search.ModernVoiceSearch;
 import com.liskovsoft.smartyoutubetv2.tv.BuildConfig;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.util.ViewUtil;
@@ -104,8 +105,8 @@ public class ChannelHeaderPresenter extends RowPresenter {
         SpeechOrbView speechOrbView = searchBar.findViewById(R.id.lb_search_bar_speech_orb);
         SearchEditText searchTextEditor = searchBar.findViewById(R.id.lb_search_text_editor);
         SearchOrbView searchSettingsOrbView = searchBar.findViewById(R.id.search_settings_orb);
-        // Default recognizer. Used when there's no speech callbacks specified.
-        searchBar.setSpeechRecognizer(SpeechRecognizer.createSpeechRecognizer(context));
+        // The platform recognizer is created only when the owner chose it (see the switch below): one that
+        // nothing destroys keeps the TV microphone busy.
         searchBar.setOnFocusChangeListener((v, focused) -> {
             Log.d(TAG, "search bar focused");
         });
@@ -163,7 +164,11 @@ public class ChannelHeaderPresenter extends RowPresenter {
         searchBar.setTitle(channelName != null ? channelName : context.getString(R.string.content_type_channel));
         switch (SearchData.instance(context).getSpeechRecognizerType()) {
             case SearchData.SPEECH_RECOGNIZER_SYSTEM:
-                // NOP
+                searchBar.setSpeechRecognizer(SpeechRecognizer.createSpeechRecognizer(context));
+                break;
+            case SearchData.SPEECH_RECOGNIZER_UTUBOT:
+                searchBar.setSpeechRecognizer(null);
+                searchBar.setSpeechRecognitionCallback(new OwnVoiceCallback(context, provider, searchBar));
                 break;
             case SearchData.SPEECH_RECOGNIZER_INTENT:
                 searchBar.setSpeechRecognizer(null);
@@ -223,6 +228,52 @@ public class ChannelHeaderPresenter extends RowPresenter {
 
         if (null != mTitle) {
             setTitle(searchBar, mTitle);
+        }
+    }
+
+    /** The u·tubot engine on the classic channel search bar; released with {@link #stopOwnVoice()}. */
+    private final class OwnVoiceCallback implements SpeechRecognitionCallback {
+        private final ModernVoiceSearch mVoice;
+
+        OwnVoiceCallback(Context context, ChannelHeaderProvider provider, SearchBar searchBar) {
+            mVoice = new ModernVoiceSearch(context, new ModernVoiceSearch.Callback() {
+                @Override
+                public void onListening(boolean listening) {
+                }
+
+                @Override
+                public void onPartialResult(String text) {
+                }
+
+                @Override
+                public void onResult(String text) {
+                    submitQuery(provider, text);
+                }
+
+                @Override
+                public void onStartIntent(Intent intent) {
+                    try {
+                        ((MotherActivity) context).startActivityForResult(intent, REQUEST_SPEECH);
+                    } catch (ActivityNotFoundException | ClassCastException e) {
+                        Log.e(TAG, "Cannot find activity for speech recognizer", e);
+                    }
+                }
+            });
+            sOwnVoice = mVoice;
+        }
+
+        @Override
+        public void recognizeSpeech() {
+            mVoice.toggle();
+        }
+    }
+
+    private static ModernVoiceSearch sOwnVoice;
+
+    /** Releases the microphone of the channel search bar; called when its screen stops. */
+    public static void stopOwnVoice() {
+        if (sOwnVoice != null) {
+            sOwnVoice.stop();
         }
     }
 

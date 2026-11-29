@@ -70,7 +70,7 @@ public class SearchDataTest {
 
         // Starts from the defaults, not the other account's
         assertTrue(data.isKeyboardAutoShowEnabled());
-        assertEquals(SearchData.SPEECH_RECOGNIZER_SYSTEM, data.getSpeechRecognizerType());
+        assertEquals(SearchData.SPEECH_RECOGNIZER_UTUBOT, data.getSpeechRecognizerType());
 
         data.setSearchHistoryDisabled(true);
 

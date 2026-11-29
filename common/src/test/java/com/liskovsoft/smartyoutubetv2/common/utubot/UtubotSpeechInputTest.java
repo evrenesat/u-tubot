@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -123,5 +124,54 @@ public class UtubotSpeechInputTest {
         assertTrue(listener.done.await(WAIT_S, TimeUnit.SECONDS));
         assertEquals(UtubotSpeechInput.ERROR_EMPTY, listener.error.get());
         assertNull(listener.text.get());
+    }
+
+    @Test
+    public void aCancelBeforeTheWorkerStartsNeverOpensTheMicrophone() throws InterruptedException {
+        FakeCapture capture = new FakeCapture(null);
+        Recorder listener = new Recorder();
+        UtubotSpeechInput input = new UtubotSpeechInput(mContext, client(), capture);
+
+        input.describe(null, SECONDS, listener);
+        input.cancel();
+
+        assertFalse(listener.done.await(1, TimeUnit.SECONDS) && listener.text.get() != null);
+    }
+
+    @Test
+    public void cancelTellsTheCaptureToReleaseTheMicrophone() {
+        CancelWatch capture = new CancelWatch();
+        UtubotSpeechInput input = new UtubotSpeechInput(mContext, client(), capture);
+
+        input.cancel();
+
+        assertTrue(capture.cancelled);
+    }
+
+    @Test
+    public void noMicrophoneIsReportedWithoutStartingThePlatformRecogniser() throws InterruptedException {
+        Recorder listener = new Recorder();
+
+        new UtubotSpeechInput(mContext, client(), new FakeCapture(UtubotSpeechInput.ERROR_NO_MIC)).describe(null, SECONDS, listener);
+
+        assertTrue(listener.done.await(WAIT_S, TimeUnit.SECONDS));
+        assertEquals(UtubotSpeechInput.ERROR_NO_MIC, listener.error.get());
+    }
+
+    private static final class CancelWatch implements UtubotSpeechInput.Capture {
+        volatile boolean cancelled;
+
+        @Override
+        public void record(int maxDurationMs, Result result) {
+        }
+
+        @Override
+        public void stop() {
+        }
+
+        @Override
+        public void cancel() {
+            cancelled = true;
+        }
     }
 }

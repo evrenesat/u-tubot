@@ -22,6 +22,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
 import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SearchData;
+import com.liskovsoft.smartyoutubetv2.tv.ui.modern.search.ModernVoiceSearch;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.adapter.vineyard.PaginationAdapter;
 import com.liskovsoft.smartyoutubetv2.tv.adapter.vineyard.TagAdapter;
@@ -83,6 +84,18 @@ public abstract class SearchTagsFragmentBase extends SearchSupportFragment
     }
 
     @Override
+    public void onDestroyView() {
+        stopOwnVoice();
+        super.onDestroyView();
+    }
+
+    @Override
+    public void onPause() {
+        stopOwnVoice();
+        super.onPause();
+    }
+
+    @Override
     public void onStart() {
         super.onStart();
         mIsStopping = false;
@@ -90,6 +103,7 @@ public abstract class SearchTagsFragmentBase extends SearchSupportFragment
 
     @Override
     public void onStop() {
+        stopOwnVoice();
         super.onStop();
         mIsStopping = true;
     }
@@ -181,6 +195,43 @@ public abstract class SearchTagsFragmentBase extends SearchSupportFragment
                 Speech.init(getContext());
                 setSpeechRecognitionCallback(mGotevCallback);
                 break;
+            case SearchData.SPEECH_RECOGNIZER_UTUBOT:
+                mOwnVoice = new ModernVoiceSearch(getContext(), new ModernVoiceSearch.Callback() {
+                    @Override
+                    public void onListening(boolean listening) {
+                        if (listening) {
+                            showListening();
+                        } else {
+                            showNotListening();
+                        }
+                    }
+
+                    @Override
+                    public void onPartialResult(String text) {
+                    }
+
+                    @Override
+                    public void onResult(String text) {
+                        setSearchQuery(text, true);
+                    }
+
+                    @Override
+                    public void onStartIntent(Intent intent) {
+                        try {
+                            startActivityForResult(intent, REQUEST_SPEECH);
+                        } catch (ActivityNotFoundException e) {
+                            Log.e(TAG, "Cannot find activity for speech recognizer", e);
+                        }
+                    }
+                });
+                setSpeechRecognitionCallback(() -> mOwnVoice.toggle());
+                break;
+        }
+    }
+
+    private void stopOwnVoice() {
+        if (mOwnVoice != null) {
+            mOwnVoice.stop();
         }
     }
 
@@ -310,6 +361,8 @@ public abstract class SearchTagsFragmentBase extends SearchSupportFragment
     private SearchData getSearchData() {
         return SearchData.instance(getContext());
     }
+
+    private ModernVoiceSearch mOwnVoice;
 
     @SuppressWarnings("deprecation")
     private final SpeechRecognitionCallback mDefaultCallback = () -> {

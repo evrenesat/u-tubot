@@ -13,6 +13,8 @@ public class SearchData implements ProfileChangeListener {
     public static final int SPEECH_RECOGNIZER_SYSTEM = 0;
     public static final int SPEECH_RECOGNIZER_INTENT = 1;
     public static final int SPEECH_RECOGNIZER_GOTEV = 2;
+    /** Own microphone read, transcribed by the u·tubot server; no platform speech service is involved. */
+    public static final int SPEECH_RECOGNIZER_UTUBOT = 3;
     static final String SEARCH_DATA = "search_data";
     @SuppressLint("StaticFieldLeak")
     private static SearchData sInstance;
@@ -187,7 +189,8 @@ public class SearchData implements ProfileChangeListener {
         mIsKeyboardAutoShowEnabled = Helpers.parseBoolean(split, 3, true);
         mIsTempBackgroundModeEnabled = Helpers.parseBoolean(split, 4, false);
         //mIsAltSpeechRecognizerEnabled
-        mSpeechRecognizerType = Helpers.parseInt(split, 6, SPEECH_RECOGNIZER_SYSTEM);
+        // Slot 6 held the old engine (default System); the engine now lives in slot 12 so everyone starts on the own path.
+        mSpeechRecognizerType = Helpers.parseInt(split, 12, SPEECH_RECOGNIZER_UTUBOT);
         mIsTrendingSearchesEnabled = Helpers.parseBoolean(split, 7, true);
         mIsSearchHistoryDisabled = Helpers.parseBoolean(split, 8, false);
         mIsPopularSearchesDisabled = Helpers.parseBoolean(split, 9, false);
@@ -198,8 +201,8 @@ public class SearchData implements ProfileChangeListener {
     private void persistData() {
         mAppPrefs.setProfileData(SEARCH_DATA,
                 Helpers.mergeData(mIsInstantVoiceSearchEnabled, mSearchOptions, mIsFocusOnResultsEnabled,
-                        mIsKeyboardAutoShowEnabled, mIsTempBackgroundModeEnabled, null, mSpeechRecognizerType,
+                        mIsKeyboardAutoShowEnabled, mIsTempBackgroundModeEnabled, null, null,
                         mIsTrendingSearchesEnabled, mIsSearchHistoryDisabled, mIsPopularSearchesDisabled,
-                        mIsKeyboardFixEnabled, mIsTypingCorrectionDisabled));
+                        mIsKeyboardFixEnabled, mIsTypingCorrectionDisabled, mSpeechRecognizerType));
     }
 }

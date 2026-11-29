@@ -2,16 +2,20 @@ package com.liskovsoft.smartyoutubetv2.tv.ui.modern.search;
 
 import android.content.Context;
 import android.content.Intent;
-import android.os.Bundle;
-import android.speech.RecognitionListener;
+import android.os.Handler;
+import android.os.Looper;
 import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
 
 import androidx.annotation.Nullable;
 
 import com.liskovsoft.sharedutils.helpers.PermissionHelpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SearchData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSpeechInput;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSystemRecognizer;
+import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 
 import net.gotev.speech.GoogleVoiceTypingDisabledException;
 import net.gotev.speech.Speech;
@@ -21,15 +25,25 @@ import net.gotev.speech.SpeechRecognitionNotAvailable;
 import java.util.List;
 
 /**
- * Voice search with the recognizer chosen in the search settings, like the classic search:<br/>
- * system (in-app, no extra screen), intent (the system voice screen) or Gotev library.
+ * The one voice search of the app (YouTube search, films search). The default engine is our own: the
+ * TV's microphone is read in this process ({@link UtubotSpeechInput}), the text comes from the u·tubot
+ * server, and the platform speech service is never started, so a force stop always frees the
+ * microphone. The platform recogniser ({@link UtubotSystemRecognizer}), the system voice screen and the
+ * Gotev library stay as engines the owner can choose (and as the fallback when the server is not set
+ * up or the microphone cannot be opened). {@link #stop()} releases every engine; call it from
+ * onPause, onStop and onDestroy of the screen. Main thread only.
  */
 public final class ModernVoiceSearch {
     private static final String TAG = ModernVoiceSearch.class.getSimpleName();
+    /** A search phrase is short: hard cap of one recording. */
+    public static final int MAX_SECONDS = 15;
     private final Context mContext;
     private final Callback mCallback;
-    private SpeechRecognizer mRecognizer;
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private UtubotSystemRecognizer mRecognizer;
+    private UtubotSpeechInput mOwn;
     private boolean mIsGotevActive;
+    private boolean mIsListening;
 
     public interface Callback {
         void onListening(boolean listening);
@@ -39,6 +53,11 @@ public final class ModernVoiceSearch {
          * The chosen recognizer isn't available: use the system voice screen.
          */
         void onStartIntent(Intent intent);
+        /**
+         * The recording ended and the server is turning it into text.
+         */
+        default void onTranscribing() {
+        }
     }
 
     public ModernVoiceSearch(Context context, Callback callback) {
@@ -52,10 +71,40 @@ public final class ModernVoiceSearch {
         return intent;
     }
 
+    public boolean isListening() {
+        return mIsListening;
+    }
+
+    /** The mic button: starts listening, or ends the recording and uses what was heard. */
+    public void toggle() {
+        if (mIsListening) {
+            finishNow();
+        } else {
+            start();
+        }
+    }
+
+    /** Ends the recording now and searches for what was heard (own engine); the other engines just stop. */
+    public void finishNow() {
+        if (mOwn != null) {
+            mCallback.onTranscribing();
+            mOwn.stopRecording();
+        } else {
+            stop();
+        }
+    }
+
     public void start() {
         stop();
 
         switch (SearchData.instance(mContext).getSpeechRecognizerType()) {
+            case SearchData.SPEECH_RECOGNIZER_UTUBOT:
+                if (UtubotSettings.instance(mContext).isConfigured()) {
+                    startOwn();
+                } else {
+                    startSystem();
+                }
+                break;
             case SearchData.SPEECH_RECOGNIZER_SYSTEM:
                 startSystem();
                 break;
@@ -67,9 +116,15 @@ public final class ModernVoiceSearch {
         }
     }
 
+    /** Releases the microphone from every engine; the recording or recognition is thrown away. */
     public void stop() {
+        if (mOwn != null) {
+            mOwn.cancel();
+            mOwn = null;
+        }
+
         if (mRecognizer != null) {
-            mRecognizer.destroy();
+            mRecognizer.release();
             mRecognizer = null;
         }
 
@@ -77,88 +132,116 @@ public final class ModernVoiceSearch {
             mIsGotevActive = false;
             try {
                 Speech.getInstance().stopListening();
+                Speech.getInstance().shutdown();
             } catch (IllegalArgumentException | NoSuchMethodError e) { // Speech service not registered/Android 4
                 Log.e(TAG, "Gotev stop error: %s", e.getMessage());
             }
         }
 
-        mCallback.onListening(false);
+        setListening(false);
+    }
+
+    private void setListening(boolean listening) {
+        if (mIsListening != listening) {
+            mIsListening = listening;
+            mCallback.onListening(listening);
+        } else if (!listening) {
+            mCallback.onListening(false);
+        }
+    }
+
+    private void startOwn() {
+        UtubotSpeechInput input = new UtubotSpeechInput(mContext, UtubotManager.instance(mContext).newClient());
+        mOwn = input;
+        input.describe(null, MAX_SECONDS, new UtubotSpeechInput.Listener() {
+            @Override
+            public void onProgress(String message) {
+                mHandler.post(() -> {
+                    if (mOwn == input) {
+                        setListening(true);
+                    }
+                });
+            }
+
+            @Override
+            public void onText(String text) {
+                mHandler.post(() -> {
+                    if (mOwn == input) {
+                        mOwn = null;
+                        setListening(false);
+                        mCallback.onResult(text);
+                    }
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                mHandler.post(() -> {
+                    if (mOwn != input) {
+                        return;
+                    }
+
+                    mOwn = null;
+                    setListening(false);
+
+                    if (UtubotSpeechInput.ERROR_NO_MIC.equals(message)) {
+                        startSystem();
+                    } else {
+                        MessageHelpers.showMessage(mContext, message);
+                    }
+                });
+            }
+        });
     }
 
     private void startSystem() {
+        mRecognizer = new UtubotSystemRecognizer(mContext, new UtubotSystemRecognizer.Callback() {
+            @Override
+            public void onListening(boolean listening) {
+                setListening(listening);
+            }
+
+            @Override
+            public void onPartial(String text) {
+                mCallback.onPartialResult(text);
+            }
+
+            @Override
+            public void onResults(List<String> texts) {
+                if (!texts.isEmpty()) {
+                    mCallback.onResult(texts.get(0));
+                }
+            }
+
+            @Override
+            public void onError(int error) {
+                Log.e(TAG, "Recognizer error: %s", error);
+
+                if (error == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                    mCallback.onStartIntent(createIntent());
+                }
+            }
+        });
+
         // Same requirement as the classic search bar
-        if (!SpeechRecognizer.isRecognitionAvailable(mContext)) {
+        if (!mRecognizer.isAvailable()) {
+            mRecognizer = null;
             mCallback.onStartIntent(createIntent());
             return;
         }
 
         if (!PermissionHelpers.hasMicPermissions(mContext)) {
             // Asks for the permission, the screen is used meanwhile
+            mRecognizer = null;
             PermissionHelpers.verifyMicPermissions(mContext);
             mCallback.onStartIntent(createIntent());
             return;
         }
 
-        mRecognizer = SpeechRecognizer.createSpeechRecognizer(mContext);
-        mRecognizer.setRecognitionListener(new RecognitionListener() {
-            @Override
-            public void onReadyForSpeech(Bundle params) {
-                mCallback.onListening(true);
-            }
-
-            @Override
-            public void onBeginningOfSpeech() {
-            }
-
-            @Override
-            public void onRmsChanged(float rmsdB) {
-            }
-
-            @Override
-            public void onBufferReceived(byte[] buffer) {
-            }
-
-            @Override
-            public void onEndOfSpeech() {
-            }
-
-            @Override
-            public void onError(int error) {
-                Log.e(TAG, "Recognizer error: %s", error);
-                stop();
-
-                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                    mCallback.onStartIntent(createIntent());
-                }
-            }
-
-            @Override
-            public void onResults(Bundle results) {
-                String text = first(results);
-                stop();
-
-                if (text != null) {
-                    mCallback.onResult(text);
-                }
-            }
-
-            @Override
-            public void onPartialResults(Bundle partialResults) {
-                String text = first(partialResults);
-
-                if (text != null) {
-                    mCallback.onPartialResult(text);
-                }
-            }
-
-            @Override
-            public void onEvent(int eventType, Bundle params) {
-            }
-        });
-
-        Intent intent = createIntent();
-        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-        mRecognizer.startListening(intent);
+        if (!mRecognizer.start(UtubotSystemRecognizer.dictationIntent(true, null))) {
+            mRecognizer = null;
+            mCallback.onStartIntent(createIntent());
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -170,7 +253,7 @@ public final class ModernVoiceSearch {
             Speech.getInstance().startListening(new SpeechDelegate() {
                 @Override
                 public void onStartOfSpeech() {
-                    mCallback.onListening(true);
+                    setListening(true);
                 }
 
                 @Override
@@ -189,7 +272,7 @@ public final class ModernVoiceSearch {
                 @Override
                 public void onSpeechResult(String result) {
                     mIsGotevActive = false;
-                    mCallback.onListening(false);
+                    setListening(false);
                     mCallback.onResult(result);
                 }
             });
@@ -198,11 +281,5 @@ public final class ModernVoiceSearch {
             mIsGotevActive = false;
             mCallback.onStartIntent(createIntent());
         }
-    }
-
-    @Nullable
-    private static String first(Bundle results) {
-        List<String> texts = results != null ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
-        return texts != null && !texts.isEmpty() && texts.get(0) != null ? texts.get(0) : null;
     }
 }
