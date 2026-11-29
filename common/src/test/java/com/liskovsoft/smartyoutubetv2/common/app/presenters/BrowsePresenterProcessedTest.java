@@ -410,7 +410,7 @@ public class BrowsePresenterProcessedTest {
         public void updateSectionTitle(int sectionId, String title) {
         }
 
-        private boolean hasTitle(String title, int size) {
+        boolean hasTitle(String title, int size) {
             for (VideoGroup group : mUpdates) {
                 if (title.equals(group.getTitle()) && group.getVideos().size() == size) {
                     return true;
@@ -432,15 +432,15 @@ public class BrowsePresenterProcessedTest {
             return false;
         }
 
-        private int updateCount() {
+        int updateCount() {
             return mUpdates.size();
         }
 
-        private List<VideoGroup> updatesSince(int index) {
+        List<VideoGroup> updatesSince(int index) {
             return new ArrayList<>(mUpdates.subList(index, mUpdates.size()));
         }
 
-        private VideoGroup lastTitle(String title, int size) {
+        VideoGroup lastTitle(String title, int size) {
             for (int i = mUpdates.size() - 1; i >= 0; i--) {
                 VideoGroup group = mUpdates.get(i);
 

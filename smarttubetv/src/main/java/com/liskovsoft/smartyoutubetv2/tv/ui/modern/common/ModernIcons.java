@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.modern.common;
 
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 import java.util.HashMap;
@@ -35,6 +36,7 @@ public final class ModernIcons {
         put(MediaGroup.TYPE_KIDS_HOME, R.drawable.modern_ic_child_care, R.drawable.modern_ic_child_care_filled);
         put(MediaGroup.TYPE_BLOCKED_CHANNELS, R.drawable.modern_ic_block, R.drawable.modern_ic_block_filled);
         put(MediaGroup.TYPE_BLOCKED_AI_CHANNELS, R.drawable.modern_ic_block, R.drawable.modern_ic_block_filled);
+        put(UtubotFilmsSection.ID, R.drawable.modern_ic_movie, R.drawable.modern_ic_movie_filled);
         put(MediaGroup.TYPE_SETTINGS, R.drawable.modern_ic_settings, R.drawable.modern_ic_settings_filled);
 
         SETTINGS_ICONS.put(R.drawable.settings_account, R.drawable.modern_ic_account_circle);

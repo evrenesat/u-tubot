@@ -1,0 +1,136 @@
+package com.liskovsoft.smartyoutubetv2.common.utubot;
+
+import android.content.Context;
+import android.content.Intent;
+
+import androidx.annotation.Nullable;
+
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Row;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient.ImportedItem;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The rows of the Films section of the main browse screen, in the order Stremio shows them: Continue watching, then the library by
+ * type, then the add-on catalog rows. Built from this TV's copies of the server's data (see {@link UtubotFilmsLibrarySync}); a poster opens
+ * the film details screen.
+ */
+public final class UtubotFilmsBrowse {
+    public static final String DETAILS_ACTIVITY = "com.liskovsoft.smartyoutubetv2.tv.utubot.films.FilmDetailsActivity";
+    public static final String EXTRA_TYPE = "type";
+    public static final String EXTRA_ID = "id";
+    public static final String EXTRA_NAME = "name";
+    public static final String EXTRA_POSTER = "poster";
+    public static final String ROW_CONTINUE = "Continue watching";
+    public static final String ROW_MOVIES = "Library: Movies";
+    public static final String ROW_SERIES = "Library: Series";
+    public static final String ROW_SEARCH = "Search";
+
+    /** One row: its title and its cards */
+    public static final class RowData {
+        public final String title;
+        public final List<Video> cards;
+
+        RowData(String title, List<Video> cards) {
+            this.title = title;
+            this.cards = cards;
+        }
+    }
+
+    private UtubotFilmsBrowse() {
+    }
+
+    /** The rows that come from this TV's copy of the library; a row with no card is left out */
+    public static List<RowData> libraryRows(UtubotFilmsProgress progress, UtubotFilmsWatchlist watchlist, long nowMs) {
+        List<RowData> rows = new ArrayList<>();
+        List<Video> continueCards = new ArrayList<>();
+        List<String> seen = new ArrayList<>();
+
+        for (Row row : progress.continueRow(nowMs)) {
+            continueCards.add(card(row.type, row.titleId, row.name, row.poster, row.subtitle(), row.share()));
+            seen.add(row.titleId);
+        }
+
+        // Stremio's own Continue watching, as the server keeps it
+        for (ImportedItem item : watchlist.resume()) {
+            if (!seen.contains(item.titleId)) {
+                continueCards.add(card(item.type, item.titleId, item.name, item.poster, item.episodeLabel(), item.share()));
+                seen.add(item.titleId);
+            }
+        }
+
+        add(rows, ROW_CONTINUE, continueCards);
+
+        List<Video> movies = new ArrayList<>();
+        List<Video> series = new ArrayList<>();
+
+        for (ImportedItem item : watchlist.titles()) {
+            boolean isSeries = UtubotStremioClient.TYPE_SERIES.equals(item.type);
+            (isSeries ? series : movies).add(card(item.type, item.titleId, item.name, item.poster, isSeries ? "Series" : "Film", 0f));
+        }
+
+        add(rows, ROW_MOVIES, movies);
+        add(rows, ROW_SERIES, series);
+
+        return rows;
+    }
+
+    private static void add(List<RowData> rows, String title, List<Video> cards) {
+        if (!cards.isEmpty()) {
+            rows.add(new RowData(title, cards));
+        }
+    }
+
+    /** A poster card: it opens the details screen of the title */
+    public static Video card(String type, String id, String name, String poster, @Nullable String subtitle, float share) {
+        Video video = new Video();
+        video.filmCard = new UtubotFilmCard(type, id, name, poster);
+        video.videoId = "film:" + id;
+        video.title = name;
+        video.secondTitle = subtitle != null ? subtitle : "";
+        video.cardImageUrl = poster;
+        video.bgImageUrl = poster;
+        video.percentWatched = share > 0 ? share * 100f : -1;
+
+        return video;
+    }
+
+    /** Opens the film details screen of a poster card */
+    public static void open(Context context, Video card) {
+        UtubotFilmCard film = card.filmCard;
+
+        if (film == null) {
+            return;
+        }
+
+        context.startActivity(new Intent().setClassName(context, DETAILS_ACTIVITY)
+                .putExtra(EXTRA_TYPE, film.type)
+                .putExtra(EXTRA_ID, film.id)
+                .putExtra(EXTRA_NAME, film.name)
+                .putExtra(EXTRA_POSTER, film.poster)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    /** The one tile that opens the search of the films screen */
+    public static Video searchCard(Context context) {
+        Video video = new Video();
+        video.filmCard = new UtubotFilmCard("search", "", "", "");
+        video.videoId = "film:search";
+        video.title = "Search films and series";
+        video.secondTitle = "";
+
+        return video;
+    }
+
+    /** A click on a card: the details screen, or the films search for the search tile */
+    public static void onClicked(Context context, Video card) {
+        if (card.filmCard != null && "search".equals(card.filmCard.type)) {
+            context.startActivity(new Intent().setClassName(context, UtubotFilmsDeveloperPresenter.HOME_ACTIVITY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return;
+        }
+
+        open(context, card);
+    }
+}
