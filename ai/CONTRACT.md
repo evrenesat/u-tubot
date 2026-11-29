@@ -1285,14 +1285,16 @@ The owner's Stremio watch state is copied into the per-user films store (the **M
 only; a two-way sync is a later investigation. The owner signs in once on the web; the server keeps only the Stremio auth key (encrypted in the
 secret store as `films_stremio_auth`, server-side only, never delivered to a TV and never the password).
 
-- `POST /v1/films/stremio/login` `{"email","password"}` (signed-in users only) -> `{"ok":true}`. Logs in to Stremio (`POST https://stremio.com/api/auth`,
-  `{"event":"login","payload":{"email","password"}}`), keeps the returned `auth` key, forgets the password. `400` for a bad email/password or a Stremio
+- `POST /v1/films/stremio/login` `{"email","password"}` (signed-in users only) -> `{"ok":true}`. Logs in to Stremio (`POST https://api.strem.io/api/login`,
+  `{"type":"Login","email","password","facebook":false}`), keeps the returned `result.authKey`, forgets the password. `400` for a bad email/password or a Stremio
   auth failure (`{"error": message}`), `502` when Stremio answers in an unreadable shape.
-- `POST /v1/films/stremio/import` (signed-in users only) -> `{"watchlist","resume","watched","unmapped","items":[{id,type,title_id,name,poster,season,episode,position_ms,watched,last_watched}]}`. Reads the library with the stored key (`GET https://lib.stremio.com/api/datastoreGet`, `payload` = base64 of
-  `{"op":"read","key":"libraryItem"}`), maps it, and writes the films store. `400 {"error":"connect your Stremio account first"}` when no key is stored,
-  `502` on a Stremio error. A movie maps to one film entry (id = IMDb id, `timeOffset` seconds as `position_ms`, not watched); a series episode maps to an
-  entry (id = `imdb:season:episode`, watched when the fraction is ≥ `WATCHED_SHARE` (0.9) or in `watchedAnyway`), and the series also gets a resume entry
-  (id = the IMDb id, `position_ms` from its `timeOffset`). A key that is not an IMDb movie or episode is counted in `unmapped`.
+- `POST /v1/films/stremio/import` (signed-in users only) -> `{"watchlist","resume","watched","unmapped","items":[{id,type,title_id,name,poster,season,episode,position_ms,watched,last_watched}]}`. Reads the library with the stored key (`POST https://api.strem.io/api/datastoreGet`,
+  `{"authKey","collection":"libraryItem","ids":[],"all":true}`), maps it, and writes the films store. `400 {"error":"connect your Stremio account first"}` when no key is stored,
+  `502` on a Stremio error. A movie maps to one film entry (id = IMDb id, `state.timeOffset` ms as `position_ms`, watched when `timesWatched` or `flaggedWatched` is above 0); a
+  series gets a resume entry for the episode in `state.video_id` (id = `imdb:season:episode`, `position_ms` from `timeOffset`, ignored below 1 s) and a
+  watched entry per episode its `state.watched` bitfield proves (the anchor episode, and every set bit when the anchor is in season 1 at index
+  `episode - 1`; other bits need the series' video list, which the library does not carry). Removed items are skipped; an id that is not an IMDb movie
+  or series is counted in `unmapped`.
 - `GET /v1/films/stremio/status` (signed-in users only) -> `{"set":true|false}`: whether the account is connected.
 - Clients: TV + web UI + backend. The browser extension shows no films section (a watchlist is IMDb titles, not a YouTube video), so it has no row; see
   the parity matrix in `ai/STREMIO_PLAN.md` and the contract's "Clients" section.

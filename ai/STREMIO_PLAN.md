@@ -41,9 +41,9 @@ Related: owner issue #308 (bring the owner's Stremio watchlist and continue-watc
 |---|---|
 | The owner wants their Stremio watchlist and continue-watching in u·tubot films (`#308`) | owner issue, quoted in the task |
 | The films store is per-user on the backend; the TV only reads it and shows the rows | `ai/CONTRACT.md` (the films store), `UtubotFilmsCatalog`, `FilmsHomeActivity` |
-| Stremio login is `POST https://stremio.com/api/auth` with `{"event":"login","payload":{"email","password"}}`; it returns `{"status":"OK","auth":"<key>"}` | Stremio API |
-| The library is `GET https://lib.stremio.com/api/datastoreGet?payload=<base64>&auth=<key>` with `payload` = base64 of `{"op":"read","key":"libraryItem"}`; the answer is double-base64 `{"payload":"<base64>","signature":"..."}` | Stremio API |
-| A `libraryItem` key is a movie IMDb id (`tt0944947`) or an episode (`tt0944947:1:2`); it carries `timeOffset` (seconds), `watched {"S1E2": fraction}`, `watchedAnyway {"S1E2": true}` | Stremio library shape |
+| Stremio login is `POST https://api.strem.io/api/login` with `{"type":"Login","email","password","facebook":false}`; it returns `{"result":{"authKey","user"}}` or `{"error":{"message","code"}}` | stremio-core `src/types/api/request.rs`, `response.rs` |
+| The library is `POST https://api.strem.io/api/datastoreGet` with `{"authKey","collection":"libraryItem","ids":[],"all":true}`; the answer is `{"result":[libraryItem,...]}` | stremio-core `request.rs` (`DatastoreRequest`) |
+| A `libraryItem` has `_id` (the IMDb id of the movie or series), `name`, `type`, `removed`, `temp` and `state` with `timeOffset`/`duration` (ms), `video_id` (`tt..:1:2`), `timesWatched`, `flaggedWatched`, `lastWatched` and `watched` (a `WatchedField` bitfield string) | stremio-core `src/types/library/library_item.rs`, `stremio-watched-bitfield` |
 | A title counts watched at 90% of the running time | `UtubotFilmsProgress.WATCHED_SHARE = 0.9` (already on the TV) |
 | Accounts and services are server-side secrets on the web Settings page; the key is not delivered to the TV | `ai/WEB_SETTINGS_PLAN.md`, `ai/CONTRACT.md` ("Clients") |
 | Every feature is built for the TV app and the web UI; the extension row is its parity matrix | `ai/CONTRACT.md` ("Clients"), `ai/BROWSER_EXTENSION_PLAN.md` |

@@ -1,3 +1,10 @@
+## 2026-11-29 (Stremio client moved to the real API, #322)
+
+- The client had been written against an invented API (`stremio.com/api/auth`, `lib.stremio.com`, which does not resolve). It now follows stremio-core: `POST https://api.strem.io/api/login` (`{"type":"Login","email","password","facebook":false}` -> `{"result":{"authKey","user"}}` or `{"error":{"message","code"}}`) and `POST https://api.strem.io/api/datastoreGet` (`{"authKey","collection":"libraryItem","ids":[],"all":true}` -> `{"result":[libraryItem,...]}`). Sources: `src/types/api/request.rs`, `src/types/api/response.rs`, `src/types/library/library_item.rs`, `stremio-watched-bitfield/src/{watched_bitfield,bitfield8}.rs`.
+- Mapping rewritten to `_id` + `state` (ms offsets, `video_id`, `timesWatched`, `flaggedWatched`). `state.watched` is decoded (`parse_watched_field`), but its bits are positions in the series' video list, which the library answer lacks: only the anchor episode and, for a season-1 anchor at index `episode - 1`, the set bits are mapped; other bits are not guessed. `parse_watched_key` and `WATCHED_SHARE` are gone. Removed items are skipped.
+- `config.py` / `config.example.toml` defaults point at `api.strem.io`; the guard allow-lists the configured host.
+- The routes await the client (the earlier 500).
+
 ## 2026-11-28 (Stremio library import, #308, r0)
 
 - `stremio.py`: `login(email, password)` (`POST https://stremio.com/api/auth`, `{"event":"login","payload":{"email","password"}}`, returns the `auth` key or raises on a non-OK status / bad shape), `library(auth)` (`GET https://lib.stremio.com/api/datastoreGet` with `payload` = base64 of `{"op":"read","key":"libraryItem"}` through `guarded_request`; the double-base64 `{"payload","signature"}` answer is decoded), and the mapping to the films store. A movie maps to one film entry (id = IMDb id, `timeOffset` as the position, not watched); a series episode maps to an entry (id = `imdb:season:episode`, watched when fraction ≥ `WATCHED_SHARE` or in `watchedAnyway`), and the series also gets a resume entry from its `timeOffset`. A key that is not an IMDb movie or episode is counted as unmapped.

@@ -1,15 +1,25 @@
 """The owner's Stremio account for the films library: log in and read the watch state.
 
-The server logs in once with the owner's email and password (``POST {auth}/api/auth``, the Stremio
-``login`` event), keeps only the returned auth key (encrypted in the secret store, see
-``secretstore.py``), and never stores or logs the password. The library is read with
-``datastoreGet`` on the ``libraryItem`` key (``GET {datastore}/api/datastoreGet``); each entry maps
-to a u·tubot film or episode by its IMDb id, carrying the resume position (``timeOffset``) and the
-watched state (the ``watched`` / ``watchedAnyway`` episode maps).
+The server logs in once with the owner's email and password (``POST https://api.strem.io/api/login``,
+``{"type":"Login","email","password","facebook":false}``), keeps only the returned ``authKey``
+(encrypted in the secret store, see ``secretstore.py``), and never stores or logs the password. The
+library is read with ``POST https://api.strem.io/api/datastoreGet``
+(``{"authKey","collection":"libraryItem","ids":[],"all":true}``); the answer is a list of library
+items. Each maps to a u·tubot film or episode by its IMDb id, carrying the resume position
+(``state.timeOffset``, milliseconds) and the watched state.
 
-The API shape comes from recorded fixtures, with no real account in tests: the transport is injected
-and the endpoints are fixed public hosts held to the address guard (``docs/development.md``, the
-"no real service" rule). See the pull request for the endpoint and field references.
+The shapes follow the public stremio-core types (``src/types/api/request.rs``,
+``src/types/api/response.rs``, ``src/types/library/library_item.rs`` and
+``stremio-watched-bitfield``), recorded as fixtures with no real account in tests. The transport is
+injected and the endpoints are fixed public hosts held to the address guard
+(``docs/development.md``, the "no real service" rule).
+
+Watched episodes (``state.watched``) are a ``WatchedField``: ``{anchor_video_id}:{anchor_length}:
+{base64(zlib(bitfield))}``. Bit ``i`` is the ``i``-th video of the series, sorted by season, episode
+and release date, and that video list is not in the library answer. Without it only two things are
+certain: the anchor (the last watched video, at bit ``anchor_length - 1``) and, when the anchor is in
+season 1 at index ``episode - 1`` (no specials or gaps before it), that bit ``i`` is episode
+``i + 1`` of season 1. Those are mapped; any other bit is not guessed.
 """
 
 from __future__ import annotations
@@ -18,7 +28,8 @@ import base64
 import binascii
 import json
 import re
-from dataclasses import dataclass, field
+import zlib
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -36,10 +47,16 @@ from .urlguard import (
 # Stremio ids: a movie is the IMDb id, an episode is <imdb>:<season>:<episode>.
 IMDB_ID_RE = re.compile(r"^tt\d{5,10}$")
 EPISODE_ID_RE = re.compile(r"^(tt\d{5,10}):(\d{1,3}):(\d{1,4})$")
-WATCHED_KEY_RE = re.compile(r"[Ss]?(\d+)[Ee](\d+)")
-# A fraction at or above this counts as a fully watched episode.
-WATCHED_SHARE = 0.9
-LIBRARY_KEY = "libraryItem"
+LIBRARY_COLLECTION = "libraryItem"
+MS_PER_S = 1000
+# stremio-core sets timeOffset to 1 ms when it advances to the next episode; that is no resume.
+MIN_RESUME_MS = 1000
+# A watched bitfield of this many bytes covers 8 times as many videos; no series comes near it.
+MAX_BITFIELD_BYTES = 64 * 1024
+SERIES_TYPE = "series"
+MOVIE_TYPE = "movie"
+WATCHED_PARTS = 3
+FIRST_SEASON = 1
 
 
 class StremioError(RuntimeError):
@@ -51,70 +68,99 @@ class StremioError(RuntimeError):
         self.reason = reason
 
 
-def _b64url_encode(text: str) -> str:
-    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+@dataclass
+class WatchedField:
+    """A decoded ``state.watched``: the anchor video, its 1-based position, and the set bits."""
+
+    anchor_video: str
+    anchor_length: int
+    bits: bytes
+
+    def get(self, index: int) -> bool:
+        byte = index // 8
+
+        return 0 <= index and byte < len(self.bits) and bool((self.bits[byte] >> (index % 8)) & 1)
 
 
-def _b64url_decode(text: str) -> bytes:
-    padding = "=" * (-len(text) % 4)
-    return base64.urlsafe_b64decode(text + padding)
+def parse_watched_field(raw: Any) -> WatchedField | None:
+    """Decode a stremio-core ``WatchedField`` string, or None when it is empty or malformed."""
+    if not isinstance(raw, str) or not raw:
+        return None
+
+    # The anchor id may itself contain ":" (tt123:1:5), so the last two parts are popped off.
+    parts = raw.split(":")
+
+    if len(parts) < WATCHED_PARTS:
+        return None
+
+    encoded = parts.pop()
+
+    try:
+        length = int(parts.pop())
+        packed = base64.b64decode(encoded, validate=True)
+        inflater = zlib.decompressobj()
+        bits = inflater.decompress(packed, MAX_BITFIELD_BYTES)
+    except (ValueError, binascii.Error, zlib.error):
+        return None
+
+    if length < 1 or inflater.unconsumed_tail:
+        return None
+
+    return WatchedField(anchor_video=":".join(parts), anchor_length=length, bits=bits)
 
 
 @dataclass
 class LibraryItem:
-    """One entry of the Stremio ``libraryItem`` datastore, with its watch state."""
+    """One ``libraryItem`` of the Stremio datastore, with its watch state."""
 
     id: str
     type: str
     name: str
-    year: str
     poster: str
-    background: str
-    time_offset_s: int = 0
-    watched: dict[str, float] = field(default_factory=dict)
-    watched_anyway: set[str] = field(default_factory=set)
+    removed: bool = False
+    time_offset_ms: int = 0
+    duration_ms: int = 0
+    times_watched: int = 0
+    flagged_watched: int = 0
+    video_id: str = ""
+    watched: WatchedField | None = None
     last_watched: str = ""
 
     @classmethod
-    def parse(cls, resource_id: str, raw: Any) -> LibraryItem | None:
+    def parse(cls, raw: Any) -> LibraryItem | None:
         if not isinstance(raw, dict):
             return None
+
+        item_id = raw.get("_id")
         name = str(raw.get("name") or "").strip()
-        if not name:
+
+        if not isinstance(item_id, str) or not item_id or not name:
             return None
-        imdb = raw.get("imdb")
-        poster = ""
-        background = ""
-        if isinstance(imdb, dict):
-            poster = str(imdb.get("poster") or "")
-            background = str(imdb.get("background") or "")
-        if not poster:
-            poster = str(raw.get("poster") or "")
-        if not background:
-            background = str(raw.get("background") or "")
-        offset = raw.get("timeOffset")
-        try:
-            time_offset_s = int(offset) if offset else 0
-        except (TypeError, ValueError):
-            time_offset_s = 0
-        watched = {
-            key: float(value)
-            for key, value in (raw.get("watched") or {}).items()
-            if isinstance(value, (int, float))
-        }
-        watched_anyway = {key for key, value in (raw.get("watchedAnyway") or {}).items() if value}
+
+        state = raw.get("state")
+        state = state if isinstance(state, dict) else {}
+
         return cls(
-            id=resource_id,
+            id=item_id,
             type=str(raw.get("type") or ""),
             name=name,
-            year=str(raw.get("year") or ""),
-            poster=poster,
-            background=background,
-            time_offset_s=time_offset_s,
-            watched=watched,
-            watched_anyway=watched_anyway,
-            last_watched=str(raw.get("lastWatched") or ""),
+            poster=str(raw.get("poster") or ""),
+            removed=bool(raw.get("removed")),
+            time_offset_ms=_non_negative_int(state.get("timeOffset")),
+            duration_ms=_non_negative_int(state.get("duration")),
+            times_watched=_non_negative_int(state.get("timesWatched")),
+            flagged_watched=_non_negative_int(state.get("flaggedWatched")),
+            video_id=str(state.get("video_id") or ""),
+            watched=parse_watched_field(state.get("watched")),
+            last_watched=str(state.get("lastWatched") or ""),
         )
+
+
+def _non_negative_int(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+
+    return max(0, int(value))
 
 
 @dataclass
@@ -138,109 +184,100 @@ class FilmImport:
 
 
 def parse_episode_id(resource_id: str) -> tuple[str, int, int] | None:
-    """`(imdb, season, episode)` of a series resource id, or None for a movie id."""
+    """`(imdb, season, episode)` of a series video id, or None for a movie id or anything else."""
     match = EPISODE_ID_RE.match(resource_id or "")
 
-    if match is None:
-        if IMDB_ID_RE.match(resource_id or ""):
-            return None
-        return None
-
-    return match.group(1), int(match.group(2)), int(match.group(3))
+    return (match.group(1), int(match.group(2)), int(match.group(3))) if match else None
 
 
-def parse_watched_key(key: str) -> tuple[int, int] | None:
-    """The season and episode of a ``S1E2`` watch key, or None when it is not one."""
-    match = WATCHED_KEY_RE.match(key or "")
+def watched_episodes(item: LibraryItem) -> set[tuple[int, int]]:
+    """The `(season, episode)` pairs the watched bitfield proves watched (see the module notes)."""
+    field = item.watched
+    anchor = parse_episode_id(field.anchor_video) if field else None
 
-    return (int(match.group(1)), int(match.group(2))) if match else None
+    if field is None or anchor is None or anchor[0] != item.id:
+        return set()
+
+    _, season, episode = anchor
+    anchor_index = field.anchor_length - 1
+    watched: set[tuple[int, int]] = set()
+
+    if field.get(anchor_index):
+        watched.add((season, episode))
+
+    if season == FIRST_SEASON and anchor_index == episode - 1:
+        watched.update(
+            (FIRST_SEASON, index + 1) for index in range(anchor_index + 1) if field.get(index)
+        )
+
+    return watched
 
 
 def map_item(item: LibraryItem) -> list[FilmImport]:
     """The u·tubot entries of one Stremio library item.
 
-    A movie is one film entry with its resume position. A series is one watched entry per episode
-    in its ``watched`` / ``watchedAnyway`` maps, plus one series-level resume entry from
-    ``timeOffset`` (the episode the owner is on). All entries keep the IMDb id so the TV can show
-    them and look up the runtime.
+    A movie is one film entry with its resume position, watched once it was played to the end
+    (``timesWatched`` or ``flaggedWatched``). A series gets one watched entry per episode the
+    bitfield proves watched, and a resume entry for the episode in ``state.video_id`` with its
+    ``timeOffset``. All entries keep the IMDb id so the TV can show them and look up the runtime.
     """
-    out: list[FilmImport] = []
 
-    if item.type == "series":
-        # Every watched episode, from the fraction map and the "watched anyway" map.
-        keys = set(item.watched) | set(item.watched_anyway)
-        for key in sorted(keys):
-            episode = parse_watched_key(key)
-
-            if episode is None:
-                continue
-
-            season, number = episode
-            fraction = item.watched.get(key, 0.0)
-            out.append(
-                FilmImport(
-                    id=f"{item.id}:{season}:{number}",
-                    type="series",
-                    title_id=item.id,
-                    name=item.name,
-                    poster=item.poster,
-                    season=season,
-                    episode=number,
-                    position_ms=0,
-                    watched=fraction >= WATCHED_SHARE or key in item.watched_anyway,
-                    last_watched=item.last_watched,
-                )
-            )
-
-        if item.time_offset_s > 0:
-            out.append(
-                FilmImport(
-                    id=item.id,
-                    type="series",
-                    title_id=item.id,
-                    name=item.name,
-                    poster=item.poster,
-                    season=0,
-                    episode=0,
-                    position_ms=item.time_offset_s * 1000,
-                    watched=False,
-                    last_watched=item.last_watched,
-                )
-            )
-    else:
-        out.append(
-            FilmImport(
-                id=item.id,
-                type=item.type or "movie",
-                title_id=item.id,
-                name=item.name,
-                poster=item.poster,
-                season=0,
-                episode=0,
-                position_ms=item.time_offset_s * 1000,
-                watched=False,
-                last_watched=item.last_watched,
-            )
+    def entry(
+        item_id: str, season: int, episode: int, position_ms: int, watched: bool
+    ) -> FilmImport:
+        return FilmImport(
+            id=item_id,
+            type=item.type,
+            title_id=item.id,
+            name=item.name,
+            poster=item.poster,
+            season=season,
+            episode=episode,
+            position_ms=position_ms,
+            watched=watched,
+            last_watched=item.last_watched,
         )
 
-    return out
+    if item.type != SERIES_TYPE:
+        return [
+            entry(
+                item.id,
+                0,
+                0,
+                item.time_offset_ms,
+                item.times_watched > 0 or item.flagged_watched > 0,
+            )
+        ]
+
+    by_id = {
+        f"{item.id}:{season}:{number}": entry(
+            f"{item.id}:{season}:{number}", season, number, 0, True
+        )
+        for season, number in sorted(watched_episodes(item))
+    }
+    current = parse_episode_id(item.video_id)
+
+    if item.time_offset_ms >= MIN_RESUME_MS:
+        if current is not None and current[0] == item.id:
+            resume = by_id.get(item.video_id) or entry(
+                item.video_id, current[1], current[2], 0, False
+            )
+            resume.position_ms = item.time_offset_ms
+            by_id[item.video_id] = resume
+        else:
+            by_id[item.id] = entry(item.id, 0, 0, item.time_offset_ms, False)
+
+    return list(by_id.values())
 
 
 def parse_library(payload: Any) -> list[LibraryItem]:
-    """The ``libraryItem`` entries of a decoded datastore payload, in order."""
-    items = []
-    library = payload.get(LIBRARY_KEY) if isinstance(payload, dict) else None
+    """The library items of a ``datastoreGet`` result (a list), in order; removed ones are left out."""
+    if not isinstance(payload, list):
+        return []
 
-    if not isinstance(library, dict):
-        return items
+    items = (LibraryItem.parse(raw) for raw in payload)
 
-    for resource_id, raw in library.items():
-        item = LibraryItem.parse(resource_id, raw)
-
-        if item is not None:
-            items.append(item)
-
-    return items
+    return [item for item in items if item is not None and not item.removed]
 
 
 def map_library(payload: Any) -> tuple[list[FilmImport], int]:
@@ -249,7 +286,7 @@ def map_library(payload: Any) -> tuple[list[FilmImport], int]:
     unmapped = 0
 
     for item in parse_library(payload):
-        if parse_episode_id(item.id) is None and not IMDB_ID_RE.match(item.id):
+        if not IMDB_ID_RE.match(item.id) or item.type not in (MOVIE_TYPE, SERIES_TYPE):
             unmapped += 1
             continue
 
@@ -272,19 +309,18 @@ class StremioClient:
         self._transport = transport
         self._resolver = resolver
 
-    async def login(self, email: str, password: str) -> str:
-        """The auth key for an email and password. The password is never returned or logged."""
-        host = urlsplit(self.cfg.auth_url).hostname or ""
-        body = {"event": "login", "payload": {"email": email, "password": password}}
+    async def _post(self, url: str, body: dict[str, Any], *, limit: int, too_large: str) -> Any:
+        """The ``result`` of one Stremio API call. An ``error`` answer raises an auth error."""
+        host = urlsplit(url).hostname or ""
 
         try:
             status, raw = await guarded_request(
                 "POST",
-                self.cfg.auth_url,
+                url,
                 allow_hosts=[host],
                 max_redirects=3,
                 timeout_s=self.cfg.timeout_s,
-                limit=65_536,
+                limit=limit,
                 transport=self._transport,
                 resolver=self._resolver,
                 json_body=body,
@@ -292,94 +328,62 @@ class StremioClient:
         except UrlRejected as exc:
             raise StremioError("The Stremio address was refused.", reason="service") from exc
         except RequestTooLarge:
-            raise StremioError("The Stremio answer was too large.", reason="service") from None
+            raise StremioError(too_large, reason="service") from None
         except httpx.HTTPError as exc:
             raise StremioError(
                 "The Stremio server could not be reached.", reason="service"
             ) from exc
 
-        if status >= 400:
-            raise StremioError(f"Stremio answered HTTP {status}.", reason="service")
-
         try:
             data = json.loads(raw)
         except ValueError:
+            data = None
+
+        if isinstance(data, dict) and isinstance(data.get("error"), dict):
+            detail = _api_error(data["error"])
             raise StremioError(
-                "Stremio answered in an unexpected format.", reason="format"
-            ) from None
-        if not isinstance(data, dict):
-            raise StremioError("Stremio answered in an unexpected format.", reason="format")
-        if data.get("status") != "OK":
-            detail = _auth_error(data)
-            raise StremioError(
-                detail or "Sign in to Stremio failed. Check the email and password.",
+                detail or "Stremio refused the request. Check the email and password.",
                 reason="auth",
             )
-        auth = data.get("auth")
+        if status >= 400:
+            raise StremioError(f"Stremio answered HTTP {status}.", reason="service")
+        if not isinstance(data, dict) or "result" not in data:
+            raise StremioError("Stremio answered in an unexpected format.", reason="format")
+
+        return data["result"]
+
+    async def login(self, email: str, password: str) -> str:
+        """The auth key for an email and password. The password is never returned or logged."""
+        result = await self._post(
+            self.cfg.auth_url,
+            {"type": "Login", "email": email, "password": password, "facebook": False},
+            limit=65_536,
+            too_large="The Stremio answer was too large.",
+        )
+        auth = result.get("authKey") if isinstance(result, dict) else None
 
         if not isinstance(auth, str) or not auth.strip():
             raise StremioError("Stremio did not return an account key.", reason="auth")
 
         return auth.strip()
 
-    async def library(self, auth_key: str) -> dict[str, Any]:
-        """The decoded ``libraryItem`` payload for an auth key."""
-        host = urlsplit(self.cfg.datastore_url).hostname or ""
-        payload = _b64url_encode(json.dumps({"op": "read", "key": LIBRARY_KEY}))
+    async def library(self, auth_key: str) -> list[Any]:
+        """The raw ``libraryItem`` list for an auth key."""
+        result = await self._post(
+            self.cfg.datastore_url,
+            {"authKey": auth_key, "collection": LIBRARY_COLLECTION, "ids": [], "all": True},
+            limit=self.cfg.max_library_bytes,
+            too_large="The Stremio library was too large.",
+        )
 
-        try:
-            status, raw = await guarded_request(
-                "GET",
-                self.cfg.datastore_url,
-                allow_hosts=[host],
-                max_redirects=3,
-                timeout_s=self.cfg.timeout_s,
-                limit=self.cfg.max_library_bytes,
-                transport=self._transport,
-                resolver=self._resolver,
-                query={"payload": payload, "auth": auth_key},
-            )
-        except UrlRejected as exc:
-            raise StremioError("The Stremio address was refused.", reason="service") from exc
-        except RequestTooLarge:
-            raise StremioError("The Stremio library was too large.", reason="service") from None
-        except httpx.HTTPError as exc:
-            raise StremioError(
-                "The Stremio server could not be reached.", reason="service"
-            ) from exc
-
-        if status >= 400:
-            raise StremioError(f"Stremio answered HTTP {status}.", reason="service")
-
-        try:
-            data = json.loads(raw)
-        except ValueError:
-            raise StremioError(
-                "Stremio answered in an unexpected format.", reason="format"
-            ) from None
-        if not isinstance(data, dict):
+        if not isinstance(result, list):
             raise StremioError("Stremio answered in an unexpected format.", reason="format")
-        if isinstance(data.get("payload"), str):
-            try:
-                data = json.loads(_b64url_decode(data["payload"]))
-            except (binascii.Error, ValueError) as exc:
-                raise StremioError(
-                    "Stremio answered in an unexpected format.", reason="format"
-                ) from exc
 
-        return data
+        return result
 
 
-def _auth_error(data: dict[str, Any]) -> str:
-    """A short reason from a Stremio ``{"status": "Error", ...}`` answer, when it has one."""
-    error = data.get("error")
+def _api_error(error: dict[str, Any]) -> str:
+    """The message of a Stremio ``{"error": {"message", "code"}}`` answer, when it has one."""
+    message = error.get("message")
 
-    if isinstance(error, dict):
-        message = error.get("message") or error.get("error")
-
-        if isinstance(message, str) and message.strip():
-            return message.strip()
-    elif isinstance(error, str) and error.strip():
-        return error.strip()
-
-    return ""
+    return message.strip() if isinstance(message, str) else ""

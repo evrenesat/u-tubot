@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.test_stremio import Library, Login
+from tests.test_stremio import Library, Login, library_item
 from utubot import secretstore as ss
 
 KEY = ss.new_master_key()
@@ -25,16 +25,25 @@ async def test_login_stores_the_auth_key_and_import_reads_the_library(env):
     assert r.json() == {"ok": True}
     assert (await env.client.get("/v1/films/stremio/status")).json() == {"set": True}
 
-    payload = {"libraryItem": {"tt0111161": {"type": "movie", "name": "Shawshank"}}}
-    env.svc.stremio_transport = Library(payload).transport()
+    items = [library_item("tt0111161", "movie", "Shawshank", timeOffset=5_400_000)]
+    library = Library(items)
+    env.svc.stremio_transport = library.transport()
     r = await env.client.post("/v1/films/stremio/import")
     assert r.status_code == 200, r.text
+    assert library.seen["authKey"] == "the-auth-key"
+    body = r.json()
+    assert body["resume"] == 1
+    assert body["unmapped"] == 0
+    assert body["items"][0]["id"] == "tt0111161"
+    assert body["items"][0]["position_ms"] == 5_400_000
 
 
 async def test_a_refused_login_is_a_clear_error_not_a_500(env):
-    env.svc.stremio_transport = Login(status="ERR", auth="", error="wrong password").transport()
+    error = {"message": "Wrong passphrase", "code": 2}
+    env.svc.stremio_transport = Login(error=error).transport()
     r = await env.client.post(
         "/v1/films/stremio/login", json={"email": "owner@example.com", "password": "bad"}
     )
-    assert 400 <= r.status_code < 500 or r.status_code == 502, r.text
-    assert "error" in r.json()
+    assert r.status_code == 400, r.text
+    assert r.json() == {"error": "Wrong passphrase"}
+    assert (await env.client.get("/v1/films/stremio/status")).json() == {"set": False}
