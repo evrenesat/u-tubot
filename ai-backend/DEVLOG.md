@@ -1,3 +1,12 @@
+## 2026-11-29 (web settings redesign, #358)
+
+- The Settings page was one endless list. It now has short pages: General, Films and Stremio (Stremio sign-in and the film service secrets), Director's cuts, Summaries and captions, Filters, TVs, Advanced (settings flagged `advanced`, prompts and models; a quiet link at the end of the list) and History. A schema group no page lists falls back to General. Routes: `#/settings/p/<page>`, `#/settings/tvs`, `#/settings/tv/<id>`; links by key (`#/settings/ai.summary_panel`) still open the right page.
+- Search runs over all pages at once, marks the matched words and shows a hit count on every page link.
+- Rows are compact: label, one help line, the control. The "Default: ..." line is gone: a reset icon (tooltip names the default) appears only when the saved value differs from the default. Staged changes keep the review bar.
+- TV sync is told once per page ("These settings follow on 2 TVs. Changes reach the TV within a minute."), plus one line per TV that waits. A row gets a badge only when a TV holds its own value or cannot take the key yet (old app). The schema has no "needs a TV restart" flag, so that badge is not drawn.
+- Duplicate places: with settings sync on, `#/filters` opens Settings, Filters, and the Captions page keeps its jobs and links to Settings, Summaries and captions for the transcription policy (the forms stay for servers without sync and for the admin user page).
+- No behaviour change to the settings, the review bar, staging, 409 handling or the API calls. Tests: `tests/js/settings.test.mjs` (page mapping, counts, highlight, sync note, reset icon only when changed, Undo). Screenshots: `/tmp/utubot-films/web-settings/final/`.
+
 ## 2026-11-29 (Films library states, #351 part 1)
 
 - Why: the owner wants Want to watch, Watched, Liked and Disliked on titles, with the u·tubot server as the truth (Stremio sync is part 2).

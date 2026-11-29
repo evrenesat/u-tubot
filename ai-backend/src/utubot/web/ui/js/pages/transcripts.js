@@ -1,4 +1,4 @@
-import { api } from "../api.js";
+import { api, session } from "../api.js";
 import { h, mount } from "../dom.js";
 import {
   button,
@@ -198,10 +198,12 @@ export async function render(view) {
     mount(
       host,
       h("h1", { class: "page-title", text: "Captions" }),
-      transcriptPolicyForm("/v1/me/settings", doc, (next) => {
-        doc = next;
-        draw();
-      }),
+      session.settingsSync
+        ? card("Automatic transcription", note("Whether and when videos are transcribed on their own is set under Settings."), h("a", { class: "btn sec", href: "#/settings/p/summaries", text: "Open Summaries and captions" }))
+        : transcriptPolicyForm("/v1/me/settings", doc, (next) => {
+            doc = next;
+            draw();
+          }),
       card(
         "Transcribe a video",
         field("Video", ref, "Paste a link or an 11-character id."),

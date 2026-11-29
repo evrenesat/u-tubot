@@ -663,6 +663,7 @@ player's cut controller, as at any video start).
 `[settings_sync] enabled = true` switches on the Settings page of the web UI and the TV's settings sync (plan
 `ai/WEB_SETTINGS_PLAN.md`, wire in `ai/CONTRACT.md` "Web settings"). Off by default: the routes answer 404 and nothing else changes.
 
+- The page is a short list of pages (General, Films and Stremio, Director's cuts, Summaries and captions, Filters, TVs, Advanced, History) with a search over all of them; the page of a setting follows from its schema group and `advanced` flag (`pageOf` in `web/ui/js/pages/settings.js`).
 - Every setting is named once in `ai/settings/schema.json` (packaged as `utubot/settings_schema.json`). The page and the TV read it;
   `GET /v1/settings/schema` serves it.
 - The database gains tables only (`settings_values`, `settings_rev`, `device_settings_state`, `settings_audit`, all
