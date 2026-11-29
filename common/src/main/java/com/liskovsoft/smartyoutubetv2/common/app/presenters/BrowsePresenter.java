@@ -65,6 +65,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalogRows;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsLibrarySync;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsWatchlist;
@@ -936,8 +937,18 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
     @Override
     public void onVideoItemLongClicked(Video item) {
-        if (getContext() == null || item.filmCard != null) {
-            return; // the YouTube video menu has nothing for a poster
+        if (getContext() == null) {
+            return;
+        }
+
+        // A poster has its own small menu, nothing of the YouTube video menu
+        if (item.filmCard != null) {
+            UtubotFilmMenu.show(getContext(), item, () -> {
+                if (getView() != null && isFilmsSectionShown()) {
+                    showFilmsRows(mCurrentSection);
+                }
+            });
+            return;
         }
 
         if (belongsToChannelUploads(item)) { // We need to be sure we exactly on Channels section

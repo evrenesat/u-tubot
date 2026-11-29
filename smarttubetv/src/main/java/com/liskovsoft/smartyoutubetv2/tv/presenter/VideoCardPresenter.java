@@ -13,6 +13,7 @@ import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.util.Pair;
+import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
@@ -74,6 +75,10 @@ public class VideoCardPresenter extends LongClickPresenter {
     private int mThumbQuality;
     private int mWidth;
     private int mHeight;
+    private int mTitleLines = 1;
+    private int mContentLines = 1;
+    private float mTitleSizePx;
+    private float mContentSizePx;
     private CardHold mHold;
     // The image a card shows: the url asked for, and the one it came from (the original, when that one failed)
     private final Map<View, Pair<String, String>> mShownImages = new WeakHashMap<>();
@@ -124,8 +129,14 @@ public class VideoCardPresenter extends LongClickPresenter {
             }
         };
 
-        cardView.setTitleLinesNum(isCardMultilineTitleEnabled ? 2 : 1);
-        cardView.setContentLinesNum(isCardMultilineSubtitleEnabled ? 2 : 1);
+        mTitleLines = isCardMultilineTitleEnabled ? 2 : 1;
+        mContentLines = isCardMultilineSubtitleEnabled ? 2 : 1;
+        cardView.setTitleLinesNum(mTitleLines);
+        cardView.setContentLinesNum(mContentLines);
+        TextView titleView = cardView.findViewById(R.id.title_text);
+        TextView contentView = cardView.findViewById(R.id.content_text);
+        mTitleSizePx = titleView != null ? titleView.getTextSize() : 0;
+        mContentSizePx = contentView != null ? contentView.getTextSize() : 0;
         cardView.enableTextAutoScroll(isCardTextAutoScrollEnabled);
         cardView.setTextScrollSpeed(cardTextScrollSpeed);
         cardView.setFocusable(true);
@@ -142,8 +153,14 @@ public class VideoCardPresenter extends LongClickPresenter {
     }
 
     private void updateCardBackgroundColor(ComplexImageCardView view, boolean selected) {
-        int backgroundColor = selected ? mSelectedBackgroundColor : mDefaultBackgroundColor;
-        int textColor = selected ? mSelectedTextColor : mDefaultTextColor;
+        // A film poster keeps its dark text area and its light text when focused: its focus is the ring (and the zoom of the row)
+        boolean poster = view.getTag(R.id.utubot_film_poster) != null;
+        int backgroundColor = selected && !poster ? mSelectedBackgroundColor : mDefaultBackgroundColor;
+        int textColor = selected && !poster ? mSelectedTextColor : mDefaultTextColor;
+
+        if (VERSION.SDK_INT >= 23) {
+            view.setForeground(poster && selected ? posterFocusRing(view.getContext()) : null);
+        }
 
         // Both background colors should be set because the view's
         // background is temporarily visible during animations.
@@ -165,6 +182,47 @@ public class VideoCardPresenter extends LongClickPresenter {
         }
     }
 
+    private static final int POSTER_RING_WIDTH_DP = 3;
+    private static final int POSTER_RING_RADIUS_DP = 10;
+    private static final float POSTER_TITLE_SP = 14;
+    private static final float POSTER_CONTENT_SP = 12;
+    private static final int POSTER_TITLE_LINES = 2;
+
+    private static Drawable posterFocusRing(Context context) {
+        float density = context.getResources().getDisplayMetrics().density;
+        android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+        ring.setColor(android.graphics.Color.TRANSPARENT);
+        ring.setStroke(Math.round(POSTER_RING_WIDTH_DP * density), android.graphics.Color.WHITE);
+        ring.setCornerRadius(POSTER_RING_RADIUS_DP * density);
+
+        return ring;
+    }
+
+    /** A film poster: its title on two lines at a size that fits the poster's width, its subtitle on one; cards of videos keep their own */
+    private void applyPosterText(ComplexImageCardView cardView, boolean poster) {
+        TextView titleView = cardView.findViewById(R.id.title_text);
+        TextView contentView = cardView.findViewById(R.id.content_text);
+
+        cardView.setTitleLinesNum(poster ? POSTER_TITLE_LINES : mTitleLines);
+        cardView.setContentLinesNum(poster ? 1 : mContentLines);
+
+        if (titleView != null && mTitleSizePx > 0) {
+            if (poster) {
+                titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, POSTER_TITLE_SP);
+            } else {
+                titleView.setTextSize(TypedValue.COMPLEX_UNIT_PX, mTitleSizePx);
+            }
+        }
+
+        if (contentView != null && mContentSizePx > 0) {
+            if (poster) {
+                contentView.setTextSize(TypedValue.COMPLEX_UNIT_SP, POSTER_CONTENT_SP);
+            } else {
+                contentView.setTextSize(TypedValue.COMPLEX_UNIT_PX, mContentSizePx);
+            }
+        }
+    }
+
     @Override
     public void onBindViewHolder(Presenter.ViewHolder viewHolder, Object item) {
         super.onBindViewHolder(viewHolder, item);
@@ -173,7 +231,12 @@ public class VideoCardPresenter extends LongClickPresenter {
 
         ComplexImageCardView cardView = (ComplexImageCardView) viewHolder.view;
         Context context = cardView.getContext();
-        cardView.setTag(R.id.utubot_card_video, video); // read by the Summary panel (see UtubotPanelController)
+        boolean poster = video.filmCard != null;
+        cardView.setTag(R.id.utubot_film_poster, poster ? Boolean.TRUE : null);
+        applyPosterText(cardView, poster);
+        updateCardBackgroundColor(cardView, cardView.isSelected());
+        // read by the Summary panel (see UtubotPanelController); a film poster has no Summary: it is for YouTube videos
+        cardView.setTag(R.id.utubot_card_video, video.filmCard == null ? video : null);
 
         // A touch device has no Info or Menu key: the u·tubot symbol on the card opens the Summary view (a long press opens the menu),
         // the same code path as the key
@@ -281,7 +344,7 @@ public class VideoCardPresenter extends LongClickPresenter {
     private static final int POSTER_WIDTH_PARTS = 2;
     private static final int POSTER_HEIGHT_PARTS = 3;
     /** A poster is this share of the video card's width: about 7 posters per row at 1920 px */
-    private static final float POSTER_WIDTH_SHARE = 0.28f;
+    private static final float POSTER_WIDTH_SHARE = 0.54f;
 
     private int posterWidth() {
         return Math.round(mWidth * POSTER_WIDTH_SHARE);

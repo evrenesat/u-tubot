@@ -1,3 +1,14 @@
+## 2026-11-29 (Films poster cards on the real TV, #340)
+
+- Owner photo (TCL, classic skin, real Stremio library): 12 posters in a row, titles broken into fragments, the focused card white with white text, a YouTube Glance popup ("HTTP 400: invalid video id") on a film.
+- Size: a poster is now 54% of the card width (`POSTER_WIDTH_SHARE`, was 28%): 7 per row at 1920x1080 / 320 dpi. The poster keeps its size in the focused shelf of the modern skins; a film shelf's row height is the poster's (`ModernVideoCard.posterHeight`).
+- Text: classic cards (`VideoCardPresenter.applyPosterText`) show the title on two lines at 14 sp, ellipsized at the end, the subtitle ("Next: S01E05", "40 min left") on its own line at 12 sp; recycled cards of videos get their own sizes back. Modern and hybrid cards (`ModernVideoCard`) show the title on two lines, no scrolling, the subtitle as one line (`CardMetadata.single`).
+- Focus: a poster keeps its dark text area and light text; the focus is a 3 dp white ring (classic, `utubot_film_poster` tag) or the ring plus a 1.06 zoom (modern and hybrid), no white card.
+- No YouTube features on a film: the cards no longer carry the `utubot_card_video` tag (no Glance, no Summary on Info or long press), `UtubotPanelController.findVideo` ignores film cards, `UtubotFilmCard.hasYouTubeFeatures` is the one rule, the YouTube marks are not drawn on a poster.
+- Long-press OK on a poster opens a small menu (`UtubotFilmMenu`): Details, Remove from Continue watching, Mark watched (films only; `UtubotFilmsProgress.markWatched`); the rows are drawn again afterwards.
+- Tests: `UtubotFilmMenuTest`, `UtubotPanelControllerTest.aFilmPosterNeverGetsTheGlanceOrSummaryTrigger`; `:common:testStutubotDebugUnitTest`, `:smarttubetv:testStutubotDebugUnitTest` and `:smarttubetv:assembleStutubotDebug` pass.
+- Emulator (x86, 1920x1080, 320 dpi, real ai-backend with Stremio's HTTP replaced by fixtures, 2:3 posters drawn locally, titles such as "Dexter: Resurrection" and "Star Trek: Strange New Worlds"; uid nobody, loopback only): `/tmp/utubot-films/shots10/01-section-long-titles.png`, `02-focused-card-after-8s-no-glance.png` (no Glance after 8 s), `03-long-press-film-menu.png`. Checked on the classic skin only; the modern and hybrid card changes are covered by compilation, not by a screenshot.
+
 ## 2026-11-29 (the Stremio add-on catalog rows in Films, #328 part c)
 
 - Source of the categories: the owner's own Stremio add-on collection. The server reads it with the stored auth key (`addonCollectionGet`, stremio-core `APIRequest::AddonCollectionGet`) and serves each add-on's catalog rows (`/v1/films/catalogs`, pages at `/v1/films/catalog`); details in `ai-backend/DEVLOG.md`. Cinemeta's Popular, New and Featured arrive by type, in Stremio's order, followed by any other add-on's catalogs.

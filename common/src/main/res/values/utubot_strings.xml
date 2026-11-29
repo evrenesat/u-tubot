@@ -50,6 +50,9 @@
     <string name="utubot_secret_offer_yes">Keep it on my server</string>
     <string name="utubot_secret_offer_no">Not now</string>
     <string name="utubot_update_interval">Update check interval</string>
+    <string name="utubot_film_menu_details">Details</string>
+    <string name="utubot_film_menu_remove">Remove from Continue watching</string>
+    <string name="utubot_film_menu_watched">Mark watched</string>
     <string name="utubot_films_developer">Films developer entry</string>
     <string name="utubot_films_developer_desc">Developer spike: play Real-Debrid film streams from a Stremio addon. Off by default</string>
     <string name="utubot_films_open">Films (developer)</string>

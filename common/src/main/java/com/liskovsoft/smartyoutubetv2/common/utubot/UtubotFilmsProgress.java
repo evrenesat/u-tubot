@@ -187,6 +187,11 @@ public class UtubotFilmsProgress {
         }
     }
 
+    /** A film counts as watched: it leaves Continue watching and shows its mark */
+    public void markWatched(String titleId, String type, String name, String poster, long now) {
+        save(titleId, type, titleId, name, poster, 0, 0, 1, 1, now);
+    }
+
     public void save(String id, String type, String titleId, String name, String poster, int season, int episode, long positionMs, long durationMs,
                      long now) {
         if (id == null || id.isEmpty() || durationMs <= 0 || positionMs < 0) {

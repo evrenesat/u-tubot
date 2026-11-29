@@ -217,6 +217,8 @@ public class ModernRowsView extends FrameLayout implements ModernSection, ShelfL
 
         if (view instanceof ModernVideoCard) {
             ModernVideoCard card = (ModernVideoCard) view;
+            // A poster keeps its size in the focused shelf: the row would jump
+            focusedShelf = focusedShelf && !card.isFilmCard();
             int width = shorts ? mShortsWidth : focusedShelf ? mFocusedWidth : mWidth;
             int thumbHeight = shorts ? mShortsHeight : focusedShelf ? mFocusedThumbHeight : mThumbHeight;
             card.setThumbSize(width, thumbHeight);
@@ -324,7 +326,8 @@ public class ModernRowsView extends FrameLayout implements ModernSection, ShelfL
             mTitle.setTextColor(focused ? mHeaderFocusedColor : mHeaderColor);
 
             boolean big = focused && mEnlargeFocusedShelf;
-            int rowHeight = (mIsShorts ? mShortsHeight : isChannelShelf() ? mChannelSize : big ? mFocusedThumbHeight : mThumbHeight) + mTextArea;
+            int rowHeight = (mIsShorts ? mShortsHeight : isChannelShelf() ? mChannelSize : isFilmShelf() ? ModernVideoCard.posterHeight(mWidth)
+                    : big ? mFocusedThumbHeight : mThumbHeight) + mTextArea;
             mItems.setRowHeight(rowHeight);
             ViewGroup.LayoutParams params = mItems.getLayoutParams();
             params.height = rowHeight + mTileTopMargin + mRingRoom;
@@ -333,6 +336,17 @@ public class ModernRowsView extends FrameLayout implements ModernSection, ShelfL
             for (int i = 0; i < mItems.getChildCount(); i++) {
                 applyCardSize(mItems.getChildAt(i), focused, mIsShorts);
             }
+        }
+
+        private boolean isFilmShelf() {
+            int position = getAdapterPosition();
+
+            if (position == RecyclerView.NO_POSITION || position >= mModel.size()) {
+                return false;
+            }
+
+            VideoGroupObjectAdapter adapter = mModel.get(position).getAdapter();
+            return adapter.size() > 0 && ModernVideoCard.isFilm((Video) adapter.get(0));
         }
 
         private boolean isChannelShelf() {

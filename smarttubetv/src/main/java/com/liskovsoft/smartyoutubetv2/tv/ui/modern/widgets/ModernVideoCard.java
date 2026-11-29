@@ -55,8 +55,11 @@ import com.liskovsoft.smartyoutubetv2.tv.util.ViewUtil;
 public class ModernVideoCard extends LinearLayout {
     private static final int POSTER_WIDTH_PARTS = 2;
     private static final int POSTER_HEIGHT_PARTS = 3;
-    /** A poster is this share of the video card's width: about 7 posters in a row at 1920 px */
-    private static final float POSTER_WIDTH_SHARE = 0.28f;
+    /** A poster is this share of the video card's width: 7 posters in a row at 1920 px (the width of a classic card is 200 dp) */
+    private static final float POSTER_WIDTH_SHARE = 0.54f;
+    /** The poster grows by this much while its card has the focus */
+    private static final float POSTER_FOCUS_ZOOM = 1.06f;
+    private static final int POSTER_TITLE_LINES = 2;
     private int mRequestedWidth;
     private int mRequestedHeight;
     public static final int KIND_VIDEO = 0;
@@ -123,6 +126,20 @@ public class ModernVideoCard extends LinearLayout {
 
     public ModernVideoCard(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
+    }
+
+    /** The width of a film poster in a row of cards {@code tileWidth} wide */
+    public static int posterWidth(int tileWidth) {
+        return Math.round(tileWidth * POSTER_WIDTH_SHARE);
+    }
+
+    /** The height of a film poster in a row of cards {@code tileWidth} wide (2:3) */
+    public static int posterHeight(int tileWidth) {
+        return posterWidth(tileWidth) * POSTER_HEIGHT_PARTS / POSTER_WIDTH_PARTS;
+    }
+
+    public static boolean isFilm(@Nullable Video video) {
+        return video != null && video.filmCard != null;
     }
 
     public static int kindOf(Video video) {
@@ -193,6 +210,10 @@ public class ModernVideoCard extends LinearLayout {
         clipThumbnail();
     }
 
+    public boolean isFilmCard() {
+        return isFilm(mVideo);
+    }
+
     public ImageView getThumbView() {
         return mThumb;
     }
@@ -236,14 +257,15 @@ public class ModernVideoCard extends LinearLayout {
     public void bind(Video video) {
         stopPreview(true);
         mVideo = video;
-        setTag(R.id.utubot_card_video, video); // read by the Summary panel (see UtubotPanelController)
+        // read by the Summary panel (see UtubotPanelController); a film poster has no Summary: it is for YouTube videos
+        setTag(R.id.utubot_card_video, isFilm(video) ? null : video);
         mKind = kindOf(video);
         // As the classic channel cards: the "AI" marker before the name of a listed channel
         mTitle.setText(mKind == KIND_CHANNEL && video.aiMarkList != -1 ? VideoCardPresenter.addMark(getContext(), video.getTitle(),
                 R.string.aislist_mark, AiSListFilterData.instance(getContext()).getMarkColor(video.aiMarkList), false) : video.getTitle());
 
         // As the classic cards: the second title shortened for a short, the markers of Hide or mark content before it
-        CardMetadata meta = CardMetadata.parse(VideoCardPresenter.getSecondTitle(video));
+        CardMetadata meta = isFilm(video) ? CardMetadata.single(video.secondTitle) : CardMetadata.parse(VideoCardPresenter.getSecondTitle(video));
         mMeta = meta;
         setTextOrHide(mLabel, meta.label);
         setTextOrHide(mLine2, meta.line2);
@@ -330,8 +352,8 @@ public class ModernVideoCard extends LinearLayout {
             height = mChannelSize;
         } else if (mVideo != null && mVideo.filmCard != null) {
             // A film poster is portrait (2:3), as the films screens draw it: several fit in a row
-            width = Math.round(width * POSTER_WIDTH_SHARE);
-            height = width * POSTER_HEIGHT_PARTS / POSTER_WIDTH_PARTS;
+            height = posterHeight(width);
+            width = posterWidth(width);
         }
 
         setSize(mThumbFrame, width, height);
@@ -342,6 +364,10 @@ public class ModernVideoCard extends LinearLayout {
     }
 
     private int titleLines() {
+        if (isFilm(mVideo)) {
+            return POSTER_TITLE_LINES;
+        }
+
         return mKind == KIND_CHANNEL || !mMultilineTitle ? 1 : 2;
     }
 
@@ -351,6 +377,9 @@ public class ModernVideoCard extends LinearLayout {
      * focus, so it can be read. It keeps the height of its lines: nothing below it moves.
      */
     private void setTitleScrolling(boolean scroll) {
+        // A poster's title keeps its two lines, cut at the end: it never scrolls
+        scroll = scroll && !isFilm(mVideo);
+
         if (!mHybrid) {
             boolean marquee = scroll && mTitleAutoScroll && titleLines() == 1;
 
@@ -409,6 +438,7 @@ public class ModernVideoCard extends LinearLayout {
         applyTextState(gainFocus, false);
         invalidate(); // the text area
         animateRing(gainFocus ? 1 : 0);
+        animateZoom(gainFocus);
         setTitleScrolling(gainFocus);
 
         if (gainFocus) {
@@ -512,7 +542,8 @@ public class ModernVideoCard extends LinearLayout {
      * page, as every tile of the modern skin.
      */
     private boolean hasTextBox() {
-        return mHybrid && mKind != KIND_CHANNEL;
+        // A poster has no box: its focus is the ring and the zoom, its text stays on the page
+        return mHybrid && mKind != KIND_CHANNEL && !isFilm(mVideo);
     }
 
     private void applyTextPadding() {
@@ -536,7 +567,9 @@ public class ModernVideoCard extends LinearLayout {
         mLabel.setBackgroundResource(box && focused ? R.drawable.modern_badge_bg_on_light : R.drawable.modern_badge_bg);
 
         // Without the box the markers have one shade: set once
-        if (mVideo != null && mMeta != null && (box || bound)) {
+        if (isFilm(mVideo) && mMeta != null) {
+            setTextOrHide(mLine1, mMeta.line1); // no YouTube marks: the subtitle ("Next: S01E05") on its own line
+        } else if (mVideo != null && mMeta != null && (box || bound)) {
             CharSequence marks = VideoCardPresenter.getMarks(getContext(), mVideo, box && focused);
             setTextOrHide(mLine1, withMarks(box ? readable(marks, focused ? mBoxFocusedColor : mBoxColor) : marks, mMeta.line1));
         }
@@ -656,6 +689,19 @@ public class ModernVideoCard extends LinearLayout {
             invalidate();
         });
         mRingAnimator.start();
+    }
+
+    private void animateZoom(boolean focused) {
+        if (!isFilm(mVideo)) {
+            setScaleX(1f);
+            setScaleY(1f);
+            return;
+        }
+
+        setPivotX(mThumbFrame.getLeft() + mThumbFrame.getWidth() / 2f);
+        setPivotY(mThumbFrame.getTop() + mThumbFrame.getHeight() / 2f);
+        float scale = focused ? POSTER_FOCUS_ZOOM : 1f;
+        animate().scaleX(scale).scaleY(scale).setDuration(ModernTheme.ANIM_FAST_MS).setInterpolator(ModernTheme.fastInterpolator()).start();
     }
 
     private void updateResumeProgress() {

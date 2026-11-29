@@ -92,6 +92,7 @@ so the other flavors behave as before.
 | `smarttubetv/src/main/res/layout/modern_video_card.xml` | `modern_card_utubot_summary` in the thumb frame, top-end, gone by default, own focus background and the `settings_utubot` symbol, clickable but not focusable | the card's visible touch entry to the Summary view on a tablet |
 | `tv/ui/modern/widgets/ModernVideoCard.java` | `setupUtubotSummaryControl(Video)`: show the card's touch entry only while the screen is touch (`Helpers.isTouchSupported`), hide it otherwise; called at the end of `bind` | the entry is visible on a tablet, hidden on a D-pad screen |
 | `tv/presenter/VideoCardPresenter.java` | `setupUtubotSummaryControl(ComplexImageCardView, Video, Context)`: show the classic card's touch entry only on a touch screen, programmatic, removed on unbind | the entry is visible on a tablet, hidden on a D-pad screen |
+| `tv/presenter/VideoCardPresenter.java`, `tv/ui/modern/widgets/ModernVideoCard.java`, `tv/ui/modern/widgets/CardMetadata.java`, `tv/ui/modern/browse/ModernRowsView.java`, `app/presenters/BrowsePresenter.java` | a film poster (`Video.filmCard`): 54% of the card width, title on two lines, subtitle on its own line, focus ring instead of the white card, no `utubot_card_video` tag (no Glance or Summary), the long press opens `UtubotFilmMenu` | the Films section on the real TV (#340) |
 | `tv/ui/common/LeanbackActivity.java` | `UtubotPanelController` (key dispatch, resume, pause) | passive Summary panel and the Summary view (not in the player activity) |
 
 ## Behaviour

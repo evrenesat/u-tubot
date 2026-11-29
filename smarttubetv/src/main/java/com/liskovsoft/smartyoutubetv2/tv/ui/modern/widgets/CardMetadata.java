@@ -21,6 +21,13 @@ public final class CardMetadata {
         this.line2 = line2;
     }
 
+    /** A poster's subtitle ("Next: S01E05", "40 min left", "Film") is one line, as it is */
+    public static CardMetadata single(CharSequence subtitle) {
+        String text = subtitle == null ? "" : subtitle.toString().trim();
+
+        return new CardMetadata(null, text.isEmpty() ? null : text, null);
+    }
+
     public static CardMetadata parse(CharSequence secondTitle) {
         if (secondTitle == null || secondTitle.length() == 0) {
             return new CardMetadata(null, null, null);
