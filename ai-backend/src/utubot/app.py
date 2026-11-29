@@ -910,8 +910,9 @@ def create_app(
 
     @app.get("/v1/me/provider")
     async def me_provider(user: UserConfig = Depends(current_user)):
-        """The caller's own upstream, shown without the key: a host and a short key fingerprint, or
-        `{"configured": false}` when they have none."""
+        """The caller's own upstream, shown without the key: a host, the pinned model (empty when
+        the server's alias is used) and a short key fingerprint, or `{"configured": false}` when
+        they have none."""
         return svc.user_providers.describe(user.name) or {"configured": False}
 
     @app.put("/v1/me/provider")

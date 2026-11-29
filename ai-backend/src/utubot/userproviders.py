@@ -118,6 +118,16 @@ def own_upstream_active() -> bool:
     return current_user_provider() is not None
 
 
+def cache_scope() -> str:
+    """A key suffix that keeps an own-upstream caller's entries apart from the shared ones.
+
+    Empty for the server default, so its keys are exactly what they were before; for an
+    own-upstream caller it names the caller, so a result their model produced is stored and read
+    only for them. The caller is stable while a request runs and is inherited by the jobs it spawns.
+    """
+    return f"|user={current_user() or '-'}" if own_upstream_active() else ""
+
+
 # --- the stored upstreams -----------------------------------------------------------------------
 
 
@@ -218,14 +228,17 @@ class UserProviders:
         return (row["base_url"], key, row["model"]) if key else None
 
     def describe(self, user: str) -> dict[str, Any] | None:
-        """What the UI can show for a user's upstream: the host and a short key fingerprint, never
-        the key itself."""
-        row = self._db.one("SELECT base_url, api_key_hash FROM user_providers WHERE user=?", [user])
+        """What the UI can show for a user's upstream: the host, the pinned model (empty when the
+        server's alias is used) and a short key fingerprint, never the key itself."""
+        row = self._db.one(
+            "SELECT base_url, api_key_hash, model FROM user_providers WHERE user=?", [user]
+        )
         if row is None:
             return None
         return {
             "host": _host_of(row["base_url"]),
             "key_sha256": row["api_key_hash"][:KEY_HASH_PREFIX],
+            "model": row["model"],
         }
 
     def list(self) -> list[str]:

@@ -43,6 +43,7 @@ from ..llm import INTERACTIVE, LLMClient, LLMError
 from ..media_archive import MediaArchive
 from ..prompts import PromptStore
 from ..transcripts import Transcript, TranscriptService
+from ..userproviders import cache_scope, own_upstream_active
 from ..youtube import YoutubeError, YoutubeGate
 from .describe import describe_scenes, is_watched_installed, tdt_cache_key, tdt_from_json
 from .grids import GridPlan, build_grid_plan, clean_grid_dirs, settings_key
@@ -131,7 +132,7 @@ class WatchedBuilder:
     @staticmethod
     def cut_cache_key(video_id: str, version: str, model: str, thash: str, desc_key: str) -> str:
         return hashlib.sha256(
-            f"{video_id}|{version}|{model}|{thash}|watched|{desc_key}".encode()
+            f"{video_id}|{version}|{model}|{thash}|watched|{desc_key}{cache_scope()}".encode()
         ).hexdigest()
 
     # ---- video and grids -----------------------------------------------------------------------
@@ -243,7 +244,11 @@ class WatchedBuilder:
         if task is None:
             raise LLMError(NO_VISION)
         desc_key = tdt_cache_key(self.cfg, entry["sha256"], task.model, thash)
-        stored = self.db.one("SELECT * FROM scene_descriptions WHERE cache_key=?", [desc_key])
+        stored = (
+            None
+            if own_upstream_active()
+            else self.db.one("SELECT * FROM scene_descriptions WHERE cache_key=?", [desc_key])
+        )
         existing = tdt_from_json(stored["json"]) if stored else None
         if (
             stored is not None
@@ -308,6 +313,10 @@ class WatchedBuilder:
     ) -> None:
         task = self.cfg.llm.cuts_vision
         if task is None:
+            return
+        if own_upstream_active():
+            # Own-upstream descriptions stay out of the shared rows; the cut itself is stored
+            # under the caller's own cache key, so it can be handed back from there.
             return
         from .tdt import prompt_hash
 

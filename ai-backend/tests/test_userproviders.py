@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from tests.conftest import PASSWORD, anon_client
+from tests.conftest import OTHER_TOKEN, PASSWORD, anon_client
 from utubot.db import Database
 from utubot.llm import INTERACTIVE
 from utubot.userproviders import (
@@ -58,6 +58,7 @@ def test_set_describe_and_remove_roundtrip():
     assert doc == {
         "host": "https://models.example.com",
         "key_sha256": _sha("pk-secret")[:KEY_HASH_PREFIX],
+        "model": "",
     }
     assert ups.get_live("owner") == ("https://models.example.com", "pk-secret", "")
     # a second set replaces the first
@@ -233,7 +234,11 @@ async def test_get_provider_reports_configured_without_a_key(env):
         headers=headers,
     )
     got = (await env.client.get("/v1/me/provider")).json()
-    assert got == {"host": "https://h.example.com", "key_sha256": _sha("pk")[:KEY_HASH_PREFIX]}
+    assert got == {
+        "host": "https://h.example.com",
+        "key_sha256": _sha("pk")[:KEY_HASH_PREFIX],
+        "model": "",
+    }
     assert "pk" not in str(got)
 
 
@@ -388,6 +393,7 @@ async def test_admin_users_report_per_user_usage_and_provider(env):
     assert owner["provider"] == {
         "host": "https://h.example.com",
         "key_sha256": _sha("pk-owner")[:KEY_HASH_PREFIX],
+        "model": "",
     }
     # the key itself is never in the admin listing
     assert "pk-owner" not in str(users)
@@ -455,3 +461,87 @@ def test_own_upstreams_get_one_limiter_per_user(env):
     finally:
         unbind_call(t2)
     assert a is not b
+
+
+async def test_an_own_upstream_insight_is_not_served_to_others(env):
+    client, headers = await browser(env)
+    await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://models.example.com/v1", "api_key": "pk-owner"},
+        headers=headers,
+    )
+    owner = (await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})).json()
+    assert owner["status"] == "ready" and owner["answer"] == "Yes."
+    owner_calls = len(env.llm.calls)
+    assert owner_calls
+    # Their answer stays out of the shared row the next user would read.
+    assert env.svc.db.one("SELECT 1 FROM insights WHERE video_id=?", [VID]) is None
+    partner = await anon_client(env).get(
+        f"/v1/videos/{VID}/insight",
+        params={"wait_ms": 5000},
+        headers={"Authorization": f"Bearer {OTHER_TOKEN}"},
+    )
+    assert partner.json()["status"] == "ready"
+    assert len(env.llm.calls) > owner_calls
+
+
+async def test_an_own_upstream_answer_is_not_served_to_others(env):
+    client, headers = await browser(env)
+    await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://models.example.com/v1", "api_key": "pk-owner"},
+        headers=headers,
+    )
+    asked = {"question": "How many?", "wait_ms": 5000}
+    owner = (await env.client.post(f"/v1/videos/{VID}/ask", json=asked)).json()
+    assert owner["status"] == "ready" and owner["answer"] == "ANSWER: forty-two"
+    owner_calls = len(env.llm.calls)
+    partner = await anon_client(env).post(
+        f"/v1/videos/{VID}/ask",
+        json=asked,
+        headers={"Authorization": f"Bearer {OTHER_TOKEN}"},
+    )
+    assert partner.json()["answer"] == "ANSWER: forty-two"
+    assert len(env.llm.calls) > owner_calls
+
+
+async def test_an_own_upstream_triage_is_not_served_to_others(env):
+    from utubot.assess import topics_hash
+
+    client, headers = await browser(env)
+    await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://models.example.com/v1", "api_key": "pk-owner"},
+        headers=headers,
+    )
+    video = {"video_id": VID, "title": "Plain video", "channel": "Chan", "duration_s": 60}
+    body = {"videos": [video], "wait_ms": 2000}
+    assert (await env.client.post("/v1/assess", json=body)).status_code == 200
+    owner_calls = len(env.llm.calls)
+    assert owner_calls
+    shared_hash = topics_hash(["reaction videos", "celebrity gossip"])
+    assert (
+        env.svc.db.one(
+            "SELECT 1 FROM triage WHERE video_id=? AND topics_hash=?", [VID, shared_hash]
+        )
+        is None
+    )
+    partner = await anon_client(env).post(
+        "/v1/assess", json=body, headers={"Authorization": f"Bearer {OTHER_TOKEN}"}
+    )
+    assert partner.status_code == 200
+    assert len(env.llm.calls) > owner_calls
+
+
+async def test_a_pinned_upstream_model_round_trips_and_is_used(env):
+    client, headers = await browser(env)
+    stored = await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://models.example.com/v1", "api_key": "pk-owner", "model": "smart"},
+        headers=headers,
+    )
+    assert stored.json()["model"] == "smart"
+    shown = (await env.client.get("/v1/me/provider")).json()
+    assert shown["model"] == "smart" and "pk-owner" not in str(shown)
+    await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
+    assert env.llm.calls[-1]["model"] == "smart"

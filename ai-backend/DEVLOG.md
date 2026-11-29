@@ -1698,3 +1698,21 @@ Production steps (run by the coordinator after deploy; nothing here calls YouTub
   route model is used exactly as before.
 - Removed the dead `yield_check` map-reduce path in `CutEngine` (watched builds never call
   `pick_parts`); the yield now lives in the describing stage where it is reachable.
+## 2026-11-29 (UTB-455 review r1 fixes: own-upstream cache isolation, pinned model)
+
+- Results produced on a user's own upstream no longer land in caches other users read, and an
+  own-upstream caller no longer reads them. `userproviders.cache_scope()` returns an empty suffix
+  on the server default and `|user=<name>` for an own upstream, inherited by the jobs a request
+  spawns. Server keys are unchanged.
+- Insights, ask and condensed skip the shared rows under an own upstream; insights tasks are keyed
+  by scope and the route returns the task result instead of re-reading the table. Summaries keep
+  apart by appending the scope to the in-flight key only when non-empty.
+- Triage stores and reads per-user scoped rows in the existing table (TTL and cleanup kept);
+  batches, inflight futures and tier2 registry keys include the scope. Deep analysis, which the
+  table stores by video only, lives in an in-memory `_own_deep` instead of the shared table.
+- Cuts and watched descriptions: `_cache_key`/`cut_cache_key` append the scope, and the stored
+  cut/description/sibling-release reads return nothing under an own upstream.
+- `GET /v1/me/provider` (and the admin user lists) now report the pinned `model`, `""` meaning the
+  server alias, so the UI can round-trip it.
+- Tests: own-upstream insight, ask, triage and cut isolation (a partner triggers a fresh call and
+  never sees the owner's result) and the pinned model round-trip.

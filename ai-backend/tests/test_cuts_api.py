@@ -1583,3 +1583,33 @@ class TestForbiddenTranscriptFallback:
         assert r.status_code == 200, r.text
         doc = await wait_ready(cuts_env, request_id, wait_ms=2000)
         assert doc["state"] == "dismissed"
+
+
+async def test_an_own_upstream_cut_is_not_shared(cuts_env):
+    from tests.test_userproviders import browser
+
+    set_transcript(cuts_env.fetcher)
+    cuts_env.llm.cut_answers = [
+        {"parts": [{"from": 1, "to": 3, "label": "OWN"}], "summary": "own", "kept_s": 15}
+    ]
+    cuts_env.llm.cut_answer = {
+        "parts": [{"from": 1, "to": 3, "label": "SERVER"}],
+        "summary": "server",
+        "kept_s": 15,
+    }
+    client, headers = await browser(cuts_env)
+    await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://models.example.com/v1", "api_key": "pk-owner"},
+        headers=headers,
+    )
+    first = (await post_cut(cuts_env, preset="cut-answer")).json()
+    own = await wait_ready(cuts_env, first["request_id"])
+    assert own["state"] == "ready" and own["cut"]["parts"][0]["label"] == "OWN"
+    calls = len(cuts_env.llm.cut_calls)
+    partner = httpx_client(cuts_env, OTHER_TOKEN)
+    second = await partner.post(f"/v1/videos/{VID}/cuts", json={"preset": "cut-answer"})
+    other = await partner.get(f"/v1/cuts/{second.json()['request_id']}", params={"wait_ms": 5000})
+    assert other.json()["state"] == "ready"
+    assert other.json()["cut"]["parts"][0]["label"] == "SERVER"
+    assert len(cuts_env.llm.cut_calls) == calls + 1

@@ -474,6 +474,8 @@ Summaries made with a user's model are cached apart from other models (the model
 triage, insight and analysis caches are keyed without the model, so the first user to compute a video decides which model made it.
 The triage key also carries the user's subscription state for the video; deep analysis is shared and independent of subscription.
 Batches of the title triage are shared only between users with the same topics, the same subscription state and the same triage model.
+An own-upstream caller neither reads nor writes those shared entries: its results stay under its own key. Batches of the title
+triage are shared between users with the same topics and the same triage model only when they all run on the server default.
 
 **Transcript policy and TV settings** are stored and served now. The server acts on `auto_transcribe` and
 `auto_transcribe_max_minutes` itself (a request that finds no captions starts the transcription, see
@@ -485,7 +487,8 @@ Batches of the title triage are shared only between users with the same topics, 
 A user can bring their own OpenAI-compatible upstream for their cuts and answers, so those calls run on
 their key and budget instead of this server's. They store it with `PUT /v1/me/provider`
 (`{"base_url": "https://host/v1", "api_key": "...", "model": ""}`), read what is stored with `GET /v1/me/provider`
-(host and a short key fingerprint, never the key, or `{"configured": false}`), and clear it with
+(host, the pinned `model` when one was set and `""` when the server alias is used, and a short key
+fingerprint — never the key — or `{"configured": false}`), and clear it with
 `DELETE /v1/me/provider` (back to the server default). Setting or clearing it is a browser-session action
 (`403` for a paired device's token): a device reads what is configured, it does not change it. `base_url`
 must be `http(s)://host/v1` (ending in `/v1`, so the reachability check can read its model list) and the
@@ -506,7 +509,8 @@ alias)`, any `provider:` prefix dropped since the endpoint is fixed) and falls b
 they have none.
 
 The admin page shows each user's own upstream and their cost/calls for the day; both `GET /v1/users`
-and `GET /v1/admin/users` include a `provider` (host + key fingerprint, or `{"configured": false}`) and
+and `GET /v1/admin/users` include a `provider` (host, pinned model or `""`, and key fingerprint, or
+`{"configured": false}`) and
 a `usage` (`{cost, calls, day}`) per user.
 
 ## Director's cuts

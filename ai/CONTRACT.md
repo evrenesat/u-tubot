@@ -508,6 +508,8 @@ The extension sends the bearer token from its background context only, to the ba
    so an own upstream adds nothing to the budget unless the owner sets a price). Calls on the server default are not capped by it
    (the owner pays for the default). `[usage] user_requests_per_min` (`0` = follow the global limit) caps their
    requests the same way. A user's own upstream (see `/v1/me/provider`) is where their calls run; without one they use the server default.
+   Results it produces stay out of the shared caches (insight, ask, triage, deep analysis, cuts and watched descriptions), under a
+   per-user key where one exists, so another user's request never reads them.
 - Video ids must match `^[A-Za-z0-9_-]{11}$`, else `400`.
 - `POST /v1/pair` `{"code":"123456","device":"Living room TV"}` -> `{"token":"utb_...","user":"owner"}`.
   Codes are single use, valid 15 minutes, created by `utubot user pair NAME` or the admin UI.
@@ -1313,8 +1315,8 @@ secret store as `films_stremio_auth`, server-side only, never delivered to a TV 
 - Voice control additions to the web UI: see [Voice control](#voice-control-addendum-2026-11-26).
 - `GET /v1/me/devices` -> `{"devices":[{"id","user","device","created_at","last_used"}]}`, `DELETE /v1/me/devices/{id}` (own devices
   only), `POST /v1/me/pair` -> `{"user","code","expires_in_s"}` (a one-time pairing code for the caller).
-- `GET /v1/me/provider` -> the caller's own upstream as `{"host","key_sha256"}` (a short key fingerprint, never the key) or
-   `{"configured": false}` (any authenticated user). `PUT /v1/me/provider` `{"base_url","api_key","model":""}` stores it and returns
+- `GET /v1/me/provider` -> the caller's own upstream as `{"host","key_sha256","model"}` (a short key fingerprint, never the key;
+   `model` is the pinned model, `""` when the server alias is used) or `{"configured": false}` (any authenticated user). `PUT /v1/me/provider` `{"base_url","api_key","model":""}` stores it and returns
    that plus `"configured": true`; a browser session only (`403` for a paired device's token), the base url ending in `/v1` and
    reachable (its `/v1/models` list comes back, else `400`), a non-empty key and a base url without a scheme refused with `400`, and a
    named `model` not served by that list refused with `400`. `DELETE /v1/me/provider` (also a browser session only; `403` for a device)
