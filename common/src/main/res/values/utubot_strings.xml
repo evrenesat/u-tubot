@@ -71,7 +71,6 @@
     <string name="utubot_films_token_hint">Replaces {token} in the addon address</string>
     <string name="utubot_films_imdb">IMDb id</string>
     <string name="utubot_films_imdb_hint">tt0000000</string>
-    <string name="utubot_films_browse">Browse films</string>
     <string name="utubot_films_list">List streams</string>
     <string name="utubot_films_missing">Set the stream addon address and the IMDb id first</string>
     <string name="utubot_films_no_streams">The addon returned no playable streams</string>
@@ -347,6 +346,7 @@
     <string name="utubot_whats_new_failed">Couldn\'t load the version history: %s</string>
     <string name="utubot_whats_new_none">No versions are recorded yet</string>
     <string name="utubot_release_page_on_phone">Open the release page on a phone (QR code)</string>
+    <string name="utubot_films_search_failed">The films search did not work. Check the connection and try again.</string>
     <string name="utubot_films_search_youtube">Search YouTube instead</string>
     <string name="utubot_films_no_addon">Set the stream addon in your u·tubot web settings (Accounts and services), or in Settings, Updates, Films developer entry</string>
     <string name="utubot_films_title">Films</string>

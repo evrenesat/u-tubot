@@ -23,6 +23,7 @@ import com.liskovsoft.smartyoutubetv2.common.misc.CrashRestorer;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SearchData;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
 import com.liskovsoft.smartyoutubetv2.tv.adapter.VideoGroupObjectAdapter;
+import com.liskovsoft.smartyoutubetv2.tv.ui.search.SearchShown;
 import com.liskovsoft.smartyoutubetv2.tv.presenter.ShortsCardPresenter;
 import com.liskovsoft.smartyoutubetv2.tv.presenter.VideoCardPresenter;
 import com.liskovsoft.smartyoutubetv2.tv.presenter.base.OnItemLongPressedListener;
@@ -115,6 +116,13 @@ public class SearchTagsFragment extends SearchTagsFragmentBase {
         }
 
         mIsFragmentCreated = false;
+        SearchShown.onResume(getView(), mSearchPresenter);
+    }
+
+    @Override
+    public void onPause() {
+        SearchShown.onPause(mSearchPresenter);
+        super.onPause();
     }
 
     @Override

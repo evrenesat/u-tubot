@@ -9,7 +9,6 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenterProce
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsDeveloperPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsWatchlist;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
@@ -125,56 +124,61 @@ public class BrowsePresenterFilmsEntryTest {
         assertEquals("One", started.getStringExtra(UtubotFilmsBrowse.EXTRA_NAME));
     }
 
-    @Test
-    public void theSearchTileOpensTheFilmsSearch() {
-        mPresenter.onVideoItemClicked(UtubotFilmsBrowse.searchCard(mView));
-
-        Intent started = Shadows.shadowOf(mView).getNextStartedActivity();
-        assertEquals(UtubotFilmsDeveloperPresenter.HOME_ACTIVITY, started.getComponent().getClassName());
-    }
-
-    @Test
-    public void theMicOfTheTopBarInFilmsOpensTheFilmsSearchListeningAtOnce() {
-        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+    private void settle() {
         ShadowLooper.idleMainLooper();
         while (Shadows.shadowOf(mView).getNextStartedActivity() != null) { }
-
-        mPresenter.onTopBarSearch(true);
-
-        Intent started = Shadows.shadowOf(mView).getNextStartedActivity();
-        assertEquals(UtubotFilmsDeveloperPresenter.HOME_ACTIVITY, started.getComponent().getClassName());
-        assertTrue(started.getBooleanExtra(UtubotFilmsBrowse.EXTRA_VOICE, false));
-        assertNull("one screen, one press", Shadows.shadowOf(mView).getNextStartedActivity());
     }
 
-    @Test
-    public void theSearchOfTheTopBarInFilmsOpensTheFilmsSearchWithoutListening() {
-        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
-        ShadowLooper.idleMainLooper();
-        while (Shadows.shadowOf(mView).getNextStartedActivity() != null) { }
-
-        mPresenter.onTopBarSearch(false);
-
-        Intent started = Shadows.shadowOf(mView).getNextStartedActivity();
-        assertEquals(UtubotFilmsDeveloperPresenter.HOME_ACTIVITY, started.getComponent().getClassName());
-        assertEquals(false, started.getBooleanExtra(UtubotFilmsBrowse.EXTRA_VOICE, true));
-    }
-
-    @Test
-    public void theTopBarOutsideFilmsNeverOpensTheFilmsSearch() {
-        mPresenter.onSectionFocused(MediaGroup.TYPE_HOME);
-        ShadowLooper.idleMainLooper();
-        while (Shadows.shadowOf(mView).getNextStartedActivity() != null) { }
-
-        mPresenter.onTopBarSearch(true);
-        mPresenter.onTopBarSearch(false);
-
+    /** No screen of its own for films: whatever was started is not a films home */
+    private void assertNoFilmsWindow() {
         Intent started;
 
         while ((started = Shadows.shadowOf(mView).getNextStartedActivity()) != null) {
-            assertTrue(started.toString(), started.getComponent() == null
-                    || !UtubotFilmsDeveloperPresenter.HOME_ACTIVITY.equals(started.getComponent().getClassName()));
+            assertTrue(started.toString(), started.getComponent() == null || !started.getComponent().getClassName().endsWith("FilmsHomeActivity"));
         }
+    }
+
+    @Test
+    public void theSearchTileOpensTheOneSearchScreenInFilmsMode() {
+        SearchPresenter.instance(mView).onFinish();
+        mPresenter.onVideoItemClicked(UtubotFilmsBrowse.searchCard(mView));
+
+        assertNoFilmsWindow();
+        assertTrue(SearchPresenter.instance(mView).isFilmsMode());
+    }
+
+    @Test
+    public void theMicOfTheTopBarInFilmsOpensTheOneSearchScreenInFilmsMode() {
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        settle();
+        SearchPresenter.instance(mView).onViewHidden();
+
+        mPresenter.onTopBarSearch(true);
+
+        assertNoFilmsWindow();
+        assertTrue(SearchPresenter.instance(mView).isFilmsMode());
+    }
+
+    @Test
+    public void theSearchOfTheTopBarInFilmsOpensFilmsModeWithoutListening() {
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        settle();
+
+        mPresenter.onTopBarSearch(false);
+
+        assertTrue(SearchPresenter.instance(mView).isFilmsMode());
+        assertTrue(!SearchPresenter.instance(mView).isVoicePending());
+    }
+
+    @Test
+    public void theTopBarOutsideFilmsNeverUsesFilmsMode() {
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HOME);
+        settle();
+
+        mPresenter.onTopBarSearch(true);
+        assertTrue(!SearchPresenter.instance(mView).isFilmsMode());
+        mPresenter.onTopBarSearch(false);
+        assertTrue(!SearchPresenter.instance(mView).isFilmsMode());
     }
 
     @Test

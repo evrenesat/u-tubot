@@ -1,0 +1,153 @@
+package com.liskovsoft.smartyoutubetv2.common.app.presenters;
+
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
+import com.liskovsoft.smartyoutubetv2.common.app.models.search.MediaServiceSearchTagProvider;
+import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
+import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
+import com.liskovsoft.smartyoutubetv2.common.utubot.TinyHttpServer;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
+
+import io.reactivex.schedulers.Schedulers;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * One search screen for the whole app: Films searches the owner's films and series in it (the Movies and Series rows and a "Search YouTube
+ * instead" card), and a mic press records once, after the screen is shown (#367).
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28)
+public class SearchPresenterFilmsTest {
+    private TinyHttpServer mServer;
+    private RecordingView mView;
+    private SearchPresenter mPresenter;
+
+    @Before
+    public void setUp() throws IOException {
+        mServer = new TinyHttpServer();
+        mServer.on("/v1/films/search", request -> new TinyHttpServer.Response(200,
+                "{\"connected\":true,\"rows\":[{\"title\":\"Movies\",\"items\":[{\"id\":\"tt1\",\"type\":\"movie\",\"name\":\"Night Harbour\",\"poster\":\"\"}]},"
+                        + "{\"title\":\"Series\",\"items\":[{\"id\":\"tt2\",\"type\":\"series\",\"name\":\"Harbour Lights\",\"poster\":\"\"}]}]}"));
+        mView = Robolectric.buildActivity(RecordingView.class).setup().get();
+        mPresenter = SearchPresenter.instance(mView);
+        mPresenter.onFinish();
+        mPresenter.onViewHidden();
+        mPresenter.setView(mView);
+        mPresenter.setFilmsSearchForTest(new UtubotStremioClient("http://127.0.0.1:" + mServer.getPort(), "t"),
+                Schedulers.trampoline(), Schedulers.trampoline());
+    }
+
+    @After
+    public void tearDown() {
+        mPresenter.onFinish();
+        mServer.stop();
+    }
+
+    @Test
+    public void filmsModeAnswersWithTheMoviesAndSeriesRowsThenTheYouTubeCard() {
+        mPresenter.startFilmsSearch(false);
+        assertTrue(mPresenter.isFilmsMode());
+
+        mPresenter.onSearch("harbour");
+
+        assertEquals(3, mView.groups.size());
+        assertEquals("Movies for \"harbour\"", mView.groups.get(0).getTitle());
+        assertEquals("Night Harbour", mView.groups.get(0).getVideos().get(0).title);
+        assertNotNull(mView.groups.get(0).getVideos().get(0).filmCard);
+        assertEquals("Series for \"harbour\"", mView.groups.get(1).getTitle());
+        assertEquals(UtubotFilmsBrowse.TYPE_SEARCH_YOUTUBE, mView.groups.get(2).getVideos().get(0).filmCard.type);
+        assertFalse(mView.progressShown);
+    }
+
+    @Test
+    public void theYouTubeCardRunsTheSameWordsInTheSameScreenAndLeavesFilmsMode() {
+        mPresenter.startFilmsSearch(false);
+        mPresenter.onSearch("harbour");
+
+        mPresenter.onVideoItemClicked(mView.groups.get(2).getVideos().get(0));
+
+        assertFalse(mPresenter.isFilmsMode());
+        assertEquals("the films rows were cleared for the YouTube search", 2, mView.clears);
+    }
+
+    @Test
+    public void aNewYouTubeSearchLeavesFilmsMode() {
+        mPresenter.startFilmsSearch(false);
+        mPresenter.onFinish();
+        mPresenter.startSearch("x");
+        assertFalse(mPresenter.isFilmsMode());
+    }
+
+    @Test
+    public void theFirstMicPressRecordsOnceAfterTheScreenIsShownNotBefore() {
+        mPresenter.startFilmsSearch(true);
+
+        assertEquals("not while the screen is being built", 0, mView.voiceStarts);
+        assertTrue(mPresenter.isVoicePending());
+
+        mPresenter.onViewShown();
+        assertEquals(1, mView.voiceStarts);
+
+        mPresenter.onViewShown();
+        assertEquals("a later resume does not record again", 1, mView.voiceStarts);
+    }
+
+    @Test
+    public void aSwitchOfScreensBeforeTheSearchScreenIsShownCancelsNothingAndRecordsOnce() {
+        mPresenter.startFilmsSearch(true);
+
+        // the screen of the press goes to the background, the search screen is created
+        mPresenter.onViewHidden();
+        mPresenter.onViewInitialized();
+        assertEquals(0, mView.voiceStarts);
+        assertTrue(mPresenter.isVoicePending());
+
+        mPresenter.onViewShown();
+        assertEquals(1, mView.voiceStarts);
+        assertFalse(mPresenter.isVoicePending());
+    }
+
+    @Test
+    public void aMicPressOnAScreenAlreadyShownRecordsAtOnce() {
+        mPresenter.onViewShown();
+
+        mPresenter.startFilmsSearch(true);
+
+        assertEquals(1, mView.voiceStarts);
+    }
+
+    public static class RecordingView extends android.app.Activity implements SearchView {
+        final List<VideoGroup> groups = new ArrayList<>();
+        int voiceStarts;
+        int clears;
+        boolean progressShown;
+
+        @Override public void updateSearch(VideoGroup group) { groups.add(group); }
+        @Override public void clearSearch() { clears++; groups.clear(); }
+        @Override public void clearSearchTags() { }
+        @Override public void removeSearchTag(Tag tag) { }
+        @Override public void setTagsProvider(MediaServiceSearchTagProvider provider) { }
+        @Override public void showProgressBar(boolean show) { progressShown = show; }
+        @Override public void startSearch(String searchText) { }
+        @Override public String getSearchText() { return null; }
+        @Override public void startVoiceRecognition() { voiceStarts++; }
+        @Override public void finishReally() { }
+    }
+}

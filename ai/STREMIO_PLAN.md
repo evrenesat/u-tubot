@@ -40,7 +40,7 @@ Related: owner issue #308 (bring the owner's Stremio watchlist and continue-watc
 | Fact | Where |
 |---|---|
 | The owner wants their Stremio watchlist and continue-watching in u·tubot films (`#308`) | owner issue, quoted in the task |
-| The films store is per-user on the backend; the TV only reads it and shows the rows | `ai/CONTRACT.md` (the films store), `UtubotFilmsCatalog`, `FilmsHomeActivity` |
+| The films store is per-user on the backend; the TV only reads it and shows the rows | `ai/CONTRACT.md` (the films store), `UtubotFilmsCatalog`, `UtubotFilmsBrowse` (the Films section; the films search is the one search screen in films mode, #367) |
 | Stremio login is `POST https://api.strem.io/api/login` with `{"type":"Login","email","password","facebook":false}`; it returns `{"result":{"authKey","user"}}` or `{"error":{"message","code"}}` | stremio-core `src/types/api/request.rs`, `response.rs` |
 | The library is `POST https://api.strem.io/api/datastoreGet` with `{"authKey","collection":"libraryItem","ids":[],"all":true}`; the answer is `{"result":[libraryItem,...]}` | stremio-core `request.rs` (`DatastoreRequest`) |
 | A `libraryItem` has `_id` (the IMDb id of the movie or series), `name`, `type`, `removed`, `temp` and `state` with `timeOffset`/`duration` (ms), `video_id` (`tt..:1:2`), `timesWatched`, `flaggedWatched`, `lastWatched` and `watched` (a `WatchedField` bitfield string) | stremio-core `src/types/library/library_item.rs`, `stremio-watched-bitfield` |

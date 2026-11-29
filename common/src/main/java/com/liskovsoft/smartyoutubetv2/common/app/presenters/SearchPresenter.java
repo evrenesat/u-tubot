@@ -25,9 +25,20 @@ import com.liskovsoft.smartyoutubetv2.common.misc.HiddenVideoResolver;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AccountsData;
 import com.liskovsoft.smartyoutubetv2.common.utils.AppDialogUtil;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
+import com.liskovsoft.sharedutils.helpers.MessageHelpers;
+import io.reactivex.Observable;
+import io.reactivex.Scheduler;
+import io.reactivex.android.schedulers.AndroidSchedulers;
 import io.reactivex.disposables.Disposable;
+import io.reactivex.schedulers.Schedulers;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class SearchPresenter extends BasePresenter<SearchView> implements VideoGroupPresenter {
@@ -42,6 +53,16 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
     private String mSearchText;
     private boolean mIsVoice;
     private boolean mStartPlay;
+    /** The same screen, searching the owner's films and series instead of YouTube */
+    private boolean mFilmsMode;
+    /** The screen is on top and has the window focus (see {@link #onViewShown}) */
+    private boolean mViewShown;
+    /** A mic press waits for the screen to be shown: the recording never starts in the screen the press came from */
+    private boolean mVoicePending;
+    private Disposable mFilmsAction;
+    private Scheduler mFilmsIo = Schedulers.io();
+    private Scheduler mFilmsMain = AndroidSchedulers.mainThread();
+    private UtubotStremioClient mFilmsClient;
     private int mUploadDateOptions;
     private int mDurationOptions;
     private int mTypeOptions;
@@ -95,6 +116,8 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         mFeatureOptions = 0;
         mSortingOptions = 0;
         mIsVoice = false;
+        mFilmsMode = false;
+        mVoicePending = false;
     }
 
     @Override
@@ -108,12 +131,22 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
             return;
         }
 
+        if (item.filmCard != null) {
+            UtubotFilmsBrowse.onClicked(getContext(), item);
+            return;
+        }
+
         VideoActionPresenter.instance(getContext()).apply(item);
     }
 
     @Override
     public void onVideoItemLongClicked(Video item) {
         if (getView() == null) {
+            return;
+        }
+
+        if (item.filmCard != null) {
+            UtubotFilmMenu.show(getContext(), item, null);
             return;
         }
 
@@ -160,7 +193,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
 
     @Override
     public boolean hasPendingActions() {
-        return RxHelper.isAnyActionRunning(mLoadAction, mScrollAction);
+        return RxHelper.isAnyActionRunning(mLoadAction, mScrollAction, mFilmsAction);
     }
 
     public void onSearch(String searchText) {
@@ -177,6 +210,11 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
     }
 
     private void loadSearchResult(String searchText) {
+        if (mFilmsMode) {
+            loadFilmsResult(searchText);
+            return;
+        }
+
         Log.d(TAG, "Start search for '%s'", searchText);
 
         disposeActions();
@@ -210,6 +248,73 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
                             }
                         }
                 );
+    }
+
+    /** The Movies and Series rows of `GET /v1/films/search`, then the card that runs the same words on YouTube */
+    private void loadFilmsResult(String searchText) {
+        disposeActions();
+        getView().showProgressBar(true);
+        getView().clearSearch();
+
+        Context context = getContext();
+        UtubotSettings settings = UtubotSettings.instance(context);
+        UtubotStremioClient client = mFilmsClient != null ? mFilmsClient : new UtubotStremioClient(settings.getUrl(), settings.getToken());
+
+        mFilmsAction = Observable.fromCallable(() -> {
+                    List<UtubotStremioClient.SearchRow> found = client.search(searchText);
+                    return found != null ? found : new ArrayList<UtubotStremioClient.SearchRow>();
+                })
+                .subscribeOn(mFilmsIo)
+                .observeOn(mFilmsMain)
+                .subscribe(
+                        found -> {
+                            if (getView() == null || !mFilmsMode) {
+                                return;
+                            }
+
+                            showFilmsRows(searchText, found);
+                            getView().showProgressBar(false);
+                        },
+                        error -> {
+                            Log.e(TAG, "films search error: %s", error.getMessage());
+                            if (getView() != null) {
+                                getView().showProgressBar(false);
+                                MessageHelpers.showMessage(getContext(), R.string.utubot_films_search_failed);
+                                getView().updateSearch(youTubeGroup());
+                            }
+                        }
+                );
+    }
+
+    private void showFilmsRows(String searchText, List<UtubotStremioClient.SearchRow> found) {
+        Context context = getContext();
+
+        for (UtubotFilmsBrowse.RowData data : UtubotFilmsBrowse.searchRows(searchText, found,
+                titleId -> UtubotFilmStates.hides(context, titleId))) {
+            VideoGroup group = VideoGroup.from(new ArrayList<>(data.cards));
+            group.setId(data.title.hashCode());
+            group.setTitle(data.title);
+            getView().updateSearch(group);
+        }
+
+        getView().updateSearch(youTubeGroup());
+    }
+
+    private VideoGroup youTubeGroup() {
+        VideoGroup group = VideoGroup.from(new ArrayList<>(Collections.singletonList(UtubotFilmsBrowse.searchYouTubeCard(getContext()))));
+        group.setId(UtubotFilmsBrowse.TYPE_SEARCH_YOUTUBE.hashCode());
+        group.setTitle("");
+
+        return group;
+    }
+
+    /** The card under the film results: the same words, now on YouTube, in the same screen */
+    public void searchYouTubeInstead() {
+        mFilmsMode = false;
+
+        if (getView() != null && mSearchText != null) {
+            loadSearchResult(mSearchText);
+        }
     }
 
     private void continueGroup(VideoGroup group) {
@@ -269,8 +374,8 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
             return;
         }
 
-        if (item.getGroup() == null) {
-            Log.e(TAG, "Can't scroll. Video group is null.");
+        if (item.getGroup() == null || item.getGroup().getMediaGroup() == null) {
+            Log.d(TAG, "Nothing to continue: the group is null or not from YouTube (a film row).");
             return;
         }
 
@@ -283,8 +388,8 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
 
     @Override
     public void onScrollNearEnd(Video item) {
-        if (item == null || item.getGroup() == null) {
-            Log.e(TAG, "Can't scroll. Video or its group is null.");
+        if (item == null || item.getGroup() == null || item.getGroup().getMediaGroup() == null) {
+            Log.d(TAG, "Nothing to preload: no group, or not from YouTube (a film row).");
             return;
         }
 
@@ -292,25 +397,64 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
     }
 
     public void startVoice() {
-        startSearch(null, true, false);
+        startSearch(null, true, false, false);
     }
 
     public void startSearch(String searchText) {
-        startSearch(searchText, false, false);
+        startSearch(searchText, false, false, false);
     }
 
     public void startPlay(String searchText) {
-        startSearch(searchText, false, true);
+        startSearch(searchText, false, true, false);
+    }
+
+    /** The one search screen in films mode (Movies and Series rows); voice: one recording once the screen is shown */
+    public void startFilmsSearch(boolean voice) {
+        startSearch(null, voice, false, true);
+    }
+
+    /**
+     * The search screen is resumed and has the window focus. A pending mic press starts its one recording now, not earlier: in the screen
+     * the press came from, or while this one was still being built, the recording was thrown away by the switch of screens.
+     */
+    public void onViewShown() {
+        mViewShown = true;
+
+        if (mVoicePending && getView() != null) {
+            mVoicePending = false;
+            getView().startVoiceRecognition();
+        }
+    }
+
+    public boolean isFilmsMode() {
+        return mFilmsMode;
+    }
+
+    public boolean isVoicePending() {
+        return mVoicePending;
+    }
+
+    public void onViewHidden() {
+        mViewShown = false;
+    }
+
+    /** For tests: the client and the schedulers of the films search */
+    public void setFilmsSearchForTest(UtubotStremioClient client, Scheduler io, Scheduler main) {
+        mFilmsClient = client;
+        mFilmsIo = io;
+        mFilmsMain = main;
     }
 
     public Video getCurrentVideo() {
         return mCurrentVideo;
     }
 
-    private void startSearch(String searchText, boolean isVoice, boolean startPlay) {
+    private void startSearch(String searchText, boolean isVoice, boolean startPlay, boolean filmsMode) {
         mSearchText = searchText;
         mIsVoice = isVoice;
         mStartPlay = startPlay;
+        mFilmsMode = filmsMode;
+        mVoicePending = false;
 
         getViewManager().startView(SearchView.class);
         startSearchInt();
@@ -322,7 +466,11 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         }
 
         if (mIsVoice && mSearchText == null) {
-            getView().startVoiceRecognition();
+            if (mViewShown) {
+                getView().startVoiceRecognition();
+            } else {
+                mVoicePending = true;
+            }
         } else {
             getView().startSearch(mSearchText);
         }
@@ -337,7 +485,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
     }
 
     public void disposeActions() {
-        RxHelper.disposeActions(mLoadAction, mScrollAction, mPreloadAction);
+        RxHelper.disposeActions(mLoadAction, mScrollAction, mPreloadAction, mFilmsAction);
         if (getView() != null) {
             getView().showProgressBar(false);
         }

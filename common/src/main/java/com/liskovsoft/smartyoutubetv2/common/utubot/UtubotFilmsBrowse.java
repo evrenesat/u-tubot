@@ -5,12 +5,15 @@ import android.content.Intent;
 
 import androidx.annotation.Nullable;
 
+import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Row;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient.ImportedItem;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * The rows of the Films section of the main browse screen, in the order Stremio shows them: Continue watching, then the library by
@@ -23,8 +26,8 @@ public final class UtubotFilmsBrowse {
     public static final String EXTRA_ID = "id";
     public static final String EXTRA_NAME = "name";
     public static final String EXTRA_POSTER = "poster";
-    /** On the films search screen: start listening at once (the press was on a mic button) */
-    public static final String EXTRA_VOICE = "voice";
+    /** The type of the one card under the film search results that runs the same words on YouTube */
+    public static final String TYPE_SEARCH_YOUTUBE = "search_youtube";
     public static final String ROW_CONTINUE = "Continue watching";
     public static final String ROW_MOVIES = "Library: Movies";
     public static final String ROW_SERIES = "Library: Series";
@@ -150,17 +153,54 @@ public final class UtubotFilmsBrowse {
         return video;
     }
 
-    /** Opens the films search screen; with voice it starts one recording at once */
+    /** Opens the one search screen in films mode; with voice it starts one recording once that screen is resumed */
     public static void openSearch(Context context, boolean voice) {
-        context.startActivity(new Intent().setClassName(context, UtubotFilmsDeveloperPresenter.HOME_ACTIVITY)
-                .putExtra(EXTRA_VOICE, voice)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        SearchPresenter.instance(context).startFilmsSearch(voice);
+    }
+
+    /** The card under the film results: the same words, searched on YouTube */
+    public static Video searchYouTubeCard(Context context) {
+        Video video = new Video();
+        video.filmCard = new UtubotFilmCard(TYPE_SEARCH_YOUTUBE, "", "", "");
+        video.videoId = "film:" + TYPE_SEARCH_YOUTUBE;
+        video.title = context.getString(R.string.utubot_films_search_youtube);
+        video.secondTitle = "";
+
+        return video;
+    }
+
+    /**
+     * The result rows of the films search (`GET /v1/films/search`): one row per server row, the titles the owner hid left out, a row
+     * with no card dropped. Titles say which words they are for.
+     */
+    public static List<RowData> searchRows(String text, List<UtubotStremioClient.SearchRow> found, Predicate<String> hidden) {
+        List<RowData> rows = new ArrayList<>();
+
+        for (UtubotStremioClient.SearchRow row : found) {
+            List<Video> cards = new ArrayList<>();
+
+            for (ImportedItem item : row.items) {
+                if (!hidden.test(item.titleId)) {
+                    boolean isSeries = UtubotStremioClient.TYPE_SERIES.equals(item.type);
+                    cards.add(card(item.type, item.titleId, item.name, item.poster, isSeries ? "Series" : "Film", 0f));
+                }
+            }
+
+            add(rows, row.title + " for \"" + text + "\"", cards);
+        }
+
+        return rows;
     }
 
     /** A click on a card: the details screen, or the films search for the search tile */
     public static void onClicked(Context context, Video card) {
         if (card.filmCard != null && "search".equals(card.filmCard.type)) {
             openSearch(context, false);
+            return;
+        }
+
+        if (card.filmCard != null && TYPE_SEARCH_YOUTUBE.equals(card.filmCard.type)) {
+            SearchPresenter.instance(context).searchYouTubeInstead();
             return;
         }
 

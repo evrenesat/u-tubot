@@ -44,8 +44,11 @@ public class UtubotSearchRouteTest {
         CountingView view = Robolectric.buildActivity(CountingView.class).setup().get();
         SearchPresenter presenter = SearchPresenter.instance(view);
         presenter.setView(view);
+        presenter.onViewHidden();
 
         presenter.startVoice();
+        assertEquals("the recording waits for the screen to be shown", 0, view.voiceStarts);
+        presenter.onViewShown();
 
         assertEquals(1, view.voiceStarts);
         assertEquals(0, view.searches);

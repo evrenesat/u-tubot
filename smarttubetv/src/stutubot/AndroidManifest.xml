@@ -8,11 +8,7 @@
     <application
         android:label="u·tubot"
         tools:replace="android:label">
-        <!-- The films home and details screens (issue 290); opened from the same entry, close themselves when it is off -->
-        <activity
-            android:name="com.liskovsoft.smartyoutubetv2.tv.utubot.films.FilmsHomeActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen" />
+        <!-- The film details screen (issue 290); closes itself when the films entry is off -->
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.tv.utubot.films.FilmDetailsActivity"
             android:exported="false"
