@@ -2744,20 +2744,11 @@ class CutService:
         row = self._row(request_id)
         if row is None or row["state"] not in ("building", "needs_transcript"):
             return
-        user = row["user"]
-        if not await self._acquire_user(
-            request_id,
-            user,
-            events.JobTrace(row["job_id"], self.jobs.events),
-            normalize_class(row.get("klass")),
-        ):
-            return
-        try:
-            await self._build_slot(request_id, row)
-        finally:
-            self._release_user(user)
+        # The user's build seat is taken inside `_build_slot`, after the transcript phase, so a
+        # cut waiting for its transcript does not hold it (see `_build_slot`).
+        await self._build_slot(request_id, row, row["user"])
 
-    async def _build_slot(self, request_id: str, row: dict[str, Any]) -> None:
+    async def _build_slot(self, request_id: str, row: dict[str, Any], user: str) -> None:
         self.db.execute(
             "UPDATE jobs SET status='running', updated_at=? WHERE id=? AND status='queued'",
             [time.time(), row["job_id"]],
@@ -2765,6 +2756,8 @@ class CutService:
         trace = events.JobTrace(row["job_id"], self.jobs.events)
         token = events.bind(trace)
         class_token = bind_class(row.get("klass"))
+        klass = normalize_class(row.get("klass"))
+        seat_taken = False
         with feature_run() as run:
             try:
                 trace.emit(
@@ -2772,9 +2765,19 @@ class CutService:
                     events.OK,
                     kind="cuts",
                     video_id=row["video_id"],
-                    **{"class": normalize_class(row.get("klass"))},
+                    **{"class": klass},
                 )
-                await self._run_build(row, trace)
+                # The transcript phase runs without the user's build seat: a cut waiting for its
+                # transcript must not hold it, so the user's other cuts (prime included) can
+                # build meanwhile. `_ensure_transcript` is the only long part, up to
+                # `transcript_wait_s`; the cap still holds once the seat is taken below.
+                prepared, done = await self._transcript_phase(request_id, row, trace)
+                if done:
+                    return
+                if not await self._acquire_user(request_id, user, trace, klass):
+                    return
+                seat_taken = True
+                await self._run_model_build(row, trace, prepared, klass)
             except asyncio.CancelledError:
                 raise
             except CutRefused as exc:
@@ -2789,6 +2792,8 @@ class CutService:
                 unbind_class(class_token)
                 events.unbind(token)
                 self._release_watched(request_id)
+                if seat_taken:
+                    self._release_user(user)
         # The build finished or was refused; remember its cost and time for the cut document.
         self._run_cost[request_id] = (run.get("cost", 0.0), run.get("elapsed_s") or 0.0)
 
@@ -2808,8 +2813,17 @@ class CutService:
         row = self.db.one("SELECT state FROM cut_requests WHERE id=?", [request_id])
         return row is None or row["state"] == "dismissed"
 
-    async def _run_build(self, row: dict[str, Any], trace: events.JobTrace) -> None:
-        request_id, video_id = row["id"], row["video_id"]
+    async def _transcript_phase(
+        self, request_id: str, row: dict[str, Any], trace: events.JobTrace
+    ) -> tuple[Any, bool]:
+        """The transcript side of a build, run without the user's build seat.
+
+        Returns `(prepared, done)`: `done` is True when the build is finished here (a stored cut
+        hit, or a dismissal during the wait), and `prepared` the data the model build needs
+        otherwise. The transcript wait (`_ensure_transcript`) is the only long part, up to
+        `transcript_wait_s`; it runs before the seat so the user's other cuts (prime included) can
+        build meanwhile, and the per-user cap then holds once the seat is taken.
+        """
         if (row["mode"] or "quick") == "watched":
             from .watch.service import WatchedBuilder
 
@@ -2823,34 +2837,12 @@ class CutService:
                 self.archive,
                 self.gate,
             )
-            # The transcript comes first and holds no watched slot: it can wait minutes for its
-            # refresh job, and a prime cut must not queue behind a build that is only waiting.
+            # The transcript comes first and holds no seat: it can wait minutes for its refresh
+            # job, and a prime cut must not queue behind a build that is only waiting.
             prepared = await builder.prepare(self, request_id, row)
-            # Wait before taking the one slot: a normal build holding it would block the prime
-            # build it is waiting for.
-            await self._wait_for_prime(row, trace, row.get("klass") or NORMAL)
-            if not await self._acquire_watched(request_id, trace):
-                return
+            return (builder, prepared), False
 
-            # A watched build yields at the next grid while a prime demanding job waits; the
-            # yield drives the describing loop, so the build stops after the grid it is on. It
-            # gives up the single watched slot while waiting so the prime build it yields to can
-            # take it, then takes the slot back and continues at the next grid.
-            async def yield_check() -> None:
-                await self._wait_for_prime(
-                    row, trace, row.get("klass"), release_slot_request_id=request_id
-                )
-                # The slot is not given back when the request was dismissed while it waited:
-                # building on without it would run two watched builds at once.
-                if self._dismissed(request_id):
-                    raise CutRefused("The cut request was dismissed.")
-
-            doc, cache_key = await builder.build(
-                self, request_id, row, trace, prepared, yield_check=yield_check
-            )
-            if not self._dismissed(request_id):
-                self._finish(request_id, row, cache_key, doc)
-            return
+        video_id = row["video_id"]
         instruction, preset_id, source = self._instruction(row)
         with events.stage(STAGE_TRANSCRIPT, video_id=video_id):
             transcript = await self._ensure_transcript(request_id, row)
@@ -2878,7 +2870,7 @@ class CutService:
                 chars=len(transcript.text),
             )
         if self._dismissed(request_id):
-            return
+            return None, True
         duration_s = self.duration_s(video_id)
         saved = next((p for p in self.presets(row["user"]) if p.id == preset_id), None)
         target_s = self.target_for(preset_id, duration_s, instruction, saved)
@@ -2889,7 +2881,64 @@ class CutService:
         if hit is not None:
             events.emit(STAGE_MODEL, events.SKIPPED, reason="cached")
             self._finish(request_id, row, cache_key, json.loads(hit["json"]))
+            return None, True
+        return (
+            {
+                "video_id": video_id,
+                "instruction": instruction,
+                "preset_id": preset_id,
+                "source": source,
+                "units": units,
+                "chapters": chapters,
+                "meta": meta,
+                "thash": thash,
+                "duration_s": duration_s,
+                "target_s": target_s,
+                "version": version,
+                "model": model,
+                "cache_key": cache_key,
+            }
+        ), False
+
+    async def _run_model_build(
+        self, row: dict[str, Any], trace: events.JobTrace, prepared: Any, klass: str
+    ) -> None:
+        """The build after the transcript exists and the seat is taken: the shared-build leader
+        logic for a quick cut, or the watched video/describe/model loop. `_build_slot` releases
+        the seat once this returns.
+
+        A watched build still waits for prime work and takes the single watched slot here; only the
+        transcript phase runs without the user's seat.
+        """
+        if (row["mode"] or "quick") == "watched":
+            builder, watch_prepared = prepared
+            request_id = row["id"]
+            # Wait before taking the one slot: a normal build holding it would block the prime
+            # build it is waiting for.
+            await self._wait_for_prime(row, trace, klass)
+            if not await self._acquire_watched(request_id, trace):
+                return
+
+            # A watched build yields at the next grid while a prime demanding job waits; the
+            # yield drives the describing loop, so the build stops after the grid it is on. It
+            # gives up the single watched slot while waiting so the prime build it yields to can
+            # take it, then takes the slot back and continues at the next grid.
+            async def yield_check() -> None:
+                await self._wait_for_prime(row, trace, klass, release_slot_request_id=request_id)
+                # The slot is not given back when the request was dismissed while it waited:
+                # building on without it would run two watched builds at once.
+                if self._dismissed(request_id):
+                    raise CutRefused("The cut request was dismissed.")
+
+            doc, cache_key = await builder.build(
+                self, request_id, row, trace, watch_prepared, yield_check=yield_check
+            )
+            if not self._dismissed(request_id):
+                self._finish(request_id, row, cache_key, doc)
             return
+
+        request_id, video_id = row["id"], row["video_id"]
+        cache_key = prepared["cache_key"]
         while True:
             leader = self._inflight.get(cache_key)
             if leader is None:
@@ -2927,48 +2976,50 @@ class CutService:
         try:
             await self._wait_for_prime(row, trace, build_class)
             data, parts = await self.engine.pick_parts(
-                units,
-                chapters,
-                meta,
-                instruction,
-                target_s,
+                prepared["units"],
+                prepared["chapters"],
+                prepared["meta"],
+                prepared["instruction"],
+                prepared["target_s"],
                 klass=build_class,
             )
             with events.stage(STAGE_CHECKING):
-                guard, guard_max = keep_guards(self.cfg.cuts, preset_id, target_s)
+                guard, guard_max = keep_guards(
+                    self.cfg.cuts, prepared["preset_id"], prepared["target_s"]
+                )
                 parts, _kept_s = finalize_parts(
                     parts,
                     self.cfg.cuts,
                     guard=guard,
-                    duration_s=duration_s,
+                    duration_s=prepared["duration_s"],
                     guard_max=guard_max,
                 )
                 summary = removal_summary(
-                    preset_id,
+                    prepared["preset_id"],
                     parts,
-                    duration_s,
+                    prepared["duration_s"],
                     str(data.get("summary") or ""),
                     data.get("removed"),
                 )
                 doc = cut_document(
                     video_id=video_id,
-                    thash=thash,
-                    model=model,
+                    thash=prepared["thash"],
+                    model=prepared["model"],
                     parts=parts,
                     summary=summary,
-                    label=self._label(preset_id, row),
-                    duration_s=duration_s,
-                    source=source,
-                    preset_id=preset_id,
-                    target_s=target_s,
+                    label=self._label(prepared["preset_id"], row),
+                    duration_s=prepared["duration_s"],
+                    source=prepared["source"],
+                    preset_id=prepared["preset_id"],
+                    target_s=prepared["target_s"],
                 )
                 events.emit(
                     STAGE_CHECKING,
                     events.OK,
                     parts=len(parts),
                     kept_s=doc["kept_ms"] / 1000.0,
-                    duration_s=duration_s,
-                    target_s=target_s,
+                    duration_s=prepared["duration_s"],
+                    target_s=prepared["target_s"],
                 )
             src = source_ref(row)
             source_obj = source_document(src)
@@ -2981,13 +3032,13 @@ class CutService:
                 [
                     cache_key,
                     video_id,
-                    version,
-                    preset_id,
+                    prepared["version"],
+                    prepared["preset_id"],
                     row["prompt"],
-                    model,
-                    thash,
+                    prepared["model"],
+                    prepared["thash"],
                     json.dumps(doc, ensure_ascii=False),
-                    duration_s,
+                    prepared["duration_s"],
                     doc["kept_ms"] / 1000.0,
                     time.time(),
                     "quick",
