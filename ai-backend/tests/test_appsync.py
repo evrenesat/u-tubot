@@ -83,6 +83,8 @@ class Github:
 
     def __init__(self) -> None:
         self.releases: list[dict] = []
+        self.latest_release: dict | None = None
+        self.tag_releases: dict[str, dict] = {}
         self.files: dict[str, bytes] = {}
         self.requests: list[httpx.Request] = []
         self.status: int | None = None
@@ -161,6 +163,15 @@ class Github:
             if status == 304:
                 return httpx.Response(304, headers=headers)
             return httpx.Response(200, content=body, headers=headers)
+        if url == f"https://api.github.com/repos/{REPO}/releases/latest":
+            if self.latest_release is None:
+                return httpx.Response(404)
+            return httpx.Response(200, content=json.dumps(self.latest_release).encode())
+        if url.startswith(f"https://api.github.com/repos/{REPO}/releases/tags/"):
+            tag = url.rsplit("/", 1)[-1]
+            if tag in self.tag_releases:
+                return httpx.Response(200, content=json.dumps(self.tag_releases[tag]).encode())
+            return httpx.Response(404)
         if url in self.files:
             return httpx.Response(200, content=self.files[url])
         return httpx.Response(404)
@@ -225,7 +236,8 @@ def test_release_list_is_conditional_and_304_reuses_the_cached_list(tmp_path, gi
     result = sync(cfg, github)
     assert result.status == "up-to-date"
     assert github.api_statuses == [200, 304]
-    assert github.api_calls()[1].headers["if-none-match"] == state["etag"]
+    list_calls = [r for r in github.api_calls() if r.url == API_RELEASES]
+    assert list_calls[1].headers["if-none-match"] == state["etag"]
 
 
 def test_rate_limit_reset_is_remembered_and_later_runs_skip_github(tmp_path, github, monkeypatch):
@@ -664,3 +676,74 @@ def test_refuses_an_apk_without_a_readable_manifest(tmp_path, github):
     github.add_release("0.3.1", 3001, apk_data=b"not a zip file at all")
     with pytest.raises(appsync.SyncError, match="AndroidManifest.xml"):
         sync(make_cfg(tmp_path), github)
+
+
+def test_lagging_list_is_corrected_by_the_direct_lookups(tmp_path, github):
+    # Only the older release is in the list; the newest is only reachable through /releases/latest and the
+    # tag lookups. The sync must pick the newest and report that the list lagged.
+    github.add_release("0.3.0", 3000)
+    github.add_release("0.3.1", 3001)
+    # The list lags: hide the newest release from it (it stays only in the direct endpoints).
+    hidden = github.releases[1]
+    github.releases = [github.releases[0]]
+    github.latest_release = hidden
+    github.tag_releases["utubot-v0.3.1"] = hidden
+    result = sync(make_cfg(tmp_path), github)
+    assert result.status == "published"
+    assert (result.version_name, result.version_code) == ("0.3.1", 3001)
+    assert any("not in the list" in line for line in result.lines)
+
+
+def test_direct_lookups_are_used_when_the_list_is_empty(tmp_path, github):
+    # No releases at all in the list, but the latest endpoint knows one.
+    github.add_release("0.3.1", 3001)
+    # The list lags: empty it (the release object and its files stay in the direct endpoints).
+    hidden = github.releases[0]
+    github.releases = []
+    github.latest_release = hidden
+    result = sync(make_cfg(tmp_path), github)
+    assert result.status == "published"
+    assert result.version_name == "0.3.1"
+
+
+def test_prune_keeps_the_versions_each_paired_tv_runs(tmp_path, github, monkeypatch):
+    # A paired TV still runs 0.2.0; it must not be pruned even though it is older than the newest `keep`.
+    cfg = make_cfg(tmp_path, keep_versions=1)
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    for version in ("0.2.0", "0.2.1", "0.2.2"):
+        (app_dir / f"u-tubot_{version}_arm64-v8a.apk").write_bytes(b"old")
+    # Record that a paired TV runs 0.2.0 in the device_reports table.
+    from utubot.db import Database
+
+    db = Database(cfg.db_path)
+    db.execute(
+        "INSERT INTO device_reports(user, device_id, device_name, received_at, app_version, size, body) "
+        "VALUES(?,?,?,?,?,?,?)",
+        ["owner", "dev1", "Den TV", 1700000000.0, "0.2.0", 0, b""],
+    )
+    db.close()
+    github.add_release("0.3.0", 3000)
+    result = sync(cfg, github)
+    assert "u-tubot_0.2.1_arm64-v8a.apk" in " ".join(result.lines)
+    assert "u-tubot_0.2.2_arm64-v8a.apk" in " ".join(result.lines)
+    names = {p.name for p in app_dir.iterdir()}
+    assert "u-tubot_0.2.0_arm64-v8a.apk" in names  # kept: a paired TV runs it
+    assert "u-tubot_0.2.1_arm64-v8a.apk" not in names
+    assert "u-tubot_0.2.2_arm64-v8a.apk" not in names
+
+
+def test_prune_runs_on_an_up_to_date_sync_and_reports_removals(tmp_path, github, monkeypatch):
+    # The second sync is up-to-date, but it must still prune old APKs.
+    cfg = make_cfg(tmp_path, keep_versions=1)
+    github.add_release("0.3.1", 3001)
+    github.add_release("0.3.0", 3000)
+    sync(cfg, github)
+    # Put an extra old APK in place so the next sync has something to remove.
+    app_dir = tmp_path / "app"
+    (app_dir / "u-tubot_0.1.0_arm64-v8a.apk").write_bytes(b"old")
+    result = sync(cfg, github)
+    assert result.status == "up-to-date"
+    assert "removed old APK files" in " ".join(result.lines)
+    assert "u-tubot_0.1.0_arm64-v8a.apk" in " ".join(result.lines)
+    assert not (app_dir / "u-tubot_0.1.0_arm64-v8a.apk").exists()

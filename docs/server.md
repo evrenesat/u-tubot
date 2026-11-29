@@ -904,7 +904,7 @@ utubot app sync-github --dry-run                  # say what would happen; no AP
 github_repo = "owner/u-tubot"
 signing_cert_sha256 = "<64 hex digits>"           # SHA-256 of your release signing certificate
 # apksigner_path = "/path/to/android-sdk/build-tools/<version>/apksigner"   # optional; unset uses the built-in verifier
-# keep_versions = 3                               # keep the APK files of the newest 3 versions; the default 0 keeps all
+# keep_versions = 3                               # keep the newest 3 versions (plus the version each paired TV runs); the default 0 keeps all
 ```
 
 What a run does:
@@ -915,6 +915,9 @@ What a run does:
    ETag (`If-None-Match`), so an unchanged list answers `304` and does not count against the rate limit. The ETag, the last list and
    GitHub's `X-RateLimit-Reset` are kept in `app_dir/sync-state.json`; while a reset is in the future the command exits `75`
    without asking GitHub and prints one warning when the limit is first hit, not on every run.
+   GitHub's release list can lag a freshly published release, so the sync also asks for the latest release and for the tags a few
+   steps after the channel's current one (`/releases/latest`, `/releases/tags/<tag>`) and takes the newest of everything by version;
+   when the newest release comes from those lookups rather than the list, the run says so.
 2. Reads its `release.json` and compares `version_code` with the channel's (`latest.json`). Equal or older: nothing to do, so the
    command is safe to run every few minutes.
 3. Downloads each APK, checks its SHA-256 against `release.json`, then verifies its signature and requires every signer
@@ -926,8 +929,10 @@ What a run does:
    Then it reads the APK's own `AndroidManifest.xml` and requires the package `dev.utubot.tv`, the `versionName` of the release and,
    when `release.json` gives one, its `versionCode`, so wrong metadata cannot publish an APK under another version (no `aapt2`
    needed).
-4. Publishes them like `utubot app publish` (APKs first, `update.json` last) and, with `keep_versions`, deletes the APK files of
-   older versions (only files named `u-tubot_<version>_<abi>.apk`).
+4. Publishes them like `utubot app publish` (APKs first, `update.json` last) and prunes the APK files it no longer needs
+   (only files named `u-tubot_<version>_<abi>.apk`): it keeps the newest `keep_versions` versions and, in addition, the version each
+   paired TV currently runs, so a paired TV always has its own version downloadable (with `keep_versions` at its default `0` and no
+   paired TVs nothing is pruned). The run reports the files it removed; pruning also runs when the sync is up to date.
 
 Get the digest with `apksigner verify --print-certs u-tubot_<version>_<abi>.apk` (`Signer #1 certificate SHA-256 digest`); each
 release's notes carry it too. Without `signing_cert_sha256`, or when `apksigner_path` is set but is not an executable file (the

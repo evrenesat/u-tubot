@@ -1,3 +1,11 @@
+## 2026-11-29 (sync-github: lagging release list + pruning, #366)
+
+- Why: GitHub's `/releases` list lags a freshly published release, so `utubot app sync-github` kept missing new versions until the list caught up; and old APKs piled up in `app_dir` (pruning only ran on publish, not on an up-to-date run).
+- `appsync.py`: `fetch_direct_releases` asks `GET /releases/latest` and `GET /releases/tags/<tag>` for the versions a few steps after the channel's current one, and `sync_github` merges them into the list before picking. The newest is taken by version; when it came from the direct lookups rather than the list, the run reports it ("release not in the list").
+- Pruning: `prune_old_versions` now takes the set of versions each paired TV runs (`paired_tv_versions` reads `device_reports`) and keeps them alongside the newest `keep_versions`. It runs on every sync, including an up-to-date one, and the removed file names are reported. `keep_versions = 0` with no paired TVs keeps everything (previous behaviour).
+- Tests: `tests/test_appsync.py` — lagging list corrected by direct lookups (and reported), empty list corrected, prune keeps a paired TV's version, prune runs on an up-to-date sync and reports removals. The 304 test now finds the list call by URL (the direct lookups add requests). All 1951 backend tests pass.
+- Docs: `config.example.toml` (`keep_versions` semantics), `docs/server.md` (Updates: direct lookups and paired-TV pruning).
+
 ## 2026-11-29 (web settings redesign, #358)
 
 - The Settings page was one endless list. It now has short pages: General, Films and Stremio (Stremio sign-in and the film service secrets), Director's cuts, Summaries and captions, Filters, TVs, Advanced (settings flagged `advanced`, prompts and models; a quiet link at the end of the list) and History. A schema group no page lists falls back to General. Routes: `#/settings/p/<page>`, `#/settings/tvs`, `#/settings/tv/<id>`; links by key (`#/settings/ai.summary_panel`) still open the right page.
