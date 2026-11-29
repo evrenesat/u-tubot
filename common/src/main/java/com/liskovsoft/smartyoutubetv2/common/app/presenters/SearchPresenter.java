@@ -262,7 +262,10 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
 
         mFilmsAction = Observable.fromCallable(() -> {
                     List<UtubotStremioClient.SearchRow> found = client.search(searchText);
-                    return found != null ? found : new ArrayList<UtubotStremioClient.SearchRow>();
+                    java.util.Set<String> hidden = UtubotFilmStates.hiddenIds(context);
+
+                    return UtubotFilmsBrowse.searchRows(searchText, found != null ? found : new ArrayList<UtubotStremioClient.SearchRow>(),
+                            hidden::contains);
                 })
                 .subscribeOn(mFilmsIo)
                 .observeOn(mFilmsMain)
@@ -272,7 +275,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
                                 return;
                             }
 
-                            showFilmsRows(searchText, found);
+                            showFilmsRows(found);
                             getView().showProgressBar(false);
                         },
                         error -> {
@@ -286,11 +289,8 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
                 );
     }
 
-    private void showFilmsRows(String searchText, List<UtubotStremioClient.SearchRow> found) {
-        Context context = getContext();
-
-        for (UtubotFilmsBrowse.RowData data : UtubotFilmsBrowse.searchRows(searchText, found,
-                titleId -> UtubotFilmStates.hides(context, titleId))) {
+    private void showFilmsRows(List<UtubotFilmsBrowse.RowData> rows) {
+        for (UtubotFilmsBrowse.RowData data : rows) {
             VideoGroup group = VideoGroup.from(new ArrayList<>(data.cards));
             group.setId(data.title.hashCode());
             group.setTitle(data.title);
