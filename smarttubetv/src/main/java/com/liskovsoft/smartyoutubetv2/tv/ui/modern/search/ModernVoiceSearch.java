@@ -58,6 +58,10 @@ public final class ModernVoiceSearch {
          */
         default void onTranscribing() {
         }
+
+        /** The recording ended and nothing came of it (silence, a server error): the screen goes back to typing */
+        default void onNoResult() {
+        }
     }
 
     public ModernVoiceSearch(Context context, Callback callback) {
@@ -185,6 +189,7 @@ public final class ModernVoiceSearch {
                     setListening(false);
 
                     MessageHelpers.showMessage(mContext, message);
+                    mCallback.onNoResult();
                 });
             }
         });

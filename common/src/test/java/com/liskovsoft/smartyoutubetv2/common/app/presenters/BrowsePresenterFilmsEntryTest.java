@@ -11,6 +11,7 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsWatchlist;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient.ImportResult;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient.ImportedItem;
@@ -168,6 +169,77 @@ public class BrowsePresenterFilmsEntryTest {
 
         assertTrue(SearchPresenter.instance(mView).isFilmsMode());
         assertTrue(!SearchPresenter.instance(mView).isVoicePending());
+    }
+
+    @Test
+    public void everyEntryFromFilmsOpensFilmsMode() {
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        settle();
+
+        for (UtubotSearchRoute.Entry entry : new UtubotSearchRoute.Entry[] {UtubotSearchRoute.Entry.TOP_BAR_SEARCH, UtubotSearchRoute.Entry.TOP_BAR_MIC,
+                UtubotSearchRoute.Entry.SEARCH_KEY, UtubotSearchRoute.Entry.VOICE_KEY, UtubotSearchRoute.Entry.LETTER_KEY, UtubotSearchRoute.Entry.GLOBAL_KEY}) {
+            SearchPresenter.instance(mView).onFinish();
+            mPresenter.startSearchFrom(entry, entry == UtubotSearchRoute.Entry.TOP_BAR_MIC || entry == UtubotSearchRoute.Entry.VOICE_KEY, true);
+            assertTrue("entry " + entry, SearchPresenter.instance(mView).isFilmsMode());
+        }
+    }
+
+    @Test
+    public void everyEntryFromAnotherSectionOrScreenSearchesYouTube() {
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HOME);
+        settle();
+
+        for (UtubotSearchRoute.Entry entry : UtubotSearchRoute.Entry.values()) {
+            SearchPresenter.instance(mView).onFinish();
+            mPresenter.startSearchFrom(entry, false, true);
+            assertTrue("entry " + entry, !SearchPresenter.instance(mView).isFilmsMode());
+        }
+
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        settle();
+
+        for (UtubotSearchRoute.Entry entry : UtubotSearchRoute.Entry.values()) {
+            SearchPresenter.instance(mView).onFinish();
+            mPresenter.startSearchFrom(entry, false, false);
+            assertTrue("not on the browse screen: " + entry, !SearchPresenter.instance(mView).isFilmsMode());
+        }
+    }
+
+    @Test
+    public void theSearchKeyWithTheFocusInsideAFilmsRowStillOpensFilmsMode() {
+        library();
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        settle();
+
+        // The focus moves from the rail into a row: the section stays Films
+        mPresenter.onVideoItemSelected(UtubotFilmsBrowse.card("movie", "tt1", "One", "", "", 0f));
+        mPresenter.startSearchFrom(UtubotSearchRoute.Entry.SEARCH_KEY, false, true);
+
+        assertTrue(SearchPresenter.instance(mView).isFilmsMode());
+    }
+
+    @Test
+    public void theSearchTileOpensFilmsModeAndAMicPressFromItListensOnce() {
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        settle();
+        SearchPresenter.instance(mView).onViewHidden();
+
+        UtubotFilmsBrowse.onClicked(mView, UtubotFilmsBrowse.searchCard(mView));
+
+        assertTrue(SearchPresenter.instance(mView).isFilmsMode());
+        assertTrue(!SearchPresenter.instance(mView).isVoicePending());
+    }
+
+    @Test
+    public void aLetterKeyOpensFilmsModeOnlyInFilms() {
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HOME);
+        settle();
+        assertTrue(!mPresenter.onLetterKey());
+
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        settle();
+        assertTrue(mPresenter.onLetterKey());
+        assertTrue(SearchPresenter.instance(mView).isFilmsMode());
     }
 
     @Test

@@ -28,6 +28,11 @@ public class ModernBrowseActivity extends LeanbackActivity {
     }
 
     @Override
+    protected boolean isBrowseScreen() {
+        return true;
+    }
+
+    @Override
     protected void initTheme() {
         setTheme(R.style.Theme_Modern);
         ModernColorScheme.apply(this);

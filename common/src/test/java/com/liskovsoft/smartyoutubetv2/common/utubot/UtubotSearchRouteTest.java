@@ -33,6 +33,42 @@ public class UtubotSearchRouteTest {
     }
 
     @Test
+    public void everyEntryFollowsTheSectionOnTheBrowseScreenAndIsYouTubeElsewhere() {
+        for (UtubotSearchRoute.Entry entry : UtubotSearchRoute.Entry.values()) {
+            assertEquals(entry.name(), UtubotSearchRoute.Target.FILMS, UtubotSearchRoute.forEntry(entry, true, UtubotFilmsSection.ID, true));
+            assertEquals(entry.name(), UtubotSearchRoute.Target.YOUTUBE, UtubotSearchRoute.forEntry(entry, true, 0, true));
+            assertEquals(entry.name(), UtubotSearchRoute.Target.YOUTUBE, UtubotSearchRoute.forEntry(entry, false, UtubotFilmsSection.ID, true));
+            assertEquals(entry.name(), UtubotSearchRoute.Target.YOUTUBE, UtubotSearchRoute.forEntry(entry, true, UtubotFilmsSection.ID, false));
+        }
+    }
+
+    @Test
+    public void theLogLineNamesTheEntryTheModeAndTheSection() {
+        assertEquals("entry=SEARCH_KEY mode=FILMS section=" + UtubotFilmsSection.ID + " voice=false",
+                UtubotSearchRoute.describe(UtubotSearchRoute.Entry.SEARCH_KEY, UtubotSearchRoute.Target.FILMS, UtubotFilmsSection.ID, false));
+    }
+
+    @Test
+    public void filmsModeNeverAsksYouTubeForSuggestions() {
+        int[] answers = {0};
+        new com.liskovsoft.smartyoutubetv2.common.app.models.search.MediaServiceSearchTagProvider(false, () -> true)
+                .search("harbour", results -> answers[0]++);
+
+        assertEquals(1, answers[0]);
+    }
+
+    @Test
+    public void theFocusStaysOnTheMicWhileRecordingAndTheKeyboardStaysShut() {
+        assertEquals(UtubotSearchFocus.Target.MIC, UtubotSearchFocus.whenScreenOpens(true));
+        assertEquals(UtubotSearchFocus.Target.FIELD, UtubotSearchFocus.whenScreenOpens(false));
+        assertEquals(UtubotSearchFocus.Target.MIC, UtubotSearchFocus.whenRecordingStarts());
+        assertFalse(UtubotSearchFocus.keyboardAllowed(UtubotSearchFocus.Target.MIC, true));
+        assertFalse(UtubotSearchFocus.keyboardAllowed(UtubotSearchFocus.Target.FIELD, true));
+        assertEquals(UtubotSearchFocus.Target.FIELD, UtubotSearchFocus.whenRecordingEnds(null));
+        assertTrue(UtubotSearchFocus.keyboardAllowed(UtubotSearchFocus.whenRecordingEnds(null), false));
+    }
+
+    @Test
     public void ourOwnEngineListensWithoutThePlatformSpeechService() {
         assertTrue(UtubotSearchRoute.canListen(SearchData.SPEECH_RECOGNIZER_UTUBOT, false));
         assertFalse(UtubotSearchRoute.canListen(SearchData.SPEECH_RECOGNIZER_SYSTEM, false));

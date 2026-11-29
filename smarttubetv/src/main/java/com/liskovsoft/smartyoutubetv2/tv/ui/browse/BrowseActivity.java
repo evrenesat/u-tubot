@@ -22,6 +22,11 @@ public class BrowseActivity extends LeanbackActivity {
     }
 
     @Override
+    protected boolean isBrowseScreen() {
+        return true;
+    }
+
+    @Override
     protected void initTheme() {
         int browseThemeResId = MainUIData.instance(this).getColorScheme().browseThemeResId;
         if (browseThemeResId > 0) {

@@ -155,7 +155,8 @@ public final class UtubotFilmsBrowse {
 
     /** Opens the one search screen in films mode; with voice it starts one recording once that screen is resumed */
     public static void openSearch(Context context, boolean voice) {
-        SearchPresenter.instance(context).startFilmsSearch(voice);
+        SearchPresenter.instance(context).startFromEntry(UtubotSearchRoute.Entry.FILMS_TILE, UtubotSearchRoute.Target.FILMS,
+                UtubotFilmsSection.ID, voice);
     }
 
     /** The card under the film results: the same words, searched on YouTube */

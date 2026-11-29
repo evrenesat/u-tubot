@@ -2,9 +2,11 @@ package com.liskovsoft.smartyoutubetv2.common.misc;
 
 import android.content.Context;
 import android.view.KeyEvent;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
 import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
 
 import java.util.Map;
 
@@ -55,7 +57,7 @@ public class GlobalKeyTranslator extends KeyTranslator {
     }
 
     private void addSearchAction() {
-        Runnable searchAction = () -> getSearchPresenter().startSearch(null);
+        Runnable searchAction = () -> BrowsePresenter.instance(mContext).startSearchFrom(UtubotSearchRoute.Entry.GLOBAL_KEY, false);
 
         Map<Integer, Runnable> actionMapping = getActionMapping();
 
