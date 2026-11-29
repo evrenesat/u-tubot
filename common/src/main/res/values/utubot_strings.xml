@@ -308,6 +308,9 @@
     <string name="utubot_cut_loading">Loading the cuts…</string>
     <string name="utubot_cut_failed">Director\'s cut failed: %s</string>
     <string name="utubot_cut_failed_plain">Director\'s cut failed</string>
+    <string name="utubot_cut_status">Cut status</string>
+    <string name="utubot_cut_checking">Checking the cut status\u2026</string>
+    <string name="utubot_cut_status_unavailable">Cut status unavailable: %s</string>
     <string name="utubot_cut_stale">List may be out of date</string>
     <string name="utubot_cut_stale_hint">The server could not be reached, so this is the list saved earlier.</string>
     <string name="utubot_cut_describe_by_voice">Describe by voice…</string>

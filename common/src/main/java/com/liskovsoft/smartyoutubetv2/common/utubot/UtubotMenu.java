@@ -41,6 +41,7 @@ public final class UtubotMenu {
     @Nullable private static String sCutMode;
     /** The video the cut picker is currently showing, so a ready cut refreshes the open menu instead of starting the video over */
     @Nullable private static String sOpenVideoId;
+    private static boolean sNoteShown;
 
     private UtubotMenu() {
     }
@@ -189,7 +190,7 @@ public final class UtubotMenu {
 
         sCutMode = null;
         sCutsVideo = video;
-        rebuildCuts(context, video);
+        rebuildCuts(context, video, true);
     }
 
     /**
@@ -203,14 +204,45 @@ public final class UtubotMenu {
      * {@link #refresh} keeps it, so a building row can re-render as ready without losing the mode the owner picked.
      */
     static void rebuildCuts(Context context, Video video) {
+        rebuildCuts(context, video, false);
+    }
+
+    /**
+     * {@code openNow}: the picker is drawn at once from the saved list (or the built-in presets) and the server's state fills in when it
+     * arrives; a server error becomes one note row, never a failure of the dialog.
+     */
+    private static void rebuildCuts(Context context, Video video, boolean openNow) {
         RxHelper.disposeActions(sAction);
+        CutList shown = UtubotCutLocalList.initial(video.isFilm(), UtubotManager.instance(context).getCuts(video.videoId));
+
+        if (openNow && !UtubotSettings.instance(context).isConfigured()) {
+            MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_not_configured));
+            return;
+        }
+
+        if (openNow) {
+            showCutsDialog(context, video, shown, false, false, context.getString(R.string.utubot_cut_checking));
+        }
+
         sAction = UtubotManager.instance(context).cutsObserve(video.videoId, UtubotMeta.from(video))
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(update -> {
                     if (update.render) {
                         showCutsDialog(context, video, update.cuts, false, update.stale);
                     }
-                }, error -> MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_failed, error.getMessage())));
+                }, error -> {
+                    if (isCutsMenuOpen(video.videoId) || openNow) {
+                        showCutsDialog(context, video, shown, false, false,
+                                context.getString(R.string.utubot_cut_status_unavailable, describeError(context, error)));
+                    } else {
+                        MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_status_unavailable,
+                                describeError(context, error)));
+                    }
+                }, () -> {
+                    if (openNow && isCutsMenuOpen(video.videoId) && sNoteShown) {
+                        showCutsDialog(context, video, shown, false, false, null); // the server had nothing newer: drop the "checking" note
+                    }
+                });
     }
 
     /**
@@ -235,6 +267,12 @@ public final class UtubotMenu {
     }
 
     private static void showCutsDialog(Context context, Video video, CutList cuts, boolean force, boolean stale) {
+        showCutsDialog(context, video, cuts, force, stale, null);
+    }
+
+    private static void showCutsDialog(Context context, Video video, CutList cuts, boolean force, boolean stale, @Nullable String note) {
+        sNoteShown = note != null;
+
         if (!cuts.configured) {
             MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_not_configured));
             return;
@@ -250,6 +288,13 @@ public final class UtubotMenu {
             List<OptionItem> hint = new ArrayList<>();
             hint.add(UiOptionItem.from(context.getString(R.string.utubot_cut_stale_hint)));
             dialog.appendCategory(OptionCategory.stringList(context.getString(R.string.utubot_cut_stale), hint));
+        }
+
+        // One note row (server state loading, or unavailable); the presets under it stay usable
+        if (note != null) {
+            List<OptionItem> noteRow = new ArrayList<>();
+            noteRow.add(UiOptionItem.from(note));
+            dialog.appendCategory(OptionCategory.stringList(context.getString(R.string.utubot_cut_status), noteRow));
         }
 
         String mode = selectedMode(cuts);
@@ -314,7 +359,10 @@ public final class UtubotMenu {
                 option -> describeOnPhone(context, video, mode)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_cut_describe_by_voice),
                 option -> describeByVoice(context, video, mode)));
-        dialog.setOnFinish(() -> sOpenVideoId = null);
+        dialog.setOnFinish(() -> {
+            sOpenVideoId = null;
+            sNoteShown = false;
+        });
         dialog.showDialog(context.getString(R.string.utubot_cut));
     }
 

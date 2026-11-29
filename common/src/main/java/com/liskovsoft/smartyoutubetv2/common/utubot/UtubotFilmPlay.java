@@ -5,6 +5,8 @@ import androidx.annotation.Nullable;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.text.Normalizer;
+import java.util.regex.Pattern;
 
 /**
  * What the main player needs to play a film or an episode from a direct stream (a Real-Debrid link): the stream, the title it belongs to and
@@ -14,6 +16,8 @@ import java.security.NoSuchAlgorithmException;
  * <p>The stream address can carry a key: it is never logged or shown.
  */
 public final class UtubotFilmPlay {
+    private static final Pattern RELEASE_WHITESPACE = Pattern.compile(
+            "[\\t\\n\\u000B\\f\\r\\u001C-\\u001F \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]+");
     public static final String SOURCE_KIND = "film";
     /** The backend's id of a release starts with this, then the first hex digits of the SHA-256 of {@code sourceKey|releaseKey} */
     public static final String VIDEO_ID_PREFIX = "f";
@@ -99,7 +103,43 @@ public final class UtubotFilmPlay {
 
     /** The backend's {@code release_key}: the stream file name, and its size when known; a cut fits one release */
     public String releaseKey() {
-        return sizeBytes > 0 ? streamName + "|" + sizeBytes : streamName;
+        return normalizeReleaseKey(sizeBytes > 0 ? streamName + "|" + sizeBytes : streamName);
+    }
+
+    /**
+     * The one spelling of a release key, as {@code normalize_release_key} in the backend ({@code ai/film_id_vectors.json} pins both):
+     * NFC, every run of the listed whitespace one space, the ends trimmed, an unpaired surrogate U+FFFD (the URL encoder would send
+     * U+FFFD, the hash would see '?').
+     */
+    public static String normalizeReleaseKey(@Nullable String key) {
+        String text = Normalizer.normalize(key == null ? "" : key, Normalizer.Form.NFC);
+        StringBuilder clean = new StringBuilder(text.length());
+
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+
+            if (Character.isHighSurrogate(c) && i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) {
+                clean.append(c).append(text.charAt(++i));
+            } else if (Character.isSurrogate(c)) {
+                clean.append('\uFFFD');
+            } else {
+                clean.append(c);
+            }
+        }
+
+        String spaced = RELEASE_WHITESPACE.matcher(clean).replaceAll(" ");
+        int start = 0;
+        int end = spaced.length();
+
+        while (start < end && spaced.charAt(start) == ' ') {
+            start++;
+        }
+
+        while (end > start && spaced.charAt(end - 1) == ' ') {
+            end--;
+        }
+
+        return spaced.substring(start, end);
     }
 
     /** The backend's {@code release_duration_ms}: the length of this release once the player knows it, else 0 */
@@ -124,7 +164,7 @@ public final class UtubotFilmPlay {
 
     public static String filmVideoId(String sourceKey, String releaseKey) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest((sourceKey + "|" + releaseKey).getBytes(StandardCharsets.UTF_8));
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest((sourceKey + "|" + normalizeReleaseKey(releaseKey)).getBytes(StandardCharsets.UTF_8));
             StringBuilder id = new StringBuilder(VIDEO_ID_PREFIX);
 
             for (int i = 0; i < VIDEO_ID_HEX_CHARS / 2; i++) {

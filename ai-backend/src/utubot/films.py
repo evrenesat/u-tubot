@@ -17,6 +17,7 @@ import hashlib
 import json
 import re
 import time
+import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
@@ -139,16 +140,48 @@ def parse_source_key(key: str) -> tuple[str, int | None, int | None]:
     return match.group(1), season, episode
 
 
+RELEASE_WHITESPACE_RE = re.compile(
+    "[\t\n\x0b\x0c\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+"
+)
+LONE_SURROGATE_RE = re.compile("[\ud800-\udfff]")
+REPLACEMENT_CHAR = "\ufffd"
+
+
+def normalize_release_key(release_key: str) -> str:
+    """The one spelling of a release key, shared with the TV (`UtubotFilmPlay.normalizeReleaseKey`).
+
+    NFC, every run of whitespace (an explicit set, the same in Java) becomes one space, the ends
+    are trimmed, a lone surrogate becomes U+FFFD. `ai/film_id_vectors.json` pins both sides.
+    """
+    text = unicodedata.normalize("NFC", release_key or "")
+    text = LONE_SURROGATE_RE.sub(REPLACEMENT_CHAR, text)
+    return RELEASE_WHITESPACE_RE.sub(" ", text).strip(" ")
+
+
 def film_video_id(source_key: str, release_key: str) -> str:
     """The backend id of one release: eleven characters like a YouTube id, derived, never guessed."""
-    digest = hashlib.sha256(f"{source_key}|{release_key}".encode()).hexdigest()
+    key = normalize_release_key(release_key)
+    digest = hashlib.sha256(f"{source_key}|{key}".encode()).hexdigest()
     return FILM_ID_PREFIX + digest[:FILM_ID_HEX_CHARS]
+
+
+def legacy_film_video_ids(source_key: str, release_key: str) -> list[str]:
+    """The ids older servers and TVs derived for this release (key stripped, or not even that)."""
+    spellings = [(release_key or "").strip(), release_key or ""]
+    ids = [
+        FILM_ID_PREFIX
+        + hashlib.sha256(f"{source_key}|{text}".encode("utf-8", "replace")).hexdigest()[
+            :FILM_ID_HEX_CHARS
+        ]
+        for text in spellings
+    ]
+    return list(dict.fromkeys(ids))
 
 
 def film_source(key: str, release_key: str, release_duration_ms: int | None = None) -> FilmSource:
     """A checked film source; raises `ValueError` for a key or release the TV could not have sent."""
     imdb_id, season, episode = parse_source_key(key)
-    release_key = (release_key or "").strip()
+    release_key = normalize_release_key(release_key)
     if not release_key or len(release_key) > RELEASE_KEY_MAX_CHARS:
         raise ValueError("a film needs a release key (the stream's file name)")
     duration = int(release_duration_ms) if release_duration_ms else None

@@ -1,0 +1,68 @@
+{
+ "about": "Film id test vectors read by ai-backend/tests/test_film_id_vectors.py and UtubotFilmIdVectorsTest.java: id = f + first 10 hex of SHA-256(source_key|normalized release key as UTF-8)",
+ "vectors": [
+  {
+   "name": "eternal sunshine, emoji, one line",
+   "source_key": "imdb:tt0338013",
+   "release_key": "[RD+] Torrentio 1080p Eternal Sunshine of the Spotless Mind 2004 1080p BluRay x264 \ud83d\udcbe 1.88 GB \u2699\ufe0f ThePirateBay|1883000000",
+   "normalized": "[RD+] Torrentio 1080p Eternal Sunshine of the Spotless Mind 2004 1080p BluRay x264 \ud83d\udcbe 1.88 GB \u2699\ufe0f ThePirateBay|1883000000",
+   "video_id": "fda68798933"
+  },
+  {
+   "name": "add-on title with line breaks",
+   "source_key": "imdb:tt0338013",
+   "release_key": "[RD+] Torrentio\n1080p\nEternal.Sunshine.2004.mkv\n\ud83d\udc64 12 \ud83d\udcbe 1.88 GB \u2699\ufe0f ThePirateBay|1883000000",
+   "normalized": "[RD+] Torrentio 1080p Eternal.Sunshine.2004.mkv \ud83d\udc64 12 \ud83d\udcbe 1.88 GB \u2699\ufe0f ThePirateBay|1883000000",
+   "video_id": "f9bd25960fc"
+  },
+  {
+   "name": "CRLF and padded ends",
+   "source_key": "imdb:tt0111161",
+   "release_key": "  The.Movie.1994.mkv \r\n 4K\t|4000000  ",
+   "normalized": "The.Movie.1994.mkv 4K |4000000",
+   "video_id": "f6a7c67d3ff"
+  },
+  {
+   "name": "no break and non-breaking spaces",
+   "source_key": "imdb:tt0111161",
+   "release_key": "The\u00a0Movie\u2003 1994|5",
+   "normalized": "The Movie 1994|5",
+   "video_id": "f91858c0b88"
+  },
+  {
+   "name": "decomposed accents become NFC",
+   "source_key": "imdb:tt0095765",
+   "release_key": "Cinema Paradiso Nuovo\u0301 1988.mkv|7",
+   "normalized": "Cinema Paradiso Nuov\u00f3 1988.mkv|7",
+   "video_id": "f3c57606ded"
+  },
+  {
+   "name": "composed accents",
+   "source_key": "imdb:tt0095765",
+   "release_key": "Cinema Paradiso Nuov\u00f3 1988.mkv|7",
+   "normalized": "Cinema Paradiso Nuov\u00f3 1988.mkv|7",
+   "video_id": "f3c57606ded"
+  },
+  {
+   "name": "episode",
+   "source_key": "imdb:tt0903747:S1E2",
+   "release_key": "Show.S01E02.1080p.mkv|900",
+   "normalized": "Show.S01E02.1080p.mkv|900",
+   "video_id": "f436112c97d"
+  },
+  {
+   "name": "plain file name",
+   "source_key": "imdb:tt0111161",
+   "release_key": "The.Movie.1994.1080p.BluRay.x264-GROUP.mkv|4000000",
+   "normalized": "The.Movie.1994.1080p.BluRay.x264-GROUP.mkv|4000000",
+   "video_id": "fa739ca4d2d"
+  },
+  {
+   "name": "lone surrogate",
+   "source_key": "imdb:tt0111161",
+   "release_key": "Cut in half \ud83d|1",
+   "normalized": "Cut in half \ufffd|1",
+   "video_id": "f32cec5db3d"
+  }
+ ]
+}

@@ -59,7 +59,7 @@ public final class UtubotFilmReleases {
 
         /** The release key of the stream these facts name; the backend's {@code release_key} */
         public String releaseKey() {
-            return sizeBytes > 0 ? streamName + "|" + sizeBytes : streamName;
+            return UtubotFilmPlay.normalizeReleaseKey(sizeBytes > 0 ? streamName + "|" + sizeBytes : streamName);
         }
 
         /** The film to play for one of the title's streams that has this release's key; the position is the title's */

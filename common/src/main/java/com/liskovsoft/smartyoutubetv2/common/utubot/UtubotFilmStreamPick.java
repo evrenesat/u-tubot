@@ -41,7 +41,7 @@ public final class UtubotFilmStreamPick {
     @Nullable
     public static Stream release(List<Stream> streams, String releaseKey) {
         for (Stream stream : streams) {
-            if (!stream.isUncached() && releaseKey.equals(releaseKeyOf(stream))) {
+            if (!stream.isUncached() && UtubotFilmPlay.normalizeReleaseKey(releaseKey).equals(releaseKeyOf(stream))) {
                 return stream;
             }
         }
@@ -50,6 +50,6 @@ public final class UtubotFilmStreamPick {
     }
 
     public static String releaseKeyOf(Stream stream) {
-        return stream.sizeBytes > 0 ? stream.name + "|" + stream.sizeBytes : stream.name;
+        return UtubotFilmPlay.normalizeReleaseKey(stream.sizeBytes > 0 ? stream.name + "|" + stream.sizeBytes : stream.name);
     }
 }
