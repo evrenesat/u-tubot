@@ -26,7 +26,6 @@ import android.widget.TextView;
 import androidx.annotation.Nullable;
 
 import com.liskovsoft.smartyoutubetv2.common.R;
-import com.liskovsoft.smartyoutubetv2.common.misc.MotherActivity;
 
 /**
  * "Describe by voice…" over the playing video: a mic the owner taps to record, the transcript the
@@ -431,7 +430,7 @@ public final class UtubotCutSpeechView extends FrameLayout {
     public static void show(Context context, UtubotClient client, OnDescriptionReady onReady, @Nullable String languageHint, int maxSeconds) {
         Activity activity = activityOf(context);
 
-        if (!(activity instanceof MotherActivity)) {
+        if (activity == null) {
             return;
         }
 
@@ -441,7 +440,7 @@ public final class UtubotCutSpeechView extends FrameLayout {
 
         Dialog dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        UtubotCutSpeechView view = new UtubotCutSpeechView((MotherActivity) activity, client, onReady, languageHint, maxSeconds);
+        UtubotCutSpeechView view = new UtubotCutSpeechView(activity, client, onReady, languageHint, maxSeconds);
         view.mDialog = dialog;
         dialog.setContentView(view, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         dialog.setOnDismissListener(d -> {
