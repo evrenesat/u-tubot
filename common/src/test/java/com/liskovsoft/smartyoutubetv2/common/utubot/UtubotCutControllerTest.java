@@ -933,6 +933,25 @@ public class UtubotCutControllerTest {
     }
 
     @Test
+    public void watchTheFullVersion_takesTheCutOffInOnePressAndKeepsThePosition() {
+        applyNavigableCutAt(15_000);
+
+        assertNotNull(mController.getAppliedCut(VIDEO));
+        assertTrue(mController.watchFullVersion());
+
+        assertNull(mController.getAppliedCut(VIDEO));
+        assertEquals(15_000, mController.position());
+        assertFalse(mController.watchFullVersion()); // nothing left to take off
+    }
+
+    @Test
+    public void theAppliedCutIsOfThePlayingVideoOnly() {
+        applyNavigableCutAt(15_000);
+
+        assertNull(mController.getAppliedCut("othervideo00"));
+    }
+
+    @Test
     public void aSinglePress_keepsItsMeaning() {
         applyNavigableCutAt(15_000);
 

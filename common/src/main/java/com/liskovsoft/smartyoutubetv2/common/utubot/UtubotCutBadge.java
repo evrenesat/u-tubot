@@ -27,11 +27,13 @@ public final class UtubotCutBadge {
     private static final int MARGIN_DP = 20;
 
     private final WeakReference<Activity> mActivity;
+    private final int mGravity;
     private WeakReference<TextView> mView = new WeakReference<>(null);
     private String mText;
 
-    private UtubotCutBadge(Activity activity) {
+    private UtubotCutBadge(Activity activity, int gravity) {
         mActivity = new WeakReference<>(activity);
+        mGravity = gravity;
     }
 
     /**
@@ -41,7 +43,17 @@ public final class UtubotCutBadge {
     public static UtubotCutBadge attach(Context context) {
         Activity activity = activityOf(context);
 
-        return activity != null ? new UtubotCutBadge(activity) : null;
+        return activity != null ? new UtubotCutBadge(activity, Gravity.TOP | Gravity.START) : null;
+    }
+
+    /**
+     * The same small label in the top right corner: "Cut: Highlights" while a cut plays
+     */
+    @Nullable
+    public static UtubotCutBadge attachTopEnd(Context context) {
+        Activity activity = activityOf(context);
+
+        return activity != null ? new UtubotCutBadge(activity, Gravity.TOP | Gravity.END) : null;
     }
 
     public void show(String text) {
@@ -54,7 +66,7 @@ public final class UtubotCutBadge {
         TextView view = mView.get();
 
         if (view == null || view.getParent() == null) {
-            view = createView(activity);
+            view = createView(activity, mGravity);
             mView = new WeakReference<>(view);
             mText = null;
         }
@@ -86,7 +98,7 @@ public final class UtubotCutBadge {
         mText = null;
     }
 
-    private static TextView createView(Activity activity) {
+    private static TextView createView(Activity activity, int gravity) {
         ViewGroup content = activity.findViewById(android.R.id.content);
         TextView view = new TextView(activity);
         view.setTextColor(TEXT_COLOR);
@@ -107,7 +119,7 @@ public final class UtubotCutBadge {
 
         int margin = dp(activity, MARGIN_DP);
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+                ViewGroup.LayoutParams.WRAP_CONTENT, gravity);
         params.setMargins(margin, margin, margin, margin);
         content.addView(view, params);
 

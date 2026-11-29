@@ -269,7 +269,10 @@
     <string name="utubot_cut_state_building">Building…</string>
     <string name="utubot_cut_state_needs_transcript">Needs a transcript</string>
     <string name="utubot_cut_state_ready_length">%1$s of %2$s</string>
-    <string name="utubot_cut_state_ready_on">%s (on)</string>
+    <string name="utubot_cut_state_playing_now">Playing now · %s</string>
+    <string name="utubot_cut_playing_mark">\u2713 %s</string>
+    <string name="utubot_cut_watch_full">Watch the full version</string>
+    <string name="utubot_cut_chip">Cut: %s</string>
     <string name="utubot_cut_parts">Kept parts: %s</string>
     <string name="utubot_cut_outside">Outside the cut · ▶▶ next part in %s</string>
     <string name="utubot_cut_outside_last">Outside the cut · no kept part after this</string>
