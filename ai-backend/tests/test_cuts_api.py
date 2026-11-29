@@ -18,7 +18,6 @@ from utubot.captions.asr import make_asr
 from utubot.config import LLMTask
 from utubot.cuts import FORBIDDEN_CAPTIONS_MESSAGE, CutService, transcript_hash
 from utubot.prompts import CUT_PRESET_INSTRUCTIONS
-from utubot.usage import METRIC_YOUTUBE_FORBIDDEN
 from utubot.youtube import REASON_FORBIDDEN_MEDIA, YoutubeVideoError
 
 VID = "abcdefghijk"
@@ -67,6 +66,11 @@ async def _forbidden(cuts_env) -> None:
         raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA)
 
     cuts_env.svc.jobs.pipeline.downloader = forbidden
+
+
+async def _cut_ledger(cuts_env) -> list[dict]:
+    page = (await cuts_env.client.get("/v1/admin/ledger", params={"period_days": 7})).json()
+    return [entry for entry in page["recent"] if entry["component"] == "cut"]
 
 
 class TestCreateAndBuild:
@@ -1539,8 +1543,9 @@ class TestForbiddenTranscriptFallback:
         doc = await wait_ready(cuts_env, request_id, wait_ms=5000)
         assert doc["state"] == "ready", doc.get("error")
         assert doc["cut"]["parts"][0]["label"] == "The demo"
-        # The refusal was counted once for the day.
-        assert cuts_env.svc.llm.usage.today().get(METRIC_YOUTUBE_FORBIDDEN) == 1
+        # The recovered refusal is in the ledger once, under the youtube-refused category.
+        (entry,) = await _cut_ledger(cuts_env)
+        assert entry["category"] == "youtube-refused"
 
     async def test_a_forced_cut_reuses_the_stored_tv_captions(self, cuts_env):
         cuts_env.fetcher.meta_extra = {"duration_s": 60}
@@ -1573,7 +1578,8 @@ class TestForbiddenTranscriptFallback:
         doc = await wait_ready(cuts_env, request_id, wait_ms=5000)
         assert doc["state"] == "failed"
         assert "no captions" in doc["error"].lower()
-        assert cuts_env.svc.llm.usage.today().get(METRIC_YOUTUBE_FORBIDDEN) == 1
+        (entry,) = await _cut_ledger(cuts_env)
+        assert entry["category"] == "youtube-refused"
 
     async def test_a_dismissed_cut_stops_waiting_for_the_tv_captions(self, cuts_env):
         cuts_env.fetcher.meta_extra = {"duration_s": 60}
@@ -1606,11 +1612,9 @@ class TestCutLedger:
         assert "no captions" in doc["error"].lower()
 
         # The failure appears in the ledger with the cut component and the video id.
-        page = (await cuts_env.client.get("/v1/admin/ledger", params={"period_days": 7})).json()
-        cut_entries = [e for e in page["recent"] if e["component"] == "cut"]
-        assert len(cut_entries) == 1
-        entry = cut_entries[0]
+        (entry,) = await _cut_ledger(cuts_env)
         assert entry["operation"] == "cut"
+        assert entry["category"] == "youtube-refused"
         assert entry["video_id"] == VID
         assert "no captions" in entry["message"].lower()
         assert entry["job_id"] is not None
@@ -1629,10 +1633,8 @@ class TestCutLedger:
         assert doc["state"] == "failed"
         assert "busy" in doc["error"].lower()
 
-        page = (await cuts_env.client.get("/v1/admin/ledger", params={"period_days": 7})).json()
-        cut_entries = [e for e in page["recent"] if e["component"] == "cut"]
-        assert len(cut_entries) == 1
-        entry = cut_entries[0]
+        (entry,) = await _cut_ledger(cuts_env)
         assert entry["operation"] == "cut"
+        assert entry["category"] == "model-error"
         assert entry["video_id"] == VID
         assert "busy" in entry["message"].lower()

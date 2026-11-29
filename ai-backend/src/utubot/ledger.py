@@ -217,7 +217,7 @@ class LedgerService:
             [
                 ts if ts is not None else time.time(),
                 component,
-                operation,
+                operation[:128],
                 category,
                 video_id,
                 message[:2000],

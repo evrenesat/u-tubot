@@ -405,9 +405,10 @@ Stored for later threshold tuning.
 `{"operation":"GET /videos/{id}/insight","message":"HTTP 502: ...","video_id":null,"component":"client","category":null,"detail":null}` →
 `{"ok":true}`. A client (TV, extension) reports a failure of its own call to the backend's error ledger. `component` outside the known
 set becomes `client`; `category` is an optional hint from `youtube-refused|rate-limited|timeout|network|model-error|transcript|config|sync|bug|unknown`
-(anything else is a 422), else the backend maps it from `message`, and an unmapped one is flagged for triage on the admin page
-(`GET /v1/admin/ledger`, admin only). Clients report only their own transport and 5xx failures, at most one per distinct message a minute and
-ten a minute overall.
+(anything else is a 400), else the backend maps it from `message`, and an unmapped one is flagged for triage on the admin page
+(`GET /v1/admin/ledger`, admin only). `operation` is at most 128 characters and `message` at most 2000; a longer report is a 400 (records
+written inside the backend truncate an oversized operation instead). Clients report only their own transport and 5xx failures, at most one
+per distinct message a minute and ten a minute overall.
 
 ## App behaviour summary
 
@@ -544,8 +545,9 @@ Refused download (addendum, 2026-11-26, issue #205): when YouTube answers the se
 the next `[youtube] player_clients` entry after `forbidden_backoff_s`. If that fails too, a cut waits up to `[cuts] client_captions_wait_s`
 for the TV to upload its captions (`POST /v1/videos/{id}/captions/client`) instead of failing: the request stays `needs_transcript` with
 `error` = "YouTube refused the server; using the TV's captions…" (the TV's cut picker shows it in place of "Needs a transcript"), then
-builds as soon as the captions arrive, or fails once the wait ends. Each such refusal adds one to the `youtube_forbidden` metric of the
-day (`usage_daily`). Only the TV uploads captions, so the extension's cut fails after the wait (see "Clients").
+builds as soon as the captions arrive, or fails once the wait ends. Each such refusal is recorded once in the error ledger with
+category `youtube-refused` (the same category a refused cut failure gets), so the admin page counts it there instead of in a separate
+usage counter. Only the TV uploads captions, so the extension's cut fails after the wait (see "Clients").
 
 Channel defaults (addendum, 2026-11-26): the owner can store a cut mode per channel, from the
 TV's cut sheet or the web UI. A channel is the YouTube `channel_id` the client sends with the video

@@ -46,7 +46,7 @@ from .films import (
     release_fits,
 )
 from .inbox import KIND_CUT, InboxService, thumbnail_for
-from .ledger import LedgerService
+from .ledger import CATEGORY_YOUTUBE_REFUSED, LedgerService
 from .llm import INTERACTIVE, LLMClient, LLMError
 from .media_archive import MediaArchive
 from .prompts import CUT_PRESET_INSTRUCTIONS, Prompt, PromptStore
@@ -59,7 +59,6 @@ from .transcripts import (
     fmt_ts,
     segments_to_text,
 )
-from .usage import METRIC_YOUTUBE_FORBIDDEN
 from .youtube import YoutubeGate
 
 log = logging.getLogger("utubot.cuts")
@@ -1403,6 +1402,9 @@ class CutService:
         self.auth, self.archive, self.gate = auth, archive, gate
         self.inbox = inbox
         self.ledger = ledger
+        # Requests whose download YouTube refused and that are waiting for the TV's captions, so one
+        # ledger row records the refusal whether the wait recovers the cut or it fails.
+        self._forbidden_refusals: set[str] = set()
         self._watched_running = 0
         self._user_running: dict[str, int] = {}
         # Whether the build that holds the single watched slot for a request currently holds it:
@@ -2803,6 +2805,7 @@ class CutService:
     def _fail(self, request_id: str, job_id: str, message: str) -> None:
         row = self._row(request_id)
         if row is None or row["state"] == "dismissed":
+            self._forbidden_refusals.discard(request_id)
             return
         self._set_state(request_id, "failed", error=message, finished=True)
         now = time.time()
@@ -2811,10 +2814,15 @@ class CutService:
             [message, now, now, job_id],
         )
         self.jobs.events.record(job_id, events.FAILED_STAGE, events.FAILED, {"message": message})
+        category = None
+        if request_id in self._forbidden_refusals:
+            category = CATEGORY_YOUTUBE_REFUSED
+            self._forbidden_refusals.discard(request_id)
         if self.ledger is not None:
             self.ledger.record(
                 "cut",
                 "cut",
+                category=category,
                 video_id=row["video_id"],
                 message=message,
                 detail=f"job_id={job_id}",
@@ -3306,9 +3314,7 @@ class CutService:
             events.WARN,
             {"message": FORBIDDEN_CAPTIONS_MESSAGE},
         )
-        usage = getattr(self.llm, "usage", None)
-        if usage is not None:
-            usage.add(METRIC_YOUTUBE_FORBIDDEN)
+        self._forbidden_refusals.add(request_id)
         deadline = time.monotonic() + self.cfg.cuts.client_captions_wait_s
         while time.monotonic() < deadline:
             if self._dismissed(request_id):
@@ -3317,6 +3323,16 @@ class CutService:
             cached = self.transcripts.cached(video_id)
             if cached is not None and cached.segments:
                 self._set_state(request_id, "building", error=None)
+                self._forbidden_refusals.discard(request_id)
+                if self.ledger is not None:
+                    self.ledger.record(
+                        "cut",
+                        "cut",
+                        category=CATEGORY_YOUTUBE_REFUSED,
+                        video_id=video_id,
+                        message=FORBIDDEN_CAPTIONS_MESSAGE,
+                        detail=f"job_id={job['id']}",
+                    )
                 return cached
         raise CutRefused(
             f"YouTube refused the server and the TV sent no captions within "
