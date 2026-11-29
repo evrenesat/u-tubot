@@ -1,3 +1,10 @@
+## 2026-11-29 (cut picker: Watch the full version, the active cut marked, a Cut chip, #348)
+
+- While a cut is on, the first row of the picker is "Watch the full version": one press takes the cut off (`UtubotCutController.watchFullVersion`) and the playback stays where it is. The row of the active cut has a check, a bold title and "Playing now" under it (the "(on)" suffix is gone) and is the focused row when the picker opens (`AppDialogPresenter.setFocusedItem`). Films and YouTube videos alike.
+- OSD: a small "Cut: <name>" chip (`UtubotCutBadge.attachTopEnd`) sits in the top right corner while the cut skips; it hides when the cut is taken off or its skipping is paused.
+- The player's skip toggle already pauses the skipping; a long press on the cuts button is not added.
+- Tests: `UtubotCutControllerTest` (full version takes the cut off and keeps the position; applied cut is of the playing video only), `UtubotMenuRebuildTest` (check, bold, no "(on)", chip text). Emulator: `/tmp/utubot-films/shots13/` `23-osd-with-chip`, `22-chip`, `27-picker-active`, `28-full-version`.
+
 ## 2026-11-29 (film cuts: the right stream, Rebuild, and playing a cut opens the film, #345)
 
 - Causes: (1) The details-page Cuts button took the first cached stream; Play takes the first stream that does not resolve to Real-Debrid's placeholder, or the row the viewer pressed, so the cut could be for another stream than the one played. (2) A cut asked before the film played was built for the length the player saw last for the title (another release's length) or the catalogue's rounded runtime; the TV applies a film cut only within 30 s of its built length, so it said "another length", and nothing could rebuild it (a film's `force`/`refetch` were dropped by the server). (3) Playing a film cut from a list, the ready-cut notice or the inbox opened `Video.from(<release id>)`, a bare id the YouTube player cannot load; `UtubotMenu.refresh` also rebuilt the picker from a bare id.

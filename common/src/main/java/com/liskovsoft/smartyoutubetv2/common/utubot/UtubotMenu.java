@@ -255,14 +255,28 @@ public final class UtubotMenu {
         String mode = selectedMode(cuts);
         CutMode modeInfo = cuts.mode(mode);
 
+        // While a cut is on, the first row takes it off in one press (the position stays)
+        if (controller != null && controller.getAppliedCut(video.videoId) != null) {
+            dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_cut_watch_full), option -> {
+                dialog.closeDialog();
+                controller.watchFullVersion();
+            }));
+        }
+
         dialog.appendSingleButton(UiOptionItem.from(modeTitle(context, cuts, mode),
                 option -> pickTheOtherMode(context, video, cuts, force)));
 
         for (CutPreset preset : cuts.presets) {
             CutPreset shown = preset.forMode(mode);
 
-            dialog.appendSingleButton(UiOptionItem.from(presetTitle(context, shown), stateText(context, shown, controller, video),
-                    option -> onPresetPicked(context, video, shown, controller, mode, cuts, force)));
+            boolean playing = shown.isReady() && controller != null && controller.isApplied(shown.cut);
+            OptionItem row = UiOptionItem.from(playing ? playingTitle(context, presetTitle(context, shown)) : presetTitle(context, shown),
+                    stateText(context, shown, controller, video), option -> onPresetPicked(context, video, shown, controller, mode, cuts, force));
+            dialog.appendSingleButton(row);
+
+            if (playing) {
+                dialog.setFocusedItem(row); // the cut that is on is where the picker opens
+            }
 
             // A film's cut is built for one stream: it can be built again for this one, also when it was made for another length
             if (video.isFilm() && (shown.isReady() || UtubotModels.CutState.FAILED.equals(shown.state))) {
@@ -379,6 +393,17 @@ public final class UtubotMenu {
         showCutsDialog(context, video, cuts, force);
     }
 
+    /**
+     * The row of the cut that is on: a check mark and a bold title
+     */
+    static CharSequence playingTitle(Context context, String title) {
+        android.text.SpannableString marked = new android.text.SpannableString(context.getString(R.string.utubot_cut_playing_mark, title));
+        marked.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, marked.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+
+        return marked;
+    }
+
     private static String presetTitle(Context context, CutPreset preset) {
         String label = preset.suggested
                 ? preset.label + context.getString(R.string.utubot_cut_suggested)
@@ -408,7 +433,7 @@ public final class UtubotMenu {
             }
 
             return controller != null && controller.isApplied(preset.cut)
-                    ? context.getString(R.string.utubot_cut_state_ready_on, length)
+                    ? context.getString(R.string.utubot_cut_state_playing_now, length)
                     : length;
         }
 

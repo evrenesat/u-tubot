@@ -87,6 +87,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
     private String mLastCutLabel;
     @Nullable
     private UtubotCutBadge mBadge;
+    private UtubotCutBadge mChip;
     private int mLastJumpKey;
     private long mLastJumpKeyMs;
     private long mLastJumpPositionMs;
@@ -857,6 +858,52 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         updateEndingTime();
     }
 
+    /**
+     * The cut that is applied to this video now (its skipping may be paused), null when none is
+     */
+    @Nullable
+    public Cut getAppliedCut(@Nullable String videoId) {
+        return mCut != null && isLivePlayer() && Helpers.equals(mCut.videoId, videoId) ? mCut : null;
+    }
+
+    /**
+     * "Watch the full version": the applied cut is taken off in one press and the playback stays where it is
+     *
+     * @return true when a cut was on
+     */
+    public boolean watchFullVersion() {
+        if (mCut == null) {
+            return false;
+        }
+
+        turnOff();
+        return true;
+    }
+
+    /**
+     * The small "Cut: name" label over the video while a cut plays, so the state shows without opening the menu
+     */
+    private void updateCutChip() {
+        Cut cut = mCut;
+
+        if (cut == null || !mSkipActive || getPlayer() == null || getContext() == null) {
+            if (mChip != null) {
+                mChip.hide();
+            }
+
+            return;
+        }
+
+        if (mChip == null) {
+            mChip = UtubotCutBadge.attachTopEnd(getContext());
+        }
+
+        if (mChip != null) {
+            String name = cut.label != null ? cut.label : getContext().getString(R.string.utubot_cut);
+            mChip.show(getContext().getString(R.string.utubot_cut_chip, name));
+        }
+    }
+
     private void updateBadge() {
         Cut cut = mCut;
         PlaybackView player = getPlayer();
@@ -897,6 +944,11 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
     }
 
     private void destroyBadge() {
+        if (mChip != null) {
+            mChip.destroy();
+            mChip = null;
+        }
+
         if (mBadge != null) {
             mBadge.destroy();
             mBadge = null;
@@ -1212,6 +1264,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
 
         player.setButtonState(R.id.action_utubot_cut_skip, mSkipActive ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
         player.setCutSkipActive(mCut != null);
+        updateCutChip();
     }
 
     /**
