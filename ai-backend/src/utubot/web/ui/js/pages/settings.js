@@ -277,7 +277,7 @@ function marked(text, query) {
 
 export async function render(view, { rest = [] } = {}) {
   const where = parseRest(rest);
-  const S = { schema: null, doc: null, status: null, devDocs: {}, history: null, query: "", signature: "", secrets: null, stremio: null, stremio_result: null };
+  const S = { schema: null, doc: null, status: null, devDocs: {}, history: null, query: "", signature: "", secrets: null, stremio: null, stremio_sync: null, stremio_result: null };
   const host = h("div", { class: "stack" });
   const bar = h("div", { class: "stage-host" });
   let stopPoll = null;
@@ -301,6 +301,11 @@ export async function render(view, { rest = [] } = {}) {
       S.stremio = await api("/v1/films/stremio/status");
     } catch {
       S.stremio = { set: false }; // a backend without the Stremio routes: the card is not drawn
+    }
+    try {
+      S.stremio_sync = await api("/v1/films/stremio/sync");
+    } catch {
+      S.stremio_sync = null; // a backend without the states sync: no switch
     }
     await Promise.all(
       status.devices.map(async (d) => {
@@ -669,6 +674,43 @@ export async function render(view, { rest = [] } = {}) {
     return "Last import: " + parts.join(", ") + ".";
   }
 
+  function syncSummary(sync) {
+    if (!sync.last) return "Not synced yet.";
+    const parts = [sync.last.pulled + " taken from Stremio", sync.last.pushed + " sent"];
+    if (sync.last.skipped) parts.push(sync.last.skipped + " kept here only (an episode that cannot be placed in Stremio's list)");
+    return (sync.last.error ? "Last sync failed: " + sync.last.error : "Last sync: " + parts.join(", ") + ".") + (sync.synced_at ? " " + fmtAgo(sync.synced_at) + "." : "");
+  }
+
+  function stremioSyncRow() {
+    const sync = S.stremio_sync;
+    if (!sync || !S.stremio.set) return null;
+    return h(
+      "div",
+      { class: "stack" },
+      switchRow(
+        "Stremio sync",
+        "Two-way: Want to watch is your Stremio library, Watched is its watched mark. The newest change wins. Liked and disliked have no place in Stremio, so they stay in u·tubot. Off: this server alone is the truth.",
+        sync.enabled,
+        async (on) => {
+          try {
+            S.stremio_sync = await api("/v1/films/stremio/sync", { method: "PUT", body: { enabled: on } });
+            toast(on ? "Stremio sync is on." : "Stremio sync is off.");
+          } catch (err) {
+            toast(errorText(err), "bad");
+          }
+          await refresh();
+        },
+      ),
+      sync.enabled
+        ? h("div", { class: "row nowrap" }, button("Sync now", async () => {
+            S.stremio_sync = await api("/v1/films/stremio/sync", { method: "POST", body: {} });
+            toast("Synced with Stremio.");
+            await refresh();
+          }, { kind: "primary" }), h("small", { class: "muted", text: syncSummary(sync) }))
+        : null,
+    );
+  }
+
   function stremioCard() {
     if (!S.stremio) return null;
     const connected = S.stremio.set;
@@ -702,6 +744,7 @@ export async function render(view, { rest = [] } = {}) {
         h("div", { class: "set-head" }, h("strong", { text: "Stremio" }), h("small", { class: "muted", text: "Copy your Stremio watchlist and continue watching into u·tubot films. The server keeps only the auth key, never your password." })),
         connected ? h("div", { class: "row nowrap" }, pill("Set", "ok"), button("Import now", imp, { kind: "primary" })) : h("div", { class: "row nowrap" }, email, password, button("Sign in", signin, { kind: "primary" })),
         last ? h("small", { class: "muted", text: result_summary(last) }) : null,
+        stremioSyncRow(),
       ),
     );
   }

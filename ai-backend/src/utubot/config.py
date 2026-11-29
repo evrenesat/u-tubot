@@ -444,6 +444,12 @@ class StremioConfig(BaseModel):
     auth_url: str = Field(default="https://api.strem.io/api/login")
     datastore_url: str = Field(default="https://api.strem.io/api/datastoreGet")
     addon_collection_url: str = Field(default="https://api.strem.io/api/addonCollectionGet")
+    # stremio-core DatastoreRequest with DatastoreCommand::Put: the library write of the two-way states sync
+    datastore_put_url: str = Field(default="https://api.strem.io/api/datastorePut")
+    # Films open: the states are synced with Stremio when the last sync is older than this
+    open_sync_min_age_s: float = Field(default=300.0, ge=0.0)
+    # A change made on a TV or the web is pushed to Stremio after this delay, so a burst goes out as one write
+    push_delay_s: float = Field(default=5.0, ge=0.0)
     # the catalog rows of the user's add-ons (stremio_catalogs.py)
     max_catalog_bytes: int = Field(default=2 * 1024 * 1024, ge=65536)
     catalog_rows_ttl_s: float = Field(default=3600.0, gt=0.0)

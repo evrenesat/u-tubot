@@ -273,6 +273,9 @@ max_tokens = 2000
 # timeout_s = 20.0
 # max_library_bytes = 8388608      # the library answer is held to this size
 # refresh_interval_s = 86400       # the stored library is read again this often (and after each web import)
+# datastore_put_url = "https://api.strem.io/api/datastorePut"  # the library write of the Stremio sync (off until the owner turns the switch on)
+# open_sync_min_age_s = 300        # Films open syncs with Stremio when the last sync is older than this
+# push_delay_s = 5                 # a TV or web change is pushed to Stremio after this delay
 # refresh_check_s = 3600           # how often the server looks for a library that is due
 
 # The cuts list is immutable once built, so a GET carries a strong ETag and `Cache-Control: max-age`;

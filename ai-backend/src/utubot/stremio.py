@@ -475,6 +475,27 @@ class StremioClient:
 
         return result
 
+    async def put_library(self, auth_key: str, changes: list[dict[str, Any]]) -> None:
+        """Write library items back to the account (``datastorePut``).
+
+        stremio-core ``push_items_to_api`` (``src/models/ctx/update_library.rs``) sends a
+        ``DatastoreRequest { auth_key, collection: "libraryItem", command: Put { changes } }``
+        (``src/types/api/request.rs``; the command is flattened, so the body is
+        ``{"authKey","collection":"libraryItem","changes":[LibraryItem..]}``) to
+        ``POST https://api.strem.io/api/datastorePut`` and expects ``SuccessResponse {"success":true}``.
+        Each change is a whole ``LibraryItem`` (``src/types/library/library_item.rs``), so the caller
+        sends back the item as it was read with only its own fields changed.
+        """
+        result = await self._post(
+            self.cfg.datastore_put_url,
+            {"authKey": auth_key, "collection": LIBRARY_COLLECTION, "changes": changes},
+            limit=65_536,
+            too_large="The Stremio answer was too large.",
+        )
+
+        if not isinstance(result, dict) or result.get("success") is not True:
+            raise StremioError("Stremio did not take the library change.", reason="format")
+
     async def addon_collection(self, auth_key: str) -> list[dict[str, Any]]:
         """The raw add-on descriptors of the account, in the order Stremio shows them.
 

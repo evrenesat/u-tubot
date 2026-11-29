@@ -235,6 +235,9 @@ CREATE TABLE IF NOT EXISTS film_states(
    value INTEGER NOT NULL DEFAULT 0, changed_ms INTEGER NOT NULL DEFAULT 0,
    origin TEXT NOT NULL DEFAULT 'tv', seq INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, title_id, video_id, state));
+CREATE TABLE IF NOT EXISTS film_prefs(
+   user TEXT PRIMARY KEY, stremio_sync INTEGER NOT NULL DEFAULT 0, synced_at REAL,
+   last_json TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS film_states_seq ON film_states(user, seq);
 CREATE TABLE IF NOT EXISTS user_usage(
    user TEXT NOT NULL, day TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,

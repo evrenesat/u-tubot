@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, Query
 from fastapi.responses import JSONResponse
 
 from .film_states import IMDB_RE, ORIGINS, FilmStates, StateError
+from .stremio_sync import StremioStateSync
 
 MS_PER_S = 1000
 
@@ -82,6 +83,9 @@ def install_film_state_routes(app: FastAPI, d: Any) -> None:
         except StateError as exc:
             return bad(str(exc))
 
+        if result.changed:
+            StremioStateSync(svc).kick(user.name)
+
         return {
             "ok": True,
             "changed": result.changed,
@@ -100,6 +104,9 @@ def install_film_state_routes(app: FastAPI, d: Any) -> None:
 
         now = now_ms()
         count = states.clear_title(user.name, title_id, origin=origin, at_ms=now, now_ms=now)
+
+        if count:
+            StremioStateSync(svc).kick(user.name)
 
         return {"ok": True, "cleared": count}
 
