@@ -491,8 +491,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         mSettingsGridMapping.put(MediaGroup.TYPE_SETTINGS, () -> mDataSourcePresenter.getSettingItems(getContext()));
 
         if (UtubotSettings.isBuiltIn()) {
-            mSettingsGridMapping.put(UtubotFilmsSection.ID, () -> Collections.singletonList(
-                    new SettingsItem(getContext().getString(R.string.utubot_films_open_home), () -> UtubotFilmsSection.open(getContext()), R.drawable.icon_playlist)));
+            // Films is an app of its own: one OK on the rail item opens it (openSectionApp), so its page holds no "Open Films" tile
+            mSettingsGridMapping.put(UtubotFilmsSection.ID, Collections::emptyList);
         }
     }
 

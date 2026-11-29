@@ -28,6 +28,7 @@ import okhttp3.Response;
 public class UtubotStremioClient {
     public static final String TYPE_MOVIE = "movie";
     public static final String TYPE_SERIES = "series";
+    private static final String LIBRARY_PATH = "/v1/films/library";
     private static final String API_PREFIX = "/v1/films/stremio";
     private static final int TIMEOUT_MS = 20_000;
     private static final int POOL_MAX_IDLE = 5;
@@ -46,9 +47,22 @@ public class UtubotStremioClient {
         return parseStatus(get("/status"));
     }
 
-    /** The mapped library and the counts */
+    /** The mapped library and the counts; reads Stremio now and keeps the result on the server */
     public ImportResult importLibrary() throws IOException {
         return parseImport(post("/import"));
+    }
+
+    /** The library the server keeps (no Stremio read, unless it was never read), with Stremio's Continue watching list */
+    public ImportResult library() throws IOException {
+        Request request;
+
+        try {
+            request = new Request.Builder().url(mBaseUrl + LIBRARY_PATH).get().build();
+        } catch (IllegalArgumentException e) {
+            throw new IOException("The backend address is not a valid web address");
+        }
+
+        return parseImport(send(request));
     }
 
     private OkHttpClient client() {
@@ -128,8 +142,18 @@ public class UtubotStremioClient {
                 }
             }
 
+            List<ImportedItem> continueItems = new ArrayList<>();
+            JSONArray continueList = root.optJSONArray("continue");
+
+            if (continueList != null) {
+                for (int i = 0; i < continueList.length(); i++) {
+                    continueItems.add(parseItem(continueList.getJSONObject(i)));
+                }
+            }
+
             return new ImportResult(root.optInt("watchlist", 0), root.optInt("resume", 0),
-                    root.optInt("watched", 0), root.optInt("unmapped", 0), items);
+                    root.optInt("watched", 0), root.optInt("unmapped", 0), items,
+                    continueList != null ? continueItems : null, root.optBoolean("connected", true));
         } catch (JSONException e) {
             throw new IOException("The backend answer is not readable");
         }
@@ -140,7 +164,8 @@ public class UtubotStremioClient {
                 item.optString("title_id", item.optString("id", "")), item.optString("name", ""),
                 item.optString("poster", ""), item.optInt("season", 0), item.optInt("episode", 0),
                 item.optLong("position_ms", 0), item.optBoolean("watched", false),
-                item.optLong("last_watched", 0));
+                item.optLong("last_watched_ms", item.optLong("last_watched", 0)),
+                item.optLong("duration_ms", 0), item.optLong("mtime_ms", 0));
     }
 
     private static String normalize(@Nullable String value) {
@@ -162,9 +187,20 @@ public class UtubotStremioClient {
         /** The library titles that could not be mapped to an IMDb id */
         public final int unmappedCount;
         public final List<ImportedItem> items;
+        /** Stremio's own Continue watching list, newest first; null when the server did not send one */
+        public final List<ImportedItem> continueItems;
+        /** Whether the owner's Stremio account is connected on the server */
+        public final boolean connected;
 
         public ImportResult(int watchlistCount, int resumeCount, int watchedCount, int unmappedCount,
                             List<ImportedItem> items) {
+            this(watchlistCount, resumeCount, watchedCount, unmappedCount, items, null, true);
+        }
+
+        public ImportResult(int watchlistCount, int resumeCount, int watchedCount, int unmappedCount,
+                            List<ImportedItem> items, List<ImportedItem> continueItems, boolean connected) {
+            this.continueItems = continueItems;
+            this.connected = connected;
             this.watchlistCount = watchlistCount;
             this.resumeCount = resumeCount;
             this.watchedCount = watchedCount;
@@ -185,9 +221,21 @@ public class UtubotStremioClient {
         public final long positionMs;
         public final boolean watched;
         public final long lastWatched;
+        /** The video's length when Stremio knows it, else 0 */
+        public final long durationMs;
+        /** When Stremio last changed the item (epoch ms), the order of Continue watching */
+        public final long mtimeMs;
 
         public ImportedItem(String id, String type, String titleId, String name, String poster, int season,
                             int episode, long positionMs, boolean watched, long lastWatched) {
+            this(id, type, titleId, name, poster, season, episode, positionMs, watched, lastWatched, 0, 0);
+        }
+
+        public ImportedItem(String id, String type, String titleId, String name, String poster, int season,
+                            int episode, long positionMs, boolean watched, long lastWatched, long durationMs,
+                            long mtimeMs) {
+            this.durationMs = durationMs;
+            this.mtimeMs = mtimeMs;
             this.id = id;
             this.type = type;
             this.titleId = titleId;
@@ -198,6 +246,20 @@ public class UtubotStremioClient {
             this.positionMs = positionMs;
             this.watched = watched;
             this.lastWatched = lastWatched;
+        }
+
+        /** How far into the video, 0 to 1; 0 when the length is unknown or only the next-episode marker is set */
+        public float share() {
+            if (durationMs <= 0 || positionMs < UtubotFilmsProgress.MIN_RESUME_MS) {
+                return 0f;
+            }
+
+            return Math.min(1f, (float) positionMs / durationMs);
+        }
+
+        /** "S01E02" for an episode, empty for a film or a series with no episode known */
+        public String episodeLabel() {
+            return season > 0 && episode > 0 ? String.format(java.util.Locale.US, "S%02dE%02d", season, episode) : "";
         }
 
         /** A title-level item: a movie, or the series-level resume of a series (season 0, episode 0) */

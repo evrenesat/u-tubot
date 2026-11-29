@@ -1299,6 +1299,11 @@ secret store as `films_stremio_auth`, server-side only, never delivered to a TV 
   watched entry per episode its `state.watched` bitfield proves (the anchor episode, and every set bit when the anchor is in season 1 at index
   `episode - 1`; other bits need the series' video list, which the library does not carry). Removed items are skipped; an id that is not an IMDb movie
   or series is counted in `unmapped`.
+- `POST /v1/films/stremio/import` also keeps the result per user (`films_library`); the server reads the library again once a day.
+- `GET /v1/films/library` (signed-in users only) -> `{"connected","synced_at","watchlist","resume","watched","unmapped","items":[...as in the import, plus last_watched_ms],"continue":[{id,type,title_id,name,poster,season,episode,position_ms,duration_ms,mtime_ms}]}`.
+  The kept library, with no Stremio call (a connected account never read is read once). `connected:false` with empty lists without an account. `continue` is Stremio's Continue watching
+  (`LibraryItem::is_in_continue_watching` and `continue_watching_preview.rs` in stremio-core): type not `other`, not removed unless `temp`, `timeOffset` above 0, newest `_mtime` first, at most 100.
+  A series that finished an episode stands on the next one with `position_ms` 1. The TV copies it when the films home opens and on the settings-sync cycle; no button.
 - `GET /v1/films/stremio/status` (signed-in users only) -> `{"set":true|false}`: whether the account is connected.
 - Clients: TV + web UI + backend. The browser extension shows no films section (a watchlist is IMDb titles, not a YouTube video), so it has no row; see
   the parity matrix in `ai/STREMIO_PLAN.md` and the contract's "Clients" section.
