@@ -54,7 +54,7 @@
     <string name="utubot_films_developer_desc">Developer spike: play Real-Debrid film streams from a Stremio addon. Off by default</string>
     <string name="utubot_films_open">Films (developer)</string>
     <string name="utubot_films_addon">Stream addon address</string>
-    <string name="utubot_films_addon_hint">https://addon.example.com/realdebrid={token}</string>
+    <string name="utubot_films_addon_hint">https://torrentio.strem.fun/debridoptions=nodownloadlinks|realdebrid={token}</string>
     <string name="utubot_films_token">Real-Debrid token</string>
     <string name="utubot_films_token_hint">Replaces {token} in the addon address</string>
     <string name="utubot_films_imdb">IMDb id</string>
@@ -80,6 +80,8 @@
     <string name="utubot_films_subtitles_unavailable">Subtitles from the internet are not available now</string>
     <string name="utubot_films_subtitles_delay_internet_only">The delay works on subtitles from the internet. Pick one first.</string>
     <string name="utubot_films_streams_loading">Loading streams</string>
+    <string name="utubot_films_not_cached">Not cached on Real-Debrid yet, trying the next stream</string>
+    <string name="utubot_films_none_cached">None of the streams is cached on Real-Debrid yet</string>
     <string name="utubot_films_next_loading">Loading the next episode</string>
     <plurals name="utubot_films_hint">
         <item quantity="one">%1$d stream. Up and down to choose, OK to play</item>

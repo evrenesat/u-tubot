@@ -4,6 +4,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import com.liskovsoft.sharedutils.rx.RxHelper;
+
+import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -11,6 +14,8 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
+
+import io.reactivex.Observable;
 
 /**
  * The two version histories of the backend (`GET /v1/changelog?kind=app|backend`, ai/CONTRACT.md): the app's versions with their
@@ -37,7 +42,27 @@ public final class UtubotChangelog {
         }
     }
 
+    /** Where the two answers come from; the backend client in the app, a fake in tests */
+    public interface Source {
+        String json(String kind) throws IOException;
+    }
+
     private UtubotChangelog() {
+    }
+
+    /**
+     * Both histories, [app, backend], read in the background and delivered on the main thread. It has to go through
+     * {@link RxHelper#fromCallable}: a plain {@code Observable.fromCallable} runs the request on the thread that subscribes (the
+     * main one on the TV), which fails with NetworkOnMainThreadException before any request leaves the device.
+     */
+    public static Observable<List<List<Entry>>> observeBoth(Source source) {
+        return RxHelper.fromCallable(() -> {
+            List<List<Entry>> both = new ArrayList<>();
+            both.add(parse(source.json(KIND_APP)));
+            both.add(parse(source.json(KIND_BACKEND)));
+
+            return both;
+        });
     }
 
     /**

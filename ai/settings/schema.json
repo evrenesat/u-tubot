@@ -895,7 +895,7 @@
    "key": "secrets.films_addon_url",
    "group": "accounts",
    "title": "Stream add-on address",
-   "description": "The address of your stream add-on. The page shows only its host.",
+   "description": "Torrentio: torrentio.strem.fun/debridoptions=nodownloadlinks|realdebrid=KEY. The page shows only its host.",
    "type": "secret",
    "deliver": "tv",
    "store": "secrets",

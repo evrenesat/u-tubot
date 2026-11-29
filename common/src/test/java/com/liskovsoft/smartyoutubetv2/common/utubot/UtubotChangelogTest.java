@@ -2,6 +2,8 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotChangelog.Entry;
 
+import android.os.Looper;
+
 import org.json.JSONException;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -9,6 +11,9 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.TimeZone;
 
 import static org.junit.Assert.assertEquals;
@@ -76,5 +81,26 @@ public class UtubotChangelogTest {
         assertFalse(UtubotWhatsNew.isPending("0.3.5", "0.3.5"));
         assertFalse(UtubotWhatsNew.isPending("0.3.5", ""));
         assertTrue(UtubotWhatsNew.isPending("0.3.4", "0.3.5"));
+    }
+
+    @Test
+    public void observeBoth_readsBothKindsOffTheMainThread() throws InterruptedException {
+        // What's new failed on the TV with NetworkOnMainThreadException: the request ran on the subscribing (main) thread
+        AtomicReference<Thread> requestThread = new AtomicReference<>();
+        AtomicReference<String> kinds = new AtomicReference<>("");
+        CountDownLatch asked = new CountDownLatch(2);
+
+        UtubotChangelog.observeBoth(kind -> {
+            requestThread.set(Thread.currentThread());
+            kinds.set(kinds.get() + kind + ";");
+            asked.countDown();
+
+            return ANSWER;
+        }).subscribe(both -> { }, error -> { });
+
+        assertTrue(asked.await(5, TimeUnit.SECONDS));
+        assertEquals("app;backend;", kinds.get());
+        assertNotNull(requestThread.get());
+        assertFalse(requestThread.get() == Looper.getMainLooper().getThread());
     }
 }

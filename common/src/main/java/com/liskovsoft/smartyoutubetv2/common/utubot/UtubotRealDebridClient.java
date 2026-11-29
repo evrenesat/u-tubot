@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.OkHttpClient;
@@ -124,6 +125,76 @@ public class UtubotRealDebridClient {
         return result;
     }
 
+    /** Torrentio marks a link Real-Debrid has not cached as "[RD download]" (cached ones are "[RD+]"); the option nodownloadlinks hides them */
+    private static final Pattern UNCACHED = Pattern.compile("\\[\\s*[a-z]{1,4}\\s*download\\s*\\]|\\brd\\s+download\\b", Pattern.CASE_INSENSITIVE);
+    /** Paths of the videos the debrid services answer instead of the file while they still download it */
+    private static final String[] PLACEHOLDER_MARKERS = {"/videos/downloading", "/videos/download_failed", "downloading_v2", "download_failed_v2"};
+
+    /** Whether a stream label says the file is not cached: it would only start a download and never play */
+    public static boolean isUncachedLabel(String label) {
+        return label != null && UNCACHED.matcher(label).find();
+    }
+
+    /** Asks whether a stream answers with the placeholder; the client in the app, a fake in tests */
+    public interface PlaceholderCheck {
+        boolean is(Stream stream);
+    }
+
+    /** Whether an address (a redirect target or a stream address) is a "downloading" placeholder video, not the film */
+    public static boolean isPlaceholderAddress(@Nullable String url) {
+        if (url == null) {
+            return false;
+        }
+
+        String lower = url.toLowerCase(java.util.Locale.US);
+
+        for (String marker : PLACEHOLDER_MARKERS) {
+            if (lower.contains(marker)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** The first stream from {@code from} on that is not a placeholder; {@code skipped} runs for each one passed over. Null when none is left. */
+    @Nullable
+    public static Stream firstPlayable(List<Stream> streams, int from, PlaceholderCheck isPlaceholder, @Nullable Runnable skipped) {
+        for (int i = Math.max(0, from); i < streams.size(); i++) {
+            if (!isPlaceholder.is(streams.get(i))) {
+                return streams.get(i);
+            }
+
+            if (skipped != null) {
+                skipped.run();
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the stream's address answers with the placeholder video: the add-on's link redirects to the film's file, or to the placeholder
+     * while Real-Debrid is still downloading it. A failed check is not a placeholder (the player then tries the stream itself).
+     */
+    public boolean resolvesToPlaceholder(Stream stream) {
+        if (isPlaceholderAddress(stream.url)) {
+            return true;
+        }
+
+        OkHttpClient client = new OkHttpClient.Builder()
+                .followRedirects(false)
+                .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .build();
+
+        try (Response response = client.newCall(new Request.Builder().url(stream.url).get().build()).execute()) {
+            return isPlaceholderAddress(response.header("Location"));
+        } catch (IOException | IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     @Nullable
     private static Stream parseStream(JSONObject entry) {
         String url = entry.optString("url", "");
@@ -135,6 +206,11 @@ public class UtubotRealDebridClient {
         String name = entry.optString("name", "");
         String title = entry.optString("title", "");
         String label = name.isEmpty() ? title : title.isEmpty() ? name : name + " " + title;
+
+        if (isUncachedLabel(label) || isPlaceholderAddress(url)) {
+            return null;
+        }
+
         JSONObject hints = entry.optJSONObject("behaviorHints");
         long sizeBytes = hints != null ? hints.optLong("videoSize", 0) : 0;
 
@@ -168,7 +244,14 @@ public class UtubotRealDebridClient {
      * Streams it cannot show in colour come last. The input list is not changed.
      */
     public static List<Stream> sortedFor(List<Stream> streams, UtubotFilmFormat.Device device) {
-        List<Stream> sorted = new ArrayList<>(streams);
+        List<Stream> sorted = new ArrayList<>();
+
+        // Never ranked, whatever list it came from: an uncached entry only starts a download
+        for (Stream stream : streams) {
+            if (!isUncachedLabel(stream.name) && !isPlaceholderAddress(stream.url)) {
+                sorted.add(stream);
+            }
+        }
 
         Collections.sort(sorted, (a, b) -> {
             int verdict = a.format.verdict(device).compareTo(b.format.verdict(device));

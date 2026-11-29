@@ -162,4 +162,90 @@ public class UtubotRealDebridClientTest {
 
         assertEquals("Unnamed", stream.chipsLine());
     }
+
+    private static final String MIXED = "{\"streams\":["
+            + "{\"name\":\"Torrentio\\n[RD download]\\n4k\",\"title\":\"Movie.2160p.REMUX\",\"url\":\"https://t.example/resolve/a\",\"behaviorHints\":{\"videoSize\":60000000000}},"
+            + "{\"name\":\"Torrentio\\n[RD+] 4k\",\"title\":\"Movie.2160p.WEB\",\"url\":\"https://t.example/resolve/b\",\"behaviorHints\":{\"videoSize\":20000000000}},"
+            + "{\"name\":\"Torrentio 1080p\",\"title\":\"Movie.1080p\",\"url\":\"https://t.example/resolve/c\"}]}";
+
+    @Test
+    public void uncachedEntriesAreNeverListed() throws Exception {
+        List<Stream> streams = UtubotRealDebridClient.parseStreams(MIXED);
+
+        assertEquals(2, streams.size());
+        assertFalse(streams.get(0).name.contains("download"));
+    }
+
+    @Test
+    public void uncachedLabelsAreRecognisedAndPlainTitlesAreNot() {
+        assertTrue(UtubotRealDebridClient.isUncachedLabel("Torrentio [RD download] 4k"));
+        assertTrue(UtubotRealDebridClient.isUncachedLabel("[AD download] x"));
+        assertTrue(UtubotRealDebridClient.isUncachedLabel("RD download 4k"));
+        assertFalse(UtubotRealDebridClient.isUncachedLabel("Torrentio [RD+] 4k"));
+        assertFalse(UtubotRealDebridClient.isUncachedLabel("The Big Download 2160p"));
+    }
+
+    @Test
+    public void anUncachedEntryFromAnyListIsNeverRankedBest() {
+        Stream uncached = new Stream("[RD download] 4k", "https://t.example/u", 2160, 90_000_000_000L);
+        Stream cached = new Stream("[RD+] 1080p", "https://t.example/c", 1080, 4_000_000_000L);
+
+        List<Stream> sorted = UtubotRealDebridClient.sortedFor(java.util.Arrays.asList(uncached, cached), new UtubotFilmFormat.Device() {
+            @Override
+            public boolean decodes(UtubotFilmFormat.Codec codec) {
+                return true;
+            }
+
+            @Override
+            public boolean decodesDolbyVision() {
+                return false;
+            }
+
+            @Override
+            public boolean displaysHdr10() {
+                return true;
+            }
+        });
+
+        assertEquals(1, sorted.size());
+        assertEquals("https://t.example/c", sorted.get(0).url);
+    }
+
+    @Test
+    public void placeholderVideosAreRecognisedByTheirAddress() {
+        assertTrue(UtubotRealDebridClient.isPlaceholderAddress("https://torrentio.strem.fun/videos/downloading_v2.mp4"));
+        assertFalse(UtubotRealDebridClient.isPlaceholderAddress("https://real-debrid.example/d/ABC/Movie.mkv"));
+        assertFalse(UtubotRealDebridClient.isPlaceholderAddress(null));
+    }
+
+    @Test
+    public void thePlayerPassesOverPlaceholdersToTheNextStream() {
+        List<Stream> list = java.util.Arrays.asList(new Stream("a", "https://t.example/a", 2160, 0), new Stream("b", "https://t.example/b", 1080, 0),
+                new Stream("c", "https://t.example/c", 720, 0));
+        int[] skipped = {0};
+
+        Stream pick = UtubotRealDebridClient.firstPlayable(list, 0, s -> !s.url.endsWith("/c"), () -> skipped[0]++);
+
+        assertEquals("https://t.example/c", pick.url);
+        assertEquals(2, skipped[0]);
+        assertEquals(null, UtubotRealDebridClient.firstPlayable(list, 0, s -> true, null));
+    }
+
+    @Test
+    public void aLinkThatRedirectsToThePlaceholderIsDetected() throws Exception {
+        mServer.on("/resolve/", request -> {
+            TinyHttpServer.Response response = new TinyHttpServer.Response(302, "");
+            response.headers.put("Location", "https://torrentio.strem.fun/videos/downloading_v2.mp4");
+            return response;
+        });
+        mServer.on("/ok/", request -> {
+            TinyHttpServer.Response response = new TinyHttpServer.Response(302, "");
+            response.headers.put("Location", "https://cdn.example/Movie.mkv");
+            return response;
+        });
+        UtubotRealDebridClient client = new UtubotRealDebridClient(base(), "");
+
+        assertTrue(client.resolvesToPlaceholder(new Stream("x", base() + "/resolve/x", 2160, 0)));
+        assertFalse(client.resolvesToPlaceholder(new Stream("y", base() + "/ok/y", 2160, 0)));
+    }
 }
