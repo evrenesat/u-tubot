@@ -304,6 +304,11 @@
     <string name="utubot_processed_cut_needs_transcript">Cut needs a transcript: %s</string>
     <string name="utubot_processed_cut_failed">Cut failed: %s</string>
     <string name="utubot_processed_cut">Cut: %s</string>
+    <string name="utubot_update_now">Update now</string>
+    <string name="utubot_update_later">Later</string>
+    <string name="utubot_update_status_new">Update available: %s. Update now</string>
+    <string name="utubot_update_status_current">Up to date</string>
+    <string name="utubot_whats_new_close">Close</string>
     <string name="utubot_whats_new">What\'s new</string>
     <string name="utubot_whats_new_in">What\'s new in %s</string>
     <string name="utubot_whats_new_no_changes">No changes were listed for this version.</string>

@@ -43,6 +43,7 @@ public class UtubotUpdateChecker extends AppUpdateChecker {
     public void onChangelogReceived(boolean isLatestVersion, String latestVersionName, int latestVersionNumber, List<String> changelog,
                                     Uri[] downloadUris) {
         mLatestVersionNumber = latestVersionNumber;
+        UtubotUpdateState.record(mContext, latestVersionName, latestVersionNumber);
         // The channel's versionCode is what decides, as the backend publishes one per release: a version name can be shared
         // (the build's -dev suffix, or an older manifest) while the code already grew.
         boolean isNewer = isNewer(getInstalledVersionCode(), latestVersionNumber, !isLatestVersion);
@@ -70,6 +71,30 @@ public class UtubotUpdateChecker extends AppUpdateChecker {
                 changelog != null ? changelog : Collections.emptyList(), allowed);
     }
 
+    /**
+     * A downloaded file is an update only when its own versionCode is above the installed one: the channel may name a newer release
+     * while the file behind the link is the installed build (or older), and that must not raise a notice.
+     */
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onApkDownloaded(String path) {
+        android.content.pm.PackageInfo archive = mContext.getPackageManager().getPackageArchiveInfo(path, 0);
+
+        if (archive != null && !isFileNewer(getInstalledVersionCode(), archive.versionCode)) {
+            Log.w(TAG, "The downloaded file is code %d, not above the installed %d: no update", archive.versionCode, getInstalledVersionCode());
+            FileHelpers.delete(path);
+            onCheckError(new IllegalStateException(AppUpdateCheckerListener.LATEST_VERSION));
+            return;
+        }
+
+        super.onApkDownloaded(path);
+    }
+
+    /** With both codes known the file must be above the installed one; unknown codes do not block (the shared checks still run) */
+    static boolean isFileNewer(int installedVersionCode, int fileVersionCode) {
+        return installedVersionCode <= 0 || fileVersionCode <= 0 || fileVersionCode > installedVersionCode;
+    }
+
     public int getLatestVersionNumber() {
         return mLatestVersionNumber;
     }
@@ -92,7 +117,7 @@ public class UtubotUpdateChecker extends AppUpdateChecker {
      * Whether the channel's version is newer than the installed one. With both codes known (they are always on this channel),
      * the code decides; a manifest without one falls back to the version name comparison the shared checker made.
      */
-    static boolean isNewer(int installedVersionCode, int latestVersionCode, boolean isNameNewer) {
+    public static boolean isNewer(int installedVersionCode, int latestVersionCode, boolean isNameNewer) {
         if (installedVersionCode > 0 && latestVersionCode > 0) {
             return latestVersionCode > installedVersionCode;
         }
@@ -104,8 +129,13 @@ public class UtubotUpdateChecker extends AppUpdateChecker {
      * The installed app's versionCode, 0 when it can't be read (the name comparison is used then)
      */
     int getInstalledVersionCode() {
+        return installedVersionCode(mContext);
+    }
+
+    @SuppressWarnings("deprecation")
+    public static int installedVersionCode(Context context) {
         try {
-            return mContext.getPackageManager().getPackageInfo(mContext.getPackageName(), 0).versionCode;
+            return context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionCode;
         } catch (PackageManager.NameNotFoundException e) {
             return 0;
         }

@@ -1155,7 +1155,10 @@ are additive and need a signed-in caller.
 - `GET /v1/device/settings?have=<version>&schema=<n>&wait_ms=<ms>` (a paired device's token; a browser session or config token gets `400`) ->
   `{"version":41,"schema_version":2,"settings":{"ai.summary_panel":{"v":true,"rev":39,"from":"user"}}}`, every key this client may see,
   resolved for this device (`from`: `device`, `user`, `default`). `have` is the version the TV has applied; the server records it.
-  When `have` equals the current version the answer is `{"version":41,"unchanged":true}` (under 300 bytes). `Cache-Control: no-store`.
+  When `have` equals the current version the answer is `{"version":41,"unchanged":true,"app_channel":3101}` (under 300 bytes). `Cache-Control: no-store`.
+  Every answer carries `app_channel`: the newest `versionCode` in the app channel's `update.json` (0 when there is none). A long poll also ends,
+  with the full document, when that number changes while it is held, so a TV hears of a new release within its wait (and the poll's step), with no
+  extra loop; the TV checks the channel at once only when the number is above its installed `versionCode`.
   **Long poll (schema 2):** with `have` and `wait_ms` (capped by `[settings_sync] long_poll_max_ms`, default 20000) an `unchanged` answer
   is held until the user's settings version differs from `have` or the wait ends; a change answers at once with the full document, and
   the wait ends `unchanged` when nothing moved. Without `have`, or with `wait_ms` 0 or absent, nothing changes. A server older than this

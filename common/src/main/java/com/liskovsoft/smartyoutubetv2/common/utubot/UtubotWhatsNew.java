@@ -89,6 +89,7 @@ public final class UtubotWhatsNew {
 
         AppDialogPresenter dialog = AppDialogPresenter.instance(context);
         String title = context.getString(R.string.utubot_whats_new_in, installed);
+        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_whats_new_close), option -> dialog.closeDialog()));
         dialog.appendLongTextCategory(title, UiOptionItem.from(UtubotChangelog.text(entry, TimeZone.getDefault(),
                 context.getString(R.string.utubot_whats_new_no_changes))), false);
         dialog.showDialog(title);

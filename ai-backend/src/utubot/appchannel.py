@@ -66,6 +66,27 @@ def build_update_json(
     return out
 
 
+def channel_code(app_dir: Path) -> int:
+    """The versionCode of the newest release in the channel's update.json; 0 when there is none or the file is unreadable.
+
+    The TVs learn of a new release by this number riding on the settings long poll (`app_channel`)."""
+    try:
+        manifest = json.loads((app_dir / UPDATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(manifest, dict):
+        return 0
+    codes = [
+        entry["versionCode"]
+        for key, entry in manifest.items()
+        if key != "package"
+        and isinstance(entry, dict)
+        and isinstance(entry.get("versionCode"), int)
+        and not isinstance(entry.get("versionCode"), bool)
+    ]
+    return max(codes, default=0)
+
+
 def publish(
     cfg: Config,
     apks: list[Path],

@@ -68,6 +68,41 @@ public final class UtubotUpdates {
         }
     }
 
+    /** The newest versionCode the server's channel last announced and this TV already acted on */
+    private static int sAnnouncedCode;
+
+    /**
+     * Whether an announced channel version calls for a check now: it is newer than the installed app (by versionCode, as the checker
+     * decides) and it is not the one this run already checked for. Equal or older never does.
+     */
+    static boolean shouldCheckFor(int announcedCode, int installedCode, int alreadyChecked) {
+        return announcedCode > 0 && installedCode > 0 && announcedCode > installedCode && announcedCode != alreadyChecked;
+    }
+
+    /**
+     * The settings long poll brings the newest versionCode of the app channel: a new release is looked at once, not at the next
+     * scheduled check. No new loop: it rides on the sync that already runs while the app is in front.
+     */
+    public static synchronized void onChannelAnnounced(Context context, int announcedCode) {
+        if (!UtubotSettings.isBuiltIn()) {
+            return;
+        }
+
+        Context appContext = context.getApplicationContext();
+
+        if (!UtubotSettings.instance(appContext).isUpdateChecksEnabled()
+                || !shouldCheckFor(announcedCode, UtubotUpdateChecker.installedVersionCode(appContext), sAnnouncedCode)) {
+            return;
+        }
+
+        if (check(appContext)) {
+            sAnnouncedCode = announcedCode;
+        } else if (sSchedule != null) {
+            // The player or a dialog is up: offered again as soon as a screen is free
+            sSchedule.onUpdateDeferred();
+        }
+    }
+
     private static boolean check(Context appContext) {
         if (UtubotSettings.instance(appContext).getUpdateUrl().isEmpty()) {
             return false;

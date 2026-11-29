@@ -255,6 +255,26 @@ public final class UtubotSettingsSync {
         }
     }
 
+    /** Told the newest versionCode of the server's app channel, which rides on every settings answer ({@code app_channel}) */
+    public interface ChannelListener {
+        void onChannel(int versionCode);
+    }
+
+    private volatile ChannelListener mChannelListener;
+
+    public void setChannelListener(ChannelListener listener) {
+        mChannelListener = listener;
+    }
+
+    private void noteChannel(JSONObject doc) {
+        int code = doc.optInt("app_channel", 0);
+        ChannelListener listener = mChannelListener;
+
+        if (code > 0 && listener != null) {
+            listener.onChannel(code);
+        }
+    }
+
     /** How a long poll ended */
     public enum Watch {
         /** The server has a newer version: run a round now */
@@ -281,6 +301,7 @@ public final class UtubotSettingsSync {
 
         try {
             JSONObject doc = new JSONObject(mTransport.get(mState.getInt(STATE_VERSION, 0), SCHEMA_VERSION, waitMs));
+            noteChannel(doc);
 
             if (!doc.optBoolean("unchanged")) {
                 return Watch.CHANGED;
@@ -322,6 +343,7 @@ public final class UtubotSettingsSync {
 
         int version = mState.getInt(STATE_VERSION, 0);
         JSONObject doc = new JSONObject(mTransport.get(version, SCHEMA_VERSION, 0));
+        noteChannel(doc);
 
         if (doc.optBoolean("unchanged")) {
             return;

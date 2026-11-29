@@ -26,6 +26,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.AppUpdatePre
 import com.liskovsoft.smartyoutubetv2.common.misc.GitHubReleases;
 import com.liskovsoft.smartyoutubetv2.common.misc.GitHubReleases.Release;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotChangelog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotUpdateState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotChangelog.Entry;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
@@ -74,6 +75,15 @@ public class UpdatesSettingsPresenter extends BasePresenter<Void> {
      */
     private void show(boolean isReleaseNotesFocused) {
         AppDialogPresenter settingsPresenter = AppDialogPresenter.instance(getContext());
+
+        if (UtubotSettings.isBuiltIn()) {
+            // The same state the notice shows: the channel's newer version with the button that installs it, else up to date
+            String newer = UtubotUpdateState.newerVersionName(getContext());
+            String status = newer.isEmpty()
+                    ? getContext().getString(R.string.utubot_update_status_current) + " (" + AppInfoHelpers.getAppVersionName(getContext()) + ")"
+                    : getContext().getString(R.string.utubot_update_status_new, newer);
+            settingsPresenter.appendSingleButton(UiOptionItem.from(status, option -> AppUpdatePresenter.instance(getContext()).start(true)));
+        }
 
         settingsPresenter.appendSingleSwitch(UiOptionItem.from(getContext().getString(R.string.check_updates_auto),
                 optionItem -> mUpdateChecker.setUpdateCheckEnabled(optionItem.isSelected()),
