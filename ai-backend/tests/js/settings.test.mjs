@@ -480,8 +480,9 @@ test("the Films group shows the Stremio sync switch, stages it and saves it to t
     if (url === "/v1/settings/schema") return reply(200, STREMIO_SYNC_SCHEMA);
     if (url.startsWith("/v1/me/settings/status")) return reply(200, { version: state.version, devices: [] });
     if (url === "/v1/me/settings" && method === "PUT") {
+      const parsed = init.body ? JSON.parse(init.body) : {};
       state.version = ++state.version;
-      for (const k of Object.keys(init.body.settings)) state.values[k] = { v: init.body.settings[k], rev: state.version, from: "user" };
+      for (const k of Object.keys(parsed.settings)) state.values[k] = { v: parsed.settings[k], rev: state.version, from: "user" };
       return reply(200, { version: state.version, values: state.values });
     }
     if (url === "/v1/me/settings") return reply(200, { version: state.version, values: state.values });
@@ -492,37 +493,40 @@ test("the Films group shows the Stremio sync switch, stages it and saves it to t
   const stop = await render(view, { rest: [] });
   await settle();
 
-  // The switch is on by default and lives in the Films group card (a set-row labelled "Stremio sync").
-  const filmsRow = rows(view).find((r) => find(r, (n) => n.textContent === "Stremio sync").length === 1);
-  assert.ok(filmsRow);
-  const box = find(filmsRow, (n) => n.tagName === "INPUT" && n.type === "checkbox")[0];
-  assert.ok(box.checked);
+  try {
+    // The switch is on by default and lives in the Films group card (a set-row labelled "Stremio sync").
+    const filmsRow = rows(view).find((r) => find(r, (n) => n.textContent === "Stremio sync").length === 1);
+    assert.ok(filmsRow);
+    const box = find(filmsRow, (n) => n.tagName === "INPUT" && n.type === "checkbox")[0];
+    assert.ok(box.checked);
 
-  // Turn it off: staged, reviewed, saved; the per-user value and the switch reflect it.
-  box.checked = false;
-  box.dispatch("change");
-  await settle();
-  assert.equal(stagedFor("my").get("films.stremio_sync"), false);
-  buttons(view, "Review 1 change")[0].dispatch("click");
-  buttons(view, "Save")[0].dispatch("click");
-  await settle();
-  const putOff = calls.filter((c) => c.url === "/v1/me/settings" && c.method === "PUT");
-  console.error("DBG putOff body:", JSON.stringify(putOff.map(c => c.body)));
-  assert.equal(putOff[putOff.length - 1].body.settings.films.stremio_sync, false);
-  assert.equal(stagedFor("my").get("films.stremio_sync"), undefined);
-  assert.equal(state.values["films.stremio_sync"].v, false);
+    // Turn it off: staged, reviewed, saved; the per-user value and the switch reflect it.
+    box.checked = false;
+    box.dispatch("change");
+    await settle();
+    assert.equal(stagedFor("my").get("films.stremio_sync"), false);
+    buttons(view, "Review 1 change")[0].dispatch("click");
+    buttons(view, "Save")[0].dispatch("click");
+    await settle();
+    const putOff = calls.filter((c) => c.url === "/v1/me/settings" && c.method === "PUT");
+    assert.ok(putOff.length === 1, "one PUT, got " + putOff.length);
+    assert.equal(putOff[0].body.settings["films.stremio_sync"], false);
+    assert.equal(stagedFor("my").get("films.stremio_sync"), undefined);
+    assert.equal(state.values["films.stremio_sync"].v, false);
 
-  // Turn it back on: staged, reviewed, saved true again.
-  const filmsRow2 = rows(view).find((r) => find(r, (n) => n.textContent === "Stremio sync").length === 1);
-  const box2 = find(filmsRow2, (n) => n.tagName === "INPUT" && n.type === "checkbox")[0];
-  box2.checked = true;
-  box2.dispatch("change");
-  await settle();
-  buttons(view, "Review 1 change")[0].dispatch("click");
-  buttons(view, "Save")[0].dispatch("click");
-  await settle();
-  const putOn = calls.filter((c) => c.url === "/v1/me/settings" && c.method === "PUT");
-  assert.equal(putOn[putOn.length - 1].body.settings.films.stremio_sync, true);
-  assert.equal(state.values["films.stremio_sync"].v, true);
-  stop();
+    // Turn it back on: staged, reviewed, saved true again.
+    const filmsRow2 = rows(view).find((r) => find(r, (n) => n.textContent === "Stremio sync").length === 1);
+    const box2 = find(filmsRow2, (n) => n.tagName === "INPUT" && n.type === "checkbox")[0];
+    box2.checked = true;
+    box2.dispatch("change");
+    await settle();
+    buttons(view, "Review 1 change")[0].dispatch("click");
+    buttons(view, "Save")[0].dispatch("click");
+    await settle();
+    const putOn = calls.filter((c) => c.url === "/v1/me/settings" && c.method === "PUT");
+    assert.equal(putOn[putOn.length - 1].body.settings["films.stremio_sync"], true);
+    assert.equal(state.values["films.stremio_sync"].v, true);
+  } finally {
+    stop();
+  }
 });
