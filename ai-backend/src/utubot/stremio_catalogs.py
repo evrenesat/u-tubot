@@ -152,7 +152,6 @@ def rows_from_collection(addons: list[dict[str, Any]], limit: int) -> list[Catal
                     pageable=pageable,
                     default_genre=default_genre or "",
                     genre_required=default_genre is not None,
-                    searchable=_is_search_catalog(catalog),
                 )
             )
 
@@ -165,7 +164,11 @@ def rows_from_collection(addons: list[dict[str, Any]], limit: int) -> list[Catal
 
         for kind in TYPES:
             for catalog in manifest.get("catalogs") or []:
-                if not isinstance(catalog, dict) or catalog.get("type") != kind or not _is_search_catalog(catalog):
+                if (
+                    not isinstance(catalog, dict)
+                    or catalog.get("type") != kind
+                    or not _is_search_catalog(catalog)
+                ):
                     continue
                 search_rows.append(
                     CatalogRow(
@@ -313,7 +316,9 @@ class FilmsCatalogs:
         items = items[: self._cfg().max_catalog_items]
         return {"items": items, "has_more": False}
 
-    async def _fetch(self, row: CatalogRow, skip: int = 0, genre: str = "", *, search: str = "") -> list[dict[str, Any]]:
+    async def _fetch(
+        self, row: CatalogRow, skip: int = 0, genre: str = "", *, search: str = ""
+    ) -> list[dict[str, Any]]:
         url = search_url(row, search) if search else page_url(row, skip, genre)
         host = urlsplit(url).hostname or ""
         cfg = self._cfg()

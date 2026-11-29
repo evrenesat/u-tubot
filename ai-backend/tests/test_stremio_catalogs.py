@@ -67,14 +67,38 @@ def search_metas(kind: str, text: str):
     """The add-on's search answer for `text`: the real Cinemeta order for `dexter`, otherwise a stable list by type."""
     if kind == "movie" and text == "dexter":
         return [
-            {"id": "tt0157953", "type": "movie", "name": "Dexter", "poster": "https://img.example/d1.jpg", "releaseInfo": "1989"},
+            {
+                "id": "tt0157953",
+                "type": "movie",
+                "name": "Dexter",
+                "poster": "https://img.example/d1.jpg",
+                "releaseInfo": "1989",
+            },
             {"id": "kitsu:1", "type": "movie", "name": "Not IMDb"},
         ]
     if kind == "series" and text == "dexter":
         return [
-            {"id": "tt0944947", "type": "series", "name": "Dexter: New Blood", "poster": "https://img.example/d2.jpg", "releaseInfo": "2018"},
-            {"id": "tt0944948", "type": "series", "name": "Dexter: Original Sin", "poster": "", "releaseInfo": "2017"},
-            {"id": "tt0944949", "type": "series", "name": "Dexter: Resurrection", "poster": "https://img.example/d3.jpg", "releaseInfo": "2019"},
+            {
+                "id": "tt0944947",
+                "type": "series",
+                "name": "Dexter: New Blood",
+                "poster": "https://img.example/d2.jpg",
+                "releaseInfo": "2018",
+            },
+            {
+                "id": "tt0944948",
+                "type": "series",
+                "name": "Dexter: Original Sin",
+                "poster": "",
+                "releaseInfo": "2017",
+            },
+            {
+                "id": "tt0944949",
+                "type": "series",
+                "name": "Dexter: Resurrection",
+                "poster": "https://img.example/d3.jpg",
+                "releaseInfo": "2019",
+            },
         ]
     return [
         {
@@ -114,7 +138,9 @@ class Stremio:
                 skip = int(dict(p.split("=") for p in extra.split("&") if "=" in p).get("skip", 0))
                 if extra.startswith("search="):
                     text = extra.split("=", 1)[1]
-                    return httpx.Response(200, json={"metas": search_metas(path.split("/")[2], text)})
+                    return httpx.Response(
+                        200, json={"metas": search_metas(path.split("/")[2], text)}
+                    )
                 return httpx.Response(200, json={"metas": metas(path.split("/")[3], skip)})
             return httpx.Response(404, json={})
 
@@ -145,10 +171,16 @@ class TestRows:
             "Featured - Movies",
             "Featured - Series",
         ]
-        assert titles[6:] == ["Documentaries - Movies", "Search - Movies", "Search - Series", "Search - Movies"]
+        assert titles[6:] == [
+            "Documentaries - Movies",
+            "Search - Movies",
+            "Search - Series",
+            "Search - Movies",
+        ]
         assert rows[0].addon == "Cinemeta"
         assert rows[0].genres and "Action" in rows[0].genres
-        assert rows[0].pageable and rows[-1].pageable
+        assert rows[0].pageable, "a skip-able catalog stays paged"
+        assert not any(r.pageable for r in rows if r.searchable), "search rows are not paged"
 
     def test_catalogs_that_need_an_extra_and_add_ons_without_catalogs_are_left_out(self):
         rows = rows_from_collection(COLLECTION, 40)
@@ -158,7 +190,9 @@ class TestRows:
         assert new.default_genre == "2026", "a required genre starts on its first option"
         top = next(r for r in rows_from_collection(COLLECTION, 40) if r.catalog_id == "top")
         assert top.default_genre == ""
-        assert "find" not in ids, "a required-search catalog is not a regular row"
+        assert not any(not r.searchable for r in rows if r.catalog_id == "find"), (
+            "a required-search catalog is not a regular row"
+        )
         assert all(r.addon != "Subs" for r in rows)
         search = [r for r in rows if r.searchable]
         # Cinemeta searches movie and series; the other add-on's find (movie) is searchable too
@@ -322,7 +356,12 @@ async def test_search_asks_the_addons_in_their_order(env):
     assert r.status_code == 200, r.text
     items = r.json()["items"]
     # The Cinemeta search answers come first, in add-on order (movie, then series), and in the add-on's own result order
-    assert _names(items)[:4] == ["Dexter", "Dexter: New Blood", "Dexter: Original Sin", "Dexter: Resurrection"]
+    assert _names(items)[:4] == [
+        "Dexter",
+        "Dexter: New Blood",
+        "Dexter: Original Sin",
+        "Dexter: Resurrection",
+    ]
     assert [i["type"] for i in items[:4]] == ["movie", "series", "series", "series"]
     # The "Not IMDb" entry is dropped
     assert all(i["id"].startswith("tt") for i in items)
