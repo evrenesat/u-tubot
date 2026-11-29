@@ -60,10 +60,8 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
             )
 
         try:
-            auth_key = client().login(body["email"].strip(), body["password"])
+            auth_key = await client().login(body["email"].strip(), body["password"])
         except Exception as exc:  # noqa: BLE001 - StremioError is the only raised type
-            if isinstance(exc, str):
-                return JSONResponse({"error": exc}, status_code=400)
             return stremio_error(exc)
 
         # Stored encrypted, like the other films secrets, but kept on the server only: the import
@@ -80,7 +78,7 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
             return JSONResponse({"error": "Connect your Stremio account first."}, status_code=400)
 
         try:
-            payload = client().library(auth_key)
+            payload = await client().library(auth_key)
         except Exception as exc:  # noqa: BLE001
             return stremio_error(exc)
 
