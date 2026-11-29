@@ -28,6 +28,8 @@ import com.liskovsoft.smartyoutubetv2.common.utils.AppDialogUtil;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
 import com.liskovsoft.sharedutils.helpers.MessageHelpers;
@@ -94,7 +96,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
             return;
         }
 
-        getView().setTagsProvider(new MediaServiceSearchTagProvider(getSearchData().isSearchHistoryDisabled()));
+        getView().setTagsProvider(new MediaServiceSearchTagProvider(getSearchData().isSearchHistoryDisabled(), () -> mFilmsMode));
 
         startSearchInt();
     }
@@ -406,6 +408,18 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
 
     public void startPlay(String searchText) {
         startSearch(searchText, false, true, false);
+    }
+
+    /**
+     * The one start of a search that knows its entry: the mode is chosen by the caller (see UtubotSearchRoute.forEntry) and one line says
+     * both, so a report shows which entry opened which mode.
+     */
+    public void startFromEntry(UtubotSearchRoute.Entry entry, UtubotSearchRoute.Target target, int sectionId, boolean voice) {
+        String line = UtubotSearchRoute.describe(entry, target, sectionId, voice);
+        Log.d(TAG, "search.start %s", line);
+        UtubotPlayerLog.event("search.start", line);
+
+        startSearch(null, voice, false, target == UtubotSearchRoute.Target.FILMS);
     }
 
     /** The one search screen in films mode (Movies and Series rows); voice: one recording once the screen is shown */

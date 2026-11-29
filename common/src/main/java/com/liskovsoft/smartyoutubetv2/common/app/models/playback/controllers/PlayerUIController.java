@@ -29,6 +29,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.VideoMenuPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.VideoMenuPresenter.VideoMenuCallback;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.AutoFrameRateSettingsPresenter;
@@ -583,7 +584,7 @@ public class PlayerUIController extends BasePlayerController {
 
     private void onSearchClicked() {
         startTempBackgroundMode(SearchPresenter.class);
-        SearchPresenter.instance(getContext()).startSearch(null);
+        SearchPresenter.instance(getContext()).startFromEntry(UtubotSearchRoute.Entry.PLAYER, UtubotSearchRoute.Target.YOUTUBE, -1, false);
     }
     
     private void onVideoZoom() {

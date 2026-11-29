@@ -3,11 +3,13 @@ package com.liskovsoft.smartyoutubetv2.tv.ui.common;
 import android.annotation.SuppressLint;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.widget.EditText;
 import android.view.WindowManager;
 
 import com.liskovsoft.smartyoutubetv2.tv.utubot.UtubotPanelController;
 import com.liskovsoft.sharedutils.mylogger.Log;
-import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
 import com.liskovsoft.smartyoutubetv2.common.autoframerate.ModeSyncManager;
 import com.liskovsoft.smartyoutubetv2.common.misc.GlobalKeyTranslator;
 import com.liskovsoft.smartyoutubetv2.common.misc.MotherActivity;
@@ -59,8 +61,21 @@ public abstract class LeanbackActivity extends MotherActivity {
 
     @Override
     public boolean onSearchRequested() {
-        SearchPresenter.instance(this).startSearch(null);
+        BrowsePresenter.instance(this).startSearchFrom(UtubotSearchRoute.Entry.SEARCH_KEY, false);
         return true;
+    }
+
+    /** The browse screens say so: a letter key and the search key start the search of the section shown */
+    protected boolean isBrowseScreen() {
+        return false;
+    }
+
+    private static boolean isPlainLetterDown(KeyEvent event) {
+        int code = event.getKeyCode();
+
+        return event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0
+                && code >= KeyEvent.KEYCODE_A && code <= KeyEvent.KEYCODE_Z
+                && !event.isCtrlPressed() && !event.isAltPressed() && !event.isMetaPressed();
     }
 
     @SuppressLint("RestrictedApi")
@@ -69,6 +84,11 @@ public abstract class LeanbackActivity extends MotherActivity {
         Log.d(TAG, event);
 
         if (mUtubotPanel != null && mUtubotPanel.dispatchKeyEvent(event)) {
+            return true;
+        }
+
+        if (isBrowseScreen() && isPlainLetterDown(event) && !(getCurrentFocus() instanceof EditText)
+                && BrowsePresenter.instance(this).onLetterKey()) {
             return true;
         }
 

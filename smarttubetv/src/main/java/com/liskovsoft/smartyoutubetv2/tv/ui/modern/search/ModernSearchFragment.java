@@ -33,6 +33,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.search.MediaServiceSearchTagProvider;
 import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchFocus;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
 import com.liskovsoft.smartyoutubetv2.common.misc.CrashRestorer;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SearchData;
@@ -126,6 +127,11 @@ public class ModernSearchFragment extends Fragment implements SearchView {
             }
 
             @Override
+            public void onNoResult() {
+                focusField();
+            }
+
+            @Override
             public void onTranscribing() {
                 mMic.setActivated(false);
                 mField.setHint(R.string.utubot_voice_transcribing);
@@ -163,7 +169,12 @@ public class ModernSearchFragment extends Fragment implements SearchView {
         mPresenter.onViewInitialized();
         mCrashRestorer.restorePlayback();
 
-        focusField();
+        if (UtubotSearchFocus.whenScreenOpens(mPresenter.isVoicePending()) == UtubotSearchFocus.Target.MIC) {
+            // A mic press opened this screen: the recording starts once it is shown, and the focus waits on the mic, never on the keyboard
+            mMic.requestFocus();
+        } else {
+            focusField();
+        }
     }
 
     @Override
@@ -303,6 +314,10 @@ public class ModernSearchFragment extends Fragment implements SearchView {
 
     @Override
     public void startVoiceRecognition() {
+        // The focus stays on the mic, so OK on it ends the recording: no keyboard opens until the owner moves to the field or nothing was heard
+        mShowKeyboardPending = false;
+        hideKeyboardNow();
+        mMic.requestFocus();
         mVoice.start();
     }
 
@@ -487,6 +502,13 @@ public class ModernSearchFragment extends Fragment implements SearchView {
         InputMethodManager imm = (InputMethodManager) requireContext().getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
         if (imm != null) {
             imm.showSoftInput(mField, 0);
+        }
+    }
+
+    private void hideKeyboardNow() {
+        InputMethodManager imm = (InputMethodManager) requireContext().getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(mField.getWindowToken(), 0);
         }
     }
 

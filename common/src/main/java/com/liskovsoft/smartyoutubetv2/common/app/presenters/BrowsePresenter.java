@@ -1630,25 +1630,53 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         loadFilmsCatalogs(section, appContext);
     }
 
-    /**
-     * The search and mic buttons of the top bar. The search follows the section it starts from: Films searches films and series, every other
-     * section searches YouTube. A mic press starts one recording at once on either path.
-     */
+    /** The search and mic buttons of the top bar: see {@link #startSearchFrom} */
     public void onTopBarSearch(boolean voice) {
+        startSearchFrom(voice ? UtubotSearchRoute.Entry.TOP_BAR_MIC : UtubotSearchRoute.Entry.TOP_BAR_SEARCH, voice, true);
+    }
+
+    /**
+     * A letter typed on the browse screen (a USB or Bluetooth keyboard): in Films it opens the films search. Elsewhere letters keep doing
+     * nothing, as before.
+     *
+     * @return the key was used
+     */
+    public boolean onLetterKey() {
+        Context context = getContext();
+
+        if (context == null || !isFilmsSectionShown() || !UtubotSettings.instance(context).isFilmsDeveloperEnabled()) {
+            return false;
+        }
+
+        startSearchFrom(UtubotSearchRoute.Entry.LETTER_KEY, false, true);
+
+        return true;
+    }
+
+    /** A search from a key or an intent: the browse screen is the one on top when the view manager says so */
+    public void startSearchFrom(UtubotSearchRoute.Entry entry, boolean voice) {
+        startSearchFrom(entry, voice, getViewManager().getTopView() == BrowseView.class);
+    }
+
+    /**
+     * The one place every way into the search goes through (the top bar orbs, the remote's search key, a typed letter, the Films tile):
+     * on the browse screen the Films section searches films and series, every other section searches YouTube. A mic press starts one
+     * recording on either path. Where the focus is makes no difference.
+     *
+     * @param onBrowseScreen the browse screen is the screen the search starts from (not the player, not a details screen)
+     */
+    public void startSearchFrom(UtubotSearchRoute.Entry entry, boolean voice, boolean onBrowseScreen) {
         Context context = getContext();
 
         if (context == null) {
             return;
         }
 
-        if (UtubotSearchRoute.forSection(mCurrentSection != null ? mCurrentSection.getId() : -1,
-                UtubotSettings.instance(context).isFilmsDeveloperEnabled()) == UtubotSearchRoute.Target.FILMS) {
-            UtubotFilmsBrowse.openSearch(context, voice);
-        } else if (voice) {
-            SearchPresenter.instance(context).startVoice();
-        } else {
-            SearchPresenter.instance(context).startSearch(null);
-        }
+        int sectionId = mCurrentSection != null ? mCurrentSection.getId() : -1;
+        UtubotSearchRoute.Target target = UtubotSearchRoute.forEntry(entry, onBrowseScreen, sectionId,
+                UtubotSettings.instance(context).isFilmsDeveloperEnabled());
+
+        SearchPresenter.instance(context).startFromEntry(entry, target, sectionId, voice);
     }
 
     private boolean isFilmsSectionShown() {
