@@ -4,7 +4,10 @@ import androidx.annotation.Nullable;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The one rule for which stream of a film's list the viewer gets: Play and the Cuts button of the details page both ask it, so a cut is
@@ -51,5 +54,62 @@ public final class UtubotFilmStreamPick {
 
     public static String releaseKeyOf(Stream stream) {
         return UtubotFilmPlay.normalizeReleaseKey(stream.sizeBytes > 0 ? stream.name + "|" + stream.sizeBytes : stream.name);
+    }
+
+    /** Rows shown before "More streams…" in the question of which stream */
+    public static final int SHORT_LIST = 5;
+
+    /** Streams that look the same in the list (same chips line, size included); the first one stands for them */
+    public static final class Group {
+        public final Stream stream;
+        public final int count;
+
+        Group(Stream stream, int count) {
+            this.stream = stream;
+            this.count = count;
+        }
+
+        /** The row text: the chips line, "(x2)" for a group, and the mark on the stream Play uses */
+        public String label(boolean playsNow) {
+            return stream.chipsLine() + (count > 1 ? " (x" + count + ")" : "") + (playsNow ? "  (Play uses this)" : "");
+        }
+    }
+
+    /**
+     * The cached streams of a ranked list as rows: identical looking ones are one row, the stream Play uses ({@code playsNow}) is the first
+     * row, the rest keep the ranking.
+     */
+    public static List<Group> groups(List<Stream> ranked, @Nullable Stream playsNow) {
+        Map<String, List<Stream>> byLine = new LinkedHashMap<>();
+
+        for (Stream stream : ranked) {
+            if (!stream.isUncached()) {
+                byLine.computeIfAbsent(stream.chipsLine(), k -> new ArrayList<>()).add(stream);
+            }
+        }
+
+        List<Group> groups = new ArrayList<>();
+        Group first = null;
+
+        for (List<Stream> same : byLine.values()) {
+            Group group = new Group(same.contains(playsNow) ? playsNow : same.get(0), same.size());
+
+            if (first == null && same.contains(playsNow)) {
+                first = group;
+            } else {
+                groups.add(group);
+            }
+        }
+
+        if (first != null) {
+            groups.add(0, first);
+        }
+
+        return groups;
+    }
+
+    /** The rows shown first: at most {@link #SHORT_LIST} */
+    public static List<Group> shortList(List<Group> groups) {
+        return groups.size() <= SHORT_LIST ? groups : new ArrayList<>(groups.subList(0, SHORT_LIST));
     }
 }
