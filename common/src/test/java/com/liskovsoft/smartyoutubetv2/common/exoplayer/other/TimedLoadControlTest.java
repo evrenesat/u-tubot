@@ -15,28 +15,29 @@ import static com.liskovsoft.smartyoutubetv2.common.exoplayer.other.LoadBudget.M
 import static org.junit.Assert.assertTrue;
 
 /**
- * A 4K remux against the buffer: the player loads while its load control says so. The stream is 100 Mbit/s and the link is faster, so
- * the time target (30 s) alone would hold 375 MB; with the byte cap the buffer stops at the cap and the playback goes on.
+ * The buffer against the byte cap: the player loads while its load control says so. The stream is 20 Mbit/s here (a 100 Mbit/s remux would
+ * need 375 MB for the time target of 30 s and run the test JVM out of memory, which is the point of the cap); the link is faster, so the
+ * time target alone holds 75 MB and with a cap of 20 MB the buffer stops at the cap.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class TimedLoadControlTest {
-    private static final long BYTES_PER_SECOND = 100_000_000L / 8;
+    private static final long BYTES_PER_SECOND = 20_000_000L / 8;
     private static final int SEGMENT = 64 * 1024;
 
     @Test
     public void withoutTheCapTheBufferFollowsTheTimeTarget() {
         long heldMb = fill(new DefaultLoadControlWrapper(Long.MAX_VALUE));
 
-        assertTrue("time target only: " + heldMb + " MB", heldMb > 300);
+        assertTrue("time target only: " + heldMb + " MB", heldMb > 70);
     }
 
     @Test
     public void theCapStopsTheBufferAndItsBackBufferGivesWay() {
-        long cap = 109 * MIB;
+        long cap = 20 * MIB;
         long heldMb = fill(new DefaultLoadControlWrapper(cap));
 
-        assertTrue("capped: " + heldMb + " MB", heldMb <= 109 + 1);
+        assertTrue("capped: " + heldMb + " MB", heldMb <= 20 + 1);
     }
 
     private static long fill(DefaultLoadControlWrapper control) {
