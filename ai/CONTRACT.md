@@ -584,7 +584,7 @@ unavailable still reports its rule but runs `quick`.
   The caller's known video facts ride as query params (`title`, `channel`, `duration_s`,
   `is_live`) so the phone queue can show them before the backend learns them itself.
   Optional `"force":true` rebuilds the cut even when one is stored; it reuses the stored transcript
-  (captions the server fetched, the TV uploaded, or speech-to-text). Optional `"rebuild":true` (a film release only) ignores the stored cut of the release and builds it again for the length the request states; the new cut replaces it and cuts of other releases stay. Optional `"refetch":true` also drops the stored
+  (captions the server fetched, the TV uploaded, or speech-to-text). Optional `"adjust_from":"<video id>"` (a film release) names another release of the same title with a ready cut of the same preset: its kept ranges are carried to this release by subtitle alignment (no model call; a bad fit builds the cut as usual), and the cut document says `adjusted_from`. A preset with no cut here but one on another release lists `adjust_from: {video_id, release}`. Optional `"rebuild":true` (a film release only) ignores the stored cut of the release and builds it again for the length the request states; the new cut replaces it and cuts of other releases stay. Optional `"refetch":true` also drops the stored
   captions and builds the transcript from the audio, as `force` does for transcribe and captions. Neither is echoed in the
   request document, and a forced or refetching request never joins a request of another kind. Transcripts the TV uploaded
   (`captions/client`) and speech-to-text ones never expire. When YouTube refuses the download (HTTP 403, "Requested

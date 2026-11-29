@@ -27,6 +27,7 @@ from .captions import events
 from .captions.jobs import JobQueue
 from .classes import NORMAL, PRIME, bind_class, highest, normalize_class, unbind_class
 from .config import WATCHED_MODES, Config, CutsConfig, LLMTask
+from .cutalign import AlignRefused, fit_cues, map_ranges
 from .db import (
     MAX_CHANNEL_ID_CHARS,
     MAX_CHANNEL_NAME_CHARS,
@@ -68,6 +69,7 @@ STAGE_TRANSCRIPT = "transcript"
 STAGE_MODEL = "model"
 STAGE_CHECKING = "checking"
 STAGE_MAP = "map"  # long videos: excerpt i of n (detail `done`, `of`)
+STAGE_ALIGN = "align"  # a film cut carried to another release (fit figures, or why not)
 STAGE_REDUCE = "reduce"  # long videos: the final choice over the candidates (detail `round`)
 
 # Shown on the TV when a cut cannot fetch the transcript because YouTube refused the download: the
@@ -1852,6 +1854,7 @@ class CutService:
         force: bool = False,
         refetch: bool = False,
         rebuild: bool = False,
+        adjust_from: str | None = None,
         channel_id: str | None = None,
     ) -> dict[str, Any]:
         """Queue a cut. Exactly one of `preset` / `prompt`; `await_prompt` creates an empty
@@ -1859,7 +1862,11 @@ class CutService:
 
         `rebuild` (films only) ignores the stored cut of this release and builds it again from
         freshly fetched subtitles for the length the TV states now; the new cut replaces the
-        stored one of this release, cuts of other releases stay."""
+        stored one of this release, cuts of other releases stay.
+
+        `adjust_from` (films only) names another release of the same title with a ready cut of
+        this preset: its kept ranges are moved onto this release by subtitle alignment, without
+        the model; a fit that is not good enough builds the cut with the model as usual."""
         if not self.configured:
             raise CutRefused("Cuts are not configured on this server (no [llm.cuts] model).")
         channel_id, _ = self._video_channel(video_id, channel_id)
@@ -1867,9 +1874,16 @@ class CutService:
         if self.film(video_id) is not None:
             force = False  # nothing to transcribe again: the subtitles are the transcript
             refetch = rebuild  # a film's refetch is a rebuild: new subtitles, no stored cut
+        else:
+            adjust_from = None
         prompt = self._validate_prompt(prompt)
         if prompt is not None and preset is not None:
             raise CutRefused("A cut takes a preset or a description, not both.", status=400)
+        if (
+            adjust_from is not None
+            and self._adjust_source(video_id, adjust_from, preset, prompt) is None
+        ):
+            raise CutRefused("That release of the title has no cut to carry over.", status=400)
         if prompt is None and not await_prompt:
             if preset is None:
                 raise CutRefused("A cut needs a preset or a description.")
@@ -1899,6 +1913,7 @@ class CutService:
             refetch=refetch,
             klass=klass,
             channel_id=channel_id,
+            adjust_from=adjust_from,
         )
         if not await_prompt:
             row = self._row(request_id)
@@ -1922,6 +1937,7 @@ class CutService:
         klass: str | None = None,
         message: str | None = None,
         channel_id: str | None = None,
+        adjust_from: str | None = None,
     ) -> str:
         """Insert a request and its job row; the caller decides whether to start the build."""
         klass = klass or NORMAL
@@ -1941,8 +1957,8 @@ class CutService:
         self.db.execute(
             "INSERT INTO cut_requests(id,user,video_id,source,preset_id,prompt,state,job_id,"
             "created_at,updated_at,mode,source_kind,source_key,release_key,release_duration_ms,"
-            "force,klass,mode_rule,channel_id,refetch)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "force,klass,mode_rule,channel_id,refetch,adjust_from)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 request_id,
                 user,
@@ -1964,6 +1980,7 @@ class CutService:
                 mode_rule,
                 channel_id,
                 1 if refetch else 0,
+                adjust_from,
             ],
         )
         origin = events.current_origin()
@@ -2431,6 +2448,7 @@ class CutService:
         cut = self._ready_cut(video_id, prompt, mode)
         if cut is not None:
             return {"state": "ready", "cut": cut}
+        offer = self._adjust_offer(video_id, prompt, mode)
         failed = self.db.one(
             "SELECT id, error FROM cut_requests WHERE user=? AND video_id=?"
             " AND preset_id=? AND mode=? AND state='failed'"
@@ -2438,8 +2456,30 @@ class CutService:
             [user, video_id, prompt.id, mode],
         )
         if failed:
-            return {"state": "failed", "request_id": failed["id"], "error": failed["error"]}
-        return {"state": "none"}
+            return {
+                "state": "failed",
+                "request_id": failed["id"],
+                "error": failed["error"],
+                **offer,
+            }
+        return {"state": "none", **offer}
+
+    def _adjust_offer(self, video_id: str, prompt: Prompt, mode: str) -> dict[str, Any]:
+        """`adjust_from` for a preset with no cut here: the ready cut of another release of the title."""
+        film = self.film(video_id)
+        if film is None or mode != "quick":
+            return {}
+        model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
+        rows = self.db.all(
+            "SELECT video_id, release_key FROM cuts WHERE source_kind=? AND source_key=?"
+            " AND video_id!=? AND model=? AND mode=? AND preset_id=? ORDER BY created_at DESC LIMIT 1",
+            [SOURCE_KIND_FILM, film.key, video_id, model, mode, prompt.id],
+        )
+        if not rows:
+            return {}
+        other = rows[0]
+        name = str(other["release_key"] or "").split("|")[0]
+        return {"adjust_from": {"video_id": other["video_id"], "release": name}}
 
     def _ready_cut(
         self, video_id: str, prompt: Prompt | str | None, mode: str = "quick"
@@ -2509,6 +2549,123 @@ class CutService:
             doc["shared_from_video_id"] = row["video_id"]
             return doc
         return None
+
+    def _store_adjusted(
+        self,
+        row: dict[str, Any],
+        cache_key: str,
+        version: str,
+        preset_id: str | None,
+        model: str,
+        thash: str,
+        doc: dict[str, Any],
+        duration_s: float | None,
+    ) -> None:
+        src = source_ref(row)
+        self.db.execute(
+            "INSERT OR REPLACE INTO cuts(cache_key,video_id,version,preset_id,prompt,model,"
+            "transcript_hash,json,duration_s,kept_s,created_at,mode,source_kind,source_key,"
+            "release_key,release_duration_ms,algo_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                cache_key,
+                row["video_id"],
+                version,
+                preset_id,
+                row["prompt"],
+                model,
+                thash,
+                json.dumps(doc, ensure_ascii=False),
+                duration_s,
+                doc["kept_ms"] / 1000.0,
+                time.time(),
+                "quick",
+                src["kind"],
+                src["key"],
+                src["release_key"],
+                src["release_duration_ms"],
+                CUT_BUILD_VERSION,
+            ],
+        )
+
+    def _adjust_source(
+        self,
+        video_id: str,
+        other_id: str,
+        preset_id: str | None,
+        prompt: str | None,
+        mode: str = "quick",
+    ) -> dict[str, Any] | None:
+        """The newest ready cut of the same preset or description on another release of this title."""
+        film, other = self.film(video_id), self.film(other_id)
+        if film is None or other is None or other.key != film.key or other_id == video_id:
+            return None
+        model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
+        match = "preset_id=?" if preset_id else "prompt=? AND preset_id IS NULL"
+        row = self.db.one(
+            "SELECT video_id, json, release_key FROM cuts WHERE video_id=? AND source_kind=?"
+            f" AND model=? AND mode=? AND {match} ORDER BY created_at DESC LIMIT 1",
+            [other_id, SOURCE_KIND_FILM, model, mode, preset_id or prompt],
+        )
+        return dict(row) if row else None
+
+    def _adjusted_cut(
+        self,
+        row: dict[str, Any],
+        trace: events.JobTrace,
+        *,
+        transcript: Transcript,
+        thash: str,
+        version: str,
+        preset_id: str | None,
+        target_s: int | None,
+        duration_s: float | None,
+    ) -> dict[str, Any] | None:
+        """The other release's cut moved onto this release, or None (the cut is then built as usual)."""
+        source = self._adjust_source(
+            row["video_id"], row["adjust_from"], preset_id, row["prompt"], row["mode"] or "quick"
+        )
+        old = self.transcripts.cached(row["adjust_from"])
+        duration_ms = int((duration_s or 0) * 1000)
+        if source is None or old is None or not old.segments or not transcript.segments:
+            trace.emit(
+                STAGE_ALIGN,
+                events.WARN,
+                message="The subtitles of the other release are not stored; building the cut anew.",
+            )
+            return None
+        try:
+            fit = fit_cues(old.segments, transcript.segments, self.cfg.cuts)
+        except AlignRefused as exc:
+            trace.emit(STAGE_ALIGN, events.WARN, message=exc.message)
+            return None
+        doc = json.loads(source["json"])
+        parts = []
+        for kept in doc["parts"]:
+            moved = map_ranges([(kept["start_ms"], kept["end_ms"])], fit, duration_ms)
+            if moved:
+                parts.append(Part(kept["label"], moved[0][0], moved[0][1]))
+        if not parts:
+            trace.emit(STAGE_ALIGN, events.WARN, message="No kept part falls inside this release.")
+            return None
+        trace.emit(STAGE_ALIGN, events.OK, **fit.as_dict())
+        new = cut_document(
+            video_id=row["video_id"],
+            thash=thash,
+            model=doc.get("model") or "",
+            parts=parts,
+            summary=doc.get("summary") or "",
+            label=doc.get("label") or "",
+            duration_s=duration_s,
+            source=doc.get("source") or "",
+            preset_id=preset_id,
+            target_s=target_s,
+        )
+        new["adjusted_from"] = {
+            "video_id": row["adjust_from"],
+            "release_key": source["release_key"],
+            **fit.as_dict(),
+        }
+        return new
 
     # ---- repair of old near-full long cuts ------------------------------------------------------
 
@@ -2888,6 +3045,25 @@ class CutService:
             events.emit(STAGE_MODEL, events.SKIPPED, reason="cached")
             self._finish(request_id, row, cache_key, json.loads(hit["json"]))
             return None, True
+        if film is not None and row.get("adjust_from"):
+            adjusted = self._adjusted_cut(
+                row,
+                trace,
+                transcript=transcript,
+                thash=thash,
+                version=version,
+                preset_id=preset_id,
+                target_s=target_s,
+                duration_s=duration_s,
+            )
+            if adjusted is not None:
+                src = source_ref(row)
+                adjusted["source"] = source_document(src) or adjusted.get("source") or ""
+                self._store_adjusted(
+                    row, cache_key, version, preset_id, model, thash, adjusted, duration_s
+                )
+                self._finish(request_id, row, cache_key, adjusted)
+                return None, True
         return (
             {
                 "video_id": video_id,

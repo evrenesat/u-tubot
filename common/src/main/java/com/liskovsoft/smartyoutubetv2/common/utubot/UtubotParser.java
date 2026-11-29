@@ -364,6 +364,13 @@ public final class UtubotParser {
         preset.requestId = optString(json, "request_id");
         preset.error = optString(json, "error");
         preset.cut = parseCut(json.optJSONObject("cut"));
+        JSONObject adjust = json.optJSONObject("adjust_from");
+
+        if (adjust != null && optString(adjust, "video_id") != null) {
+            preset.adjustFromVideoId = optString(adjust, "video_id");
+            preset.adjustFromRelease = optString(adjust, "release");
+        }
+
         return preset;
     }
 

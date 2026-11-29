@@ -1136,7 +1136,16 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     public Observable<CutRequest> requestCutObserve(String videoId, @Nullable String presetId, @Nullable String prompt,
                                                     boolean awaitPrompt, @Nullable VideoMeta meta, @Nullable String mode,
                                                     boolean force, boolean rebuild) {
-        return cancellable(client -> client.requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild));
+        return requestCutObserve(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, null);
+    }
+
+    /**
+     * As above; `adjustFrom` carries another release's cut of this preset over by subtitle alignment
+     */
+    public Observable<CutRequest> requestCutObserve(String videoId, @Nullable String presetId, @Nullable String prompt,
+                                                    boolean awaitPrompt, @Nullable VideoMeta meta, @Nullable String mode,
+                                                    boolean force, boolean rebuild, @Nullable String adjustFrom) {
+        return cancellable(client -> client.requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, adjustFrom));
     }
 
     /**

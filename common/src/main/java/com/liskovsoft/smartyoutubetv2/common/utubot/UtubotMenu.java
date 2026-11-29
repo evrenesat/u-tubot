@@ -278,6 +278,11 @@ public final class UtubotMenu {
                 dialog.setFocusedItem(row); // the cut that is on is where the picker opens
             }
 
+            // A film's preset with no cut here, while another release of the title has one: carried over at once (no model)
+            if (video.isFilm() && shown.canAdjust()) {
+                dialog.appendSingleButton(UiOptionItem.from(adjustTitle(context, shown), option -> requestAdjusted(context, video, shown)));
+            }
+
             // A film's cut is built for one stream: it can be built again for this one, also when it was made for another length
             if (video.isFilm() && (shown.isReady() || UtubotModels.CutState.FAILED.equals(shown.state))) {
                 dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_cut_rebuild),
@@ -474,6 +479,43 @@ public final class UtubotMenu {
         long length = video.film.releaseDurationMs();
 
         return length > 0 && !UtubotCutSkipper.matchesDuration(cut, length, UtubotCutSkipper.toleranceFor(video));
+    }
+
+    /**
+     * "Use the cut from <other release> (adjusted)": the release is named by its file name, shortened
+     */
+    static String adjustTitle(Context context, CutPreset preset) {
+        String release = preset.adjustFromRelease == null ? "" : preset.adjustFromRelease;
+
+        if (release.length() > ADJUST_NAME_MAX_CHARS) {
+            release = release.substring(0, ADJUST_NAME_MAX_CHARS - 1) + "\u2026";
+        }
+
+        return context.getString(R.string.utubot_cut_use_adjusted, release);
+    }
+
+    private static final int ADJUST_NAME_MAX_CHARS = 40;
+
+    /**
+     * Carries the cut of another release over to this stream; a fit that is not good enough is built with the model by the server
+     */
+    static void requestAdjusted(Context context, Video video, CutPreset preset) {
+        new UtubotFilmReleases(context).remember(video.film, System.currentTimeMillis());
+        video.film.setSubtitleLanguage(PlayerData.instance(context).getSubtitleLanguage());
+        RxHelper.disposeActions(sAction);
+        sAction = UtubotManager.instance(context).requestCutObserve(video.videoId, preset.id, null, false, UtubotMeta.from(video),
+                        CutMode.QUICK, false, false, preset.adjustFromVideoId)
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(request -> {
+                    AppDialogPresenter.instance(context).closeDialog();
+                    MessageHelpers.showMessage(context, context.getString(R.string.utubot_cut_state_adjusting));
+                    UtubotManager.instance(context).cutRequested(video.videoId, request.id, request.state);
+
+                    if (UtubotCutWatcher.isPending(request.state)) {
+                        UtubotCutNotices.instance(context).ordered(request.id, video.videoId, video.getTitle());
+                    }
+                }, error -> MessageHelpers.showLongMessage(context,
+                        context.getString(R.string.utubot_cut_failed, describeError(context, error))));
     }
 
     /**
