@@ -116,12 +116,18 @@ public class ModernSearchFragment extends Fragment implements SearchView {
 
         mMic = root.findViewById(R.id.modern_search_mic);
         mMic.setBackground(ModernColorScheme.micBackground(requireContext()));
-        mMic.setOnClickListener(v -> startVoiceRecognition());
+        mMic.setOnClickListener(v -> mVoice.toggle());
         mVoice = new ModernVoiceSearch(requireContext(), new ModernVoiceSearch.Callback() {
             @Override
             public void onListening(boolean listening) {
                 mMic.setActivated(listening);
-                mField.setHint(listening ? R.string.lb_search_bar_hint_speech : R.string.settings_search);
+                mField.setHint(listening ? R.string.utubot_voice_listening_stop : R.string.settings_search);
+            }
+
+            @Override
+            public void onTranscribing() {
+                mMic.setActivated(false);
+                mField.setHint(R.string.utubot_voice_transcribing);
             }
 
             @Override
@@ -166,6 +172,12 @@ public class ModernSearchFragment extends Fragment implements SearchView {
     }
 
     @Override
+    public void onStop() {
+        mVoice.stop();
+        super.onStop();
+    }
+
+    @Override
     public void onSaveInstanceState(@NonNull Bundle outState) {
         super.onSaveInstanceState(outState);
         mCrashRestorer.persistVideo(outState, mPresenter.getCurrentVideo());
@@ -182,6 +194,7 @@ public class ModernSearchFragment extends Fragment implements SearchView {
 
     @Override
     public void onDestroyView() {
+        mVoice.stop();
         if (getView() != null) {
             getView().getViewTreeObserver().removeOnGlobalFocusChangeListener(mFocusListener);
             getView().getViewTreeObserver().removeOnWindowFocusChangeListener(mWindowFocusListener);

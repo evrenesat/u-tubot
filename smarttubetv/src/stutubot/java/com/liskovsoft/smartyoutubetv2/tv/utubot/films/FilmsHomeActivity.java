@@ -64,6 +64,7 @@ public class FilmsHomeActivity extends Activity {
     private boolean mFocusOnRetry;
     private boolean mDestroyed;
     private ModernVoiceSearch mVoice;
+    private TextView mMicButton;
     private static final int REQUEST_VOICE = 1;
 
     @Override
@@ -139,7 +140,8 @@ public class FilmsHomeActivity extends Activity {
         });
         bar.addView(search, new LinearLayout.LayoutParams(FilmsUi.dp(this, 420), ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView mic = FilmsUi.button(this, "Speak", FilmsUi.BODY_SP, v -> mVoice.start());
+        TextView mic = FilmsUi.button(this, "Speak", FilmsUi.BODY_SP, v -> mVoice.toggle());
+        mMicButton = mic;
         LinearLayout.LayoutParams micParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         micParams.setMargins(FilmsUi.dp(this, 12), 0, 0, 0);
         bar.addView(mic, micParams);
@@ -156,7 +158,14 @@ public class FilmsHomeActivity extends Activity {
         mVoice = new ModernVoiceSearch(this, new ModernVoiceSearch.Callback() {
             @Override
             public void onListening(boolean listening) {
-                mSearch.setHint(listening ? "Listening..." : "Search films and series");
+                mSearch.setHint(listening ? "Listening... press Stop when done" : "Search films and series");
+                mMicButton.setText(listening ? "Stop" : "Speak");
+            }
+
+            @Override
+            public void onTranscribing() {
+                mSearch.setHint("Working out what you said...");
+                mMicButton.setText("Speak");
             }
 
             @Override
@@ -181,9 +190,7 @@ public class FilmsHomeActivity extends Activity {
             }
         });
 
-        if (SearchData.instance(this).isInstantVoiceSearchEnabled()) {
-            mHandler.post(mVoice::start);
-        }
+        // The microphone opens only on a press of the Speak button, never by itself.
     }
 
     @Override
@@ -565,7 +572,20 @@ public class FilmsHomeActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        if (mVoice != null) {
+            mVoice.stop();
+        }
+
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
+        if (mVoice != null) {
+            mVoice.stop();
+        }
+
         mDestroyed = true;
         mIo.shutdownNow();
         super.onDestroy();

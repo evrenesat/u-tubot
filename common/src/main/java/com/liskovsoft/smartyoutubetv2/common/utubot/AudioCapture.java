@@ -6,13 +6,14 @@ import android.media.MediaRecorder;
 import androidx.annotation.Nullable;
 
 import java.util.Arrays;
+import java.util.function.Supplier;
 
 /**
  * The real {@link UtubotSpeechInput.Capture}: the TV's {@link AudioRecord} on the voice-recognition
  * source, read as 16 kHz 16-bit mono PCM (so 50 s stays under the backend's upload cap as an
  * uncompressed WAV). It blocks until the maximum length, {@link #stop()} (the owner tapped stop) or
- * {@link #cancel()}. A recorder that cannot start reports {@link #ERROR_NO_MIC} (the caller then
- * falls back to the platform recogniser); a recording that is silent reports
+ * {@link #cancel()}, or the {@link UtubotSilenceGate} (silence after speech, or no speech at all). The
+ * recorder is released in a finally on every one of those exits. A recorder that cannot start reports {@link #ERROR_NO_MIC} (the caller decides on a fallback); a recording that is silent reports
  * {@link UtubotSpeechInput#ERROR_EMPTY}.
  */
 final class AudioCapture implements UtubotSpeechInput.Capture {
@@ -22,18 +23,31 @@ final class AudioCapture implements UtubotSpeechInput.Capture {
 
     static final String ERROR_NO_MIC = UtubotSpeechInput.ERROR_NO_MIC;
 
-    @Nullable private volatile AudioRecord mRecord;
+    private final Supplier<Source> mSourceFactory;
     private volatile boolean mStopped;
     private volatile boolean mCancelled;
 
+    AudioCapture() {
+        this(RecordSource::new);
+    }
+
+    AudioCapture(Supplier<Source> sourceFactory) {
+        mSourceFactory = sourceFactory;
+    }
+
     @Override
     public void record(int maxDurationMs, Result result) {
-        mStopped = false;
-        mCancelled = false;
+        short[] pcm;
 
-        short[] pcm = capture(maxDurationMs);
+        try {
+            pcm = capture(maxDurationMs);
+        } finally {
+            // Reset after the run, not before: a cancel that arrives before the first read must still win.
+            mStopped = false;
+        }
 
         if (mCancelled) {
+            mCancelled = false;
             return;
         }
 
@@ -46,23 +60,75 @@ final class AudioCapture implements UtubotSpeechInput.Capture {
         }
     }
 
-    /** The PCM heard until the cap or a stop; null when the recorder could not run or read nothing. */
-    @Nullable
-    private short[] capture(int maxDurationMs) {
-        int bufferSize = Math.max(
-                AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT),
-                BUFFER_SAMPLES * 2);
-        AudioRecord record;
+    /** The microphone behind the loop; the real one is an {@link AudioRecord}, a fake in the tests. */
+    interface Source {
+        /** Opens and starts the recorder; null when it cannot be used. Anything it opened is released here on failure. */
+        boolean open();
 
-        try {
-            record = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferSize);
-        } catch (Exception ignored) {
-            return null;
+        /** Reads up to {@code length} samples; negative on a recorder error. */
+        int read(short[] buffer, int length);
+
+        /** Stops and releases the recorder. Must be safe to call after a failed open and more than once. */
+        void release();
+    }
+
+    private static final class RecordSource implements Source {
+        @Nullable private AudioRecord mRecord;
+
+        @Override
+        public boolean open() {
+            int bufferSize = Math.max(
+                    AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT),
+                    BUFFER_SAMPLES * 2);
+
+            try {
+                mRecord = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
+                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferSize);
+
+                if (mRecord.getState() != AudioRecord.STATE_INITIALIZED) {
+                    release();
+                    return false;
+                }
+
+                mRecord.startRecording();
+                return true;
+            } catch (Exception ignored) {
+                release();
+                return false;
+            }
         }
 
-        if (record.getState() != AudioRecord.STATE_INITIALIZED) {
+        @Override
+        public int read(short[] buffer, int length) {
+            return mRecord.read(buffer, 0, length);
+        }
+
+        @Override
+        public void release() {
+            AudioRecord record = mRecord;
+            mRecord = null;
+
+            if (record == null) {
+                return;
+            }
+
+            try {
+                record.stop();
+            } catch (Exception ignored) {
+                // Not recording: nothing to stop.
+            }
+
             record.release();
+        }
+    }
+
+    /** The PCM heard until the cap, a stop, a cancel or the silence gate; null when the recorder could not run or read nothing. */
+    @Nullable
+    private short[] capture(int maxDurationMs) {
+        Source source = mSourceFactory.get();
+
+        if (!source.open()) {
+            source.release();
             return null;
         }
 
@@ -70,13 +136,11 @@ final class AudioCapture implements UtubotSpeechInput.Capture {
         short[] all = new short[totalSamples];
         short[] chunk = new short[BUFFER_SAMPLES];
         int read = 0;
+        UtubotSilenceGate gate = new UtubotSilenceGate();
 
         try {
-            mRecord = record;
-            record.startRecording();
-
             while (read < totalSamples && !mStopped && !mCancelled) {
-                int n = record.read(chunk, 0, Math.min(chunk.length, totalSamples - read));
+                int n = source.read(chunk, Math.min(chunk.length, totalSamples - read));
 
                 if (n < 0) {
                     break;
@@ -84,27 +148,18 @@ final class AudioCapture implements UtubotSpeechInput.Capture {
 
                 System.arraycopy(chunk, 0, all, read, n);
                 read += n;
+
+                if (gate.onChunk(UtubotSpeechProbe.measureRms(Arrays.copyOf(chunk, n)), n * MS_PER_SECOND / SAMPLE_RATE)) {
+                    break;
+                }
             }
         } catch (Exception ignored) {
             // The recorder stopped out from under us (a call, a device change): keep what was read.
         } finally {
-            release(record);
+            source.release();
         }
 
         return read <= 0 ? null : Arrays.copyOf(all, read);
-    }
-
-    private void release(AudioRecord record) {
-        try {
-            record.stop();
-        } catch (Exception ignored) {
-            // Not recording: nothing to stop.
-        }
-        record.release();
-
-        if (mRecord == record) {
-            mRecord = null;
-        }
     }
 
     @Override

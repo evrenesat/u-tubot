@@ -101,6 +101,7 @@ public class SearchSettingsPresenter extends BasePresenter<Void> {
         List<OptionItem> options = new ArrayList<>();
 
         for (int[] pair : new int[][] {
+                {R.string.speech_recognizer_utubot, SearchData.SPEECH_RECOGNIZER_UTUBOT},
                 {R.string.speech_recognizer_system, SearchData.SPEECH_RECOGNIZER_SYSTEM},
                 {R.string.speech_recognizer_external_1, SearchData.SPEECH_RECOGNIZER_INTENT},
                 {R.string.speech_recognizer_external_2, SearchData.SPEECH_RECOGNIZER_GOTEV}}) {

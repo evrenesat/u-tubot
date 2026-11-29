@@ -25,10 +25,10 @@ import com.liskovsoft.smartyoutubetv2.common.misc.MotherActivity;
 /**
  * "Describe by voice…" over the playing video: a mic the owner taps to record, the transcript the
  * backend returns in an editable box, and "Use this" to build the cut with it. The video is not
- * touched and keeps playing; Back takes the sheet away. The microphone results (permission and the
- * platform recogniser) are forwarded to {@link UtubotSpeechInput}.
+ * touched and keeps playing; Back takes the sheet away. The microphone is released when the sheet
+ * leaves the window or its window is hidden (Home, another app).
  */
-public final class UtubotCutSpeechView extends FrameLayout implements UtubotSpeechActivityHost, MotherActivity.OnResult {
+public final class UtubotCutSpeechView extends FrameLayout {
     public interface OnDescriptionReady {
         void onDescription(String text);
     }
@@ -169,7 +169,6 @@ public final class UtubotCutSpeechView extends FrameLayout implements UtubotSpee
         };
 
         mSpeech = new UtubotSpeechInput(activity, client);
-        mActivity.addOnResult(this);
         mSpeech.describe(languageHint, maxSeconds, mDescribeListener);
         draw();
     }
@@ -285,16 +284,18 @@ public final class UtubotCutSpeechView extends FrameLayout implements UtubotSpee
     }
 
     @Override
-    public void onUtubotSpeechActivityResult(int requestCode, int resultCode, Intent data) {
-        mSpeech.onUtubotSpeechActivityResult(requestCode, resultCode, data);
+    protected void onDetachedFromWindow() {
+        mSpeech.cancel();
+        super.onDetachedFromWindow();
     }
 
     @Override
-    public void onResult(int requestCode, int resultCode, Intent data) {
-        mSpeech.onUtubotSpeechActivityResult(requestCode, resultCode, data);
-        if (mActive) {
-            // Posted: the activity is still iterating its callbacks and clears them afterwards.
-            post(() -> mActivity.addOnResult(this));
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+
+        if (visibility != View.VISIBLE && mActive) {
+            mSpeech.cancel();
+            close();
         }
     }
 

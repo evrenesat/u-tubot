@@ -118,6 +118,10 @@
     <string name="you_wont_see_this_video">Video has been removed from recommended</string>
     <string name="you_wont_see_this_channel">You won\'t see this channel in recommendations</string>
     <string name="settings_search">Search</string>
+    <string name="utubot_voice_listening_stop">Listening… press the mic again when done</string>
+    <string name="utubot_voice_needs_server">Voice search needs your u·tubot server. Set it up, or pick another voice engine in the search settings.</string>
+    <string name="utubot_voice_transcribing">Working out what you said…</string>
+    <string name="speech_recognizer_utubot">u·tubot server (preferred: the TV never hands the microphone to Google)</string>
     <string name="dialog_search">Search</string>
     <string name="instant_voice_search">Instant voice search</string>
     <string name="browse_refresh">Refresh</string>
@@ -778,7 +782,7 @@
     <string name="use_alt_speech_recognizer_desc">Seriously bugged. Use it only if you have trouble with the default recognizer.</string>
     <string name="speech_recognizer">Speech recognizer</string>
     <string name="speech_engine">Voice search engine</string>
-    <string name="speech_recognizer_system">System (preferred)</string>
+    <string name="speech_recognizer_system">System (Google speech service; can keep the microphone busy)</string>
     <string name="speech_recognizer_external_1">External 1 (seriously bugged, in order to work you need to disable access to the microphone)</string>
     <string name="speech_recognizer_external_2">External 2 (seriously bugged)</string>
     <string name="real_channel_icon">Show icon on the channel button</string>

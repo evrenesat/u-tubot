@@ -351,6 +351,13 @@ public abstract class MultipleRowsFragment extends RowsSupportFragment implement
         return MainUIData.instance(getContext());
     }
 
+    @Override
+    public void onStop() {
+        // The channel search bar may be listening: free the microphone with the screen.
+        ChannelHeaderPresenter.stopOwnVoice();
+        super.onStop();
+    }
+
     private final class ItemViewLongPressedListener implements OnItemLongPressedListener {
         @Override
         public void onItemLongPressed(Presenter.ViewHolder itemViewHolder, Object item) {

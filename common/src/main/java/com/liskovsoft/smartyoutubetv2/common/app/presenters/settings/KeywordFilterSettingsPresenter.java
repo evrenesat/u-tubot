@@ -4,8 +4,8 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.os.Bundle;
-import android.speech.RecognitionListener;
+import android.os.Handler;
+import android.os.Looper;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 
@@ -15,6 +15,11 @@ import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.sharedutils.helpers.PermissionHelpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.rx.RxHelper;
+import com.liskovsoft.smartyoutubetv2.common.prefs.SearchData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSpeechInput;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSystemRecognizer;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.BrowseSection;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
@@ -51,7 +56,9 @@ public class KeywordFilterSettingsPresenter extends BasePresenter<Void> {
     private static final int VOICE_MAX_RESULTS = 5;
     // One at a time. The menu that started them might be gone when they finish.
     @SuppressLint("StaticFieldLeak") // made with the application context
-    private static SpeechRecognizer sRecognizer;
+    private static final int VOICE_MAX_SECONDS = 10;
+    private static UtubotSystemRecognizer sRecognizer;
+    private static UtubotSpeechInput sOwn;
     private static Disposable sFeedAction;
     private final KeywordFilterData mData;
 
@@ -293,7 +300,7 @@ public class KeywordFilterSettingsPresenter extends BasePresenter<Void> {
     private void startVoiceInput() {
         Context context = getContext();
 
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+        if (!usesOwnVoice(context) && !SpeechRecognizer.isRecognitionAvailable(context)) {
             MessageHelpers.showLongMessage(context, R.string.keyword_filter_voice_unavailable);
             return;
         }
@@ -329,24 +336,74 @@ public class KeywordFilterSettingsPresenter extends BasePresenter<Void> {
     private void startListening() {
         Context context = getContext();
 
-        destroyRecognizer();
+        releaseVoice();
 
-        sRecognizer = SpeechRecognizer.createSpeechRecognizer(context.getApplicationContext());
-        sRecognizer.setRecognitionListener(new RecognitionListener() {
+        if (usesOwnVoice(context)) {
+            startOwnListening(context);
+            return;
+        }
+
+        startSystemListening(context);
+    }
+
+    private static boolean usesOwnVoice(Context context) {
+        return SearchData.instance(context).getSpeechRecognizerType() == SearchData.SPEECH_RECOGNIZER_UTUBOT
+                && UtubotSettings.instance(context).isConfigured();
+    }
+
+    /** Our own microphone read, transcribed by the server: no platform speech service. */
+    private void startOwnListening(Context context) {
+        Handler main = new Handler(Looper.getMainLooper());
+        UtubotSpeechInput input = new UtubotSpeechInput(context, UtubotManager.instance(context).newClient());
+        sOwn = input;
+        MessageHelpers.showMessage(context, R.string.keyword_filter_voice_listening);
+        input.describe(null, VOICE_MAX_SECONDS, new UtubotSpeechInput.Listener() {
             @Override
-            public void onReadyForSpeech(Bundle params) {
-                MessageHelpers.showMessage(context, R.string.keyword_filter_voice_listening);
+            public void onProgress(String message) {
             }
 
             @Override
-            public void onResults(Bundle results) {
-                destroyRecognizer();
-                onVoiceResults(results != null ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null);
+            public void onText(String text) {
+                main.post(() -> {
+                    if (sOwn == input) {
+                        sOwn = null;
+                        onVoiceResults(Collections.singletonList(text));
+                    }
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                main.post(() -> {
+                    if (sOwn == input) {
+                        sOwn = null;
+                        MessageHelpers.showLongMessage(context, message);
+                    }
+                });
+            }
+        });
+    }
+
+    private void startSystemListening(Context context) {
+        sRecognizer = new UtubotSystemRecognizer(context, new UtubotSystemRecognizer.Callback() {
+            @Override
+            public void onListening(boolean listening) {
+                if (listening) {
+                    MessageHelpers.showMessage(context, R.string.keyword_filter_voice_listening);
+                }
+            }
+
+            @Override
+            public void onPartial(String text) {
+            }
+
+            @Override
+            public void onResults(List<String> texts) {
+                onVoiceResults(texts);
             }
 
             @Override
             public void onError(int error) {
-                destroyRecognizer();
                 Log.e(TAG, "Voice input error: %s", error);
 
                 if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
@@ -355,43 +412,15 @@ public class KeywordFilterSettingsPresenter extends BasePresenter<Void> {
                     MessageHelpers.showLongMessage(context, context.getString(R.string.keyword_filter_voice_error, error));
                 }
             }
-
-            @Override
-            public void onBeginningOfSpeech() {
-                // NOP
-            }
-
-            @Override
-            public void onRmsChanged(float rmsdB) {
-                // NOP
-            }
-
-            @Override
-            public void onBufferReceived(byte[] buffer) {
-                // NOP
-            }
-
-            @Override
-            public void onEndOfSpeech() {
-                // NOP
-            }
-
-            @Override
-            public void onPartialResults(Bundle partialResults) {
-                // NOP
-            }
-
-            @Override
-            public void onEvent(int eventType, Bundle params) {
-                // NOP
-            }
         });
 
-        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        Intent intent = UtubotSystemRecognizer.dictationIntent(false, context.getPackageName());
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, VOICE_MAX_RESULTS);
-        intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.getPackageName());
-        sRecognizer.startListening(intent);
+
+        if (!sRecognizer.start(intent)) {
+            sRecognizer = null;
+            MessageHelpers.showLongMessage(context, R.string.keyword_filter_voice_unavailable);
+        }
     }
 
     /**
@@ -421,10 +450,16 @@ public class KeywordFilterSettingsPresenter extends BasePresenter<Void> {
         showOverMenu(() -> showWords(getContext().getString(R.string.keyword_filter_voice_title), heard, null));
     }
 
-    private static void destroyRecognizer() {
+    /** Frees the microphone from whichever engine is listening. */
+    private static void releaseVoice() {
         if (sRecognizer != null) {
-            sRecognizer.destroy();
+            sRecognizer.release();
             sRecognizer = null;
+        }
+
+        if (sOwn != null) {
+            sOwn.cancel();
+            sOwn = null;
         }
     }
 }
