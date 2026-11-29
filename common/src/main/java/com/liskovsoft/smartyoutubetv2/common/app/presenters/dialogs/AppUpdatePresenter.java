@@ -146,6 +146,17 @@ public class AppUpdatePresenter extends BasePresenter<Void> implements AppUpdate
 
     @Override
     public void onUpdateFound(String versionName, List<String> changelog, String apkPath) {
+        // Never a notice for a version that is not above the installed versionCode (a stale cached file, a name that differs only by a suffix)
+        if (UtubotSettings.isBuiltIn() && !isOfferedNewer()) {
+            if (mIsForceCheck) {
+                finishForceCheck();
+                MessageHelpers.showMessage(getContext(), R.string.update_not_found);
+            }
+
+            onFinish();
+            return;
+        }
+
         if (mIsForceCheck) {
             finishForceCheck();
             showUpdateDialog(versionName, changelog, apkPath);
@@ -200,7 +211,7 @@ public class AppUpdatePresenter extends BasePresenter<Void> implements AppUpdate
         List<String> changes = changelog != null ? changelog : Collections.emptyList();
         int versionCode = offeredVersionCode();
         mIsInstalling = false;
-        OptionItem installItem = UiOptionItem.from(getContext().getString(R.string.install_update), optionItem -> {
+        OptionItem installItem = UiOptionItem.from(getContext().getString(UtubotSettings.isBuiltIn() ? R.string.utubot_update_now : R.string.install_update), optionItem -> {
             mIsInstalling = true;
             GeneralData.instance(getContext()).setChangelog(changes);
             mUpdateChecker.installUpdate();
@@ -212,7 +223,7 @@ public class AppUpdatePresenter extends BasePresenter<Void> implements AppUpdate
         }
 
         if (UtubotSettings.isBuiltIn()) {
-            mSettingsPresenter.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.update_not_now), optionItem -> {
+            mSettingsPresenter.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.utubot_update_later), optionItem -> {
                 setUpdateDismissed(versionName, versionCode);
                 mSettingsPresenter.closeDialog();
             }, false));
@@ -234,6 +245,10 @@ public class AppUpdatePresenter extends BasePresenter<Void> implements AppUpdate
                             }
                             AppUpdatePresenter.unhold();
                         });
+    }
+
+    private boolean isOfferedNewer() {
+        return UtubotUpdateChecker.isNewer(UtubotUpdateChecker.installedVersionCode(getContext()), offeredVersionCode(), true);
     }
 
     int offeredVersionCode() {

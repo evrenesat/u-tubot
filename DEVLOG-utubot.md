@@ -1,3 +1,11 @@
+## 2026-11-29 (update notice: true notices only, always with Update now, found through the settings long poll, #329)
+
+- Server: every `GET /v1/device/settings` answer (document and `unchanged`) carries `app_channel`, the newest versionCode of `update.json` (`appchannel.channel_code`); a held long poll ends with the document when it changes. `[settings_sync]` is unchanged. Tests in `tests/test_device_settings.py`.
+- TV: `UtubotSettingsSync.setChannelListener` hears the number on every answer; `UtubotUpdates.onChannelAnnounced` runs the existing update check at once when it is above the installed versionCode and not the one already checked for (no new loop; deferred while a video plays or a dialog is up).
+- No false notice: the offered version must be above the installed versionCode (`AppUpdatePresenter.onUpdateFound` re-checks it; a forced check then says "no update"), and a downloaded file whose own versionCode is not above the installed one is dropped (`UtubotUpdateChecker.onApkDownloaded`: the channel may name a newer release while the file behind the link is the installed build). The "What's new in X" dialog shown once after an update was the notice without an update or a button; it now has a Close button.
+- Always actionable: the notice has "Update now" and "Later" (was "Install update" and "Not now"). The Updates menu starts with the same state: "Update available: X. Update now" (starts the install) or "Up to date (version)", from `UtubotUpdateState` compared with the installed versionCode.
+- Tests: `UtubotUpdateNoticeTest` (code beats name, file code, announcement rule, menu rule), `UtubotSettingsSyncTest.theAppChannelCodeOnAnyAnswerIsPassedOn`.
+
 ## 2026-11-29 (Stremio sync with no button, What's new loads, no uncached Real-Debrid streams, #328 part a, #330)
 
 - Sync: the "Sync Stremio" button is gone from the films home. The library is copied from the server when the films home opens and on the settings-sync cycle (unchanged). A failed round now shows one plain line (`UtubotFilmsLibrarySync.Outcome.notice`: not signed in, server not reachable, or try again), never a status code or the address; a round that was not due or an account that is not connected stays silent. The "connect your account" hint only comes from a successful status call that says "not connected".

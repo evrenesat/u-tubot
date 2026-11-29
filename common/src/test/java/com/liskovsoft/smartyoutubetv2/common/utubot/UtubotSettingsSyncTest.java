@@ -63,6 +63,7 @@ public class UtubotSettingsSyncTest {
         int secretGets;
         final List<String> secretPuts = new ArrayList<>();
         int lastWaitMs = -1;
+        int channel;
         Runnable clockAdvanceOnUnchanged = () -> { };
 
         @Override
@@ -74,7 +75,7 @@ public class UtubotSettingsSyncTest {
 
             if (have == version) {
                 clockAdvanceOnUnchanged.run();
-                return "{\"version\":" + version + ",\"unchanged\":true}";
+                return "{\"version\":" + version + ",\"unchanged\":true" + (channel > 0 ? ",\"app_channel\":" + channel : "") + "}";
             }
 
             return document(null);
@@ -171,6 +172,10 @@ public class UtubotSettingsSyncTest {
 
                 if (secretsRev != null) {
                     doc.put("secrets_rev", secretsRev);
+                }
+
+                if (channel > 0) {
+                    doc.put("app_channel", channel);
                 }
 
                 if (results != null) {
@@ -624,6 +629,23 @@ public class UtubotSettingsSyncTest {
 
         mServer.version++;
         assertEquals(UtubotSettingsSync.Watch.CHANGED, mSync.watch(20_000));
+    }
+
+    @Test
+    public void theAppChannelCodeOnAnyAnswerIsPassedOn() {
+        List<Integer> told = new ArrayList<>();
+        mSync.setChannelListener(told::add);
+        syncFirst();
+        assertTrue("no channel on the server: nothing to tell", told.isEmpty());
+
+        mServer.channel = 120;
+        mSync.syncOnce();
+        assertEquals("a round that finds the settings unchanged still hears it", Arrays.asList(120), told);
+
+        mServer.channel = 121;
+        mServer.clockAdvanceOnUnchanged = () -> mNow += 20_000;
+        mSync.watch(20_000);
+        assertEquals("the long poll hears it too", Arrays.asList(120, 121), told);
     }
 
     @Test

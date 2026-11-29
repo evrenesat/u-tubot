@@ -17,6 +17,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
+from . import appchannel
 from .auth import Forbidden
 from .config import Config, UserConfig
 from .db import Database
@@ -640,17 +641,23 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
         on()
         device_id = device_of(request)
         answer = ds.pull(user.name, device_id, have, schema)
+        channel = channel_at_start = appchannel.channel_code(cfg.app_dir)
         wait_s = min(wait_ms or 0, cfg.settings_sync.long_poll_max_ms) / 1000.0
         if answer.get("unchanged") and wait_s > 0:
-            # the long poll: hold the request until the user's version moves, then answer at once
+            # the long poll: hold the request until the user's version moves or a new app release is published, then answer at once
             deadline = time.monotonic() + wait_s
             while time.monotonic() < deadline:
                 await asyncio.sleep(min(LONG_POLL_STEP_S, max(0.0, deadline - time.monotonic())))
+                channel = appchannel.channel_code(cfg.app_dir)
                 if ds.auth.settings_version(user.name)[0] != have:
+                    answer = ds.document_for(user.name, device_id, schema)
+                    break
+                if channel != channel_at_start:
                     answer = ds.document_for(user.name, device_id, schema)
                     break
                 if await request.is_disconnected():
                     break
+        answer["app_channel"] = channel
         resp = JSONResponse(answer)
         resp.headers["Cache-Control"] = "no-store"
         return resp
