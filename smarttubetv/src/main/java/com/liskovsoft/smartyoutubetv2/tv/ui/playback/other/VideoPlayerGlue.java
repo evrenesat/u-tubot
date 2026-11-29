@@ -21,6 +21,7 @@ import com.bumptech.glide.Glide;
 import com.bumptech.glide.request.target.SimpleTarget;
 import com.bumptech.glide.request.transition.Transition;
 import com.liskovsoft.sharedutils.mylogger.Log;
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.misc.PlayerKeyTranslator;
 import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
@@ -93,6 +94,7 @@ public class VideoPlayerGlue extends MaxControlsVideoPlayerGlue<PlayerAdapter> i
     private final PlaybackControlsRow.RewindAction mRewindAction;
     private final Map<Integer, Action> mActions = new HashMap<>();
     private boolean mFilmMode;
+    private boolean mIsSeries;
     private final OnActionClickedListener mActionListener;
     private final PlayerTweaksData mPlayerTweaksData;
     private final GeneralData mGeneralData;
@@ -168,12 +170,12 @@ public class VideoPlayerGlue extends MaxControlsVideoPlayerGlue<PlayerAdapter> i
             adapter.add(mActions.get(R.id.action_next_frame));
         }
 
-        if (mPlayerTweaksData.isPlayerButtonEnabled(PlayerTweaksData.PLAYER_BUTTON_PREVIOUS)) {
+        if (mPlayerTweaksData.isPlayerButtonEnabled(PlayerTweaksData.PLAYER_BUTTON_PREVIOUS) && !(mFilmMode && !mIsSeries)) {
             adapter.add(mSkipPreviousAction);
         }
         //adapter.add(mRewindAction);
         //adapter.add(mFastForwardAction);
-        if (mPlayerTweaksData.isPlayerButtonEnabled(PlayerTweaksData.PLAYER_BUTTON_NEXT)) {
+        if (mPlayerTweaksData.isPlayerButtonEnabled(PlayerTweaksData.PLAYER_BUTTON_NEXT) && !(mFilmMode && !mIsSeries)) {
             adapter.add(mSkipNextAction);
         }
         if (mPlayerTweaksData.isPlayerButtonEnabled(PlayerTweaksData.PLAYER_BUTTON_REPEAT_MODE)) {
@@ -274,14 +276,19 @@ public class VideoPlayerGlue extends MaxControlsVideoPlayerGlue<PlayerAdapter> i
     /**
      * The YouTube-only buttons (like, subscribe, channel, comments and chat, the queue, the segment blocker, search, share, "add to
      * playlist", the video info) make no sense for a film from a direct stream: a film hides them and shows "Streams" instead. The
-     * quality button stays, as the picker of the file's audio tracks.
+     * quality button stays, as the picker of the file's audio tracks. A film has no previous or next, so those are hidden too; an
+     * episode keeps them, to go to the previous and next episode.
      */
-    public void setFilmMode(boolean film) {
-        if (film == mFilmMode) {
+    public void setFilmMode(Video video) {
+        boolean film = video != null && video.isFilm();
+        boolean isSeries = film && video.film.isSeries();
+
+        if (film == mFilmMode && isSeries == mIsSeries) {
             return;
         }
 
         mFilmMode = film;
+        mIsSeries = isSeries;
 
         if (getControlsRow() == null) {
             return;

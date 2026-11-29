@@ -223,6 +223,28 @@ public class UtubotRealDebridClient {
             return text.length() == 0 ? "(unnamed stream)" : text.toString();
         }
 
+        /**
+         * The stream as a short readable line of its chips: resolution, then the format chips (codec, bit depth, HDR, audio, channels, source), then the size.
+         * Empty chips are left out, as in the detail page.
+         */
+        public String chipsLine() {
+            List<String> chips = new ArrayList<>();
+
+            if (resolution > 0) {
+                chips.add(resolution == 2160 ? "4K" : resolution + "p");
+            }
+
+            for (String chip : format.chips()) {
+                chips.add(chip);
+            }
+
+            if (sizeBytes > 0) {
+                chips.add(formatSize(sizeBytes));
+            }
+
+            return chips.isEmpty() ? display() : String.join(" · ", chips);
+        }
+
         public static String formatSize(long bytes) {
             if (bytes < 1024L * 1024L) {
                 return String.format("%.1f KB", bytes / 1024.0);

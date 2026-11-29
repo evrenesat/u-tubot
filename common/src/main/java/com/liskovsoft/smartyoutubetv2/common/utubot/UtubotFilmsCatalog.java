@@ -308,4 +308,31 @@ public class UtubotFilmsCatalog {
 
         return first;
     }
+
+    /** The episode before or after the given one (season and number), in the order of the list; null when there is none */
+    @Nullable
+    public static Episode neighborEpisode(List<Episode> episodes, int season, int number, boolean next) {
+        List<Episode> ordered = new ArrayList<>(episodes);
+
+        java.util.Collections.sort(ordered, (a, b) -> Integer.compare(a.season, b.season) == 0
+                ? Integer.compare(a.number, b.number)
+                : Integer.compare(a.season, b.season));
+
+        int index = -1;
+
+        for (int i = 0; i < ordered.size(); i++) {
+            if (ordered.get(i).season == season && ordered.get(i).number == number) {
+                index = i;
+                break;
+            }
+        }
+
+        if (index < 0) {
+            return null;
+        }
+
+        int target = next ? index + 1 : index - 1;
+
+        return target >= 0 && target < ordered.size() ? ordered.get(target) : null;
+    }
 }

@@ -47,7 +47,6 @@ public class UtubotFilmsDeveloperPresenterTest {
 
         mSettings.setFilmsAddonUrl("https://addon.example/realdebrid={token}");
         mSettings.setFilmsImdbId(" tt0944947 ");
-        mSettings.setFilmsSkips("30,90");
         Intent intent = UtubotFilmsDeveloperPresenter.instance(mContext).filmsIntent();
 
         assertNotNull(intent);

@@ -68,11 +68,13 @@ public class UtubotFilmStreamsController extends BasePlayerController {
             return;
         }
 
+        UtubotFilmFormat.Device device = new UtubotFilmDevice(getContext());
+
         List<OptionItem> options = new ArrayList<>();
 
         for (Stream stream : streams) {
             boolean current = stream.url.equals(video.film.streamUrl);
-            options.add(UiOptionItem.from(stream.display(), option -> play(video, stream), current));
+            options.add(UiOptionItem.from(stream.chipsLine(), stream.format.note(device), option -> play(video, stream), current));
         }
 
         AppDialogPresenter dialog = AppDialogPresenter.instance(getContext());

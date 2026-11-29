@@ -13,7 +13,7 @@ import com.liskovsoft.smartyoutubetv2.tv.R;
 public class UtubotFilmStreamsAction extends Action {
     public UtubotFilmStreamsAction(Context context) {
         super(R.id.action_utubot_films_streams);
-        setIcon(ContextCompat.getDrawable(context, R.drawable.settings_utubot));
+        setIcon(ContextCompat.getDrawable(context, R.drawable.settings_streams));
         setLabel1(context.getString(R.string.utubot_films_streams));
     }
 }

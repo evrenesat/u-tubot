@@ -12,8 +12,8 @@ import com.liskovsoft.smartyoutubetv2.common.utils.SimpleEditDialog;
 
 /**
  * Settings, Updates, "Films developer entry" (off by default): the Real-Debrid spike (issue 211). Holds the stream addon address, the Real-Debrid
- * token (both shown only as set or not set), an IMDb id and a hand-written skip list, and opens the film screen. The addon address and the token
- * can be keys, so they are entered here on the TV, kept in the app's private preferences and never logged.
+ * token (both shown only as set or not set) and an IMDb id, and opens the film screen. The addon address and the token can be keys, so they are
+ * entered here on the TV, kept in the app's private preferences and never logged.
  */
 public class UtubotFilmsDeveloperPresenter extends BasePresenter<Void> {
     public static final String FILMS_ACTIVITY = "com.liskovsoft.smartyoutubetv2.tv.utubot.films.FilmDetailsActivity";
@@ -43,8 +43,6 @@ public class UtubotFilmsDeveloperPresenter extends BasePresenter<Void> {
                         mSettings::setFilmsRealDebridToken, true)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_imdb), dash(mSettings.getFilmsImdbId()),
                 option -> edit(R.string.utubot_films_imdb, R.string.utubot_films_imdb_hint, mSettings::getFilmsImdbId, mSettings::setFilmsImdbId, false)));
-        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_skips), dash(mSettings.getFilmsSkips()),
-                option -> edit(R.string.utubot_films_skips, R.string.utubot_films_skips_hint, mSettings::getFilmsSkips, mSettings::setFilmsSkips, false)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_browse), option -> openHome()));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_list), option -> openFilms()));
         dialog.showDialog(context.getString(R.string.utubot_films_open));
