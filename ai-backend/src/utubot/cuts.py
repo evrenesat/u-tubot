@@ -1685,6 +1685,11 @@ class CutService:
                 await self._acquire_watched(release_slot_request_id, trace)
         return waited
 
+    def _known_models(self) -> list[str]:
+        """The configured cuts model first, then the earlier ones whose cuts still count as ready."""
+        model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
+        return [model, *self.cfg.cuts.reuse_models]
+
     def _validate_model(self, model: str | None) -> str | None:
         """The alias a request names, kept only when it differs from the server's and is allowed."""
         model = (model or "").strip() or None
@@ -2509,11 +2514,12 @@ class CutService:
         film = self.film(video_id)
         if film is None or mode != "quick":
             return {}
-        model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
+        models = self._known_models()
         rows = self.db.all(
             "SELECT video_id, release_key FROM cuts WHERE source_kind=? AND source_key=?"
-            " AND video_id!=? AND model=? AND mode=? AND preset_id=? ORDER BY created_at DESC LIMIT 1",
-            [SOURCE_KIND_FILM, film.key, video_id, model, mode, prompt.id],
+            f" AND video_id!=? AND model IN ({','.join('?' * len(models))}) AND mode=?"
+            " AND preset_id=? ORDER BY created_at DESC LIMIT 1",
+            [SOURCE_KIND_FILM, film.key, video_id, *models, mode, prompt.id],
         )
         if not rows:
             return {}
@@ -2527,7 +2533,7 @@ class CutService:
         """The stored cut for this preset, unless the transcript or the `[llm.cuts]` model
         changed since it was built."""
         model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
-        models = [model, *self.cfg.cuts.reuse_models]
+        models = self._known_models()
         if isinstance(prompt, Prompt):
             saved = prompt
             preset_id, instruction = prompt.id, prompt.template
@@ -2641,12 +2647,13 @@ class CutService:
         film, other = self.film(video_id), self.film(other_id)
         if film is None or other is None or other.key != film.key or other_id == video_id:
             return None
-        model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
+        models = self._known_models()
         match = "preset_id=?" if preset_id else "prompt=? AND preset_id IS NULL"
         row = self.db.one(
             "SELECT video_id, json, release_key FROM cuts WHERE video_id=? AND source_kind=?"
-            f" AND model=? AND mode=? AND {match} ORDER BY created_at DESC LIMIT 1",
-            [other_id, SOURCE_KIND_FILM, model, mode, preset_id or prompt],
+            f" AND model IN ({','.join('?' * len(models))}) AND mode=? AND {match}"
+            " ORDER BY created_at DESC LIMIT 1",
+            [other_id, SOURCE_KIND_FILM, *models, mode, preset_id or prompt],
         )
         return dict(row) if row else None
 
