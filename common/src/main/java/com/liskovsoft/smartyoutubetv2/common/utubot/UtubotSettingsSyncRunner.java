@@ -81,6 +81,7 @@ public final class UtubotSettingsSyncRunner {
                 return client().postDeviceSettings(body, UtubotSettingsSync.REQUEST_TIMEOUT_MS);
             }
         }, System::currentTimeMillis, AppInfoHelpers.getAppVersionName(mContext));
+        mSync.setChannelListener(code -> mMain.post(() -> UtubotUpdates.onChannelAnnounced(mContext, code)));
         mSettings.setChangeListener(pref -> {
             mSync.onLocalChange(pref);
             requestSoon(CHANGE_DELAY_MS);

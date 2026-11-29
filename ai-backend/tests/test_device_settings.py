@@ -16,8 +16,9 @@ from utubot import db as dbmod
 
 
 @pytest.fixture
-def cfg(cfg):
+def cfg(cfg, tmp_path):
     cfg.settings_sync.enabled = True
+    cfg.server.app_dir = str(tmp_path / "app")
     return cfg
 
 
@@ -189,7 +190,7 @@ async def test_unchanged_answer_is_small_and_fast(env):
     for _ in range(100):
         r = await tv.get("/v1/device/settings", params={"have": doc["version"]})
     per_call = (time.perf_counter() - start) / 100
-    assert r.json() == {"version": doc["version"], "unchanged": True}
+    assert r.json() == {"version": doc["version"], "unchanged": True, "app_channel": 0}
     assert len(r.content) <= 300
     assert per_call < 0.05  # the plan's 10 ms is for the handler; the test client adds its own cost
 
@@ -621,7 +622,7 @@ async def test_long_poll_ends_unchanged_at_wait_ms(env):
     started = time.monotonic()
     r = await tv.get("/v1/device/settings", params={"have": have, "wait_ms": 600})
     took = time.monotonic() - started
-    assert r.json() == {"version": have, "unchanged": True} and 0.55 < took < 1.5
+    assert r.json() == {"version": have, "unchanged": True, "app_channel": 0} and 0.55 < took < 1.5
 
 
 async def test_long_poll_wait_is_capped_and_needs_have(env):
@@ -646,3 +647,51 @@ async def test_an_unchanged_answer_stays_small(env):
     have = (await tv.get("/v1/device/settings")).json()["version"]
     r = await tv.get("/v1/device/settings", params={"have": have, "schema": 2})
     assert len(r.content) <= 300
+
+
+def publish_channel(env, *codes):
+    app_dir = env.svc.cfg.app_dir
+    app_dir.mkdir(parents=True, exist_ok=True)
+    manifest = {"package": {"downloadUrlList": ["https://x.example/a.apk"]}}
+    manifest.update({f"0.3.{code}": {"versionCode": code, "changelog": []} for code in codes})
+    (app_dir / "update.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
+async def test_every_answer_carries_the_app_channel_code(env):
+    _, tv = await setup_tv(env)
+    assert (await tv.get("/v1/device/settings")).json()["app_channel"] == 0
+    publish_channel(env, 80, 85, 83)
+    doc = (await tv.get("/v1/device/settings")).json()
+    assert doc["app_channel"] == 85
+    unchanged = (await tv.get("/v1/device/settings", params={"have": doc["version"]})).json()
+    assert unchanged == {"version": doc["version"], "unchanged": True, "app_channel": 85}
+
+
+async def test_a_release_published_during_the_long_poll_ends_it_at_once(env):
+    import asyncio
+
+    _, tv = await setup_tv(env)
+    publish_channel(env, 85)
+    doc = (await tv.get("/v1/device/settings")).json()
+    poll = asyncio.create_task(
+        tv.get("/v1/device/settings", params={"have": doc["version"], "wait_ms": 20000})
+    )
+    await asyncio.sleep(0.5)
+    assert not poll.done()
+    start = time.perf_counter()
+    publish_channel(env, 85, 86)
+    answer = (await asyncio.wait_for(poll, 5)).json()
+    assert time.perf_counter() - start < 3
+    assert answer["app_channel"] == 86 and not answer.get("unchanged")
+
+
+async def test_no_new_release_keeps_the_long_poll_held_and_unchanged(env):
+    _, tv = await setup_tv(env)
+    publish_channel(env, 85)
+    doc = (await tv.get("/v1/device/settings")).json()
+    start = time.perf_counter()
+    answer = (
+        await tv.get("/v1/device/settings", params={"have": doc["version"], "wait_ms": 1000})
+    ).json()
+    assert time.perf_counter() - start >= 0.9
+    assert answer["unchanged"] is True and answer["app_channel"] == 85
