@@ -136,7 +136,7 @@ class FilmsLibrary:
         return row is None or now - row["synced_at"] >= interval
 
     async def refresh_due(self, now: float | None = None) -> int:
-        """Refresh every connected user whose library is older than the interval. Returns how many."""
+        """Refresh every connected user whose library is older than the interval, then sync its states (issue 351). Returns how many."""
         now = time.time() if now is None else now
         done = 0
 
@@ -147,6 +147,11 @@ class FilmsLibrary:
             try:
                 await self.refresh(user)
                 done += 1
+                # The library is fresh: bring Stremio's watch state into the films store and send the
+                # server's own changes back, before the next user.
+                from .film_stremio import FilmsStateStremioSync
+
+                await FilmsStateStremioSync(self.svc).sync(user)
             except Exception as exc:  # noqa: BLE001 - one user's failure must not stop the others
                 # Only the class and the plain message: never the key or the request.
                 message = exc.message if isinstance(exc, StremioError) else type(exc).__name__

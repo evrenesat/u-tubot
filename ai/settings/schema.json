@@ -21,16 +21,21 @@
    "title": "Captions and transcripts",
    "order": 40
   },
-  {
-   "id": "cuts",
-   "title": "Cuts",
-   "order": 50
-  },
-  {
-   "id": "prompts",
-   "title": "Prompts",
-   "order": 60
-  },
+   {
+    "id": "cuts",
+    "title": "Cuts",
+    "order": 50
+   },
+   {
+    "id": "films",
+    "title": "Films",
+    "order": 55
+   },
+   {
+    "id": "prompts",
+    "title": "Prompts",
+    "order": 60
+   },
   {
    "id": "models",
    "title": "Models",
@@ -901,6 +906,25 @@
    "store": "secrets",
    "tv_pref": "films_addon_url",
    "default": null
+  },
+  {
+   "scope": "user",
+   "device_override": false,
+   "remote": "rw",
+   "confirm": false,
+   "clients": [
+    "web",
+    "tv"
+   ],
+   "since": 1,
+   "phase": 3,
+   "key": "films.stremio_sync",
+   "group": "films",
+   "title": "Stremio sync",
+   "description": "Sync Want to watch and Watched with your Stremio library. When off, the u·tubot server is the only truth.",
+   "type": "bool",
+   "default": true,
+   "store": "policy:stremio_sync"
   }
  ]
 }

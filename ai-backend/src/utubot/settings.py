@@ -38,6 +38,7 @@ SECTION_FIELDS: dict[str, tuple[str, ...]] = {
     "transcripts": ("auto_transcribe", "auto_transcribe_max_minutes", "captions_translate_to"),
     "tv": ("summary_delay_ms", "summary_panel", "auto_captions", "update_checks"),
     "cuts": ("cut_mode",),
+    "films": ("stremio_sync",),
 }
 PROMPT_KEYS = ("default", "panel_default")
 SECTIONS = ("models", "prompts", *SECTION_FIELDS)
@@ -81,6 +82,8 @@ def resolved_fields(cfg: Config, policy: UserPolicy) -> dict[str, Any]:
         values["captions_translate_to"] = cfg.captions.translate_to or TRANSLATE_OFF
     if values["cut_mode"] is None:
         values["cut_mode"] = cfg.cuts.default_mode
+    if values["stremio_sync"] is None:
+        values["stremio_sync"] = True
     return values
 
 

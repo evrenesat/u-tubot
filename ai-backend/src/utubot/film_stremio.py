@@ -21,9 +21,8 @@ from datetime import datetime
 from typing import Any
 
 from .db import Database
-from .film_states import WATCHED, WANT_TO_WATCH, FilmStates
+from .film_states import WANT_TO_WATCH, WATCHED, FilmStates
 from .stremio import IMDB_ID_RE, LibraryItem, StremioClient, watched_episodes
-from .stremio_library import FilmsLibrary
 from .urlguard import system_resolver
 
 MS_PER_S = 1000
@@ -75,21 +74,39 @@ def derive_from_library(raw_library: list[Any]) -> list[dict[str, Any]]:
         kind = item.type or ("series" if item.video_id else "movie")
 
         out.append(
-            {"title_id": item.id, "state": WANT_TO_WATCH, "on": not item.removed,
-             "video_id": "", "type": kind, "at_ms": at_ms}
+            {
+                "title_id": item.id,
+                "state": WANT_TO_WATCH,
+                "on": not item.removed,
+                "video_id": "",
+                "type": kind,
+                "at_ms": at_ms,
+            }
         )
 
         if kind == "series":
             for season, episode in sorted(watched_episodes(item)):
                 out.append(
-                    {"title_id": item.id, "state": WATCHED, "on": True,
-                     "video_id": f"{item.id}:{season}:{episode}", "type": "series", "at_ms": at_ms}
+                    {
+                        "title_id": item.id,
+                        "state": WATCHED,
+                        "on": True,
+                        "video_id": f"{item.id}:{season}:{episode}",
+                        "type": "series",
+                        "at_ms": at_ms,
+                    }
                 )
         else:
             watched = item.times_watched > 0 or item.flagged_watched > 0
             out.append(
-                {"title_id": item.id, "state": WATCHED, "on": watched, "video_id": "",
-                 "type": kind, "at_ms": at_ms}
+                {
+                    "title_id": item.id,
+                    "state": WATCHED,
+                    "on": watched,
+                    "video_id": "",
+                    "type": kind,
+                    "at_ms": at_ms,
+                }
             )
 
     return out
@@ -186,9 +203,15 @@ class FilmsStateStremioSync:
             if at_ms <= guard:
                 continue
             self.states.set(
-                user, change["title_id"], change["state"], change["on"],
-                video_id=change["video_id"], type=change["type"],
-                origin=ORIGIN_STREMIO, at_ms=at_ms, now_ms=at_ms,
+                user,
+                change["title_id"],
+                change["state"],
+                change["on"],
+                video_id=change["video_id"],
+                type=change["type"],
+                origin=ORIGIN_STREMIO,
+                at_ms=at_ms,
+                now_ms=at_ms,
             )
             applied += 1
             highest = max(highest, at_ms)
@@ -229,10 +252,16 @@ class FilmsStateStremioSync:
 
     async def _library(self, user: str) -> list[Any]:
         """The raw ``libraryItem`` list: the one already kept for the user, fetched from Stremio otherwise."""
-        stored = FilmsLibrary(self.svc).get(user)
-        raw = (stored or {}).get("library") if isinstance(stored, dict) else None
-        if isinstance(raw, list) and raw:
-            return raw
+        import json
+
+        row = self.db.one("SELECT json FROM films_library WHERE user=?", [user])
+        if row is not None:
+            try:
+                raw = json.loads(row["json"]).get("library")
+            except ValueError:
+                raw = None
+            if isinstance(raw, list) and raw:
+                return raw
         auth = self._auth_key(user)
         return await self._client().library(auth) if auth else []
 

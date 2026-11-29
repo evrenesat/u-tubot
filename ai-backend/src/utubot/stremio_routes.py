@@ -25,7 +25,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .film_stremio import FilmsStateStremioSync
-from .stremio import StremioClient
+from .stremio import StremioClient, StremioError
 from .stremio_catalogs import FilmsCatalogs
 from .stremio_library import STREMIO_SECRET, FilmsLibrary
 from .urlguard import system_resolver
@@ -118,7 +118,10 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
         try:
             await states_sync.sync(user.name)
         except Exception as exc:  # noqa: BLE001 - a sync failure must not hide the library
-            log.warning("stremio states sync failed: %s", exc.message if isinstance(exc, StremioError) else type(exc).__name__)
+            log.warning(
+                "stremio states sync failed: %s",
+                exc.message if isinstance(exc, StremioError) else type(exc).__name__,
+            )
 
         stored.pop("library", None)
         return {"connected": True, **stored}
