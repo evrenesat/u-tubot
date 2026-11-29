@@ -170,6 +170,19 @@ async def test_admin_triage_refuses_an_unknown_category(env):
     assert r.status_code == 400
 
 
+async def test_admin_triage_requires_a_category(env):
+    # the body is typed: a missing or empty category is a validation error, not a KeyError.
+    await env.client.post("/v1/ledger", json={"operation": "x", "message": "boom"})
+    page = (await env.client.get("/v1/admin/ledger", params={"period_days": 7})).json()
+    (entry,) = page["recent"]
+    assert (
+        await env.client.post(f"/v1/admin/ledger/{entry['id']}/categorize", json={})
+    ).status_code == 400
+    assert (
+        await env.client.post(f"/v1/admin/ledger/{entry['id']}/categorize", json={"category": "  "})
+    ).status_code == 400
+
+
 async def test_client_report_folds_an_unknown_component_to_client(env):
     await env.client.post(
         "/v1/ledger", json={"operation": "x", "message": "boom", "component": "not-a-real-one"}
