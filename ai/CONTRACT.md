@@ -764,7 +764,7 @@ A film or an episode playing in the TV's main player is cut like a YouTube video
 
 - **The id** is derived, never guessed: `f` plus the first ten hex digits of the SHA-256 of `{source_key}|{release_key}` (eleven characters,
   so every route keyed by a video id works). The release is the stream file, so cuts, the cut choice and the stored subtitles are per
-  release. A request whose id does not match its source and release is `400`.
+  release. The `release_key` is hashed in its normal form: NFC, every run of whitespace one space, ends trimmed, an unpaired surrogate U+FFFD (`ai/film_id_vectors.json` holds the vectors both sides test). A request whose id does not match its source and release is `400`, and the message names the expected id; ids derived by older builds (key only stripped or raw) are still accepted, and a release stored under one keeps it.
 - **The facts**, as query parameters on the cut list and the cut request: `source_kind=film`, `source_key` (`imdb:tt0111161`, or
   `imdb:tt0944947:S1E2` for an episode), `release_key` (the stream's name and size), `release_duration_ms` (the player's length; the details
   screen sends the length it last saw or the catalogue runtime), `file_name`, `stream_size`, `stream_fps` (when the player opened the file),

@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,7 +51,7 @@ from .devicesettings import DeviceSettings, install_settings_routes
 from .feature import feature_run
 from .film_state_routes import install_film_state_routes
 from .filmroutes import install_film_routes
-from .films import SOURCE_KIND_FILM, FilmSubtitles, film_source
+from .films import SOURCE_KIND_FILM, FilmSubtitles, film_source, legacy_film_video_ids
 from .inbox import (
     KIND_CAPTIONS,
     KIND_RESEARCH,
@@ -375,22 +376,39 @@ def check_video_id(video_id: str) -> str:
     return video_id
 
 
-def check_film_meta(video_id: str, meta: QueryMeta, cfg: Config | None = None) -> None:
-    """A film's backend id is derived from its source and release; one that is not is refused."""
+def check_film_meta(
+    video_id: str,
+    meta: QueryMeta,
+    cfg: Config | None = None,
+    known: Callable[[str], bool] | None = None,
+) -> str:
+    """A film's backend id is derived from its source and release; one that is not is refused.
+
+    Returns the id to use. A release stored under an id an older build derived (the key only
+    stripped) keeps that id, so its cuts stay reachable; `known` says whether an id has stored facts.
+    The refusal names the id the server expects.
+    """
     if meta.source_kind != SOURCE_KIND_FILM:
-        return
+        return video_id
     try:
         source = film_source(meta.source_key or "", meta.release_key or "")
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    if source.video_id != video_id:
-        raise HTTPException(400, "the id does not belong to this film release")
+    legacy = legacy_film_video_ids(source.key, meta.release_key or "")
+    if video_id != source.video_id and video_id not in legacy:
+        raise HTTPException(
+            400,
+            f"the id does not belong to this film release (got {video_id}, expected {source.video_id})",
+        )
+    if video_id == source.video_id and known is not None and not known(video_id):
+        video_id = next((old for old in legacy if known(old)), video_id)
     if (
         meta.poster
         and cfg is not None
         and not poster_allowed(meta.poster, cfg.films.poster_origins)
     ):
         meta.poster = None
+    return video_id
 
 
 def create_app(
@@ -399,6 +417,9 @@ def create_app(
     cfg = cfg or load_config()
     svc = services or build_services(cfg, **kwargs)
     page_headers = security_headers(cfg)
+
+    def known_film_id(film_id: str) -> bool:
+        return svc.transcripts.cached_meta(film_id) is not None
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -1559,7 +1580,7 @@ def create_app(
         and re-validates with If-None-Match gets 304 when nothing changed (offline-first, issue 146).
         """
         check_video_id(video_id)
-        check_film_meta(video_id, meta, cfg)
+        video_id = check_film_meta(video_id, meta, cfg, known_film_id)
         if meta.as_dict():
             svc.transcripts.store_meta(video_id, meta.as_dict())
         state = svc.cuts.presets_state(user.name, video_id, meta.channel_id)
@@ -1606,7 +1627,7 @@ def create_app(
         """Queue a cut: `{preset}`, `{prompt}` or `{await_prompt: true}` (the TV's "Describe on
         phone…"). The video facts the caller knows are stored so the phone queue shows them."""
         check_video_id(video_id)
-        check_film_meta(video_id, meta, cfg)
+        video_id = check_film_meta(video_id, meta, cfg, known_film_id)
         mark_origin(request, user)
         if meta.as_dict():
             svc.transcripts.store_meta(video_id, meta.as_dict())
