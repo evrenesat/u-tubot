@@ -20,6 +20,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -28,6 +30,8 @@ import httpx
 import yt_dlp
 
 from .config import Config
+from .db import Database
+from .media_archive import KIND_AUDIO, MediaArchive
 from .transcripts import (
     ANSWERED_NO_CAPTIONS,
     FetchResult,
@@ -43,6 +47,7 @@ from .transcripts import (
 )
 from .youtube import (
     CLASS_CAPTIONS,
+    CLASS_MEDIA,
     CLASS_METADATA,
     YoutubeOffline,
     strip_urls,
@@ -189,6 +194,32 @@ class OfflineYoutubeFetcher:
             words=words or None,
             caption_kind=track_kind_of(info, track.get("lang")),
         )
+
+
+class OfflineDownloader:
+    """The media downloader of the offline dev-proxy mode: recorded audio from the archive.
+
+    Wired by `build_services` when `[youtube] offline` and `offline_media` are set. A real run
+    stored its audio in the archive (content-addressed by sha256, never in git); here it replays
+    without the network, so the transcription and cut paths run end to end against fixtures. A video
+    with no recorded audio raises `YoutubeOffline(CLASS_MEDIA)` — nothing leaves the machine. The
+    archive is filled by the owner (`utubot youtube-record`), never from tests, CI or an agent's
+    verification runs.
+    """
+
+    def __init__(self, cfg: Config, db: Database | None = None):
+        self.cfg = cfg
+        self._db = db or Database(cfg.db_path)
+        self.archive = MediaArchive(cfg, self._db)
+
+    async def __call__(self, video_id: str, out_dir: Path, started: Callable[[], None]) -> Path:
+        entry = await asyncio.to_thread(self.archive.lookup, video_id, KIND_AUDIO)
+        if entry is None:
+            raise YoutubeOffline(CLASS_MEDIA)
+        dest = out_dir / f"audio.{entry['ext']}"
+        shutil.copyfile(self.archive.path_of(entry), dest)
+        started()
+        return dest
 
 
 async def record_cassette(

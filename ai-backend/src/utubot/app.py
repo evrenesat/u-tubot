@@ -128,7 +128,7 @@ from .webauth import (
 )
 from .webroutes import Deps, install_web_routes
 from .youtube import Clock, YoutubeGate
-from .youtube_fixtures import OfflineYoutubeFetcher
+from .youtube_fixtures import OfflineDownloader, OfflineYoutubeFetcher
 
 log = logging.getLogger("utubot.app")
 # The shape of what the TV keeps on disk (verdicts, summaries): raise it only when that shape changes, never per deploy
@@ -226,6 +226,7 @@ class Services:
     reports: JobReports
     cuts: CutService
     processed: ProcessedService
+    pipeline: CaptionPipeline
     inbox: InboxService
     voice: VoiceService
     speech: SpeechService
@@ -268,6 +269,8 @@ def build_services(
     gate = YoutubeGate(cfg.youtube, db, clock, ledger=ledger)
     if fetcher is None and cfg.youtube.offline:
         fetcher = OfflineYoutubeFetcher(cfg)
+    if downloader is None and cfg.youtube.offline and cfg.youtube.offline_media:
+        downloader = OfflineDownloader(cfg, db)
     transcripts = TranscriptService(cfg, db, fetcher, gate)
     prompts = PromptStore(cfg, db, prompt_transport)
     inbox = InboxService(db)
@@ -327,6 +330,7 @@ def build_services(
         ),
         processed=ProcessedService(db, transcripts, prompts),
         inbox=inbox,
+        pipeline=pipeline,
         voice=VoiceService(cfg.voice, db, auth),
         speech=SpeechService(cfg, transport=llm_transport),
         gate=gate,

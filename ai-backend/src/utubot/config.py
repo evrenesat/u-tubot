@@ -168,10 +168,13 @@ class YoutubeConfig(BaseModel):
     `offline` is the dev-proxy mode for tests, the emulator and E2E runs: no request ever
     reaches YouTube, and answers come from caches, the media archive and recorded fixtures
     (`youtube_fixtures`). Recorded cassettes live in `fixtures_dir` (empty: the repository's
-    `fixtures/youtube`).
+    `fixtures/youtube`). `offline_media` extends it to the media (audio/video) class: with it, the
+    downloader replays recorded audio from the archive instead of refusing every media transfer;
+    without it the media class stays refused and only metadata and captions replay.
     """
 
     offline: bool = False
+    offline_media: bool = False
     fixtures_dir: str = ""
 
     max_concurrent: int = 1

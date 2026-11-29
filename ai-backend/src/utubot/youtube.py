@@ -657,8 +657,16 @@ class YoutubeGate:
                 sleeper.cancel()
 
     def _as_offline(self, classes: tuple[str, ...]) -> bool:
-        """Offline mode refuses every real transfer (media classes); local fixture reads pass."""
-        return self.cfg.offline and any(name in MEDIA_CLASSES for name in classes)
+        """Offline mode refuses every real transfer (media classes); local fixture reads pass.
+
+        With `offline_media`, the media class is served from the recorded archive instead of a
+        network transfer, so it passes too: nothing leaves the machine either way.
+        """
+        if not self.cfg.offline:
+            return False
+        if self.cfg.offline_media:
+            return False
+        return any(name in MEDIA_CLASSES for name in classes)
 
     async def _acquire(
         self,

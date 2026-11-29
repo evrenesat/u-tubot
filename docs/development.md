@@ -33,14 +33,17 @@ contract changes together with `ai/CONTRACT.md`).
 
 Tests, the emulator and E2E runs must not touch YouTube (owner rule, `AGENTS.md`). The real backend has an offline dev-proxy mode for
 that: every request to YouTube is refused before it is made, and answers come from what the server has locally — cached transcripts
-and metadata, and recorded fixtures ("cassettes", `ai-backend/fixtures/youtube/`).
+and metadata, recorded fixtures ("cassettes", `ai-backend/fixtures/youtube/`) and, with `offline_media`, the media the pipeline would
+download from the media archive. Together the fetcher and the archive-backed downloader are the one local record/replay proxy the
+emulator and the E2E harness point at: yt-dlp metadata, the timedtext track, the player response and media all replay from fixtures,
+never the network.
 
 ```sh
 cd ai-backend
-UTUBOT_CONFIG=config.dev.toml uv run utubot serve      # config.dev.toml: [youtube] offline = true
+UTUBOT_CONFIG=config.dev.toml uv run utubot serve      # config.dev.toml: [youtube] offline = true, offline_media = true
 ```
 
-A minimal dev config only needs its own data dir and the flag:
+A minimal dev config only needs its own data dir and the flags:
 
 ```toml
 [server]
@@ -48,10 +51,11 @@ data_dir = "temp/dev-data"
 
 [youtube]
 offline = true
+offline_media = true
 ```
 
-Recorded fixtures replay real YouTube answers (yt-dlp metadata, the caption track) without the network. `utubot_demo.json` is a
-hand-written demo cassette; the owner records real ones — the one command that reaches YouTube, run by hand only:
+Recorded fixtures replay real YouTube answers (yt-dlp metadata, the player response, the caption track) without the network. `utubot_demo.json`
+is a hand-written demo cassette; the owner records real ones — the one command that reaches YouTube, run by hand only:
 
 ```sh
 uv run utubot youtube-record VIDEO_ID [--lang en] [--note "why this video"]
@@ -62,6 +66,13 @@ before writing, and `test_youtube_fixtures.py` checks every committed cassette f
 not remembered as a failure: record the cassette (or turn offline off) and the video is fetched normally again. Point the emulator or
 the E2E run at this backend instead of `scripts/emulator_mock_backend.py` when you want the real routes;
 the mock script stays the lighter stand-in for panel checks.
+
+`offline_media` replays the media (audio the transcription or a cut downloads) from the media archive, `[archive] path` (empty:
+`<data dir>/archive`): the owner's `youtube-record` run stores each recorded audio there, content-addressed, and the offline downloader
+serves it instead of downloading. Large media stays in the archive, never in git, so the cassettes stay small and URL-free. With
+`offline` alone the media class stays refused (only metadata and captions replay). An emulator run in a network namespace that has no
+route out then plays a demo video end to end from fixtures: the demo cassette answers the metadata and the caption track, and the
+archive answers the media, with the backend the only thing the namespace can reach.
 
 ### Tests without YouTube: the guard and recorded fixtures
 
@@ -130,7 +141,8 @@ Debug APKs: `smarttubetv/build/outputs/apk/stutubot/debug/u-tubot_<version>_<abi
 `dev.utubot.tv`. Other flavors (`stbeta`, `ststable`) are Electric Eel's and must keep working.
 
 An end-to-end test (`UtubotBackendE2eTest`) runs against a real backend when `UTUBOT_E2E_URL` and `UTUBOT_E2E_CODE` are set. Run that
-backend in offline mode (above) so the E2E run cannot reach YouTube either; unknown videos then answer `offline` instead of a fetch.
+backend in offline mode with `offline_media = true` (above) so the E2E run cannot reach YouTube either and every request — metadata,
+captions and the media the pipeline downloads — replays from fixtures; unknown videos then answer `offline` instead of a fetch.
 
 ### Checking the TV app on an emulator
 
