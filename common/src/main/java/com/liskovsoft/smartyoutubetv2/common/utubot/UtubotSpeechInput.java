@@ -64,6 +64,9 @@ public final class UtubotSpeechInput {
         void onError(String message);
     }
 
+    /** One recording at a time in the whole process: a new one cancels the one still running. */
+    @Nullable private static UtubotSpeechInput sActive;
+
     private final Context mContext;
     private final UtubotClient mClient;
     private final Capture mCapture;
@@ -93,6 +96,17 @@ public final class UtubotSpeechInput {
     public synchronized void describe(@Nullable String languageHint, int maxSeconds, Listener listener) {
         if (listener == null) {
             return;
+        }
+
+        UtubotSpeechInput previous;
+
+        synchronized (UtubotSpeechInput.class) {
+            previous = sActive != this ? sActive : null;
+            sActive = this;
+        }
+
+        if (previous != null) {
+            previous.cancel();
         }
 
         mCancelled = false;
@@ -215,6 +229,12 @@ public final class UtubotSpeechInput {
 
     /** Stops the capture and releases the microphone; safe to call from any thread. */
     public synchronized void cancel() {
+        synchronized (UtubotSpeechInput.class) {
+            if (sActive == this) {
+                sActive = null;
+            }
+        }
+
         mCancelled = true;
         mCapture.cancel();
     }

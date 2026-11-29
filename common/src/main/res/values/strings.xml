@@ -119,6 +119,7 @@
     <string name="you_wont_see_this_channel">You won\'t see this channel in recommendations</string>
     <string name="settings_search">Search</string>
     <string name="utubot_voice_listening_stop">Listening… press the mic again when done</string>
+    <string name="utubot_voice_needs_server">Voice search needs your u·tubot server. Set it up, or pick another voice engine in the search settings.</string>
     <string name="utubot_voice_transcribing">Working out what you said…</string>
     <string name="speech_recognizer_utubot">u·tubot server (preferred: the TV never hands the microphone to Google)</string>
     <string name="dialog_search">Search</string>

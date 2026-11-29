@@ -190,9 +190,7 @@ public class FilmsHomeActivity extends Activity {
             }
         });
 
-        if (SearchData.instance(this).isInstantVoiceSearchEnabled()) {
-            mHandler.post(mVoice::start);
-        }
+        // The microphone opens only on a press of the Speak button, never by itself.
     }
 
     @Override

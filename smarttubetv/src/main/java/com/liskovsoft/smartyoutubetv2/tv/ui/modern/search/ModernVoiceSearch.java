@@ -10,6 +10,7 @@ import androidx.annotation.Nullable;
 
 import com.liskovsoft.sharedutils.helpers.PermissionHelpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
+import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SearchData;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
@@ -29,8 +30,7 @@ import java.util.List;
  * TV's microphone is read in this process ({@link UtubotSpeechInput}), the text comes from the u·tubot
  * server, and the platform speech service is never started, so a force stop always frees the
  * microphone. The platform recogniser ({@link UtubotSystemRecognizer}), the system voice screen and the
- * Gotev library stay as engines the owner can choose (and as the fallback when the server is not set
- * up or the microphone cannot be opened). {@link #stop()} releases every engine; call it from
+ * Gotev library stay as engines the owner can choose (opt-in only: never a silent fallback). {@link #stop()} releases every engine; call it from
  * onPause, onStop and onDestroy of the screen. Main thread only.
  */
 public final class ModernVoiceSearch {
@@ -102,7 +102,7 @@ public final class ModernVoiceSearch {
                 if (UtubotSettings.instance(mContext).isConfigured()) {
                     startOwn();
                 } else {
-                    startSystem();
+                    MessageHelpers.showMessage(mContext, R.string.utubot_voice_needs_server);
                 }
                 break;
             case SearchData.SPEECH_RECOGNIZER_SYSTEM:
@@ -184,11 +184,7 @@ public final class ModernVoiceSearch {
                     mOwn = null;
                     setListening(false);
 
-                    if (UtubotSpeechInput.ERROR_NO_MIC.equals(message)) {
-                        startSystem();
-                    } else {
-                        MessageHelpers.showMessage(mContext, message);
-                    }
+                    MessageHelpers.showMessage(mContext, message);
                 });
             }
         });

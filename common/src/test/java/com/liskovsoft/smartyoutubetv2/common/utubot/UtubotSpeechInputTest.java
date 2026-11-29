@@ -158,6 +158,17 @@ public class UtubotSpeechInputTest {
         assertEquals(UtubotSpeechInput.ERROR_NO_MIC, listener.error.get());
     }
 
+    @Test
+    public void aSecondRecordingCancelsTheFirstSoOnlyOneRunsAtATime() {
+        CancelWatch first = new CancelWatch();
+        UtubotSpeechInput one = new UtubotSpeechInput(mContext, client(), first);
+        one.describe(null, SECONDS, new Recorder());
+
+        new UtubotSpeechInput(mContext, client(), new CancelWatch()).describe(null, SECONDS, new Recorder());
+
+        assertTrue(first.cancelled);
+    }
+
     private static final class CancelWatch implements UtubotSpeechInput.Capture {
         volatile boolean cancelled;
 
