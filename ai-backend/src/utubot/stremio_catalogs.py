@@ -12,7 +12,9 @@ fetch an address of its choosing. Every request goes through the address guard. 
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -27,6 +29,13 @@ TYPE_LABELS = {"movie": "Movies", "series": "Series"}
 MAX_CACHED_PAGES = 512
 SKIP_EXTRA = "skip"
 GENRE_EXTRA = "genre"
+SEARCH_EXTRA = "search"
+SEARCH_RANK_WINDOW = 5
+MAX_SEARCH_TEXT = 100
+MIN_POSTER_ROW = 10
+SCORE_EXACT = 3
+SCORE_SERIES_OF = 2
+SCORE_PREFIX = 1
 
 
 @dataclass
@@ -175,6 +184,119 @@ def page_url(row: CatalogRow, skip: int, genre: str) -> str:
     return f"{row.base_url}/catalog/{row.type}/{quote(row.catalog_id, safe='')}{tail}.json"
 
 
+@dataclass
+class SearchSource:
+    """One catalog of an add-on that Stremio searches: the collection's order is kept."""
+
+    addon: str
+    base_url: str
+    type: str
+    catalog_id: str
+    name: str
+
+
+def search_sources(addons: list[dict[str, Any]]) -> list[SearchSource]:
+    """The catalogs that declare a ``search`` extra (stremio-core: catalogs with the extra name ``search``), add-ons and catalogs in the
+    collection's order. A catalog that requires another extra as well (a genre, last videos) cannot be searched by text alone."""
+    found: list[SearchSource] = []
+
+    for descriptor in addons:
+        manifest = descriptor.get("manifest")
+        base = _base_url(str(descriptor.get("transportUrl") or ""))
+
+        if not isinstance(manifest, dict) or base is None or not _has_catalog_resource(manifest):
+            continue
+
+        for catalog in manifest.get("catalogs") or []:
+            if (
+                not isinstance(catalog, dict)
+                or catalog.get("type") not in TYPES
+                or not catalog.get("id")
+            ):
+                continue
+            names = {str(e.get("name")) for e in _extra_list(catalog)}
+            names |= {str(name) for name in catalog.get("extraSupported") or []}
+            required = {str(name) for name in catalog.get("extraRequired") or []}
+            required |= {str(e.get("name")) for e in _extra_list(catalog) if e.get("isRequired")}
+
+            if SEARCH_EXTRA in names and required <= {SEARCH_EXTRA}:
+                found.append(
+                    SearchSource(
+                        addon=str(manifest.get("name") or ""),
+                        base_url=base,
+                        type=str(catalog["type"]),
+                        catalog_id=str(catalog["id"]),
+                        name=str(catalog.get("name") or catalog["id"]),
+                    )
+                )
+
+    return found
+
+
+def search_url(source: SearchSource, text: str) -> str:
+    return f"{source.base_url}/catalog/{source.type}/{quote(source.catalog_id, safe='')}/{SEARCH_EXTRA}={quote(text, safe='')}.json"
+
+
+def _words(text: str) -> str:
+    return " ".join(re.findall(r"\w+", text.casefold()))
+
+
+def match_score(items: list[dict[str, Any]], text: str) -> int:
+    """How well the top of a result row matches the query: an exact title weighs most, then a title that continues the query as a
+    sub-title ("Dexter: New Blood"), then any title that starts with it. Only the first few results count, in the add-on's own order."""
+    query = _words(text)
+    score = 0
+
+    for item in items[:SEARCH_RANK_WINDOW]:
+        name = _words(str(item.get("name") or ""))
+        if name == query:
+            score += SCORE_EXACT
+        elif query and name.startswith(query):
+            continues = re.match(r"\W*[:\-]", str(item.get("name") or "")[len(text.strip()) :])
+            score += SCORE_SERIES_OF if continues else SCORE_PREFIX
+
+    return score
+
+
+def tidy_posters(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Titles without a poster go to the end of the row; they are dropped when the row already has enough with one."""
+    with_poster = [item for item in items if item.get("poster")]
+    without = [item for item in items if not item.get("poster")]
+    return with_poster if len(with_poster) >= MIN_POSTER_ROW else with_poster + without
+
+
+def build_search_rows(
+    results: list[tuple[SearchSource, list[dict[str, Any]]]], text: str
+) -> list[dict[str, Any]]:
+    """Movies and Series (the first add-on that searches each type, Cinemeta for most accounts), the better match first (series on
+    a tie goes second), then the other add-ons' search rows in the collection's order."""
+    primary: dict[str, dict[str, Any]] = {}
+    extra: list[dict[str, Any]] = []
+
+    for source, items in results:
+        items = tidy_posters(items)
+        if not items:
+            continue
+        row = {
+            "key": f"{source.addon}:{source.type}:{source.catalog_id}",
+            "addon": source.addon,
+            "type": source.type,
+            "items": items,
+        }
+        if source.type in primary:
+            row["title"] = f"{source.addon} - {source.name} - {TYPE_LABELS[source.type]}"
+            extra.append(row)
+        else:
+            row["title"] = TYPE_LABELS[source.type]
+            primary[source.type] = row
+
+    ordered = sorted(
+        primary.values(),
+        key=lambda row: (-match_score(row["items"], text), row["type"] != "movie"),
+    )
+    return ordered + extra
+
+
 class FilmsCatalogs:
     def __init__(self, svc: Any, *, clock: Any = time.time) -> None:
         self.svc = svc
@@ -250,8 +372,32 @@ class FilmsCatalogs:
             "has_more": row.pageable and bool(items),
         }
 
+    async def search(self, user: str, text: str) -> list[dict[str, Any]]:
+        """The search rows of the user's own add-ons (those with a ``search`` extra), in the add-ons' own order. An add-on that does not
+        answer is left out; when none answers, that is the error."""
+        text = " ".join(text.split())[:MAX_SEARCH_TEXT]
+        if not text:
+            return []
+
+        auth_key = self.svc.secrets.get(user, "films_stremio_auth") if self.svc.secrets else None
+        if not auth_key:
+            raise StremioError("Connect your Stremio account first.", reason="auth")
+
+        addons = await self._client().addon_collection(auth_key)
+        sources = search_sources(addons)[: self._cfg().max_catalog_rows]
+        outcomes = await asyncio.gather(
+            *(self._fetch_url(search_url(s, text)) for s in sources), return_exceptions=True
+        )
+        results = [(s, o) for s, o in zip(sources, outcomes, strict=True) if isinstance(o, list)]
+
+        if sources and not results:
+            raise next(o for o in outcomes if isinstance(o, StremioError))
+        return build_search_rows(results, text)
+
     async def _fetch(self, row: CatalogRow, skip: int, genre: str) -> list[dict[str, Any]]:
-        url = page_url(row, skip, genre)
+        return await self._fetch_url(page_url(row, skip, genre))
+
+    async def _fetch_url(self, url: str) -> list[dict[str, Any]]:
         host = urlsplit(url).hostname or ""
         cfg = self._cfg()
         try:

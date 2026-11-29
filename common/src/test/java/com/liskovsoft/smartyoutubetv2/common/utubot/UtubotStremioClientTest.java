@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -87,6 +88,37 @@ public class UtubotStremioClientTest {
         assertEquals("One", page.items.get(0).name);
         assertEquals("tt1", page.items.get(0).titleId);
         assertTrue(page.hasMore);
+    }
+
+    @Test
+    public void searchRowsKeepTheServersOrderAndTitles() throws Exception {
+        AtomicReference<String> query = new AtomicReference<>();
+        mServer.on("/v1/films/search", request -> {
+            query.set(request.query);
+            return new TinyHttpServer.Response(200, "{\"connected\":true,\"rows\":["
+                    + "{\"title\":\"Series\",\"items\":[{\"id\":\"tt0773262\",\"type\":\"series\",\"name\":\"Dexter\",\"poster\":\"http://p/1.jpg\"},"
+                    + "{\"id\":\"tt33043892\",\"type\":\"series\",\"name\":\"Dexter: Resurrection\",\"poster\":\"http://p/2.jpg\"},"
+                    + "{\"id\":\"tt32252772\",\"type\":\"series\",\"name\":\"Dexter: Original Sin\",\"poster\":\"\"}]},"
+                    + "{\"title\":\"Movies\",\"items\":[{\"id\":\"tt35518994\",\"type\":\"movie\",\"name\":\"Dexter\",\"poster\":\"http://p/3.jpg\"}]}]}");
+        });
+
+        List<UtubotStremioClient.SearchRow> rows = client().search(" dexter ");
+
+        assertTrue(query.get().contains("q=dexter"));
+        assertEquals(2, rows.size());
+        assertEquals("Series", rows.get(0).title);
+        assertEquals("Dexter", rows.get(0).items.get(0).name);
+        assertEquals("Dexter: Resurrection", rows.get(0).items.get(1).name);
+        assertEquals("series", rows.get(0).items.get(0).type);
+        assertEquals("", rows.get(0).items.get(2).poster);
+        assertEquals("Movies", rows.get(1).title);
+    }
+
+    @Test
+    public void searchIsNullWhenNoAccountIsConnected() throws Exception {
+        mServer.on("/v1/films/search", request -> new TinyHttpServer.Response(200, "{\"connected\":false,\"rows\":[]}"));
+
+        assertNull(client().search("dexter"));
     }
 
     @Test
