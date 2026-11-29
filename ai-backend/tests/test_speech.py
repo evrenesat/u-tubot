@@ -142,6 +142,19 @@ async def test_a_busy_engine_says_try_again_or_type_it(env):
     assert r.json() == {"error": MSG_BUSY}
 
 
+async def test_a_speech_failure_is_recorded_in_the_ledger(env):
+    speech_cfg(env)
+    env.llm.audio_status = 503
+
+    r = await env.client.post("/v1/speech", files={"audio": ("clip.webm", b"bytes", "audio/webm")})
+
+    assert r.status_code == 503
+    (entry,) = [row for row in env.svc.ledger.recent(10) if row["component"] == "speech"]
+    assert entry["operation"] == "speech"
+    assert entry["message"] == MSG_BUSY
+    assert entry["category"] == "model-error"
+
+
 async def test_an_upstream_refusal_says_try_again_or_type_it(env):
     speech_cfg(env)
     env.llm.audio_status = 400

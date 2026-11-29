@@ -1,3 +1,12 @@
+## 2026-11-29 (error ledger fixes on both clients, issue #284)
+
+- The TV (`UtubotClient.maskIds`) and the extension (`maskPath`) replace only whole 11-character video ids and 12-hex request ids in
+  ledger operations, so `/videos/abcdefghijk/cuts` becomes `/videos/{id}/cuts` while route words like `cut-presets` and `transcripts`
+  stay. The same cases are tested in `UtubotClientTest` and `extension/tests/unit/client.test.js`.
+- Backend: every cut and watched failure now has one ledger row, a refused download records `youtube-refused` once (replacing the usage
+  counter), speech failures are recorded, and operation/message are bounded. Details in `ai-backend/DEVLOG.md`; the wire note is in
+  `ai/CONTRACT.md`.
+
 ## 2026-11-29 (films player polish: Streams icon, readable stream list, previous/next, #297)
 
 - The Streams button has its own stack icon (`settings_streams`) and the label "Streams", no longer sharing the u·tubot cuts icon.

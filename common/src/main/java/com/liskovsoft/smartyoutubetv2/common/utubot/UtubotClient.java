@@ -74,6 +74,8 @@ public class UtubotClient {
     private static final String LEDGER_PATH = "/ledger";
     private static final String REPORTS_PATH = "/device/reports";
     public static final int MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
+    // Path words that have the shape of an id but are route names. Keep in step with the extension's list.
+    private static final java.util.Set<String> ROUTE_WORDS = java.util.Set.of("cut-presets", "transcripts");
     private static final UtubotFailureThrottle sThrottle = new UtubotFailureThrottle();
     private static final int HTTP_BAD_REQUEST = 400;
     private static final int HTTP_NOT_FOUND = 404;
@@ -1138,7 +1140,7 @@ public class UtubotClient {
             return;
         }
 
-        String operation = request.method() + " " + path.replaceFirst("^" + API_PREFIX, "").replaceAll("[0-9A-Za-z_-]{11}", "{id}");
+        String operation = request.method() + " " + maskIds(path.replaceFirst("^" + API_PREFIX, ""));
         String message = abbreviate(error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
 
         if (!sThrottle.shouldReport(operation, message, System.currentTimeMillis())) {
@@ -1282,5 +1284,24 @@ public class UtubotClient {
         } catch (JSONException e) {
             return message;
         }
+    }
+
+    /**
+     * Mask a whole path segment that is a video id (11 characters) or a request id (12 lowercase hex)
+     * as `{id}` so the ledger operation does not carry PII. Route words stay readable and only whole
+     * segments are masked, never a run inside a longer token.
+     */
+    static String maskIds(String path) {
+        String[] parts = path.split("/", -1);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) sb.append('/');
+            String part = parts[i];
+            boolean id = !ROUTE_WORDS.contains(part)
+                    && ((part.length() == 11 && part.matches("[0-9A-Za-z_-]+"))
+                    || (part.length() == 12 && part.matches("[0-9a-f]+")));
+            sb.append(id ? "{id}" : part);
+        }
+        return sb.toString();
     }
 }

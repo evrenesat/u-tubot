@@ -217,6 +217,9 @@ class TestWatchedBuild:
         assert "seen" in doc["error"] or "describe" in doc["error"]
         assert doc["fallback"]["mode"] == "quick"
         assert doc["fallback"]["state"] == "none"
+        (entry,) = [row for row in watched_env.svc.ledger.recent(10) if row["component"] == "cut"]
+        assert entry["job_id"] == doc["job_id"]
+        assert entry["message"] == doc["error"]
 
     async def test_an_upstream_http_400_retries_with_half_context(self, watched_env, tmp_path):
         await store_video(watched_env, tmp_path)

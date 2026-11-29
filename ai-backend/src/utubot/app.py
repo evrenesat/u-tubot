@@ -56,7 +56,7 @@ from .inbox import (
     InboxService,
     thumbnail_for,
 )
-from .ledger import LedgerService
+from .ledger import LEDGER_COMPONENTS, LedgerService
 from .llm import LLMClient
 from .media_archive import ENTRY_LIMIT, MediaArchive
 from .modelcatalog import ModelCatalog
@@ -114,7 +114,6 @@ from .stremio_routes import install_stremio_routes
 from .transcribe import TranscribeRefused, Transcription
 from .transcripts import Fetcher, TranscriptService
 from .urlguard import Resolver, system_resolver
-from .usage import METRIC_YOUTUBE_FORBIDDEN, Usage
 from .userproviders import UserBudgetError, UserProvider, UserProviders, bind_call
 from .userservices import ServiceCipher, ServiceSecretsError, UserServices
 from .videoref import VIDEO_ID_RE
@@ -207,11 +206,6 @@ TOKEN_CLIENT = "API token"
 DEVICE_CLIENT = "device"
 JOBS_LIMIT_DEFAULT = 50
 JOBS_LIMIT_MAX = 200
-# The components the ledger records a failure under. A client-supplied component outside this set is
-# folded to "client" so a wrong value cannot pollute the admin page's category breakdown.
-LEDGER_COMPONENTS = frozenset(
-    {"client", "job", "youtube", "llm", "transcript", "cut", "download", "sync", "assess"}
-)
 
 
 @dataclass
@@ -333,6 +327,7 @@ def build_services(
             gate,
             inbox,
             FilmSubtitles(cfg.films, films_transport, films_resolver),
+            ledger,
         ),
         processed=ProcessedService(db, transcripts, prompts),
         inbox=inbox,
@@ -1127,9 +1122,6 @@ def create_app(
     ):
         """The error ledger: counts per category per day and the newest failures with job links."""
         page = svc.ledger.page(period_days, limit, offset)
-        page["youtube_forbidden"] = Usage(svc.db).daily(
-            METRIC_YOUTUBE_FORBIDDEN, page["period_days"]
-        )
         return page
 
     @app.post("/v1/admin/ledger/{failure_id}/categorize")
@@ -1754,12 +1746,21 @@ def create_app(
             language = form.get("language")
         finally:
             await form.close()
-        text = await svc.speech.transcribe(
-            audio,
-            filename=upload.filename or "recording",
-            content_type=upload.content_type or "application/octet-stream",
-            language=language if isinstance(language, str) else None,
-        )
+        try:
+            text = await svc.speech.transcribe(
+                audio,
+                filename=upload.filename or "recording",
+                content_type=upload.content_type or "application/octet-stream",
+                language=language if isinstance(language, str) else None,
+            )
+        except SpeechError as exc:
+            svc.ledger.record(
+                "speech",
+                "speech",
+                message=exc.message,
+                client=client_of(request),
+            )
+            raise
         return {"text": text}
 
     @app.post("/v1/feedback")

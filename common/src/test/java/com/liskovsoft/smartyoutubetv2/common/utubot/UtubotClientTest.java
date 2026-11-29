@@ -497,6 +497,23 @@ public class UtubotClientTest {
     }
 
     @Test
+    public void ledgerOperationsMaskIdsAndKeepRouteWords() {
+        // Keep this vector in step with extension/tests/unit/client.test.js.
+        String[][] vectors = {
+                {"/videos/abcdefghijk/cuts", "/videos/{id}/cuts"},
+                {"/cuts/a1b2c3d4e5f6", "/cuts/{id}"},
+                {"/cut-presets", "/cut-presets"},
+                {"/cut-requests", "/cut-requests"},
+                {"/videos/abcdefghijk/transcripts", "/videos/{id}/transcripts"},
+                {"/videos/abcdefghijk/transcript", "/videos/{id}/transcript"},
+        };
+
+        for (String[] vector : vectors) {
+            assertEquals(vector[1], UtubotClient.maskIds(vector[0]));
+        }
+    }
+
+    @Test
     public void anAddressThatIsNotAnAbsoluteHttpAddressGetsNoToken() {
         UtubotClient client = new UtubotClient("https://u.example.com", TOKEN);
 

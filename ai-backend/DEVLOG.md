@@ -1,3 +1,19 @@
+## 2026-11-29 (error ledger: cut failures, refused downloads and speech, issue #284)
+
+- `CutService._fail` is the one failure exit for quick and watched builds and now writes one ledger row (component/operation `cut`,
+  video id, `job_id` link). A watched download or describe failure therefore shows on `GET /v1/admin/ledger` too.
+- A YouTube-refused download keeps a pending marker on the request: the row is written once with category `youtube-refused`, either when
+  the TV's captions arrive or through `_fail` when the wait ends; a dismissed request clears it. This replaces the `youtube_forbidden`
+  usage metric and the admin page's separate counter.
+- `POST /v1/speech` records a `SpeechError` as component/operation `speech` with the client; the content routes keep their `content` rows.
+- `LEDGER_COMPONENTS` lives in `ledger.py`; an unknown component from `POST /v1/ledger` still folds to `client`. `LedgerReport.operation`
+  is bounded to 128 characters and `message` to 2000 (oversized reports are a 400), and service-side records truncate too.
+- The TV and extension clients mask only whole 11-character video ids and 12-hex request ids in their reported operations, keeping route
+  words such as `cut-presets` and `transcripts`; the same vector is tested on both sides. `ai/CONTRACT.md` matches the 400s and bounds.
+- Tests: `tests/test_cuts_api.py` (refused recovery/timeout, busy model, admin ledger), `tests/test_ledger.py` (bounds/truncation),
+  `tests/test_speech.py` (speech row), `tests/test_cuts_watched.py` (watched failure row), `extension/tests/unit/client.test.js`,
+  `UtubotClientTest`. No test contacts YouTube.
+
 ## 2026-11-29 (Stremio client moved to the real API, #322)
 
 - The client had been written against an invented API (`stremio.com/api/auth`, `lib.stremio.com`, which does not resolve). It now follows stremio-core: `POST https://api.strem.io/api/login` (`{"type":"Login","email","password","facebook":false}` -> `{"result":{"authKey","user"}}` or `{"error":{"message","code"}}`) and `POST https://api.strem.io/api/datastoreGet` (`{"authKey","collection":"libraryItem","ids":[],"all":true}` -> `{"result":[libraryItem,...]}`). Sources: `src/types/api/request.rs`, `src/types/api/response.rs`, `src/types/library/library_item.rs`, `stremio-watched-bitfield/src/{watched_bitfield,bitfield8}.rs`.

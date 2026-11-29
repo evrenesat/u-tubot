@@ -98,6 +98,31 @@ export function createFailureThrottle(now = () => Date.now()) {
   };
 }
 
+// Path words that have the shape of an id but are route names. Keep in step with the TV client's list.
+const ROUTE_WORDS = new Set(["cut-presets", "transcripts"]);
+
+/**
+ * Mask a whole path segment that is a video id (11 characters) or a request id (12 lowercase hex) as
+ * `{id}`. Route words stay readable and only whole segments are masked, never a run inside a token.
+ */
+export function maskPath(path) {
+  return path
+    .split("/")
+    .map((segment) => {
+      if (ROUTE_WORDS.has(segment)) {
+        return segment;
+      }
+      if (segment.length === 11 && /^[0-9A-Za-z_-]+$/.test(segment)) {
+        return "{id}";
+      }
+      if (segment.length === 12 && /^[0-9a-f]+$/.test(segment)) {
+        return "{id}";
+      }
+      return segment;
+    })
+    .join("/");
+}
+
 export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { reportFailures = false } = {}) {
   const base = stripTrailingSlash(baseUrl);
   const bearer = (token ?? "").trim();
@@ -112,7 +137,7 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
       return;
     }
 
-    const operation = `${method} ${path.replace(/[0-9A-Za-z_-]{11}/g, "{id}")}`;
+    const operation = `${method} ${maskPath(path)}`;
     const message = abbreviate(String(error?.message ?? error?.name ?? "error"));
 
     if (!shouldReport(operation, message)) {

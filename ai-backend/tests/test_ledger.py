@@ -145,6 +145,22 @@ async def test_client_report_rejects_an_unknown_category(env):
     assert r.status_code == 400
 
 
+async def test_client_report_bounds_the_operation_and_message(env):
+    # a client cannot fill the ledger with an oversized operation or message.
+    r = await env.client.post("/v1/ledger", json={"operation": "x" * 129, "message": "boom"})
+    assert r.status_code == 400
+    r = await env.client.post("/v1/ledger", json={"operation": "x", "message": "x" * 2001})
+    assert r.status_code == 400
+
+
+def test_service_truncates_an_oversized_operation():
+    db = Database(":memory:")
+    ledger = LedgerService(db)
+    ledger.record("client", "x" * 300, message="boom")
+    (entry,) = ledger.recent()
+    assert len(entry["operation"]) == 128
+
+
 async def test_admin_triage_reclassifies_a_failure(env):
     await env.client.post("/v1/ledger", json={"operation": "x", "message": "a strange failure"})
     page = (await env.client.get("/v1/admin/ledger", params={"period_days": 7})).json()
@@ -281,11 +297,3 @@ async def test_admin_ledger_recent_is_paged_with_offset(env):
     assert (
         await env.client.get("/v1/admin/ledger", params={"period_days": 7, "offset": -1})
     ).status_code == 400
-
-
-async def test_admin_page_carries_the_youtube_forbidden_metric(env):
-    from utubot.usage import METRIC_YOUTUBE_FORBIDDEN, Usage
-
-    Usage(env.svc.db).add(METRIC_YOUTUBE_FORBIDDEN, 3)
-    page = (await env.client.get("/v1/admin/ledger", params={"period_days": 7})).json()
-    assert page["youtube_forbidden"][0]["count"] == 3

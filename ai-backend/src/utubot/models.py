@@ -150,8 +150,8 @@ class FeedbackRequest(BaseModel):
 class LedgerReport(BaseModel):
     """A client (TV, extension) reporting one of its own failures to the error ledger."""
 
-    operation: str
-    message: str
+    operation: str = Field(max_length=128)
+    message: str = Field(max_length=2000)
     video_id: str | None = None
     component: str | None = None  # "client" by default; "job"/"youtube"/... for server-side
     category: str | None = None  # optional hint; the backend categorises when omitted
