@@ -105,6 +105,10 @@ public class UtubotStremioClient {
     }
 
     private String send(Request request) throws IOException {
+        if (!mToken.isEmpty()) {
+            request = request.newBuilder().header("Authorization", "Bearer " + mToken).build();
+        }
+
         try (Response response = client().newCall(request).execute()) {
             if (!response.isSuccessful()) {
                 throw new IOException("The backend returned HTTP " + response.code());
