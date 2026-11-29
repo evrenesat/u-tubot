@@ -79,10 +79,12 @@ case).
 dollars per 1M prompt+completion tokens; cost is estimated since this server has no modelgate, and is unknown for an alias with no
 price), `window_days` (7: the look-back for calls, tokens, cost and median/p90 time), `keep_days` (30: how long per-call rows are
 kept). The same section also carries the per-user limits: `user_budget_usd` (a daily UTC cost ceiling for each user's own upstream;
-`0` = unlimited) and `user_requests_per_min` (a per-user request cap; `0` = follow the global limit).
+`0` = unlimited, and it applies to a user's own upstream only — calls on the server default are not capped by it) and
+`user_requests_per_min` (a per-user request cap; `0` = follow the global limit).
 
 **`[llm]`**: `default_provider`, `timeout_s`, `retries_on_bad_json`, `json_retry_max_tokens`, `reasoning_headroom_tokens`, `retry_max_attempts`, `retry_base_s`, `retry_max_s`,
-`deadline_interactive_s`, `deadline_background_s`; `[llm.providers.NAME]` with `base_url`, `api_key_env`, `max_concurrent`,
+`deadline_interactive_s`, `deadline_background_s`, `upstream_max_concurrent` (2: slots for a user's own upstream, one pool per user),
+`upstream_reserved_interactive` (1: of them kept free for interactive runs); `[llm.providers.NAME]` with `base_url`, `api_key_env`, `max_concurrent`,
 `reserved_interactive`, `json_mode`; per-task tables `[llm.triage]`, `[llm.summary]`, `[llm.glance]` (optional), `[llm.answer]`, `[llm.analysis]`, `[llm.captions]`, each with
 `model`, optional `provider`, `fallback`, `reasoning_effort`, `max_tokens`, `temperature`. `[llm.glance]` runs the short side-panel
 summary; when absent the glance uses `[llm.summary]` with `reasoning_effort = "none"`, and when present `reasoning_effort` defaults
@@ -482,17 +484,26 @@ Batches of the title triage are shared only between users with the same topics, 
 
 A user can bring their own OpenAI-compatible upstream for their cuts and answers, so those calls run on
 their key and budget instead of this server's. They store it with `PUT /v1/me/provider`
-(`{"base_url": "https://host/v1", "api_key": "..."}`), read what is stored with `GET /v1/me/provider`
+(`{"base_url": "https://host/v1", "api_key": "...", "model": ""}`), read what is stored with `GET /v1/me/provider`
 (host and a short key fingerprint, never the key, or `{"configured": false}`), and clear it with
-`DELETE /v1/me/provider` (back to the server default). The key is needed to make the call, so it is
+`DELETE /v1/me/provider` (back to the server default). Setting or clearing it is a browser-session action
+(`403` for a paired device's token): a device reads what is configured, it does not change it. `base_url`
+must be `http(s)://host/v1` (ending in `/v1`, so the reachability check can read its model list) and the
+key non-empty, else `400`; the endpoint must be reachable — its `/v1/models` list must come back — and a
+named `model`, when given, must be one that list serves, else `400`. The key is needed to make the call, so it is
 stored on the server, never returned in a response or a log line, exactly like the `[llm.providers]`
-env-var keys. A base url that is not `http(s)://host` or an empty key is refused with `400`. The database file is owner-only (0600); keep backups of it equally private.
+env-var keys. An empty `model` (the default) means "send the server's alias for the task"; a name pins the
+model this upstream serves. The database file is owner-only (0600); keep backups of it equally private.
 
-Their calls still run under their own limits: `user_budget_usd` (`[usage]`, a daily UTC cost ceiling,
-`0` = unlimited) is checked before each send and a `UserBudgetError` surfaces as `429` with a
-`Retry-After`; `user_requests_per_min` (`[usage]`) caps their requests and also returns `429`. The
-router sends their calls to their upstream (the model is requested as before, any `provider:` prefix
-dropped since the endpoint is fixed) and falls back on the server default when they have none.
+Their calls still run under their own limits. The per-user `user_budget_usd` (`[usage]`, a daily UTC cost
+ceiling, `0` = unlimited) applies to a user's own upstream only: it is checked before each of their calls
+and a `UserBudgetError` surfaces as `429` with a `Retry-After`; calls on the server default are not capped
+by it (the owner pays for the default). Own-upstream calls are billed at `own_upstream_price_usd_per_million`
+(`[usage]`, dollars per 1M tokens; `0` = not priced, so an own upstream adds nothing to a user's budget unless
+the owner sets a price). `user_requests_per_min` (`[usage]`) caps their requests and also returns `429`. The
+router sends their calls to their upstream (the model is requested as `up.model or (model or the task's
+alias)`, any `provider:` prefix dropped since the endpoint is fixed) and falls back on the server default when
+they have none.
 
 The admin page shows each user's own upstream and their cost/calls for the day; both `GET /v1/users`
 and `GET /v1/admin/users` include a `provider` (host + key fingerprint, or `{"configured": false}`) and

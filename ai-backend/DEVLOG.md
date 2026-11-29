@@ -25,6 +25,31 @@
 - Docs: `ai/CONTRACT.md` (`/v1/me/services` + raw, and the Clients note), `ai/APP_INTEGRATION.md` (the TV sync hook), `CHANGELOG.md`.
 - Follow-up: the TV sync (`UtubotServicesSync`) and its tests live in the app (issue #276, app side).
 
+## 2026-11-29 (own upstream: browser-only writes, reachability, budget semantics, issue #281)
+
+- Following the gap-3 pass, the own upstream is written from the web settings only: `PUT` and `DELETE /v1/me/provider` now require a
+  browser session (`from_browser`, `principal.token_id == SESSION_TOKEN_ID`), so a paired device's token gets `403`. `GET` stays open to
+  any authenticated user (a device reads what is configured). A device can pair and read; it cannot set or clear its own upstream.
+- `PUT` reaches the upstream before storing it: `GET /v1/models` on the base url must come back (the base url must end in `/v1`, so the
+  reachability check reaches the mock's `/v1/models`), and a named `model` must be one that list serves, else `400`. Format is still
+  checked first (`UserProviders.validate`): a base url without a scheme or an empty key is `400` before the reachability attempt.
+- The stored provider gains a `model` column (`user_providers.model TEXT NOT NULL DEFAULT ''`): empty means "send the server's task
+  alias", a name pins the model this upstream serves. `resolve` sends `up.model or (model or the task's alias)`.
+- Budget semantics (Design 1): the per-user `user_budget_usd` applies to a user's own upstream only — it is checked before each of their
+  own-upstream calls and a call past it is `429` with `Retry-After`; calls on the server default are not capped by it (the owner pays for
+  the default). Own-upstream calls are billed at `[usage] own_upstream_price_usd_per_million` (dollars per 1M tokens; `0` = not priced, so
+  an own upstream adds nothing to a user's budget unless the owner sets a price). `user_usage.add` runs only when `own_upstream_active`.
+- Own-upstream answers fill no shared cache: `summary()` skips the cache read and the job skips the cache write when `own_upstream_active`,
+  so one owner's upstream output never lands in the shared `summaries` table for another user.
+- Config: `[llm] upstream_max_concurrent` (2) and `upstream_reserved_interactive` (1) back the own upstream's own modest slot pool (one
+  per user, so one person never queues behind another); `[usage] own_upstream_price_usd_per_million` (0).
+- Tests: `tests/test_userproviders.py` — browser and device-token helpers, the provider routes (browser auth, reachable base urls ending
+  in `/v1`, an unreachable model list and a named model not listed both `400`, a device token cannot set or clear), budget enforced on an
+  own upstream past its ceiling (`429`), budget not applied on the server default, admin usage/provider visibility. Full suite green
+  (1674 passed); `ruff check` and `ruff format --check` clean.
+- Contract/docs: `ai/CONTRACT.md` (budget applies to own upstream only, `/v1/me/provider` browser-only writes + reachability + `model`,
+  model resolution), `docs/server.md` (a *Per-user upstream* section, `[usage]` and `[llm]` fields) and `config.example.toml`.
+
 ## 2026-11-28 (Stremio library import, #308, r0)
 
 - `stremio.py`: `login(email, password)` (`POST https://stremio.com/api/auth`, `{"event":"login","payload":{"email","password"}}`, returns the `auth` key or raises on a non-OK status / bad shape), `library(auth)` (`GET https://lib.stremio.com/api/datastoreGet` with `payload` = base64 of `{"op":"read","key":"libraryItem"}` through `guarded_request`; the double-base64 `{"payload","signature"}` answer is decoded), and the mapping to the films store. A movie maps to one film entry (id = IMDb id, `timeOffset` as the position, not watched); a series episode maps to an entry (id = `imdb:season:episode`, watched when fraction ≥ `WATCHED_SHARE` or in `watchedAnyway`), and the series also gets a resume entry from its `timeOffset`. A key that is not an IMDb movie or episode is counted as unmapped.

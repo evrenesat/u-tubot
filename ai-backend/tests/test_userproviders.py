@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from tests.conftest import anon_client
+from tests.conftest import PASSWORD, anon_client
 from utubot.db import Database
 from utubot.llm import INTERACTIVE
 from utubot.userproviders import (
@@ -21,6 +21,24 @@ from utubot.userproviders import (
 )
 
 VID = "abcdefghijk"
+
+
+async def browser(env, user: str = "owner"):
+    """A browser session for `user`: sets a password, logs in, returns the cookie client and CSRF."""
+    env.svc.webauth.set_password(user, PASSWORD)
+    client = anon_client(env)
+    csrf = (
+        await client.post("/v1/auth/login", json={"username": user, "password": PASSWORD})
+    ).json()["csrf"]
+    return client, {"X-CSRF-Token": csrf}
+
+
+async def device_token(env, user: str = "owner"):
+    """A paired TV token for `user`, via a browser-created pairing code."""
+    client, headers = await browser(env, user)
+    code = (await client.post("/v1/me/pair", headers=headers)).json()["code"]
+    tv = await anon_client(env).post("/v1/pair", json={"code": code, "device": "Den TV"})
+    return tv.json()["token"]
 
 
 def _sha(value: str) -> str:
@@ -41,10 +59,10 @@ def test_set_describe_and_remove_roundtrip():
         "host": "https://models.example.com",
         "key_sha256": _sha("pk-secret")[:KEY_HASH_PREFIX],
     }
-    assert ups.get_live("owner") == ("https://models.example.com", "pk-secret")
+    assert ups.get_live("owner") == ("https://models.example.com", "pk-secret", "")
     # a second set replaces the first
     ups.set("owner", "https://other.example.com", "pk-two")
-    assert ups.get_live("owner") == ("https://other.example.com", "pk-two")
+    assert ups.get_live("owner") == ("https://other.example.com", "pk-two", "")
     assert ups.remove("owner") is True and ups.remove("owner") is False
     assert ups.describe("owner") is None
 
@@ -178,9 +196,11 @@ def test_the_database_file_is_owner_only(tmp_path):
 
 
 async def test_a_user_can_store_their_own_upstream(env):
-    r = await env.client.put(
+    client, headers = await browser(env)
+    r = await client.put(
         "/v1/me/provider",
         json={"base_url": "https://models.example.com/v1/", "api_key": "pk-owner"},
+        headers=headers,
     )
     assert r.status_code == 200
     body = r.json()
@@ -192,9 +212,11 @@ async def test_a_user_can_store_their_own_upstream(env):
 
 
 async def test_their_upstream_routes_the_next_call(env):
-    await env.client.put(
+    client, headers = await browser(env)
+    await client.put(
         "/v1/me/provider",
         json={"base_url": "https://user-models.example.com/v1", "api_key": "pk-owner"},
+        headers=headers,
     )
     await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
     # the analysis call authenticated with the user's own key, not the server default
@@ -204,8 +226,11 @@ async def test_their_upstream_routes_the_next_call(env):
 
 async def test_get_provider_reports_configured_without_a_key(env):
     assert (await env.client.get("/v1/me/provider")).json() == {"configured": False}
-    await env.client.put(
-        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk"}
+    client, headers = await browser(env)
+    await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk"},
+        headers=headers,
     )
     got = (await env.client.get("/v1/me/provider")).json()
     assert got == {"host": "https://h.example.com", "key_sha256": _sha("pk")[:KEY_HASH_PREFIX]}
@@ -213,10 +238,13 @@ async def test_get_provider_reports_configured_without_a_key(env):
 
 
 async def test_clearing_the_provider_returns_to_the_server_default(env):
-    await env.client.put(
-        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk-owner"}
+    client, headers = await browser(env)
+    await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk-owner"},
+        headers=headers,
     )
-    r = await env.client.delete("/v1/me/provider")
+    r = await client.delete("/v1/me/provider", headers=headers)
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert (await env.client.get("/v1/me/provider")).json() == {"configured": False}
     await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
@@ -225,9 +253,62 @@ async def test_clearing_the_provider_returns_to_the_server_default(env):
 
 
 async def test_a_bad_base_url_is_refused(env):
-    r = await env.client.put("/v1/me/provider", json={"base_url": "not-a-url", "api_key": "pk"})
+    client, headers = await browser(env)
+    r = await client.put(
+        "/v1/me/provider", json={"base_url": "not-a-url", "api_key": "pk"}, headers=headers
+    )
     assert r.status_code == 400
     assert (await env.client.get("/v1/me/provider")).json() == {"configured": False}
+
+
+async def test_an_upstream_without_a_reachable_model_list_is_refused(env):
+    client, headers = await browser(env)
+    # the base url reaches the server but its /models is not where the upstream lists them
+    r = await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com", "api_key": "pk"},
+        headers=headers,
+    )
+    assert r.status_code == 400
+    assert (await env.client.get("/v1/me/provider")).json() == {"configured": False}
+
+
+async def test_a_named_model_not_in_the_list_is_refused(env):
+    client, headers = await browser(env)
+    r = await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk", "model": "no-such-model"},
+        headers=headers,
+    )
+    assert r.status_code == 400
+    assert (await env.client.get("/v1/me/provider")).json() == {"configured": False}
+
+
+async def test_a_device_token_cannot_set_the_upstream(env):
+    token = await device_token(env)
+    r = await anon_client(env).put(
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk-owner"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert r.status_code == 403
+    # the write was refused, so nothing was stored
+    assert (await env.client.get("/v1/me/provider")).json() == {"configured": False}
+
+
+async def test_a_device_token_cannot_clear_the_upstream(env):
+    client, headers = await browser(env)
+    await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk-owner"},
+        headers=headers,
+    )
+    token = await device_token(env)
+    r = await anon_client(env).delete(
+        "/v1/me/provider", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert r.status_code == 403
+    assert (await env.client.get("/v1/me/provider")).json()["host"] == "https://h.example.com"
 
 
 async def test_anonymous_cannot_touch_the_provider_route(env):
@@ -237,7 +318,15 @@ async def test_anonymous_cannot_touch_the_provider_route(env):
 
 async def test_the_budget_is_enforced_before_a_send(env):
     env.cfg.usage.user_budget_usd = 0.001
-    # owner already spent past their ceiling, so the next call is refused before it is sent
+    # owner already spent past their ceiling, so the next call is refused before it is sent. The
+    # per-user budget applies to a user's own upstream only, so owner must have one bound and past
+    # their ceiling.
+    client, headers = await browser(env)
+    await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://models.example.com/v1", "api_key": "pk-owner"},
+        headers=headers,
+    )
     env.svc.db.execute(
         "INSERT INTO user_usage(user,day,cost,calls) VALUES('owner',?,1.0,1)",
         [PerUserUsage.today()],
@@ -245,6 +334,18 @@ async def test_the_budget_is_enforced_before_a_send(env):
     r = await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
     assert r.status_code == 429
     assert r.headers["retry-after"].isdigit() and int(r.headers["retry-after"]) > 0
+
+
+async def test_the_budget_does_not_apply_on_the_server_default(env):
+    # without an own upstream a user's calls run on the server default, which the owner pays for:
+    # the per-user budget does not apply, so the call is not refused.
+    env.cfg.usage.user_budget_usd = 0.001
+    env.svc.db.execute(
+        "INSERT INTO user_usage(user,day,cost,calls) VALUES('owner',?,1.0,1)",
+        [PerUserUsage.today()],
+    )
+    r = await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
+    assert r.status_code == 200
 
 
 async def test_complete_enforces_the_budget_per_user(env):
@@ -275,8 +376,11 @@ async def test_admin_users_report_per_user_usage_and_provider(env):
         "INSERT INTO user_usage(user,day,cost,calls) VALUES('owner',?,0.5,2)",
         [PerUserUsage.today()],
     )
-    await env.client.put(
-        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk-owner"}
+    client, headers = await browser(env)
+    await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk-owner"},
+        headers=headers,
     )
     users = {u["name"]: u for u in (await env.client.get("/v1/admin/users")).json()["users"]}
     owner = users["owner"]
@@ -328,8 +432,11 @@ async def test_each_users_calls_use_only_their_own_key(env, caplog):
 
 
 async def test_the_other_users_do_not_see_a_stored_key(env):
-    await env.client.put(
-        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk-private"}
+    client, headers = await browser(env)
+    await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk-private"},
+        headers=headers,
     )
     admin = await env.client.get("/v1/admin/users")
     assert "pk-private" not in admin.text

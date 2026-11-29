@@ -22,7 +22,7 @@ from .prompts import (
 )
 from .transcribe import OK, Transcription
 from .transcripts import Transcript, TranscriptService, fmt_ts
-from .userproviders import UserBudgetError
+from .userproviders import UserBudgetError, own_upstream_active
 
 MAP_SYSTEM = (
     "You condense one part of a long video transcript into terse factual notes. Keep concrete "
@@ -279,11 +279,21 @@ class ContentService:
             generated = await self._generate(prompt, transcript, policy, priority=priority)
             text = generated.text + CUT_MARK if generated.truncated else generated.text
             used_key = ADHOC_KEY if generated.truncated else store_key
-            self.db.execute(
-                "INSERT OR REPLACE INTO summaries(video_id,prompt_key,content_hash,language,text,"
-                "source,created_at) VALUES(?,?,?,?,?,?,?)",
-                [video_id, used_key, chash, policy.language, text, transcript.source, time.time()],
-            )
+            # Keep an own-upstream answer out of the shared per-video cache (see `summary`).
+            if not own_upstream_active():
+                self.db.execute(
+                    "INSERT OR REPLACE INTO summaries(video_id,prompt_key,content_hash,language,text,"
+                    "source,created_at) VALUES(?,?,?,?,?,?,?)",
+                    [
+                        video_id,
+                        used_key,
+                        chash,
+                        policy.language,
+                        text,
+                        transcript.source,
+                        time.time(),
+                    ],
+                )
             return text, transcript.source
 
         task = self.registry.start(task_key, job)
@@ -315,7 +325,13 @@ class ContentService:
             "error": None,
             "transcript_status": None,
         }
-        hit = self._find_summary(policy, video_id, store_key, chash, adhoc)
+        # A call on the caller's own upstream answers from that upstream, not the shared per-video
+        # caches: storing it there would let one user's upstream decide what others read.
+        hit = (
+            None
+            if own_upstream_active()
+            else self._find_summary(policy, video_id, store_key, chash, adhoc)
+        )
         if hit:
             return {
                 **base,
