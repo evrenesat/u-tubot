@@ -1,6 +1,8 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.annotation.Nullable;
 
@@ -42,6 +44,8 @@ public final class UtubotMenu {
     /** The video the cut picker is currently showing, so a ready cut refreshes the open menu instead of starting the video over */
     @Nullable private static String sOpenVideoId;
     private static boolean sNoteShown;
+    private static boolean sViewStarted;
+    @Nullable private static Runnable sPendingUpdate;
 
     private UtubotMenu() {
     }
@@ -228,21 +232,38 @@ public final class UtubotMenu {
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(update -> {
                     if (update.render) {
-                        showCutsDialog(context, video, update.cuts, false, update.stale);
+                        whenDialogStarted(() -> showCutsDialog(context, video, update.cuts, false, update.stale));
                     }
                 }, error -> {
                     if (isCutsMenuOpen(video.videoId) || openNow) {
-                        showCutsDialog(context, video, shown, false, false,
-                                context.getString(R.string.utubot_cut_status_unavailable, describeError(context, error)));
+                        whenDialogStarted(() -> showCutsDialog(context, video, shown, false, false,
+                                context.getString(R.string.utubot_cut_status_unavailable, describeError(context, error))));
                     } else {
                         MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_status_unavailable,
                                 describeError(context, error)));
                     }
                 }, () -> {
-                    if (openNow && isCutsMenuOpen(video.videoId) && sNoteShown) {
-                        showCutsDialog(context, video, shown, false, false, null); // the server had nothing newer: drop the "checking" note
+                    if (openNow && sNoteShown) {
+                        // the server had nothing newer: drop the "checking" note
+                        whenDialogStarted(() -> {
+                            if (isCutsMenuOpen(video.videoId)) {
+                                showCutsDialog(context, video, shown, false, false, null);
+                            }
+                        });
                     }
                 });
+    }
+
+    /**
+     * A dialog that is closed and shown again before its first view is up comes out empty (the dialog presenter keeps one view), so a
+     * server answer that lands at once waits for the view of the picker drawn from the local rows.
+     */
+    private static void whenDialogStarted(Runnable action) {
+        if (sViewStarted) {
+            action.run();
+        } else {
+            sPendingUpdate = action;
+        }
     }
 
     /**
@@ -272,6 +293,7 @@ public final class UtubotMenu {
 
     private static void showCutsDialog(Context context, Video video, CutList cuts, boolean force, boolean stale, @Nullable String note) {
         sNoteShown = note != null;
+        sViewStarted = false;
 
         if (!cuts.configured) {
             MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_not_configured));
@@ -292,9 +314,7 @@ public final class UtubotMenu {
 
         // One note row (server state loading, or unavailable); the presets under it stay usable
         if (note != null) {
-            List<OptionItem> noteRow = new ArrayList<>();
-            noteRow.add(UiOptionItem.from(note));
-            dialog.appendCategory(OptionCategory.stringList(context.getString(R.string.utubot_cut_status), noteRow));
+            dialog.appendSingleButton(UiOptionItem.from(note));
         }
 
         String mode = selectedMode(cuts);
@@ -359,9 +379,20 @@ public final class UtubotMenu {
                 option -> describeOnPhone(context, video, mode)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_cut_describe_by_voice),
                 option -> describeByVoice(context, video, mode)));
+        dialog.setOnStart(() -> new Handler(Looper.getMainLooper()).post(() -> {
+            sViewStarted = true;
+            Runnable pending = sPendingUpdate;
+            sPendingUpdate = null;
+
+            if (pending != null) {
+                pending.run();
+            }
+        }));
         dialog.setOnFinish(() -> {
             sOpenVideoId = null;
             sNoteShown = false;
+            sViewStarted = false;
+            sPendingUpdate = null;
         });
         dialog.showDialog(context.getString(R.string.utubot_cut));
     }
