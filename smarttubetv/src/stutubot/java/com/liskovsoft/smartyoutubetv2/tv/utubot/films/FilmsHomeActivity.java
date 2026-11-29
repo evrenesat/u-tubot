@@ -439,6 +439,8 @@ public class FilmsHomeActivity extends Activity {
         View row = row(cards(found, true));
         mResultsSlot.addView(row);
         mResultsSlot.addView(searchYouTubeEntry(text));
+        // The first result owns the focus; a row loading later never takes it away
+        mInitialFocusDone = true;
         focusFirstCard(row);
     }
 
