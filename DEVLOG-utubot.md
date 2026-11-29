@@ -23,6 +23,14 @@
 - Not covered: describe-on-phone, voice, rebuild and adjust requests still send directly (they need the answer at once: a QR code, a spoken prompt). TV only for now: the extension has no picker outbox; recorded in the parity matrix as a follow-up.
 - Tests: `UtubotCutOutboxTest` (saved and sent, one request per press, retry with growing pauses, kept over a restart with the film's facts, a client error kept with its reason and asked again on a press, the retry rules, row lookup, the background sender). Emulator: see below.
 - Emulator (x86 TV image, classic skin, uid nobody, loopback-only firewall rules already in place and left as found, real local ai-backend of this branch with a dummy `[llm.cuts]` alias, film mock and add-on stub): backend stopped, Cuts > Highlights in 5 min saved the request and the row said "Requested, sending..." at once; the app was force-stopped and started again with the backend still down (saved item kept, 3 failed tries); starting the backend delivered it (`POST /v1/videos/<id>/cuts` 200) and the saved list was empty. Before that, with a backend that had no cut model, the answer 409 stayed on the item as its reason. Screenshots: `/tmp/utubot-films/outbox/shots/`.
+## 2026-11-29 (Your cuts: several described cuts side by side, #379 part 2)
+
+- Problem (owner, #379): one described cut at a time, nothing to compare. Now every described cut is its own entry: one per description (same words in any spacing or case are one), named from its first words, renamable, with its state, kept length and parts. Nothing is overwritten.
+- TV: the cut picker has one new button, "Your cuts...", that opens a list: "New described cut..." first (the dialog opens on it), then one row per cut tried on this video (ready ones play, a failed one builds again, parts listed under a ready one), then "Build several at once" (tick the failed ones and the descriptions of other titles) and "Build selected". Code: `UtubotOwnCutsMenu`; the picker only got the button and `applyReadyCut` was split out of `onPresetPicked` so both rows apply a ready cut the same way.
+- Web: the Cuts page has a "Your cuts" card (name, state, kept length, parts, Rename, Open); the old queue card is "Cut queue".
+- Tests: `UtubotOwnCutsTest` (list parse, buildable rows, ticked keys, build answer).
+- Not done: renaming on the TV (needs a text input); the web page renames.
+
 ## 2026-11-29 (film cut menu: one id definition, the menu opens at once, #378)
 ## 2026-11-29 (one-press stream question, a sensible default stream, #377)
 

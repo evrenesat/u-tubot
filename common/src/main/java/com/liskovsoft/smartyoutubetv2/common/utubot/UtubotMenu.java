@@ -379,6 +379,8 @@ public final class UtubotMenu {
                 option -> describeOnPhone(context, video, mode)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_cut_describe_by_voice),
                 option -> describeByVoice(context, video, mode)));
+        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts),
+                option -> UtubotOwnCutsMenu.show(context, video, controller, mode)));
         dialog.setOnStart(() -> new Handler(Looper.getMainLooper()).post(() -> {
             sViewStarted = true;
             Runnable pending = sPendingUpdate;
@@ -638,7 +640,7 @@ public final class UtubotMenu {
      * one-line summary above them. A part is pressed to jump the playing video to its start and
      * keep the cut active (the picker closes first).
      */
-    private static OptionCategory partsCategory(Context context, Cut cut, @Nullable UtubotCutController controller) {
+    static OptionCategory partsCategory(Context context, Cut cut, @Nullable UtubotCutController controller) {
         List<OptionItem> parts = new ArrayList<>();
 
         if (cut.summary != null && !cut.summary.trim().isEmpty()) {
@@ -661,24 +663,7 @@ public final class UtubotMenu {
     private static void onPresetPicked(Context context, Video video, CutPreset preset, @Nullable UtubotCutController controller,
                                        String mode, CutList cuts, boolean force) {
         if (!force && UtubotModels.CutState.READY.equals(preset.state) && preset.cut != null) {
-            AppDialogPresenter.instance(context).closeDialog(); // the state text is stale the moment the cut is toggled or the video opens
-
-            if (controller != null && controller.toggle(preset.cut)) {
-                return; // the video that plays: applied or turned off in place
-            }
-
-            // Opened from a list: a film opens in the film player on its release's stream (see UtubotFilmCutOpen), any other video
-            // through the normal playback path; the cut is applied as the video opens
-            if (video.isFilm() || UtubotFilmCutOpen.isKnownRelease(context, video.videoId)) {
-                UtubotFilmCutOpen.open(context, preset.cut, video, video.getTitle());
-                return;
-            }
-
-            if (controller != null) {
-                controller.applyOnOpen(preset.cut);
-            }
-
-            PlaybackPresenter.instance(context).openVideo(video);
+            applyReadyCut(context, video, preset.cut, controller);
             return;
         }
 
@@ -693,6 +678,30 @@ public final class UtubotMenu {
         }
 
         startPresetRequest(context, video, preset.id, mode, cuts, force);
+    }
+
+    /**
+     * Applies a ready cut: toggled in place on the video that plays, else the video opens with it applied
+     */
+    static void applyReadyCut(Context context, Video video, Cut cut, @Nullable UtubotCutController controller) {
+        AppDialogPresenter.instance(context).closeDialog(); // the state text is stale the moment the cut is toggled or the video opens
+
+        if (controller != null && controller.toggle(cut)) {
+            return; // the video that plays: applied or turned off in place
+        }
+
+        // Opened from a list: a film opens in the film player on its release's stream (see UtubotFilmCutOpen), any other video
+        // through the normal playback path; the cut is applied as the video opens
+        if (video.isFilm() || UtubotFilmCutOpen.isKnownRelease(context, video.videoId)) {
+            UtubotFilmCutOpen.open(context, cut, video, video.getTitle());
+            return;
+        }
+
+        if (controller != null) {
+            controller.applyOnOpen(cut);
+        }
+
+        PlaybackPresenter.instance(context).openVideo(video);
     }
 
     /**
@@ -731,7 +740,7 @@ public final class UtubotMenu {
     /**
      * "Describe by voice…": a mic over the video; the transcript the backend returns becomes the cut prompt. The video keeps playing.
      */
-    private static void describeByVoice(Context context, Video video, String mode) {
+    static void describeByVoice(Context context, Video video, String mode) {
         RxHelper.disposeActions(sAction);
         sAction = null;
         AppDialogPresenter.instance(context).closeDialog();
@@ -760,7 +769,7 @@ public final class UtubotMenu {
         UtubotCutQrView.show(context, request);
     }
 
-    private static String describeError(Context context, Throwable error) {
+    static String describeError(Context context, Throwable error) {
         return error.getMessage() != null ? error.getMessage() : context.getString(R.string.utubot_answer_none);
     }
 
