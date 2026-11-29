@@ -20,6 +20,29 @@ public final class UtubotFilmsLibrarySync {
         UtubotStremioClient.ImportResult library() throws IOException;
     }
 
+    /** What a round did: the store changed, nothing was due or connected, or it failed with a plain one-line notice */
+    public static final class Outcome {
+        public static final Outcome UNCHANGED = new Outcome(false, "");
+        public static final Outcome CHANGED = new Outcome(true, "");
+
+        public final boolean changed;
+        /** Empty unless the round failed; plain words for the screen, never the backend address */
+        public final String notice;
+
+        private Outcome(boolean changed, String notice) {
+            this.changed = changed;
+            this.notice = notice;
+        }
+
+        static Outcome failed(String notice) {
+            return new Outcome(false, notice);
+        }
+
+        public boolean isFailed() {
+            return !notice.isEmpty();
+        }
+    }
+
     private final UtubotFilmsWatchlist mWatchlist;
     private final Source mSource;
 
@@ -34,37 +57,61 @@ public final class UtubotFilmsLibrarySync {
      * @return true when the store changed
      */
     public boolean syncIfOlderThan(long minAgeMs, long nowMs) {
+        return syncOutcome(minAgeMs, nowMs).changed;
+    }
+
+    /** Like {@link #syncIfOlderThan}, and says why when the round failed. The last copy stays; the next round tries again. */
+    public Outcome syncOutcome(long minAgeMs, long nowMs) {
         if (nowMs - mWatchlist.syncedAtMs() < minAgeMs) {
-            return false;
+            return Outcome.UNCHANGED;
         }
 
         try {
             UtubotStremioClient.ImportResult result = mSource.library();
 
             if (!result.connected) {
-                return false;
+                return Outcome.UNCHANGED;
             }
 
             mWatchlist.apply(result);
 
-            return true;
+            return Outcome.CHANGED;
         } catch (IOException e) {
-            // A server that cannot be reached keeps the last copy; the next round tries again
-            return false;
+            return Outcome.failed(notice(e));
         }
+    }
+
+    /** One plain line for a failed round: what to do, not the status code or the address */
+    static String notice(IOException error) {
+        String message = error.getMessage() != null ? error.getMessage() : "";
+
+        if (message.endsWith("HTTP 401") || message.endsWith("HTTP 403")) {
+            return "Stremio could not sync: this TV is not signed in to your u\u00b7tubot server. Pair it again in Settings.";
+        }
+
+        if (message.contains("could not be reached")) {
+            return "Stremio could not sync: the u\u00b7tubot server cannot be reached. It will try again.";
+        }
+
+        return "Stremio could not sync right now. It will try again.";
     }
 
     /** The sync for the films screens and the settings cycle: nothing unless the films entry is on */
     public static boolean runInApp(Context context, long minAgeMs) {
+        return outcomeInApp(context, minAgeMs).changed;
+    }
+
+    /** {@link #runInApp} with the reason of a failure, for the screen's one-line notice */
+    public static Outcome outcomeInApp(Context context, long minAgeMs) {
         UtubotSettings settings = UtubotSettings.instance(context);
 
         if (!settings.isFilmsDeveloperEnabled() || settings.getUrl().isEmpty()) {
-            return false;
+            return Outcome.UNCHANGED;
         }
 
         UtubotStremioClient client = new UtubotStremioClient(settings.getUrl(), settings.getToken());
 
         return new UtubotFilmsLibrarySync(new UtubotFilmsWatchlist(context), client::library)
-                .syncIfOlderThan(minAgeMs, System.currentTimeMillis());
+                .syncOutcome(minAgeMs, System.currentTimeMillis());
     }
 }

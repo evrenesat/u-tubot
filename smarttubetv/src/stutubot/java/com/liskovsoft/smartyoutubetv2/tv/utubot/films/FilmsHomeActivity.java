@@ -32,7 +32,6 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsWatchlist;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient.ImportResult;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -41,7 +40,7 @@ import java.util.concurrent.Executors;
 
 /**
  * The films home on the TV: a search field and rows of posters (Continue watching, My list, Popular, Trending, Series). The owner's Stremio
- * library is imported on demand (the Import button), filling the My list and the resume positions of the Continue watching row from it. A
+ * library is copied from the server by itself (no button), filling the My list and the resume positions of the Continue watching row from it. A
  * poster opens the details screen. Back leaves to where the films were opened from; it never quits the app.
  */
 public class FilmsHomeActivity extends Activity {
@@ -59,12 +58,10 @@ public class FilmsHomeActivity extends Activity {
     private LinearLayout mMyListSlot;
     private LinearLayout mResultsSlot;
     private TextView mStatus;
-    private TextView mImportButton;
     private EditText mSearch;
     private boolean mInitialFocusDone;
     private boolean mKeyPressed;
     private boolean mFocusOnRetry;
-    private boolean mImporting;
     private boolean mDestroyed;
     private ModernVoiceSearch mVoice;
     private static final int REQUEST_VOICE = 1;
@@ -146,8 +143,6 @@ public class FilmsHomeActivity extends Activity {
         LinearLayout.LayoutParams micParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         micParams.setMargins(FilmsUi.dp(this, 12), 0, 0, 0);
         bar.addView(mic, micParams);
-        mImportButton = FilmsUi.button(this, "Sync Stremio", FilmsUi.BODY_SP, v -> startImport());
-        bar.addView(mImportButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         mRows.addView(bar);
 
         mStatus = FilmsUi.text(this, "", FilmsUi.BODY_SP, FilmsUi.WARN, false);
@@ -243,19 +238,22 @@ public class FilmsHomeActivity extends Activity {
     /** Takes the library the server keeps, with no button; the rows are drawn again when it changed anything */
     private void syncLibrary() {
         mIo.execute(() -> {
-            boolean changed = UtubotFilmsLibrarySync.runInApp(this, UtubotFilmsLibrarySync.OPEN_MIN_AGE_MS);
+            UtubotFilmsLibrarySync.Outcome outcome = UtubotFilmsLibrarySync.outcomeInApp(this, UtubotFilmsLibrarySync.OPEN_MIN_AGE_MS);
 
-            if (changed) {
-                mHandler.post(() -> {
-                    if (mDestroyed) {
-                        return;
-                    }
+            mHandler.post(() -> {
+                if (mDestroyed) {
+                    return;
+                }
 
+                if (outcome.isFailed()) {
+                    setStatus(outcome.notice);
+                } else if (outcome.changed) {
+                    setStatus("");
                     showContinueWatching();
                     showMyList();
                     focusFirstWhenEmpty();
-                });
-            }
+                }
+            });
         });
     }
 
@@ -306,82 +304,25 @@ public class FilmsHomeActivity extends Activity {
         mMyListSlot.addView(row(cards));
     }
 
-    /** Whether the owner's Stremio account is connected on the backend; the Import button runs only then */
-    private boolean isConnected() {
-        try {
-            return mStremioClient.status();
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
+    /** Says to connect the account when the backend answers that none is; a failed call is the sync's notice, not this one */
     private void refreshConnection() {
         mIo.execute(() -> {
-            final boolean connected = isConnected();
-
-            mHandler.post(() -> {
-                if (mDestroyed || mImporting) {
-                    return;
-                }
-
-                if (connected) {
-                    setStatus("");
-                } else {
-                    setStatus("Connect your Stremio account in the web settings.");
-                }
-            });
-        });
-    }
-
-    /** Import the owner's Stremio library on demand, filling the My list and the resume positions */
-    private void startImport() {
-        if (mImporting) {
-            return;
-        }
-
-        mImporting = true;
-        setStatus("Importing your Stremio library...");
-
-        mIo.execute(() -> {
-            ImportResult result;
+            boolean connected;
 
             try {
-                result = mStremioClient.importLibrary();
+                connected = mStremioClient.status();
             } catch (Exception e) {
-                mHandler.post(() -> {
-                    mImporting = false;
-                    setStatus("Import failed: " + e.getMessage());
-                });
                 return;
             }
 
-            mWatchlist.apply(result);
-            mHandler.post(() -> {
-                mImporting = false;
-                showMyList();
-                showContinueWatching();
-                focusFirstCardOf(mMyListSlot);
-                setStatus("Imported " + result.watchlistCount + " titles from Stremio"
-                        + (result.resumeCount > 0 ? ", " + result.resumeCount + " to resume" : "")
-                        + (result.watchedCount > 0 ? ", " + result.watchedCount + " watched" : "")
-                        + (result.unmappedCount > 0 ? ", " + result.unmappedCount + " not shown" : ""));
-            });
-        });
-    }
-
-    private void focusFirstCardOf(LinearLayout slot) {
-        for (int i = 0; i < slot.getChildCount(); i++) {
-            View child = slot.getChildAt(i);
-
-            if (child instanceof ViewGroup && ((ViewGroup) child).getChildCount() > 0) {
-                View first = ((ViewGroup) child).getChildAt(0);
-
-                if (first != null) {
-                    first.post(first::requestFocus);
-                    return;
-                }
+            if (!connected) {
+                mHandler.post(() -> {
+                    if (!mDestroyed) {
+                        setStatus("Connect your Stremio account in the web settings.");
+                    }
+                });
             }
-        }
+        });
     }
 
     private void showContinueWatching() {

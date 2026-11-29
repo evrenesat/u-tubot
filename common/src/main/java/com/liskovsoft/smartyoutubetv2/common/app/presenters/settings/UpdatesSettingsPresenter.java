@@ -37,7 +37,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.TimeZone;
 
-import io.reactivex.Observable;
 import io.reactivex.disposables.Disposable;
 
 /**
@@ -158,14 +157,10 @@ public class UpdatesSettingsPresenter extends BasePresenter<Void> {
 
         Context appContext = getContext().getApplicationContext();
 
-        sReleasesAction = RxHelper.execute(Observable.fromCallable(() -> {
-            UtubotClient client = UtubotManager.instance(appContext).newClient();
-            List<Entry[]> both = new ArrayList<>();
-            both.add(UtubotChangelog.parse(client.changelogJson(UtubotChangelog.KIND_APP)).toArray(new Entry[0]));
-            both.add(UtubotChangelog.parse(client.changelogJson(UtubotChangelog.KIND_BACKEND)).toArray(new Entry[0]));
+        UtubotClient client = UtubotManager.instance(appContext).newClient();
 
-            return both;
-        }), both -> showChangelogs(both.get(0), both.get(1)),
+        sReleasesAction = RxHelper.execute(UtubotChangelog.observeBoth(client::changelogJson),
+                both -> showChangelogs(both.get(0).toArray(new Entry[0]), both.get(1).toArray(new Entry[0])),
                 error -> {
                     Context context = getContext();
 

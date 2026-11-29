@@ -90,4 +90,44 @@ public class UtubotFilmsLibrarySyncTest {
 
         assertEquals(1, mWatchlist.resume().size());
     }
+
+    @Test
+    public void aRefusedTokenGivesOnePlainLineAndKeepsTheLastCopy() {
+        long now = System.currentTimeMillis();
+        sync(() -> library(true)).syncIfOlderThan(0, now);
+
+        UtubotFilmsLibrarySync.Outcome outcome = sync(() -> {
+            throw new IOException("The backend returned HTTP 401");
+        }).syncOutcome(0, now + 20 * MINUTE);
+
+        assertTrue(outcome.isFailed());
+        assertFalse(outcome.changed);
+        assertFalse(outcome.notice.contains("401"));
+        assertFalse(outcome.notice.contains("\n"));
+        assertEquals(1, mWatchlist.resume().size());
+    }
+
+    @Test
+    public void anUnreachableServerAndAnOddAnswerHaveTheirOwnPlainLine() {
+        UtubotFilmsLibrarySync.Outcome unreachable = sync(() -> {
+            throw new IOException("The backend could not be reached (UnknownHostException)");
+        }).syncOutcome(0, System.currentTimeMillis());
+        UtubotFilmsLibrarySync.Outcome odd = sync(() -> {
+            throw new IOException("The backend answer is not readable");
+        }).syncOutcome(0, System.currentTimeMillis());
+
+        assertTrue(unreachable.notice.contains("cannot be reached"));
+        assertTrue(odd.isFailed());
+        assertFalse(odd.notice.contains("readable"));
+    }
+
+    @Test
+    public void aRoundThatWasNotDueIsNotAFailure() {
+        long now = System.currentTimeMillis();
+        sync(() -> library(true)).syncIfOlderThan(0, now);
+
+        assertFalse(sync(() -> {
+            throw new IOException("x");
+        }).syncOutcome(UtubotFilmsLibrarySync.CYCLE_MIN_AGE_MS, now + MINUTE).isFailed());
+    }
 }

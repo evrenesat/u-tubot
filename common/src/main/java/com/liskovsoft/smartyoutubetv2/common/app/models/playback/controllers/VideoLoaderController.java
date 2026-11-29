@@ -286,8 +286,10 @@ public class VideoLoaderController extends BasePlayerController {
                 throw new IOException("The series has no previous or next episode");
             }
 
-            List<UtubotRealDebridClient.Stream> streams =
+            List<UtubotRealDebridClient.Stream> all =
                     UtubotRealDebridClient.sortedFor(addon.streams(film.type, episode.videoId(film.titleId)), device);
+            UtubotRealDebridClient.Stream first = UtubotRealDebridClient.firstPlayable(all, 0, addon::resolvesToPlaceholder, null);
+            List<UtubotRealDebridClient.Stream> streams = first != null ? java.util.Collections.singletonList(first) : java.util.Collections.<UtubotRealDebridClient.Stream>emptyList();
 
             if (streams.isEmpty()) {
                 throw new IOException("The episode has no playable stream");

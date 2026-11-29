@@ -18,6 +18,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.bumptech.glide.Glide;
+import android.widget.Toast;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmDevice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
@@ -511,7 +512,31 @@ public class FilmDetailsActivity extends Activity {
         }
     }
 
-    private void play(Stream stream) {
+    /** Real-Debrid answers a not cached file with a "downloading" video: such a stream is passed over for the next one */
+    private void play(Stream chosen) {
+        int from = Math.max(0, mStreams.indexOf(chosen));
+        List<Stream> streams = new ArrayList<>(mStreams);
+        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
+
+        mIo.execute(() -> {
+            Stream pick = UtubotRealDebridClient.firstPlayable(streams, from, client::resolvesToPlaceholder,
+                    () -> mHandler.post(() -> Toast.makeText(this, R.string.utubot_films_not_cached, Toast.LENGTH_SHORT).show()));
+
+            mHandler.post(() -> {
+                if (mDestroyed) {
+                    return;
+                }
+
+                if (pick == null) {
+                    Toast.makeText(this, R.string.utubot_films_none_cached, Toast.LENGTH_LONG).show();
+                } else {
+                    open(pick);
+                }
+            });
+        });
+    }
+
+    private void open(Stream stream) {
         UtubotFilmPlay film = newFilm(stream);
         Log.i(TAG, "Chosen stream: " + stream.format.describe() + " verdict=" + stream.format.verdict(mDevice) + " resolution=" + stream.resolution);
         com.liskovsoft.smartyoutubetv2.common.app.views.ViewManager.instance(this).setFilmParent(getClass()); // Back from the player lands here
