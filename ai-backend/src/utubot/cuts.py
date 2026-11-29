@@ -1851,16 +1851,22 @@ class CutService:
         mode: str | None = None,
         force: bool = False,
         refetch: bool = False,
+        rebuild: bool = False,
         channel_id: str | None = None,
     ) -> dict[str, Any]:
         """Queue a cut. Exactly one of `preset` / `prompt`; `await_prompt` creates an empty
-        request the phone fills later. An identical active request is returned as-is."""
+        request the phone fills later. An identical active request is returned as-is.
+
+        `rebuild` (films only) ignores the stored cut of this release and builds it again from
+        freshly fetched subtitles for the length the TV states now; the new cut replaces the
+        stored one of this release, cuts of other releases stay."""
         if not self.configured:
             raise CutRefused("Cuts are not configured on this server (no [llm.cuts] model).")
         channel_id, _ = self._video_channel(video_id, channel_id)
         chosen_mode, mode_rule = self._resolve_mode(video_id, user, mode, channel_id)
         if self.film(video_id) is not None:
-            force = refetch = False  # nothing to transcribe again: the subtitles are the transcript
+            force = False  # nothing to transcribe again: the subtitles are the transcript
+            refetch = rebuild  # a film's refetch is a rebuild: new subtitles, no stored cut
         prompt = self._validate_prompt(prompt)
         if prompt is not None and preset is not None:
             raise CutRefused("A cut takes a preset or a description, not both.", status=400)
@@ -2878,7 +2884,7 @@ class CutService:
         model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
         cache_key = self._cache_key(video_id, version, model, thash)
         hit = self.db.one("SELECT json FROM cuts WHERE cache_key=?", [cache_key])
-        if hit is not None:
+        if hit is not None and not (film is not None and row.get("refetch")):
             events.emit(STAGE_MODEL, events.SKIPPED, reason="cached")
             self._finish(request_id, row, cache_key, json.loads(hit["json"]))
             return None, True

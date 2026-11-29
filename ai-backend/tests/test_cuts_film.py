@@ -119,6 +119,51 @@ class TestFilmCut:
         assert doc["state"] == "ready", doc.get("error")
         assert len([u for u in film_env.addon.requests if "/subtitles/" in u]) == 1
 
+    async def test_a_rebuild_replaces_the_cut_of_this_release_for_the_length_now_stated(
+        self, film_env
+    ):
+        first = await post_film(film_env, preset="cut-highlights-5")
+        old = await wait_ready(film_env, first.json()["request_id"])
+        assert old["cut"]["duration_ms"] == DURATION_MS
+        again = await post_film(
+            film_env,
+            params=film_params(duration_ms=DURATION_MS - 1_000),
+            preset="cut-highlights-5",
+            rebuild=True,
+        )
+        new = await wait_ready(film_env, again.json()["request_id"])
+        assert new["state"] == "ready", new.get("error")
+        assert new["id"] != old["id"]
+        assert new["cut"]["duration_ms"] == DURATION_MS - 1_000
+        listed = await film_env.client.get(
+            f"/v1/videos/{FID}/cuts", params=film_params(duration_ms=DURATION_MS - 1_000)
+        )
+        shown = next(p for p in listed.json()["presets"] if p["id"] == "cut-highlights-5")
+        assert shown["cut"]["duration_ms"] == DURATION_MS - 1_000
+
+    async def test_a_rebuild_keeps_the_cut_of_another_release(self, film_env):
+        other = "The.Movie.1994.720p.WEB.x264-OTHER.mkv|2000000"
+        other_id = film_video_id(KEY, other)
+        first = await post_film(
+            film_env,
+            video_id=other_id,
+            params=film_params(release=other),
+            preset="cut-highlights-5",
+        )
+        await wait_ready(film_env, first.json()["request_id"])
+        mine = await post_film(film_env, preset="cut-highlights-5", rebuild=True)
+        await wait_ready(film_env, mine.json()["request_id"])
+        left = film_env.svc.db.one("SELECT json FROM cuts WHERE video_id=?", [other_id])
+        assert left is not None
+
+    async def test_a_plain_request_without_rebuild_still_reuses_the_stored_cut(self, film_env):
+        first = await post_film(film_env, preset="cut-highlights-5")
+        await wait_ready(film_env, first.json()["request_id"])
+        film_env.llm.cut_answer = {**ANSWER, "summary": "changed"}
+        second = await post_film(film_env, preset="cut-highlights-5")
+        doc = await wait_ready(film_env, second.json()["request_id"])
+        assert doc["cut"]["summary"] == "s"
+
     async def test_the_queue_card_shows_the_film_title_and_poster(self, film_env):
         r = await post_film(film_env, preset="cut-highlights-5")
         cards = (await film_env.client.get("/v1/cut-requests")).json()["requests"]

@@ -1127,7 +1127,16 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     public Observable<CutRequest> requestCutObserve(String videoId, @Nullable String presetId, @Nullable String prompt,
                                                     boolean awaitPrompt, @Nullable VideoMeta meta, @Nullable String mode,
                                                     boolean force) {
-        return cancellable(client -> client.requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force));
+        return requestCutObserve(videoId, presetId, prompt, awaitPrompt, meta, mode, force, false);
+    }
+
+    /**
+     * As above; `rebuild` builds a film's cut again for this release (the stored one is replaced)
+     */
+    public Observable<CutRequest> requestCutObserve(String videoId, @Nullable String presetId, @Nullable String prompt,
+                                                    boolean awaitPrompt, @Nullable VideoMeta meta, @Nullable String mode,
+                                                    boolean force, boolean rebuild) {
+        return cancellable(client -> client.requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild));
     }
 
     /**

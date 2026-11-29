@@ -287,6 +287,12 @@ public final class UtubotCutNotices {
     private void openWithCut(UtubotCutPromptQueue.Item item) {
         Context screen = UtubotScreen.screenContext();
         Context context = screen != null ? screen : mContext;
+        // A film's id names a release, not a YouTube video: it opens in the film player on that release's stream
+        if (UtubotFilmCutOpen.isKnownRelease(context, item.entry.videoId)) {
+            UtubotFilmCutOpen.open(context, item.cut, null, item.entry.title);
+            return;
+        }
+
         UtubotCutController controller = cutController(context);
 
         if (controller != null) {

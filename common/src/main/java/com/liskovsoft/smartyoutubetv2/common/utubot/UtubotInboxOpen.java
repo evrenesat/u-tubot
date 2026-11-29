@@ -72,10 +72,34 @@ public final class UtubotInboxOpen {
     }
 
     public static void open(Context context, Video video) {
+        if (opensAsFilm(context, video, null)) {
+            return;
+        }
+
         open(video, PlaybackPresenter.instance(context)::openVideo);
     }
 
     public static void open(Context context, Video video, InboxItem item) {
+        if (opensAsFilm(context, video, item)) {
+            return;
+        }
+
         open(video, PlaybackPresenter.instance(context)::openVideo, item);
+    }
+
+    /**
+     * A film's cut or captions result names a release, not a YouTube video: it plays in the film player on that release's stream
+     */
+    private static boolean opensAsFilm(Context context, @Nullable Video video, @Nullable InboxItem item) {
+        String kind = item != null ? item.kind : video != null ? video.inboxKind : null;
+
+        if (video == null || video.videoId == null || InboxKind.SUMMARY.equals(kind) || InboxKind.RESEARCH.equals(kind)
+                || !UtubotFilmCutOpen.isKnownRelease(context, video.videoId)) {
+            return false;
+        }
+
+        UtubotFilmCutOpen.openRelease(context, video.videoId, video.getTitle());
+
+        return true;
     }
 }

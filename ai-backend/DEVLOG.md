@@ -5,6 +5,9 @@
 - Rows: the first add-on that searches a type gives `Movies` / `Series`; the better match goes first (`match_score`: exact title 3, "Query: sub-title" 2, other prefix 1, over the first 5 results; a tie keeps movies first). Other add-ons' search catalogs follow as `<add-on> - <catalog> - Movies|Series`. Titles without a poster go last, and are dropped when 10 or more have one (`tidy_posters`).
 - Fixtures: `tests/fixtures/cinemeta_search_dexter_{series,movie}.json`, trimmed from https://v3-cinemeta.strem.io/catalog/series/top/search=dexter.json and the movie one. Tests: `tests/test_stremio_catalogs.py` (`TestSearch`, the `dexter` route tests).
 
+## 2026-11-29 (film cut rebuild, #345)
+
+- `POST /v1/videos/{id}/cuts` accepts `rebuild` (a film release only; ignored for YouTube). It ignores the stored cut of the release, fetches the subtitles again and checks their timing against the release length the TV states now, and the new cut replaces the stored one (same cache key); cuts of the title's other releases stay. Internally a film's `refetch` column now carries it. Tests in `tests/test_cuts_film.py`.
 ## 2026-11-29 (the catalog rows of the user's Stremio add-ons, #328 part c)
 
 - `stremio.py` `StremioClient.addon_collection`: `POST https://api.strem.io/api/addonCollectionGet` `{"type":"AddonCollectionGet","authKey","update":true}` (stremio-core `APIRequest::AddonCollectionGet`, `src/types/api/request.rs`; the answer is `CollectionResponse { addons: Vec<Descriptor { manifest, transportUrl, flags }>, lastModified }`, `response.rs`). The descriptors carry the manifests, so no extra manifest fetch.
