@@ -19,6 +19,7 @@ from .stremio import (
     continue_watching,
     map_library,
 )
+from .stremio_sync import StremioStateSync
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +117,17 @@ class FilmsLibrary:
             raise StremioError("Connect your Stremio account first.", reason="auth")
 
         client = StremioClient(self.svc.cfg.films.stremio, transport=self.svc.stremio_transport)
-        payload = build_payload(await client.library(auth_key))
+        raw = await client.library(auth_key)
+        sync = StremioStateSync(self.svc)
+
+        if sync.active(user):
+            # Two-way: pull what Stremio changed later, push what changed here (stremio_sync.py)
+            outcome = await sync.sync(user, raw)
+
+            if outcome.pushed:
+                raw = await client.library(auth_key)
+
+        payload = build_payload(raw)
         self.put(user, payload)
 
         return self.get(user) or payload

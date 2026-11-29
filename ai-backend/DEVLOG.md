@@ -6,6 +6,14 @@
 - TV sync is told once per page ("These settings follow on 2 TVs. Changes reach the TV within a minute."), plus one line per TV that waits. A row gets a badge only when a TV holds its own value or cannot take the key yet (old app). The schema has no "needs a TV restart" flag, so that badge is not drawn.
 - Duplicate places: with settings sync on, `#/filters` opens Settings, Filters, and the Captions page keeps its jobs and links to Settings, Summaries and captions for the transcription policy (the forms stay for servers without sync and for the admin user page).
 - No behaviour change to the settings, the review bar, staging, 409 handling or the API calls. Tests: `tests/js/settings.test.mjs` (page mapping, counts, highlight, sync note, reset icon only when changed, Undo). Screenshots: `/tmp/utubot-films/web-settings/final/`.
+## 2026-11-29 (Films library states: Stremio sync, #351 part 2)
+
+- Two-way sync of Want to watch (library membership, `removed`) and Watched (`timesWatched`, episode bitfield) with the owner's Stremio library, per-user switch `film_prefs.stremio_sync`, off by default. Liked and disliked stay in u·tubot (Stremio has no field for them).
+- `stremio_sync.py`: `reconcile` compares each state with Stremio (`decide`: equal needs nothing, else the newer change wins; Stremio is dated by the item's `_mtime`), pulls into `film_states` with origin `stremio`, and builds the library items to push; `StremioClient.put_library` sends `datastorePut`. Pushes send back the item as read with only the fields above changed, so progress and unknown fields stay. Episodes: bits are placed only relative to the anchor inside its season (or in a new field); others stay here and are counted `skipped`.
+- Triggers: daily refresh, web import, Films open (`open_sync_min_age_s`), and a debounced push (`push_delay_s`) after a TV or web change. API `GET|PUT|POST /v1/films/stremio/sync`; the web Stremio card has the switch and a Sync now button.
+- stremio-core sources (Stremio/stremio-core, branch development): `src/types/api/request.rs` (`DatastoreRequest`, `DatastoreCommand::Put { changes }`, path `datastorePut`), `src/models/ctx/update_library.rs` (`push_items_to_api`, `AddToLibrary`, `RemoveFromLibrary`, `LibraryItemMarkAsWatched`), `src/types/library/library_item.rs` (`LibraryItem`, `LibraryItemState`, `mark_as_watched`), `stremio-watched-bitfield/src/watched_bitfield.rs` and `bitfield8.rs` (`WatchedField`, `BitField8`).
+- Tests: `tests/test_stremio_sync.py` (fixtures only, no real account): payloads, conflict rule, episode placement, routes, debounce, Films-open rule.
+- Not done: the real-account proof (add then remove one test title, read back) waits for the coordinator's go; a series episode outside the anchor's season is not written to Stremio; the item `_mtime` is coarse (a playback in Stremio can outdate a newer removal here).
 
 ## 2026-11-29 (Films library states, #351 part 1)
 

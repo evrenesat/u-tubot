@@ -13,11 +13,13 @@ Endpoints:
 - ``GET  /v1/films/catalog``           one page of a row (``key``, ``skip``, ``genre``): posters and ``has_more``.
 - ``GET  /v1/films/search``            ``q``: the rows of the add-ons' search catalogs (Movies, Series, then other add-ons), Stremio's order.
 - ``POST /v1/films/catalogs/refresh``  read the add-on collection again.
+- ``GET|PUT|POST /v1/films/stremio/sync`` the two-way sync switch and status (PUT ``{"enabled"}``), and sync now (POST).
 - ``GET  /v1/films/stremio/status``    ``{"set":true|false}`` whether the account is connected.
 """
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from fastapi import Depends, FastAPI, Request
@@ -26,6 +28,7 @@ from fastapi.responses import JSONResponse
 from .stremio import StremioClient
 from .stremio_catalogs import FilmsCatalogs
 from .stremio_library import STREMIO_SECRET, FilmsLibrary
+from .stremio_sync import StremioStateSync
 from .urlguard import system_resolver
 
 MAX_EMAIL_CHARS = 254
@@ -102,6 +105,18 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
             return {"connected": False, "synced_at": None, "items": [], "continue": []}
 
         stored = library.get(user.name)
+        sync = StremioStateSync(svc)
+
+        if (
+            stored is not None
+            and sync.active(user.name)
+            and sync.prefs.due(user.name, time.time(), svc.cfg.films.stremio.open_sync_min_age_s)
+        ):
+            # Films open: take Stremio's changes (and push ours) when the last sync is old enough
+            try:
+                stored = await library.refresh(user.name)
+            except Exception:  # noqa: BLE001 - the kept copy still answers
+                pass
 
         if stored is None:
             try:
@@ -149,6 +164,49 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
         """Read the add-on collection again at the next request."""
         catalogs.refresh(user.name)
         return {"ok": True}
+
+    @app.get("/v1/films/stremio/sync")
+    async def stremio_sync_status(user=Depends(current_user)) -> dict[str, Any]:
+        """The sync switch and the last result. Liked and disliked have no Stremio field and stay here."""
+        sync = StremioStateSync(svc)
+
+        return {
+            **sync.prefs.status(user.name),
+            "connected": sync.connected(user.name),
+            "local_only": ["liked", "disliked"],
+        }
+
+    @app.put("/v1/films/stremio/sync")
+    async def stremio_sync_set(body: dict[str, Any], user=Depends(current_user)) -> dict[str, Any]:
+        """Turn the two-way sync of Want to watch and Watched with Stremio on or off (off: the server alone is the truth)."""
+        enabled = body.get("enabled")
+
+        if not isinstance(enabled, bool):
+            return JSONResponse({"error": "enabled is true or false."}, status_code=400)
+
+        sync = StremioStateSync(svc)
+
+        if enabled and not sync.connected(user.name):
+            return JSONResponse({"error": "Connect your Stremio account first."}, status_code=400)
+
+        sync.prefs.set_enabled(user.name, enabled)
+
+        return {**sync.prefs.status(user.name), "connected": sync.connected(user.name)}
+
+    @app.post("/v1/films/stremio/sync")
+    async def stremio_sync_now(user=Depends(current_user)) -> dict[str, Any]:
+        """Sync now (the switch must be on): read Stremio, pull newer changes, push ours."""
+        sync = StremioStateSync(svc)
+
+        if not sync.active(user.name):
+            return JSONResponse({"error": "Turn Stremio sync on first."}, status_code=400)
+
+        try:
+            await library.refresh(user.name)
+        except Exception as exc:  # noqa: BLE001
+            return stremio_error(exc)
+
+        return sync.prefs.status(user.name)
 
     @app.get("/v1/films/stremio/status")
     async def stremio_status(user=Depends(current_user)) -> dict[str, bool]:
