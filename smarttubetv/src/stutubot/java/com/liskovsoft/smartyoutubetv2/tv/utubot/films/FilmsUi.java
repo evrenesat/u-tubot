@@ -251,8 +251,8 @@ final class FilmsUi {
             flow.addView(chip(context, label, false));
         }
 
-        if (stream.sizeBytes > 0) {
-            flow.addView(chip(context, Stream.formatSize(stream.sizeBytes), false));
+        if (stream.shownSizeBytes() > 0) {
+            flow.addView(chip(context, Stream.formatSize(stream.shownSizeBytes()), false));
         }
 
         String note = stream.format.note(device);
