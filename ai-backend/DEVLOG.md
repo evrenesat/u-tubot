@@ -10,26 +10,6 @@
 - Mapping rewritten to `_id` + `state` (ms offsets, `video_id`, `timesWatched`, `flaggedWatched`). `state.watched` is decoded (`parse_watched_field`), but its bits are positions in the series' video list, which the library answer lacks: only the anchor episode and, for a season-1 anchor at index `episode - 1`, the set bits are mapped; other bits are not guessed. `parse_watched_key` and `WATCHED_SHARE` are gone. Removed items are skipped.
 - `config.py` / `config.example.toml` defaults point at `api.strem.io`; the guard allow-lists the configured host.
 - The routes await the client (the earlier 500).
-## 2026-11-29 (per-user service secrets encrypted at rest, issue #276)
-
-- The account page now sets the Real-Debrid token and the stream add-on address (Torrentio, Comet or MediaFusion, the token may be
-  part of it). They are edited on the web UI ("Accounts and services") and delivered to the user's TV, which is the only thing that
-  uses them (Real-Debrid allows one IP at a time, so r22): the server never makes a call with the token.
-- Storage: a new `user_services` table (`user,key,value,updated_at`, `PRIMARY KEY(user,key)`) mirrors `user_providers` but stores the
-  value **encrypted at rest** — it travels to the TV, so it is not safe next to the hashed upstream keys the server keeps. A Fernet key
-  is derived from `UTUBOT_SERVICE_KEY` (urlsafe-base64 of its SHA-256); `ServiceCipher` encrypts/decrypts. `build_services` raises at
-  start if the env var is unset, so a server without it never silently accepts secrets.
-- Per-user isolation: every read/write is scoped by the caller's own name, so another user's secrets never leave their own row.
-- Masked view: `GET /v1/me/services` returns `{set, trailer, updated_at}` per key (last four characters), never the value; `PUT
-  /v1/me/services` stores or clears each (null/empty clears) and returns the same masked view; `GET /v1/me/services/raw` returns the
-  plaintext only to the caller's own TV. Unknown keys and values that are too long are `400`.
-- No secret in responses or logs: the masked view never carries the value, and the TV logs only the failure kind of a sync, never its
-  message (an error body may carry the token).
-- Tests: `tests/test_userservices.py` (encryption at rest, masked view, per-user isolation, null/empty clear, unknown-key refusal, the
-  routes and that no secret reaches a response or a log); the `cfg` fixture sets `UTUBOT_SERVICE_KEY`, so the pre-existing
-  `build_services` callers (`test_youtube_offline`, `test_settings`, `test_cuts_repair`) pass.
-- Docs: `ai/CONTRACT.md` (`/v1/me/services` + raw, and the Clients note), `ai/APP_INTEGRATION.md` (the TV sync hook), `CHANGELOG.md`.
-- Follow-up: the TV sync (`UtubotServicesSync`) and its tests live in the app (issue #276, app side).
 
 ## 2026-11-28 (Stremio library import, #308, r0)
 

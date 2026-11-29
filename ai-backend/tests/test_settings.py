@@ -338,8 +338,7 @@ async def test_invalid_stored_override_never_breaks_requests(env):
     assert doc["settings"]["filtering"]["hide_topics"] == ["ok"]
 
 
-async def test_defaults_come_from_config_files(tmp_path, monkeypatch):
-    monkeypatch.setenv("UTUBOT_SERVICE_KEY", "test-service-key")
+async def test_defaults_come_from_config_files(tmp_path):
     from utubot.app import create_app
     from utubot.auth import append_user, hash_token
     from utubot.config import load_config

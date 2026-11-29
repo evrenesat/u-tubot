@@ -1103,14 +1103,6 @@ class UsageConfig(BaseModel):
     )  # model calls per user per minute; 0 = follow the global limit
 
 
-class ServicesConfig(BaseModel):
-    """Per-user service secrets (Real-Debrid token, stream add-on address): the env var that holds the key
-    that encrypts them at rest. The server stores the secrets, never uses them (the TV is the only caller), and
-    forwards the plaintext only to the user's own TV. Without the key the store refuses to start."""
-
-    key_env: str = "UTUBOT_SERVICE_KEY"
-
-
 class LedgerConfig(BaseModel):
     """The error ledger: how long recorded failures are kept before the sweep drops them.
 
@@ -1142,7 +1134,6 @@ class Config(BaseModel):
     models: ModelsConfig = Field(default_factory=ModelsConfig)
     app: AppConfig = Field(default_factory=AppConfig)
     usage: UsageConfig = Field(default_factory=UsageConfig)
-    services: ServicesConfig = Field(default_factory=ServicesConfig)
     ledger: LedgerConfig = Field(default_factory=LedgerConfig)
     default_policy: UserPolicy = Field(default_factory=UserPolicy)
     users: list[UserConfig] = Field(default_factory=list)
@@ -1188,11 +1179,6 @@ class Config(BaseModel):
     def realtime_secret(self) -> str | None:
         """The shared secret the live server sends with `X-Utubot-Client: realtime`; unset means no separate bucket."""
         env = self.security.realtime_secret_env
-        return (os.environ.get(env) or None) if env else None
-
-    def service_key(self) -> str | None:
-        """The key that encrypts the per-user service secrets at rest; unset means the store cannot start."""
-        env = self.services.key_env
         return (os.environ.get(env) or None) if env else None
 
     def api_key(self, provider: str) -> str | None:
