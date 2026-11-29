@@ -62,7 +62,6 @@ public class UtubotSettings {
     private static final String KEY_FILMS_ADDON = "films_addon_url";
     private static final String KEY_FILMS_RD_TOKEN = "films_rd_token";
     private static final String KEY_FILMS_IMDB = "films_imdb_id";
-    private static final String KEY_FILMS_SKIPS = "films_skips";
     private static final String KEY_FILMS_CATALOG = "films_catalog_url";
     private static final String KEY_PENDING_PROMPT_SETS = "pending_prompt_sets";
     private static final String LIST_SEPARATOR = "\n";
@@ -801,15 +800,6 @@ public class UtubotSettings {
 
     public void setFilmsImdbId(String value) {
         mPrefs.edit().putString(KEY_FILMS_IMDB, value == null ? "" : value.trim()).apply();
-    }
-
-    /** The hand-written skip list ("30,90;600,720"), see {@link UtubotRealDebridSkips}. */
-    public String getFilmsSkips() {
-        return mPrefs.getString(KEY_FILMS_SKIPS, "");
-    }
-
-    public void setFilmsSkips(String value) {
-        mPrefs.edit().putString(KEY_FILMS_SKIPS, value == null ? "" : value.trim()).apply();
     }
 
     public int getBrowseRefreshMinutes() {

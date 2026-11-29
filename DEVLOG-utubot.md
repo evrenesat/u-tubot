@@ -1,3 +1,11 @@
+## 2026-11-29 (films player polish: Streams icon, readable stream list, previous/next, #297)
+
+- The Streams button has its own stack icon (`settings_streams`) and the label "Streams", no longer sharing the u·tubot cuts icon.
+- The Streams list shows each stream as the detail page's chips line (resolution, codec, bit depth, HDR, audio, channels, source, size) plus the amber note, best first, with the current stream marked, instead of the add-on's raw text.
+- Previous/next go to the neighbour episode of a series (`UtubotFilmsCatalog.neighborEpisode`, played from its first sorted stream) and are hidden for a film, which has no neighbour.
+- The dead hand-written skip list is gone: `UtubotRealDebridSkips`, its test and settings entry, the developer-presenter row, the strings and `SponsorBlockController.applyHandWrittenSkips`; director's cuts replace it (#295).
+- Tests: `UtubotFilmsCatalogTest`, `UtubotRealDebridClientTest` (the chips line), `VideoLoaderControllerTest`; `:common:testStutubotDebugUnitTest` and the `stutubot` debug APK green.
+
 ## 2026-11-28 (Stremio import on the TV, #308, checkpoint 1)
 
 - The TV now triggers the import: an **Import Stremio** button on the films home calls the backend's `POST /v1/films/stremio/import`, applies the mapped items to this TV, and shows the counts (watchlist, continue watching, watched, unmapped) in the status line.
@@ -100,7 +108,7 @@
 - Resume and watched marks: `VideoStateController` writes `UtubotFilmsProgress` (never the YouTube history); the end of the film closes the player and the details screen shows Resume or the watched mark. Back from the player lands on the details screen.
 - For the director's cuts follow-up the film carries `sourceKind` film, `sourceKey` `imdb:tt…` (`imdb:tt…:S1E2` for an episode), `releaseKey` (stream name and size) and `releaseDurationMs` (set when the player knows the length); names match `ai-backend/src/utubot/cuts.py` `source_ref`.
 - #293: a click on the Films item of the legacy sidebar (`BrowseFragment`) opens Films at once, like the modern rail already did. The overlay Retry went away with the old player.
-- The developer entry's "List streams" now opens the details screen of the IMDb id; the hand-written skip list is no longer applied (dead setting, `UtubotRealDebridSkips` kept).
+- The developer entry's "List streams" now opens the details screen of the IMDb id; the hand-written skip list is no longer applied (dead setting, removed in the #297 polish).
 - Tests: `UtubotFilmPlayTest`, `VideoLoaderControllerTest.aFilmOpensItsStreamDirectly`, `UtubotFilmsDeveloperPresenterTest`. Emulator (1920x1080, mock add-on, MKV with two audio and two subtitle tracks): screenshots in `/tmp/utubot-films/shots3/`.
 - Not done: the cut picker for films (follow-up), skip list for films, a distinct icon for the Streams button (shares the u·tubot icon), chips in the Streams list (plain text rows).
 

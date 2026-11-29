@@ -13,6 +13,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
@@ -84,5 +85,25 @@ public class UtubotFilmsCatalogTest {
         UtubotFilmsCatalog.Episode all = UtubotFilmsCatalog.firstUnwatched(episodes, 1000, e -> true);
         org.junit.Assert.assertEquals(1, all.season);
         org.junit.Assert.assertEquals(1, all.number);
+    }
+
+    @Test
+    public void theNeighborEpisodeGoesInSeasonOrder() {
+        List<Episode> episodes = Arrays.asList(
+                new Episode(2, 1, "S2E1"),
+                new Episode(1, 3, "S1E3"),
+                new Episode(1, 2, "S1E2"),
+                new Episode(1, 1, "S1E1"));
+
+        assertEquals("S1E2", UtubotFilmsCatalog.neighborEpisode(episodes, 1, 1, true).title);
+        assertEquals("S1E1", UtubotFilmsCatalog.neighborEpisode(episodes, 1, 2, false).title);
+        assertEquals("S2E1", UtubotFilmsCatalog.neighborEpisode(episodes, 1, 3, true).title);
+        assertEquals("S1E2", UtubotFilmsCatalog.neighborEpisode(episodes, 1, 3, false).title);
+
+        // no previous before the first, no next after the last
+        assertEquals(null, UtubotFilmsCatalog.neighborEpisode(episodes, 1, 1, false));
+        assertEquals(null, UtubotFilmsCatalog.neighborEpisode(episodes, 2, 1, true));
+        // a missing episode has no neighbor
+        assertEquals(null, UtubotFilmsCatalog.neighborEpisode(episodes, 1, 9, true));
     }
 }

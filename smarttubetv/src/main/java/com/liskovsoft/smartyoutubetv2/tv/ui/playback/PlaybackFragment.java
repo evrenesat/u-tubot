@@ -973,7 +973,7 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
             // Preserve player formatting
             mPlayerGlue.setTitle(video.getTitleFull() != null ? video.getTitleFull() : "...");
             mPlayerGlue.setSubtitle(video.getSecondTitleFull() != null ? createSubtitle(video) : "...");
-            mPlayerGlue.setFilmMode(video.isFilm());
+            mPlayerGlue.setFilmMode(video);
             initializeGlobalClock();
             initializeGlobalEndingTime();
             mPlayerGlue.setVideo(video);

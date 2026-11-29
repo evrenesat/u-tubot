@@ -144,4 +144,22 @@ public class UtubotRealDebridClientTest {
             assertTrue(expected.getMessage().contains("addon address"));
         }
     }
+
+    @Test
+    public void theChipsLineJoinsResolutionFormatAndSize() {
+        Stream stream = new Stream("Film 2160p HEVC 10bit DV HDR10 Atmos Blu-ray", "http://cdn/f.mkv", 2160, 2147483648L);
+
+        assertTrue(stream.chipsLine().startsWith("4K"));
+        assertTrue(stream.chipsLine().contains("HEVC"));
+        assertTrue(stream.chipsLine().contains("10-bit"));
+        assertTrue(stream.chipsLine().contains("2.0 GB"));
+        assertFalse(stream.chipsLine().contains("cdn.example"));
+    }
+
+    @Test
+    public void theChipsLineFallsBackToDisplayWhenThereAreNoChips() {
+        Stream stream = new Stream("Unnamed", "http://cdn/f.mkv", 0, 0);
+
+        assertEquals("Unnamed", stream.chipsLine());
+    }
 }

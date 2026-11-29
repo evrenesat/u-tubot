@@ -27,10 +27,13 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.VideoActionP
 import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.FormatAttempts;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.PlayerFailure;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmDevice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmFormat;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.VideoStart;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.VideoStarts;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
@@ -42,13 +45,16 @@ import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 import com.liskovsoft.youtubeapi.videoinfo.V2.ClientAttempts;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import io.reactivex.Observable;
 import io.reactivex.android.schedulers.AndroidSchedulers;
 import io.reactivex.disposables.Disposable;
+import io.reactivex.schedulers.Schedulers;
 
 public class VideoLoaderController extends BasePlayerController {
     private static final String TAG = VideoLoaderController.class.getSimpleName();
@@ -78,6 +84,10 @@ public class VideoLoaderController extends BasePlayerController {
     private ErrorFixerController mErrorFixerController;
     private CensoredWordsController mCensoredWordsController;
     private Disposable mFormatInfoAction;
+    /**
+     * The navigation to the previous or next episode of a series (see loadEpisode)
+     */
+    private Disposable mEpisodeAction;
     /**
      * Fetched while the engine starts (see prefetchFormatInfo), for the video in mPrefetchVideoId
      */
@@ -218,28 +228,96 @@ public class VideoLoaderController extends BasePlayerController {
 
     @Override
     public boolean onPreviousClicked() {
-        if (isFilmPlaying()) {
+        Video video = getVideo();
+
+        if (video == null || !video.isFilm()) {
+            loadPrevious();
+            return true;
+        }
+
+        if (!video.film.isSeries()) {
             return true; // nothing before or after a film
         }
 
-        loadPrevious();
+        loadEpisode(video, false);
 
         return true;
     }
 
     @Override
     public boolean onNextClicked() {
-        if (isFilmPlaying()) {
+        Video video = getVideo();
+
+        if (video == null || !video.isFilm()) {
+            if (getGeneralData().isChildModeEnabled()) {
+                onPlayEnd();
+            } else {
+                loadNext();
+            }
             return true;
         }
 
-        if (getGeneralData().isChildModeEnabled()) {
-            onPlayEnd();
-        } else {
-            loadNext();
+        if (!video.film.isSeries()) {
+            return true; // nothing before or after a film
         }
 
+        loadEpisode(video, true);
+
         return true;
+    }
+
+    /**
+     * An episode: go to the previous or next episode of the series, by its streams, from the current position. A film has no such
+     * neighbor, so it's only for a series.
+     */
+    private void loadEpisode(Video video, boolean next) {
+        UtubotFilmPlay film = video.film;
+        UtubotSettings settings = UtubotSettings.instance(getContext());
+        UtubotRealDebridClient addon = new UtubotRealDebridClient(settings.getFilmsAddonUrl(), settings.getFilmsRealDebridToken());
+        UtubotFilmDevice device = new UtubotFilmDevice(getContext());
+
+        MessageHelpers.showMessage(getContext(), R.string.utubot_films_next_loading);
+        RxHelper.disposeActions(mEpisodeAction);
+        mEpisodeAction = Observable.fromCallable(() -> {
+            UtubotFilmsCatalog.Item item = new UtubotFilmsCatalog(settings.getFilmsCatalogUrl()).meta(film.type, film.titleId);
+            UtubotFilmsCatalog.Episode episode = UtubotFilmsCatalog.neighborEpisode(item.episodes, film.season, film.episode, next);
+
+            if (episode == null) {
+                throw new IOException("The series has no previous or next episode");
+            }
+
+            List<UtubotRealDebridClient.Stream> streams =
+                    UtubotRealDebridClient.sortedFor(addon.streams(film.type, episode.videoId(film.titleId)), device);
+
+            if (streams.isEmpty()) {
+                throw new IOException("The episode has no playable stream");
+            }
+
+            return new UtubotFilmPlay(
+                    episode.videoId(film.titleId),
+                    film.type,
+                    film.titleId,
+                    film.name,
+                    film.poster,
+                    episode.season,
+                    episode.number,
+                    streams.get(0).url,
+                    streams.get(0).name,
+                    0L,
+                    streams.get(0).sizeBytes);
+        })
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(play -> {
+                    if (getPlayer() == null || video != getVideo()) {
+                        return;
+                    }
+
+                    getMainController().onNewVideo(Video.fromFilm(play));
+                }, error -> {
+                    Log.e(TAG, "Episode navigation failed: %s", error.getMessage());
+                    MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_failed);
+                });
     }
 
     public void loadPrevious() {
