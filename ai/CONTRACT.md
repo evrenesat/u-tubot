@@ -127,9 +127,14 @@ Rules:
   format from recent titles, views, likes, upload date): a comedic, satirical
   or hype-framed headline on a channel the viewer subscribes to is not
   clickbait by itself, and only a clear, out-of-the-ordinary mismatch is. The
-  backend can re-triage a user's recent clickbait verdicts on subscribed
-  channels (`utubot assess-fixup`) so a wrong label from the title-only prompt
-  disappears without the owner asking.
+  subscription used is the viewing user's own: the backend remembers the last
+  `is_subscribed` each user reported for a video and includes it in that user's
+  triage key, so one user's subscription cannot change another user's verdict.
+  A client sends the flag only when it is true; when it is absent the backend
+  keeps the user's last known value for the video. The backend can re-triage a
+  user's recent clickbait verdicts on subscribed channels (`utubot assess-fixup`)
+  so a wrong label from the title-only prompt disappears without the owner
+  asking; the shared deep analysis is kept.
 
 ### `GET /v1/videos/{id}/insight?wait_ms=20000`
 Optional query fields: `title`, `channel`, `duration_s` (used if the backend has

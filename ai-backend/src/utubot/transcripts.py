@@ -474,8 +474,9 @@ class TranscriptService:
         return self.db.get_json("video_meta", "video_id=?", [video_id])
 
     def store_meta(self, video_id: str, meta: dict[str, Any]) -> None:
-        clean = {k: v for k, v in meta.items() if v is not None}
+        clean = {k: v for k, v in meta.items() if v is not None and k != "is_subscribed"}
         existing = self.cached_meta(video_id) or {}
+        existing.pop("is_subscribed", None)
         self.db.execute(
             "INSERT OR REPLACE INTO video_meta(video_id,json,fetched_at) VALUES(?,?,?)",
             [video_id, json.dumps({**existing, **clean}), time.time()],

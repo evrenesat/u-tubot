@@ -27,7 +27,7 @@
   `SECTION_FIELDS` (when there is one), the docs (`docs/server.md`, `docs/policy.md`, `ai/CONTRACT.md`) and a test.
 - Client IP only via `security.client_ip` (trusted proxies; the optional `client_ip_header` counts only with the proxy secret), HTTPS detection only via `security.is_https`. Do not read X-Forwarded-For/-Proto or the client-IP header elsewhere.
 - Prompt cache key = (video, prompt key, sha256 of prompt content, language); keep it that way.
-- Verdicts are derived from shared per-video caches (triage, deep) plus the user's policy.
+- Verdicts are derived from the shared per-video deep cache, a triage cache keyed by topics and the user's own subscription state, and the user's policy. Never write `is_subscribed` into the shared `video_meta` row; it is stored per user and video.
 - Anything that reaches YouTube (yt-dlp, timedtext, audio) runs through `YoutubeGate.run` / `run_started` (`youtube.py`); never call YouTube
   directly. Never put a URL (they carry signed tokens) into a log line or exception message: classify failures with
   `classify_failure` / `classify_status` and raise `... from None`. Name the endpoint class of the request (`captions`, `metadata`,

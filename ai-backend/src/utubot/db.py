@@ -11,6 +11,8 @@ from typing import Any
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS video_meta(
   video_id TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS video_meta_channel
+  ON video_meta(json_extract(json,'$.channel_id'), fetched_at DESC);
 CREATE TABLE IF NOT EXISTS transcripts(
   video_id TEXT PRIMARY KEY, lang TEXT, source TEXT NOT NULL, text TEXT NOT NULL,
   fetched_at REAL NOT NULL, engine TEXT, model TEXT, segments TEXT, job_id TEXT);
@@ -48,6 +50,9 @@ CREATE TABLE IF NOT EXISTS insights(
 CREATE TABLE IF NOT EXISTS verdicts(
   user TEXT NOT NULL, video_id TEXT NOT NULL, policy_hash TEXT NOT NULL, json TEXT NOT NULL,
   updated_at REAL NOT NULL, PRIMARY KEY(user, video_id));
+CREATE TABLE IF NOT EXISTS user_subscriptions(
+  user TEXT NOT NULL, video_id TEXT NOT NULL, subscribed INTEGER NOT NULL, updated_at REAL NOT NULL,
+  PRIMARY KEY(user, video_id));
 CREATE TABLE IF NOT EXISTS jobs(
   id TEXT PRIMARY KEY, user TEXT NOT NULL, video_id TEXT NOT NULL, lang TEXT NOT NULL,
   translate_to TEXT, status TEXT NOT NULL, progress REAL NOT NULL DEFAULT 0, error TEXT,
@@ -317,6 +322,12 @@ class Database:
         self._add_missing_columns("cuts", CUTS_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_CLASS_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_MODE_COLUMNS)
+        # Subscription state used to be written into the shared per-video row, where one user's
+        # answer leaked into every other user's verdict. It is per user now.
+        self._conn.execute(
+            "UPDATE video_meta SET json=json_remove(json,'$.is_subscribed')"
+            " WHERE json_type(json,'$.is_subscribed') IS NOT NULL"
+        )
         # Rows written when a transcript could not be fetched: nothing may be built on a title alone.
         self._migrate_asr_cache_v4()
         self._conn.execute("DELETE FROM transcripts WHERE source=?", [METADATA_ONLY])
