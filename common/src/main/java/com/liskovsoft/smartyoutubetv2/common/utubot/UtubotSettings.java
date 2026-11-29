@@ -61,6 +61,7 @@ public class UtubotSettings {
     private static final String KEY_FILMS_CLOCK = "films_clock";
     private static final String KEY_FILMS_ADDON = "films_addon_url";
     private static final String KEY_FILMS_RD_TOKEN = "films_rd_token";
+    private static final String KEY_FILMS_FEW_STREAMS = "films_few_streams";
     private static final String KEY_FILMS_IMDB = "films_imdb_id";
     private static final String KEY_FILMS_CATALOG = "films_catalog_url";
     private static final String KEY_PENDING_PROMPT_SETS = "pending_prompt_sets";
@@ -757,6 +758,15 @@ public class UtubotSettings {
 
     public void setFilmsAddonUrl(String value) {
         mPrefs.edit().putString(KEY_FILMS_ADDON, value == null ? "" : value.trim()).apply();
+    }
+
+    /** Fewer cached streams than this make the films list also ask for the uncached ones (kept on this TV, not synced) */
+    public int getFilmsFewStreams() {
+        return Math.max(1, mPrefs.getInt(KEY_FILMS_FEW_STREAMS, UtubotRealDebridClient.FEW_STREAMS_DEFAULT));
+    }
+
+    public void setFilmsFewStreams(int value) {
+        mPrefs.edit().putInt(KEY_FILMS_FEW_STREAMS, Math.max(1, value)).apply();
     }
 
     /** The Real-Debrid token, entered on the TV and kept in these private preferences; never logged or shown. */

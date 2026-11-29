@@ -236,6 +236,10 @@ final class FilmsUi {
             flow.addView(bestChip);
         }
 
+        if (stream.isUncached()) {
+            flow.addView(chip(context, Stream.UNCACHED_NOTE_TEXT, true));
+        }
+
         if (stream.resolution > 0) {
             TextView quality = chip(context, stream.resolution == 2160 ? "4K" : stream.resolution + "p", false);
             quality.setTypeface(Typeface.DEFAULT_BOLD);

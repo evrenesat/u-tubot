@@ -78,6 +78,7 @@ public class FilmDetailsActivity extends Activity {
     private TextView mCuts;
     private ImageView mBackdrop;
     private boolean mDestroyed;
+    private boolean mFallbackAsked;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -452,8 +453,8 @@ public class FilmDetailsActivity extends Activity {
         mIo.execute(() -> {
             try {
                 UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
-                List<Stream> streams = UtubotRealDebridClient.sortedFor(client.streams(mItem.isSeries() ? UtubotRealDebridClient.TYPE_SERIES
-                        : UtubotRealDebridClient.TYPE_MOVIE, videoId), mDevice);
+                List<Stream> streams = UtubotRealDebridClient.sortedFor(client.streamsWithUncachedFallback(mItem.isSeries() ? UtubotRealDebridClient.TYPE_SERIES
+                        : UtubotRealDebridClient.TYPE_MOVIE, videoId, mSettings.getFilmsFewStreams()), mDevice);
                 mHandler.post(() -> {
                     if (!mDestroyed && videoId.equals(videoId())) {
                         onStreams(streams);
@@ -481,22 +482,34 @@ public class FilmDetailsActivity extends Activity {
         mStreams = streams;
         mStreamList.removeAllViews();
         setStreamStatus(streams.isEmpty() ? "The addon returned no playable streams." : "");
-        mPlay.setEnabled(!streams.isEmpty());
-        mCuts.setEnabled(!streams.isEmpty());
+        boolean anyCached = firstCached() != null;
+        mPlay.setEnabled(anyCached);
+        mCuts.setEnabled(anyCached);
         updatePlayLabel();
 
         for (int i = 0; i < streams.size(); i++) {
             Stream stream = streams.get(i);
-            mStreamList.addView(FilmsUi.streamRow(this, stream, i == 0, mDevice, v -> play(stream)));
+            mStreamList.addView(FilmsUi.streamRow(this, stream, i == 0 && !stream.isUncached(), mDevice, v -> play(stream)));
         }
 
-        if (!streams.isEmpty() && !mFocusEpisode) {
+        if (anyCached && !mFocusEpisode) {
             mPlay.requestFocus();
         }
     }
 
+    /** The best stream that is cached; an uncached one is never chosen by itself */
+    private Stream firstCached() {
+        for (Stream stream : mStreams) {
+            if (!stream.isUncached()) {
+                return stream;
+            }
+        }
+
+        return null;
+    }
+
     private void updatePlayLabel() {
-        if (mStreams.isEmpty() || mItem == null) {
+        if (firstCached() == null || mItem == null) {
             return;
         }
 
@@ -507,13 +520,20 @@ public class FilmDetailsActivity extends Activity {
     }
 
     private void playBest() {
-        if (!mStreams.isEmpty()) {
-            play(mStreams.get(0));
+        Stream best = firstCached();
+
+        if (best != null) {
+            play(best);
         }
     }
 
     /** Real-Debrid answers a not cached file with a "downloading" video: such a stream is passed over for the next one */
     private void play(Stream chosen) {
+        if (chosen.isUncached()) {
+            confirmDownload(chosen);
+            return;
+        }
+
         int from = Math.max(0, mStreams.indexOf(chosen));
         List<Stream> streams = new ArrayList<>(mStreams);
         UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
@@ -529,11 +549,52 @@ public class FilmDetailsActivity extends Activity {
 
                 if (pick == null) {
                     Toast.makeText(this, R.string.utubot_films_none_cached, Toast.LENGTH_LONG).show();
+                    addUncachedFallback();
                 } else {
                     open(pick);
                 }
             });
         });
+    }
+
+    /** None of the cached streams played: the uncached entries of the title are listed too, at the end and marked */
+    private void addUncachedFallback() {
+        if (mFallbackAsked) {
+            return;
+        }
+
+        mFallbackAsked = true;
+        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
+        String type = mItem.isSeries() ? UtubotRealDebridClient.TYPE_SERIES : UtubotRealDebridClient.TYPE_MOVIE;
+        String videoId = videoId();
+
+        mIo.execute(() -> {
+            List<Stream> merged = UtubotRealDebridClient.sortedFor(UtubotRealDebridClient.merge(mStreams, client.uncachedStreamsOrEmpty(type, videoId)), mDevice);
+
+            mHandler.post(() -> {
+                if (!mDestroyed && videoId.equals(videoId())) {
+                    onStreams(merged);
+                }
+            });
+        });
+    }
+
+    /** Says plainly what choosing an entry that is not on Real-Debrid does, then asks for the download */
+    private void confirmDownload(Stream stream) {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.utubot_films_uncached_title)
+                .setMessage(R.string.utubot_films_uncached_message)
+                .setPositiveButton(R.string.utubot_films_uncached_start, (dialog, which) -> mIo.execute(() -> {
+                    boolean started = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken()).startDownload(stream);
+
+                    mHandler.post(() -> {
+                        if (!mDestroyed) {
+                            Toast.makeText(this, started ? R.string.utubot_films_uncached_started : R.string.utubot_films_failed, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }))
+                .setNegativeButton(R.string.utubot_films_uncached_cancel, null)
+                .show();
     }
 
     private void open(Stream stream) {
@@ -561,11 +622,11 @@ public class FilmDetailsActivity extends Activity {
      * tolerance).
      */
     private void openCuts() {
-        if (mStreams.isEmpty() || mItem == null) {
+        if (firstCached() == null || mItem == null) {
             return;
         }
 
-        UtubotFilmPlay film = newFilm(mStreams.get(0));
+        UtubotFilmPlay film = newFilm(firstCached());
         Entry entry = mProgress.get(videoId());
         film.setReleaseDurationMs(entry != null && entry.durationMs > 0 ? entry.durationMs : UtubotFilmsCatalog.runtimeMs(mItem.runtime));
         UtubotMenu.showCuts(this, Video.fromFilm(film));

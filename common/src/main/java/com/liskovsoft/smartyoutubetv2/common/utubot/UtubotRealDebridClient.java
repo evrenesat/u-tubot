@@ -55,7 +55,91 @@ public class UtubotRealDebridClient {
      * The addon's streams for a movie, or for one episode of a series (id {@code tt0000000:season:episode}).
      */
     public List<Stream> streams(String type, String imdbId) throws IOException {
-        if (mAddonUrl.isEmpty() || imdbId == null || imdbId.trim().isEmpty()) {
+        try {
+            return parseStreams(fetch(mAddonUrl, type, imdbId));
+        } catch (JSONException e) {
+            throw new IOException("The addon answer is not a stream list");
+        }
+    }
+
+    /** The default of how few cached streams call for the uncached fallback */
+    public static final int FEW_STREAMS_DEFAULT = 3;
+    /** The Torrentio option that hides the links Real-Debrid has not cached */
+    static final String NO_DOWNLOAD_OPTION = "debridoptions=nodownloadlinks";
+    /** What the list says of an entry that only starts a download */
+    public static final String UNCACHED_NOTE = "Not on Real-Debrid yet: starts a download";
+
+    /**
+     * The cached streams first, as {@link #streams}; when there are fewer than {@code fewBelow}, a second request without the
+     * nodownloadlinks option adds the uncached entries (and only those), marked, at the end. A failed second request leaves the
+     * cached list as it is.
+     */
+    public List<Stream> streamsWithUncachedFallback(String type, String imdbId, int fewBelow) throws IOException {
+        List<Stream> cached = streams(type, imdbId);
+
+        if (cached.size() >= fewBelow) {
+            return cached;
+        }
+
+        return merge(cached, uncachedStreamsOrEmpty(type, imdbId));
+    }
+
+    /** The uncached entries of the title (marked), for a list whose cached streams were few or none played; empty when none or the call failed */
+    public List<Stream> uncachedStreamsOrEmpty(String type, String imdbId) {
+        String unrestricted = withoutNoDownloadOption(mAddonUrl);
+
+        if (unrestricted == null) {
+            return new ArrayList<>(); // the address never hid them: the first answer already had what there is
+        }
+
+        try {
+            List<Stream> extras = new ArrayList<>();
+
+            for (Stream stream : parseStreams(fetch(unrestricted, type, imdbId), true)) {
+                if (stream.isUncached()) {
+                    extras.add(stream);
+                }
+            }
+
+            return extras;
+        } catch (IOException | JSONException e) {
+            return new ArrayList<>();
+        }
+    }
+
+    /** The cached list, then the extra uncached entries not already in it, in the add-on's order */
+    public static List<Stream> merge(List<Stream> cached, List<Stream> uncached) {
+        List<Stream> merged = new ArrayList<>(cached);
+
+        for (Stream extra : uncached) {
+            boolean known = false;
+
+            for (Stream stream : merged) {
+                known |= stream.url.equals(extra.url);
+            }
+
+            if (!known) {
+                merged.add(extra);
+            }
+        }
+
+        return merged;
+    }
+
+    /** The address without the nodownloadlinks option; null when it never had it */
+    static String withoutNoDownloadOption(String addonUrl) {
+        if (!addonUrl.contains(NO_DOWNLOAD_OPTION)) {
+            return null;
+        }
+
+        String result = addonUrl.replace(NO_DOWNLOAD_OPTION + "|", "").replace("|" + NO_DOWNLOAD_OPTION, "")
+                .replace("/" + NO_DOWNLOAD_OPTION, "").replace(NO_DOWNLOAD_OPTION, "");
+
+        return stripTrailingSlash(result);
+    }
+
+    private String fetch(String addonUrl, String type, String imdbId) throws IOException {
+        if (addonUrl.isEmpty() || imdbId == null || imdbId.trim().isEmpty()) {
             throw new IOException("A stream addon address and an IMDb id are needed");
         }
 
@@ -67,7 +151,7 @@ public class UtubotRealDebridClient {
         Request request;
 
         try {
-            request = new Request.Builder().url(mAddonUrl + "/stream/" + type + "/" + imdbId.trim() + STREAM_SUFFIX).get().build();
+            request = new Request.Builder().url(addonUrl + "/stream/" + type + "/" + imdbId.trim() + STREAM_SUFFIX).get().build();
         } catch (IllegalArgumentException e) {
             throw new IOException("The stream addon address is not a valid web address");
         }
@@ -77,12 +161,10 @@ public class UtubotRealDebridClient {
                 throw new IOException("Addon returned HTTP " + response.code());
             }
 
-            return parseStreams(response.body() != null ? response.body().string() : "");
-        } catch (JSONException e) {
-            throw new IOException("The addon answer is not a stream list");
+            return response.body() != null ? response.body().string() : "";
         } catch (IOException e) {
             // Transport errors can quote the request address, which may hold the key: say only the kind of failure.
-            if (e.getMessage() != null && e.getMessage().startsWith("Addon returned")) {
+            if (e.getMessage() != null && (e.getMessage().startsWith("Addon returned") || e.getMessage().startsWith("A stream addon"))) {
                 throw e;
             }
 
@@ -91,10 +173,33 @@ public class UtubotRealDebridClient {
     }
 
     /**
+     * Asks the add-on's link for an uncached stream, which makes Real-Debrid start downloading the file. The answer is the "downloading"
+     * video, so nothing is played. True when the request was made.
+     */
+    public boolean startDownload(Stream stream) {
+        OkHttpClient client = new OkHttpClient.Builder()
+                .followRedirects(false)
+                .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .build();
+
+        try (Response response = client.newCall(new Request.Builder().url(stream.url).get().build()).execute()) {
+            return response.code() < 500;
+        } catch (IOException | IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /**
      * The streams of a Stremio addon answer ({@code {"streams": [...]}}, or a bare array). Entries without a direct address are dropped: a
      * torrent-only entry is not playable without a debrid service.
      */
     static List<Stream> parseStreams(String body) throws JSONException {
+        return parseStreams(body, false);
+    }
+
+    /** @param includeUncached keep the entries that only start a download, marked; they are dropped otherwise */
+    static List<Stream> parseStreams(String body, boolean includeUncached) throws JSONException {
         List<Stream> result = new ArrayList<>();
 
         if (body == null || body.trim().isEmpty()) {
@@ -115,7 +220,7 @@ public class UtubotRealDebridClient {
         }
 
         for (int i = 0; i < array.length(); i++) {
-            Stream stream = parseStream(array.getJSONObject(i));
+            Stream stream = parseStream(array.getJSONObject(i), includeUncached);
 
             if (stream != null) {
                 result.add(stream);
@@ -161,6 +266,10 @@ public class UtubotRealDebridClient {
     @Nullable
     public static Stream firstPlayable(List<Stream> streams, int from, PlaceholderCheck isPlaceholder, @Nullable Runnable skipped) {
         for (int i = Math.max(0, from); i < streams.size(); i++) {
+            if (streams.get(i).isUncached()) {
+                continue; // never chosen by itself
+            }
+
             if (!isPlaceholder.is(streams.get(i))) {
                 return streams.get(i);
             }
@@ -196,7 +305,7 @@ public class UtubotRealDebridClient {
     }
 
     @Nullable
-    private static Stream parseStream(JSONObject entry) {
+    private static Stream parseStream(JSONObject entry, boolean includeUncached) {
         String url = entry.optString("url", "");
 
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
@@ -207,14 +316,16 @@ public class UtubotRealDebridClient {
         String title = entry.optString("title", "");
         String label = name.isEmpty() ? title : title.isEmpty() ? name : name + " " + title;
 
-        if (isUncachedLabel(label) || isPlaceholderAddress(url)) {
+        boolean uncached = isUncachedLabel(label);
+
+        if (isPlaceholderAddress(url) || uncached && !includeUncached) {
             return null;
         }
 
         JSONObject hints = entry.optJSONObject("behaviorHints");
         long sizeBytes = hints != null ? hints.optLong("videoSize", 0) : 0;
 
-        return new Stream(label.replace('\n', ' '), url, resolutionPixels(label), sizeBytes);
+        return new Stream(label.replace('\n', ' '), url, resolutionPixels(label), sizeBytes, uncached);
     }
 
     private static int resolutionPixels(String text) {
@@ -244,16 +355,19 @@ public class UtubotRealDebridClient {
      * Streams it cannot show in colour come last. The input list is not changed.
      */
     public static List<Stream> sortedFor(List<Stream> streams, UtubotFilmFormat.Device device) {
-        List<Stream> sorted = new ArrayList<>();
+        List<Stream> cached = new ArrayList<>();
+        List<Stream> uncached = new ArrayList<>();
 
-        // Never ranked, whatever list it came from: an uncached entry only starts a download
+        // An uncached entry only starts a download: it is never ranked with the others, whatever list it came from, and goes last
         for (Stream stream : streams) {
-            if (!isUncachedLabel(stream.name) && !isPlaceholderAddress(stream.url)) {
-                sorted.add(stream);
+            if (isPlaceholderAddress(stream.url)) {
+                continue;
             }
+
+            (stream.isUncached() ? uncached : cached).add(stream);
         }
 
-        Collections.sort(sorted, (a, b) -> {
+        java.util.Comparator<Stream> order = (a, b) -> {
             int verdict = a.format.verdict(device).compareTo(b.format.verdict(device));
 
             if (verdict != 0) {
@@ -263,9 +377,13 @@ public class UtubotRealDebridClient {
             int resolution = Integer.compare(b.resolution, a.resolution);
 
             return resolution != 0 ? resolution : Long.compare(b.sizeBytes, a.sizeBytes);
-        });
+        };
 
-        return sorted;
+        Collections.sort(cached, order);
+        Collections.sort(uncached, order);
+        cached.addAll(uncached);
+
+        return cached;
     }
 
     private static String stripTrailingSlash(String url) {
@@ -288,12 +406,27 @@ public class UtubotRealDebridClient {
         /** What the name says about the picture and sound */
         public final UtubotFilmFormat format;
 
+        /** The entry only starts a Real-Debrid download: never best, never chosen by itself */
+        private final boolean mUncached;
+
         public Stream(String name, String url, int resolution, long sizeBytes) {
+            this(name, url, resolution, sizeBytes, isUncachedLabel(name));
+        }
+
+        public Stream(String name, String url, int resolution, long sizeBytes, boolean uncached) {
+            this.mUncached = uncached;
             this.name = name;
             this.url = url;
             this.resolution = resolution;
             this.sizeBytes = sizeBytes;
             this.format = UtubotFilmFormat.parse(name);
+        }
+
+        /** The marking of an uncached entry in the list */
+        public static final String UNCACHED_NOTE_TEXT = UNCACHED_NOTE;
+
+        public boolean isUncached() {
+            return mUncached;
         }
 
         public String display() {
@@ -325,7 +458,9 @@ public class UtubotRealDebridClient {
                 chips.add(formatSize(sizeBytes));
             }
 
-            return chips.isEmpty() ? display() : String.join(" · ", chips);
+            String line = chips.isEmpty() ? display() : String.join(" · ", chips);
+
+            return mUncached ? UNCACHED_NOTE + " · " + line : line;
         }
 
         public static String formatSize(long bytes) {
