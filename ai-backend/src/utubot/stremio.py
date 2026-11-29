@@ -475,6 +475,27 @@ class StremioClient:
 
         return result
 
+    async def addon_collection(self, auth_key: str) -> list[dict[str, Any]]:
+        """The raw add-on descriptors of the account, in the order Stremio shows them.
+
+        Source: stremio-core ``APIRequest::AddonCollectionGet { auth_key, update }``
+        (``src/types/api/request.rs``, serialized as ``{"type":"AddonCollectionGet","authKey",
+        "update"}``) answered with ``CollectionResponse { addons: Vec<Descriptor>, last_modified }``
+        (``src/types/api/response.rs``); a ``Descriptor`` is ``{manifest, transportUrl, flags}``.
+        """
+        result = await self._post(
+            self.cfg.addon_collection_url,
+            {"type": "AddonCollectionGet", "authKey": auth_key, "update": True},
+            limit=self.cfg.max_library_bytes,
+            too_large="The Stremio add-on list was too large.",
+        )
+        addons = result.get("addons") if isinstance(result, dict) else None
+
+        if not isinstance(addons, list):
+            raise StremioError("Stremio answered in an unexpected format.", reason="format")
+
+        return [addon for addon in addons if isinstance(addon, dict)]
+
 
 def _api_error(error: dict[str, Any]) -> str:
     """The message of a Stremio ``{"error": {"message", "code"}}`` answer, when it has one."""

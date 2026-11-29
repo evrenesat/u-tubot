@@ -434,6 +434,13 @@ class StremioConfig(BaseModel):
 
     auth_url: str = Field(default="https://api.strem.io/api/login")
     datastore_url: str = Field(default="https://api.strem.io/api/datastoreGet")
+    addon_collection_url: str = Field(default="https://api.strem.io/api/addonCollectionGet")
+    # the catalog rows of the user's add-ons (stremio_catalogs.py)
+    max_catalog_bytes: int = Field(default=2 * 1024 * 1024, ge=65536)
+    catalog_rows_ttl_s: float = Field(default=3600.0, gt=0.0)
+    catalog_page_ttl_s: float = Field(default=600.0, gt=0.0)
+    max_catalog_rows: int = Field(default=40, ge=1, le=200)
+    max_catalog_items: int = Field(default=100, ge=1, le=500)
     timeout_s: float = Field(default=20.0, gt=0.0)
     max_library_bytes: int = Field(default=8 * 1024 * 1024, ge=1024 * 1024)
     refresh_interval_s: float = Field(default=24 * 3600.0, gt=0.0)

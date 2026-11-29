@@ -56,6 +56,40 @@ public class UtubotStremioClientTest {
     }
 
     @Test
+    public void theCatalogCallsCarryTheDeviceTokenToo() throws Exception {
+        AtomicReference<String> auth = new AtomicReference<>();
+        AtomicReference<String> query = new AtomicReference<>();
+        mServer.on("/v1/films/catalog", request -> {
+            auth.set(request.headers.get("authorization"));
+
+            if (request.path.endsWith("/catalogs")) {
+                return new TinyHttpServer.Response(200, "{\"connected\":true,\"rows\":[{\"key\":\"0:movie:top\",\"title\":\"Popular - Movies\","
+                        + "\"addon\":\"Cinemeta\",\"pageable\":true},{\"key\":\"1:movie:docs\",\"title\":\"Docs\",\"addon\":\"D\",\"pageable\":false}]}");
+            }
+
+            query.set(request.query);
+            return new TinyHttpServer.Response(200, "{\"items\":[{\"id\":\"tt1\",\"type\":\"movie\",\"name\":\"One\",\"poster\":\"http://p/1.jpg\"}],\"has_more\":true}");
+        });
+
+        List<UtubotStremioClient.CatalogRow> rows = client().catalogs();
+        assertEquals("Bearer the-token", auth.get());
+        assertEquals(2, rows.size());
+        assertEquals("Popular - Movies", rows.get(0).title);
+        assertTrue(rows.get(0).pageable);
+        assertFalse(rows.get(1).pageable);
+
+        auth.set(null);
+        UtubotStremioClient.CatalogPage page = client().catalogPage("0:movie:top", 100);
+
+        assertEquals("Bearer the-token", auth.get());
+        assertTrue(query.get().contains("skip=100"));
+        assertTrue(query.get().contains("key=0%3Amovie%3Atop"));
+        assertEquals("One", page.items.get(0).name);
+        assertEquals("tt1", page.items.get(0).titleId);
+        assertTrue(page.hasMore);
+    }
+
+    @Test
     public void everyRequestCarriesTheDeviceToken() throws Exception {
         java.util.concurrent.atomic.AtomicReference<String> auth = new java.util.concurrent.atomic.AtomicReference<>();
         mServer.on("/v1/films/library", request -> {

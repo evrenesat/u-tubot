@@ -9,6 +9,9 @@ Endpoints:
 - ``POST /v1/films/stremio/login``     ``{"email","password"}`` -> sign in, keep the auth key.
 - ``POST /v1/films/stremio/import``    read the library, map it, keep it, return the items and the counts.
 - ``GET  /v1/films/library``           the kept library: items, Stremio's Continue watching, counts.
+- ``GET  /v1/films/catalogs``          the catalog rows of the user's Stremio add-ons (``stremio_catalogs``).
+- ``GET  /v1/films/catalog``           one page of a row (``key``, ``skip``, ``genre``): posters and ``has_more``.
+- ``POST /v1/films/catalogs/refresh``  read the add-on collection again.
 - ``GET  /v1/films/stremio/status``    ``{"set":true|false}`` whether the account is connected.
 """
 
@@ -20,7 +23,9 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .stremio import StremioClient
+from .stremio_catalogs import FilmsCatalogs
 from .stremio_library import STREMIO_SECRET, FilmsLibrary
+from .urlguard import system_resolver
 
 MAX_EMAIL_CHARS = 254
 MAX_PASSWORD_CHARS = 512
@@ -32,9 +37,14 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
     current_user = d.current_user
     secrets = svc.secrets
     library = FilmsLibrary(svc)
+    catalogs = FilmsCatalogs(svc)
 
     def client() -> StremioClient:
-        return StremioClient(svc.cfg.films.stremio, transport=svc.stremio_transport)
+        return StremioClient(
+            svc.cfg.films.stremio,
+            transport=svc.stremio_transport,
+            resolver=svc.stremio_resolver or system_resolver,
+        )
 
     def refused(reason: str) -> int:
         return STATUS_BY_REASON.get(reason, 502)
@@ -99,6 +109,35 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
                 return stremio_error(exc)
 
         return {"connected": True, **stored}
+
+    @app.get("/v1/films/catalogs")
+    async def films_catalogs(user=Depends(current_user)) -> dict[str, Any]:
+        """The catalog rows of the user's Stremio add-ons, in Stremio's order (cached; see `stremio_catalogs`)."""
+        if not catalogs.connected(user.name):
+            return {"connected": False, "rows": []}
+        try:
+            rows = await catalogs.rows(user.name)
+        except Exception as exc:  # noqa: BLE001
+            return stremio_error(exc)
+        return {"connected": True, "rows": [row.public() for row in rows]}
+
+    @app.get("/v1/films/catalog")
+    async def films_catalog_page(
+        key: str, skip: int = 0, genre: str = "", user=Depends(current_user)
+    ) -> dict[str, Any]:
+        """One page of a catalog row: its posters, and whether more follow (`skip` is how many the TV already has)."""
+        if not catalogs.connected(user.name):
+            return JSONResponse({"error": "Connect your Stremio account first."}, status_code=400)
+        try:
+            return await catalogs.page(user.name, key, skip, genre)
+        except Exception as exc:  # noqa: BLE001
+            return stremio_error(exc)
+
+    @app.post("/v1/films/catalogs/refresh")
+    async def films_catalogs_refresh(user=Depends(current_user)) -> dict[str, Any]:
+        """Read the add-on collection again at the next request."""
+        catalogs.refresh(user.name)
+        return {"ok": True}
 
     @app.get("/v1/films/stremio/status")
     async def stremio_status(user=Depends(current_user)) -> dict[str, bool]:

@@ -26,6 +26,8 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
+import com.liskovsoft.smartyoutubetv2.common.utubot.TinyHttpServer;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 
@@ -138,5 +140,78 @@ public class BrowsePresenterFilmsEntryTest {
 
         assertNull(Shadows.shadowOf(mView).getNextStartedActivity());
         assertTrue(true);
+    }
+
+    @Test
+    public void theAddonCatalogRowsFollowTheLibraryRowsInStremiosOrderAndTheSearchTileIsLast() throws Exception {
+        TinyHttpServer server = new TinyHttpServer();
+
+        try {
+            server.on("/v1/films/library", request -> new TinyHttpServer.Response(200, "{\"connected\":false,\"items\":[],\"continue\":[]}"));
+            server.on("/v1/films/catalog", request -> {
+                if (request.path.endsWith("/catalogs")) {
+                    return new TinyHttpServer.Response(200, "{\"connected\":true,\"rows\":["
+                            + "{\"key\":\"0:movie:top\",\"title\":\"Popular - Movies\",\"addon\":\"Cinemeta\",\"pageable\":true},"
+                            + "{\"key\":\"0:series:top\",\"title\":\"Popular - Series\",\"addon\":\"Cinemeta\",\"pageable\":false}]}");
+                }
+
+                return new TinyHttpServer.Response(200, "{\"items\":[{\"id\":\"tt" + (request.query.contains("skip=0") ? "11" : "22")
+                        + "\",\"type\":\"movie\",\"name\":\"Poster\",\"poster\":\"\"}],\"has_more\":true}");
+            });
+            UtubotSettings.instance(mView).setUrl("http://127.0.0.1:" + server.getPort());
+            UtubotSettings.instance(mView).setToken("tok");
+            library();
+
+            mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+            awaitTitle(UtubotFilmsBrowse.ROW_SEARCH);
+
+            java.util.List<String> titles = new ArrayList<>();
+
+            for (VideoGroup group : mView.updatesSince(0)) {
+                if (group.getTitle() != null && !"Films".equals(group.getTitle()) && !titles.contains(group.getTitle())) {
+                    titles.add(group.getTitle());
+                }
+            }
+
+            assertEquals(Arrays.asList(UtubotFilmsBrowse.ROW_CONTINUE, UtubotFilmsBrowse.ROW_MOVIES, UtubotFilmsBrowse.ROW_SERIES,
+                    "Popular - Movies", "Popular - Series", UtubotFilmsBrowse.ROW_SEARCH), titles);
+
+            // Scrolling to the end of an add-on row appends its next page to the same row
+            VideoGroup row = mView.lastTitle("Popular - Movies", 1);
+            Video last = row.getVideos().get(0);
+            int before = mView.updateCount();
+            mPresenter.onScrollEnd(last);
+            long deadline = System.currentTimeMillis() + 5_000;
+
+            while (mView.updateCount() == before && System.currentTimeMillis() < deadline) {
+                ShadowLooper.idleMainLooper();
+                Thread.sleep(20);
+            }
+
+            VideoGroup appended = mView.updatesSince(before).get(0);
+            assertEquals("Popular - Movies", appended.getTitle());
+            assertEquals("tt22", appended.getVideos().get(0).filmCard.id);
+            assertEquals(row.getId(), appended.getId());
+        } finally {
+            server.stop();
+            UtubotSettings.instance(mView).setUrl("");
+            UtubotSettings.instance(mView).setToken("");
+        }
+    }
+
+    private void awaitTitle(String title) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 8_000;
+
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper();
+
+            if (mView.lastTitle(title, 1) != null) {
+                return;
+            }
+
+            Thread.sleep(20);
+        }
+
+        throw new AssertionError("the rows did not load: " + title);
     }
 }
