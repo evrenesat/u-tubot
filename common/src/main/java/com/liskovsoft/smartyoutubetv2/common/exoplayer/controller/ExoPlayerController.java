@@ -170,7 +170,7 @@ public class ExoPlayerController implements Player.EventListener {
             Video video = getVideo();
 
             if (trackType == C.TRACK_TYPE_VIDEO && UtubotPlayerLog.isEnabled()) {
-                UtubotPlayerLog.event("player.format", format.sampleMimeType + " " + format.codecs + " " + format.width + "x" + format.height);
+                UtubotPlayerLog.event("player.format", TrackSelectorUtil.playbackLine(format));
             }
 
             if (trackType == C.TRACK_TYPE_VIDEO && video != null && video.isFilm()) {

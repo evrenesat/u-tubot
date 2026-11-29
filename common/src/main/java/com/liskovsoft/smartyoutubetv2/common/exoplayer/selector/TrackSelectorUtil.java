@@ -197,6 +197,16 @@ public class TrackSelectorUtil {
         return format.bitrate == Format.NO_VALUE || bitrateMB == 0 ? "" : Helpers.formatFloat(bitrateMB);
     }
 
+    /**
+     * The chosen format for the player log: mime, codecs, resolution and the bitrate, so a 4K stall can be traced to a too-high stream
+     */
+    public static String playbackLine(Format format) {
+        String bitrate = buildBitrateString(format);
+
+        return format.sampleMimeType + " " + format.codecs + " " + format.width + "x" + format.height
+                + (bitrate.isEmpty() ? "" : " " + bitrate);
+    }
+
     public static String codecNameShort(String codecNameFull) {
         if (codecNameFull == null) {
             return null;
