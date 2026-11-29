@@ -600,7 +600,8 @@ def prune_old_versions(
     # With no count and no paired-TV versions there is nothing to base pruning on: keep everything (as before).
     if keep <= 0 and not keep_versions:
         return []
-    kept: set[tuple[int, int, int]] = set()
+    # The newest version on disk is the one the channel serves: never delete it, whatever `keep` says.
+    kept: set[tuple[int, int, int]] = {max(by_version)} if by_version else set()
     if keep > 0:
         for version in sorted(by_version, reverse=True)[:keep]:
             kept.add(version)
