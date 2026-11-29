@@ -1,0 +1,75 @@
+package com.liskovsoft.smartyoutubetv2.common.utubot;
+
+import com.liskovsoft.smartyoutubetv2.common.app.models.search.MediaServiceSearchTagProvider;
+import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
+import com.liskovsoft.smartyoutubetv2.common.prefs.SearchData;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Robolectric;
+import org.robolectric.annotation.Config;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28)
+public class UtubotSearchRouteTest {
+    @Test
+    public void filmsSearchesFilmsAndEverySectionElseSearchesYouTube() {
+        assertEquals(UtubotSearchRoute.Target.FILMS, UtubotSearchRoute.forSection(UtubotFilmsSection.ID, true));
+        assertEquals(UtubotSearchRoute.Target.YOUTUBE, UtubotSearchRoute.forSection(UtubotFilmsSection.ID, false));
+
+        for (int section = 0; section < UtubotFilmsSection.ID; section++) {
+            assertEquals(UtubotSearchRoute.Target.YOUTUBE, UtubotSearchRoute.forSection(section, true));
+        }
+
+        assertEquals(UtubotSearchRoute.Target.YOUTUBE, UtubotSearchRoute.forSection(-1, true));
+    }
+
+    @Test
+    public void ourOwnEngineListensWithoutThePlatformSpeechService() {
+        assertTrue(UtubotSearchRoute.canListen(SearchData.SPEECH_RECOGNIZER_UTUBOT, false));
+        assertFalse(UtubotSearchRoute.canListen(SearchData.SPEECH_RECOGNIZER_SYSTEM, false));
+        assertTrue(UtubotSearchRoute.canListen(SearchData.SPEECH_RECOGNIZER_SYSTEM, true));
+    }
+
+    @Test
+    public void aMicPressStartsOneRecordingOnTheSearchScreenAndATypedSearchStartsNone() {
+        CountingView view = Robolectric.buildActivity(CountingView.class).setup().get();
+        SearchPresenter presenter = SearchPresenter.instance(view);
+        presenter.setView(view);
+
+        presenter.startVoice();
+
+        assertEquals(1, view.voiceStarts);
+        assertEquals(0, view.searches);
+
+        presenter.onFinish();
+        presenter.startSearch(null);
+
+        assertEquals(1, view.voiceStarts);
+        assertEquals(1, view.searches);
+    }
+
+    public static class CountingView extends android.app.Activity implements SearchView {
+        int voiceStarts;
+        int searches;
+
+        @Override public void updateSearch(VideoGroup group) { }
+        @Override public void clearSearch() { }
+        @Override public void clearSearchTags() { }
+        @Override public void removeSearchTag(Tag tag) { }
+        @Override public void setTagsProvider(MediaServiceSearchTagProvider provider) { }
+        @Override public void showProgressBar(boolean show) { }
+        @Override public void startSearch(String searchText) { searches++; }
+        @Override public String getSearchText() { return null; }
+        @Override public void startVoiceRecognition() { voiceStarts++; }
+        @Override public void finishReally() { }
+    }
+}

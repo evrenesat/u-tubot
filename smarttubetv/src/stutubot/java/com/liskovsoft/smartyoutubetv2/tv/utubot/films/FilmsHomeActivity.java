@@ -23,6 +23,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.liskovsoft.smartyoutubetv2.common.R;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog.Item;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
@@ -63,6 +65,7 @@ public class FilmsHomeActivity extends Activity {
     private boolean mKeyPressed;
     private boolean mFocusOnRetry;
     private boolean mDestroyed;
+    private boolean mStartedForVoice;
     private ModernVoiceSearch mVoice;
     private TextView mMicButton;
     private static final int REQUEST_VOICE = 1;
@@ -96,12 +99,23 @@ public class FilmsHomeActivity extends Activity {
 
         buildHeader();
         setupVoice();
+        mStartedForVoice = getIntent().getBooleanExtra(UtubotFilmsBrowse.EXTRA_VOICE, false);
         mContinueSlot = slot();
         mMyListSlot = slot();
         mResultsSlot = slot();
 
         if (settings.getFilmsAddonUrl().isEmpty()) {
             setStatus(getString(R.string.utubot_films_no_addon));
+        }
+
+        if (getIntent().hasExtra(UtubotFilmsBrowse.EXTRA_VOICE)) {
+            // Opened from a search press: the field is ready for typing
+            mSearch.requestFocus();
+        }
+
+        if (mStartedForVoice) {
+            // The press that opened this screen was on a mic button: one recording starts now
+            mVoice.start();
         }
 
         loadRow(UtubotRealDebridClient.TYPE_MOVIE, UtubotFilmsCatalog.POPULAR, "Popular films", true);
@@ -388,6 +402,16 @@ public class FilmsHomeActivity extends Activity {
         });
     }
 
+    /** The other path stays one press away: the same words, searched on YouTube */
+    private View searchYouTubeEntry(String text) {
+        TextView entry = FilmsUi.button(this, getString(R.string.utubot_films_search_youtube), FilmsUi.BODY_SP,
+                v -> SearchPresenter.instance(this).startSearch(text));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(FilmsUi.dp(this, FilmsUi.MARGIN), FilmsUi.dp(this, 8), 0, 0);
+        entry.setLayoutParams(params);
+        return entry;
+    }
+
     private void showSearchError(String text) {
         if (mDestroyed) {
             return;
@@ -414,6 +438,9 @@ public class FilmsHomeActivity extends Activity {
         mResultsSlot.addView(FilmsUi.rowHeader(this, "Search results for \"" + text + "\""));
         View row = row(cards(found, true));
         mResultsSlot.addView(row);
+        mResultsSlot.addView(searchYouTubeEntry(text));
+        // The first result owns the focus; a row loading later never takes it away
+        mInitialFocusDone = true;
         focusFirstCard(row);
     }
 

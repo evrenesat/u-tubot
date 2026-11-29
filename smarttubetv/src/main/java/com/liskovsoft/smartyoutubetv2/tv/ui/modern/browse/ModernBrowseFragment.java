@@ -34,7 +34,6 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.errors.ErrorFragmentData;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
-import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.YTSignInPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.AccountSelectionPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.QuickTogglePresenter;
@@ -150,9 +149,8 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
         mRail.setListener(this);
         root.addView(mRail);
 
-        View.OnClickListener search = v -> SearchPresenter.instance(getContext()).startSearch(null);
-        mTopBar.findViewById(R.id.modern_top_bar_mic).setOnClickListener(search);
-        mTopBar.findViewById(R.id.modern_top_bar_search).setOnClickListener(search);
+        mTopBar.findViewById(R.id.modern_top_bar_mic).setOnClickListener(v -> mPresenter.onTopBarSearch(true));
+        mTopBar.findViewById(R.id.modern_top_bar_search).setOnClickListener(v -> mPresenter.onTopBarSearch(false));
         mTopBar.findViewById(R.id.modern_top_bar_language).setOnClickListener(v -> LanguageSettingsPresenter.instance(getContext()).show());
         mTopBar.findViewById(R.id.modern_top_bar_quick_toggle).setOnClickListener(v -> {
             QuickTogglePresenter.instance(getContext()).onClick();
