@@ -247,6 +247,10 @@ async def describe_scenes(
             error = "the vision request took too long"
         elapsed = round(time.monotonic() - started, 3)
         seconds.append(elapsed)
+        if not seen:
+            log.warning(
+                "watched grid %s not seen after %.1fs: %s", row.grid_filename, elapsed, error
+            )
         records.append(
             {
                 "grid_filename": row.grid_filename,

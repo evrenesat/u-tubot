@@ -1583,3 +1583,46 @@ class TestForbiddenTranscriptFallback:
         assert r.status_code == 200, r.text
         doc = await wait_ready(cuts_env, request_id, wait_ms=2000)
         assert doc["state"] == "dismissed"
+
+
+class TestModelChoice:
+    """A request may name another alias on purpose; the default stays the configured model."""
+
+    async def test_default_uses_the_configured_model(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        r = await post_cut(cuts_env, preset="cut-demo")
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["cut"]["model"] == "cutmodel"
+        assert {c["model"] for c in cuts_env.llm.calls} == {"cutmodel"}
+
+    async def test_unlisted_model_is_refused(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        r = await post_cut(cuts_env, preset="cut-demo", model="cloudmodel")
+        assert r.status_code == 400
+        assert not cuts_env.llm.calls
+
+    async def test_listed_model_is_used_without_fallback(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.llm.cuts = LLMTask(model="cutmodel", fallback=["backup"])
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        r = await post_cut(cuts_env, preset="cut-demo", model="cloudmodel")
+        assert r.status_code == 200, r.text
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["state"] == "ready"
+        assert doc["cut"]["model"] == "cloudmodel"
+        assert {c["model"] for c in cuts_env.llm.calls} == {"cloudmodel"}
+
+    async def test_configured_model_name_needs_no_listing(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        r = await post_cut(cuts_env, preset="cut-demo", model="cutmodel")
+        assert r.status_code == 200, r.text
+
+    async def test_cuts_of_a_reused_model_still_show_ready(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        r = await post_cut(cuts_env, preset="cut-demo")
+        await wait_ready(cuts_env, r.json()["request_id"])
+        cuts_env.cfg.llm.cuts = LLMTask(model="localmodel")
+        cuts_env.cfg.cuts.reuse_models = ["cutmodel"]
+        listing = (await cuts_env.client.get(f"/v1/videos/{VID}/cuts")).json()
+        demo = next(p for p in listing["presets"] if p["id"] == "cut-demo")
+        assert demo["state"] == "ready"

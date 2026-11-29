@@ -1623,6 +1623,7 @@ def create_app(
             rebuild=body.rebuild,
             adjust_from=body.adjust_from,
             channel_id=meta.channel_id,
+            model=body.model,
         )
         return {"request_id": row["id"], "state": row["state"]}
 

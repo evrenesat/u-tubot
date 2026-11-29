@@ -19,6 +19,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -66,6 +67,25 @@ log = logging.getLogger("utubot.cuts")
 
 # Stages this feature writes into the job report (the captions pipeline writes the others).
 STAGE_TRANSCRIPT = "transcript"
+# The alias one request names on purpose (a cloud model, say), set while its build runs.
+CUT_MODEL: ContextVar[str | None] = ContextVar("cut_model", default=None)
+
+
+def cuts_task(cfg: Config) -> LLMTask | None:
+    """The `[llm.cuts]` task, with the request's own alias and no fallback chain when it named one."""
+    task = cfg.llm.cuts
+    model = CUT_MODEL.get()
+    if task is None or not model:
+        return task
+    return task.model_copy(update={"model": model, "fallback": []})
+
+
+def cuts_model(cfg: Config) -> str:
+    """The model a cut is built with and cached under: the request's alias, else `[llm.cuts]`."""
+    task = cuts_task(cfg)
+    return task.model if task else ""
+
+
 STAGE_MODEL = "model"
 STAGE_CHECKING = "checking"
 STAGE_MAP = "map"  # long videos: excerpt i of n (detail `done`, `of`)
@@ -1408,7 +1428,7 @@ class CutService:
         # a normal build releases the slot while it yields to a prime build and re-acquires it, so
         # the release in `_build`'s finally must not double-count a slot that was given up.
         self._watched_held: dict[str, bool] = {}
-        self.engine = CutEngine(cfg.cuts, lambda: cfg.llm.cuts, llm)
+        self.engine = CutEngine(cfg.cuts, lambda: cuts_task(cfg), llm)
         self._tasks: dict[str, asyncio.Task] = {}
         # One build in flight per cache key: a second request with the same key waits on the
         # leader's future instead of calling the model again (shared builds, plan v2).
@@ -1665,6 +1685,20 @@ class CutService:
                 await self._acquire_watched(release_slot_request_id, trace)
         return waited
 
+    def _known_models(self) -> list[str]:
+        """The configured cuts model first, then the earlier ones whose cuts still count as ready."""
+        model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
+        return [model, *self.cfg.cuts.reuse_models]
+
+    def _validate_model(self, model: str | None) -> str | None:
+        """The alias a request names, kept only when it differs from the server's and is allowed."""
+        model = (model or "").strip() or None
+        if model is None or model == (self.cfg.llm.cuts.model if self.cfg.llm.cuts else None):
+            return None
+        if model not in self.cfg.cuts.choosable_models:
+            raise CutRefused(f"The model {model} is not available for cuts here.", status=400)
+        return model
+
     def _validate_prompt(self, prompt: str | None) -> str | None:
         if prompt is None:
             return None
@@ -1856,6 +1890,7 @@ class CutService:
         rebuild: bool = False,
         adjust_from: str | None = None,
         channel_id: str | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """Queue a cut. Exactly one of `preset` / `prompt`; `await_prompt` creates an empty
         request the phone fills later. An identical active request is returned as-is.
@@ -1876,6 +1911,7 @@ class CutService:
             refetch = rebuild  # a film's refetch is a rebuild: new subtitles, no stored cut
         else:
             adjust_from = None
+        model = self._validate_model(model)
         prompt = self._validate_prompt(prompt)
         if prompt is not None and preset is not None:
             raise CutRefused("A cut takes a preset or a description, not both.", status=400)
@@ -1892,7 +1928,7 @@ class CutService:
         if await_prompt and preset is not None:
             raise CutRefused("A request that waits for a description cannot name a preset.")
         existing = self._active_same(
-            user, video_id, preset, prompt, await_prompt, chosen_mode, force, refetch
+            user, video_id, preset, prompt, await_prompt, chosen_mode, force, refetch, model
         )
         if existing is not None:
             if not await_prompt:
@@ -1914,6 +1950,7 @@ class CutService:
             klass=klass,
             channel_id=channel_id,
             adjust_from=adjust_from,
+            model=model,
         )
         if not await_prompt:
             row = self._row(request_id)
@@ -1938,6 +1975,7 @@ class CutService:
         message: str | None = None,
         channel_id: str | None = None,
         adjust_from: str | None = None,
+        model: str | None = None,
     ) -> str:
         """Insert a request and its job row; the caller decides whether to start the build."""
         klass = klass or NORMAL
@@ -1957,8 +1995,8 @@ class CutService:
         self.db.execute(
             "INSERT INTO cut_requests(id,user,video_id,source,preset_id,prompt,state,job_id,"
             "created_at,updated_at,mode,source_kind,source_key,release_key,release_duration_ms,"
-            "force,klass,mode_rule,channel_id,refetch,adjust_from)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "force,klass,mode_rule,channel_id,refetch,adjust_from,model)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 request_id,
                 user,
@@ -1981,6 +2019,7 @@ class CutService:
                 channel_id,
                 1 if refetch else 0,
                 adjust_from,
+                model,
             ],
         )
         origin = events.current_origin()
@@ -1997,6 +2036,8 @@ class CutService:
             "await_prompt": await_prompt,
             "mode": chosen_mode,
         }
+        if model:
+            detail["model"] = model
         if message:
             detail["message"] = message
         self.jobs.events.record(
@@ -2018,31 +2059,35 @@ class CutService:
         mode: str = "quick",
         force: bool = False,
         refetch: bool = False,
+        model: str | None = None,
     ) -> dict[str, Any] | None:
-        """An active request for the same cut: a forced or refetching one never joins another kind."""
+        """An active request for the same cut: a forced or refetching one never joins another kind,
+        nor does one that names its own model."""
         states = (*BUILDING_STATES, "waiting")
         marks = ",".join("?" * len(states))
         where = (
             f"user=? AND video_id=? AND force=? AND mode=? AND state IN ({marks})"
             f" AND refetch={1 if refetch else 0}"
         )
+        where += " AND model=?" if model else " AND model IS NULL"
+        own = [model] if model else []
         if await_prompt:
             row = self.db.one(
                 f"SELECT * FROM cut_requests WHERE {where} AND preset_id IS NULL"
                 " AND prompt IS NULL ORDER BY created_at DESC LIMIT 1",
-                [user, video_id, 1 if force else 0, mode, *states],
+                [user, video_id, 1 if force else 0, mode, *states, *own],
             )
         elif prompt is not None:
             row = self.db.one(
                 f"SELECT * FROM cut_requests WHERE {where} AND prompt=?"
                 " ORDER BY created_at DESC LIMIT 1",
-                [user, video_id, 1 if force else 0, mode, *states, prompt],
+                [user, video_id, 1 if force else 0, mode, *states, *own, prompt],
             )
         else:
             row = self.db.one(
                 f"SELECT * FROM cut_requests WHERE {where} AND preset_id=?"
                 " ORDER BY created_at DESC LIMIT 1",
-                [user, video_id, 1 if force else 0, mode, *states, preset],
+                [user, video_id, 1 if force else 0, mode, *states, *own, preset],
             )
         return dict(row) if row else None
 
@@ -2469,11 +2514,12 @@ class CutService:
         film = self.film(video_id)
         if film is None or mode != "quick":
             return {}
-        model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
+        models = self._known_models()
         rows = self.db.all(
             "SELECT video_id, release_key FROM cuts WHERE source_kind=? AND source_key=?"
-            " AND video_id!=? AND model=? AND mode=? AND preset_id=? ORDER BY created_at DESC LIMIT 1",
-            [SOURCE_KIND_FILM, film.key, video_id, model, mode, prompt.id],
+            f" AND video_id!=? AND model IN ({','.join('?' * len(models))}) AND mode=?"
+            " AND preset_id=? ORDER BY created_at DESC LIMIT 1",
+            [SOURCE_KIND_FILM, film.key, video_id, *models, mode, prompt.id],
         )
         if not rows:
             return {}
@@ -2487,6 +2533,7 @@ class CutService:
         """The stored cut for this preset, unless the transcript or the `[llm.cuts]` model
         changed since it was built."""
         model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
+        models = self._known_models()
         if isinstance(prompt, Prompt):
             saved = prompt
             preset_id, instruction = prompt.id, prompt.template
@@ -2498,12 +2545,13 @@ class CutService:
         duration = self.duration_s(video_id)
         target_s = self.target_for(preset_id, duration, instruction, saved)
         row = self.db.one(
-            "SELECT json, transcript_hash FROM cuts WHERE video_id=? AND version=? AND model=?"
-            " AND mode=? ORDER BY created_at DESC LIMIT 1",
-            [video_id, self._version(preset_id, instruction, target_s), model, mode],
+            "SELECT json, transcript_hash FROM cuts WHERE video_id=? AND version=?"
+            f" AND model IN ({','.join('?' * len(models))})"
+            " AND mode=? ORDER BY (model=?) DESC, created_at DESC LIMIT 1",
+            [video_id, self._version(preset_id, instruction, target_s), *models, mode, model],
         )
         if row is None:
-            return self._release_sibling_cut(video_id, preset_id, saved, instruction, model, mode)
+            return self._release_sibling_cut(video_id, preset_id, saved, instruction, models, mode)
         transcript = self.transcripts.cached(video_id)
         if transcript is not None and transcript.segments:
             if transcript_hash(transcript.segments) != row["transcript_hash"]:
@@ -2516,7 +2564,7 @@ class CutService:
         preset_id: str | None,
         saved: Prompt | None,
         instruction: str,
-        model: str,
+        models: list[str],
         mode: str,
     ) -> dict[str, Any] | None:
         """A film's cut built for another release of the same title, when the two lengths agree.
@@ -2530,9 +2578,9 @@ class CutService:
         match = "preset_id=?" if preset_id else "prompt=? AND preset_id IS NULL"
         rows = self.db.all(
             "SELECT video_id, version, json, release_duration_ms FROM cuts WHERE source_kind=?"
-            f" AND source_key=? AND video_id!=? AND model=? AND mode=? AND {match}"
-            " ORDER BY created_at DESC LIMIT 20",
-            [SOURCE_KIND_FILM, film.key, video_id, model, mode, preset_id or instruction],
+            f" AND source_key=? AND video_id!=? AND model IN ({','.join('?' * len(models))})"
+            f" AND mode=? AND {match} ORDER BY created_at DESC LIMIT 20",
+            [SOURCE_KIND_FILM, film.key, video_id, *models, mode, preset_id or instruction],
         )
         tolerance = self.cfg.cuts.release_duration_tolerance_ms
         for row in rows:
@@ -2599,12 +2647,13 @@ class CutService:
         film, other = self.film(video_id), self.film(other_id)
         if film is None or other is None or other.key != film.key or other_id == video_id:
             return None
-        model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
+        models = self._known_models()
         match = "preset_id=?" if preset_id else "prompt=? AND preset_id IS NULL"
         row = self.db.one(
             "SELECT video_id, json, release_key FROM cuts WHERE video_id=? AND source_kind=?"
-            f" AND model=? AND mode=? AND {match} ORDER BY created_at DESC LIMIT 1",
-            [other_id, SOURCE_KIND_FILM, model, mode, preset_id or prompt],
+            f" AND model IN ({','.join('?' * len(models))}) AND mode=? AND {match}"
+            " ORDER BY created_at DESC LIMIT 1",
+            [other_id, SOURCE_KIND_FILM, *models, mode, preset_id or prompt],
         )
         return dict(row) if row else None
 
@@ -2919,6 +2968,7 @@ class CutService:
         trace = events.JobTrace(row["job_id"], self.jobs.events)
         token = events.bind(trace)
         class_token = bind_class(row.get("klass"))
+        model_token = CUT_MODEL.set(row.get("model") or None)
         klass = normalize_class(row.get("klass"))
         seat_taken = False
         with feature_run() as run:
@@ -2952,6 +3002,7 @@ class CutService:
                 log.warning("cut %s failed", request_id, exc_info=True)
                 self._fail(request_id, row["job_id"], "The cut could not be built; try again.")
             finally:
+                CUT_MODEL.reset(model_token)
                 unbind_class(class_token)
                 events.unbind(token)
                 self._release_watched(request_id)
@@ -3038,7 +3089,7 @@ class CutService:
         saved = next((p for p in self.presets(row["user"]) if p.id == preset_id), None)
         target_s = self.target_for(preset_id, duration_s, instruction, saved)
         version = self._version(preset_id, instruction, target_s)
-        model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
+        model = cuts_model(self.cfg)
         cache_key = self._cache_key(video_id, version, model, thash)
         hit = self.db.one("SELECT json FROM cuts WHERE cache_key=?", [cache_key])
         if hit is not None and not (film is not None and row.get("refetch")):
@@ -4053,5 +4104,10 @@ class CutEngine:
                 }
             )
         return await self.llm.chat_json(
-            task, messages, priority=INTERACTIVE, klass=klass, feature=task.feature
+            task,
+            messages,
+            model=CUT_MODEL.get(),
+            priority=INTERACTIVE,
+            klass=klass,
+            feature=task.feature,
         )

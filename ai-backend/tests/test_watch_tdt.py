@@ -39,7 +39,7 @@ class TestDescribeAnswer:
         assert scene.kind == "screen" and scene.visual_summary
         assert scene.seen
 
-    def test_rejects_an_unknown_kind_and_long_text(self):
+    def test_rejects_an_unknown_kind(self):
         with pytest.raises(DescribeFormatError):
             parse_description(
                 {
@@ -49,15 +49,21 @@ class TestDescribeAnswer:
                     "same_as_previous": False,
                 }
             )
-        with pytest.raises(DescribeFormatError):
-            parse_description(
-                {
-                    "visual_summary": "x" * 241,
-                    "kind": "other",
-                    "on_screen_text": "",
-                    "same_as_previous": False,
-                }
-            )
+
+    def test_long_text_is_shortened_at_a_word_not_rejected(self):
+        words = "a woman steers the boat along the muddy river while people cook"
+        scene = parse_description(
+            {
+                "visual_summary": " ".join([words] * 8),
+                "kind": "other",
+                "on_screen_text": "y" * 400,
+                "same_as_previous": False,
+            }
+        )
+        assert len(scene.visual_summary) <= 240
+        assert scene.visual_summary.endswith("…")
+        assert scene.visual_summary[:-1].rstrip().endswith(("river", "boat", "cook", "woman"))
+        assert len(scene.on_screen_text) == 160 and scene.seen
 
 
 class TestTdt:

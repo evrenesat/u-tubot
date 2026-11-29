@@ -61,6 +61,19 @@ class SceneAnalysis:
     content: list[dict[str, Any]] = field(default_factory=list)
 
 
+def clip_text(text: str, limit: int) -> str:
+    """`text` cut at a word boundary to at most `limit` characters.
+
+    Local vision models write past the asked length; the scene is still seen, so a long summary
+    is shortened instead of rejected (a rejection costs a second model call that fails the same way).
+    """
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    head, space, _ = cut.rpartition(" ")
+    return (head if space and head else cut).rstrip(" ,;:.") + "…"
+
+
 def parse_description(data: Any) -> SceneAnalysis:
     """The vision model's JSON answer as one scene, or `DescribeFormatError` naming the problem."""
     if not isinstance(data, dict):
@@ -69,8 +82,7 @@ def parse_description(data: Any) -> SceneAnalysis:
     if not isinstance(summary, str) or not summary.strip():
         raise DescribeFormatError("'visual_summary' is missing or empty")
     summary = " ".join(summary.split())
-    if len(summary) > SUMMARY_MAX_CHARS:
-        raise DescribeFormatError(f"'visual_summary' is longer than {SUMMARY_MAX_CHARS} characters")
+    summary = clip_text(summary, SUMMARY_MAX_CHARS)
     kind = str(data.get("kind") or "").strip().lower()
     if kind not in KINDS:
         raise DescribeFormatError(f"'kind' must be one of {', '.join(KINDS)}")
@@ -80,10 +92,7 @@ def parse_description(data: Any) -> SceneAnalysis:
     if not isinstance(on_screen, str):
         raise DescribeFormatError("'on_screen_text' must be a string")
     on_screen = " ".join(on_screen.split())
-    if len(on_screen) > ON_SCREEN_MAX_CHARS:
-        raise DescribeFormatError(
-            f"'on_screen_text' is longer than {ON_SCREEN_MAX_CHARS} characters"
-        )
+    on_screen = clip_text(on_screen, ON_SCREEN_MAX_CHARS)
     same = data.get("same_as_previous")
     if not isinstance(same, bool):
         raise DescribeFormatError("'same_as_previous' must be true or false")

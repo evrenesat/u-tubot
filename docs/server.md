@@ -584,7 +584,10 @@ the video facts). `GET|PUT|DELETE /v1/cut-channels` edit them.
   the slot is taken.
   A grid/video cache is invalidated by a new video file or a transcript change, not by a preset.
   The watched editor reuses the target-length rank selection of Quick (the model is asked for a
-  target and the server drops the lowest-ranked parts until it fits).
+  target and the server drops the lowest-ranked parts until it fits). When the answer is still under
+  the length band after the one retry, a Watched build accepts it at `[cuts.watched]
+  short_accept_frac` (0.75) of the target and records a warning; below that it refuses. A scene
+  description longer than the asked 240 characters is shortened at a word, not rejected.
 - **Watched failures offer Quick.** Over 20 % unseen scenes, a busy/absent vision endpoint, an
   over-limit video, low disk, a too-slow estimate (over `describe_s_per_grid_max` per grid) or
   the 1-hour build deadline fail the request with a plain reason; the request carries
@@ -627,7 +630,22 @@ test set (6 hand-marked transcripts and 19 requests, must-keep/must-skip spans, 
     uv run python scripts/cut_bench.py                           # every alias the endpoint serves
 
 The key is read from the named environment variable and never logged. Past measurements live in
-`ai-backend/fixtures/cuts/` (the 2026-11-20 pick: `fast`, with `fast-instruct` as fallback).
+`ai-backend/fixtures/cuts/` (the 2026-11-20 pick: `fast`; the 2026-11-29 local-engine
+measurement, the production switch and the table of what to expect: `CHOICE-2026-11-29.md`).
+
+The bench sends what the backend sends (`max_tokens` 2500, `reasoning_effort` none) and stops the
+run when an answer comes from an engine that is not a local one (the gateway's `X-Modelgate-Engine`
+header against `LOCAL_ENGINES`; `--local-engine NAME` adds one), so an eval never scores a cloud
+model by accident. `--allow-cloud` scores a cloud model on purpose. `--real-db COPY.sqlite --real
+VIDEO_ID:PRESET[,PRESET]` runs real transcripts of a read-only copy of the server database (no
+marks: read length, parts, failures and time).
+
+**Local by default, cloud on purpose.** `[llm.cuts]` names a local-only alias and has no cloud
+fallback; so does `[llm.cuts_vision]`. A cut request may name another alias in `model`
+(`POST /v1/videos/{id}/cuts`) when `[cuts] choosable_models` lists it; that request runs on it with
+no fallback and its cut is stored and cached under that model, apart from the default one. The
+admin's per-feature override of the `cuts` feature still replaces the default model. After the
+default model changes, `[cuts] reuse_models` keeps the cuts an earlier model made showing as ready.
 
 ## Processed videos
 

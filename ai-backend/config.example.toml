@@ -169,7 +169,8 @@ max_tokens = 2000
 # Director's cuts (skip timelines picked by a model) need an explicit alias here — there is no
 # default, and without this table every cuts route reports "not configured". Quality matters:
 # pick the alias with the best score from the offline test set (ai-backend/scripts/cut_bench.py,
-# scores recorded in ai-backend/fixtures/cuts/).
+# scores recorded in ai-backend/fixtures/cuts/). Keep this alias local (no cloud target or fallback):
+# cloud is a choice per request (`[cuts] choosable_models`), never a silent fallback.
 # [llm.cuts]
 # model = "worker"                 # the alias as the provider serves it
 # provider = "local"               # optional
@@ -209,6 +210,9 @@ max_tokens = 2000
 # max_keep_frac = 0.95             # a typed prompt without a target keeping more is refused
 #                                  # ("nothing to cut"); named presets have no upper guard
 # map_max_keep_frac = 0.9          # on a long video cut by map/reduce, a preset with no target keeps at most this share
+# choosable_models = []            # aliases a cut request may name in `model` besides [llm.cuts].model (a cloud
+#                                  # model on purpose, for that one request, with no fallback); empty = none
+# reuse_models = []                # earlier [llm.cuts].model values whose stored cuts still show as ready
 # max_active_per_user = 2          # cuts building at the same time per user; more wait in line
 # max_queued_per_user = 100        # only a runaway queue beyond this is refused
 # default_wait_ms = 3000           # a cuts GET waits this long for a build before answering
@@ -313,6 +317,7 @@ max_tokens = 2000
 # carry_forward_scenes = 2         # previous visual summaries carried into the next request
 # describe_context_chars = 4000    # hard character limit for the recent transcript block
 # max_unseen_frac = 0.2            # above this share of unseen scenes the build refuses
+# short_accept_frac = 0.75         # an answer still under the length band after the retry is accepted at this share of the target
 # max_input_tokens = 48000         # watched editor prompt budget
 # snap_s = 1.0                     # kept boundaries may move outward this far to a real cut
 # silent_unit_min_s = 4.0          # a silent stretch at least this long becomes an id unit

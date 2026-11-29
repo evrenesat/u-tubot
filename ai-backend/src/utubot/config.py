@@ -296,6 +296,9 @@ class WatchedCutsConfig(BaseModel):
     carry_forward_scenes: int = Field(2, ge=0)
     describe_context_chars: int = Field(4000, ge=1)
     max_unseen_frac: float = Field(0.2, ge=0.0, le=1.0)
+    # A watched answer still below the length band after the one retry is accepted when it keeps at
+    # least this share of the target (a 4 min cut for a 5 min ask beats a failed build).
+    short_accept_frac: float = Field(0.75, gt=0.0, le=1.0)
     max_input_tokens: int = Field(48000, ge=1)
     snap_s: float = Field(1.0, ge=0)
     silent_unit_min_s: float = Field(4.0, ge=0)
@@ -412,6 +415,12 @@ class CutsConfig(BaseModel):
     # long cache lifetime: the client serves the menu from them and re-validates with If-None-Match,
     # which the list answers 304 for when nothing changed (offline-first, issue 146).
     cache_max_age_s: int = 900
+    # Aliases a cut request may name in `model` besides `[llm.cuts].model`: a way to pick a cloud
+    # model on purpose for one request. Empty means only the configured model can be used.
+    choosable_models: list[str] = Field(default_factory=list)
+    # Earlier `[llm.cuts].model` values whose stored cuts still show as ready after the model is
+    # switched (the cut stays the one that model made; a new build uses the current model).
+    reuse_models: list[str] = Field(default_factory=list)
     watched: WatchedCutsConfig = Field(default_factory=WatchedCutsConfig)
 
     @model_validator(mode="after")
