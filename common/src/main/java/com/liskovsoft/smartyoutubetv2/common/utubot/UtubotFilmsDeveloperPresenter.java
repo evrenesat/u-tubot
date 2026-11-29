@@ -17,7 +17,6 @@ import com.liskovsoft.smartyoutubetv2.common.utils.SimpleEditDialog;
  */
 public class UtubotFilmsDeveloperPresenter extends BasePresenter<Void> {
     public static final String FILMS_ACTIVITY = "com.liskovsoft.smartyoutubetv2.tv.utubot.films.FilmDetailsActivity";
-    public static final String HOME_ACTIVITY = "com.liskovsoft.smartyoutubetv2.tv.utubot.films.FilmsHomeActivity";
     public static final String EXTRA_TYPE = "type";
     public static final String EXTRA_ID = "id";
 
@@ -43,7 +42,6 @@ public class UtubotFilmsDeveloperPresenter extends BasePresenter<Void> {
                         mSettings::setFilmsRealDebridToken, true)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_imdb), dash(mSettings.getFilmsImdbId()),
                 option -> edit(R.string.utubot_films_imdb, R.string.utubot_films_imdb_hint, mSettings::getFilmsImdbId, mSettings::setFilmsImdbId, false)));
-        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_browse), option -> openHome()));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_list), option -> openFilms()));
         dialog.showDialog(context.getString(R.string.utubot_films_open));
     }
@@ -59,12 +57,6 @@ public class UtubotFilmsDeveloperPresenter extends BasePresenter<Void> {
         return new Intent().setClassName(getContext(), FILMS_ACTIVITY)
                 .putExtra(EXTRA_TYPE, UtubotRealDebridClient.TYPE_MOVIE)
                 .putExtra(EXTRA_ID, mSettings.getFilmsImdbId());
-    }
-
-    private void openHome() {
-        Context context = getContext();
-        AppDialogPresenter.instance(context).closeDialog();
-        context.startActivity(new Intent().setClassName(context, HOME_ACTIVITY));
     }
 
     private void openFilms() {

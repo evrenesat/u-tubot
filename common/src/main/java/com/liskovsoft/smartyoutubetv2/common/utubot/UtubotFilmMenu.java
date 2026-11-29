@@ -36,7 +36,7 @@ public final class UtubotFilmMenu {
         List<Entry> entries = new ArrayList<>();
         UtubotFilmCard film = card.filmCard;
 
-        if (film == null || "search".equals(film.type)) {
+        if (film == null || "search".equals(film.type) || UtubotFilmsBrowse.TYPE_SEARCH_YOUTUBE.equals(film.type)) {
             return entries;
         }
 

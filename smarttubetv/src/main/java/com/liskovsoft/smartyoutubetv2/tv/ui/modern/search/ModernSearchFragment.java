@@ -43,6 +43,7 @@ import com.liskovsoft.smartyoutubetv2.tv.ui.modern.browse.ModernRowsView;
 import com.liskovsoft.smartyoutubetv2.tv.ui.modern.common.ModernColorScheme;
 import com.liskovsoft.smartyoutubetv2.tv.ui.modern.common.ModernSpinner;
 import com.liskovsoft.smartyoutubetv2.tv.ui.modern.common.ModernTheme;
+import com.liskovsoft.smartyoutubetv2.tv.ui.search.SearchShown;
 import com.liskovsoft.smartyoutubetv2.tv.ui.modern.widgets.ModernCardPresenter;
 
 import java.util.ArrayList;
@@ -167,6 +168,7 @@ public class ModernSearchFragment extends Fragment implements SearchView {
 
     @Override
     public void onPause() {
+        SearchShown.onPause(mPresenter);
         super.onPause();
         mVoice.stop();
     }
@@ -190,6 +192,7 @@ public class ModernSearchFragment extends Fragment implements SearchView {
             mPresenter.onViewResumed();
         }
         mIsFragmentCreated = false;
+        SearchShown.onResume(getView(), mPresenter);
     }
 
     @Override
