@@ -6,6 +6,13 @@
 - Tests: `BrowsePresenterFilmsEntryTest` (rows at once with no activity, their order, a poster opens the details, the search tile, a long press), `:common:testStutubotDebugUnitTest` and `:smarttubetv:assembleStutubotDebug` pass.
 - Emulator (real ai-backend, paired TV, Stremio HTTP fixtures): `/tmp/utubot-films/shots9/b-1-films-focused-rows.png` (one focus on Films shows Continue watching and the library), `b-3b.png` (the search tile). One OK on a poster started `FilmDetailsActivity`.
 - Posters are portrait 2:3 cards (`ModernVideoCard.setThumbSize`, `VideoCardPresenter`), without the u·tubot Summary symbol; the rail item has the movie icon (`ModernIcons`). A library card says Film or Series under the title (the stored library has no year).
+## 2026-11-29 (uncached Real-Debrid streams as a marked fallback, #330 follow-up)
+
+- The films list asks the add-on for cached streams first (the address still carries `debridoptions=nodownloadlinks`). When fewer than `films_few_streams` (this TV's preference, default 3) come back, a second request without that option adds only the entries Real-Debrid has not cached; when none of the cached streams plays, the same extra request is made then. `UtubotRealDebridClient.streamsWithUncachedFallback`, `uncachedStreamsOrEmpty`, `merge`, `withoutNoDownloadOption`. A failed second request keeps the cached list.
+- They come last, marked "Not on Real-Debrid yet: starts a download" (`Stream.isUncached`, the chip in the list and the prefix of `chipsLine`), never "Best" and never chosen by Play, by next/previous episode or by the cuts picker (`firstPlayable` skips them). `sortedFor` ranks cached and uncached separately.
+- Choosing one asks first: "Real-Debrid has to download this one first. It plays when the download is ready ... Start the download now, then press it again later." Yes asks the add-on's link once (`startDownload`), which makes Real-Debrid add the torrent; the answer is the downloading video, so nothing plays.
+- Progress, checked: Real-Debrid's REST API `GET /rest/1.0/torrents` lists the account's torrents with `status`, `progress` (0-100) and `hash`; the hash is in the add-on's resolve link (`.../resolve/realdebrid/<key>/<hash>/...`), so a progress line is possible with the user's RD token. Not built here: it needs a poll loop and a screen to show it, and nothing in this change could be proved against the real service.
+- Tests: `UtubotRealDebridClientTest` (merge, order, marking, threshold, second request, failed second request, option removal, never auto-chosen).
 
 ## 2026-11-29 (Stremio sync with no button, What's new loads, no uncached Real-Debrid streams, #328 part a, #330)
 

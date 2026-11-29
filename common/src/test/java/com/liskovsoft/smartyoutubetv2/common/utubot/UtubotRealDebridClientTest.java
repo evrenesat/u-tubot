@@ -185,30 +185,113 @@ public class UtubotRealDebridClientTest {
         assertFalse(UtubotRealDebridClient.isUncachedLabel("The Big Download 2160p"));
     }
 
+    private static final UtubotFilmFormat.Device ANY_TV = new UtubotFilmFormat.Device() {
+        @Override
+        public boolean decodes(UtubotFilmFormat.Codec codec) {
+            return true;
+        }
+
+        @Override
+        public boolean decodesDolbyVision() {
+            return false;
+        }
+
+        @Override
+        public boolean displaysHdr10() {
+            return true;
+        }
+    };
+
     @Test
-    public void anUncachedEntryFromAnyListIsNeverRankedBest() {
+    public void anUncachedEntryIsNeverRankedBestAndGoesLast() {
         Stream uncached = new Stream("[RD download] 4k", "https://t.example/u", 2160, 90_000_000_000L);
         Stream cached = new Stream("[RD+] 1080p", "https://t.example/c", 1080, 4_000_000_000L);
 
-        List<Stream> sorted = UtubotRealDebridClient.sortedFor(java.util.Arrays.asList(uncached, cached), new UtubotFilmFormat.Device() {
-            @Override
-            public boolean decodes(UtubotFilmFormat.Codec codec) {
-                return true;
-            }
+        List<Stream> sorted = UtubotRealDebridClient.sortedFor(java.util.Arrays.asList(uncached, cached), ANY_TV);
 
-            @Override
-            public boolean decodesDolbyVision() {
-                return false;
-            }
-
-            @Override
-            public boolean displaysHdr10() {
-                return true;
-            }
-        });
-
-        assertEquals(1, sorted.size());
+        assertEquals(2, sorted.size());
         assertEquals("https://t.example/c", sorted.get(0).url);
+        assertTrue(sorted.get(1).isUncached());
+    }
+
+    private static final String FEW = "{\"streams\":[{\"name\":\"Torrentio [RD+] 1080p\",\"title\":\"Movie.1080p\",\"url\":\"https://t.example/resolve/c\"}]}";
+    private static final String ALL = "{\"streams\":["
+            + "{\"name\":\"Torrentio [RD download] 4k\",\"title\":\"Movie.2160p.REMUX\",\"url\":\"https://t.example/resolve/u1\"},"
+            + "{\"name\":\"Torrentio [RD+] 1080p\",\"title\":\"Movie.1080p\",\"url\":\"https://t.example/resolve/c\"},"
+            + "{\"name\":\"Torrentio [RD download] 720p\",\"title\":\"Movie.720p\",\"url\":\"https://t.example/resolve/u2\"}]}";
+
+    private void serveHidingAndShowing(AtomicReference<String> paths) {
+        mServer.on("/", request -> {
+            paths.set((paths.get() == null ? "" : paths.get() + ";") + request.path);
+
+            return new TinyHttpServer.Response(200, request.path.contains("nodownloadlinks") ? FEW : ALL);
+        });
+    }
+
+    @Test
+    public void fewCachedStreamsAddTheUncachedOnesAtTheEndMarked() throws Exception {
+        AtomicReference<String> paths = new AtomicReference<>();
+        serveHidingAndShowing(paths);
+        UtubotRealDebridClient client = new UtubotRealDebridClient(base() + "/debridoptions=nodownloadlinks|realdebrid=K", "");
+
+        List<Stream> list = UtubotRealDebridClient.sortedFor(client.streamsWithUncachedFallback("movie", "tt1", 3), ANY_TV);
+
+        assertEquals(3, list.size());
+        assertFalse(list.get(0).isUncached());
+        assertTrue(list.get(1).isUncached() && list.get(2).isUncached());
+        assertTrue(list.get(1).chipsLine().startsWith("Not on Real-Debrid yet: starts a download"));
+        assertFalse(list.get(0).chipsLine().contains("Not on Real-Debrid"));
+        assertEquals("/debridoptions=nodownloadlinks%7Crealdebrid=K/stream/movie/tt1.json;/realdebrid=K/stream/movie/tt1.json", paths.get());
+    }
+
+    @Test
+    public void enoughCachedStreamsMakeNoSecondRequest() throws Exception {
+        AtomicReference<String> paths = new AtomicReference<>();
+        serveHidingAndShowing(paths);
+        UtubotRealDebridClient client = new UtubotRealDebridClient(base() + "/debridoptions=nodownloadlinks|realdebrid=K", "");
+
+        List<Stream> list = client.streamsWithUncachedFallback("movie", "tt1", 1);
+
+        assertEquals(1, list.size());
+        assertEquals("/debridoptions=nodownloadlinks%7Crealdebrid=K/stream/movie/tt1.json", paths.get());
+    }
+
+    @Test
+    public void aFailedSecondRequestKeepsTheCachedList() throws Exception {
+        AtomicReference<String> paths = new AtomicReference<>();
+        mServer.on("/", request -> request.path.contains("nodownloadlinks") ? new TinyHttpServer.Response(200, FEW) : new TinyHttpServer.Response(500, "x"));
+        UtubotRealDebridClient client = new UtubotRealDebridClient(base() + "/debridoptions=nodownloadlinks|realdebrid=K", "");
+
+        assertEquals(1, client.streamsWithUncachedFallback("movie", "tt1", 3).size());
+    }
+
+    @Test
+    public void theOptionIsRemovedFromEveryPlaceItCanSit() {
+        assertEquals("https://h/realdebrid=K", UtubotRealDebridClient.withoutNoDownloadOption("https://h/debridoptions=nodownloadlinks|realdebrid=K"));
+        assertEquals("https://h/realdebrid=K", UtubotRealDebridClient.withoutNoDownloadOption("https://h/realdebrid=K|debridoptions=nodownloadlinks"));
+        assertEquals("https://h", UtubotRealDebridClient.withoutNoDownloadOption("https://h/debridoptions=nodownloadlinks"));
+        assertEquals(null, UtubotRealDebridClient.withoutNoDownloadOption("https://h/realdebrid=K"));
+    }
+
+    @Test
+    public void theMergeKeepsTheCachedOrderAndDropsDuplicates() {
+        Stream a = new Stream("[RD+] a", "https://t/a", 1080, 0);
+        Stream u = new Stream("[RD download] u", "https://t/u", 2160, 0);
+
+        List<Stream> merged = UtubotRealDebridClient.merge(java.util.Arrays.asList(a), java.util.Arrays.asList(u, a));
+
+        assertEquals(2, merged.size());
+        assertEquals("https://t/a", merged.get(0).url);
+        assertTrue(merged.get(1).isUncached());
+    }
+
+    @Test
+    public void anUncachedEntryIsNeverChosenByTheAutomaticPick() {
+        Stream u = new Stream("[RD download] u", "https://t/u", 2160, 0);
+        Stream c = new Stream("[RD+] c", "https://t/c", 1080, 0);
+
+        assertEquals(null, UtubotRealDebridClient.firstPlayable(java.util.Arrays.asList(u), 0, s -> false, null));
+        assertEquals("https://t/c", UtubotRealDebridClient.firstPlayable(java.util.Arrays.asList(u, c), 0, s -> false, null).url);
     }
 
     @Test

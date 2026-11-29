@@ -81,6 +81,11 @@
     <string name="utubot_films_subtitles_delay_internet_only">The delay works on subtitles from the internet. Pick one first.</string>
     <string name="utubot_films_streams_loading">Loading streams</string>
     <string name="utubot_films_not_cached">Not cached on Real-Debrid yet, trying the next stream</string>
+    <string name="utubot_films_uncached_title">Not on Real-Debrid yet</string>
+    <string name="utubot_films_uncached_message">Real-Debrid has to download this one first. It plays when the download is ready, which can take a few minutes or much longer. Start the download now, then press it again later.</string>
+    <string name="utubot_films_uncached_start">Start download</string>
+    <string name="utubot_films_uncached_cancel">Cancel</string>
+    <string name="utubot_films_uncached_started">Real-Debrid is downloading it. Press it again when it is ready.</string>
     <string name="utubot_films_none_cached">None of the streams is cached on Real-Debrid yet</string>
     <string name="utubot_films_next_loading">Loading the next episode</string>
     <plurals name="utubot_films_hint">

@@ -32,6 +32,7 @@ DEVICE_ONLY = {
     "films_skips",
     "films_imdb_id",
     "films_catalog_url",
+    "films_few_streams",
 }
 
 
