@@ -247,6 +247,7 @@ class Services:
     device_settings: Any = None
     secrets: Any = None
     stremio_transport: Any = None
+    stremio_resolver: Any = None
     build: buildinfo.Build = field(default_factory=buildinfo.detect)
 
 
@@ -263,6 +264,7 @@ def build_services(
     films_transport: httpx.AsyncBaseTransport | None = None,
     films_resolver: Resolver = system_resolver,
     stremio_transport: httpx.AsyncBaseTransport | None = None,
+    stremio_resolver: Resolver = system_resolver,
 ) -> Services:
     db = Database(cfg.db_path)
     ledger = LedgerService(db, cfg.ledger.keep_days)
@@ -346,6 +348,7 @@ def build_services(
         secrets=secret_store,
         device_reports=DeviceReports(cfg.reports, db),
         stremio_transport=stremio_transport,
+        stremio_resolver=stremio_resolver,
     )
 
 

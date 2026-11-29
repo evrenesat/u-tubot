@@ -257,6 +257,12 @@ max_tokens = 2000
 # [films.stremio]
 # auth_url = "https://api.strem.io/api/login"
 # datastore_url = "https://api.strem.io/api/datastoreGet"
+# addon_collection_url = "https://api.strem.io/api/addonCollectionGet"   # the user's installed add-ons
+# catalog_rows_ttl_s = 3600        # the add-on catalog rows are read again this often (or on a refresh)
+# catalog_page_ttl_s = 600         # a page of a catalog is kept this long
+# max_catalog_rows = 40            # at most this many catalog rows are offered
+# max_catalog_items = 100          # at most this many posters of one page
+# max_catalog_bytes = 2097152      # an add-on's catalog answer is held to this size
 # timeout_s = 20.0
 # max_library_bytes = 8388608      # the library answer is held to this size
 # refresh_interval_s = 86400       # the stored library is read again this often (and after each web import)

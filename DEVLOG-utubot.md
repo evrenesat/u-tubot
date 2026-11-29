@@ -1,3 +1,10 @@
+## 2026-11-29 (the Stremio add-on catalog rows in Films, #328 part c)
+
+- Source of the categories: the owner's own Stremio add-on collection. The server reads it with the stored auth key (`addonCollectionGet`, stremio-core `APIRequest::AddonCollectionGet`) and serves each add-on's catalog rows (`/v1/films/catalogs`, pages at `/v1/films/catalog`); details in `ai-backend/DEVLOG.md`. Cinemeta's Popular, New and Featured arrive by type, in Stremio's order, followed by any other add-on's catalogs.
+- TV: `UtubotFilmsCatalogRows` loads the first page of each row in order, each row drawn as it arrives after the library rows; scrolling to the end of a row asks for the next page by how many posters the TV has (`BrowsePresenter.continueFilmsCatalog`); the search tile closes the section. Rows are kept for five minutes. A failed list says so in one plain line; a row whose add-on does not answer is left out. Details and streams still use the configured stream add-on.
+- Tests: `UtubotFilmsCatalogRowsTest`, `UtubotStremioClientTest` (the token on the catalog calls), `BrowsePresenterFilmsEntryTest` (order, paging into the same row).
+- Genre filters: the server returns each row's genres and accepts `genre`; the TV shows each catalog's default (a required genre starts on its first option). A genre picker is not built.
+
 ## 2026-11-29 (Films is a real section of the main browse screen, #328 part b)
 
 - Cause of the second press: the rail item was an "app" (`openSectionApp`) that started `FilmsHomeActivity`; the section page behind it had nothing to show. Now Films is a `TYPE_ROW` section like the YouTube ones: focusing the rail item draws its rows at once (`BrowsePresenter.updateFilmsRows`): Continue watching first, then the library by type (Movies, Series), then a Search tile that opens the films search screen. The rows come from this TV's copy of the server's library (`UtubotFilmsBrowse`), and are drawn again when the no-button sync round changed it; a failed round shows its one plain line.

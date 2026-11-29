@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 
 import okhttp3.ConnectionPool;
 import okhttp3.Dns;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -29,6 +30,8 @@ public class UtubotStremioClient {
     public static final String TYPE_MOVIE = "movie";
     public static final String TYPE_SERIES = "series";
     private static final String LIBRARY_PATH = "/v1/films/library";
+    private static final String CATALOGS_PATH = "/v1/films/catalogs";
+    private static final String CATALOG_PATH = "/v1/films/catalog";
     private static final String API_PREFIX = "/v1/films/stremio";
     private static final int TIMEOUT_MS = 20_000;
     private static final int POOL_MAX_IDLE = 5;
@@ -45,6 +48,86 @@ public class UtubotStremioClient {
     /** Whether the owner's Stremio account is connected on the backend */
     public boolean status() throws IOException {
         return parseStatus(get("/status"));
+    }
+
+    /** The catalog rows of the owner's Stremio add-ons, in Stremio's order (`GET /v1/films/catalogs`, read by the server from the account's add-on collection) */
+    public List<CatalogRow> catalogs() throws IOException {
+        Request request;
+
+        try {
+            request = new Request.Builder().url(mBaseUrl + CATALOGS_PATH).get().build();
+        } catch (IllegalArgumentException e) {
+            throw new IOException("The backend address is not a valid web address");
+        }
+
+        try {
+            JSONArray rows = new JSONObject(send(request)).optJSONArray("rows");
+            List<CatalogRow> result = new ArrayList<>();
+
+            for (int i = 0; rows != null && i < rows.length(); i++) {
+                JSONObject row = rows.getJSONObject(i);
+                result.add(new CatalogRow(row.getString("key"), row.optString("title", ""), row.optString("addon", ""),
+                        row.optBoolean("pageable", false)));
+            }
+
+            return result;
+        } catch (JSONException e) {
+            throw new IOException("The backend answer is not readable");
+        }
+    }
+
+    /** One page of a catalog row (`GET /v1/films/catalog`): {@code skip} is how many posters the TV already has */
+    public CatalogPage catalogPage(String key, int skip) throws IOException {
+        HttpUrl url = HttpUrl.parse(mBaseUrl + CATALOG_PATH);
+
+        if (url == null) {
+            throw new IOException("The backend address is not a valid web address");
+        }
+
+        Request request = new Request.Builder().url(url.newBuilder().addQueryParameter("key", key)
+                .addQueryParameter("skip", String.valueOf(skip)).build()).get().build();
+
+        try {
+            JSONObject root = new JSONObject(send(request));
+            JSONArray items = root.optJSONArray("items");
+            List<ImportedItem> posters = new ArrayList<>();
+
+            for (int i = 0; items != null && i < items.length(); i++) {
+                JSONObject item = items.getJSONObject(i);
+                posters.add(new ImportedItem(item.getString("id"), item.optString("type", TYPE_MOVIE), item.getString("id"),
+                        item.optString("name", ""), item.optString("poster", ""), 0, 0, 0, false, 0));
+            }
+
+            return new CatalogPage(posters, root.optBoolean("has_more", false));
+        } catch (JSONException e) {
+            throw new IOException("The backend answer is not readable");
+        }
+    }
+
+    /** One catalog row of an add-on: its key (the server's own name for it), title, the add-on and whether it has more pages */
+    public static final class CatalogRow {
+        public final String key;
+        public final String title;
+        public final String addon;
+        public final boolean pageable;
+
+        public CatalogRow(String key, String title, String addon, boolean pageable) {
+            this.key = key;
+            this.title = title;
+            this.addon = addon;
+            this.pageable = pageable;
+        }
+    }
+
+    /** The posters of one page and whether more follow */
+    public static final class CatalogPage {
+        public final List<ImportedItem> items;
+        public final boolean hasMore;
+
+        public CatalogPage(List<ImportedItem> items, boolean hasMore) {
+            this.items = items;
+            this.hasMore = hasMore;
+        }
     }
 
     /** The mapped library and the counts; reads Stremio now and keeps the result on the server */

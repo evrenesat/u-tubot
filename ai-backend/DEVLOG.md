@@ -1,3 +1,10 @@
+## 2026-11-29 (the catalog rows of the user's Stremio add-ons, #328 part c)
+
+- `stremio.py` `StremioClient.addon_collection`: `POST https://api.strem.io/api/addonCollectionGet` `{"type":"AddonCollectionGet","authKey","update":true}` (stremio-core `APIRequest::AddonCollectionGet`, `src/types/api/request.rs`; the answer is `CollectionResponse { addons: Vec<Descriptor { manifest, transportUrl, flags }>, lastModified }`, `response.rs`). The descriptors carry the manifests, so no extra manifest fetch.
+- `stremio_catalogs.py` (`FilmsCatalogs`): rows in Stremio's order (add-ons as listed, catalogs as each manifest lists them), a catalog that requires a non-genre extra left out, a required genre defaulting to its first option, pages read from `{base}/catalog/{type}/{id}[/genre=..&skip=..].json` through the address guard, IMDb ids only, rows and pages cached with a refresh. Routes `GET /v1/films/catalogs`, `GET /v1/films/catalog`, `POST /v1/films/catalogs/refresh`. Config `[films.stremio]` `addon_collection_url`, `catalog_rows_ttl_s`, `catalog_page_ttl_s`, `max_catalog_rows`, `max_catalog_items`, `max_catalog_bytes`.
+- Catalog source: the account's own add-on collection (Cinemeta and any other add-on the owner installed). Fixture: Cinemeta's public manifest, recorded once from https://v3-cinemeta.strem.io/manifest.json (`tests/fixtures/cinemeta_manifest.json`).
+- Tests: `tests/test_stremio_catalogs.py`.
+
 ## 2026-11-29 (Stremio library kept on the server, #324)
 
 - `stremio_library.py` (`FilmsLibrary`): per-user table `films_library` (additive; `db.py`), written by `POST /v1/films/stremio/import` and by a refresh loop started in the app lifespan (`[films.stremio] refresh_interval_s` 24 h, `refresh_check_s` 1 h; a failed refresh logs the class or the plain message and keeps the stored copy). `GET /v1/films/library` serves it; a connected account never read is read on the first GET; signing in again forgets it.

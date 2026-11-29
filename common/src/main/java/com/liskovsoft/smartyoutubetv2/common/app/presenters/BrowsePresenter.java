@@ -62,6 +62,8 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.SectionFilterData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBrowseCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalogRows;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsLibrarySync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
@@ -104,6 +106,9 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      * after the viewer left the Inbox, without a network call on every rail move. Package-private so a test can force a check.
      */
     static final long INBOX_BADGE_REFRESH_MS = 5_000;
+    /** The Films catalog rows are read again when the section opens after this long */
+    private static final long FILMS_CATALOGS_FRESH_MS = 5 * 60_000;
+    private static final String FILMS_CATALOGS_NOTICE = "Your Stremio add-on catalogs could not be loaded. They will be tried again.";
     @SuppressLint("StaticFieldLeak")
     private static BrowsePresenter sInstance;
     private final List<BrowseSection> mSections;
@@ -134,6 +139,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      */
     private boolean mIsChannelContent;
     private BrowseSection mCurrentSection;
+    /** The Films section's add-on catalog rows loaded so far, in Stremio's order (see UtubotFilmsCatalogRows) */
+    private final List<UtubotFilmsCatalogRows.Loaded> mFilmsCatalogRows = new ArrayList<>();
+    private final Map<Integer, UtubotFilmsCatalogRows.Row> mFilmsCatalogByGroup = new HashMap<>();
+    private long mFilmsCatalogsLoadedAtMs;
+    private boolean mFilmsCatalogsDone;
     private Video mCurrentVideo;
     private long mLastUpdateTimeMs = -1;
     /** The caller's unread inbox count, last known from the backend: the Inbox rail's badge while the Inbox is not open */
@@ -1589,7 +1599,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                 .subscribeOn(io.reactivex.schedulers.Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(outcome -> {
-                    if (getView() == null || mCurrentSection == null || mCurrentSection.getId() != UtubotFilmsSection.ID) {
+                    if (getView() == null || !isFilmsSectionShown()) {
                         return;
                     }
 
@@ -1601,6 +1611,104 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                 }, error -> Log.e(TAG, "Films sync failed: %s", error.getMessage()));
 
         mActions.add(sync);
+        loadFilmsCatalogs(section, appContext);
+    }
+
+    private boolean isFilmsSectionShown() {
+        return mCurrentSection != null && mCurrentSection.getId() == UtubotFilmsSection.ID;
+    }
+
+    private UtubotFilmsCatalogRows.Source filmsCatalogSource(Context appContext) {
+        UtubotSettings settings = UtubotSettings.instance(appContext);
+        UtubotStremioClient client = new UtubotStremioClient(settings.getUrl(), settings.getToken());
+
+        return new UtubotFilmsCatalogRows.Source() {
+            @Override
+            public List<UtubotStremioClient.CatalogRow> rows() throws java.io.IOException {
+                return client.catalogs();
+            }
+
+            @Override
+            public UtubotStremioClient.CatalogPage page(String key, int skip) throws java.io.IOException {
+                return client.catalogPage(key, skip);
+            }
+        };
+    }
+
+    /**
+     * The rows of the add-ons' catalogs, in Stremio's order, each drawn as its first page arrives; rows kept from an earlier open are
+     * drawn at once and read again when they are older than a few minutes. The search tile comes last.
+     */
+    private void loadFilmsCatalogs(BrowseSection section, Context appContext) {
+        if (!UtubotSettings.instance(appContext).isConfigured() || System.currentTimeMillis() - mFilmsCatalogsLoadedAtMs < FILMS_CATALOGS_FRESH_MS) {
+            return;
+        }
+
+        mFilmsCatalogsLoadedAtMs = System.currentTimeMillis();
+        List<UtubotFilmsCatalogRows.Loaded> fresh = new ArrayList<>();
+        Disposable load = io.reactivex.Observable.<UtubotFilmsCatalogRows.Loaded>create(emitter -> {
+            UtubotFilmsCatalogRows.loadAll(filmsCatalogSource(appContext), loaded -> {
+                if (!emitter.isDisposed()) {
+                    emitter.onNext(loaded);
+                }
+            });
+            emitter.onComplete();
+        })
+                .subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(loaded -> {
+                    if (getView() == null || !isFilmsSectionShown()) {
+                        return;
+                    }
+
+                    if (fresh.isEmpty()) {
+                        // The rows of an earlier open make way for the fresh ones, at the end of the library rows
+                        mFilmsCatalogRows.clear();
+                        mFilmsCatalogByGroup.clear();
+                        mFilmsCatalogsDone = false;
+                        showFilmsRows(section);
+                    }
+
+                    fresh.add(loaded);
+                    mFilmsCatalogRows.add(loaded);
+                    mFilmsCatalogByGroup.put(loaded.row.groupId, loaded.row);
+                    getView().updateSection(filmsCatalogGroup(section, loaded));
+                }, error -> {
+                    Log.e(TAG, "Films catalogs failed: %s", error.getMessage());
+                    mFilmsCatalogsLoadedAtMs = 0;
+
+                    if (getView() != null && isFilmsSectionShown()) {
+                        MessageHelpers.showLongMessage(getContext(), FILMS_CATALOGS_NOTICE);
+                        finishFilmsRows(section);
+                    }
+                }, () -> {
+                    if (getView() != null && isFilmsSectionShown()) {
+                        finishFilmsRows(section);
+                    }
+                });
+
+        mActions.add(load);
+    }
+
+    private VideoGroup filmsCatalogGroup(BrowseSection section, UtubotFilmsCatalogRows.Loaded loaded) {
+        VideoGroup row = VideoGroup.from(new ArrayList<>(loaded.cards), section, -1);
+        row.setId(loaded.row.groupId);
+        row.setTitle(loaded.row.title);
+
+        return row;
+    }
+
+    /** The search tile closes the section, after the last add-on row */
+    private void finishFilmsRows(BrowseSection section) {
+        if (mFilmsCatalogsDone) {
+            return;
+        }
+
+        mFilmsCatalogsDone = true;
+        VideoGroup search = VideoGroup.from(new ArrayList<>(Collections.singletonList(UtubotFilmsBrowse.searchCard(getContext()))), section, -1);
+        search.setId(search.hashCode());
+        search.setTitle(UtubotFilmsBrowse.ROW_SEARCH);
+        getView().updateSection(search);
     }
 
     private void showFilmsRows(BrowseSection section) {
@@ -1618,10 +1726,45 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             getView().updateSection(row);
         }
 
-        VideoGroup search = VideoGroup.from(new ArrayList<>(Collections.singletonList(UtubotFilmsBrowse.searchCard(getContext()))), section, -1);
-        search.setId(search.hashCode());
-        search.setTitle(UtubotFilmsBrowse.ROW_SEARCH);
-        getView().updateSection(search);
+        // Rows kept from an earlier open or an earlier round of this one (a sync round redraws the library rows only)
+        for (UtubotFilmsCatalogRows.Loaded loaded : mFilmsCatalogRows) {
+            getView().updateSection(filmsCatalogGroup(section, loaded));
+        }
+
+        if (mFilmsCatalogsDone || !UtubotSettings.instance(getContext()).isConfigured()) {
+            mFilmsCatalogsDone = false;
+            finishFilmsRows(section);
+        }
+    }
+
+    /** The next page of an add-on catalog row, when its last poster is reached. False when the group is no such row. */
+    private boolean continueFilmsCatalog(VideoGroup group) {
+        UtubotFilmsCatalogRows.Row row = mFilmsCatalogByGroup.get(group.getId());
+
+        if (row == null || !row.hasMore()) {
+            return row != null;
+        }
+
+        Context appContext = getContext().getApplicationContext();
+        BrowseSection section = group.getSection();
+        Disposable next = Observable.fromCallable(() -> {
+            UtubotFilmsCatalogRows.Loaded loaded = UtubotFilmsCatalogRows.nextPage(filmsCatalogSource(appContext), row);
+
+            return loaded != null ? loaded : new UtubotFilmsCatalogRows.Loaded(row, Collections.emptyList());
+        })
+                .subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(loaded -> {
+                    if (getView() == null || !isFilmsSectionShown() || loaded.cards.isEmpty()) {
+                        return;
+                    }
+
+                    getView().updateSection(filmsCatalogGroup(section, loaded));
+                }, error -> Log.e(TAG, "Films catalog page failed: %s", error.getMessage()));
+
+        mActions.add(next);
+
+        return true;
     }
 
     /**
@@ -2265,6 +2408,12 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private void continueGroup(VideoGroup group, boolean showLoading, int duplicatePages) {
         if (getView() == null) {
             Log.e(TAG, "Can't continue group. The view is null.");
+            return;
+        }
+
+        // A row of an add-on's catalog of the Films section has its own pages
+        if (group != null && group.getSection() != null && group.getSection().getId() == UtubotFilmsSection.ID) {
+            continueFilmsCatalog(group);
             return;
         }
 
