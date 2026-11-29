@@ -4,6 +4,25 @@
 - Mapping rewritten to `_id` + `state` (ms offsets, `video_id`, `timesWatched`, `flaggedWatched`). `state.watched` is decoded (`parse_watched_field`), but its bits are positions in the series' video list, which the library answer lacks: only the anchor episode and, for a season-1 anchor at index `episode - 1`, the set bits are mapped; other bits are not guessed. `parse_watched_key` and `WATCHED_SHARE` are gone. Removed items are skipped.
 - `config.py` / `config.example.toml` defaults point at `api.strem.io`; the guard allow-lists the configured host.
 - The routes await the client (the earlier 500).
+## 2026-11-29 (record/replay proxy for the emulator/E2E path, issue #264)
+
+- Follow-up of #35: the emulator and the E2E run now serve YouTube answers from recorded fixtures through one local proxy, never the
+  network. The proxy is the backend in offline mode — the fetcher replays metadata, the player response and the timedtext track from the
+  cassette, and with `offline_media` the media the pipeline would download replays from the media archive.
+- `OfflineDownloader` (`youtube_fixtures.py`): the media downloader of offline mode. `build_services` wires it when `[youtube] offline`
+  and `offline_media` are set; `MediaArchive.lookup` returns the recorded audio, `copyfile` stages it and the transfer starts. A video
+  with no recorded audio raises `YoutubeOffline(CLASS_MEDIA)` — nothing leaves the machine. Recording stays owner-only: `youtube-record`
+  fills the archive, never tests, CI or an agent's verification run.
+- `[youtube] offline_media` (default `false`): with it, `YoutubeGate._as_offline` no longer refuses the media class (metadata and
+  captions replay either way). `offline` alone keeps the media class refused, backward with the #35 change and its `test_offline_gate`
+  case.
+- `Services` gains `pipeline` so the wired downloader is verifiable.
+- Tests: `tests/test_offline_media.py` — the downloader replays recorded audio and refuses an unrecorded video, the gate lets the media
+  class through only with `offline_media`, `offline` alone still refuses it, and the real app offline with media replay serves metadata,
+  the caption track and the archive media from fixtures (the autouse guard makes any YouTube request fail the run). Full suite green
+  (1630 passed).
+- Docs: `docs/development.md` "Offline mode" (the proxy, `offline_media`, the demo video that plays end to end in a namespace with no
+  route out) and the E2E recipe; `config.example.toml` and `config.py` document the flag.
 
 ## 2026-11-28 (Stremio library import, #308, r0)
 

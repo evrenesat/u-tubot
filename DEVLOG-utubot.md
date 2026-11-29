@@ -1,3 +1,10 @@
+## 2026-11-29 (emulator/E2E replay YouTube from fixtures, issue #264)
+
+- The emulator and the E2E run can now point at the real backend in offline mode instead of the panel-only mock script, and the backend
+  replays the media the pipeline downloads (`[youtube] offline_media`) from the archive, so a demo video plays end to end from fixtures in
+  a namespace with no route out. The record/replay detail and the recording command stay in `ai-backend/DEVLOG.md`; this is the app's test
+  path. Docs: `docs/development.md` "Offline mode" and the E2E recipe.
+
 ## 2026-11-29 (films player polish: Streams icon, readable stream list, previous/next, #297)
 
 - The Streams button has its own stack icon (`settings_streams`) and the label "Streams", no longer sharing the u·tubot cuts icon.
