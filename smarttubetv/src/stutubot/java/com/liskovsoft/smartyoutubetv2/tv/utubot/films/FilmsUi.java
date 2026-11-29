@@ -19,6 +19,7 @@ import androidx.annotation.Nullable;
 
 import com.bumptech.glide.Glide;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmDevice;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
 
 /**
@@ -248,6 +249,10 @@ final class FilmsUi {
 
         if (stream.sizeBytes > 0) {
             flow.addView(chip(context, Stream.formatSize(stream.sizeBytes), false));
+        }
+
+        if (stream.isUncached()) {
+            flow.addView(chip(context, UtubotRealDebridClient.UNCACHED_NOTE, true));
         }
 
         String note = stream.format.note(device);

@@ -4,7 +4,9 @@ Owner-run on the TV. The player plays whatever ExoPlayer's extractors and the TV
 
 Setup: Settings, Updates, "Films developer entry" on, then "Films (developer)": stream addon address (Torrentio, Comet or MediaFusion, with
 Real-Debrid configured in the addon; use `{token}` in the address and enter the token to keep it out of the stored address), an IMDb id, then "List
-streams". Pick a stream per row of the table below (the stream name shows quality and codec). Optional: a skip list such as `30,90` to check a cut.
+streams". Pick a stream per row of the table below (the stream name shows quality and codec). "Few cached streams" (developer entry, default 3)
+decides when uncached streams are listed at the end: they say "Not on Real-Debrid yet: starts a download" and are not codec cases. Optional: a skip
+list such as `30,90` to check a cut.
 
 For each row write one line in the table below (copy it into a comment on the issue): plays / fails / plays without sound / no picture, the
 decoder used (hardware name or software, from `adb logcat -s ExoPlayerImpl MediaCodecVideoRenderer` or the player's stats), and a note (stutter,

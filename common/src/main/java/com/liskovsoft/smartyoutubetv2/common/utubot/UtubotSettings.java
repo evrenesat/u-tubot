@@ -30,6 +30,9 @@ public class UtubotSettings {
     public static final int CUT_JUMP_LEFT_RIGHT = 1;
     public static final int CUT_JUMP_UP_DOWN = 2;
     public static final int[] CUT_JUMP_CHOICES = {CUT_JUMP_LEFT_RIGHT, CUT_JUMP_UP_DOWN, CUT_JUMP_OFF};
+    /** Below this many cached streams the uncached ones are added at the end of the list, marked as starting a download */
+    public static final int DEFAULT_FILMS_FEW_STREAMS = 3;
+    public static final int MAX_FILMS_FEW_STREAMS = 20;
 
     /** Reading pace of the self-scrolling summary/answer text, in pixels per second (Settings choices) */
     public static final int DEFAULT_AUTO_SCROLL_SPEED_PX_PER_SEC = 45;
@@ -63,6 +66,7 @@ public class UtubotSettings {
     private static final String KEY_FILMS_RD_TOKEN = "films_rd_token";
     private static final String KEY_FILMS_IMDB = "films_imdb_id";
     private static final String KEY_FILMS_CATALOG = "films_catalog_url";
+    private static final String KEY_FILMS_FEW_STREAMS = "films_few_streams";
     private static final String KEY_PENDING_PROMPT_SETS = "pending_prompt_sets";
     private static final String LIST_SEPARATOR = "\n";
     @SuppressLint("StaticFieldLeak")
@@ -800,6 +804,18 @@ public class UtubotSettings {
 
     public void setFilmsImdbId(String value) {
         mPrefs.edit().putString(KEY_FILMS_IMDB, value == null ? "" : value.trim()).apply();
+    }
+
+    /**
+     * How few cached streams make the uncached ones appear at the end of the list. Per TV, not synced: it depends on the screen and the
+     * addon's list. 0 leaves them out.
+     */
+    public int getFilmsFewStreams() {
+        return Math.max(0, Math.min(MAX_FILMS_FEW_STREAMS, mPrefs.getInt(KEY_FILMS_FEW_STREAMS, DEFAULT_FILMS_FEW_STREAMS)));
+    }
+
+    public void setFilmsFewStreams(int value) {
+        mPrefs.edit().putInt(KEY_FILMS_FEW_STREAMS, Math.max(0, Math.min(MAX_FILMS_FEW_STREAMS, value))).apply();
     }
 
     public int getBrowseRefreshMinutes() {

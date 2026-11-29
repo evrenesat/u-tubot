@@ -82,6 +82,16 @@
     <string name="utubot_films_streams_loading">Loading streams</string>
     <string name="utubot_films_not_cached">Not cached on Real-Debrid yet, trying the next stream</string>
     <string name="utubot_films_none_cached">None of the streams is cached on Real-Debrid yet</string>
+    <string name="utubot_films_uncached_label">Not on Real-Debrid yet: starts a download</string>
+    <string name="utubot_films_uncached_confirm">Not cached on Real-Debrid yet: it has to download it first. Start the download?</string>
+    <string name="utubot_films_uncached_starting">Asking Real-Debrid to download this stream...</string>
+    <string name="utubot_films_uncached_started">Real-Debrid is downloading it. Try again in a few minutes.</string>
+    <string name="utubot_films_uncached_failed">Could not start the download on Real-Debrid</string>
+    <string name="utubot_films_uncached_added">None of the cached streams plays. The uncached ones are at the end; choosing one starts a download.</string>
+    <string name="utubot_films_no_cached_stream">No cached stream</string>
+    <string name="utubot_films_few_streams">Few cached streams: %1$d</string>
+    <string name="utubot_films_few_streams_title">Cached streams before the uncached ones are listed</string>
+    <string name="utubot_films_few_streams_hint">3</string>
     <string name="utubot_films_next_loading">Loading the next episode</string>
     <plurals name="utubot_films_hint">
         <item quantity="one">%1$d stream. Up and down to choose, OK to play</item>

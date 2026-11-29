@@ -17,6 +17,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.annotation.Nullable;
+
 import com.bumptech.glide.Glide;
 import android.widget.Toast;
 import com.liskovsoft.smartyoutubetv2.common.R;
@@ -34,6 +36,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMenu;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utils.AppDialogUtil;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -78,6 +81,7 @@ public class FilmDetailsActivity extends Activity {
     private TextView mCuts;
     private ImageView mBackdrop;
     private boolean mDestroyed;
+    private boolean mLoadingUncached;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -431,6 +435,7 @@ public class FilmDetailsActivity extends Activity {
 
     private void loadStreams() {
         mStreams = new ArrayList<>();
+        mLoadingUncached = false;
         mStreamList.removeAllViews();
         mPlay.setEnabled(false);
         mPlay.setText("Loading...");
@@ -452,8 +457,8 @@ public class FilmDetailsActivity extends Activity {
         mIo.execute(() -> {
             try {
                 UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
-                List<Stream> streams = UtubotRealDebridClient.sortedFor(client.streams(mItem.isSeries() ? UtubotRealDebridClient.TYPE_SERIES
-                        : UtubotRealDebridClient.TYPE_MOVIE, videoId), mDevice);
+                List<Stream> streams = UtubotRealDebridClient.sortedFor(client.streamsWithDownloads(mItem.isSeries()
+                        ? UtubotRealDebridClient.TYPE_SERIES : UtubotRealDebridClient.TYPE_MOVIE, videoId, mSettings.getFilmsFewStreams()), mDevice);
                 mHandler.post(() -> {
                     if (!mDestroyed && videoId.equals(videoId())) {
                         onStreams(streams);
@@ -481,22 +486,31 @@ public class FilmDetailsActivity extends Activity {
         mStreams = streams;
         mStreamList.removeAllViews();
         setStreamStatus(streams.isEmpty() ? "The addon returned no playable streams." : "");
-        mPlay.setEnabled(!streams.isEmpty());
-        mCuts.setEnabled(!streams.isEmpty());
+        boolean hasCached = firstCached(streams) != null;
+        mPlay.setEnabled(hasCached);
+        mCuts.setEnabled(hasCached);
         updatePlayLabel();
 
         for (int i = 0; i < streams.size(); i++) {
             Stream stream = streams.get(i);
-            mStreamList.addView(FilmsUi.streamRow(this, stream, i == 0, mDevice, v -> play(stream)));
+            mStreamList.addView(FilmsUi.streamRow(this, stream, i == 0 && !stream.isUncached(), mDevice, v -> play(stream)));
         }
 
-        if (!streams.isEmpty() && !mFocusEpisode) {
+        if (hasCached && !mFocusEpisode) {
             mPlay.requestFocus();
+        } else if (!streams.isEmpty() && !mFocusEpisode) {
+            mStreamList.getChildAt(0).requestFocus();
         }
     }
 
     private void updatePlayLabel() {
         if (mStreams.isEmpty() || mItem == null) {
+            return;
+        }
+
+        if (firstCached(mStreams) == null) {
+            mPlay.setText(getString(R.string.utubot_films_no_cached_stream));
+            mPlay.setEnabled(false);
             return;
         }
 
@@ -507,15 +521,23 @@ public class FilmDetailsActivity extends Activity {
     }
 
     private void playBest() {
-        if (!mStreams.isEmpty()) {
-            play(mStreams.get(0));
+        Stream best = firstCached(mStreams);
+
+        if (best != null) {
+            play(best);
         }
     }
 
     /** Real-Debrid answers a not cached file with a "downloading" video: such a stream is passed over for the next one */
     private void play(Stream chosen) {
+        if (chosen.isUncached()) {
+            askToDownload(chosen);
+            return;
+        }
+
         int from = Math.max(0, mStreams.indexOf(chosen));
         List<Stream> streams = new ArrayList<>(mStreams);
+        String videoId = videoId();
         UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
 
         mIo.execute(() -> {
@@ -523,17 +545,109 @@ public class FilmDetailsActivity extends Activity {
                     () -> mHandler.post(() -> Toast.makeText(this, R.string.utubot_films_not_cached, Toast.LENGTH_SHORT).show()));
 
             mHandler.post(() -> {
-                if (mDestroyed) {
+                if (mDestroyed || !videoId.equals(videoId())) {
                     return;
                 }
 
                 if (pick == null) {
-                    Toast.makeText(this, R.string.utubot_films_none_cached, Toast.LENGTH_LONG).show();
+                    offerUncached(videoId, streams);
                 } else {
                     open(pick);
                 }
             });
         });
+    }
+
+    /** None of the cached streams plays: ask again without nodownloadlinks and add the uncached ones at the end */
+    private void offerUncached(String videoId, List<Stream> cached) {
+        if (mLoadingUncached || !videoId.equals(videoId())) {
+            return;
+        }
+
+        if (hasUncached(cached)) {
+            Toast.makeText(this, R.string.utubot_films_uncached_added, Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        mLoadingUncached = true;
+        String type = mItem.isSeries() ? UtubotRealDebridClient.TYPE_SERIES : UtubotRealDebridClient.TYPE_MOVIE;
+        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
+
+        mIo.execute(() -> {
+            List<Stream> merged;
+
+            try {
+                List<Stream> extra = client.uncachedStreams(type, videoId);
+                merged = UtubotRealDebridClient.sortedFor(UtubotRealDebridClient.mergeUncached(cached, extra), mDevice);
+            } catch (Exception e) {
+                Log.w(TAG, "Uncached streams failed: " + e.getMessage());
+                merged = cached;
+            }
+
+            List<Stream> result = merged;
+            mHandler.post(() -> {
+                mLoadingUncached = false;
+
+                if (mDestroyed || !videoId.equals(videoId())) {
+                    return;
+                }
+
+                if (result.size() == cached.size()) {
+                    Toast.makeText(this, R.string.utubot_films_none_cached, Toast.LENGTH_LONG).show();
+                } else {
+                    onStreams(result);
+                    Toast.makeText(this, R.string.utubot_films_uncached_added, Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+    }
+
+    private void askToDownload(Stream stream) {
+        AppDialogUtil.showConfirmationDialog(this, getString(R.string.utubot_films_uncached_confirm), () -> startDownload(stream));
+    }
+
+    private void startDownload(Stream stream) {
+        Toast.makeText(this, R.string.utubot_films_uncached_starting, Toast.LENGTH_SHORT).show();
+        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
+
+        mIo.execute(() -> {
+            try {
+                client.startDownload(stream);
+                mHandler.post(() -> {
+                    if (!mDestroyed) {
+                        Toast.makeText(this, R.string.utubot_films_uncached_started, Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (Exception e) {
+                Log.w(TAG, "Download start failed: " + e.getMessage());
+                mHandler.post(() -> {
+                    if (!mDestroyed) {
+                        Toast.makeText(this, R.string.utubot_films_uncached_failed, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        });
+    }
+
+    @Nullable
+    private static Stream firstCached(List<Stream> streams) {
+        for (Stream stream : streams) {
+            if (!stream.isUncached()) {
+                return stream;
+            }
+        }
+
+        return null;
+    }
+
+    private static boolean hasUncached(List<Stream> streams) {
+        for (Stream stream : streams) {
+            if (stream.isUncached()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void open(Stream stream) {
@@ -561,11 +675,13 @@ public class FilmDetailsActivity extends Activity {
      * tolerance).
      */
     private void openCuts() {
-        if (mStreams.isEmpty() || mItem == null) {
+        Stream best = firstCached(mStreams);
+
+        if (best == null || mItem == null) {
             return;
         }
 
-        UtubotFilmPlay film = newFilm(mStreams.get(0));
+        UtubotFilmPlay film = newFilm(best);
         Entry entry = mProgress.get(videoId());
         film.setReleaseDurationMs(entry != null && entry.durationMs > 0 ? entry.durationMs : UtubotFilmsCatalog.runtimeMs(mItem.runtime));
         UtubotMenu.showCuts(this, Video.fromFilm(film));

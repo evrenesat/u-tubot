@@ -43,6 +43,8 @@ public class UtubotFilmsDeveloperPresenter extends BasePresenter<Void> {
                         mSettings::setFilmsRealDebridToken, true)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_imdb), dash(mSettings.getFilmsImdbId()),
                 option -> edit(R.string.utubot_films_imdb, R.string.utubot_films_imdb_hint, mSettings::getFilmsImdbId, mSettings::setFilmsImdbId, false)));
+        dialog.appendSingleButton(UiOptionItem.from(
+                context.getString(R.string.utubot_films_few_streams, mSettings.getFilmsFewStreams()), option -> editFewStreams()));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_browse), option -> openHome()));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_list), option -> openFilms()));
         dialog.showDialog(context.getString(R.string.utubot_films_open));
@@ -78,6 +80,26 @@ public class UtubotFilmsDeveloperPresenter extends BasePresenter<Void> {
 
         AppDialogPresenter.instance(context).closeDialog();
         context.startActivity(intent);
+    }
+
+    private void editFewStreams() {
+        Context context = getContext();
+        AppDialogPresenter.instance(context).closeDialog();
+        SimpleEditDialog.showNumber(context, context.getString(R.string.utubot_films_few_streams_title),
+                context.getString(R.string.utubot_films_few_streams_hint), newValue -> {
+                    try {
+                        int value = Integer.parseInt(newValue.trim());
+
+                        if (value < 0 || value > UtubotSettings.MAX_FILMS_FEW_STREAMS) {
+                            return false;
+                        }
+
+                        mSettings.setFilmsFewStreams(value);
+                        return true;
+                    } catch (NumberFormatException e) {
+                        return false;
+                    }
+                }, this::show);
     }
 
     private void edit(int titleRes, int hintRes, java.util.function.Supplier<String> getter, java.util.function.Consumer<String> setter, boolean secret) {

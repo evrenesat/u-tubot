@@ -10,6 +10,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
+import com.liskovsoft.smartyoutubetv2.common.utils.AppDialogUtil;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -53,7 +54,8 @@ public class UtubotFilmStreamsController extends BasePlayerController {
 
         MessageHelpers.showMessage(getContext(), R.string.utubot_films_streams_loading);
         RxHelper.disposeActions(mAction);
-        mAction = Observable.fromCallable(() -> UtubotRealDebridClient.sortedFor(client.streams(film.type, film.progressId), device))
+        mAction = Observable.fromCallable(() -> UtubotRealDebridClient.sortedFor(
+                        client.streamsWithDownloads(film.type, film.progressId, settings.getFilmsFewStreams()), device))
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(streams -> showStreams(video, streams), error -> {
@@ -74,12 +76,40 @@ public class UtubotFilmStreamsController extends BasePlayerController {
 
         for (Stream stream : streams) {
             boolean current = stream.url.equals(video.film.streamUrl);
-            options.add(UiOptionItem.from(stream.chipsLine(), stream.format.note(device), option -> play(video, stream), current));
+            options.add(UiOptionItem.from(stream.chipsLine(), stream.format.note(device), option -> choose(video, stream), current));
         }
 
         AppDialogPresenter dialog = AppDialogPresenter.instance(getContext());
         dialog.appendRadioCategory(getContext().getString(R.string.utubot_films_streams), options);
         dialog.showDialog(getContext().getString(R.string.utubot_films_streams));
+    }
+
+    private void choose(Video video, Stream stream) {
+        if (stream.isUncached()) {
+            AppDialogUtil.showConfirmationDialog(getContext(), getContext().getString(R.string.utubot_films_uncached_confirm),
+                    () -> startDownload(stream));
+            return;
+        }
+
+        play(video, stream);
+    }
+
+    private void startDownload(Stream stream) {
+        UtubotSettings settings = UtubotSettings.instance(getContext());
+        UtubotRealDebridClient client = new UtubotRealDebridClient(settings.getFilmsAddonUrl(), settings.getFilmsRealDebridToken());
+
+        MessageHelpers.showMessage(getContext(), R.string.utubot_films_uncached_starting);
+        RxHelper.disposeActions(mAction);
+        mAction = Observable.fromCallable(() -> {
+                    client.startDownload(stream);
+                    return true;
+                })
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(ok -> MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_uncached_started), error -> {
+                    Log.e(TAG, "Download start failed: %s", error.getMessage()); // the message never holds the address
+                    MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_uncached_failed);
+                });
     }
 
     private void play(Video video, Stream stream) {
