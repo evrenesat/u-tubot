@@ -87,6 +87,12 @@
 - `test_network_guard.py` covers `@pytest.mark.youtube_fixture` (guard off for that test, on again in the next) and a guard that
   records into the list it was installed with, not the running test's list.
 - Docs: `docs/development.md` "Tests without YouTube" (per-test list, `expect_refusals()`, the opt-out test).
+## 2026-11-29 (cut frees the user seat while waiting for a transcript, issue #268)
+
+- Cause: `CutService._build` took the per-user build seat (`_acquire_user`) before `_build_slot`, and the seat was held through the transcript wait (`_ensure_transcript`, up to `transcript_wait_s`). With `max_active_per_user = 2`, two cuts waiting for transcripts occupied both seats, so the same user's further cuts — prime included — waited up to `transcript_wait_s`. This affected Quick cuts too, not only Watched.
+- `CutService._build` now takes the seat inside `_build_slot`, after `_transcript_phase` returns. The job status, trace binding and `feature_run` context that the model build needs stay set up in `_build_slot`, where the transcript phase now runs, so ordering and starvation are unchanged. The per-user cap still bounds concurrent builds: transcript waits no longer count as builds, but the cap holds once the seat is taken.
+- Not changed: the single watched-build slot is still taken after the transcript (issue #165, #266); only the per-user seat moved ahead of the transcript wait.
+- Tests: `test_a_cut_waiting_for_transcript_frees_the_user_seat` in `tests/test_cuts_api.py` holds one video's transcript so its cut waits, checks `_user_running` is `0` while it waits, and that the user's other cut (with a stored transcript) builds meanwhile. The per-user limit test is readiness-ordered and checks both jobs for the in-line event. Fakes only; no test reaches YouTube or a real model.
 
 ## 2026-11-27 (tests never reach YouTube: refusals are recorded and fail the test, issue #35)
 
