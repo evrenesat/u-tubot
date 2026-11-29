@@ -1,3 +1,9 @@
+## 2026-11-29 (Stremio library kept on the server, #324)
+
+- `stremio_library.py` (`FilmsLibrary`): per-user table `films_library` (additive; `db.py`), written by `POST /v1/films/stremio/import` and by a refresh loop started in the app lifespan (`[films.stremio] refresh_interval_s` 24 h, `refresh_check_s` 1 h; a failed refresh logs the class or the plain message and keeps the stored copy). `GET /v1/films/library` serves it; a connected account never read is read on the first GET; signing in again forgets it.
+- `stremio.py`: `is_in_continue_watching` and `continue_watching` follow stremio-core (`library_item.rs`, `continue_watching_preview.rs`, `constants.rs` for the 100 cap). `parse_all` keeps removed and temp items for that rule; `parse_library` still drops removed ones for the watchlist.
+- Tests: `tests/test_stremio.py`, `tests/test_stremio_routes.py`.
+
 ## 2026-11-29 (Stremio client moved to the real API, #322)
 
 - The client had been written against an invented API (`stremio.com/api/auth`, `lib.stremio.com`, which does not resolve). It now follows stremio-core: `POST https://api.strem.io/api/login` (`{"type":"Login","email","password","facebook":false}` -> `{"result":{"authKey","user"}}` or `{"error":{"message","code"}}`) and `POST https://api.strem.io/api/datastoreGet` (`{"authKey","collection":"libraryItem","ids":[],"all":true}` -> `{"result":[libraryItem,...]}`). Sources: `src/types/api/request.rs`, `src/types/api/response.rs`, `src/types/library/library_item.rs`, `stremio-watched-bitfield/src/{watched_bitfield,bitfield8}.rs`.
