@@ -71,7 +71,7 @@ def subtitle_file(kind, duration_s):
     out = []
     at, i = 4.0, 0
     while at + SUB_CUE_LENGTH_S <= last:
-        text = STORY_LINES[i % len(STORY_LINES)]
+        text = f"{STORY_LINES[i % len(STORY_LINES)]} (scene {i + 1})"  # every line is its own, so two releases can be aligned by their text
         out.append(f"{i + 1}\n{clock(at * scale)} --> {clock((at + SUB_CUE_LENGTH_S) * scale)}\n{text}\n")
         at += SUB_CUE_S
         i += 1

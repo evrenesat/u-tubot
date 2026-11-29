@@ -404,9 +404,18 @@ public final class UtubotModels {
         @Nullable public String requestId;
         @Nullable public String error;
         @Nullable public Cut cut;
+        /** A film's preset with no cut for this release: another release of the title has one that can be carried over (subtitle alignment) */
+        @Nullable public String adjustFromVideoId;
+        @Nullable public String adjustFromRelease;
 
         public boolean isReady() {
             return CutState.READY.equals(state) && cut != null;
+        }
+
+        /** The cut of another release can be moved onto this one without the model */
+        public boolean canAdjust() {
+            return adjustFromVideoId != null && !isReady() && !CutState.BUILDING.equals(state) && !CutState.WAITING.equals(state)
+                    && !CutState.NEEDS_TRANSCRIPT.equals(state);
         }
 
         /** Nothing is being built: picking the preset starts a fresh request (a failure is retried) */

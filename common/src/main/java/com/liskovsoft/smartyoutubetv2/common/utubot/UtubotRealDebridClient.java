@@ -429,11 +429,21 @@ public class UtubotRealDebridClient {
             return mUncached;
         }
 
+        /**
+         * The size every stream row shows: the add-on's byte count, else the size its description states ("💾 4.5 GB"), else 0. Only for
+         * display: {@link #sizeBytes} stays what the add-on said, because the release key of a cut is made from it.
+         */
+        public long shownSizeBytes() {
+            return sizeBytes > 0 ? sizeBytes : UtubotFilmTitle.sizeFromName(name == null ? "" : name);
+        }
+
         public String display() {
             StringBuilder text = new StringBuilder(name == null ? "" : name);
 
-            if (sizeBytes > 0) {
-                text.append(text.length() > 0 ? "  [" : "[").append(formatSize(sizeBytes)).append(']');
+            long shown = shownSizeBytes();
+
+            if (shown > 0) {
+                text.append(text.length() > 0 ? "  [" : "[").append(formatSize(shown)).append(']');
             }
 
             return text.length() == 0 ? "(unnamed stream)" : text.toString();
@@ -454,8 +464,10 @@ public class UtubotRealDebridClient {
                 chips.add(chip);
             }
 
-            if (sizeBytes > 0) {
-                chips.add(formatSize(sizeBytes));
+            long shown = shownSizeBytes();
+
+            if (shown > 0) {
+                chips.add(formatSize(shown));
             }
 
             String line = chips.isEmpty() ? display() : String.join(" · ", chips);

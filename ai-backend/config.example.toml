@@ -229,6 +229,13 @@ max_tokens = 2000
 # poll_s = 2.0                     # queue and state polling interval
 # max_report_chars = 4000          # cut report text shown in the app
 # release_duration_tolerance_ms = 2000  # cached cut's duration may differ from the video by this
+# A film cut carried to another release by subtitle alignment: the fit is refused unless
+# align_min_matches = 12             # cues match between the two subtitle files,
+# align_min_inlier_share = 0.6       # this share of the matches sit on one line,
+# align_max_median_error_ms = 250    # the median error is at most this,
+# align_max_p95_error_ms = 800       # and the 95th percentile at most this,
+# align_scale_min = 0.9              # with a speed ratio inside this band
+# align_scale_max = 1.1
 
 # Films: the transcript of a film cut is its subtitles, found by IMDb id on a Stremio subtitles
 # add-on. Only the IMDb id, season/episode and the stream's file name and size are sent.

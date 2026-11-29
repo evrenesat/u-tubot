@@ -637,6 +637,15 @@ public class UtubotClient {
      */
     public CutRequest requestCut(String videoId, @Nullable String presetId, @Nullable String prompt, boolean awaitPrompt,
                                  @Nullable VideoMeta meta, @Nullable String mode, boolean force, boolean rebuild) throws IOException {
+        return requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, null);
+    }
+
+    /**
+     * As above; `adjustFrom` (a film's cut) names another release of the title whose ready cut of this preset is carried over by subtitle alignment.
+     */
+    public CutRequest requestCut(String videoId, @Nullable String presetId, @Nullable String prompt, boolean awaitPrompt,
+                                 @Nullable VideoMeta meta, @Nullable String mode, boolean force, boolean rebuild,
+                                 @Nullable String adjustFrom) throws IOException {
         return parse(() -> {
             JSONObject body = new JSONObject();
 
@@ -646,6 +655,10 @@ public class UtubotClient {
 
             if (rebuild) {
                 body.put("rebuild", true);
+            }
+
+            if (adjustFrom != null) {
+                body.put("adjust_from", adjustFrom);
             }
 
             if (awaitPrompt) {

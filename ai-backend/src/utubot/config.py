@@ -399,6 +399,15 @@ class CutsConfig(BaseModel):
     rank_tail_min: int = Field(default=6, ge=2)
     max_skip_s: float = Field(default=600.0, gt=0.0)
     release_duration_tolerance_ms: int = 2000
+    # Carrying a film cut to another release by subtitle alignment: cue texts matched between the two
+    # subtitle files give `new = scale * old + offset`; the fit is refused unless enough cues agree and
+    # the leftover error is small, and the cut is then built again with the model instead.
+    align_min_matches: int = Field(default=12, ge=3)
+    align_min_inlier_share: float = Field(default=0.6, gt=0.0, le=1.0)
+    align_max_median_error_ms: int = Field(default=250, ge=1)
+    align_max_p95_error_ms: int = Field(default=800, ge=1)
+    align_scale_min: float = Field(default=0.9, gt=0.0)
+    align_scale_max: float = Field(default=1.1, gt=0.0)
     # The cut list and each ready cut are immutable per cut key, so they carry a strong ETag and a
     # long cache lifetime: the client serves the menu from them and re-validates with If-None-Match,
     # which the list answers 304 for when nothing changed (offline-first, issue 146).

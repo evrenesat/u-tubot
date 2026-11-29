@@ -61,4 +61,17 @@ public class UtubotMenuRebuildTest {
                 context.getString(com.liskovsoft.smartyoutubetv2.common.R.string.utubot_cut_state_playing_now, "5:44 of 15:00"));
         org.junit.Assert.assertEquals("Cut: Highlights", context.getString(com.liskovsoft.smartyoutubetv2.common.R.string.utubot_cut_chip, "Highlights"));
     }
+
+    @Test
+    public void theAdjustedRowNamesTheOtherRelease() {
+        android.content.Context context = org.robolectric.RuntimeEnvironment.application;
+        UtubotModels.CutPreset preset = new UtubotModels.CutPreset();
+        preset.adjustFromVideoId = "fabcdef0123";
+        preset.adjustFromRelease = "The.Movie.1080p.WEB.mkv";
+
+        org.junit.Assert.assertEquals("Use the cut from The.Movie.1080p.WEB.mkv (adjusted)", UtubotMenu.adjustTitle(context, preset));
+
+        preset.adjustFromRelease = "A.Very.Long.Release.Name.That.Goes.On.And.On.Forever.2160p.mkv";
+        org.junit.Assert.assertTrue(UtubotMenu.adjustTitle(context, preset).contains("\u2026"));
+    }
 }

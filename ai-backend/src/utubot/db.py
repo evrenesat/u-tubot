@@ -272,6 +272,7 @@ CUT_REQUEST_COLUMNS = {
     "release_duration_ms": "INTEGER",
     "force": "INTEGER NOT NULL DEFAULT 0",
     "refetch": "INTEGER NOT NULL DEFAULT 0",
+    "adjust_from": "TEXT",
 }
 CUTS_COLUMNS = {
     "mode": "TEXT NOT NULL DEFAULT 'quick'",

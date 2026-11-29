@@ -177,6 +177,13 @@ public class UtubotCutsClientTest {
     }
 
     @Test
+    public void requestCutWithAdjustFrom_namesTheReleaseToCarryTheCutFrom() throws IOException {
+        new UtubotClient(base(), TOKEN).requestCut("abcdefghijk", "cut-skim-film", null, false, null, "quick", false, false, "fabcdef0123");
+
+        assertEquals("{\"adjust_from\":\"fabcdef0123\",\"preset\":\"cut-skim-film\",\"mode\":\"quick\"}", mBody.get());
+    }
+
+    @Test
     public void requestCutAwaitingThePrompt_sendsAwaitPrompt() throws IOException {
         new UtubotClient(base(), TOKEN).requestCut("abcdefghijk", null, null, true, null);
 
