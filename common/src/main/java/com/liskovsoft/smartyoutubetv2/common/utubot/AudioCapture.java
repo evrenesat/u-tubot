@@ -37,10 +37,15 @@ final class AudioCapture implements UtubotSpeechInput.Capture {
 
     @Override
     public void record(int maxDurationMs, Result result) {
+        record(maxDurationMs, UtubotSilenceGate.END_SILENCE_MS, result);
+    }
+
+    @Override
+    public void record(int maxDurationMs, int endSilenceMs, Result result) {
         short[] pcm;
 
         try {
-            pcm = capture(maxDurationMs);
+            pcm = capture(maxDurationMs, endSilenceMs, result);
         } finally {
             // Reset after the run, not before: a cancel that arrives before the first read must still win.
             mStopped = false;
@@ -124,7 +129,7 @@ final class AudioCapture implements UtubotSpeechInput.Capture {
 
     /** The PCM heard until the cap, a stop, a cancel or the silence gate; null when the recorder could not run or read nothing. */
     @Nullable
-    private short[] capture(int maxDurationMs) {
+    private short[] capture(int maxDurationMs, int endSilenceMs, Result result) {
         Source source = mSourceFactory.get();
 
         if (!source.open()) {
@@ -136,7 +141,7 @@ final class AudioCapture implements UtubotSpeechInput.Capture {
         short[] all = new short[totalSamples];
         short[] chunk = new short[BUFFER_SAMPLES];
         int read = 0;
-        UtubotSilenceGate gate = new UtubotSilenceGate();
+        UtubotSilenceGate gate = new UtubotSilenceGate(endSilenceMs);
 
         try {
             while (read < totalSamples && !mStopped && !mCancelled) {
@@ -149,7 +154,10 @@ final class AudioCapture implements UtubotSpeechInput.Capture {
                 System.arraycopy(chunk, 0, all, read, n);
                 read += n;
 
-                if (gate.onChunk(UtubotSpeechProbe.measureRms(Arrays.copyOf(chunk, n)), n * MS_PER_SECOND / SAMPLE_RATE)) {
+                float rms = UtubotSpeechProbe.measureRms(Arrays.copyOf(chunk, n));
+                result.onLevel(rms, read * MS_PER_SECOND / SAMPLE_RATE);
+
+                if (gate.onChunk(rms, n * MS_PER_SECOND / SAMPLE_RATE)) {
                     break;
                 }
             }

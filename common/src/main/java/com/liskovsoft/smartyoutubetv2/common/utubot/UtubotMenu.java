@@ -732,7 +732,7 @@ public final class UtubotMenu {
 
         UtubotClient client = UtubotManager.instance(context).newClient();
         UtubotCutSpeechView.show(context, client, description -> requestVoiceCut(context, video, mode, description),
-                null, UtubotSpeechInput.DEFAULT_MAX_SECONDS);
+                null, UtubotSpeechInput.DESCRIBE_MAX_SECONDS);
     }
 
     private static void requestVoiceCut(Context context, Video video, String mode, String prompt) {

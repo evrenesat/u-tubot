@@ -1,16 +1,22 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.graphics.Typeface;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -44,16 +50,28 @@ public final class UtubotCutSpeechView extends FrameLayout {
     private static final int TITLE_SP = 20;
     private static final int BODY_SP = 16;
     private static final int PADDING = 48;
+    private static final int MS_PER_SECOND = 1000;
+    private static final int SECONDS_PER_MINUTE = 60;
+    private static final int METER_HEIGHT = 16;
+    private static final int METER_WIDTH = 600;
+    private static final int METER_TRACK = 0x33FFFFFF;
+    private static final int ACCENT = 0xFFC8F23A;
+    private static final int FOCUS_RING = 0xFFFFFFFF;
+    private static final int FOCUS_RING_WIDTH = 6;
+    private static final float METER_FULL_RMS = 4000f;
 
-    private final UtubotSpeechInput mSpeech;
+    final UtubotSpeechInput mSpeech;
     private final OnDescriptionReady mOnReady;
-    private final MotherActivity mActivity;
+    private final Activity mActivity;
     private final LinearLayout mColumn;
     private final TextView mTitle;
     private final TextView mStatus;
     private final EditText mTranscript;
     private final Button mPrimary;
     private final Button mSecondary;
+    private final LevelMeter mMeter;
+    private final TextView mTime;
+    @Nullable private Dialog mDialog;
 
     private final String mLanguageHint;
     private final int mMaxSeconds;
@@ -76,7 +94,7 @@ public final class UtubotCutSpeechView extends FrameLayout {
         }
     };
 
-    private UtubotCutSpeechView(MotherActivity activity, UtubotClient client, OnDescriptionReady onReady,
+    UtubotCutSpeechView(Activity activity, UtubotClient client, OnDescriptionReady onReady,
                                 @Nullable String languageHint, int maxSeconds) {
         super(activity);
         mActivity = activity;
@@ -84,27 +102,8 @@ public final class UtubotCutSpeechView extends FrameLayout {
         mLanguageHint = languageHint;
         mMaxSeconds = maxSeconds;
         setBackgroundColor(SCRIM);
-        setClickable(true);
-        setFocusable(true);
-        setFocusableInTouchMode(true);
-        setOnKeyListener((view, keyCode, event) -> {
-            if (event.getAction() != KeyEvent.ACTION_DOWN) {
-                return false;
-            }
-
-            switch (keyCode) {
-                case KeyEvent.KEYCODE_VOLUME_UP:
-                case KeyEvent.KEYCODE_VOLUME_DOWN:
-                case KeyEvent.KEYCODE_VOLUME_MUTE:
-                    return false; // the volume keys stay with the system
-                case KeyEvent.KEYCODE_BACK:
-                case KeyEvent.KEYCODE_ESCAPE:
-                    close();
-                    return true;
-                default:
-                    return false;
-            }
-        });
+        setFocusable(false);
+        setDescendantFocusability(FOCUS_AFTER_DESCENDANTS);
 
         mColumn = new LinearLayout(activity);
         mColumn.setOrientation(LinearLayout.VERTICAL);
@@ -127,6 +126,17 @@ public final class UtubotCutSpeechView extends FrameLayout {
         LinearLayout.LayoutParams statusParams = (LinearLayout.LayoutParams) mStatus.getLayoutParams();
         statusParams.topMargin = 12;
 
+        mMeter = new LevelMeter(activity);
+        LinearLayout.LayoutParams meterParams = new LinearLayout.LayoutParams(METER_WIDTH, METER_HEIGHT);
+        meterParams.topMargin = 16;
+        mColumn.addView(mMeter, meterParams);
+
+        mTime = new TextView(activity);
+        mTime.setTextColor(MUTED);
+        mTime.setTextSize(BODY_SP);
+        mTime.setGravity(Gravity.CENTER);
+        mColumn.addView(mTime, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         mTranscript = new EditText(activity);
         mTranscript.setBackgroundColor(0x33FFFFFF);
         mTranscript.setTextColor(TEXT);
@@ -140,17 +150,30 @@ public final class UtubotCutSpeechView extends FrameLayout {
         mColumn.addView(mTranscript, new LinearLayout.LayoutParams(
                 Math.min(screenPx(activity) * 3 / 4, 900), LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        mTranscript.setId(View.generateViewId());
         mPrimary = actionButton(R.string.utubot_speech_record, view -> onPrimary());
         mSecondary = actionButton(R.string.utubot_speech_record_again, view -> onSecondary());
         mSecondary.setVisibility(View.GONE);
         mColumn.addView(mPrimary, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         mColumn.addView(mSecondary, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        mSecondary.setId(View.generateViewId());
+        mPrimary.setId(View.generateViewId());
+        mTranscript.setNextFocusDownId(mPrimary.getId());
+        mPrimary.setNextFocusUpId(mTranscript.getId());
+        mPrimary.setNextFocusDownId(mSecondary.getId());
+        mSecondary.setNextFocusUpId(mPrimary.getId());
+
         mDescribeListener = new UtubotSpeechInput.Listener() {
             @Override
             public void onProgress(String message) {
                 // The capture reports progress once it is listening; the sheet already shows it.
 
+            }
+
+            @Override
+            public void onLevel(float rms, int elapsedMs) {
+                post(() -> showLevel(rms, elapsedMs));
             }
 
             @Override
@@ -169,17 +192,55 @@ public final class UtubotCutSpeechView extends FrameLayout {
         };
 
         mSpeech = new UtubotSpeechInput(activity, client);
-        mSpeech.describe(languageHint, maxSeconds, mDescribeListener);
+        mSpeech.describe(languageHint, maxSeconds, UtubotSilenceGate.DESCRIBE_END_SILENCE_MS, mDescribeListener);
         draw();
     }
 
     private Button actionButton(int labelRes, View.OnClickListener click) {
         Button button = new Button(mActivity);
         button.setTextColor(Color.BLACK);
-        button.setBackgroundColor(0xFFC8F23A);
+        button.setBackground(focusableBackground());
+        button.setFocusable(true);
+        button.setFocusableInTouchMode(true);
+        button.setPadding(48, 16, 48, 16);
         button.setTextSize(BODY_SP);
         button.setOnClickListener(click);
         return button;
+    }
+
+    private static StateListDrawable focusableBackground() {
+        GradientDrawable idle = new GradientDrawable();
+        idle.setColor(ACCENT);
+        GradientDrawable focused = new GradientDrawable();
+        focused.setColor(ACCENT);
+        focused.setStroke(FOCUS_RING_WIDTH, FOCUS_RING);
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_focused}, focused);
+        states.addState(new int[0], idle);
+        return states;
+    }
+
+    /** A bar that follows the loudness of what the microphone hears. */
+    private static final class LevelMeter extends View {
+        private final Paint mPaint = new Paint();
+        private float mLevel;
+
+        LevelMeter(Context context) {
+            super(context);
+        }
+
+        void setLevel(float level) {
+            mLevel = level;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            mPaint.setColor(METER_TRACK);
+            canvas.drawRect(0, 0, getWidth(), getHeight(), mPaint);
+            mPaint.setColor(ACCENT);
+            canvas.drawRect(0, 0, getWidth() * mLevel, getHeight(), mPaint);
+        }
     }
 
     private static int screenPx(Context context) {
@@ -207,7 +268,55 @@ public final class UtubotCutSpeechView extends FrameLayout {
     private void restart() {
         mTranscript.setText("");
         setState(State.RECORDING);
-        mSpeech.describe(mLanguageHint, mMaxSeconds, mDescribeListener);
+        mSpeech.describe(mLanguageHint, mMaxSeconds, UtubotSilenceGate.DESCRIBE_END_SILENCE_MS, mDescribeListener);
+    }
+
+    private void showLevel(float rms, int elapsedMs) {
+        if (mState != State.RECORDING) {
+            return;
+        }
+
+        mMeter.setLevel(Math.min(rms / METER_FULL_RMS, 1f));
+        mTime.setText(getContext().getString(R.string.utubot_speech_time, clock(elapsedMs), clock(mMaxSeconds * MS_PER_SECOND)));
+    }
+
+    private static String clock(int ms) {
+        int seconds = ms / MS_PER_SECOND;
+        return String.format(java.util.Locale.ROOT, "%d:%02d", seconds / SECONDS_PER_MINUTE, seconds % SECONDS_PER_MINUTE);
+    }
+
+    /** Back and Escape close the sheet, OK stops a recording from any focus; the rest is normal focus movement. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+
+        if (key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE) {
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                close();
+            }
+            return true;
+        }
+
+        boolean ok = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER;
+
+        if (mState == State.RECORDING && ok) {
+            if (down && event.getRepeatCount() == 0) {
+                onPrimary();
+            }
+            return true;
+        }
+
+        return super.dispatchKeyEvent(event);
+    }
+
+    /** Puts the focus on what the owner most likely presses next: Stop while recording, Use this on the review. */
+    private void focusPrimary() {
+        if (mPrimary.getVisibility() == View.VISIBLE) {
+            mPrimary.requestFocus();
+        } else {
+            requestFocus();
+        }
     }
 
     private void showError(String message) {
@@ -233,6 +342,20 @@ public final class UtubotCutSpeechView extends FrameLayout {
     }
 
     private void draw() {
+        boolean recording = mState == State.RECORDING;
+        mMeter.setVisibility(recording ? View.VISIBLE : View.GONE);
+        mTime.setVisibility(recording ? View.VISIBLE : View.GONE);
+
+        if (recording) {
+            mMeter.setLevel(0f);
+            mTime.setText(getContext().getString(R.string.utubot_speech_time, clock(0), clock(mMaxSeconds * MS_PER_SECOND)));
+        }
+
+        drawState();
+        focusPrimary();
+    }
+
+    private void drawState() {
         switch (mState) {
             case RECORDING:
                 mTitle.setText(R.string.utubot_cut_describe_by_voice);
@@ -299,7 +422,12 @@ public final class UtubotCutSpeechView extends FrameLayout {
         }
     }
 
-    /** Shows the sheet over the activity's content; the video is not touched. Back takes it away. */
+    private static Dialog sDialog;
+
+    /**
+     * Shows the sheet over the activity in a window of its own, so the player underneath never sees
+     * the keys (it would pull the focus to its controls); the video is not touched. Back closes it.
+     */
     public static void show(Context context, UtubotClient client, OnDescriptionReady onReady, @Nullable String languageHint, int maxSeconds) {
         Activity activity = activityOf(context);
 
@@ -307,18 +435,26 @@ public final class UtubotCutSpeechView extends FrameLayout {
             return;
         }
 
-        ViewGroup content = activity.findViewById(android.R.id.content);
-        close(content);
-        content.addView(new UtubotCutSpeechView((MotherActivity) activity, client, onReady, languageHint, maxSeconds),
-                new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-    }
-
-    private static void close(ViewGroup content) {
-        for (int i = content.getChildCount() - 1; i >= 0; i--) {
-            if (content.getChildAt(i) instanceof UtubotCutSpeechView) {
-                content.removeViewAt(i);
-            }
+        if (sDialog != null) {
+            sDialog.dismiss();
         }
+
+        Dialog dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        UtubotCutSpeechView view = new UtubotCutSpeechView((MotherActivity) activity, client, onReady, languageHint, maxSeconds);
+        view.mDialog = dialog;
+        dialog.setContentView(view, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        dialog.setOnDismissListener(d -> {
+            view.mActive = false;
+            view.mSpeech.cancel();
+
+            if (sDialog == dialog) {
+                sDialog = null;
+            }
+        });
+        sDialog = dialog;
+        dialog.show();
+        view.focusPrimary();
     }
 
     private void close() {
@@ -326,8 +462,8 @@ public final class UtubotCutSpeechView extends FrameLayout {
         mSpeech.cancel();
         removeCallbacks(mPulse);
 
-        if (getParent() instanceof ViewGroup) {
-            ((ViewGroup) getParent()).removeView(this);
+        if (mDialog != null) {
+            mDialog.dismiss();
         }
     }
 

@@ -32,6 +32,7 @@ OLD_FEATURE_KEYS = {
     "cuts_watched",
     "speech",
     "speech_max_s",
+    "speech_long_s",
 }
 OLD_SETUP_KEYS = {"utubot_setup", "name", "backend_url", "update_url", "pairing", "defaults"}
 OLD_DEVICE_KEYS = {"id", "user", "device", "created_at", "last_used"}

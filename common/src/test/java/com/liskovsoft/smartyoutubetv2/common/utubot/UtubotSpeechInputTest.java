@@ -50,13 +50,21 @@ public class UtubotSpeechInputTest {
         return new UtubotClient("http://127.0.0.1:" + mServer.getPort() + "/", "token");
     }
 
-    private static final class FakeCapture implements UtubotSpeechInput.Capture {
+    private static class FakeCapture implements UtubotSpeechInput.Capture {
         final AtomicInteger requestedMs = new AtomicInteger();
+        final AtomicInteger requestedSilenceMs = new AtomicInteger(-1);
         final AtomicReference<Thread> thread = new AtomicReference<>();
         final String error;
 
         FakeCapture(String error) {
             this.error = error;
+        }
+
+        @Override
+        public void record(int maxDurationMs, int endSilenceMs, Result result) {
+            requestedSilenceMs.set(endSilenceMs);
+            result.onLevel(100f, 100);
+            record(maxDurationMs, result);
         }
 
         @Override
@@ -80,7 +88,7 @@ public class UtubotSpeechInputTest {
         }
     }
 
-    private static final class Recorder implements UtubotSpeechInput.Listener {
+    private static class Recorder implements UtubotSpeechInput.Listener {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<String> text = new AtomicReference<>();
         final AtomicReference<String> error = new AtomicReference<>();
@@ -113,6 +121,26 @@ public class UtubotSpeechInputTest {
         assertEquals(TEXT, listener.text.get());
         assertEquals(SECONDS * 1000, capture.requestedMs.get());
         assertTrue(capture.thread.get() != Thread.currentThread());
+    }
+
+    @Test
+    public void aDescriptionAsksTheCaptureForItsSilenceAndPassesTheLevelsOn() throws InterruptedException {
+        int[] levels = {0};
+        FakeCapture capture = new FakeCapture(null);
+        Recorder listener = new Recorder() {
+            @Override
+            public void onLevel(float rms, int elapsedMs) {
+                levels[0]++;
+            }
+        };
+
+        new UtubotSpeechInput(mContext, client(), capture)
+                .describe(null, UtubotSpeechInput.DESCRIBE_MAX_SECONDS, UtubotSilenceGate.DESCRIBE_END_SILENCE_MS, listener);
+
+        assertTrue(listener.done.await(WAIT_S, TimeUnit.SECONDS));
+        assertEquals(UtubotSilenceGate.DESCRIBE_END_SILENCE_MS, capture.requestedSilenceMs.get());
+        assertEquals(UtubotSpeechInput.DESCRIBE_MAX_SECONDS * 1000, capture.requestedMs.get());
+        assertEquals(1, levels[0]);
     }
 
     @Test

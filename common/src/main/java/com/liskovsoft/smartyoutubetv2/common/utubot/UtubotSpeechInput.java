@@ -32,11 +32,18 @@ public final class UtubotSpeechInput {
 
     /** Backend default recording budget; the backend enforces the real limit server-side. */
     public static final int DEFAULT_MAX_SECONDS = 50;
+    /** A film cut is described at length: its cap (the backend's {@code speech_max_s} when larger is not read yet). */
+    public static final int DESCRIBE_MAX_SECONDS = 120;
 
     /** Records audio, or returns the platform recogniser's text directly. Pluggable for tests. */
     public interface Capture {
         /** Records up to {@code maxDurationMs} (blocking; call off the main thread) and reports through {@code result}. */
         void record(int maxDurationMs, Result result);
+
+        /** Same, with the silence after speech that ends it; a capture that cannot tell uses its own. */
+        default void record(int maxDurationMs, int endSilenceMs, Result result) {
+            record(maxDurationMs, result);
+        }
 
         /** Ends the recording now and keeps what was heard so far. */
         void stop();
@@ -52,6 +59,10 @@ public final class UtubotSpeechInput {
             void onText(String text);
 
             void onError(String message);
+
+            /** Loudness of the chunk just read and the time recorded so far. */
+            default void onLevel(float rms, int elapsedMs) {
+            }
         }
     }
 
@@ -62,6 +73,10 @@ public final class UtubotSpeechInput {
         void onText(String text);
 
         void onError(String message);
+
+        /** Loudness of the chunk just read and the time recorded so far; for a level meter. */
+        default void onLevel(float rms, int elapsedMs) {
+        }
     }
 
     /** One recording at a time in the whole process: a new one cancels the one still running. */
@@ -74,6 +89,7 @@ public final class UtubotSpeechInput {
     private volatile boolean mAwaitingPermission;
     @Nullable private String mLanguageHint;
     private int mMaxSeconds;
+    private int mEndSilenceMs = UtubotSilenceGate.END_SILENCE_MS;
     @Nullable private Listener mListener;
     @Nullable private Capture.Result mCaptureResult;
 
@@ -94,6 +110,13 @@ public final class UtubotSpeechInput {
      * @param maxSeconds the recording cap (the backend's {@code speech_max_s})
      */
     public synchronized void describe(@Nullable String languageHint, int maxSeconds, Listener listener) {
+        describe(languageHint, maxSeconds, UtubotSilenceGate.END_SILENCE_MS, listener);
+    }
+
+    /** As above, ending after {@code endSilenceMs} of silence following speech (a long description waits longer than a search). */
+    public synchronized void describe(@Nullable String languageHint, int maxSeconds, int endSilenceMs, Listener listener) {
+        mEndSilenceMs = endSilenceMs;
+
         if (listener == null) {
             return;
         }
@@ -152,11 +175,20 @@ public final class UtubotSpeechInput {
             public void onError(String message) {
                 onCaptureError(message);
             }
+
+            @Override
+            public void onLevel(float rms, int elapsedMs) {
+                Listener listener = mListener;
+
+                if (listener != null && !mCancelled) {
+                    listener.onLevel(rms, elapsedMs);
+                }
+            }
         };
         Capture.Result result = mCaptureResult;
         Thread worker = new Thread(() -> {
             if (!mCancelled) {
-                mCapture.record(mMaxSeconds * MS_PER_SECOND, result);
+                mCapture.record(mMaxSeconds * MS_PER_SECOND, mEndSilenceMs, result);
             }
         }, "utubot-speech");
         worker.setDaemon(true);

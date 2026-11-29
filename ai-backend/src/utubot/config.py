@@ -555,12 +555,15 @@ class SpeechConfig(BaseModel):
     """
 
     # The live modelgate route (oMLX whisper) refuses a chunk over about 55 s (upstream 500,
-    # "Engine not started"; EVR-524), so the sheet stops a single recording just below it. For
-    # a longer description, the owner taps Speak again: each answer appends to the same box.
+    # "Engine not started"; EVR-524). A longer WAV recording (a film cut is described at length,
+    # up to `long_record_s`; the phone's `max_record_s` stays below the limit) is cut here into pieces of `chunk_s` at quiet points, transcribed
+    # one after the other and joined, so the client records once.
     alias: str = ""
     provider: str | None = None
-    max_upload_bytes: int = 4 * 1024 * 1024
+    max_upload_bytes: int = 8 * 1024 * 1024
     max_record_s: int = 50
+    long_record_s: int = 120
+    chunk_s: int = 45
     per_user_per_min: int = 10
     timeout_s: float = 60.0
     language: str | None = None
