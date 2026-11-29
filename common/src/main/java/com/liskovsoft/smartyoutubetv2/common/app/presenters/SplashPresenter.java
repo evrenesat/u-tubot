@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPairing;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRx;
 import com.liskovsoft.mediaserviceinterfaces.oauth.Account;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.sharedutils.helpers.Helpers;
@@ -104,7 +105,7 @@ public class SplashPresenter extends BasePresenter<SplashView> {
     private void runOnceTasks() {
         if (!sRunOnce) {
             sRunOnce = true;
-            RxHelper.setupGlobalErrorHandler();
+            UtubotRx.install(RxHelper::setupGlobalErrorHandler);
             initGlobalPrefs();
             initLocaleData();
             initHideContentData();

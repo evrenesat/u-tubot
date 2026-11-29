@@ -215,7 +215,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
 
             for (int from = 0; from < metas.size(); from += MAX_ASSESS_VIDEOS) {
                 List<VideoMeta> chunk = metas.subList(from, Math.min(from + MAX_ASSESS_VIDEOS, metas.size()));
-                calls.add(Observable.fromCallable(() -> assess(chunk, entry.getKey(), waitMs, hardTimeoutMs))
+                calls.add(UtubotRx.fromCallable(() -> assess(chunk, entry.getKey(), waitMs, hardTimeoutMs))
                         .subscribeOn(Schedulers.io())
                         .onErrorReturn(error -> {
                             Log.e(TAG, "Can't assess the videos: %s", error.getMessage());
@@ -644,7 +644,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     }
 
     public Observable<Boolean> importPromptsObserve(String url) {
-        return Observable.fromCallable(() -> {
+        return UtubotRx.fromCallable(() -> {
             try {
                 newClient().importPrompts(url);
             } finally {
@@ -656,7 +656,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     }
 
     public Observable<Boolean> refreshPromptsObserve() {
-        return Observable.fromCallable(() -> {
+        return UtubotRx.fromCallable(() -> {
             try {
                 newClient().refreshPrompts();
             } finally {
@@ -668,7 +668,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     }
 
     public Observable<Boolean> setDefaultPromptObserve(String key) {
-        return Observable.fromCallable(() -> {
+        return UtubotRx.fromCallable(() -> {
             try {
                 newClient().setDefaultPrompt(key);
             } finally {
@@ -696,7 +696,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     //region Captions
 
     public Observable<Captions> captionsObserve(String videoId) {
-        return Observable.fromCallable(() -> newClient().captions(videoId)).subscribeOn(Schedulers.io());
+        return UtubotRx.fromCallable(() -> newClient().captions(videoId)).subscribeOn(Schedulers.io());
     }
 
     /**
@@ -751,7 +751,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     private void fetchCaptions(String videoId, UtubotCaptionsFollower.Callback callback) {
         UtubotClient client = newClient().background();
 
-        Observable.fromCallable(() -> {
+        UtubotRx.fromCallable(() -> {
             Captions captions = client.captions(videoId);
 
             if (captions.isReady()) {
@@ -807,7 +807,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     }
 
     public Observable<String> prepareCaptionsObserve(String videoId, boolean force) {
-        return Observable.fromCallable(() -> newClient().prepareCaptions(videoId, force)).subscribeOn(Schedulers.io());
+        return UtubotRx.fromCallable(() -> newClient().prepareCaptions(videoId, force)).subscribeOn(Schedulers.io());
     }
 
     //endregion
@@ -876,7 +876,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
 
                     VideoMeta filmMeta = mFilmMetas.get(videoId);
 
-                    Observable.<CutList>fromCallable(() -> client.cuts(videoId, filmMeta))
+                    UtubotRx.<CutList>fromCallable(() -> client.cuts(videoId, filmMeta))
                             .subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
                             .subscribe(cuts -> {
                                 if (isCurrent(client)) {
@@ -892,7 +892,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
                 public void fetchRequest(String requestId, int waitMs, UtubotCutFollower.RequestCallback callback) {
                     UtubotClient client = newClient().background();
 
-                    Observable.<CutRequest>fromCallable(() -> client.cut(requestId, waitMs))
+                    UtubotRx.<CutRequest>fromCallable(() -> client.cut(requestId, waitMs))
                             .subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
                             .subscribe(request -> {
                                 if (isCurrent(client)) {
@@ -918,7 +918,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
             return;
         }
 
-        Observable.fromCallable(() -> {
+        UtubotRx.fromCallable(() -> {
             newClient().chooseCut(videoId, presetId, null, false);
             return true;
         }).subscribeOn(Schedulers.io()).subscribe(ignored -> { },
@@ -933,7 +933,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
             return;
         }
 
-        Observable.fromCallable(() -> {
+        UtubotRx.fromCallable(() -> {
             newClient().chooseCut(videoId, null, null, true);
             return true;
         }).subscribeOn(Schedulers.io()).subscribe(ignored -> { },
@@ -1011,7 +1011,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
             cachedEtag = ifNoneMatch;
         }
 
-        Observable.<UtubotClient.CutCache>fromCallable(() -> client.cutsCache(videoId, ifNoneMatch, meta))
+        UtubotRx.<UtubotClient.CutCache>fromCallable(() -> client.cutsCache(videoId, ifNoneMatch, meta))
                 .subscribeOn(Schedulers.io())
                 .subscribe(cache -> {
                     if (!isCurrent(client) || emitter.isDisposed()) {
@@ -1197,7 +1197,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
      * Marks items read (`POST /v1/inbox/read`): best-effort, the state is on the server and shared across the user's clients
      */
     public Observable<Boolean> readInbox(List<Long> ids) {
-        return Observable.fromCallable(() -> {
+        return UtubotRx.fromCallable(() -> {
             newClient().background().readInbox(ids);
             return true;
         }).subscribeOn(Schedulers.io());
@@ -1207,7 +1207,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
      * Marks every item of the caller read (`POST /v1/inbox/read-all`): best-effort
      */
     public Observable<Boolean> readAllInbox() {
-        return Observable.fromCallable(() -> {
+        return UtubotRx.fromCallable(() -> {
             newClient().background().readAllInbox();
             return true;
         }).subscribeOn(Schedulers.io());
@@ -1217,7 +1217,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
      * Hides items (`POST /v1/inbox/dismiss`): best-effort, a read-only flag the item can be created again for
      */
     public Observable<Boolean> dismissInbox(List<Long> ids) {
-        return Observable.fromCallable(() -> {
+        return UtubotRx.fromCallable(() -> {
             newClient().background().dismissInbox(ids);
             return true;
         }).subscribeOn(Schedulers.io());

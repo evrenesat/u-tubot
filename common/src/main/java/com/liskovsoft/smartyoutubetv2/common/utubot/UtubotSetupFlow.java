@@ -54,7 +54,7 @@ public final class UtubotSetupFlow {
         Log.d(TAG, "Import setup: fetching %s", withoutQuery(url));
         MessageHelpers.showMessage(context, context.getString(R.string.utubot_importing));
         RxHelper.disposeActions(sAction);
-        sAction = Observable.fromCallable(() -> UtubotClient.fetchSetup(url))
+        sAction = UtubotRx.fromCallable(() -> UtubotClient.fetchSetup(url))
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(setup -> apply(context, setup),

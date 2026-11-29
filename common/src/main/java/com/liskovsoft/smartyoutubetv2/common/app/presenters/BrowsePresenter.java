@@ -69,6 +69,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRx;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsWatchlist;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxOpen;
@@ -1608,7 +1609,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         showFilmsRows(section);
 
         Context appContext = getContext().getApplicationContext();
-        Disposable sync = Observable.fromCallable(() -> UtubotFilmsLibrarySync.outcomeInApp(appContext, UtubotFilmsLibrarySync.OPEN_MIN_AGE_MS))
+        Disposable sync = UtubotRx.fromCallable(() -> UtubotFilmsLibrarySync.outcomeInApp(appContext, UtubotFilmsLibrarySync.OPEN_MIN_AGE_MS))
                 .subscribeOn(io.reactivex.schedulers.Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(outcome -> {
@@ -1681,12 +1682,23 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         mFilmsCatalogsLoadedAtMs = System.currentTimeMillis();
         List<UtubotFilmsCatalogRows.Loaded> fresh = new ArrayList<>();
         Disposable load = io.reactivex.Observable.<UtubotFilmsCatalogRows.Loaded>create(emitter -> {
-            UtubotFilmsCatalogRows.loadAll(filmsCatalogSource(appContext), loaded -> {
+            try {
+                UtubotFilmsCatalogRows.loadAll(filmsCatalogSource(appContext), loaded -> {
+                    if (!emitter.isDisposed()) {
+                        emitter.onNext(loaded);
+                    }
+                });
+            } catch (Throwable error) {
                 if (!emitter.isDisposed()) {
-                    emitter.onNext(loaded);
+                    emitter.onError(error);
                 }
-            });
-            emitter.onComplete();
+
+                return;
+            }
+
+            if (!emitter.isDisposed()) {
+                emitter.onComplete();
+            }
         })
                 .subscribeOn(io.reactivex.schedulers.Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())

@@ -143,7 +143,7 @@ public final class UtubotPairing {
         Log.d(TAG, "Pairing with %s", client.getBaseUrl());
         MessageHelpers.showMessage(context, context.getString(R.string.utubot_pairing));
         RxHelper.disposeActions(sAction);
-        sAction = Observable.fromCallable(() -> client.pair(code, Build.MODEL))
+        sAction = UtubotRx.fromCallable(() -> client.pair(code, Build.MODEL))
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(result -> {
@@ -173,7 +173,7 @@ public final class UtubotPairing {
     private static void verify(Context context, String pairedUser) {
         UtubotClient client = UtubotManager.instance(context).newClient();
         MessageHelpers.showMessage(context, context.getString(R.string.utubot_testing));
-        sAction = Observable.fromCallable(() -> {
+        sAction = UtubotRx.fromCallable(() -> {
                     client.health();
                     return client.me();
                 })

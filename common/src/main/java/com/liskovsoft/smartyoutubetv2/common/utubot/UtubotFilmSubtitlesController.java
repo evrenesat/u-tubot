@@ -103,7 +103,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
         if (Choice.EXTERNAL.equals(last.kind) && settings.isConfigured()) {
             RxHelper.disposeActions(mAction);
-            mAction = Observable.fromCallable(() -> UtubotFilmSubtitles.parse(new UtubotClient(settings.getUrl(), settings.getToken()).quiet()
+            mAction = UtubotRx.fromCallable(() -> UtubotFilmSubtitles.parse(new UtubotClient(settings.getUrl(), settings.getToken()).quiet()
                             .filmSubtitles(video.film, TIMEOUT_MS)))
                     .subscribeOn(Schedulers.io())
                     .observeOn(AndroidSchedulers.mainThread())
@@ -163,7 +163,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
         MessageHelpers.showMessage(getContext(), R.string.utubot_films_subtitles_loading);
         RxHelper.disposeActions(mAction);
-        mAction = Observable.fromCallable(() -> UtubotFilmSubtitles.parse(new UtubotClient(settings.getUrl(), settings.getToken()).quiet()
+        mAction = UtubotRx.fromCallable(() -> UtubotFilmSubtitles.parse(new UtubotClient(settings.getUrl(), settings.getToken()).quiet()
                         .filmSubtitles(film, TIMEOUT_MS)))
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
@@ -322,7 +322,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         }
 
         RxHelper.disposeActions(mAction);
-        mAction = Observable.fromCallable(() -> {
+        mAction = UtubotRx.fromCallable(() -> {
                     if (!shifted.isFile()) {
                         String text = raw.isFile() ? new String(Files.readAllBytes(raw.toPath()), StandardCharsets.UTF_8)
                                 : new UtubotClient(settings.getUrl(), settings.getToken()).quiet().filmSubtitleFile(film, choice.id, TIMEOUT_MS);
