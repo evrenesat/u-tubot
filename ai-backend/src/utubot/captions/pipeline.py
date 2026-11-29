@@ -33,7 +33,7 @@ from ..youtube import (
     YoutubeGate,
     YoutubeVideoError,
     classify_failure,
-    retry_forbidden,
+
     ytdlp_runtime_options,
 )
 from . import events, gate, reference
@@ -303,13 +303,13 @@ async def download_audio(
     max_bytes: int,
     network_retry_s: float = 60.0,
     extra_opts: dict[str, Any] | None = None,
-    player_clients: list[str] | None = None,
-    forbidden_backoff_s: float = 1.0,
+    player: str | None = None,
 ) -> Path:
     """The original-language audio at the lowest bitrate through yt-dlp (see `formats.py`).
 
     `fmt` is yt-dlp's own selector, used only when no usable format was recognised. `started` is
-    called when the first bytes arrive.
+    called when the first bytes arrive. `player` is the player client the gate is trying now (None:
+    the first, or only, attempt); a 403 is not retried here, the gate retries with the next client.
     """
 
     def _hook(_status: dict[str, Any]) -> None:
@@ -330,10 +330,11 @@ async def download_audio(
             "progress_hooks": [_hook],
             **(extra_opts or {}),
         }
+        if player is not None:
+            opts["extractor_args"] = {"youtube": {"player_client": [player]}}
 
-        def run(player: str) -> Path:
-            player_opts = {**opts, "extractor_args": {"youtube": {"player_client": [player]}}}
-            with yt_dlp.YoutubeDL(player_opts) as ydl:
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
                 build = getattr(ydl, "build_format_selector", None)
                 if build is not None:
                     fallback.append(build(fmt))
@@ -345,15 +346,6 @@ async def download_audio(
                     raise YoutubeVideoError(REASON_TOO_LONG)
                 events.note(**chosen_format(info))
                 return path
-
-        # A 403 on the media download is retried with the next player client before the failure is
-        # classified once (a download refused for this video).
-        try:
-            return retry_forbidden(
-                run,
-                player_clients or ["web", "android"],
-                forbidden_backoff_s,
-            )
         except yt_dlp.utils.YoutubeDLError as exc:
             raise classify_failure(exc, network_retry_s, media=True, klass=CLASS_MEDIA) from None
 
@@ -451,7 +443,7 @@ class CaptionPipeline:
         self.separator = make_separator(cfg.captions)
         self.proofreader = Proofreader(llm, cfg.captions, cfg.llm.captions, self.cache)
         self.downloader = downloader or (
-            lambda vid, out, started: download_audio(
+            lambda vid, out, started, player=None: download_audio(
                 vid,
                 out,
                 started,
@@ -460,8 +452,7 @@ class CaptionPipeline:
                 max_bytes=cfg.captions.max_download_bytes,
                 network_retry_s=cfg.youtube.network_retry_s,
                 extra_opts=ytdlp_runtime_options(cfg.youtube),
-                player_clients=cfg.youtube.player_clients,
-                forbidden_backoff_s=cfg.youtube.forbidden_backoff_s,
+                player=player,
             )
         )
 
@@ -505,7 +496,7 @@ class CaptionPipeline:
         else:
             self.archive.require_room()
 
-            async def fetch(started: Started) -> tuple[Path, dict[str, Any]]:
+            async def fetch(started: Started, player: str | None = None) -> tuple[Path, dict[str, Any]]:
                 events.emit(
                     events.GATE_WAIT,
                     events.OK,
@@ -514,7 +505,7 @@ class CaptionPipeline:
                     priority=events.priority_name(priority),
                 )
                 with events.stage(events.AUDIO) as st:
-                    path = await self.downloader(video_id, work, started)
+                    path = await self.downloader(video_id, work, started, player)
                     notes = events.take_notes()
                     st.set(
                         source=notes.pop("source", events.AUDIO_DOWNLOADED),
@@ -524,7 +515,12 @@ class CaptionPipeline:
                 return path, notes
 
             src, notes = await self.gate.run_started(
-                fetch, priority, key=f"audio:{video_id}", classes=MEDIA_CLASSES
+                fetch,
+                priority,
+                key=f"audio:{video_id}",
+                classes=MEDIA_CLASSES,
+                players=self.cfg.youtube.player_clients,
+                forbidden_backoff_s=self.cfg.youtube.forbidden_backoff_s,
             )
             with events.stage(events.ARCHIVE) as st:
                 stored = await asyncio.to_thread(

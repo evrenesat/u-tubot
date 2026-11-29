@@ -167,14 +167,14 @@ class FakeFetcher:
             **self.meta_extra,
         }
 
-    async def meta(self, video_id: str) -> FetchResult:
+    async def meta(self, video_id: str, player: str | None = None) -> FetchResult:
         """The metadata-only request (`YoutubeFetcher.meta`)."""
         self.meta_calls.append(video_id)
         if self.meta_error is not None:
             raise self.meta_error
         return FetchResult(self._meta(video_id), None, None, answered=("metadata",))
 
-    async def __call__(self, video_id: str) -> FetchResult:
+    async def __call__(self, video_id: str, player: str | None = None) -> FetchResult:
         self.calls.append(video_id)
         if self.error is not None:
             raise self.error

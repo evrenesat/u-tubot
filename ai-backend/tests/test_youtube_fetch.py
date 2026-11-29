@@ -76,8 +76,9 @@ class Rig:
         self.extracts = 0
         self.handler = handler or (lambda req: httpx.Response(200, text=CAPTIONS))
         self.extract_result = extract or (lambda: info())
+        self.cfg.youtube.forbidden_backoff_s = 0.0
 
-        def _extract(video_id: str) -> dict:
+        def _extract(video_id: str, player: str | None = None) -> dict:
             self.extracts += 1
             result = self.extract_result()
             if isinstance(result, Exception):

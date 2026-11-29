@@ -165,7 +165,7 @@ class OfflineYoutubeFetcher:
     def cassette(self, video_id: str) -> dict[str, Any] | None:
         return load_cassette(self._dir, video_id)
 
-    async def __call__(self, video_id: str) -> FetchResult:
+    async def __call__(self, video_id: str, player: str | None = None) -> FetchResult:
         cassette = self.cassette(video_id)
         if cassette is None:
             raise YoutubeOffline(CLASS_METADATA)

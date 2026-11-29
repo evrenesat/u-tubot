@@ -94,7 +94,7 @@ class HeldFetcher:
         self.release = asyncio.Event()
         self.text = text
 
-    async def __call__(self, video_id: str) -> FetchResult:
+    async def __call__(self, video_id: str, player: str | None = None) -> FetchResult:
         self.calls.append(video_id)
         await self.release.wait()
         meta = {"video_id": video_id, "title": "T", "duration_s": DURATION_S}

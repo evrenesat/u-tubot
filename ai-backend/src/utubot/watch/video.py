@@ -61,8 +61,13 @@ async def download_video(
     *,
     cfg: Config,
     network_retry_s: float,
+    player: str | None = None,
 ) -> Path:
-    """One video-only download through yt-dlp, with the watched length cap."""
+    """One video-only download through yt-dlp, with the watched length cap.
+
+    `player` is the player client the gate is trying now (None: the first, or only, attempt); a 403
+    is not retried here, the gate retries with the next client.
+    """
     watched = cfg.cuts.watched
 
     def hook(_status: dict[str, Any]) -> None:
@@ -81,6 +86,8 @@ async def download_video(
             "max_filesize": watched.video_max_bytes,
             "progress_hooks": [hook],
         }
+        if player is not None:
+            opts["extractor_args"] = {"youtube": {"player_client": [player]}}
         try:
             with yt_dlp.YoutubeDL(opts) as ythelper:
                 info = ythelper.extract_info(VIDEO_URL.format(video_id), download=True)
@@ -126,7 +133,7 @@ async def ensure_video(
     archive.require_room()
     work.mkdir(parents=True, exist_ok=True)
 
-    async def fetch(started: Callable[[], None]) -> tuple[Path, dict[str, Any]]:
+    async def fetch(started: Callable[[], None], player: str | None = None) -> tuple[Path, dict[str, Any]]:
         events.emit(
             events.GATE_WAIT,
             events.OK,
@@ -140,13 +147,19 @@ async def ensure_video(
                 started,
                 cfg=cfg,
                 network_retry_s=cfg.youtube.network_retry_s,
+                player=player,
             )
             notes = events.take_notes()
             stage_holder.set(source=events.AUDIO_DOWNLOADED, **notes)
         return path, notes
 
     src, notes = await gate.run_started(
-        fetch, priority, key=f"video:{video_id}", classes=MEDIA_CLASSES
+        fetch,
+        priority,
+        key=f"video:{video_id}",
+        classes=MEDIA_CLASSES,
+        players=cfg.youtube.player_clients,
+        forbidden_backoff_s=cfg.youtube.forbidden_backoff_s,
     )
     with events.stage(events.ARCHIVE) as stage_holder:
         stored = await asyncio.to_thread(

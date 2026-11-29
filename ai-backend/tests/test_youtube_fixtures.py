@@ -223,7 +223,9 @@ async def test_cassette_replays_through_the_real_fetcher(tmp_path, demo):
         return httpx.Response(200, text=demo["track"]["text"])
 
     _, svc = gate_svc(
-        tmp_path, cfg, YoutubeFetcher(cfg, lambda vid: info, httpx.MockTransport(handle))
+        tmp_path,
+        cfg,
+        YoutubeFetcher(cfg, lambda vid, player=None: info, httpx.MockTransport(handle)),
     )
     transcript = await svc.get(DEMO_ID)
     assert "[00:00] Welcome to the u·tubot fixture demo." in transcript.text
@@ -260,7 +262,7 @@ async def test_offline_mode_refuses_the_real_fetcher(tmp_path):
     cfg = Config()
     cfg.youtube.offline = True
 
-    def extract(vid: str) -> dict:
+    def extract(vid: str, player: str | None = None) -> dict:
         raise AssertionError("offline mode must not extract anything")
 
     _, svc = gate_svc(tmp_path, cfg, YoutubeFetcher(cfg, extract, None))

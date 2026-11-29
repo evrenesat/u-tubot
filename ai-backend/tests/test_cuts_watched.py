@@ -334,13 +334,13 @@ class HeldTranscript:
         self.inner, self.video_id = inner, video_id
         self.release = asyncio.Event()
 
-    async def meta(self, video_id: str):
-        return await self.inner.meta(video_id)
+    async def meta(self, video_id: str, player: str | None = None):
+        return await self.inner.meta(video_id, player)
 
-    async def __call__(self, video_id: str):
+    async def __call__(self, video_id: str, player: str | None = None):
         if video_id == self.video_id:
             await self.release.wait()
-        return await self.inner(video_id)
+        return await self.inner(video_id, player)
 
 
 class TestTranscriptWaitHoldsNoSlot:

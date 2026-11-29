@@ -14,6 +14,7 @@ again; interactive callers keep getting `YoutubeCooldown` until then. Nothing he
 from __future__ import annotations
 
 import asyncio
+import inspect
 import itertools
 import logging
 import random
@@ -34,6 +35,21 @@ from .llm import BACKGROUND, INTERACTIVE
 log = logging.getLogger("utubot.youtube")
 
 T = TypeVar("T")
+
+
+def _call_with_player(fn: Callable[..., T], *first_args: Any, player: str | None = None) -> T:
+    """Call `fn` with `first_args`, appending `player` only when `fn` is written to receive it.
+
+    The player-client retry runs each attempt with a client; an operation written for the retry takes
+    that client (so it is appended after its other arguments). Most operations ignore it, so a plain
+    operation — the common case, no retry — is called with `first_args` unchanged.
+    """
+    try:
+        accepts = len(inspect.signature(fn).parameters) > len(first_args)
+    except (ValueError, TypeError):
+        accepts = False
+    return fn(*first_args, player) if accepts else fn(*first_args)
+
 
 CLASS_CAPTIONS = "captions"
 CLASS_METADATA = "metadata"
@@ -306,42 +322,6 @@ def classify_status(
     if status >= STATUS_SERVER_ERROR_FLOOR:
         return YoutubeDelayed(REASON_NETWORK, network_retry_s)
     return None
-
-
-def is_forbidden_error(exc: Exception) -> bool:
-    """True when `exc` is a yt-dlp HTTP 403 or a client-specific refusal (no such format, try again
-    later): the failures a different player client may resolve.
-
-    A 403 is either a block (a metadata/classification request) or a refused download (media);
-    retry both, because either can be specific to the player client that answered."""
-    text = str(exc)
-    return bool(
-        FORBIDDEN_RE.search(text) or REFUSED_RE.search(text)
-    ) and not GONE_PATTERN_RE.search(text)
-
-
-def retry_forbidden(
-    func: Callable[[str], Any],
-    players: Iterable[str],
-    backoff_s: float,
-) -> Any:
-    """Run `func(player)` for each configured player client in turn, on an HTTP 403.
-
-    `func` is the yt-dlp call for one player client. On a 403 with more players left, wait
-    `backoff_s` and try the next; on the last player or a non-403 failure, re-raise the raw yt-dlp
-    error so the caller classifies it once (opening the breaker a single time)."""
-    clients = list(players)
-    last_exc: yt_dlp.utils.YoutubeDLError | None = None
-    for index, player in enumerate(clients):
-        try:
-            return func(player)
-        except yt_dlp.utils.YoutubeDLError as exc:
-            last_exc = exc
-            if not is_forbidden_error(exc) or index == len(clients) - 1:
-                raise
-            time.sleep(backoff_s)
-    assert last_exc is not None
-    raise last_exc
 
 
 class RedactUrls(logging.Filter):
@@ -730,74 +710,128 @@ class YoutubeGate:
         finally:
             self._release(probed)
 
+    def _retryable_via_player(self, exc: YoutubeError) -> bool:
+        """True when `exc` is a player-client refusal: a 403 block of the metadata request or a
+        refused media download. A different player client may resolve it, so the gate retries it.
+
+        A rate limit or bot check (`YoutubeBlocked` of another reason) is a gate-wide signal that
+        another player would meet the same way, so it is not retried here."""
+        return isinstance(exc, (YoutubeBlocked, YoutubeVideoError)) and getattr(
+            exc, "reason", None
+        ) in (REASON_FORBIDDEN, REASON_FORBIDDEN_MEDIA)
+
     async def run(
         self,
-        fn: Callable[[], Awaitable[T]],
+        fn: Callable[[str | None], Awaitable[T]],
         priority: int = INTERACTIVE,
         key: str | None = None,
         classes: Sequence[str] = FETCH_CLASSES,
         klass: str | None = None,
+        *,
+        players: Sequence[str] | None = None,
+        forbidden_backoff_s: float = 0.0,
     ) -> T:
-        """Run one YouTube operation in a paced slot and feed its outcome to the breakers.
+        """Run one YouTube operation in a paced slot, retrying a player-client refusal.
 
         `classes` are the endpoint classes the operation needs: it starts only when none of them is
         cooling. A block opens the class named by the error (`exc.klass`, else all of `classes`);
         success closes every class the result says it `answered` (else all of `classes`).
+
+        `players` is the ordered list of player clients to try on a 403 (a block of the metadata
+        request, or a refused download). Each attempt is its own paced slot; the wait between them
+        is `forbidden_backoff_s` and the breaker is told only once, on the final outcome. When
+        `players` is empty the operation runs once with no specific player client.
         """
         classes = tuple(classes)
-        async with self.slot(priority, key, classes, klass):
-            try:
-                result = await fn()
-            except YoutubeBlocked as exc:
-                exc.retry_after_s = self.report_block(exc.reason, exc.hint_s, exc.klass or classes)
-                raise
-            except YoutubeVideoError as exc:
-                self.report_ok(exc.klass or classes)
-                raise
-            self.report_ok(getattr(result, "answered", None) or classes)
-            return result
+        attempts = [(player,) for player in (players or [None])]
+        for index, (player) in enumerate(attempts):
+            async with self.slot(priority, key, classes, klass):
+                try:
+                    result = await _call_with_player(fn, player=player)
+                except (YoutubeBlocked, YoutubeVideoError) as exc:
+                    if self._retryable_via_player(exc) and index < len(attempts) - 1:
+                        await self._clock.sleep(forbidden_backoff_s)
+                        continue
+                    if isinstance(exc, YoutubeBlocked):
+                        exc.retry_after_s = self.report_block(
+                            exc.reason, exc.hint_s, exc.klass or classes
+                        )
+                    else:
+                        self.report_ok(exc.klass or classes)
+                    raise
+                self.report_ok(getattr(result, "answered", None) or classes)
+                return result
+        raise AssertionError("a run always executes its single attempt")
 
     async def run_started(
         self,
-        fn: Callable[[Callable[[], None]], Awaitable[T]],
+        fn: Callable[[Callable[[], None], str | None], Awaitable[T]],
         priority: int = BACKGROUND,
         key: str | None = None,
         classes: Sequence[str] = MEDIA_CLASSES,
         klass: str | None = None,
+        *,
+        players: Sequence[str] | None = None,
+        forbidden_backoff_s: float = 0.0,
     ) -> T:
-        """Gate only the start of a long transfer.
+        """Gate only the start of a long transfer, retrying a player-client refusal.
 
-        `fn(started)` runs in a paced slot; the slot is released as soon as `fn` calls `started()`
-        (thread-safe) or finishes, and the transfer then runs on without holding it, so metadata and
-        caption fetches never wait behind a whole download. A 429 after the start still opens the
-        breaker.
+        `fn(started, player)` runs in a paced slot; the slot is released as soon as `fn` calls
+        `started()` (the transfer begins) or the attempt fails, and the transfer then runs on
+        without holding it, so metadata and caption fetches never wait behind a whole download. On
+        a 403 with more `players` left the slot is released, the wait is `forbidden_backoff_s`, and
+        the next client is tried as its own paced start; the breaker is told only once, on the
+        final outcome. A 429 after the start still opens the breaker.
         """
         classes = tuple(classes)
+        attempts = [(player,) for player in (players or [None])]
         loop = asyncio.get_running_loop()
-        started: asyncio.Future[None] = loop.create_future()
-        tasks: list[asyncio.Task[T]] = []
+        last_task: asyncio.Task[T] | None = None
 
-        def signal() -> None:
-            loop.call_soon_threadsafe(lambda: started.done() or started.set_result(None))
+        for index, (player) in enumerate(attempts):
+            started: asyncio.Future[None] = loop.create_future()
 
-        async def start_phase() -> None:
-            task = loop.create_task(fn(signal))
-            tasks.append(task)
+            def signal() -> None:
+                loop.call_soon_threadsafe(lambda: started.done() or started.set_result(None))
+
+            async def start_phase() -> None:
+                nonlocal last_task
+                task = loop.create_task(_call_with_player(fn, signal, player=player))
+                last_task = task
+                try:
+                    await asyncio.wait({task, started}, return_when=asyncio.FIRST_COMPLETED)
+                except asyncio.CancelledError:
+                    task.cancel()
+                    raise
+                if task.done():
+                    task.result()
+
+            async with self.slot(priority, key, classes, klass):
+                try:
+                    await start_phase()
+                except (YoutubeBlocked, YoutubeVideoError) as exc:
+                    if self._retryable_via_player(exc) and index < len(attempts) - 1:
+                        await self._clock.sleep(forbidden_backoff_s)
+                        continue
+                    if isinstance(exc, YoutubeBlocked):
+                        exc.retry_after_s = self.report_block(
+                            exc.reason, exc.hint_s, exc.klass or classes
+                        )
+                    else:
+                        self.report_ok(exc.klass or classes)
+                    raise
+
+            # The transfer began (or the attempt finished): the slot is released above, so the
+            # transfer's own result now decides the breaker, told once.
+            self.report_ok(classes)
             try:
-                await asyncio.wait({task, started}, return_when=asyncio.FIRST_COMPLETED)
-            except asyncio.CancelledError:
-                task.cancel()
+                return await last_task
+            except YoutubeBlocked as exc:
+                exc.retry_after_s = self.report_block(
+                    exc.reason, exc.hint_s, exc.klass or classes
+                )
                 raise
-            if task.done():
-                task.result()
-
-        await self.run(start_phase, priority, key, classes, klass)
-        task = tasks[0]
-        try:
-            return await task
-        except YoutubeBlocked as exc:
-            exc.retry_after_s = self.report_block(exc.reason, exc.hint_s, exc.klass or classes)
-            raise
-        except asyncio.CancelledError:
-            task.cancel()
-            raise
+            except YoutubeVideoError as exc:
+                self.report_ok(exc.klass or classes)
+                raise
+        raise AssertionError("a run_started always executes its single attempt")

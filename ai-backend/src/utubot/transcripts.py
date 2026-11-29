@@ -35,7 +35,6 @@ from .youtube import (
     YoutubeVideoError,
     classify_failure,
     classify_status,
-    retry_forbidden,
     ytdlp_runtime_options,
 )
 
@@ -93,8 +92,10 @@ class FetchResult:
 # the class half-open and the next probe would follow at once).
 ANSWERED_NO_CAPTIONS = (CLASS_METADATA, CLASS_CAPTIONS)
 
-Fetcher = Callable[[str], Awaitable[FetchResult]]
-Extractor = Callable[[str], dict[str, Any]]
+# `player` is the player client the gate is retrying with on a 403 (None: the first, or only,
+# attempt, or a direct call that has no gate to pick a client).
+Fetcher = Callable[[str, str | None], Awaitable[FetchResult]]
+Extractor = Callable[[str, str | None], dict[str, Any]]
 
 
 class NoCaptions(RuntimeError):
@@ -349,26 +350,17 @@ class YoutubeFetcher:
         }
         if self.cfg.transcripts.cookies_file:
             base_opts["cookiefile"] = self.cfg.transcripts.cookies_file
+        if player is not None:
+            # One player client per attempt; a 403 here is a block of the metadata request that the
+            # gate retries with the next client before it classifies the failure once.
+            base_opts["extractor_args"] = {"youtube": {"player_client": [player]}}
 
-        def run(player: str) -> dict[str, Any]:
-            opts = {
-                **base_opts,
-                "extractor_args": {"youtube": {"player_client": [player]}},
-            }
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                return ydl.extract_info(VIDEO_URL.format(video_id), download=False)
+        with yt_dlp.YoutubeDL(base_opts) as ydl:
+            return ydl.extract_info(VIDEO_URL.format(video_id), download=False)
 
-        # A 403 here is a block of the metadata request; try the next player client before letting
-        # the gate classify it once.
-        return retry_forbidden(
-            run,
-            self.cfg.youtube.player_clients,
-            self.cfg.youtube.forbidden_backoff_s,
-        )
-
-    def _extract_classified(self, video_id: str) -> dict[str, Any]:
+    def _extract_classified(self, video_id: str, player: str | None = None) -> dict[str, Any]:
         try:
-            return self._extract_fn(video_id)
+            return self._extract_fn(video_id, player)
         except yt_dlp.utils.YoutubeDLError as exc:
             raise classify_failure(
                 exc, self.cfg.youtube.network_retry_s, klass=CLASS_METADATA
@@ -398,21 +390,21 @@ class YoutubeFetcher:
             raise YoutubeDelayed(REASON_EMPTY, retry_s)
         return resp.text
 
-    async def meta(self, video_id: str) -> FetchResult:
+    async def meta(self, video_id: str, player: str | None = None) -> FetchResult:
         """The video's metadata alone (one yt-dlp request, no caption download)."""
         if self.cfg.youtube.offline:
             raise YoutubeOffline(CLASS_METADATA)
-        info = await asyncio.to_thread(self._extract_classified, video_id)
+        info = await asyncio.to_thread(self._extract_classified, video_id, player)
         if not (info.get("id") and info.get("title")):
             raise YoutubeDelayed(REASON_INCOMPLETE, self.cfg.youtube.network_retry_s)
         return FetchResult(extract_meta(info), None, None, answered=(CLASS_METADATA,))
 
-    async def __call__(self, video_id: str) -> FetchResult:
+    async def __call__(self, video_id: str, player: str | None = None) -> FetchResult:
         retry_s = self.cfg.youtube.network_retry_s
         if self.cfg.youtube.offline:
             # The offline dev-proxy mode: never reach YouTube; the fixture fetcher answers instead.
             raise YoutubeOffline(CLASS_METADATA)
-        info = await asyncio.to_thread(self._extract_classified, video_id)
+        info = await asyncio.to_thread(self._extract_classified, video_id, player)
         if not info_complete(info):
             raise YoutubeDelayed(REASON_INCOMPLETE, retry_s)
         meta = extract_meta(info)
@@ -752,11 +744,13 @@ class TranscriptService:
             waiting.cancel()
             fetched.cancel()
 
-    async def _fetch_unless_uploaded(self, video_id: str) -> FetchResult:
+    async def _fetch_unless_uploaded(
+        self, video_id: str, player: str | None = None
+    ) -> FetchResult:
         kept = self.cached(video_id)
         if kept is not None and kept.origin == ORIGIN_CLIENT:
             raise _UploadedMeanwhile(kept)
-        return await self.fetcher(video_id)
+        return await self.fetcher(video_id, player)
 
     async def ensure_length(
         self, video_id: str, priority: int = INTERACTIVE, wait_s: float | None = None
@@ -807,7 +801,12 @@ class TranscriptService:
             return
         try:
             result = await self.gate.run(
-                lambda: fetch(video_id), priority, key=video_id, classes=(CLASS_METADATA,)
+                lambda player: fetch(video_id, player),
+                priority,
+                key=video_id,
+                classes=(CLASS_METADATA,),
+                players=self.cfg.youtube.player_clients,
+                forbidden_backoff_s=self.cfg.youtube.forbidden_backoff_s,
             )
             self.store_meta(video_id, result.meta)
         except YoutubeVideoError as exc:
@@ -846,10 +845,12 @@ class TranscriptService:
     async def _fetch(self, video_id: str, priority: int) -> Transcript:
         try:
             result = await self.gate.run(
-                lambda: self._fetch_unless_uploaded(video_id),
+                lambda player: self._fetch_unless_uploaded(video_id, player),
                 priority,
                 key=video_id,
                 classes=FETCH_CLASSES,
+                players=self.cfg.youtube.player_clients,
+                forbidden_backoff_s=self.cfg.youtube.forbidden_backoff_s,
             )
         except _UploadedMeanwhile as uploaded:
             return uploaded.transcript
