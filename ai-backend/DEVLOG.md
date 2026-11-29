@@ -69,6 +69,16 @@
 - `tv.summary_delay_ms` now defaults to 1800 (the TV's value); it never had an effect before. The `mark_only` finding is in the contract: only the TV acts on it.
 - Not covered: changes through `PUT /v1/me/policy` and the old prompt-default calls do not write the audit or the per-key revision (the version still rises). The Settings page uses the document `PUT`.
 - Tests: `test_settings_schema.py` (T1, including a check that every `KEY_*` of `UtubotSettings` is classified), `test_device_settings.py` (T2).
+## 2026-11-29 (no-YouTube guard: per-test attribution, opt-out test, issue #267)
+
+- `tests/conftest.py` keeps `VIOLATIONS` per test: the autouse fixture swaps in a fresh list under a lock, and the guards from
+  `block_youtube()` keep appending to the list of the test that installed them. A background thread that outlives its test can no
+  longer record into the next test; its call is still refused. `refuse_request()` takes the list explicitly (default: the running one).
+- New `expect_refusals()` replaces the three `VIOLATIONS.clear()` sites in `test_network_guard.py` (two) and
+  `test_job_report.py::test_no_test_can_reach_youtube`. The conftest import in that test module is at module level now.
+- `test_network_guard.py` covers `@pytest.mark.youtube_fixture` (guard off for that test, on again in the next) and a guard that
+  records into the list it was installed with, not the running test's list.
+- Docs: `docs/development.md` "Tests without YouTube" (per-test list, `expect_refusals()`, the opt-out test).
 
 ## 2026-11-27 (tests never reach YouTube: refusals are recorded and fail the test, issue #35)
 
