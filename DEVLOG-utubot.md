@@ -1,3 +1,10 @@
+## 2026-11-29 (voice backend setting, #383)
+
+- New per-user setting `voice.speech_alias` (policy field `speech_alias`, web only, Advanced page, "Voice backend"). Unset it follows `[speech] alias`; `POST /v1/speech` sends the user's alias to modelgate. A write must name an alias in modelgate's speech list (skipped when modelgate cannot list).
+- New `GET /v1/speech/backends` reads modelgate's `GET /v1/audio/models` (cached 30 s): alias, class, balanced flag and engine names. The Services page (#384) can reuse the route.
+- Failover and load balancing between the Mac Whisper and the XTX Nemotron engines live in modelgate (alias `stt`, Mac first, spill to XTX); see modelgate PR 28.
+- Tests: `tests/test_speech.py` (choice sent, default, unlisted refused, reset, list, older modelgate), `tests/js/settings.test.mjs` (`backendOptions`).
+
 ## 2026-11-29 (film cut menu: one id definition, the menu opens at once, #378)
 
 - Cause (owner's TV logcat, 0.3.104): every "Update section Films" stalled the main thread for about 9 s ("Skipped ~552 frames", ~28 MB of garbage). `BrowsePresenter.filmsCatalogGroup` called `UtubotFilmStates.hides` for every catalog card; each call built a new `UtubotFilmStates` and `isOn` parsed the whole stored JSON again. Since the library sync (#353/#354) that JSON holds the whole library (300+ entries with names and posters). `SearchPresenter` did the same per result.

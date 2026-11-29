@@ -801,6 +801,7 @@ the response leaves. Without `[speech] alias` (or without the named provider in 
 the route answers `503 {"error":"Speech is not configured on this server; type the cut instead."}`
 and `GET /v1/me` features carries `"speech": false`.
 
+- `GET /v1/speech/backends`: `{"listed", "default", "current", "backends":[{"id","class","balanced","targets":[{"engine","role"}]}]}`, the speech aliases the user may choose (`voice.speech_alias`); `POST /v1/speech` uses the user's choice, else `[speech] alias`.
 - `POST /v1/speech`: `multipart/form-data` with one recording in the field `audio` (the field
   name `file` is accepted too) and an optional `language` hint (the caller's language; it overrides
   `[speech] language` for that request). Authenticated like every `/v1` route. It has its own body cap,

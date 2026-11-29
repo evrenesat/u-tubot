@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
-import { PAGES, chipFor, clearStaged, copyChanges, groupSettings, matches, pageOf, pageSettings, pagesFor, parseRest, render, secretSettings, secretState, splitMatches, stage, stagedFor, syncNote, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
+import { PAGES, chipFor, clearStaged, copyChanges, backendOptions, groupSettings, matches, pageOf, pageSettings, pagesFor, parseRest, render, secretSettings, secretState, splitMatches, stage, stagedFor, syncNote, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
 
 const S = (key, title, description, extra = {}) => ({
   key, title, description, group: "ai", type: "bool", default: false, phase: 1, remote: "rw", device_override: true, store: "values", ...extra,
@@ -543,4 +543,24 @@ test("a reset icon stages the default and the row offers Undo", async () => {
   assert.equal(buttons(view, "Undo").length, 1);
   clearStaged("my");
   stop();
+});
+
+test("backendOptions names the engines behind each speech alias and keeps an unlisted choice", () => {
+  const info = {
+    listed: true,
+    backends: [
+      { id: "stt", balanced: true, targets: [{ engine: "mac-omlx" }, { engine: "xtx-stt" }] },
+      { id: "stt-xtx", balanced: false, targets: [{ engine: "xtx-stt" }] },
+    ],
+  };
+  assert.deepEqual(backendOptions(info, "stt"), [
+    { value: "stt", label: "stt (mac-omlx, xtx-stt, balanced)" },
+    { value: "stt-xtx", label: "stt-xtx (xtx-stt)" },
+  ]);
+  assert.equal(backendOptions(info, "gone").at(-1).label, "gone (not listed)");
+  assert.deepEqual(backendOptions(null, ""), []);
+});
+
+test("the Voice backend setting lives on the Advanced page", () => {
+  assert.equal(pageOf({ key: "voice.speech_alias", group: "voice", advanced: true }), "advanced");
 });

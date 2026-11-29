@@ -37,6 +37,11 @@
    "order": 70
   },
   {
+   "id": "voice",
+   "title": "Voice",
+   "order": 75
+  },
+  {
    "id": "updates",
    "title": "App updates",
    "order": 80
@@ -901,6 +906,27 @@
    "store": "secrets",
    "tv_pref": "films_addon_url",
    "default": null
+  },
+  {
+   "scope": "user",
+   "device_override": false,
+   "remote": "rw",
+   "confirm": false,
+   "clients": [
+    "web"
+   ],
+   "since": 1,
+   "phase": 1,
+   "advanced": true,
+   "key": "voice.speech_alias",
+   "group": "voice",
+   "title": "Voice backend",
+   "description": "Which speech-to-text engines turn your spoken prompts into text.",
+   "type": "string",
+   "default": "",
+   "max_len": 64,
+   "options_from": "speech_backends",
+   "store": "policy:speech_alias"
   }
  ]
 }

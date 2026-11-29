@@ -186,3 +186,63 @@ async def test_a_missing_provider_is_reported_as_not_configured(env):
     assert r.status_code == 503
     assert r.json() == {"error": MSG_NOT_CONFIGURED}
     assert env.llm.audio_calls == []
+
+
+async def test_the_users_own_voice_backend_is_the_alias_sent(env):
+    speech_cfg(env)
+    r = await env.client.put(
+        "/v1/me/settings", json={"settings": {"voice": {"speech_alias": "stt-xtx"}}}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["settings"]["voice"] == {"speech_alias": "stt-xtx"}
+
+    r = await env.client.post("/v1/speech", files={"audio": ("c.webm", b"bytes", "audio/webm")})
+
+    assert r.status_code == 200, r.text
+    assert env.llm.audio_calls[-1]["model"] == "stt-xtx"
+
+
+async def test_without_a_choice_the_voice_backend_follows_the_server_alias(env):
+    speech_cfg(env)
+    doc = (await env.client.get("/v1/me/settings")).json()
+    assert doc["settings"]["voice"] == {"speech_alias": "stt"}
+    assert doc["overrides"] == {}
+
+
+async def test_a_voice_backend_modelgate_does_not_list_is_refused(env):
+    speech_cfg(env)
+    r = await env.client.put(
+        "/v1/me/settings", json={"settings": {"voice": {"speech_alias": "fast"}}}
+    )
+    assert r.status_code == 400
+    assert "not a speech alias" in r.text
+
+
+async def test_resetting_the_voice_backend_returns_to_the_server_alias(env):
+    speech_cfg(env)
+    await env.client.put(
+        "/v1/me/settings", json={"settings": {"voice": {"speech_alias": "stt-xtx"}}}
+    )
+    r = await env.client.put(
+        "/v1/me/settings", json={"settings": {"voice": {"speech_alias": None}}}
+    )
+    assert r.json()["settings"]["voice"] == {"speech_alias": "stt"}
+
+
+async def test_backends_lists_the_speech_aliases_with_their_engines(env):
+    speech_cfg(env)
+    r = await env.client.get("/v1/speech/backends")
+    body = r.json()
+    assert r.status_code == 200 and body["listed"] is True
+    assert body["default"] == "stt" and body["current"] == "stt"
+    stt = body["backends"][0]
+    assert stt["id"] == "stt" and stt["balanced"] is True
+    assert [t["engine"] for t in stt["targets"]] == ["mac-omlx", "xtx-stt"]
+
+
+async def test_backends_falls_back_to_the_alias_in_use_when_modelgate_cannot_list(env):
+    speech_cfg(env)
+    env.llm.audio_models_status = 404  # an older modelgate without the list
+    body = (await env.client.get("/v1/speech/backends")).json()
+    assert body["listed"] is False
+    assert body["backends"] == [{"id": "stt", "targets": []}]
