@@ -584,7 +584,7 @@ unavailable still reports its rule but runs `quick`.
   The caller's known video facts ride as query params (`title`, `channel`, `duration_s`,
   `is_live`) so the phone queue can show them before the backend learns them itself.
   Optional `"force":true` rebuilds the cut even when one is stored; it reuses the stored transcript
-  (captions the server fetched, the TV uploaded, or speech-to-text). Optional `"refetch":true` also drops the stored
+  (captions the server fetched, the TV uploaded, or speech-to-text). Optional `"rebuild":true` (a film release only) ignores the stored cut of the release and builds it again for the length the request states; the new cut replaces it and cuts of other releases stay. Optional `"refetch":true` also drops the stored
   captions and builds the transcript from the audio, as `force` does for transcribe and captions. Neither is echoed in the
   request document, and a forced or refetching request never joins a request of another kind. Transcripts the TV uploaded
   (`captions/client`) and speech-to-text ones never expire. When YouTube refuses the download (HTTP 403, "Requested
@@ -784,8 +784,7 @@ A film or an episode playing in the TV's main player is cut like a YouTube video
   `quick`.
 - **Columns**: `cut_requests` and `cuts` keep `source_kind` `film`, `source_key`, `release_key`, `release_duration_ms`; the cut document's
   `source` is `{"kind":"film","key","release_key","release_duration_ms"}`.
-- **Other releases**: a cut built for another release of the same title is offered for this one (its `video_id` rewritten to this release's,
-  plus `shared_from_video_id`) only when both lengths are known and agree within `[cuts] release_duration_tolerance_ms`.
+- **Other releases**: a cut built for another release of the same title is offered for this one, under this release's id (its `video_id` rewritten to this release's). When both lengths are known and agree within `[cuts] release_duration_tolerance_ms`, the sibling cut is handed out as is, tagged with `shared_from_video_id` (the release it came from). When the lengths differ, it is converted here instead of rebuilding with the model: the two releases share subtitles, so a fit (`[cuts.release_align]`, `min_matches` matched cues, residual within `max_error_s`, scale within `scale_slack` of a frame-rate ratio such as 23.976↔25) maps the sibling's kept ranges onto this release by an offset plus that scale, and when the fit holds the converted cut is handed out under this release's id, tagged with `adjusted_from` (the sibling release key), `adjusted_from_video_id` (the sibling id), `fit_scale`, `fit_offset_s`, `fit_error_s` and `fit_matched`; when no release fits, or the fit does not hold, the preset stays `none` and the client offers "Rebuild for this stream".
 - **Applying**: a TV applies a film cut whose length is within `[films] apply_tolerance_ms` (30 s; subtitle sync is not frame exact), not the
   2 s of a YouTube video.
 - The queue card and the inbox carry `title`, `thumbnail` (the poster) and `source_kind`; the phone page shows the poster and no YouTube link.

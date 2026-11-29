@@ -237,6 +237,13 @@
     <string name="utubot_cut_back">Back</string>
     <string name="utubot_cut_end">End of cut</string>
     <string name="utubot_cut_watch_rest">Watch the rest</string>
+    <string name="utubot_cut_rebuild">Rebuild for this stream</string>
+    <string name="utubot_cut_rebuild_current">Rebuild for the current stream</string>
+    <string name="utubot_cut_state_other_length">Made for another length · %s</string>
+    <string name="utubot_cut_film_release_gone">The stream this cut was made for is no longer offered.</string>
+    <string name="utubot_cut_film_streams_failed">Cannot load the film\'s streams. Check the connection and try again.</string>
+    <string name="utubot_cut_film_describe_again">Open the film and describe the cut again for its current stream.</string>
+    <string name="utubot_cut_film_none_cached">No stream of this film is ready to play.</string>
     <string name="utubot_cut_other_length">This cut was built for a different length of the video</string>
     <string name="utubot_cut_skip_show">Show cut-out parts</string>
     <string name="utubot_cut_skip_skip">Skip cut-out parts</string>

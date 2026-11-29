@@ -322,6 +322,20 @@ class WatchedCutsConfig(BaseModel):
         return self
 
 
+class ReleaseAlignConfig(BaseModel):
+    """Carry a film's cut across releases of the same title by aligning their subtitles (no model).
+
+    Every tunable here belongs to `[cuts.release_align]`; the defaults are the balanced values the
+    owner's film-cut plan measured. The fit must rest on at least `min_matches` matched cues, hold
+    to this residual (`max_error_s`, seconds), and its scale must be one of the frame-rate ratios
+    within `scale_slack`, else the cut is rebuilt.
+    """
+
+    min_matches: int = Field(default=4, ge=1)
+    max_error_s: float = Field(default=1.5, gt=0.0)
+    scale_slack: float = Field(default=0.05, ge=0.0)
+
+
 class CutsConfig(BaseModel):
     """Director's cuts: model-picked skip timelines built from the transcript.
 
@@ -399,6 +413,11 @@ class CutsConfig(BaseModel):
     rank_tail_min: int = Field(default=6, ge=2)
     max_skip_s: float = Field(default=600.0, gt=0.0)
     release_duration_tolerance_ms: int = 2000
+    # Carry a cut across releases of the same title by aligning their subtitles (no model): see
+    # `ReleaseAlignConfig`. The fit must rest on at least this many matched cues, hold to this
+    # residual (seconds), and its scale must be one of the frame-rate ratios within this slack,
+    # else the cut is rebuilt.
+    release_align: ReleaseAlignConfig = Field(default_factory=ReleaseAlignConfig)
     # The cut list and each ready cut are immutable per cut key, so they carry a strong ETag and a
     # long cache lifetime: the client serves the menu from them and re-validates with If-None-Match,
     # which the list answers 304 for when nothing changed (offline-first, issue 146).

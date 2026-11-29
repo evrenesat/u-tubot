@@ -119,6 +119,51 @@ class TestFilmCut:
         assert doc["state"] == "ready", doc.get("error")
         assert len([u for u in film_env.addon.requests if "/subtitles/" in u]) == 1
 
+    async def test_a_rebuild_replaces_the_cut_of_this_release_for_the_length_now_stated(
+        self, film_env
+    ):
+        first = await post_film(film_env, preset="cut-highlights-5")
+        old = await wait_ready(film_env, first.json()["request_id"])
+        assert old["cut"]["duration_ms"] == DURATION_MS
+        again = await post_film(
+            film_env,
+            params=film_params(duration_ms=DURATION_MS - 1_000),
+            preset="cut-highlights-5",
+            rebuild=True,
+        )
+        new = await wait_ready(film_env, again.json()["request_id"])
+        assert new["state"] == "ready", new.get("error")
+        assert new["id"] != old["id"]
+        assert new["cut"]["duration_ms"] == DURATION_MS - 1_000
+        listed = await film_env.client.get(
+            f"/v1/videos/{FID}/cuts", params=film_params(duration_ms=DURATION_MS - 1_000)
+        )
+        shown = next(p for p in listed.json()["presets"] if p["id"] == "cut-highlights-5")
+        assert shown["cut"]["duration_ms"] == DURATION_MS - 1_000
+
+    async def test_a_rebuild_keeps_the_cut_of_another_release(self, film_env):
+        other = "The.Movie.1994.720p.WEB.x264-OTHER.mkv|2000000"
+        other_id = film_video_id(KEY, other)
+        first = await post_film(
+            film_env,
+            video_id=other_id,
+            params=film_params(release=other),
+            preset="cut-highlights-5",
+        )
+        await wait_ready(film_env, first.json()["request_id"])
+        mine = await post_film(film_env, preset="cut-highlights-5", rebuild=True)
+        await wait_ready(film_env, mine.json()["request_id"])
+        left = film_env.svc.db.one("SELECT json FROM cuts WHERE video_id=?", [other_id])
+        assert left is not None
+
+    async def test_a_plain_request_without_rebuild_still_reuses_the_stored_cut(self, film_env):
+        first = await post_film(film_env, preset="cut-highlights-5")
+        await wait_ready(film_env, first.json()["request_id"])
+        film_env.llm.cut_answer = {**ANSWER, "summary": "changed"}
+        second = await post_film(film_env, preset="cut-highlights-5")
+        doc = await wait_ready(film_env, second.json()["request_id"])
+        assert doc["cut"]["summary"] == "s"
+
     async def test_the_queue_card_shows_the_film_title_and_poster(self, film_env):
         r = await post_film(film_env, preset="cut-highlights-5")
         cards = (await film_env.client.get("/v1/cut-requests")).json()["requests"]
@@ -262,6 +307,66 @@ class TestReleases:
         state = (
             await film_env.client.get(f"/v1/videos/{film_video_id(KEY, other)}/cuts", params=far)
         ).json()
+        assert next(p for p in state["presets"] if p["id"] == "cut-highlights-5")["state"] == "none"
+
+    async def test_a_cut_is_carried_to_another_release_by_subtitle_alignment(self, film_env):
+        # A cut built for one release is converted to another of the same title whose length
+        # differs, by fitting the subtitles (offset plus the 25/23.976 frame-rate scale) and
+        # remapping the kept ranges, no model call.
+        SCALE = 25.0 / 23.976
+        first = await post_film(film_env, preset="cut-highlights-5")
+        done = await wait_ready(film_env, first.json()["request_id"])
+        assert done["state"] == "ready"
+        source_parts = [(p["start_ms"], p["end_ms"]) for p in done["cut"]["parts"]]
+
+        other = "Other.Release.1080p.mkv|4000000"
+        other_id = film_video_id(KEY, other)
+        # The other release is 25/23.976 longer; its subtitles are the same lines, scaled by it.
+        scaled = srt([(s * SCALE, e * SCALE, t) for s, e, t in cues(58)])
+        up = await film_env.client.post(
+            f"/v1/videos/{other_id}/captions/client",
+            json={
+                "tracks": [
+                    {"lang": "en", "kind": "manual", "format": "vtt", "body": scaled.decode()}
+                ]
+            },
+        )
+        assert up.status_code == 200
+        params = film_params(release=other, duration_ms=int(DURATION_MS * SCALE))
+        state = (await film_env.client.get(f"/v1/videos/{other_id}/cuts", params=params)).json()
+        preset = next(p for p in state["presets"] if p["id"] == "cut-highlights-5")
+        assert preset["state"] == "ready", preset.get("error")
+        cut = preset["cut"]
+        assert cut["video_id"] == other_id
+        assert cut["adjusted_from"] == RELEASE
+        assert cut["adjusted_from_video_id"] == FID
+        assert abs(cut["fit_scale"] - SCALE) < 0.01
+        # The kept ranges are remapped onto the other release, not copied from the first.
+        mapped = [(p["start_ms"], p["end_ms"]) for p in cut["parts"]]
+        assert mapped != source_parts
+        assert all(0 <= lo <= hi <= cut["duration_ms"] for lo, hi in mapped)
+
+    async def test_a_cut_is_not_carried_when_the_subtitles_do_not_fit(self, film_env):
+        # The first release has a cut; the other release's subtitles share the lines but their
+        # times zigzag, so no single offset and scale fits and the cut is not carried across.
+        first = await post_film(film_env, preset="cut-highlights-5")
+        await wait_ready(film_env, first.json()["request_id"])
+        other = "Other.Release.1080p.mkv|4000000"
+        other_id = film_video_id(KEY, other)
+        skewed = srt(
+            [(s + (120.0 if i % 2 == 0 else -120.0), e, t) for i, (s, e, t) in enumerate(cues(58))]
+        )
+        up = await film_env.client.post(
+            f"/v1/videos/{other_id}/captions/client",
+            json={
+                "tracks": [
+                    {"lang": "en", "kind": "manual", "format": "vtt", "body": skewed.decode()}
+                ]
+            },
+        )
+        assert up.status_code == 200
+        params = film_params(release=other, duration_ms=int(DURATION_MS + 30_000))
+        state = (await film_env.client.get(f"/v1/videos/{other_id}/cuts", params=params)).json()
         assert next(p for p in state["presets"] if p["id"] == "cut-highlights-5")["state"] == "none"
 
     async def test_another_title_never_shares_a_cut(self, film_env):

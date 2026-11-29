@@ -183,9 +183,20 @@ public final class UtubotMenu {
             video.film.setSubtitleLanguage(PlayerData.instance(context).getSubtitleLanguage());
         }
 
+        if (video.isFilm()) {
+            new UtubotFilmReleases(context).remember(video.film, System.currentTimeMillis());
+        }
+
         sCutMode = null;
+        sCutsVideo = video;
         rebuildCuts(context, video);
     }
+
+    /**
+     * The video the picker was last opened for: a refresh by id (a cut became ready while it was open) rebuilds the picker of this very
+     * video, so a film keeps its release facts and its stream instead of becoming a bare id
+     */
+    private static Video sCutsVideo;
 
     /**
      * Re-fetches the cuts and rebuilds the picker. Resetting the session's mode is the caller's call: {@link #showCuts} starts fresh,
@@ -207,7 +218,9 @@ public final class UtubotMenu {
      * notice calls it when a building cut is ready and its menu is still up, so the row stops saying "Building…" and shows the ready state.
      */
     public static void refresh(Context context, String videoId) {
-        rebuildCuts(context, Video.from(videoId));
+        Video shown = sCutsVideo != null && videoId != null && videoId.equals(sCutsVideo.videoId) ? sCutsVideo : Video.from(videoId);
+
+        rebuildCuts(context, shown);
     }
 
     /**
@@ -248,8 +261,14 @@ public final class UtubotMenu {
         for (CutPreset preset : cuts.presets) {
             CutPreset shown = preset.forMode(mode);
 
-            dialog.appendSingleButton(UiOptionItem.from(presetTitle(context, shown), stateText(context, shown, controller, video.isFilm()),
+            dialog.appendSingleButton(UiOptionItem.from(presetTitle(context, shown), stateText(context, shown, controller, video),
                     option -> onPresetPicked(context, video, shown, controller, mode, cuts, force)));
+
+            // A film's cut is built for one stream: it can be built again for this one, also when it was made for another length
+            if (video.isFilm() && (shown.isReady() || UtubotModels.CutState.FAILED.equals(shown.state))) {
+                dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_cut_rebuild),
+                        option -> requestRebuild(context, video, shown.id)));
+            }
 
             // A ready cut shows its kept parts under the preset, so the owner can judge it on the
             // TV before applying it (checkpoint 4; the phone sheet already does this). Each part
@@ -376,11 +395,17 @@ public final class UtubotMenu {
     /**
      * The state of the preset's cut for this video, under its label
      */
-    private static String stateText(Context context, CutPreset preset, @Nullable UtubotCutController controller, boolean film) {
+    private static String stateText(Context context, CutPreset preset, @Nullable UtubotCutController controller, Video video) {
+        boolean film = video.isFilm();
+
         if (preset.isReady()) {
             String length = context.getString(R.string.utubot_cut_state_ready_length,
                     UtubotCutController.formatLength(preset.cut.keptMs),
                     UtubotCutController.formatLength(preset.cut.durationMs));
+
+            if (isOtherLength(preset.cut, video)) {
+                return context.getString(R.string.utubot_cut_state_other_length, length);
+            }
 
             return controller != null && controller.isApplied(preset.cut)
                     ? context.getString(R.string.utubot_cut_state_ready_on, length)
@@ -411,6 +436,44 @@ public final class UtubotMenu {
             default:
                 return context.getString(R.string.utubot_cut_state_none);
         }
+    }
+
+    /**
+     * A film's cut was built for another length than this stream's (when the stream's length is known): it would not be applied
+     */
+    static boolean isOtherLength(@Nullable Cut cut, @Nullable Video video) {
+        if (cut == null || video == null || !video.isFilm()) {
+            return false;
+        }
+
+        long length = video.film.releaseDurationMs();
+
+        return length > 0 && !UtubotCutSkipper.matchesDuration(cut, length, UtubotCutSkipper.toleranceFor(video));
+    }
+
+    /**
+     * Builds the preset again for this stream (the cut of this release is replaced; the cuts of the title's other releases stay)
+     */
+    public static void requestRebuild(Context context, Video video, String presetId) {
+        if (video.isFilm()) {
+            new UtubotFilmReleases(context).remember(video.film, System.currentTimeMillis());
+            video.film.setSubtitleLanguage(PlayerData.instance(context).getSubtitleLanguage());
+        }
+
+        RxHelper.disposeActions(sAction);
+        sAction = UtubotManager.instance(context).requestCutObserve(video.videoId, presetId, null, false, UtubotMeta.from(video),
+                        CutMode.QUICK, false, true)
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(request -> {
+                    AppDialogPresenter.instance(context).closeDialog();
+                    MessageHelpers.showMessage(context, context.getString(R.string.utubot_cut_state_building));
+                    UtubotManager.instance(context).cutRequested(video.videoId, request.id, request.state);
+
+                    if (UtubotCutWatcher.isPending(request.state)) {
+                        UtubotCutNotices.instance(context).ordered(request.id, video.videoId, video.getTitle());
+                    }
+                }, error -> MessageHelpers.showLongMessage(context,
+                        context.getString(R.string.utubot_cut_failed, describeError(context, error))));
     }
 
     /**
@@ -447,7 +510,13 @@ public final class UtubotMenu {
                 return; // the video that plays: applied or turned off in place
             }
 
-            // Opened from a list: the cut is carried into the normal playback path, applied as that video opens
+            // Opened from a list: a film opens in the film player on its release's stream (see UtubotFilmCutOpen), any other video
+            // through the normal playback path; the cut is applied as the video opens
+            if (video.isFilm() || UtubotFilmCutOpen.isKnownRelease(context, video.videoId)) {
+                UtubotFilmCutOpen.open(context, preset.cut, video, video.getTitle());
+                return;
+            }
+
             if (controller != null) {
                 controller.applyOnOpen(preset.cut);
             }

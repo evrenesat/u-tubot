@@ -27,6 +27,7 @@ from .captions import events
 from .captions.jobs import JobQueue
 from .classes import NORMAL, PRIME, bind_class, highest, normalize_class, unbind_class
 from .config import WATCHED_MODES, Config, CutsConfig, LLMTask
+from .cuts_align import align_cut_to_stream
 from .db import (
     MAX_CHANNEL_ID_CHARS,
     MAX_CHANNEL_NAME_CHARS,
@@ -1851,16 +1852,22 @@ class CutService:
         mode: str | None = None,
         force: bool = False,
         refetch: bool = False,
+        rebuild: bool = False,
         channel_id: str | None = None,
     ) -> dict[str, Any]:
         """Queue a cut. Exactly one of `preset` / `prompt`; `await_prompt` creates an empty
-        request the phone fills later. An identical active request is returned as-is."""
+        request the phone fills later. An identical active request is returned as-is.
+
+        `rebuild` (films only) ignores the stored cut of this release and builds it again from
+        freshly fetched subtitles for the length the TV states now; the new cut replaces the
+        stored one of this release, cuts of other releases stay."""
         if not self.configured:
             raise CutRefused("Cuts are not configured on this server (no [llm.cuts] model).")
         channel_id, _ = self._video_channel(video_id, channel_id)
         chosen_mode, mode_rule = self._resolve_mode(video_id, user, mode, channel_id)
         if self.film(video_id) is not None:
-            force = refetch = False  # nothing to transcribe again: the subtitles are the transcript
+            force = False  # nothing to transcribe again: the subtitles are the transcript
+            refetch = rebuild  # a film's refetch is a rebuild: new subtitles, no stored cut
         prompt = self._validate_prompt(prompt)
         if prompt is not None and preset is not None:
             raise CutRefused("A cut takes a preset or a description, not both.", status=400)
@@ -2457,7 +2464,12 @@ class CutService:
             [video_id, self._version(preset_id, instruction, target_s), model, mode],
         )
         if row is None:
-            return self._release_sibling_cut(video_id, preset_id, saved, instruction, model, mode)
+            sibling = self._release_sibling_cut(
+                video_id, preset_id, saved, instruction, model, mode
+            )
+            if sibling is not None:
+                return sibling
+            return self._release_alignment_cut(video_id, preset_id, saved, instruction, model, mode)
         transcript = self.transcripts.cached(video_id)
         if transcript is not None and transcript.segments:
             if transcript_hash(transcript.segments) != row["transcript_hash"]:
@@ -2503,6 +2515,128 @@ class CutService:
             doc["shared_from_video_id"] = row["video_id"]
             return doc
         return None
+
+    def _subtitle_cues(self, video_id: str) -> list[tuple[float, float, str]] | None:
+        """Stored timed cues for a release, or None when none were captured.
+
+        A cut can only be converted to another release when both releases have subtitles to align:
+        the sibling cut's transcript is stored when it was built, and the current release's when a
+        cut was built for it or captions were uploaded. Re-fetching the current release on a read
+        is a network side effect, so alignment waits for what is already stored (see the plan).
+        """
+        transcript = self.transcripts.cached(video_id)
+        if transcript is None or not transcript.segments:
+            return None
+        return [(seg[0], seg[1], seg[2]) for seg in transcript.segments]
+
+    def _release_alignment_cut(
+        self,
+        video_id: str,
+        preset_id: str | None,
+        saved: Prompt | None,
+        instruction: str,
+        model: str,
+        mode: str,
+    ) -> dict[str, Any] | None:
+        """A film's cut for another release, converted here when the two lengths disagree.
+
+        The sibling cut's kept ranges are mapped onto this release's timeline by the subtitle
+        alignment (`cuts_align.align_cut_to_stream`): a fit offset plus a scale for the frame-rate
+        difference, kept ranges mapped and clamped, and a fit error checked against the config.
+        When the fit is good the converted cut is handed out under this release's id, tagged with
+        where it came from and how well it fit; when no release fits, None so the caller offers a
+        rebuild.
+        """
+        cfg = self.cfg.cuts.release_align
+        film = self.film(video_id)
+        if film is None or not film.release_duration_ms:
+            return None
+        here_key = film.key
+        here_duration_ms = film.release_duration_ms
+        target_duration_ms = film.release_duration_ms
+        match = "preset_id=?" if preset_id else "prompt=? AND preset_id IS NULL"
+        rows = self.db.all(
+            "SELECT video_id, version, json, release_key, release_duration_ms FROM cuts WHERE "
+            "source_kind=? AND source_key=? AND video_id!=? AND model=? AND mode=? AND "
+            f"{match} ORDER BY created_at DESC LIMIT 20",
+            [SOURCE_KIND_FILM, here_key, video_id, model, mode, preset_id or instruction],
+        )
+        tolerance = self.cfg.cuts.release_duration_tolerance_ms
+        for row in rows:
+            there_duration_ms = row["release_duration_ms"]
+            if not there_duration_ms:
+                continue
+            # Lengths that already agree are handed out unchanged by the sibling path above.
+            if release_fits(
+                {"key": here_key, "release_duration_ms": here_duration_ms},
+                {"key": here_key, "release_duration_ms": there_duration_ms},
+                tolerance,
+            ):
+                continue
+            source_cues = self._subtitle_cues(row["video_id"])
+            target_cues = self._subtitle_cues(video_id)
+            if source_cues is None or target_cues is None:
+                continue
+            parts = [(p["start_ms"], p["end_ms"]) for p in json.loads(row["json"]).get("parts", [])]
+            align = align_cut_to_stream(
+                source_cues,
+                target_cues,
+                parts,
+                there_duration_ms,
+                target_duration_ms,
+                min_matches=cfg.min_matches,
+                max_error_s=cfg.max_error_s,
+                scale_slack=cfg.scale_slack,
+                from_release_key=row["release_key"],
+            )
+            if align is None:
+                continue
+            return self._adjusted_cut_doc(video_id, json.loads(row["json"]), row, align)
+        return None
+
+    def _adjusted_cut_doc(
+        self,
+        video_id: str,
+        sibling_doc: dict[str, Any],
+        sibling_row: dict[str, Any],
+        align: Any,
+    ) -> dict[str, Any]:
+        """Convert a sibling cut document onto this release's timeline.
+
+        The kept parts are remapped and the skip ranges recomputed for this release's length; the
+        document is tagged with the source release and the fit so the phone can offer "adjusted".
+        """
+        film = self.film(video_id)
+        duration_ms = int(film.release_duration_ms)
+        parts = [Part("", int(lo), int(hi)) for lo, hi in align.parts]
+        kept_ms = sum(p.end_ms - p.start_ms for p in parts)
+        doc = dict(sibling_doc)
+        doc["video_id"] = video_id
+        doc["parts"] = [
+            {"label": p.label, "start_ms": p.start_ms, "end_ms": p.end_ms} for p in parts
+        ]
+        doc["skip_ranges_ms"] = skip_ranges_ms(parts, duration_ms)
+        doc["kept_ms"] = kept_ms
+        doc["kept_s"] = round(kept_ms / 1000.0, 1)
+        doc["duration_ms"] = duration_ms
+        doc["source"] = source_document(
+            source_ref(
+                {
+                    "source_kind": SOURCE_KIND_FILM,
+                    "source_key": film.key,
+                    "release_key": film.release_key,
+                    "release_duration_ms": duration_ms,
+                    "video_id": video_id,
+                }
+            )
+        )
+        doc["adjusted_from"] = sibling_row["release_key"]
+        doc["adjusted_from_video_id"] = sibling_row["video_id"]
+        doc["fit_error_s"] = round(align.error_s, 3)
+        doc["fit_scale"] = round(align.scale, 4)
+        doc["fit_offset_s"] = round(align.offset_s, 3)
+        doc["fit_matched"] = align.matched
+        return doc
 
     # ---- repair of old near-full long cuts ------------------------------------------------------
 
@@ -2878,7 +3012,7 @@ class CutService:
         model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
         cache_key = self._cache_key(video_id, version, model, thash)
         hit = self.db.one("SELECT json FROM cuts WHERE cache_key=?", [cache_key])
-        if hit is not None:
+        if hit is not None and not (film is not None and row.get("refetch")):
             events.emit(STAGE_MODEL, events.SKIPPED, reason="cached")
             self._finish(request_id, row, cache_key, json.loads(hit["json"]))
             return None, True

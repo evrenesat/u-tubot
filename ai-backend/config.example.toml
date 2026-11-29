@@ -228,7 +228,11 @@ max_tokens = 2000
 # repair_on_start = true           # run the repair when the server starts (idempotent); `utubot cuts repair` also does it
 # poll_s = 2.0                     # queue and state polling interval
 # max_report_chars = 4000          # cut report text shown in the app
-# release_duration_tolerance_ms = 2000  # cached cut's duration may differ from the video by this
+ # release_duration_tolerance_ms = 2000  # cached cut's duration may differ from the video by this
+ # [cuts.release_align]              # carry a film's cut across releases of the same title via their subtitles (no model)
+ # min_matches = 4                   # fit needs at least this many matched subtitle cues
+ # max_error_s = 1.5                 # the fit must hold to within this residual (seconds)
+ # scale_slack = 0.05                # the fit scale must be one of the frame-rate ratios within this slack
 
 # Films: the transcript of a film cut is its subtitles, found by IMDb id on a Stremio subtitles
 # add-on. Only the IMDb id, season/episode and the stream's file name and size are sent.
