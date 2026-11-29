@@ -32,7 +32,7 @@ import zlib
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -61,6 +61,16 @@ FIRST_SEASON = 1
 # stremio-core CATALOG_PREVIEW_SIZE (src/constants.rs): the Continue watching list is cut here.
 CONTINUE_WATCHING_LIMIT = 100
 OTHER_TYPE = "other"
+ADDON_COLLECTION_TYPE = "AddonCollectionGet"
+MANIFEST_SUFFIX = "/manifest.json"
+SEARCH_EXTRA = "search"
+SKIP_EXTRA = "skip"
+CATALOG_TYPES = {MOVIE_TYPE, SERIES_TYPE}
+# The home row description and name are trimmed; an add-on may send a whole article.
+MAX_NAME_CHARS = 300
+MAX_DESCRIPTION_CHARS = 1200
+MAX_RELEASE_CHARS = 80
+MAX_EXTRA_CHARS = 80
 
 
 class StremioError(RuntimeError):
@@ -389,8 +399,183 @@ def map_library(payload: Any) -> tuple[list[FilmImport], int]:
     return mapped, unmapped
 
 
+def _text(value: Any, limit: int) -> str | None:
+    """A trimmed string from an add-on's answer, or None when it is absent or not a string."""
+    if not isinstance(value, str):
+        return None
+
+    value = value.strip()
+
+    return value[:limit] if value else None
+
+
+def addon_base_url(transport_url: Any) -> str | None:
+    """The add-on's base URL: its ``transportUrl`` without ``/manifest.json`` or a trailing slash."""
+    if not isinstance(transport_url, str):
+        return None
+
+    url = transport_url.strip()
+
+    if not url:
+        return None
+
+    if url.endswith(MANIFEST_SUFFIX):
+        url = url[: -len(MANIFEST_SUFFIX)]
+
+    return url.rstrip("/") or None
+
+
+def catalog_extra_names(catalog: dict[str, Any]) -> set[str]:
+    names = set()
+
+    for extra in catalog.get("extra") or []:
+        if isinstance(extra, dict) and isinstance(extra.get("name"), str):
+            names.add(extra["name"])
+
+    for name in catalog.get("extraSupported") or []:
+        if isinstance(name, str):
+            names.add(name)
+
+    return names
+
+
+def catalog_fetch_url(
+    transport_url: str, catalog_type: str, catalog_id: str, *, skip: int | None = None
+) -> str:
+    """The add-on catalog URL (the Stremio addon protocol), with ``skip`` only when asked."""
+    base = addon_base_url(transport_url) or ""
+    url = f"{base}/catalog/{quote(catalog_type, safe='')}/{quote(catalog_id, safe='')}.json"
+
+    return f"{url}?skip={skip}" if skip else url
+
+
+@dataclass
+class CatalogDescriptor:
+    """One catalog an installed add-on declares, in the owner's Stremio order."""
+
+    addon: str
+    transport_url: str
+    type: str
+    id: str
+    name: str
+    skip: bool
+
+
+def parse_addon_collection(raw: Any, limit: int) -> list[CatalogDescriptor]:
+    """The home catalogs of an ``AddonCollectionGet`` answer, in the order Stremio lists them."""
+    addons = raw.get("addons") if isinstance(raw, dict) else raw
+
+    if not isinstance(addons, list):
+        raise StremioError("Stremio answered in an unexpected format.", reason="format")
+
+    found: list[CatalogDescriptor] = []
+
+    for entry in addons:
+        if not isinstance(entry, dict):
+            continue
+
+        base = addon_base_url(entry.get("transportUrl"))
+        manifest = entry.get("manifest")
+
+        if not base or not isinstance(manifest, dict):
+            continue
+
+        addon_name = _text(manifest.get("name"), MAX_NAME_CHARS) or "Add-on"
+
+        for catalog in manifest.get("catalogs") or []:
+            if len(found) >= limit:
+                return found
+
+            if not isinstance(catalog, dict):
+                continue
+
+            catalog_type = _text(catalog.get("type"), MAX_EXTRA_CHARS)
+            catalog_id = _text(catalog.get("id"), MAX_EXTRA_CHARS)
+
+            if catalog_type not in CATALOG_TYPES or not catalog_id:
+                continue
+
+            extras = catalog_extra_names(catalog)
+
+            # A search-only catalog is not a home row (stremio-core asks it only for a query).
+            if SEARCH_EXTRA in extras:
+                continue
+
+            found.append(
+                CatalogDescriptor(
+                    addon=addon_name,
+                    transport_url=base,
+                    type=catalog_type,
+                    id=catalog_id,
+                    name=_text(catalog.get("name"), MAX_NAME_CHARS) or addon_name,
+                    skip=SKIP_EXTRA in extras,
+                )
+            )
+
+    return found
+
+
+def map_catalog_meta(meta: Any) -> dict[str, Any] | None:
+    """One catalog item in the fields the films home shows, or None for an unusable id/type."""
+    if not isinstance(meta, dict):
+        return None
+
+    item_id = _text(meta.get("id"), MAX_EXTRA_CHARS)
+    item_type = _text(meta.get("type"), MAX_EXTRA_CHARS)
+
+    # Details and streams are looked up by IMDb id, so a title with another id cannot open.
+    if not item_id or item_type not in CATALOG_TYPES or not IMDB_ID_RE.match(item_id):
+        return None
+
+    name = _text(meta.get("name"), MAX_NAME_CHARS)
+
+    if not name:
+        return None
+
+    rating = meta.get("imdbRating")
+    rating_text = str(rating).strip()[:MAX_EXTRA_CHARS] if rating is not None else None
+
+    return {
+        "id": item_id,
+        "type": item_type,
+        "name": name,
+        "poster": _text(meta.get("poster"), 2048),
+        "background": _text(meta.get("background"), 2048),
+        "description": _text(meta.get("description"), MAX_DESCRIPTION_CHARS),
+        "release_info": _text(meta.get("releaseInfo"), MAX_RELEASE_CHARS),
+        "rating": rating_text or None,
+        "runtime": _text(meta.get("runtime"), MAX_EXTRA_CHARS),
+    }
+
+
+def catalog_meta_list(raw: Any) -> list[Any]:
+    """The ``metas`` list of a catalog answer, or a format error."""
+    meta_list = raw.get("metas") if isinstance(raw, dict) else None
+
+    if not isinstance(meta_list, list):
+        raise StremioError("The add-on answered in an unexpected format.", reason="format")
+
+    return meta_list
+
+
+def parse_catalog_metas(raw: Any) -> list[dict[str, Any]]:
+    """The usable items of a catalog answer (``{"metas":[...]}``)."""
+    items = [map_catalog_meta(meta) for meta in catalog_meta_list(raw)]
+
+    return [item for item in items if item is not None]
+
+
+@dataclass
+class CatalogPage:
+    """One catalog page: its usable items, whether the add-on may have more, and the next skip."""
+
+    items: list[dict[str, Any]]
+    has_more: bool
+    next_skip: int
+
+
 class StremioClient:
-    """Logs in to Stremio and reads the library. Every host is held to the address guard."""
+    """Logs in to Stremio, reads the library and reads the installed add-ons' catalogs."""
 
     def __init__(
         self,
@@ -474,6 +659,73 @@ class StremioClient:
             raise StremioError("Stremio answered in an unexpected format.", reason="format")
 
         return result
+
+    async def addon_collection(self, auth_key: str) -> Any:
+        """The raw ``addonCollectionGet`` result: the add-ons the owner has installed."""
+        return await self._post(
+            self.cfg.addon_collection_url,
+            {"type": ADDON_COLLECTION_TYPE, "authKey": auth_key, "update": True},
+            limit=self.cfg.max_library_bytes,
+            too_large="The Stremio add-on list was too large.",
+        )
+
+    async def catalog(
+        self,
+        descriptor: CatalogDescriptor,
+        *,
+        skip: int = 0,
+        page_size: int | None = None,
+    ) -> CatalogPage:
+        """One page of a catalog, mapped; ``skip`` must be a multiple of the page size."""
+        url = catalog_fetch_url(
+            descriptor.transport_url,
+            descriptor.type,
+            descriptor.id,
+            skip=skip if skip > 0 and descriptor.skip else None,
+        )
+        host = urlsplit(url).hostname or ""
+
+        try:
+            status, raw = await guarded_request(
+                "GET",
+                url,
+                allow_hosts=[host],
+                max_redirects=3,
+                timeout_s=self.cfg.timeout_s,
+                limit=self.cfg.max_catalog_bytes,
+                transport=self._transport,
+                resolver=self._resolver,
+            )
+        except UrlRejected as exc:
+            raise StremioError("The add-on address was refused.", reason="service") from exc
+        except RequestTooLarge:
+            raise StremioError("The add-on answer was too large.", reason="service") from None
+        except httpx.HTTPError as exc:
+            raise StremioError("The add-on could not be reached.", reason="service") from exc
+
+        try:
+            data = json.loads(raw)
+        except ValueError as exc:
+            raise StremioError(
+                "The add-on answered in an unexpected format.", reason="format"
+            ) from exc
+
+        if status >= 400:
+            raise StremioError(f"The add-on answered HTTP {status}.", reason="service")
+
+        meta_list = catalog_meta_list(data)
+        items = [item for item in (map_catalog_meta(meta) for meta in meta_list) if item]
+
+        if page_size is None:
+            return CatalogPage(items=items, has_more=False, next_skip=0)
+
+        has_more = len(meta_list) >= page_size
+
+        return CatalogPage(
+            items=items[:page_size],
+            has_more=has_more,
+            next_skip=skip + page_size if has_more else 0,
+        )
 
 
 def _api_error(error: dict[str, Any]) -> str:

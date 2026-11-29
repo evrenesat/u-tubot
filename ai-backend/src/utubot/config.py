@@ -425,19 +425,26 @@ class ReportsConfig(BaseModel):
 
 
 class StremioConfig(BaseModel):
-    """The two Stremio endpoints (one host, `api.strem.io`) the server reaches for a films library import.
+    """The Stremio endpoints (the public `api.strem.io`) the server reaches for a films library import.
 
-    `auth` logs in (email + password -> auth key); `datastore` reads the library with that key.
-    Both are the public Stremio service; the library read is pinned to the datastore host so the
-    auth key cannot be sent elsewhere.
+    `auth` logs in (email + password -> auth key); `datastore` reads the library with that key;
+    `addon_collection` reads the owner's installed add-ons. All are the public Stremio service,
+    pinned to their host so the auth key cannot be sent elsewhere. The add-on catalogs those
+    add-ons declare are read from the add-ons' own hosts.
     """
 
     auth_url: str = Field(default="https://api.strem.io/api/login")
     datastore_url: str = Field(default="https://api.strem.io/api/datastoreGet")
+    addon_collection_url: str = Field(default="https://api.strem.io/api/addonCollectionGet")
     timeout_s: float = Field(default=20.0, gt=0.0)
     max_library_bytes: int = Field(default=8 * 1024 * 1024, ge=1024 * 1024)
     refresh_interval_s: float = Field(default=24 * 3600.0, gt=0.0)
     refresh_check_s: float = Field(default=3600.0, gt=0.0)
+    # The add-on catalogs the films home shows, kept between reads like the library.
+    catalog_refresh_s: float = Field(default=6 * 3600.0, gt=0.0)
+    catalog_page_size: int = Field(default=100, ge=1, le=200)
+    max_catalog_bytes: int = Field(default=4 * 1024 * 1024, ge=1024 * 1024)
+    max_catalogs: int = Field(default=40, ge=1, le=200)
 
 
 class FilmsConfig(BaseModel):

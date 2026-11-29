@@ -56,7 +56,9 @@ public class FilmsHomeActivity extends Activity {
     private LinearLayout mRows;
     private LinearLayout mContinueSlot;
     private LinearLayout mMyListSlot;
+    private LinearLayout mAddonSlot;
     private LinearLayout mResultsSlot;
+    private boolean mHomeLoaded;
     private TextView mStatus;
     private EditText mSearch;
     private boolean mInitialFocusDone;
@@ -97,15 +99,144 @@ public class FilmsHomeActivity extends Activity {
         setupVoice();
         mContinueSlot = slot();
         mMyListSlot = slot();
+        mAddonSlot = slot();
         mResultsSlot = slot();
 
         if (settings.getFilmsAddonUrl().isEmpty()) {
             setStatus(getString(R.string.utubot_films_no_addon));
         }
 
+        loadHome();
+    }
+
+    /**
+     * The rows of the home: the catalogs of the installed Stremio add-ons in the owner's order, or
+     * the built-in Cinemeta rows when no account is connected or the add-ons gave nothing.
+     */
+    private void loadHome() {
+        mIo.execute(() -> {
+            UtubotStremioClient.CatalogsResult result;
+
+            try {
+                result = mStremioClient.catalogs();
+            } catch (Exception e) {
+                Log.w(TAG, "Stremio catalogs failed: " + e.getMessage());
+                result = null;
+            }
+
+            UtubotStremioClient.CatalogsResult found = result;
+            mHandler.post(() -> {
+                if (mDestroyed) {
+                    return;
+                }
+
+                if (found == null || !found.connected || found.rows.isEmpty()) {
+                    loadBuiltInRows();
+                } else {
+                    mHomeLoaded = true;
+                    showAddonRows(found.rows);
+                }
+            });
+        });
+    }
+
+    private void loadBuiltInRows() {
+        if (mHomeLoaded) {
+            return;
+        }
+
+        mHomeLoaded = true;
         loadRow(UtubotRealDebridClient.TYPE_MOVIE, UtubotFilmsCatalog.POPULAR, "Popular films", true);
         loadRow(UtubotRealDebridClient.TYPE_MOVIE, UtubotFilmsCatalog.TRENDING, "Trending films", false);
         loadRow(UtubotRealDebridClient.TYPE_SERIES, UtubotFilmsCatalog.POPULAR, "Popular series", false);
+    }
+
+    /** One row per add-on catalog, each reading its later pages when the viewer scrolls to the end */
+    private void showAddonRows(List<UtubotStremioClient.CatalogRow> rows) {
+        mAddonSlot.removeAllViews();
+
+        for (UtubotStremioClient.CatalogRow row : rows) {
+            if (row.items.isEmpty()) {
+                continue;
+            }
+
+            mAddonSlot.addView(FilmsUi.rowHeader(this, row.name));
+            mAddonSlot.addView(addonRow(row));
+        }
+
+        focusFirstWhenEmpty();
+    }
+
+    private View addonRow(UtubotStremioClient.CatalogRow row) {
+        LinearLayout cards = new LinearLayout(this);
+        cards.setOrientation(LinearLayout.HORIZONTAL);
+        cards.setPadding(FilmsUi.dp(this, FilmsUi.MARGIN - 8), 0, FilmsUi.dp(this, FilmsUi.MARGIN), 0);
+        cards.setClipChildren(false);
+        cards.setClipToPadding(false);
+
+        for (View card : catalogCards(row.items)) {
+            cards.addView(card);
+        }
+
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
+        scroll.setClipChildren(false);
+        scroll.addView(cards);
+
+        UtubotStremioClient.CatalogRow state = row;
+        int[] skip = {row.nextSkip};
+        boolean[] hasMore = {row.hasMore};
+        boolean[] loading = {false};
+
+        scroll.setOnScrollChangeListener((view, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            int threshold = FilmsUi.dp(this, 240);
+            if (!hasMore[0] || loading[0] || scrollX + view.getWidth() < cards.getWidth() - threshold) {
+                return;
+            }
+
+            loading[0] = true;
+            int from = skip[0];
+            mIo.execute(() -> {
+                UtubotStremioClient.CatalogPage page;
+
+                try {
+                    page = mStremioClient.catalogPage(state.key, from);
+                } catch (Exception e) {
+                    Log.w(TAG, "Catalog page failed: " + e.getMessage());
+                    mHandler.post(() -> loading[0] = false);
+                    return;
+                }
+
+                mHandler.post(() -> {
+                    loading[0] = false;
+
+                    if (mDestroyed) {
+                        return;
+                    }
+
+                    for (View card : catalogCards(page.items)) {
+                        cards.addView(card);
+                    }
+
+                    hasMore[0] = page.hasMore;
+                    skip[0] = page.nextSkip;
+                });
+            });
+        });
+
+        return scroll;
+    }
+
+    private List<View> catalogCards(List<UtubotStremioClient.CatalogItem> items) {
+        List<View> cards = new ArrayList<>();
+
+        for (UtubotStremioClient.CatalogItem item : items) {
+            cards.add(FilmsUi.posterCard(this, item.name, item.year(), item.poster, 0f,
+                    mProgress.isWatched(item.id), v -> openDetails(item.type, item.id, item.name, item.poster)));
+        }
+
+        return cards;
     }
 
     private void buildHeader() {
@@ -272,6 +403,9 @@ public class FilmsHomeActivity extends Activity {
         } else if (!mInitialFocusDone && mMyListSlot.getChildCount() > 0) {
             mInitialFocusDone = true;
             focusFirstCard(mMyListSlot.getChildAt(1));
+        } else if (!mInitialFocusDone && mAddonSlot.getChildCount() > 1) {
+            mInitialFocusDone = true;
+            focusFirstCard(mAddonSlot.getChildAt(1));
         }
     }
 

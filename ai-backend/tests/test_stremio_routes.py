@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 
 import httpx
@@ -153,3 +154,177 @@ async def test_signing_in_again_forgets_the_old_library(env):
     env.svc.stremio_transport = Library([]).transport()
     body = (await env.client.get("/v1/films/library")).json()
     assert body["continue"] == []
+
+
+from tests.test_stremio import manifest, meta  # noqa: E402
+
+ADDON = "http://127.0.0.1:9991"
+OTHER_ADDON = "http://127.0.0.1:9992"
+
+
+class Addons:
+    """A fake Stremio API and add-ons: login, the collection, and catalog pages by path."""
+
+    def __init__(self, addons, pages=None, failing=()):
+        self.addons = addons
+        self.pages = pages or {}
+        self.failing = set(failing)
+        self.collection: dict | None = None
+        self.catalog_urls: list[str] = []
+
+    def transport(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                body = json.loads(request.content)
+                if body.get("type") == "Login":
+                    return httpx.Response(
+                        200, json={"result": {"authKey": "the-auth-key", "user": {}}}
+                    )
+                if body.get("type") == "AddonCollectionGet":
+                    self.collection = body
+                    return httpx.Response(200, json={"result": {"addons": self.addons}})
+                return httpx.Response(200, json={"result": []})
+
+            self.catalog_urls.append(str(request.url))
+            netloc = request.url.netloc.decode()
+            if netloc in self.failing:
+                raise httpx.ConnectError("down", request=request)
+            skip = int(request.url.params.get("skip", "0"))
+            metas = self.pages.get(request.url.path, {}).get(skip, [])
+            return httpx.Response(200, json={"metas": metas})
+
+        return httpx.MockTransport(handler)
+
+
+def addon(netloc: str, name: str, catalogs: list[dict]) -> dict:
+    return {"transportUrl": netloc + "/manifest.json", "manifest": manifest(name, catalogs)}
+
+
+async def connect_api(env, addons) -> Addons:
+    api = Addons(addons)
+    env.svc.stremio_transport = api.transport()
+    r = await env.client.post(
+        "/v1/films/stremio/login", json={"email": "owner@example.com", "password": "pw"}
+    )
+    assert r.status_code == 200, r.text
+    return api
+
+
+async def test_the_catalogs_are_empty_without_a_stremio_account(env):
+    env.svc.stremio_transport = httpx.MockTransport(lambda request: pytest.fail("asked Stremio"))
+    r = await env.client.get("/v1/films/catalogs")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"connected": False, "synced_at": None, "rows": []}
+
+
+async def test_the_rows_keep_the_addon_order_and_come_back_without_stremio(env):
+    addons = [
+        addon(
+            ADDON,
+            "Cinemeta",
+            [
+                {"type": "movie", "id": "top", "name": "Popular"},
+                {"type": "series", "id": "year", "name": "New series"},
+            ],
+        )
+    ]
+    api = await connect_api(env, addons)
+    api.pages = {
+        "/catalog/movie/top.json": {0: [meta("tt0111161", "movie", "Shawshank")]},
+        "/catalog/series/year.json": {
+            0: [meta("tt0944947", "series", "Show"), meta("kitsu:1", "series", "Anime")]
+        },
+    }
+    r = await env.client.get("/v1/films/catalogs")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["connected"] is True
+    assert body["synced_at"] > 0
+    assert [(row["name"], row["type"]) for row in body["rows"]] == [
+        ("Popular", "movie"),
+        ("New series", "series"),
+    ]
+    assert [item["id"] for item in body["rows"][0]["items"]] == ["tt0111161"]
+    assert [item["id"] for item in body["rows"][1]["items"]] == ["tt0944947"]
+    assert api.collection == {
+        "type": "AddonCollectionGet",
+        "authKey": "the-auth-key",
+        "update": True,
+    }
+    assert "transport" not in body["rows"][0]
+    assert "skip" not in body["rows"][0]
+
+    # The kept rows are read without reaching Stremio again until the refresh interval.
+    env.svc.stremio_transport = httpx.MockTransport(lambda request: pytest.fail("asked Stremio"))
+    again = await env.client.get("/v1/films/catalogs")
+    assert again.json()["rows"] == body["rows"]
+
+
+async def test_a_forced_refresh_reads_the_addons_again(env):
+    api = await connect_api(
+        env, [addon(ADDON, "Cinemeta", [{"type": "movie", "id": "top", "name": "Popular"}])]
+    )
+    api.pages = {"/catalog/movie/top.json": {0: [meta("tt0111161", "movie", "Shawshank")]}}
+    assert (await env.client.get("/v1/films/catalogs")).status_code == 200
+    assert (await env.client.get("/v1/films/catalogs?refresh=1")).status_code == 200
+    assert api.catalog_urls == [
+        ADDON + "/catalog/movie/top.json",
+        ADDON + "/catalog/movie/top.json",
+    ]
+
+
+async def test_a_later_page_is_read_from_the_rows_addon(env):
+    first = [meta(f"tt{1000000 + n}", "movie", f"M{n}") for n in range(100)]
+    api = await connect_api(
+        env,
+        [
+            addon(
+                ADDON,
+                "Cinemeta",
+                [{"type": "movie", "id": "top", "name": "Popular", "extra": [{"name": "skip"}]}],
+            )
+        ],
+    )
+    api.pages = {
+        "/catalog/movie/top.json": {
+            0: first,
+            100: [meta("tt0111161", "movie", "Shawshank")],
+        }
+    }
+    body = (await env.client.get("/v1/films/catalogs")).json()
+    row = body["rows"][0]
+    assert row["has_more"] is True
+
+    r = await env.client.get("/v1/films/catalogs/page", params={"key": row["key"], "skip": 100})
+    assert r.status_code == 200, r.text
+    assert [item["id"] for item in r.json()["items"]] == ["tt0111161"]
+    assert r.json()["has_more"] is False
+    assert api.catalog_urls[-1] == ADDON + "/catalog/movie/top.json?skip=100"
+
+    again = await env.client.get("/v1/films/catalogs/page", params={"key": row["key"], "skip": 0})
+    assert len(again.json()["items"]) == 100
+
+
+async def test_a_down_addon_costs_its_rows_and_nothing_else(env):
+    api = await connect_api(
+        env,
+        [
+            addon(OTHER_ADDON, "Down", [{"type": "movie", "id": "top", "name": "Down"}]),
+            addon(ADDON, "Up", [{"type": "movie", "id": "top", "name": "Up"}]),
+        ],
+    )
+    api.failing = {OTHER_ADDON.replace("http://", "")}
+    api.pages = {"/catalog/movie/top.json": {0: [meta("tt0111161", "movie", "Shawshank")]}}
+    body = (await env.client.get("/v1/films/catalogs")).json()
+    assert [row["name"] for row in body["rows"]] == ["Up"]
+
+
+async def test_a_bad_page_is_a_400(env):
+    await connect_api(env, [])
+    assert (await env.client.get("/v1/films/catalogs/page", params={"skip": 1})).status_code == 400
+    assert (
+        await env.client.get("/v1/films/catalogs/page", params={"key": "0", "skip": "x"})
+    ).status_code == 400
+    assert (
+        await env.client.get("/v1/films/catalogs/page", params={"key": "0", "skip": 99999})
+    ).status_code == 400

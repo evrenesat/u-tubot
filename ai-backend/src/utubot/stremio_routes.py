@@ -9,6 +9,8 @@ Endpoints:
 - ``POST /v1/films/stremio/login``     ``{"email","password"}`` -> sign in, keep the auth key.
 - ``POST /v1/films/stremio/import``    read the library, map it, keep it, return the items and the counts.
 - ``GET  /v1/films/library``           the kept library: items, Stremio's Continue watching, counts.
+- ``GET  /v1/films/catalogs``          the installed add-ons' home catalog rows, first pages.
+- ``GET  /v1/films/catalogs/page``     a later page of one row, by ``key`` and ``skip``.
 - ``GET  /v1/films/stremio/status``    ``{"set":true|false}`` whether the account is connected.
 """
 
@@ -20,6 +22,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .stremio import StremioClient
+from .stremio_catalogs import MAX_SKIP, FilmsCatalogs
 from .stremio_library import STREMIO_SECRET, FilmsLibrary
 
 MAX_EMAIL_CHARS = 254
@@ -32,6 +35,7 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
     current_user = d.current_user
     secrets = svc.secrets
     library = FilmsLibrary(svc)
+    catalogs = FilmsCatalogs(svc)
 
     def client() -> StremioClient:
         return StremioClient(svc.cfg.films.stremio, transport=svc.stremio_transport)
@@ -70,6 +74,7 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
         # runs here and the TV never receives the auth key.
         secrets.set(user.name, STREMIO_SECRET, auth_key, via="web", by=user.name)
         library.forget(user.name)
+        catalogs.forget(user.name)
         return {"ok": True}
 
     @app.post("/v1/films/stremio/import")
@@ -99,6 +104,42 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
                 return stremio_error(exc)
 
         return {"connected": True, **stored}
+
+    @app.get("/v1/films/catalogs")
+    async def films_catalogs(request: Request, user=Depends(current_user)) -> dict[str, Any]:
+        """The owner's add-on catalog rows in Stremio order, kept and refreshed like the library.
+
+        ``refresh=1`` forces a read. A failed refresh keeps the stored rows; without a Stremio
+        account the answer is empty (the TV falls back to its built-in catalog).
+        """
+        if not catalogs.connected(user.name):
+            return {"connected": False, "synced_at": None, "rows": []}
+
+        try:
+            return await catalogs.load(
+                user.name, refresh=request.query_params.get("refresh") == "1"
+            )
+        except Exception as exc:  # noqa: BLE001
+            return stremio_error(exc)
+
+    @app.get("/v1/films/catalogs/page")
+    async def films_catalogs_page(request: Request, user=Depends(current_user)) -> dict[str, Any]:
+        """A later page of one stored catalog row; ``key`` is the row key, never a URL."""
+        key = request.query_params.get("key") or ""
+        raw_skip = request.query_params.get("skip") or "0"
+
+        try:
+            skip = int(raw_skip)
+        except ValueError:
+            return JSONResponse({"error": "skip must be a number."}, status_code=400)
+
+        if not key or not 0 <= skip <= MAX_SKIP:
+            return JSONResponse({"error": "invalid catalog page."}, status_code=400)
+
+        try:
+            return await catalogs.page(user.name, key, skip)
+        except Exception as exc:  # noqa: BLE001
+            return stremio_error(exc)
 
     @app.get("/v1/films/stremio/status")
     async def stremio_status(user=Depends(current_user)) -> dict[str, bool]:

@@ -1301,6 +1301,21 @@ secret store as `films_stremio_auth`, server-side only, never delivered to a TV 
   (`LibraryItem::is_in_continue_watching` and `continue_watching_preview.rs` in stremio-core): type not `other`, not removed unless `temp`, `timeOffset` above 0, newest `_mtime` first, at most 100.
   A series that finished an episode stands on the next one with `position_ms` 1. The TV copies it when the films home opens and on the settings-sync cycle; no button.
 - `GET /v1/films/stremio/status` (signed-in users only) -> `{"set":true|false}`: whether the account is connected.
+
+### Stremio home catalogs (addendum, 2026-11-29, issue 328)
+
+The films home shows every home catalog the installed Stremio add-ons declare, in the owner's Stremio order. The server reads the add-on
+collection with the stored auth key and keeps the first page of each catalog per user; the TV names a kept row (never a URL) when it wants a
+later page. Only `movie` and `series` catalogs are kept, catalog metas whose id is not an IMDb id are dropped (details and streams need one),
+and catalogs that declare a `search` extra are skipped (search stays the films search field).
+
+- `GET /v1/films/catalogs` (signed-in users only) -> `{"connected","synced_at","rows":[{key,addon,name,type,id,items,has_more,next_skip}]}`.
+  The kept rows, read from the add-ons when missing or older than `[films.stremio] catalog_refresh_s`; `?refresh=1` reads them now. A row whose
+  add-on fails is dropped and the others stay; a failed refresh still returns the kept rows. `connected:false` with no rows without an account.
+  `items` have `id,type,name,poster,background,description,release_info,rating,runtime`; `next_skip` is 0 when there is no later page.
+- `GET /v1/films/catalogs/page?key=<row>&skip=<n>` (signed-in users only) -> `{"items":[...],"has_more","next_skip"}`. Reads that row's add-on
+  at the skip the row declared; a `skip` outside `0..5000`, a missing key or a non-numeric skip is `400`; an unknown key or an add-on
+  error is `502`.
 - Clients: TV + web UI + backend. The browser extension shows no films section (a watchlist is IMDb titles, not a YouTube video), so it has no row; see
   the parity matrix in `ai/STREMIO_PLAN.md` and the contract's "Clients" section.
 

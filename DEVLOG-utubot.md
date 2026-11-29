@@ -1,3 +1,10 @@
+## 2026-11-29 (Stremio home catalogs on the films home, #328 part b)
+
+- The films home now shows the catalogs of the owner's installed Stremio add-ons, in the owner's Stremio order (backend `GET /v1/films/catalogs`), after Continue watching and My list. Each row reads its later pages from `GET /v1/films/catalogs/page?key=&skip=` when the viewer scrolls to the end; a page failure stops that row without a message and the rest stay.
+- When no account is connected, or the add-ons gave no rows, the home falls back to the built-in Cinemeta rows (Popular films, Trending films, Popular series), so the screen is never empty.
+- `UtubotStremioClient` (common): `catalogs()`, `catalogs(refresh)` and `catalogPage(key, skip)`, with `CatalogsResult`, `CatalogRow`, `CatalogPage` and `CatalogItem`; every request still carries the device token.
+- Tests: `UtubotStremioClientTest` (rows and items in order, the refresh query, a page's key and skip), `:common:testStutubotDebugUnitTest` and the `stutubot` debug Java compile green.
+
 ## 2026-11-29 (Stremio sync with no button, What's new loads, no uncached Real-Debrid streams, #328 part a, #330)
 
 - Sync: the "Sync Stremio" button is gone from the films home. The library is copied from the server when the films home opens and on the settings-sync cycle (unchanged). A failed round now shows one plain line (`UtubotFilmsLibrarySync.Outcome.notice`: not signed in, server not reachable, or try again), never a status code or the address; a round that was not due or an account that is not connected stays silent. The "connect your account" hint only comes from a successful status call that says "not connected".

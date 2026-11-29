@@ -174,6 +174,72 @@ public class UtubotStremioClientTest {
         }
     }
 
+
+    @Test
+    public void catalogsReadTheAddonRowsInStremioOrder() throws Exception {
+        String body = "{\"connected\":true,\"synced_at\":123,\"rows\":["
+                + "{\"key\":\"0\",\"addon\":\"Cinemeta\",\"name\":\"Popular\",\"type\":\"movie\",\"id\":\"top\",\"has_more\":true,\"next_skip\":100,\"items\":["
+                + "{\"id\":\"tt0111161\",\"type\":\"movie\",\"name\":\"Shawshank\",\"poster\":\"http://p/m.jpg\",\"release_info\":\"1994\",\"rating\":\"9.3\"}]},"
+                + "{\"key\":\"1\",\"addon\":\"Cinemeta\",\"name\":\"Series\",\"type\":\"series\",\"id\":\"top\",\"has_more\":false,\"next_skip\":0,\"items\":["
+                + "{\"id\":\"tt0944947\",\"type\":\"series\",\"name\":\"Show\",\"poster\":\"\",\"release_info\":\"2011\"}]}]}";
+        mServer.on("/v1/films/catalogs", request -> {
+            mMethod.set(request.method);
+            mPath.set(request.path);
+            return new TinyHttpServer.Response(200, body);
+        });
+
+        UtubotStremioClient.CatalogsResult result = client().catalogs();
+
+        assertEquals("GET", mMethod.get());
+        assertEquals("/v1/films/catalogs", mPath.get());
+        assertTrue(result.connected);
+        assertEquals(123L, result.syncedAt);
+        assertEquals(2, result.rows.size());
+
+        UtubotStremioClient.CatalogRow first = result.rows.get(0);
+
+        assertEquals("0", first.key);
+        assertEquals("Popular", first.name);
+        assertTrue(first.hasMore);
+        assertEquals(100, first.nextSkip);
+        assertEquals("Shawshank", first.items.get(0).name);
+        assertEquals("1994", first.items.get(0).year());
+        assertFalse(first.items.get(0).isSeries());
+        assertTrue(result.rows.get(1).items.get(0).isSeries());
+    }
+
+    @Test
+    public void aRefreshAsksTheServerToReadTheAddonsAgain() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> query = new java.util.concurrent.atomic.AtomicReference<>();
+        mServer.on("/v1/films/catalogs", request -> {
+            query.set(request.query);
+            return new TinyHttpServer.Response(200, "{\"connected\":false,\"rows\":[]}");
+        });
+
+        client().catalogs(true);
+
+        assertEquals("refresh=1", query.get());
+    }
+
+    @Test
+    public void aCatalogPageNamesTheRowAndTheSkip() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> query = new java.util.concurrent.atomic.AtomicReference<>();
+        mServer.on("/v1/films/catalogs/page", request -> {
+            mPath.set(request.path);
+            query.set(request.query);
+            return new TinyHttpServer.Response(200,
+                    "{\"items\":[{\"id\":\"tt0111161\",\"type\":\"movie\",\"name\":\"Shawshank\"}],\"has_more\":true,\"next_skip\":200}");
+        });
+
+        UtubotStremioClient.CatalogPage page = client().catalogPage("3", 100);
+
+        assertEquals("/v1/films/catalogs/page", mPath.get());
+        assertEquals("key=3&skip=100", query.get());
+        assertEquals(1, page.items.size());
+        assertTrue(page.hasMore);
+        assertEquals(200, page.nextSkip);
+    }
+
     @Test
     public void anUnreachableBackendFailsWithoutTheAddress() throws Exception {
         int port = mServer.getPort();

@@ -75,7 +75,8 @@ The Stremio import is a **TV + web UI + backend** feature. The browser extension
 
 | Feature | Backend | TV app | Browser extension |
 |---|---|---|---|
-| `stremio-import` | `POST /v1/films/stremio/login`, `POST /v1/films/stremio/import`, `GET /v1/films/stremio/status` | The My list and Continue watching rows are filled from the imported store; an Import button and the counts (see r0 checkpoint 2) | Not applicable: the watchlist and continue-watching rows are the TV's films store (IMDb films, not a YouTube video). The extension shows no films section. In the contract's "Clients" section | Not applicable |
+| `stremio-import` | `POST /v1/films/stremio/login`, `POST /v1/films/stremio/import`, `GET /v1/films/stremio/status` | The My list and Continue watching rows are filled from the imported store; an Import button and the counts (see r0 checkpoint 2) | Not applicable: the watchlist and continue-watching rows are the TV's films store (IMDb films, not a YouTube video). The extension shows no films section. In the contract's "Clients" section |
+| `stremio-home-catalogs` (#328) | `GET /v1/films/catalogs`, `GET /v1/films/catalogs/page` (kept first page of every installed add-on home catalog) | The films home shows one row per catalog in the owner's Stremio order, reading later pages when scrolled to the end; the built-in Cinemeta rows are the fallback when no account is connected | Not applicable: the rows are IMDb film and series catalogs, not YouTube videos. In the contract's "Clients" section |
 
 ## 5. Checkpoints
 

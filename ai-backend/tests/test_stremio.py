@@ -471,3 +471,225 @@ class TestContinueWatching:
     def test_an_id_that_is_not_imdb_is_left_out(self):
         raw = library_item("kitsu:1", "series", "Anime", timeOffset=5000)
         assert continue_watching([raw]) == []
+
+
+ADDON = "https://v3-cinemeta.strem.io"
+
+
+def manifest(name: str, catalogs: list[dict]) -> dict:
+    return {"id": "org.test", "name": name, "version": "1.0.0", "catalogs": catalogs}
+
+
+class Collection:
+    """A fake ``addonCollectionGet`` endpoint: the installed add-ons with their manifests."""
+
+    def __init__(self, addons: list[dict]):
+        self.seen: dict | None = None
+        self.addons = addons
+
+    def transport(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.seen = json.loads(request.content)
+            return httpx.Response(200, json={"result": {"addons": self.addons}})
+
+        return httpx.MockTransport(handler)
+
+
+class Catalog:
+    """A fake add-on catalog endpoint: ``metas`` for a ``(type, id)`` and a ``skip`` value."""
+
+    def __init__(self, metas: list[dict], *, status: int = 200):
+        self.metas = metas
+        self.status = status
+        self.seen: list[str] = []
+
+    def transport(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            query = f"?{request.url.query.decode()}" if request.url.query else ""
+            host = request.headers["host"]
+            self.seen.append(f"{request.url.scheme}://{host}{request.url.path}{query}")
+            return httpx.Response(self.status, json={"metas": self.metas})
+
+        return httpx.MockTransport(handler)
+
+
+def meta(item_id: str, kind: str, name: str, **fields) -> dict:
+    return {
+        "id": item_id,
+        "type": kind,
+        "name": name,
+        "poster": "https://images.example.com/p.jpg",
+        "description": "A film.",
+        "releaseInfo": "1994",
+        "imdbRating": "9.3",
+        **fields,
+    }
+
+
+def descriptor(**overrides):
+    from utubot.stremio import CatalogDescriptor
+
+    values = {
+        "addon": "Cinemeta",
+        "transport_url": ADDON,
+        "type": "movie",
+        "id": "top",
+        "name": "Popular",
+        "skip": True,
+    }
+    values.update(overrides)
+
+    return CatalogDescriptor(**values)
+
+
+class TestAddonCollection:
+    def test_catalogs_keep_the_stremio_order_and_skip_search_and_other_types(self):
+        from utubot.stremio import parse_addon_collection
+
+        addons = [
+            {
+                "transportUrl": ADDON + "/manifest.json",
+                "manifest": manifest(
+                    "Cinemeta",
+                    [
+                        {"type": "movie", "id": "top", "name": "Popular"},
+                        {"type": "series", "id": "year", "name": "New"},
+                        {"type": "channel", "id": "tv", "name": "TV"},
+                        {
+                            "type": "movie",
+                            "id": "search",
+                            "name": "Search",
+                            "extra": [{"name": "search", "isRequired": True}],
+                        },
+                    ],
+                ),
+            },
+            {
+                "transportUrl": "http://127.0.0.1:9999/manifest.json",
+                "manifest": manifest("Other", [{"type": "movie", "id": "list", "name": "List"}]),
+            },
+        ]
+        found = parse_addon_collection({"addons": addons}, 40)
+        assert [(d.addon, d.type, d.id, d.name) for d in found] == [
+            ("Cinemeta", "movie", "top", "Popular"),
+            ("Cinemeta", "series", "year", "New"),
+            ("Other", "movie", "list", "List"),
+        ]
+        assert found[0].transport_url == ADDON
+        assert found[2].transport_url == "http://127.0.0.1:9999"
+        assert found[0].skip is False
+
+    def test_a_catalog_that_supports_skip_is_paged(self):
+        from utubot.stremio import parse_addon_collection
+
+        raw = {
+            "addons": [
+                {
+                    "transportUrl": ADDON,
+                    "manifest": manifest(
+                        "Cinemeta",
+                        [
+                            {
+                                "type": "movie",
+                                "id": "top",
+                                "name": "Popular",
+                                "extra": [{"name": "skip"}],
+                            }
+                        ],
+                    ),
+                }
+            ]
+        }
+        assert parse_addon_collection(raw, 40)[0].skip is True
+
+    def test_a_limit_cuts_the_catalogs(self):
+        from utubot.stremio import parse_addon_collection
+
+        raw = {
+            "addons": [
+                {
+                    "transportUrl": ADDON,
+                    "manifest": manifest(
+                        "Cinemeta",
+                        [{"type": "movie", "id": f"c{n}"} for n in range(5)],
+                    ),
+                }
+            ]
+        }
+        assert len(parse_addon_collection(raw, 2)) == 2
+
+    def test_an_unreadable_collection_is_a_format_error(self):
+        from utubot.stremio import parse_addon_collection
+
+        with pytest.raises(StremioError) as exc:
+            parse_addon_collection({"nope": 1}, 40)
+        assert exc.value.reason == "format"
+
+    async def test_it_posts_the_addon_collection_get_with_the_auth_key(self):
+        fake = Collection([])
+        client = StremioClient(cfg(), transport=fake.transport(), resolver=public)
+        assert await client.addon_collection("the-auth-key") == {"addons": []}
+        assert fake.seen == {
+            "type": "AddonCollectionGet",
+            "authKey": "the-auth-key",
+            "update": True,
+        }
+
+
+class TestCatalogClient:
+    def test_the_url_names_the_type_and_id_with_skip_only_when_asked(self):
+        from utubot.stremio import catalog_fetch_url
+
+        assert catalog_fetch_url(ADDON, "movie", "top") == ADDON + "/catalog/movie/top.json"
+        assert (
+            catalog_fetch_url(ADDON + "/", "series", "year", skip=100)
+            == ADDON + "/catalog/series/year.json?skip=100"
+        )
+
+    def test_only_imdb_movies_and_series_are_kept(self):
+        from utubot.stremio import map_catalog_meta
+
+        kept = map_catalog_meta(meta(MOVIE, "movie", "Shawshank"))
+        assert kept["id"] == MOVIE
+        assert kept["rating"] == "9.3"
+        assert kept["release_info"] == "1994"
+        assert map_catalog_meta(meta("kitsu:1", "series", "Anime")) is None
+        assert map_catalog_meta(meta(MOVIE, "channel", "TV")) is None
+        assert map_catalog_meta({"id": MOVIE, "type": "movie"}) is None
+
+    async def test_the_catalog_is_fetched_from_the_addon_and_mapped(self):
+        fake = Catalog([meta(MOVIE, "movie", "Shawshank"), meta("kitsu:1", "movie", "X")])
+        client = StremioClient(cfg(), transport=fake.transport(), resolver=public)
+        page = await client.catalog(descriptor())
+        assert [item["id"] for item in page.items] == [MOVIE]
+        assert page.has_more is False
+        assert fake.seen == [ADDON + "/catalog/movie/top.json"]
+
+    async def test_a_later_page_asks_for_the_skip(self):
+        fake = Catalog([meta(MOVIE, "movie", "Shawshank")])
+        client = StremioClient(cfg(), transport=fake.transport(), resolver=public)
+        await client.catalog(descriptor(), skip=200)
+        assert fake.seen == [ADDON + "/catalog/movie/top.json?skip=200"]
+
+    async def test_a_catalog_http_error_is_a_service_error(self):
+        client = StremioClient(
+            cfg(), transport=Catalog([], status=503).transport(), resolver=public
+        )
+        with pytest.raises(StremioError) as exc:
+            await client.catalog(descriptor())
+        assert exc.value.reason == "service"
+
+    async def test_a_full_page_says_more_even_when_some_items_are_unusable(self):
+        fake = Catalog([meta(MOVIE, "movie", "Shawshank"), meta("kitsu:1", "movie", "X")])
+        client = StremioClient(cfg(), transport=fake.transport(), resolver=public)
+        page = await client.catalog(descriptor(), page_size=2)
+        assert [item["id"] for item in page.items] == [MOVIE]
+        assert page.has_more is True
+        assert page.next_skip == 2
+
+    async def test_a_second_page_continues_after_its_skip(self):
+        fake = Catalog([meta(MOVIE, "movie", "Shawshank")] * 2)
+        client = StremioClient(cfg(), transport=fake.transport(), resolver=public)
+        page = await client.catalog(descriptor(), skip=100, page_size=2)
+        assert page.has_more is True
+        assert page.next_skip == 102

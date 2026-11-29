@@ -14,21 +14,25 @@ import java.util.concurrent.TimeUnit;
 
 import okhttp3.ConnectionPool;
 import okhttp3.Dns;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 
 /**
- * The u·tubot backend's Stremio library endpoints for the films watch: whether the owner's Stremio
- * account is connected ({@link #status}) and, on demand, the mapped library ({@link #importLibrary}).
- * The Stremio auth key never passes through here: the server logs in with it, imports on the
- * owner's behalf, and returns only the mapped titles.
+ * The u·tubot backend's Stremio endpoints for the films watch: whether the owner's Stremio
+ * account is connected ({@link #status}), the mapped library ({@link #importLibrary}) and the
+ * home catalogs of the installed add-ons ({@link #catalogs}, {@link #catalogPage}). The Stremio
+ * auth key never passes through here: the server logs in with it and returns only the mapped
+ * titles and rows, in the owner's Stremio order.
  */
 public class UtubotStremioClient {
     public static final String TYPE_MOVIE = "movie";
     public static final String TYPE_SERIES = "series";
     private static final String LIBRARY_PATH = "/v1/films/library";
+    private static final String CATALOGS_PATH = "/v1/films/catalogs";
+    private static final String CATALOGS_PAGE_PATH = "/v1/films/catalogs/page";
     private static final String API_PREFIX = "/v1/films/stremio";
     private static final int TIMEOUT_MS = 20_000;
     private static final int POOL_MAX_IDLE = 5;
@@ -63,6 +67,42 @@ public class UtubotStremioClient {
         }
 
         return parseImport(send(request));
+    }
+
+    /** The home catalogs of the installed add-ons, in the owner's Stremio order; reads Stremio when due */
+    public CatalogsResult catalogs() throws IOException {
+        return catalogs(false);
+    }
+
+    /** The kept catalogs, with {@code refresh} asking the server to read the add-ons again now */
+    public CatalogsResult catalogs(boolean refresh) throws IOException {
+        HttpUrl url = url(CATALOGS_PATH);
+
+        if (refresh) {
+            url = url.newBuilder().addQueryParameter("refresh", "1").build();
+        }
+
+        return parseCatalogs(send(new Request.Builder().url(url).get().build()));
+    }
+
+    /** One later page of a catalog row the server kept; the caller names the row, never its address */
+    public CatalogPage catalogPage(String key, int skip) throws IOException {
+        HttpUrl url = url(CATALOGS_PAGE_PATH).newBuilder()
+                .addQueryParameter("key", key == null ? "" : key)
+                .addQueryParameter("skip", String.valueOf(Math.max(0, skip)))
+                .build();
+
+        return parseCatalogPage(send(new Request.Builder().url(url).get().build()));
+    }
+
+    private HttpUrl url(String path) throws IOException {
+        HttpUrl url = HttpUrl.parse(mBaseUrl + path);
+
+        if (url == null) {
+            throw new IOException("The backend address is not a valid web address");
+        }
+
+        return url;
     }
 
     private OkHttpClient client() {
@@ -163,6 +203,74 @@ public class UtubotStremioClient {
         }
     }
 
+    private CatalogsResult parseCatalogs(String body) throws IOException {
+        List<CatalogRow> rows = new ArrayList<>();
+
+        try {
+            JSONObject root = new JSONObject(body);
+            JSONArray list = root.optJSONArray("rows");
+
+            if (list != null) {
+                for (int i = 0; i < list.length(); i++) {
+                    rows.add(parseRow(list.getJSONObject(i)));
+                }
+            }
+
+            return new CatalogsResult(root.optBoolean("connected", false), root.optLong("synced_at", 0), rows);
+        } catch (JSONException e) {
+            throw new IOException("The backend answer is not readable");
+        }
+    }
+
+    private CatalogRow parseRow(JSONObject row) {
+        List<CatalogItem> items = new ArrayList<>();
+        JSONArray list = row.optJSONArray("items");
+
+        if (list != null) {
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject item = list.optJSONObject(i);
+
+                if (item != null) {
+                    items.add(parseCatalogItem(item));
+                }
+            }
+        }
+
+        return new CatalogRow(row.optString("key", ""), row.optString("addon", ""), row.optString("name", ""),
+                row.optString("type", TYPE_MOVIE), row.optString("id", ""), items,
+                row.optBoolean("has_more", false), row.optInt("next_skip", 0));
+    }
+
+    private CatalogPage parseCatalogPage(String body) throws IOException {
+        List<CatalogItem> items = new ArrayList<>();
+
+        try {
+            JSONObject root = new JSONObject(body);
+            JSONArray list = root.optJSONArray("items");
+
+            if (list != null) {
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject item = list.optJSONObject(i);
+
+                    if (item != null) {
+                        items.add(parseCatalogItem(item));
+                    }
+                }
+            }
+
+            return new CatalogPage(items, root.optBoolean("has_more", false), root.optInt("next_skip", 0));
+        } catch (JSONException e) {
+            throw new IOException("The backend answer is not readable");
+        }
+    }
+
+    private CatalogItem parseCatalogItem(JSONObject item) {
+        return new CatalogItem(item.optString("id", ""), item.optString("type", TYPE_MOVIE),
+                item.optString("name", ""), item.optString("poster", ""), item.optString("background", ""),
+                item.optString("description", ""), item.optString("release_info", ""),
+                item.optString("rating", ""), item.optString("runtime", ""));
+    }
+
     private ImportedItem parseItem(JSONObject item) {
         return new ImportedItem(item.optString("id", ""), item.optString("type", TYPE_MOVIE),
                 item.optString("title_id", item.optString("id", "")), item.optString("name", ""),
@@ -178,6 +286,92 @@ public class UtubotStremioClient {
 
     private static String stripTrailingSlash(String value) {
         return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
+    }
+
+    /** The home catalogs the server keeps, with the connection flag and the last sync time */
+    public static final class CatalogsResult {
+        public final boolean connected;
+        public final long syncedAt;
+        public final List<CatalogRow> rows;
+
+        public CatalogsResult(boolean connected, long syncedAt, List<CatalogRow> rows) {
+            this.connected = connected;
+            this.syncedAt = syncedAt;
+            this.rows = rows;
+        }
+    }
+
+    /** One row of the home: a catalog of an installed add-on and its first page */
+    public static final class CatalogRow {
+        public final String key;
+        public final String addon;
+        public final String name;
+        public final String type;
+        public final String id;
+        public final List<CatalogItem> items;
+        public final boolean hasMore;
+        /** The skip of the next page when there is one, else 0 */
+        public final int nextSkip;
+
+        public CatalogRow(String key, String addon, String name, String type, String id,
+                          List<CatalogItem> items, boolean hasMore, int nextSkip) {
+            this.key = key;
+            this.addon = addon;
+            this.name = name;
+            this.type = type;
+            this.id = id;
+            this.items = items;
+            this.hasMore = hasMore;
+            this.nextSkip = nextSkip;
+        }
+    }
+
+    /** One later page of a row */
+    public static final class CatalogPage {
+        public final List<CatalogItem> items;
+        public final boolean hasMore;
+        public final int nextSkip;
+
+        public CatalogPage(List<CatalogItem> items, boolean hasMore, int nextSkip) {
+            this.items = items;
+            this.hasMore = hasMore;
+            this.nextSkip = nextSkip;
+        }
+    }
+
+    /** A mapped catalog title, ready for a films poster */
+    public static final class CatalogItem {
+        public final String id;
+        public final String type;
+        public final String name;
+        public final String poster;
+        public final String background;
+        public final String description;
+        public final String releaseInfo;
+        public final String rating;
+        public final String runtime;
+
+        public CatalogItem(String id, String type, String name, String poster, String background,
+                           String description, String releaseInfo, String rating, String runtime) {
+            this.id = id;
+            this.type = type;
+            this.name = name;
+            this.poster = poster;
+            this.background = background;
+            this.description = description;
+            this.releaseInfo = releaseInfo;
+            this.rating = rating;
+            this.runtime = runtime;
+        }
+
+        public boolean isSeries() {
+            return TYPE_SERIES.equals(type);
+        }
+
+        /** The year when the add-on gives a plain year, else its release text */
+        public String year() {
+            return releaseInfo.length() >= 4 ? releaseInfo.substring(0, 4) : releaseInfo;
+        }
     }
 
     /** The mapped library and the counts returned by the import */
