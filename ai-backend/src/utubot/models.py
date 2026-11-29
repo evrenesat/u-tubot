@@ -95,6 +95,9 @@ class CutCreateRequest(BaseModel):
     force: bool = False
     refetch: bool = False  # also drop the stored transcript and build it again from the audio
     rebuild: bool = False  # a film's cut: ignore the stored cut and build it again for this release
+    # a film's cut: carry the ready cut of this other release of the title to this release by aligning
+    # their subtitles; a bad fit builds the cut again with the model
+    adjust_from: str | None = Field(None, max_length=32)
 
 
 class CutPromptBody(BaseModel):

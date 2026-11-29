@@ -288,4 +288,27 @@ public class UtubotCutsParserTest {
         assertNull(request.cut);
         assertEquals(UtubotModels.UNKNOWN, request.durationSec);
     }
+
+    @Test
+    public void aFilmPresetWithoutACutCanOfferTheCutOfAnotherRelease() throws Exception {
+        String body = "{\"configured\":true,\"presets\":[{\"id\":\"cut-skim-film\",\"label\":\"Skim the film\",\"state\":\"none\","
+                + "\"adjust_from\":{\"video_id\":\"fabcdef0123\",\"release\":\"The.Movie.1080p.WEB.mkv\"},"
+                + "\"by_mode\":{\"quick\":{\"state\":\"none\",\"adjust_from\":{\"video_id\":\"fabcdef0123\",\"release\":\"The.Movie.1080p.WEB.mkv\"}}}}]}";
+        CutPreset preset = UtubotParser.parseCuts(body).presets.get(0).forMode(CutMode.QUICK);
+
+        assertEquals("fabcdef0123", preset.adjustFromVideoId);
+        assertEquals("The.Movie.1080p.WEB.mkv", preset.adjustFromRelease);
+        assertTrue(preset.canAdjust());
+    }
+
+    @Test
+    public void aPresetWithACutOrABuildInProgressOffersNoAdjustment() throws Exception {
+        CutPreset building = new CutPreset();
+        building.state = UtubotModels.CutState.BUILDING;
+        building.adjustFromVideoId = "fabcdef0123";
+        CutPreset none = new CutPreset();
+
+        assertFalse(building.canAdjust());
+        assertFalse(none.canAdjust());
+    }
 }

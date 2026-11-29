@@ -4,6 +4,11 @@
 - OSD: a small "Cut: <name>" chip (`UtubotCutBadge.attachTopEnd`) sits in the top right corner while the cut skips; it hides when the cut is taken off or its skipping is paused.
 - The player's skip toggle already pauses the skipping; a long press on the cuts button is not added.
 - Tests: `UtubotCutControllerTest` (full version takes the cut off and keeps the position; applied cut is of the playing video only), `UtubotMenuRebuildTest` (check, bold, no "(on)", chip text). Emulator: `/tmp/utubot-films/shots13/` `23-osd-with-chip`, `22-chip`, `27-picker-active`, `28-full-version`.
+## 2026-11-29 (carry a film cut to another release, #345 item 3)
+
+- A film preset with no cut for the stream in hand, while another release of the same title has one, shows "Use the cut from <release> (adjusted)" in the picker (`CutPreset.adjustFromVideoId`, `UtubotMenu.requestAdjusted`). Pressing it sends `adjust_from` with the cut request; the server moves the cut by subtitle alignment, with no model call, and falls back to building the cut with the model when the fit is not good (details in `ai-backend/DEVLOG.md`).
+- Tests: `UtubotCutsParserTest` (the offer), `UtubotCutsClientTest` (`adjust_from` in the body), `UtubotMenuRebuildTest` (the row text).
+- Emulator (x86 TV image, classic skin, uid nobody, loopback-only rules removed afterwards, real local backend with only the cut model and the films add-on stubbed; `scripts/emulator_mock_films.py` now gives every subtitle line its own text): `/tmp/utubot-films/shots13/` `33-adjust-offer` (the offer row), `35-adjusted-ready` (the carried cut ready for the other release). The first release's stored subtitles and cut were scaled by 25/23.976 and shifted by 3 s to stand for a 25 fps release; the server found scale 0.95904, offset -2877 ms from 127 matching lines with 0 ms error, and the mapped parts equal the original ones; the model was not called.
 
 ## 2026-11-29 (film cuts: the right stream, Rebuild, and playing a cut opens the film, #345)
 
