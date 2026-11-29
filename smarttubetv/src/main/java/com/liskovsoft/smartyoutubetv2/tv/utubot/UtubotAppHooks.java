@@ -7,9 +7,12 @@ import android.os.Bundle;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.AnrWatchdog;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.ReportUploader;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCutNotices;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreen;
+import com.liskovsoft.smartyoutubetv2.common.utubot.ServiceSecrets;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotServicesSync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettingsSyncRunner;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotUiHost;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotUpdates;
@@ -21,11 +24,16 @@ import java.util.WeakHashMap;
 
 /**
  * App-wide u-tubot hooks, installed with one call from MainApplication: the working badge (see UtubotBadgeController) on every screen
- * but the player, which keeps its picture clear, and which kind of screen is up, for the video menu (see UtubotUiHost).
+ * but the player, which keeps its picture clear, and which kind of screen is up, for the video menu (see UtubotUiHost). The service
+ * secrets sync (see UtubotServicesSync) also starts here: it keeps the Real-Debrid token and the stream add-on address the user sets
+ * on the web app in step with the TV.
  */
 public final class UtubotAppHooks {
     private UtubotAppHooks() {
     }
+
+    @SuppressWarnings("FieldCanBeLocal")
+    private static UtubotServicesSync mServicesSync;
 
     public static void install(Application application) {
         if (!UtubotSettings.isBuiltIn()) {
@@ -37,6 +45,18 @@ public final class UtubotAppHooks {
         UtubotPlayerLog.init(application);
         AnrWatchdog.start(application);
         ReportUploader.start(application);
+
+        mServicesSync = new UtubotServicesSync(UtubotSettings.instance(application), () -> {
+            UtubotSettings settings = UtubotSettings.instance(application);
+
+            // No backend and token yet: wait for a setup instead of failing every minute.
+            if (settings.getUrl().isEmpty() || settings.getToken().isEmpty()) {
+                return new ServiceSecrets("", "");
+            }
+
+            return new UtubotClient(settings.getUrl(), settings.getToken()).fetchServiceSecrets(UtubotServicesSync.FETCH_TIMEOUT_MS);
+        });
+        mServicesSync.start();
 
         application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             // The controller holds its activity weakly: a value that held its key would keep the entry from ever being collected

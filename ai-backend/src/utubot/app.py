@@ -116,7 +116,7 @@ from .transcripts import Fetcher, TranscriptService
 from .urlguard import Resolver, system_resolver
 from .usage import METRIC_YOUTUBE_FORBIDDEN, Usage
 from .userproviders import UserBudgetError, UserProvider, UserProviders, bind_call
-from .userservices import ServiceSecretsError, ServiceCipher, UserServices
+from .userservices import ServiceCipher, ServiceSecretsError, UserServices
 from .videoref import VIDEO_ID_RE
 from .voice import VoiceService, install_voice_routes
 from .webauth import (
@@ -932,9 +932,7 @@ def create_app(
         }
 
     @app.put("/v1/me/services")
-    async def me_services_set(
-        body: ServicesBody, user: UserConfig = Depends(current_user)
-    ):
+    async def me_services_set(body: ServicesBody, user: UserConfig = Depends(current_user)):
         """Store or clear the caller's service secrets (Real-Debrid token, stream add-on address). The values are
         encrypted at rest; the web UI sees only that each is set, and only the caller's TV reads them back."""
         for key, value in body.root.items():

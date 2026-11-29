@@ -3,7 +3,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from tests.conftest import anon_client, OTHER_TOKEN, TOKEN
+from tests.conftest import OTHER_TOKEN, anon_client
 from utubot.db import Database
 from utubot.userservices import (
     ADDON_URL_KEY,
@@ -124,7 +124,10 @@ async def test_get_services_reports_configured_without_values(env):
 async def test_put_services_stores_and_masks_the_values(env):
     r = await env.client.put(
         "/v1/me/services",
-        json={REALDEBRID_TOKEN_KEY: "sk-RealDebrid-token", ADDON_URL_KEY: "https://comet.example/stream"},
+        json={
+            REALDEBRID_TOKEN_KEY: "sk-RealDebrid-token",
+            ADDON_URL_KEY: "https://comet.example/stream",
+        },
     )
     assert r.status_code == 200
     services = r.json()["services"]
@@ -132,7 +135,9 @@ async def test_put_services_stores_and_masks_the_values(env):
     assert services[REALDEBRID_TOKEN_KEY]["set"] is True
     assert services[ADDON_URL_KEY]["set"] is True
     assert "sk-RealDebrid-token" not in str(services)
-    assert services[ADDON_URL_KEY]["trailer"] == "ream"  # last four characters, not the whole address
+    assert (
+        services[ADDON_URL_KEY]["trailer"] == "ream"
+    )  # last four characters, not the whole address
     # the plaintext is delivered only to the raw endpoint, for the TV
     assert (await env.client.get("/v1/me/services/raw")).json() == {
         REALDEBRID_TOKEN_KEY: "sk-RealDebrid-token",
@@ -141,9 +146,7 @@ async def test_put_services_stores_and_masks_the_values(env):
 
 
 async def test_clearing_a_service_removes_it(env):
-    await env.client.put(
-        "/v1/me/services", json={REALDEBRID_TOKEN_KEY: "sk-RealDebrid-token"}
-    )
+    await env.client.put("/v1/me/services", json={REALDEBRID_TOKEN_KEY: "sk-RealDebrid-token"})
     assert (await env.client.get("/v1/me/services")).json()["services"][REALDEBRID_TOKEN_KEY]["set"]
     await env.client.put("/v1/me/services", json={REALDEBRID_TOKEN_KEY: None})
     assert (await env.client.get("/v1/me/services")).json()["services"] == {}
@@ -160,9 +163,7 @@ async def test_anonymous_cannot_touch_the_services_route(env):
 
 
 async def test_another_user_cannot_read_a_stored_secret(env):
-    await env.client.put(
-        "/v1/me/services", json={REALDEBRID_TOKEN_KEY: "owner-only-secret"}
-    )
+    await env.client.put("/v1/me/services", json={REALDEBRID_TOKEN_KEY: "owner-only-secret"})
     partner = httpx.AsyncClient(
         transport=env.client._transport,
         base_url="http://utubot",
@@ -177,9 +178,7 @@ async def test_another_user_cannot_read_a_stored_secret(env):
 
 
 async def test_unknown_key_is_refused(env):
-    r = await env.client.put(
-        "/v1/me/services", json={"unknown_key": "value"}
-    )
+    r = await env.client.put("/v1/me/services", json={"unknown_key": "value"})
     assert r.status_code == 400
     assert (await env.client.get("/v1/me/services")).json()["services"] == {}
 

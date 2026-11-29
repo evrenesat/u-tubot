@@ -87,7 +87,9 @@ class UserServices:
         )
 
     def remove(self, user: str, key: str) -> bool:
-        return self._db.execute_rc("DELETE FROM user_services WHERE user=? AND key=?", [user, key]) > 0
+        return (
+            self._db.execute_rc("DELETE FROM user_services WHERE user=? AND key=?", [user, key]) > 0
+        )
 
     def clear(self, user: str) -> None:
         self._db.execute("DELETE FROM user_services WHERE user=?", [user])
@@ -107,7 +109,9 @@ class UserServices:
         """What the web UI and the admin page can show: for each stored key, that it is set and its last characters.
         Never the value itself."""
         out: dict[str, dict[str, Any]] = {}
-        for row in self._db.all("SELECT key, value, updated_at FROM user_services WHERE user=?", [user]):
+        for row in self._db.all(
+            "SELECT key, value, updated_at FROM user_services WHERE user=?", [user]
+        ):
             plaintext = self._cipher.decrypt(row["value"])
             out[row["key"]] = {
                 "set": True,
