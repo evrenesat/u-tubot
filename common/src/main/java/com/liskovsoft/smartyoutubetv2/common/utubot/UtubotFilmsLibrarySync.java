@@ -111,7 +111,12 @@ public final class UtubotFilmsLibrarySync {
 
         UtubotStremioClient client = new UtubotStremioClient(settings.getUrl(), settings.getToken());
 
-        return new UtubotFilmsLibrarySync(new UtubotFilmsWatchlist(context), client::library)
+        Outcome outcome = new UtubotFilmsLibrarySync(new UtubotFilmsWatchlist(context), client::library)
                 .syncOutcome(minAgeMs, System.currentTimeMillis());
+
+        // The film states (Want to watch, Watched, Liked, Disliked) follow the server on every round: queued changes go out, its changes come in
+        boolean statesChanged = UtubotFilmStatesSync.runInApp(context);
+
+        return statesChanged && !outcome.changed && !outcome.isFailed() ? Outcome.CHANGED : outcome;
     }
 }

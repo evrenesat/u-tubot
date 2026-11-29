@@ -53,6 +53,15 @@
     <string name="utubot_film_menu_details">Details</string>
     <string name="utubot_film_menu_remove">Remove from Continue watching</string>
     <string name="utubot_film_menu_watched">Mark watched</string>
+    <string name="utubot_film_menu_unwatched">Mark not watched</string>
+    <string name="utubot_film_menu_want">Add to Want to watch</string>
+    <string name="utubot_film_menu_unwant">Remove from Want to watch</string>
+    <string name="utubot_film_menu_like">Like</string>
+    <string name="utubot_film_menu_unlike">Remove like</string>
+    <string name="utubot_film_menu_dislike">Dislike</string>
+    <string name="utubot_film_menu_undislike">Remove dislike</string>
+    <string name="utubot_films_show_disliked">Show disliked titles</string>
+    <string name="utubot_films_show_disliked_desc">Disliked titles are hidden from the catalog and search rows of Films. Turn this on to see them again.</string>
     <string name="utubot_films_developer">Films developer entry</string>
     <string name="utubot_films_developer_desc">Developer spike: play Real-Debrid film streams from a Stremio addon. Off by default</string>
     <string name="utubot_films_open">Films (developer)</string>

@@ -26,12 +26,13 @@ import okhttp3.Response;
  * The Stremio auth key never passes through here: the server logs in with it, imports on the
  * owner's behalf, and returns only the mapped titles.
  */
-public class UtubotStremioClient {
+public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
     public static final String TYPE_MOVIE = "movie";
     public static final String TYPE_SERIES = "series";
     private static final String LIBRARY_PATH = "/v1/films/library";
     private static final String CATALOGS_PATH = "/v1/films/catalogs";
     private static final String CATALOG_PATH = "/v1/films/catalog";
+    private static final String STATES_PATH = "/v1/films/states";
     private static final String SEARCH_PATH = "/v1/films/search";
     private static final String API_PREFIX = "/v1/films/stremio";
     private static final int TIMEOUT_MS = 20_000;
@@ -183,6 +184,58 @@ public class UtubotStremioClient {
         public CatalogPage(List<ImportedItem> items, boolean hasMore) {
             this.items = items;
             this.hasMore = hasMore;
+        }
+    }
+
+    /** One change of a film state to the server (`PUT /v1/films/states`); the server keeps the newest change when two disagree */
+    @Override
+    public void put(UtubotFilmStates.Entry change) throws IOException {
+        Request request;
+
+        try {
+            JSONObject body = new JSONObject().put("title_id", change.titleId).put("state", change.state).put("on", change.on)
+                    .put("type", change.type).put("name", change.name).put("poster", change.poster).put("at_ms", change.atMs)
+                    .put("origin", "tv");
+
+            if (!change.videoId.isEmpty()) {
+                body.put("video_id", change.videoId);
+            }
+
+            request = new Request.Builder().url(mBaseUrl + STATES_PATH)
+                    .put(RequestBody.create(body.toString(), okhttp3.MediaType.parse("application/json"))).build();
+        } catch (IllegalArgumentException | JSONException e) {
+            throw new IOException("The backend address is not a valid web address");
+        }
+
+        send(request);
+    }
+
+    /** The change feed of the film states after {@code since} (`GET /v1/films/states?since=`), removals included */
+    @Override
+    public UtubotFilmStatesSync.Feed states(long since) throws IOException {
+        HttpUrl url = HttpUrl.parse(mBaseUrl + STATES_PATH);
+
+        if (url == null) {
+            throw new IOException("The backend address is not a valid web address");
+        }
+
+        Request request = new Request.Builder().url(url.newBuilder().addQueryParameter("since", String.valueOf(since)).build()).get().build();
+
+        try {
+            JSONObject root = new JSONObject(send(request));
+            JSONArray list = root.optJSONArray("items");
+            List<UtubotFilmStates.Entry> items = new ArrayList<>();
+
+            for (int i = 0; list != null && i < list.length(); i++) {
+                JSONObject o = list.getJSONObject(i);
+                items.add(new UtubotFilmStates.Entry(o.getString("title_id"), o.optString("video_id", ""), o.getString("state"),
+                        o.optBoolean("on", false), o.optLong("changed_ms", 0), o.optString("type", TYPE_MOVIE), o.optString("name", ""),
+                        o.optString("poster", "")));
+            }
+
+            return new UtubotFilmStatesSync.Feed(root.optLong("seq", since), root.optBoolean("more", false), items);
+        } catch (JSONException e) {
+            throw new IOException("The backend answer is not readable");
         }
     }
 

@@ -226,6 +226,16 @@ CREATE TABLE IF NOT EXISTS user_providers(
    updated_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS films_library(
    user TEXT PRIMARY KEY, json TEXT NOT NULL, synced_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS film_titles(
+   user TEXT NOT NULL, title_id TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'movie',
+   name TEXT NOT NULL DEFAULT '', poster TEXT NOT NULL DEFAULT '', updated_ms INTEGER NOT NULL DEFAULT 0,
+   PRIMARY KEY(user, title_id));
+CREATE TABLE IF NOT EXISTS film_states(
+   user TEXT NOT NULL, title_id TEXT NOT NULL, video_id TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
+   value INTEGER NOT NULL DEFAULT 0, changed_ms INTEGER NOT NULL DEFAULT 0,
+   origin TEXT NOT NULL DEFAULT 'tv', seq INTEGER NOT NULL DEFAULT 0,
+   PRIMARY KEY(user, title_id, video_id, state));
+CREATE INDEX IF NOT EXISTS film_states_seq ON film_states(user, seq);
 CREATE TABLE IF NOT EXISTS user_usage(
    user TEXT NOT NULL, day TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, day));
