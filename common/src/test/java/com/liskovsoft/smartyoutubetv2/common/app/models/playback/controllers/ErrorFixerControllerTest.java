@@ -584,6 +584,56 @@ public class ErrorFixerControllerTest {
     /**
      * The next size down, 1440p, as a limit of the same codec: not the track of the stream played
      */
+    private static Video film() {
+        return Video.fromFilm(new com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay("tt1", "movie", "tt1", "Big Film", null, 0, 0,
+                "https://example.invalid/film.mkv", "Big.Film.2160p.REMUX", 0, 60L << 30));
+    }
+
+    /**
+     * A 4K stream that the link cannot carry at once waits for its data: the video is not reloaded (the buffer would be lost and the
+     * file opened again), the stall is logged with the numbers, the viewer is told
+     */
+    @Test
+    public void aFilmThatStallsIsKeptNotReloaded() throws Exception {
+        TestController controller = new TestController(film());
+
+        controller.onLongBuffering();
+        controller.onLongBuffering();
+
+        List<JSONObject> events = mLog.readAll();
+
+        assertEquals(2, events.size());
+        assertEquals(Collections.singletonList("film_stall_kept"), getActions(events.get(0)));
+        assertEquals(Collections.singletonList("film_stall_kept"), getActions(events.get(1)));
+        assertEquals(RuntimeEnvironment.getApplication().getString(com.liskovsoft.smartyoutubetv2.common.R.string.utubot_films_stream_slow),
+                ShadowToast.getTextOfLatestToast());
+    }
+
+    /**
+     * A source error of a film opens the stream again twice; then it stays in the player with the message, never closing it
+     */
+    @Test
+    public void aFilmSourceErrorIsRetriedTwiceThenTold() throws Exception {
+        TestController controller = new TestController(film());
+
+        controller.onEngineError(PlayerEventListener.ERROR_TYPE_SOURCE, PlayerEventListener.RENDERER_INDEX_UNKNOWN,
+                new InvalidResponseCodeException(503, "Unavailable", Collections.emptyMap(), dataSpec()));
+        controller.onEngineError(PlayerEventListener.ERROR_TYPE_SOURCE, PlayerEventListener.RENDERER_INDEX_UNKNOWN,
+                new SocketTimeoutException("timeout"));
+        controller.onEngineError(PlayerEventListener.ERROR_TYPE_SOURCE, PlayerEventListener.RENDERER_INDEX_UNKNOWN,
+                new IOException("closed"));
+
+        List<JSONObject> events = mLog.readAll();
+
+        assertEquals(3, events.size());
+        assertEquals(Arrays.asList("film_retry 1/2", "reload_video"), getActions(events.get(0)));
+        assertEquals(Arrays.asList("film_retry 2/2", "reload_video"), getActions(events.get(1)));
+        assertEquals(Collections.singletonList("film_error_shown"), getActions(events.get(2)));
+        assertEquals(RuntimeEnvironment.getApplication().getString(com.liskovsoft.smartyoutubetv2.common.R.string.utubot_films_stream_error),
+                ShadowToast.getTextOfLatestToast());
+        assertEquals(0, controller.mPlayEnds);
+    }
+
     private static void assertLowered(FormatItem format) {
         assertEquals(2560, format.getWidth());
         assertEquals(1440, format.getHeight());

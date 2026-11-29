@@ -76,6 +76,7 @@
     <string name="utubot_films_missing">Set the stream addon address and the IMDb id first</string>
     <string name="utubot_films_no_streams">The addon returned no playable streams</string>
     <string name="utubot_films_failed">Cannot load streams</string>
+    <string name="utubot_films_stream_slow">This stream loads slowly. Playback waits for it. For a smaller file pick another stream under Streams.</string>
     <string name="utubot_films_stream_error">Cannot play this stream. Pick another one under Streams.</string>
     <string name="utubot_films_streams">Streams</string>
     <string name="utubot_clock">Clock</string>
