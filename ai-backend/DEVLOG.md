@@ -1,3 +1,10 @@
+## 2026-11-29 (Films search through the owner's add-ons, #344)
+
+- Cause: the Films search screen (`FilmsHomeActivity`) searched the configured plain catalogue address (Cinemeta, `films_catalog_url`) directly, for movies and then for series, and joined both answers into one row of 40 titles: about 20 movie titles (many unrelated, e.g. "The Haunted Palace") came before the first series, so "Dexter" the series sat after them. It never asked the owner's add-ons, and its row sat below Continue watching and My list.
+- New `GET /v1/films/search?q=`: `stremio_catalogs.search_sources` takes every catalog whose manifest declares the `search` extra (stremio-core: catalogs with extra name `search`; a catalog that also requires another extra is skipped), in the collection's order; `FilmsCatalogs.search` asks them in parallel at `{base}/catalog/{type}/{id}/search={text}.json` (Stremio add-on protocol) and keeps each add-on's own order. An add-on that fails is left out; all failing is a plain error.
+- Rows: the first add-on that searches a type gives `Movies` / `Series`; the better match goes first (`match_score`: exact title 3, "Query: sub-title" 2, other prefix 1, over the first 5 results; a tie keeps movies first). Other add-ons' search catalogs follow as `<add-on> - <catalog> - Movies|Series`. Titles without a poster go last, and are dropped when 10 or more have one (`tidy_posters`).
+- Fixtures: `tests/fixtures/cinemeta_search_dexter_{series,movie}.json`, trimmed from https://v3-cinemeta.strem.io/catalog/series/top/search=dexter.json and the movie one. Tests: `tests/test_stremio_catalogs.py` (`TestSearch`, the `dexter` route tests).
+
 ## 2026-11-29 (the catalog rows of the user's Stremio add-ons, #328 part c)
 
 - `stremio.py` `StremioClient.addon_collection`: `POST https://api.strem.io/api/addonCollectionGet` `{"type":"AddonCollectionGet","authKey","update":true}` (stremio-core `APIRequest::AddonCollectionGet`, `src/types/api/request.rs`; the answer is `CollectionResponse { addons: Vec<Descriptor { manifest, transportUrl, flags }>, lastModified }`, `response.rs`). The descriptors carry the manifests, so no extra manifest fetch.

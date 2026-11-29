@@ -32,6 +32,7 @@ public class UtubotStremioClient {
     private static final String LIBRARY_PATH = "/v1/films/library";
     private static final String CATALOGS_PATH = "/v1/films/catalogs";
     private static final String CATALOG_PATH = "/v1/films/catalog";
+    private static final String SEARCH_PATH = "/v1/films/search";
     private static final String API_PREFIX = "/v1/films/stremio";
     private static final int TIMEOUT_MS = 20_000;
     private static final int POOL_MAX_IDLE = 5;
@@ -101,6 +102,61 @@ public class UtubotStremioClient {
             return new CatalogPage(posters, root.optBoolean("has_more", false));
         } catch (JSONException e) {
             throw new IOException("The backend answer is not readable");
+        }
+    }
+
+    /**
+     * The search rows of the owner's own Stremio add-ons (`GET /v1/films/search`): Movies and Series first, the better match first, then
+     * other add-ons' rows, each in the add-on's own order. Null when the Stremio account is not connected.
+     */
+    @Nullable
+    public List<SearchRow> search(String text) throws IOException {
+        HttpUrl url = HttpUrl.parse(mBaseUrl + SEARCH_PATH);
+
+        if (url == null) {
+            throw new IOException("The backend address is not a valid web address");
+        }
+
+        Request request = new Request.Builder().url(url.newBuilder().addQueryParameter("q", text.trim()).build()).get().build();
+
+        try {
+            JSONObject root = new JSONObject(send(request));
+
+            if (!root.optBoolean("connected", true)) {
+                return null;
+            }
+
+            JSONArray rows = root.optJSONArray("rows");
+            List<SearchRow> result = new ArrayList<>();
+
+            for (int i = 0; rows != null && i < rows.length(); i++) {
+                JSONObject row = rows.getJSONObject(i);
+                JSONArray items = row.optJSONArray("items");
+                List<ImportedItem> posters = new ArrayList<>();
+
+                for (int j = 0; items != null && j < items.length(); j++) {
+                    JSONObject item = items.getJSONObject(j);
+                    posters.add(new ImportedItem(item.getString("id"), item.optString("type", TYPE_MOVIE), item.getString("id"),
+                            item.optString("name", ""), item.optString("poster", ""), 0, 0, 0, false, 0));
+                }
+
+                result.add(new SearchRow(row.optString("title", ""), posters));
+            }
+
+            return result;
+        } catch (JSONException e) {
+            throw new IOException("The backend answer is not readable");
+        }
+    }
+
+    /** One row of search results: its title ("Series", "Movies", an add-on's own) and the titles in the add-on's order */
+    public static final class SearchRow {
+        public final String title;
+        public final List<ImportedItem> items;
+
+        public SearchRow(String title, List<ImportedItem> items) {
+            this.title = title;
+            this.items = items;
         }
     }
 

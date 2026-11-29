@@ -11,6 +11,7 @@ Endpoints:
 - ``GET  /v1/films/library``           the kept library: items, Stremio's Continue watching, counts.
 - ``GET  /v1/films/catalogs``          the catalog rows of the user's Stremio add-ons (``stremio_catalogs``).
 - ``GET  /v1/films/catalog``           one page of a row (``key``, ``skip``, ``genre``): posters and ``has_more``.
+- ``GET  /v1/films/search``            ``q``: the rows of the add-ons' search catalogs (Movies, Series, then other add-ons), Stremio's order.
 - ``POST /v1/films/catalogs/refresh``  read the add-on collection again.
 - ``GET  /v1/films/stremio/status``    ``{"set":true|false}`` whether the account is connected.
 """
@@ -130,6 +131,16 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
             return JSONResponse({"error": "Connect your Stremio account first."}, status_code=400)
         try:
             return await catalogs.page(user.name, key, skip, genre)
+        except Exception as exc:  # noqa: BLE001
+            return stremio_error(exc)
+
+    @app.get("/v1/films/search")
+    async def films_search(q: str = "", user=Depends(current_user)) -> dict[str, Any]:
+        """Search the user's own add-ons that declare a search extra: Movies and Series rows first, then any other add-on's rows."""
+        if not catalogs.connected(user.name):
+            return {"connected": False, "rows": []}
+        try:
+            return {"connected": True, "rows": await catalogs.search(user.name, q)}
         except Exception as exc:  # noqa: BLE001
             return stremio_error(exc)
 

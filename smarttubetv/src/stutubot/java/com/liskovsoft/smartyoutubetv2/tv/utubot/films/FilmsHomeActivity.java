@@ -100,9 +100,9 @@ public class FilmsHomeActivity extends Activity {
         buildHeader();
         setupVoice();
         mStartedForVoice = getIntent().getBooleanExtra(UtubotFilmsBrowse.EXTRA_VOICE, false);
+        mResultsSlot = slot(); // search results sit above every other row
         mContinueSlot = slot();
         mMyListSlot = slot();
-        mResultsSlot = slot();
 
         if (settings.getFilmsAddonUrl().isEmpty()) {
             setStatus(getString(R.string.utubot_films_no_addon));
@@ -392,9 +392,8 @@ public class FilmsHomeActivity extends Activity {
         setStatus("");
         mIo.execute(() -> {
             try {
-                List<Item> found = new ArrayList<>(mCatalog.search(UtubotRealDebridClient.TYPE_MOVIE, text));
-                found.addAll(mCatalog.search(UtubotRealDebridClient.TYPE_SERIES, text));
-                mHandler.post(() -> showResults(text, found));
+                List<UtubotStremioClient.SearchRow> rows = mStremioClient.search(text);
+                mHandler.post(() -> showResults(text, rows));
             } catch (Exception e) {
                 Log.w(TAG, "Search failed: " + e.getMessage());
                 mHandler.post(() -> showSearchError(text));
@@ -422,26 +421,51 @@ public class FilmsHomeActivity extends Activity {
         mResultsSlot.addView(errorPadded("Search did not work. Check the connection and try again.", () -> search(text)));
     }
 
-    private void showResults(String text, List<Item> found) {
+    /** The rows the server built from the owner's add-ons (Series or Movies first, then the other add-ons'), the first poster focused; null when no account is connected */
+    private void showResults(String text, @Nullable List<UtubotStremioClient.SearchRow> rows) {
         if (mDestroyed) {
             return;
         }
 
         mResultsSlot.removeAllViews();
 
-        if (found.isEmpty()) {
+        if (rows == null) {
+            setStatus("Connect your Stremio account in the web settings.");
+            return;
+        }
+
+        if (rows.isEmpty()) {
             setStatus("Nothing found for \"" + text + "\"");
             return;
         }
 
         setStatus("");
-        mResultsSlot.addView(FilmsUi.rowHeader(this, "Search results for \"" + text + "\""));
-        View row = row(cards(found, true));
-        mResultsSlot.addView(row);
+        View first = null;
+
+        for (UtubotStremioClient.SearchRow found : rows) {
+            mResultsSlot.addView(FilmsUi.rowHeader(this, found.title + " for \"" + text + "\""));
+            View row = row(resultCards(found.items));
+            mResultsSlot.addView(row);
+            first = first == null ? row : first;
+        }
+
         mResultsSlot.addView(searchYouTubeEntry(text));
         // The first result owns the focus; a row loading later never takes it away
         mInitialFocusDone = true;
-        focusFirstCard(row);
+        focusFirstCard(first);
+        mRows.post(() -> ((ScrollView) mRows.getParent()).smoothScrollTo(0, 0));
+    }
+
+    private List<View> resultCards(List<UtubotStremioClient.ImportedItem> items) {
+        List<View> cards = new ArrayList<>();
+
+        for (UtubotStremioClient.ImportedItem item : items) {
+            String subtitle = UtubotStremioClient.TYPE_SERIES.equals(item.type) ? "Series" : "Film";
+            cards.add(FilmsUi.posterCard(this, item.name, subtitle, item.poster, 0f, mProgress.isWatched(item.titleId),
+                    v -> openDetails(item.type, item.titleId, item.name, item.poster)));
+        }
+
+        return cards;
     }
 
     private void loadRow(String type, String catalog, String header, boolean takeFocus) {

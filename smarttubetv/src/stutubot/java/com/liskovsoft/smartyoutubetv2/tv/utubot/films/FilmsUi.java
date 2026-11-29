@@ -29,6 +29,7 @@ final class FilmsUi {
     static final int BACKGROUND = 0xFF181818;
     static final int TEXT = Color.WHITE;
     static final int TEXT_DIM = 0xFFB0B0B0;
+    static final int POSTER_TILE_LINES = 5;
     static final int CARD = 0xFF282828;
     static final int CHIP = 0xFF343434;
     static final int FOCUS = Color.WHITE;
@@ -352,6 +353,14 @@ final class FilmsUi {
 
         if (posterUrl != null && !posterUrl.isEmpty()) {
             Glide.with(context.getApplicationContext()).load(posterUrl).into(poster);
+        } else {
+            poster.setBackgroundColor(CARD);
+            TextView tile = text(context, title, TITLE_SP, TEXT, true);
+            tile.setGravity(Gravity.CENTER);
+            tile.setMaxLines(POSTER_TILE_LINES);
+            tile.setEllipsize(TextUtils.TruncateAt.END);
+            tile.setPadding(dp(context, 8), dp(context, 8), dp(context, 8), dp(context, 8));
+            frame.addView(tile, new FrameLayout.LayoutParams(dp(context, POSTER_W), dp(context, POSTER_H)));
         }
 
         if (watched) {

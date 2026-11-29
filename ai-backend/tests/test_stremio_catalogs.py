@@ -276,3 +276,145 @@ async def test_the_auth_key_is_sent_only_to_stremios_own_host(env):
     for host, _path, body in fake.requests:
         if body and "authKey" in body:
             assert host == "api.strem.io"
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+DEXTER_SERIES = json.loads((FIXTURES / "cinemeta_search_dexter_series.json").read_text())
+DEXTER_MOVIE = json.loads((FIXTURES / "cinemeta_search_dexter_movie.json").read_text())
+DOCS_FIND = {
+    "metas": [
+        {"id": "tt7000001", "type": "movie", "name": "Dexter Documentary", "poster": ""},
+        {"id": "tt7000002", "type": "movie", "name": "Dexter Docs 2", "poster": "https://i/x.jpg"},
+    ]
+}
+
+
+class SearchStremio(Stremio):
+    """The add-ons' search answers: Cinemeta's recorded ones (name and order as it sent them) and one other add-on's."""
+
+    def __init__(self, series=None, movie=None):
+        super().__init__()
+        self.series = series or DEXTER_SERIES
+        self.movie = movie or DEXTER_MOVIE
+
+    def transport(self):
+        inner = super().transport()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            host = request.headers.get("host", "").split(":")[0]
+            if "/search=" in path:
+                self.requests.append((host, path, None))
+                if host == "docs.example.org":
+                    return httpx.Response(200, json=DOCS_FIND)
+                return httpx.Response(200, json=self.series if "/series/" in path else self.movie)
+            return inner.handle_request(request)
+
+        return httpx.MockTransport(handler)
+
+    def searches(self):
+        return [(h, p) for h, p, _ in self.requests if "/search=" in p]
+
+
+class TestSearch:
+    def test_only_catalogs_with_a_search_extra_are_searched_in_collection_order(self):
+        from utubot.stremio_catalogs import search_sources
+
+        found = [(s.addon, s.type, s.catalog_id) for s in search_sources(COLLECTION)]
+        assert found == [
+            ("Cinemeta", "movie", "top"),
+            ("Cinemeta", "series", "top"),
+            ("Documentary Shelf", "movie", "find"),
+        ]
+
+    def test_a_catalog_that_also_requires_a_genre_is_not_searched(self):
+        from utubot.stremio_catalogs import search_sources
+
+        manifest = {
+            "name": "G",
+            "resources": ["catalog"],
+            "catalogs": [
+                {
+                    "type": "movie",
+                    "id": "g",
+                    "extra": [{"name": "search"}, {"name": "genre", "isRequired": True}],
+                }
+            ],
+        }
+        assert (
+            search_sources([{"manifest": manifest, "transportUrl": "https://g.example/m.json"}])
+            == []
+        )
+
+    def test_posters_come_first_and_poster_less_titles_drop_when_the_row_is_full(self):
+        from utubot.stremio_catalogs import tidy_posters
+
+        short = [{"name": "a"}, {"name": "b", "poster": "p"}]
+        assert [i["name"] for i in tidy_posters(short)] == ["b", "a"]
+        full = [{"name": "none"}] + [{"name": f"p{n}", "poster": "p"} for n in range(10)]
+        assert "none" not in [i["name"] for i in tidy_posters(full)]
+
+
+async def test_dexter_search_gives_series_then_movies_in_cinemeta_order(env):
+    fake = SearchStremio()
+    await connect(env, fake)
+    r = await env.client.get("/v1/films/search", params={"q": "dexter"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [row["title"] for row in body["rows"]] == [
+        "Series",
+        "Movies",
+        "Documentary Shelf - Find - Movies",
+    ]
+    series = body["rows"][0]["items"]
+    assert [i["name"] for i in series[:4]] == [
+        "Dexter",
+        "Dexter: Resurrection",
+        "Dexter: Original Sin",
+        "Dexter: New Blood",
+    ]
+    assert {i["type"] for i in series} == {"series"}
+    assert body["rows"][1]["items"][0]["name"] == "Dexter"
+    assert {i["type"] for i in body["rows"][1]["items"]} == {"movie"}
+    # a title with no poster is last in its row
+    assert [i["name"] for i in body["rows"][2]["items"]] == ["Dexter Docs 2", "Dexter Documentary"]
+    hosts = {h for h, _ in fake.searches()}
+    assert hosts == {"v3-cinemeta.strem.io", "docs.example.org"}
+    assert all("search=dexter.json" in p for _, p in fake.searches())
+
+
+async def test_movies_come_first_when_they_match_better(env):
+    movies = {"metas": [{"id": "tt0000001", "type": "movie", "name": "Heat", "poster": "p"}]}
+    series = {
+        "metas": [{"id": "tt0000002", "type": "series", "name": "Cold Heat Wave", "poster": "p"}]
+    }
+    fake = SearchStremio(series=series, movie=movies)
+    await connect(env, fake)
+    rows = (await env.client.get("/v1/films/search", params={"q": "heat"})).json()["rows"]
+    assert [r["title"] for r in rows[:2]] == ["Movies", "Series"]
+
+
+async def test_search_is_empty_for_blank_text_and_needs_the_account(env):
+    assert (await env.client.get("/v1/films/search", params={"q": "x"})).json() == {
+        "connected": False,
+        "rows": [],
+    }
+    fake = SearchStremio()
+    await connect(env, fake)
+    assert (await env.client.get("/v1/films/search", params={"q": "  "})).json()["rows"] == []
+    assert fake.searches() == []
+
+
+async def test_a_search_that_no_addon_answers_is_a_plain_error(env):
+    fake = SearchStremio()
+    await connect(env, fake)
+    inner = env.svc.stremio_transport
+
+    def down(request: httpx.Request) -> httpx.Response:
+        if "/search=" in request.url.path:
+            return httpx.Response(500, json={})
+        return inner.handle_request(request)
+
+    env.svc.stremio_transport = httpx.MockTransport(down)
+    r = await env.client.get("/v1/films/search", params={"q": "dexter"})
+    assert r.status_code >= 400 and "add-on" in r.text

@@ -7,7 +7,6 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
-import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -17,8 +16,7 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 /**
- * The titles the films screens browse: a Stremio catalogue addon (Cinemeta by default) answers lists ({@code /catalog/{type}/{id}.json}), a
- * search ({@code /catalog/{type}/top/search={text}.json}) and the details of one title ({@code /meta/{type}/{id}.json}). No stream address
+ * The titles the films screens browse: a Stremio catalogue addon (Cinemeta by default) answers lists ({@code /catalog/{type}/{id}.json}), and the details of one title ({@code /meta/{type}/{id}.json}). No stream address
  * or key passes through here.
  */
 public class UtubotFilmsCatalog {
@@ -121,10 +119,6 @@ public class UtubotFilmsCatalog {
 
     public List<Item> list(String type, String catalog) throws IOException {
         return parseList(get("/catalog/" + type + "/" + catalog + ".json"), type);
-    }
-
-    public List<Item> search(String type, String text) throws IOException {
-        return parseList(get("/catalog/" + type + "/top/search=" + URLEncoder.encode(text.trim(), "UTF-8").replace("+", "%20") + ".json"), type);
     }
 
     public Item meta(String type, String id) throws IOException {
