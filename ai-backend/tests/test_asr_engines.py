@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
 import wave
 from dataclasses import replace
 from pathlib import Path
@@ -21,6 +22,7 @@ from utubot.captions.engines import (
     OpenAIEngine,
     engine_enabled,
     parse_verbose_json,
+    thread_to_end,
 )
 from utubot.captions.events import JobEvents, JobTrace
 from utubot.captions.types import TIMING_INTERPOLATED, TIMING_REAL, Segment, Word
@@ -1308,3 +1310,24 @@ async def test_an_engine_that_gave_up_is_not_waited_for_again(tmp_path):
     mac.cold = 0
     result, _ = await run(r, wav)
     assert result.engine == "mac"
+
+
+async def test_a_cancelled_chunk_write_finishes_before_the_scratch_is_removed(tmp_path):
+    started, release = threading.Event(), threading.Event()
+    target = tmp_path / "scratch" / "part.wav"
+    target.parent.mkdir()
+
+    def slow_write():
+        started.set()
+        release.wait()
+        target.write_bytes(b"x")
+
+    task = asyncio.ensure_future(thread_to_end(slow_write))
+    await asyncio.to_thread(started.wait)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()  # still waiting for the thread
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert target.exists()  # written before the caller can clean up
