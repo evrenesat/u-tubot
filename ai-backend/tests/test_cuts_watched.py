@@ -102,6 +102,44 @@ class TestWatchedBuild:
         stages = {event["stage"] for event in job["events"]}
         assert {"transcript", "video", "grids", "describing", "model", "checking"} <= stages
 
+    async def test_prime_watched_build_samples_denser_grids_than_normal(
+        self, watched_env, tmp_path
+    ):
+        """The watched effort sets the grid cap: a prime user samples denser grids than normal and
+        a dense prime effort samples even denser. The effort reaches the grid plan under its own
+        settings key, so each class keeps its own scene cache (normal is unchanged at factor 1.0)."""
+        watched_env.llm.cut_answer = {
+            "parts": [{"from": 1, "to": 4, "label": "The demo"}],
+            "summary": "The demo.",
+            "kept_s": 20,
+        }
+        await store_video(watched_env, tmp_path)
+        set_transcript(watched_env.fetcher)
+
+        async def build(prime: bool, effort: str | None) -> str:
+            watched_env.cfg.users[0].prime = prime
+            if effort is not None:
+                watched_env.cfg.classes.prime.watched_effort = effort
+            r = await post_watched(watched_env)
+            assert r.status_code == 200, r.text
+            await wait_ready(watched_env, r.json()["request_id"])
+            row = watched_env.svc.db.one(
+                "SELECT settings_key FROM video_scenes WHERE video_id=? ORDER BY created_at DESC LIMIT 1",
+                [VID],
+            )
+            assert row is not None, "the build cached no grids"
+            return row["settings_key"]
+
+        normal = await build(False, None)
+        standard = await build(True, None)
+        dense = await build(True, "dense")
+        assert normal, "the normal build cached no grids"
+        assert standard != normal, (
+            "prime should sample denser grids than normal (its own cache key)"
+        )
+        assert dense != standard, "dense prime should sample even denser grids"
+        assert dense != normal
+
     async def test_other_preset_reuses_the_descriptions_and_grids(self, watched_env, tmp_path):
         await store_video(watched_env, tmp_path)
         set_transcript(watched_env.fetcher)

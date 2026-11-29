@@ -19,7 +19,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..config import Config
+from ..config import Config, WatchedCutsConfig
 from ..llm import INTERACTIVE, LLMClient, LLMError
 from ..transcripts import Transcript, fmt_ts
 from .grids import GRIDS_DIRNAME, GridPlan, ManifestRow, settings_key
@@ -319,8 +319,10 @@ async def describe_scenes(
     )
 
 
-def tdt_cache_key(cfg: Config, video_sha256: str, model: str, thash: str) -> str:
-    watched = cfg.cuts.watched
+def tdt_cache_key(
+    cfg: Config, video_sha256: str, model: str, thash: str, watched: WatchedCutsConfig | None = None
+) -> str:
+    watched = watched or cfg.cuts.watched
     blob = f"{video_sha256}|{settings_key(watched)}|{model}|{prompt_hash(watched)}|{thash}"
     return hashlib.sha256(blob.encode()).hexdigest()
 

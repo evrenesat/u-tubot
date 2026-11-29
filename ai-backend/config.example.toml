@@ -308,7 +308,8 @@ max_tokens = 2000
 # min_frame_distance = 6           # minimum hash distance between the four selected frames
 # black_frame_luma = 18.0          # frames at or below this luma are black
 # grid_cell_max_px = 512           # each of the four cells is at most this square
-# max_grids = 240                  # one vision request per grid, so cap the whole video here
+# max_grids = 240                  # one vision request per grid, so cap the whole video here; a
+                                   # user's watched effort multiplies this cap (normal keeps it, prime denser)
 # cap_growth = 1.25                # each cap step grows chunk length by this factor
 # cap_steps = 4                    # cap steps before a single budget split over max_grids
 # ffmpeg_threads = 2

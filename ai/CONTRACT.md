@@ -746,6 +746,11 @@ and waits its turn. A request waiting for its transcript holds no slot: the tran
 first, then the slot. The video copy and scene/grid caches are per video and video description;
 grids are per preset's description and removed after the build unless `keep_grids`.
 
+A build samples toward a grid cap set by the user's class effort, not a fixed number: normal
+keeps `[cuts.watched] max_grids`, and a prime user's `standard`/`dense` effort goes denser
+(keyframes 1.0×, standard 1.5×, dense 2.0× of that cap). The scene and description caches are
+keyed by that effort, so a prime cut keeps its own cache from normal's and normal is unchanged.
+
 Admin: `GET /v1/admin/videos/{id}/tdt` returns the newest stored TDT for debugging a watched
 build (`{"cache_key","tdt"}`; `404` when none). `DELETE /v1/admin/archive/{video_id}` also drops
 that video's watched scene, description and label caches.

@@ -510,6 +510,13 @@ class FilmsConfig(BaseModel):
     stremio: StremioConfig = Field(default_factory=StremioConfig)
 
 
+# How finer the picture analysis is per watched effort level, as a multiplier of the
+# `[cuts.watched] max_grids` cap. `keyframes` (normal) keeps the configured cap; `standard` and
+# `dense` (prime) go denser. The normal level is 1.0 so a normal build is unchanged when this is
+# wired in.
+WATCHED_EFFORT_GRID_FACTOR = {"keyframes": 1.0, "standard": 1.5, "dense": 2.0}
+
+
 class ClassConfig(BaseModel):
     """What one user class may start; `UserPolicy` and the cut/watched limits still apply."""
 
@@ -527,6 +534,12 @@ class ClassConfig(BaseModel):
         if levels[self.watched_effort] > levels[self.watched_max_effort]:
             raise ValueError("watched_effort is above watched_max_effort")
         return self
+
+    def watched_grid_max_grids(self, base_max_grids: int) -> int:
+        """The grid cap this class's effort samples toward: the configured cap times the effort's
+        factor. `keyframes` (the normal class) stays at the configured cap; a denser prime effort
+        samples more grids, so its cut sees more of the picture."""
+        return max(1, round(base_max_grids * WATCHED_EFFORT_GRID_FACTOR[self.watched_effort]))
 
 
 class ClassesConfig(BaseModel):

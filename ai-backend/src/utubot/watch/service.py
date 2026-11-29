@@ -21,7 +21,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..captions import events
-from ..config import Config
+from ..classes import normalize_class
+from ..config import Config, WatchedCutsConfig
 from ..cuts import (
     CUT_JSON_RULES,
     CUT_MODEL,
@@ -127,8 +128,10 @@ class WatchedBuilder:
     # ---- cache ---------------------------------------------------------------------------------
 
     @staticmethod
-    def scene_cache_key(video_sha256: str, cfg: Config) -> str:
-        watched = cfg.cuts.watched
+    def scene_cache_key(
+        video_sha256: str, cfg: Config, watched: WatchedCutsConfig | None = None
+    ) -> str:
+        watched = watched or cfg.cuts.watched
         return hashlib.sha256(f"{video_sha256}|{settings_key(watched)}".encode()).hexdigest()
 
     @staticmethod
@@ -136,6 +139,16 @@ class WatchedBuilder:
         return hashlib.sha256(
             f"{video_id}|{version}|{model}|{thash}|watched|{desc_key}".encode()
         ).hexdigest()
+
+    def _watch_for(self, row: dict[str, Any]) -> WatchedCutsConfig:
+        """The picture-analysis settings for this request's class: the configured watch settings
+        with the grid cap set to the class's effort level, so a prime user samples denser grids.
+        The normal class (keyframes) keeps the configured cap and is unchanged."""
+        klass = normalize_class(row.get("klass"))
+        base = self.cfg.cuts.watched.max_grids
+        return self.cfg.cuts.watched.model_copy(
+            update={"max_grids": self.cfg.classes.for_class(klass).watched_grid_max_grids(base)}
+        )
 
     # ---- video and grids -----------------------------------------------------------------------
 
@@ -148,11 +161,12 @@ class WatchedBuilder:
         thash: str,
         duration_s: float | None,
         work: Path,
+        watch: WatchedCutsConfig,
     ) -> tuple[dict[str, Any], GridPlan]:
         video_id = row["video_id"]
-        if _free_space(self.cfg.archive_dir) < self.cfg.cuts.watched.min_free_bytes:
+        if _free_space(self.cfg.archive_dir) < watch.min_free_bytes:
             raise CutRefused("The disk has too little free space for a watched cut.", status=409)
-        if _free_space(self.cfg.media_dir) < self.cfg.cuts.watched.min_free_bytes:
+        if _free_space(self.cfg.media_dir) < watch.min_free_bytes:
             raise CutRefused("The disk has too little free space for the grid scratch.", status=409)
         with events.stage(STAGE_VIDEO) as stage_holder:
             try:
@@ -176,7 +190,7 @@ class WatchedBuilder:
             )
         cached = self.db.one(
             "SELECT * FROM video_scenes WHERE cache_key=?",
-            [self.scene_cache_key(entry["sha256"], self.cfg)],
+            [self.scene_cache_key(entry["sha256"], self.cfg, watch)],
         )
         cached_cuts = json.loads(cached["scene_cuts"]) if cached else None
         cached_manifest = json.loads(cached["manifest"]) if cached else None
@@ -187,7 +201,7 @@ class WatchedBuilder:
                 plan = await asyncio.to_thread(
                     build_grid_plan,
                     str(self.archive.path_of(entry)),
-                    self.cfg.cuts.watched,
+                    watch,
                     grid_dir,
                     cancel=cancel,
                     cached_scene_cuts=cached_cuts,
@@ -211,14 +225,14 @@ class WatchedBuilder:
                     "release_key,release_duration_ms,video_sha256,settings_key,scene_cuts,manifest,"
                     "coarse,cap_steps,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     [
-                        self.scene_cache_key(entry["sha256"], self.cfg),
+                        self.scene_cache_key(entry["sha256"], self.cfg, watch),
                         video_id,
                         src["kind"],
                         src["key"],
                         src["release_key"],
                         src["release_duration_ms"],
                         entry["sha256"],
-                        settings_key(self.cfg.cuts.watched),
+                        settings_key(watch),
                         json.dumps(plan.scene_cuts),
                         json.dumps(plan.as_manifest_dict()),
                         int(plan.coarse),
@@ -241,11 +255,12 @@ class WatchedBuilder:
         transcript: Any,
         thash: str,
         yield_check: Callable[[], Awaitable[None]] | None = None,
+        watch: WatchedCutsConfig | None = None,
     ) -> tuple[dict[str, Any], bool]:
         task = self.cfg.llm.cuts_vision
         if task is None:
             raise LLMError(NO_VISION)
-        desc_key = tdt_cache_key(self.cfg, entry["sha256"], task.model, thash)
+        desc_key = tdt_cache_key(self.cfg, entry["sha256"], task.model, thash, watch)
         stored = self.db.one("SELECT * FROM scene_descriptions WHERE cache_key=?", [desc_key])
         existing = tdt_from_json(stored["json"]) if stored else None
         if (
@@ -314,6 +329,7 @@ class WatchedBuilder:
             return
         from .tdt import prompt_hash
 
+        watch = self._watch_for(row)
         src = source_ref(row)
         self._store_labels(desc_key, row, payload)
         self.db.execute(
@@ -328,9 +344,9 @@ class WatchedBuilder:
                 src["release_key"],
                 src["release_duration_ms"],
                 entry["sha256"],
-                settings_key(self.cfg.cuts.watched),
+                settings_key(watch),
                 model,
-                prompt_hash(self.cfg.cuts.watched),
+                prompt_hash(watch),
                 thash,
                 json.dumps(payload, ensure_ascii=False),
                 time.time(),
@@ -418,15 +434,16 @@ class WatchedBuilder:
             shutil.rmtree(work, ignore_errors=True)
         work.mkdir(parents=True, exist_ok=True)
         watched = self.cfg.cuts.watched
+        watch = self._watch_for(row)
 
         transcript, segments, thash, meta = prepared
         duration_s = float(meta["duration_s"]) if meta.get("duration_s") else None
 
         entry, plan = await self._video_and_grids(
-            cuts, request_id, row, trace, thash, duration_s, work
+            cuts, request_id, row, trace, thash, duration_s, work, watch
         )
         tdt, partial = await self._describe(
-            cuts, request_id, row, trace, plan, entry, transcript, thash, yield_check
+            cuts, request_id, row, trace, plan, entry, transcript, thash, yield_check, watch
         )
         tdt_segments = tdt.get("segments") or []
         errors = validate_tdt(tdt, plan.manifest)
@@ -441,7 +458,7 @@ class WatchedBuilder:
         for index, segment in enumerate(tdt_segments, 1):
             segment["unit_ids"] = unit_ids.get(index, [])
         self._store_description(
-            tdt_cache_key(self.cfg, entry["sha256"], self.cfg.llm.cuts_vision.model, thash),
+            tdt_cache_key(self.cfg, entry["sha256"], self.cfg.llm.cuts_vision.model, thash, watch),
             row,
             entry,
             self.cfg.llm.cuts_vision.model,
@@ -452,7 +469,9 @@ class WatchedBuilder:
         model = cuts_model(self.cfg)
         saved = next((p for p in cuts.presets(row["user"]) if p.id == preset_id), None)
         target_s = cuts.target_for(preset_id, duration_s, instruction, saved)
-        desc_key = tdt_cache_key(self.cfg, entry["sha256"], self.cfg.llm.cuts_vision.model, thash)
+        desc_key = tdt_cache_key(
+            self.cfg, entry["sha256"], self.cfg.llm.cuts_vision.model, thash, watch
+        )
         version = cuts._version(preset_id, instruction, target_s)
         cache_key = self.cut_cache_key(video_id, version, model, thash, desc_key)
         hit = self.db.one("SELECT json FROM cuts WHERE cache_key=?", [cache_key])

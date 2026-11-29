@@ -21,6 +21,15 @@
 - "Since your last look": the newest entry time per tab is kept in the browser (`localStorage`); entries younger than the last visit show a New pill. The first visit marks nothing.
 - Links: a change links to its PR and a release to its GitHub page when the repository is configured. The stored changes carry no PR number yet (`pr` is null), so PR links appear once the release notes store it; release links work now.
 - Tests: `tests/js/changelog.test.mjs`. The web demo (`tests/webui_demo.py`) now seeds app releases, deploys and TV versions (0.3.3 and 0.3.0). Screenshots: `/tmp/utubot-films/web-settings/changelog/`.
+## 2026-11-29 (watched effort sets the grid cap, #355 part 2)
+
+- Why: #355's "not done" list had a prime-class watched run. Prime's `watched_effort`/`watched_max_effort` were configured per class but never consumed, so a prime watched build sampled the same grids as normal. Now the effort sets the grid cap, so prime samples denser grids.
+- `config.py`: `WATCHED_EFFORT_GRID_FACTOR` (keyframes 1.0, standard 1.5, dense 2.0 of `[cuts.watched] max_grids`) and `ClassConfig.watched_grid_max_grids(base)`, which returns `max(1, round(base * factor))`. `for_class` maps a request's `klass` to its class config.
+- `watch/service.py`: `WatchedBuilder._watch_for(row)` returns the watch settings with `max_grids` set to the request's class effort cap, threaded through `build`, `_video_and_grids`, `_describe` and `_store_description`. `watch/describe.py` `tdt_cache_key` (and `scene_cache_key`) take the effort-adjusted settings, so each class's scene and description caches are keyed separately.
+- Result: normal (keyframes) is unchanged at factor 1.0; a prime `standard`/`dense` build goes denser and keeps its own cache. The grid cap is an upper bound, so on a short, scene-cut-poor video the count is the same and the difference shows as the scene cache's settings key.
+- Tests: `tests/test_config.py::test_class_watched_effort_sets_the_grid_cap` (factor math, normal keeps the cap, dense > standard); `tests/test_cuts_watched.py::TestWatchedBuild::test_prime_watched_build_samples_denser_grids_than_normal` (normal, prime-standard and prime-dense builds land in three different scene caches). Full suite: 1949 passed; `ruff check`/`format` clean.
+- Not done: a real prime-class video end to end (the synth test video is scene-cut-poor, so the grid count is content-limited and the effort shows only in the cache key); the TV/phone cut sheet still shows no effort level.
+
 ## 2026-11-29 (cuts on local engines, #355)
 
 - Why: the owner wants many director's cuts without paying for them in Lithos credits, and wants every experiment and eval local until the prompts and tooling are good. Cloud stays a deliberate choice.
