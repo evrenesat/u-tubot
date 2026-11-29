@@ -144,6 +144,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private boolean mIsChannelContent;
     private BrowseSection mCurrentSection;
     /** The Films section's add-on catalog rows loaded so far, in Stremio's order (see UtubotFilmsCatalogRows) */
+    /** One worker for the Films rows' heavy part (JSON parse, library mapping), so rows reach the main thread in the order they were asked for */
+    private static final io.reactivex.Scheduler FILMS_WORK = io.reactivex.schedulers.Schedulers.from(java.util.concurrent.Executors.newSingleThreadExecutor());
     private final List<UtubotFilmsCatalogRows.Loaded> mFilmsCatalogRows = new ArrayList<>();
     private final Map<Integer, UtubotFilmsCatalogRows.Row> mFilmsCatalogByGroup = new HashMap<>();
     private long mFilmsCatalogsLoadedAtMs;
@@ -1707,40 +1709,42 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                         return;
                     }
 
-                    if (fresh.isEmpty()) {
+                    boolean first = fresh.isEmpty();
+
+                    if (first) {
                         // The rows of an earlier open make way for the fresh ones, at the end of the library rows
                         mFilmsCatalogRows.clear();
                         mFilmsCatalogByGroup.clear();
                         mFilmsCatalogsDone = false;
-                        showFilmsRows(section);
                     }
 
                     fresh.add(loaded);
                     mFilmsCatalogRows.add(loaded);
                     mFilmsCatalogByGroup.put(loaded.row.groupId, loaded.row);
-                    getView().updateSection(filmsCatalogGroup(section, loaded));
+
+                    if (first) {
+                        showFilmsRows(section);
+                    } else {
+                        showFilmsCatalogGroup(section, loaded);
+                    }
                 }, error -> {
                     Log.e(TAG, "Films catalogs failed: %s", error.getMessage());
                     mFilmsCatalogsLoadedAtMs = 0;
 
                     if (getView() != null && isFilmsSectionShown()) {
                         MessageHelpers.showLongMessage(getContext(), FILMS_CATALOGS_NOTICE);
-                        finishFilmsRows(section);
+                        afterFilmsRows(() -> finishFilmsRows(section));
                     }
-                }, () -> {
-                    if (getView() != null && isFilmsSectionShown()) {
-                        finishFilmsRows(section);
-                    }
-                });
+                }, () -> afterFilmsRows(() -> finishFilmsRows(section)));
 
         mActions.add(load);
     }
 
-    private VideoGroup filmsCatalogGroup(BrowseSection section, UtubotFilmsCatalogRows.Loaded loaded) {
+    private VideoGroup filmsCatalogGroup(BrowseSection section, UtubotFilmsCatalogRows.Loaded loaded, Set<String> hidden) {
         List<Video> visible = new ArrayList<>();
 
         for (Video card : loaded.cards) {
-            if (card.filmCard == null || !UtubotFilmStates.hides(getContext(), card.filmCard.id)) {
+            if (card.filmCard == null || !hidden.contains(card.filmCard.id)) {
                 visible.add(card);
             }
         }
@@ -1750,6 +1754,35 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         row.setTitle(loaded.row.title);
 
         return row;
+    }
+
+    /** Runs on the main thread after the rows already handed to the Films worker are drawn */
+    private void afterFilmsRows(Runnable action) {
+        Disposable after = UtubotRx.fromCallable(() -> true)
+                .subscribeOn(FILMS_WORK)
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(done -> {
+                    if (getView() != null && isFilmsSectionShown()) {
+                        action.run();
+                    }
+                }, error -> Log.e(TAG, "Films rows failed: %s", error.getMessage()));
+
+        mActions.add(after);
+    }
+
+    /** Builds one catalog row on the Films worker and draws it on the main thread */
+    private void showFilmsCatalogGroup(BrowseSection section, UtubotFilmsCatalogRows.Loaded loaded) {
+        Context appContext = getContext().getApplicationContext();
+        Disposable draw = UtubotRx.fromCallable(() -> filmsCatalogGroup(section, loaded, UtubotFilmStates.hiddenIds(appContext)))
+                .subscribeOn(FILMS_WORK)
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(group -> {
+                    if (getView() != null && isFilmsSectionShown()) {
+                        getView().updateSection(group);
+                    }
+                }, error -> Log.e(TAG, "Films row failed: %s", error.getMessage()));
+
+        mActions.add(draw);
     }
 
     /** The search tile closes the section, after the last add-on row */
@@ -1765,30 +1798,53 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         getView().updateSection(search);
     }
 
+    /** The library rows and the kept catalog rows are built on the Films worker; the main thread only draws them */
     private void showFilmsRows(BrowseSection section) {
-        VideoGroup clear = VideoGroup.from(section);
-        clear.setAction(VideoGroup.ACTION_REPLACE);
-        getView().updateSection(clear);
+        Context appContext = getContext().getApplicationContext();
+        List<UtubotFilmsCatalogRows.Loaded> kept = new ArrayList<>(mFilmsCatalogRows);
 
-        List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(getContext()),
-                new UtubotFilmsWatchlist(getContext()), new UtubotFilmStates(getContext()), System.currentTimeMillis());
+        Disposable draw = UtubotRx.fromCallable(() -> {
+            List<VideoGroup> groups = new ArrayList<>();
+            List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(appContext),
+                    new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis());
 
-        for (UtubotFilmsBrowse.RowData data : rows) {
-            VideoGroup row = VideoGroup.from(new ArrayList<>(data.cards), section, -1);
-            row.setId(row.hashCode());
-            row.setTitle(data.title);
-            getView().updateSection(row);
-        }
+            for (UtubotFilmsBrowse.RowData data : rows) {
+                VideoGroup row = VideoGroup.from(new ArrayList<>(data.cards), section, -1);
+                row.setId(row.hashCode());
+                row.setTitle(data.title);
+                groups.add(row);
+            }
 
-        // Rows kept from an earlier open or an earlier round of this one (a sync round redraws the library rows only)
-        for (UtubotFilmsCatalogRows.Loaded loaded : mFilmsCatalogRows) {
-            getView().updateSection(filmsCatalogGroup(section, loaded));
-        }
+            Set<String> hidden = UtubotFilmStates.hiddenIds(appContext);
 
-        if (mFilmsCatalogsDone || !UtubotSettings.instance(getContext()).isConfigured()) {
-            mFilmsCatalogsDone = false;
-            finishFilmsRows(section);
-        }
+            for (UtubotFilmsCatalogRows.Loaded loaded : kept) {
+                groups.add(filmsCatalogGroup(section, loaded, hidden));
+            }
+
+            return groups;
+        })
+                .subscribeOn(FILMS_WORK)
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(groups -> {
+                    if (getView() == null || !isFilmsSectionShown()) {
+                        return;
+                    }
+
+                    VideoGroup clear = VideoGroup.from(section);
+                    clear.setAction(VideoGroup.ACTION_REPLACE);
+                    getView().updateSection(clear);
+
+                    for (VideoGroup group : groups) {
+                        getView().updateSection(group);
+                    }
+
+                    if (mFilmsCatalogsDone || !UtubotSettings.instance(getContext()).isConfigured()) {
+                        mFilmsCatalogsDone = false;
+                        finishFilmsRows(section);
+                    }
+                }, error -> Log.e(TAG, "Films rows failed: %s", error.getMessage()));
+
+        mActions.add(draw);
     }
 
     /** The next page of an add-on catalog row, when its last poster is reached. False when the group is no such row. */
@@ -1801,19 +1857,23 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         Context appContext = getContext().getApplicationContext();
         BrowseSection section = group.getSection();
-        Disposable next = Observable.fromCallable(() -> {
+        Disposable next = UtubotRx.fromCallable(() -> {
             UtubotFilmsCatalogRows.Loaded loaded = UtubotFilmsCatalogRows.nextPage(filmsCatalogSource(appContext), row);
 
-            return loaded != null ? loaded : new UtubotFilmsCatalogRows.Loaded(row, Collections.emptyList());
+            if (loaded == null || loaded.cards.isEmpty()) {
+                return VideoGroup.from(section);
+            }
+
+            return filmsCatalogGroup(section, loaded, UtubotFilmStates.hiddenIds(appContext));
         })
                 .subscribeOn(io.reactivex.schedulers.Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
-                .subscribe(loaded -> {
-                    if (getView() == null || !isFilmsSectionShown() || loaded.cards.isEmpty()) {
+                .subscribe(page -> {
+                    if (getView() == null || !isFilmsSectionShown() || page.isEmpty()) {
                         return;
                     }
 
-                    getView().updateSection(filmsCatalogGroup(section, loaded));
+                    getView().updateSection(page);
                 }, error -> Log.e(TAG, "Films catalog page failed: %s", error.getMessage()));
 
         mActions.add(next);

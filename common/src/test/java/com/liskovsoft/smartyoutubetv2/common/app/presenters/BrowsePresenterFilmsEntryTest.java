@@ -75,11 +75,11 @@ public class BrowsePresenterFilmsEntryTest {
     }
 
     @Test
-    public void focusingFilmsShowsItsRowsAtOnceWithNoActivity() {
+    public void focusingFilmsShowsItsRowsAtOnceWithNoActivity() throws Exception {
         library();
 
         mPresenter.onSectionFocused(UtubotFilmsSection.ID);
-        ShadowLooper.idleMainLooper();
+        awaitTitle(UtubotFilmsBrowse.ROW_SEARCH);
 
         assertNotNull(mView.lastTitle(UtubotFilmsBrowse.ROW_CONTINUE, 1));
         assertNotNull(mView.lastTitle(UtubotFilmsBrowse.ROW_MOVIES, 1));
@@ -89,11 +89,11 @@ public class BrowsePresenterFilmsEntryTest {
     }
 
     @Test
-    public void continueWatchingComesFirstThenTheLibraryByType() {
+    public void continueWatchingComesFirstThenTheLibraryByType() throws Exception {
         library();
 
         mPresenter.onSectionFocused(UtubotFilmsSection.ID);
-        ShadowLooper.idleMainLooper();
+        awaitTitle(UtubotFilmsBrowse.ROW_SEARCH);
 
         java.util.List<String> titles = new ArrayList<>();
 
@@ -108,10 +108,10 @@ public class BrowsePresenterFilmsEntryTest {
     }
 
     @Test
-    public void aPosterOpensTheFilmDetailsScreen() {
+    public void aPosterOpensTheFilmDetailsScreen() throws Exception {
         library();
         mPresenter.onSectionFocused(UtubotFilmsSection.ID);
-        ShadowLooper.idleMainLooper();
+        awaitTitle(UtubotFilmsBrowse.ROW_SEARCH);
         Video poster = mView.lastTitle(UtubotFilmsBrowse.ROW_MOVIES, 1).getVideos().get(0);
 
         mPresenter.onVideoItemClicked(poster);

@@ -237,4 +237,77 @@ public class UtubotFilmStatesTest {
 
         return ids;
     }
+
+    private void fillLibrary(int count) {
+        for (int i = 0; i < count; i++) {
+            mStates.set("tt" + i, "", i % 2 == 0 ? UtubotFilmStates.WATCHED : UtubotFilmStates.DISLIKED, true, "movie", "Name " + i, "p" + i, i);
+        }
+    }
+
+    @Test
+    public void hidesOverManyCardsParsesAtMostOnce() {
+        fillLibrary(400);
+        int before = UtubotFilmStates.parseCount();
+
+        int hidden = 0;
+
+        for (int i = 0; i < 400; i++) {
+            if (UtubotFilmStates.hides(mContext, "tt" + i)) {
+                hidden++;
+            }
+        }
+
+        assertEquals(200, hidden);
+        assertTrue(UtubotFilmStates.parseCount() - before <= 1);
+    }
+
+    @Test
+    public void aFreshInstanceOverTheSameTextDoesNotParseAgain() {
+        fillLibrary(50);
+        UtubotFilmStates.hides(mContext, "tt1");
+        int before = UtubotFilmStates.parseCount();
+
+        for (int i = 0; i < 20; i++) {
+            new UtubotFilmStates(mContext).isDisliked("tt1");
+        }
+
+        assertEquals(before, UtubotFilmStates.parseCount());
+    }
+
+    @Test
+    public void aWriteShowsAtOnceInTheCachedCopy() {
+        fillLibrary(10);
+        assertTrue(mStates.isDisliked("tt1"));
+
+        mStates.set("tt1", "", UtubotFilmStates.LIKED, true, "movie", "Name", "", 99);
+
+        assertFalse(mStates.isDisliked("tt1"));
+        assertTrue(mStates.isOn("tt1", UtubotFilmStates.LIKED));
+        assertFalse(mStates.dislikedIds().contains("tt1"));
+        assertTrue(mStates.dislikedIds().contains("tt3"));
+    }
+
+    @Test
+    public void aChangedStoredTextIsParsedAgain() {
+        fillLibrary(4);
+        assertTrue(mStates.isDisliked("tt1"));
+
+        mContext.getSharedPreferences("utubot_film_states", Context.MODE_PRIVATE).edit().clear().commit();
+
+        assertFalse(mStates.isDisliked("tt1"));
+    }
+
+    @Test
+    public void applyFeedAndSettleInvalidateTheCache() {
+        set(FILM, "", UtubotFilmStates.WATCHED, true, 1);
+        assertEquals(1, mStates.pending().size());
+
+        mStates.settle(mStates.pending().get(0));
+        assertEquals(0, mStates.pending().size());
+
+        mStates.applyFeed(Arrays.asList(new Entry(SHOW, "", UtubotFilmStates.DISLIKED, true, 5, "series", "S", "")), 3);
+
+        assertTrue(mStates.isDisliked(SHOW));
+        assertTrue(mStates.dislikedIds().contains(SHOW));
+    }
 }

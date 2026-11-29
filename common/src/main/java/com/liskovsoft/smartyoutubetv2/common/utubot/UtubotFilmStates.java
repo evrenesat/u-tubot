@@ -11,9 +11,12 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * This TV's copy of the films library states (Want to watch, Watched, Liked, Disliked). The u·tubot server is the source of truth
@@ -80,10 +83,32 @@ public final class UtubotFilmStates {
     /** The copy is read and written from the UI and from the sync threads, always whole */
     private static final Object LOCK = new Object();
 
+    /** The parsed form of one stored JSON text; the text is what it was parsed from */
+    private static final class Parsed {
+        final String text;
+        final Map<String, Entry> map;
+
+        Parsed(String text, Map<String, Entry> map) {
+            this.text = text;
+            this.map = Collections.unmodifiableMap(map);
+        }
+    }
+
+    /** Parsed copies by preferences key, read and replaced under {@link #LOCK}; the stored text decides when one is out of date */
+    private static final Map<String, Parsed> CACHE = new HashMap<>();
+    private static int sParseCount;
+
     private final SharedPreferences mPrefs;
 
     public UtubotFilmStates(Context context) {
         mPrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** How many times a stored text was parsed since the process started, for tests */
+    static int parseCount() {
+        synchronized (LOCK) {
+            return sParseCount;
+        }
     }
 
     public boolean isOn(String titleId, String videoId, String state) {
@@ -101,6 +126,19 @@ public final class UtubotFilmStates {
         return isOn(titleId, DISLIKED);
     }
 
+    /** The ids of the disliked titles, read once so a whole row or result list is checked against one set */
+    public Set<String> dislikedIds() {
+        Set<String> ids = new HashSet<>();
+
+        for (Entry entry : load(KEY_STATES).values()) {
+            if (entry.on && DISLIKED.equals(entry.state) && entry.videoId.isEmpty()) {
+                ids.add(entry.titleId);
+            }
+        }
+
+        return ids;
+    }
+
     /**
      * Turns a state on or off on this TV now and queues the change for the server. Turning Liked on turns Disliked off, and the other way
      * round. {@link UtubotFilmStatesSync#flushAsync} sends the queue.
@@ -108,8 +146,8 @@ public final class UtubotFilmStates {
     public void set(String titleId, String videoId, String state, boolean on, String type, String name, String poster, long nowMs) {
         synchronized (LOCK) {
             Entry entry = new Entry(titleId, videoId, state, on, nowMs, type, name, poster);
-            Map<String, Entry> states = load(KEY_STATES);
-            Map<String, Entry> pending = load(KEY_PENDING);
+            Map<String, Entry> states = loadCopy(KEY_STATES);
+            Map<String, Entry> pending = loadCopy(KEY_PENDING);
             apply(states, entry);
             pending.remove(entry.key());
             pending.put(entry.key(), entry);
@@ -155,7 +193,7 @@ public final class UtubotFilmStates {
     /** Drops a queued change once the server took it, unless a newer change to the same state was queued meanwhile */
     public void settle(Entry sent) {
         synchronized (LOCK) {
-            Map<String, Entry> pending = load(KEY_PENDING);
+            Map<String, Entry> pending = loadCopy(KEY_PENDING);
             Entry queued = pending.get(sent.key());
     
             if (queued != null && queued.atMs <= sent.atMs) {
@@ -172,7 +210,7 @@ public final class UtubotFilmStates {
     /** Takes the server's changes (its word wins), except for a state this TV has a newer change waiting for */
     public void applyFeed(List<Entry> changes, long seq) {
         synchronized (LOCK) {
-            Map<String, Entry> states = load(KEY_STATES);
+            Map<String, Entry> states = loadCopy(KEY_STATES);
             Map<String, Entry> pending = load(KEY_PENDING);
     
             for (Entry change : changes) {
@@ -208,13 +246,35 @@ public final class UtubotFilmStates {
         }
     }
 
+    /** The parsed copy, shared and read-only; parsed again only when the stored text is not the one it came from */
     private Map<String, Entry> load(String key) {
-        Map<String, Entry> map = new LinkedHashMap<>();
         String text = mPrefs.getString(key, null);
 
         if (text == null) {
-            return map;
+            return Collections.emptyMap();
         }
+
+        synchronized (LOCK) {
+            Parsed cached = CACHE.get(key);
+
+            if (cached != null && (cached.text == text || cached.text.equals(text))) {
+                return cached.map;
+            }
+
+            sParseCount++;
+            Parsed parsed = new Parsed(text, parse(text));
+            CACHE.put(key, parsed);
+
+            return parsed.map;
+        }
+    }
+
+    private Map<String, Entry> loadCopy(String key) {
+        return new LinkedHashMap<>(load(key));
+    }
+
+    private static Map<String, Entry> parse(String text) {
+        Map<String, Entry> map = new LinkedHashMap<>();
 
         try {
             JSONArray array = new JSONArray(text);
@@ -244,7 +304,11 @@ public final class UtubotFilmStates {
             }
         }
 
-        mPrefs.edit().putString(key, array.toString()).apply();
+        String text = array.toString();
+        synchronized (LOCK) {
+            CACHE.put(key, new Parsed(text, new LinkedHashMap<>(map)));
+        }
+        mPrefs.edit().putString(key, text).apply();
     }
 
     /** The "Show disliked titles" setting is read here so rows and search filter in one place */
@@ -254,5 +318,14 @@ public final class UtubotFilmStates {
         }
 
         return new UtubotFilmStates(context).isDisliked(titleId);
+    }
+
+    /** The ids {@link #hides} would hide, read once: empty when disliked titles are shown */
+    public static Set<String> hiddenIds(Context context) {
+        if (UtubotSettings.instance(context).isFilmsShowDisliked()) {
+            return Collections.emptySet();
+        }
+
+        return new UtubotFilmStates(context).dislikedIds();
     }
 }
