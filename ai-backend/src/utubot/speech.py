@@ -54,10 +54,77 @@ class SpeechError(RuntimeError):
         self.status = status
 
 
+BACKENDS_TTL_S = 30.0
+BACKENDS_TIMEOUT_S = 5.0
+
+
 class SpeechService:
     def __init__(self, cfg: Config, transport: httpx.AsyncBaseTransport | None = None):
         self.cfg = cfg
         self._http = httpx.AsyncClient(timeout=cfg.speech.timeout_s, transport=transport)
+        self._backends: tuple[float, list[dict]] | None = None
+
+    def _provider(self):
+        speech = self.cfg.speech
+        name = speech.provider or self.cfg.llm.default_provider
+        return name, self.cfg.llm.providers.get(name)
+
+    async def backends(self) -> list[dict] | None:
+        """modelgate's speech aliases (`GET /audio/models`), or None when it cannot be asked.
+
+        Kept for `BACKENDS_TTL_S` so the settings page and a save do not hit modelgate each time.
+        """
+        now = time.monotonic()
+        if self._backends is not None and now - self._backends[0] < BACKENDS_TTL_S:
+            return self._backends[1]
+        name, provider = self._provider()
+        if provider is None:
+            return None
+        headers = {}
+        key = self.cfg.api_key(name)
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        try:
+            resp = await self._http.get(
+                provider.base_url.rstrip("/") + "/audio/models",
+                headers=headers,
+                timeout=BACKENDS_TIMEOUT_S,
+            )
+            resp.raise_for_status()
+            data = resp.json()["data"]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            log.warning("speech backends: modelgate did not list its speech aliases")
+            return None
+        out = [
+            {
+                "id": a["id"],
+                "class": a.get("class", "local"),
+                "balanced": bool(a.get("balanced")),
+                "targets": [
+                    {"engine": t.get("engine", ""), "role": t.get("role", "")}
+                    for t in a.get("targets", [])
+                ],
+            }
+            for a in data
+            if isinstance(a, dict) and isinstance(a.get("id"), str)
+        ]
+        self._backends = (now, out)
+        return out
+
+    async def backend_choices(self, chosen: str | None) -> dict:
+        """What the Voice backend picker shows: the server default, the user's choice, the list."""
+        default = self.cfg.speech.alias.strip()
+        current = (chosen or "").strip() or default
+        listed = await self.backends()
+        backends = (
+            listed if listed is not None else ([{"id": current, "targets": []}] if current else [])
+        )
+        return {
+            "listed": listed is not None,
+            "default": default,
+            "current": current,
+            "backends": backends,
+        }
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -75,16 +142,20 @@ class SpeechService:
         filename: str = "recording",
         content_type: str = "application/octet-stream",
         language: str | None = None,
+        alias: str | None = None,
     ) -> str:
         """The text of one recording; a plain error when modelgate cannot answer.
+
+        `alias` is the user's own voice backend; unset it follows `[speech] alias`.
 
         `language` is the caller's hint (the TV's UI language); when set it overrides the
         server's `[speech] language`, so the same build serves any client's language.
         """
         speech = self.cfg.speech
         hint = (language or "").strip() or speech.language
+        alias = (alias or "").strip() or speech.alias.strip()
 
-        if not self.configured:
+        if not alias:
             raise SpeechError(MSG_NOT_CONFIGURED, status=503)
         if not audio:
             raise SpeechError(MSG_EMPTY, status=400)
@@ -100,7 +171,7 @@ class SpeechService:
         key = self.cfg.api_key(provider)
         if key:
             headers["Authorization"] = f"Bearer {key}"
-        data = {"model": speech.alias}
+        data = {"model": alias}
         if hint:
             data["language"] = hint
 
@@ -113,13 +184,13 @@ class SpeechService:
                 files={"file": (filename_for(filename, content_type), audio, content_type)},
             )
         except httpx.TimeoutException as exc:
-            log.warning("speech timed out: alias=%s bytes=%s", speech.alias, len(audio))
+            log.warning("speech timed out: alias=%s bytes=%s", alias, len(audio))
             raise SpeechError(MSG_BUSY, status=503) from exc
         except httpx.HTTPError as exc:
             # Unreachable modelgate is "busy" to the owner: retrying is the right next move.
             log.warning(
                 "speech transport error: alias=%s bytes=%s error=%s",
-                speech.alias,
+                alias,
                 len(audio),
                 type(exc).__name__,
             )
@@ -127,7 +198,7 @@ class SpeechService:
         finally:
             log.info(
                 "speech: alias=%s bytes=%s duration=%.2fs",
-                speech.alias,
+                alias,
                 len(audio),
                 time.monotonic() - started,
             )

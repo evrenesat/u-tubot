@@ -32,6 +32,24 @@ class MockOpenAI:
         self.audio_calls: list[dict[str, Any]] = []
         self.audio_filenames: list[str] = []
         self.audio_status: int | None = None
+        self.audio_models_status = 200
+        self.audio_models: list[dict[str, Any]] = [
+            {
+                "id": "stt",
+                "class": "local",
+                "balanced": True,
+                "targets": [
+                    {"engine": "mac-omlx", "role": "primary", "class": "local"},
+                    {"engine": "xtx-stt", "role": "fallback", "class": "local"},
+                ],
+            },
+            {
+                "id": "stt-xtx",
+                "class": "local",
+                "balanced": False,
+                "targets": [{"engine": "xtx-stt", "role": "primary", "class": "local"}],
+            },
+        ]
         self.audio_text: str = "Hello there. How are you doing today?"
         # How the transcription endpoint hands out word times: "top" (a top-level `words` list, the
         # OpenAI shape), "flag_nested" (words nested in each segment, and only when the form carries
@@ -124,6 +142,14 @@ class MockOpenAI:
                 "object": "list",
                 "data": [{"id": m, "object": "model", "owned_by": "mock"} for m in self.models],
             }
+
+        @app.get("/v1/audio/models")
+        async def audio_models():
+            from fastapi.responses import JSONResponse
+
+            if self.audio_models_status != 200:
+                return JSONResponse({"error": "nope"}, status_code=self.audio_models_status)
+            return {"object": "list", "data": self.audio_models}
 
         @app.post("/v1/audio/transcriptions")
         async def transcriptions(request: Request):

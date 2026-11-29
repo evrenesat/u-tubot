@@ -26,7 +26,16 @@ async def test_document_shape_defaults_and_overrides(env):
     doc = (await env.client.get("/v1/me/settings")).json()
     assert doc["user"] == "owner" and doc["version"] == 0 and doc["overrides"] == {}
     s = doc["settings"]
-    assert set(s) == {"models", "prompts", "filtering", "summaries", "transcripts", "tv", "cuts"}
+    assert set(s) == {
+        "models",
+        "prompts",
+        "filtering",
+        "summaries",
+        "transcripts",
+        "tv",
+        "cuts",
+        "voice",
+    }
     assert s["transcripts"] == {
         "auto_transcribe": "on_open",
         "auto_transcribe_max_minutes": 30,

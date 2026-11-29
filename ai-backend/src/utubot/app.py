@@ -451,6 +451,7 @@ def create_app(
         openapi_url=None,
     )
     app.state.svc = svc
+    svc.settings.speech = svc.speech
 
     @app.exception_handler(Unauthorized)
     async def _unauth(_r: Request, _e: Unauthorized):
@@ -1749,11 +1750,19 @@ def create_app(
             await form.close()
         text = await svc.speech.transcribe(
             audio,
+            alias=user.policy.speech_alias,
             filename=upload.filename or "recording",
             content_type=upload.content_type or "application/octet-stream",
             language=language if isinstance(language, str) else None,
         )
         return {"text": text}
+
+    @app.get("/v1/speech/backends")
+    async def speech_backends(user: UserConfig = Depends(current_user)):
+        """The voice backends the user can pick: modelgate's speech aliases and what each runs on.
+
+        `listed` is false when modelgate cannot be asked; `backends` then holds only the alias in use."""
+        return await svc.speech.backend_choices(user.policy.speech_alias)
 
     @app.post("/v1/feedback")
     async def feedback(body: FeedbackRequest, user: UserConfig = Depends(current_user)):

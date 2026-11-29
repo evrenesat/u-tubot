@@ -895,6 +895,10 @@ Threshold = Annotated[float, Field(ge=0.0, le=MAX_THRESHOLD)]
 DEFAULT_SUMMARY_DELAY_MS = 1800
 
 
+MAX_SPEECH_ALIAS_CHARS = 64
+SPEECH_ALIAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
+
+
 class UserPolicy(BaseModel):
     """Everything the server keeps per user: filtering rules, models, transcript and TV settings.
 
@@ -925,6 +929,17 @@ class UserPolicy(BaseModel):
     captions_translate_to: str | None = Field(None, max_length=MAX_LANGUAGE_CHARS)
     update_checks: bool = True
     cut_mode: Literal["quick", "watched"] | None = None
+    speech_alias: str | None = Field(None, max_length=MAX_SPEECH_ALIAS_CHARS)
+
+    @field_validator("speech_alias")
+    @classmethod
+    def _speech_alias(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        clean = v.strip()
+        if clean and not SPEECH_ALIAS_RE.fullmatch(clean):
+            raise ValueError("speech_alias is a modelgate alias name")
+        return clean or None
 
     @field_validator("captions_translate_to")
     @classmethod
