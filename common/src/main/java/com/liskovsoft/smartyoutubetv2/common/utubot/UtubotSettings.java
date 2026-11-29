@@ -63,6 +63,7 @@ public class UtubotSettings {
     private static final String KEY_FILMS_ADDON = "films_addon_url";
     private static final String KEY_FILMS_RD_TOKEN = "films_rd_token";
     private static final String KEY_FILMS_FEW_STREAMS = "films_few_streams";
+    private static final String KEY_FILMS_PREFERRED_GB = "films_preferred_gb";
     private static final String KEY_FILMS_IMDB = "films_imdb_id";
     private static final String KEY_FILMS_CATALOG = "films_catalog_url";
     private static final String KEY_PENDING_PROMPT_SETS = "pending_prompt_sets";
@@ -777,6 +778,17 @@ public class UtubotSettings {
 
     public void setFilmsFewStreams(int value) {
         mPrefs.edit().putInt(KEY_FILMS_FEW_STREAMS, Math.max(1, value)).apply();
+    }
+
+    /** The size in GB above which a film stream is not the default one (kept on this TV, not synced) */
+    public long getFilmsPreferredSizeBytes() {
+        long gb = mPrefs.getInt(KEY_FILMS_PREFERRED_GB, (int) (UtubotRealDebridClient.PREFERRED_SIZE_DEFAULT_BYTES >> 30));
+
+        return Math.max(1, gb) << 30;
+    }
+
+    public void setFilmsPreferredSizeGb(int gb) {
+        mPrefs.edit().putInt(KEY_FILMS_PREFERRED_GB, Math.max(1, gb)).apply();
     }
 
     /** The Real-Debrid token, entered on the TV and kept in these private preferences; never logged or shown. */

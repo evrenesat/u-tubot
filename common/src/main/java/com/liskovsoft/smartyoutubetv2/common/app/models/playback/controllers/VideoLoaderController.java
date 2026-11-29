@@ -287,7 +287,7 @@ public class VideoLoaderController extends BasePlayerController {
             }
 
             List<UtubotRealDebridClient.Stream> all =
-                    UtubotRealDebridClient.sortedFor(addon.streams(film.type, episode.videoId(film.titleId)), device);
+                    UtubotRealDebridClient.sortedFor(addon.streams(film.type, episode.videoId(film.titleId)), device, settings.getFilmsPreferredSizeBytes());
             UtubotRealDebridClient.Stream first = UtubotRealDebridClient.firstPlayable(all, 0, addon::resolvesToPlaceholder, null);
             List<UtubotRealDebridClient.Stream> streams = first != null ? java.util.Collections.singletonList(first) : java.util.Collections.<UtubotRealDebridClient.Stream>emptyList();
 

@@ -483,7 +483,7 @@ public class FilmDetailsActivity extends Activity {
             try {
                 UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
                 List<Stream> streams = UtubotRealDebridClient.sortedFor(client.streamsWithUncachedFallback(mItem.isSeries() ? UtubotRealDebridClient.TYPE_SERIES
-                        : UtubotRealDebridClient.TYPE_MOVIE, videoId, mSettings.getFilmsFewStreams()), mDevice);
+                        : UtubotRealDebridClient.TYPE_MOVIE, videoId, mSettings.getFilmsFewStreams()), mDevice, mSettings.getFilmsPreferredSizeBytes());
                 mHandler.post(() -> {
                     if (!mDestroyed && videoId.equals(videoId())) {
                         onStreams(streams);
@@ -645,7 +645,7 @@ public class FilmDetailsActivity extends Activity {
         String videoId = videoId();
 
         mIo.execute(() -> {
-            List<Stream> merged = UtubotRealDebridClient.sortedFor(UtubotRealDebridClient.merge(mStreams, client.uncachedStreamsOrEmpty(type, videoId)), mDevice);
+            List<Stream> merged = UtubotRealDebridClient.sortedFor(UtubotRealDebridClient.merge(mStreams, client.uncachedStreamsOrEmpty(type, videoId)), mDevice, mSettings.getFilmsPreferredSizeBytes());
 
             mHandler.post(() -> {
                 if (!mDestroyed && videoId.equals(videoId())) {
@@ -722,35 +722,47 @@ public class FilmDetailsActivity extends Activity {
         });
     }
 
+    /** One press: OK on a row picks that stream and goes on; Back cancels. Five rows first, the rest behind "More streams…" */
     private void askStreamForCuts(Stream playsNow) {
-        List<Stream> cached = new ArrayList<>();
+        List<UtubotFilmStreamPick.Group> all = UtubotFilmStreamPick.groups(mStreams, playsNow);
 
-        for (Stream stream : mStreams) {
-            if (!stream.isUncached()) {
-                cached.add(stream);
-            }
-        }
-
-        if (cached.isEmpty()) {
+        if (all.isEmpty()) {
             return;
         }
 
-        String[] labels = new String[cached.size()];
-        int[] selected = {Math.max(0, cached.indexOf(playsNow))};
+        showStreamQuestion(all, playsNow, all.size() > UtubotFilmStreamPick.SHORT_LIST);
+    }
 
-        for (int i = 0; i < labels.length; i++) {
-            labels[i] = cached.get(i).chipsLine() + (i == selected[0] ? "  (Play uses this)" : "");
+    private void showStreamQuestion(List<UtubotFilmStreamPick.Group> all, Stream playsNow, boolean collapsed) {
+        List<UtubotFilmStreamPick.Group> rows = collapsed ? UtubotFilmStreamPick.shortList(all) : all;
+        int extra = collapsed ? 1 : 0;
+        String[] labels = new String[rows.size() + extra];
+
+        for (int i = 0; i < rows.size(); i++) {
+            labels[i] = rows.get(i).label(rows.get(i).stream == playsNow);
         }
 
-        new android.app.AlertDialog.Builder(this)
+        if (collapsed) {
+            labels[rows.size()] = "More streams… (" + (all.size() - rows.size()) + ")";
+        }
+
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
                 .setTitle("Cuts for which stream?")
-                .setSingleChoiceItems(labels, selected[0], (dialog, which) -> selected[0] = which)
-                .setPositiveButton("Cuts for this stream", (dialog, which) -> {
-                    mChosen = cached.get(selected[0]);
-                    cutsFor(mChosen);
+                .setItems(labels, (d, which) -> {
+                    if (which >= rows.size()) {
+                        showStreamQuestion(all, playsNow, false);
+                    } else {
+                        mChosen = rows.get(which).stream;
+                        cutsFor(mChosen);
+                    }
                 })
-                .setNegativeButton(R.string.utubot_films_uncached_cancel, null)
-                .show();
+                .create();
+
+        dialog.setOnShowListener(d -> {
+            dialog.getListView().requestFocus();
+            dialog.getListView().setSelection(0);
+        });
+        dialog.show();
     }
 
     private void cutsFor(Stream chosen) {

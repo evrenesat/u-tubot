@@ -33,6 +33,7 @@ DEVICE_ONLY = {
     "films_imdb_id",
     "films_catalog_url",
     "films_few_streams",
+    "films_preferred_gb",
     "films_show_disliked",
 }
 
