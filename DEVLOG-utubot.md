@@ -13,6 +13,7 @@
 - Choosing one asks first: "Real-Debrid has to download this one first. It plays when the download is ready ... Start the download now, then press it again later." Yes asks the add-on's link once (`startDownload`), which makes Real-Debrid add the torrent; the answer is the downloading video, so nothing plays.
 - Progress, checked: Real-Debrid's REST API `GET /rest/1.0/torrents` lists the account's torrents with `status`, `progress` (0-100) and `hash`; the hash is in the add-on's resolve link (`.../resolve/realdebrid/<key>/<hash>/...`), so a progress line is possible with the user's RD token. Not built here: it needs a poll loop and a screen to show it, and nothing in this change could be proved against the real service.
 - Tests: `UtubotRealDebridClientTest` (merge, order, marking, threshold, second request, failed second request, option removal, never auto-chosen).
+- Known gap: posters are portrait but the browse cards are the 16:9 YouTube cards, so they are cropped.
 
 ## 2026-11-29 (Stremio sync with no button, What's new loads, no uncached Real-Debrid streams, #328 part a, #330)
 
