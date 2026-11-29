@@ -23,7 +23,7 @@ from .models import (
     UserPatch,
 )
 from .videoref import parse_video_ref
-from .webauth import SESSION_TOKEN_ID, LoginError, csrf_token
+from .webauth import LoginError, csrf_token
 
 UPDATE_CHECKS_PER_WINDOW = 6
 PASSWORD_ATTEMPTS_PER_WINDOW = 5
@@ -161,8 +161,22 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
         return svc.settings.document(user.name)
 
     def from_browser(request: Request) -> bool:
+        """A genuine browser session (password/Tailscale sign-in): it may use the browser-only routes and
+        is asked to compare-and-set. A web-login session is device-originated, so it is not one."""
         principal = getattr(request.state, "principal", None)
-        return principal is not None and principal.token_id == SESSION_TOKEN_ID
+        return svc.auth.principal_kind(
+            principal
+        ) == "session" and not svc.auth.is_web_login_session(principal)
+
+    def settings_via(request: Request) -> str:
+        """How a document-PUT write is recorded in the audit: 'web' for a genuine browser session or a
+        config token, 'extension' for a device-originated caller (a paired TV token, or a web-login
+        session). The TV's own writes go through the device channel and are recorded 'tv' there."""
+        return (
+            "extension"
+            if svc.auth.is_device_originated(getattr(request.state, "principal", None))
+            else "web"
+        )
 
     @app.put("/v1/me/settings")
     async def put_my_settings(
@@ -173,6 +187,7 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
             body,
             is_admin=user.admin,
             require_version=from_browser(request),
+            via=settings_via(request),
             by=user.name,
         )
 

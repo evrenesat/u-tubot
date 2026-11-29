@@ -9,7 +9,7 @@ import time
 import httpx
 import pytest
 
-from tests.conftest import OTHER_TOKEN
+from tests.conftest import OTHER_TOKEN, anon_client
 from tests.test_voice_api import as_device, pair_device
 from utubot import db as dbmod
 
@@ -422,6 +422,55 @@ async def test_a_tv_cannot_read_or_change_settings_through_the_browser_routes(en
     ]:
         assert (await getattr(tv1, method)(path, **kw)).status_code == 403, path
     assert audit_rows(env) == []
+
+
+async def test_a_web_login_session_made_from_a_device_token_is_browser_only_refused(env):
+    """The bypass: a paired TV's token mints a web-login link, which becomes a browser session. That
+    session is device-originated, so it must be refused the browser-only routes exactly like the token,
+    or a device token reaches a sibling TV through web-login."""
+    await setup_tv(env, "One")
+    second, _ = await setup_tv(env, "Two")
+    v = await version(env)
+    # mint the link from a device token, then open it in a browser
+    tv = as_device(env, (await pair_device(env, "Minter"))[1])
+    try:
+        link = (await tv.post("/v1/web-login")).json()["token"]
+    finally:
+        await tv.aclose()
+    browser = anon_client(env)
+    assert (await browser.get("/web-login/" + link)).status_code == 302
+    for path in (
+        "/v1/me/settings/status",
+        "/v1/me/settings/history",
+        f"/v1/me/devices/{second}/settings",
+    ):
+        assert (await browser.get(path)).status_code == 403, path
+    refused = await browser.put(
+        f"/v1/me/devices/{second}/settings", json={"version": v, "settings": {"ai.assess": False}}
+    )
+    assert refused.status_code == 403
+    assert audit_rows(env) == []
+
+
+async def test_a_web_login_session_can_write_its_own_settings_as_extension(env):
+    """A web-login session is still the user's own device-originated caller: it may write its own
+    settings, but the audit names the credential ('extension'), not 'web'."""
+    _, tv = await setup_tv(env)
+    v = await version(env)
+    r = await tv.put("/v1/me/settings", json={"version": v, "settings": {"ai.auto_cuts": True}})
+    assert r.status_code == 200
+    assert audit_rows(env)[-1]["via"] == "extension"
+
+
+async def test_the_document_audit_names_the_credential_not_always_web(env):
+    """A token write to PUT /v1/me/settings is 'extension'; a config/user token is a browser and stays 'web'."""
+    _, tv = await setup_tv(env)
+    v = await version(env)
+    r = await tv.put("/v1/me/settings", json={"version": v, "settings": {"ai.auto_cuts": True}})
+    assert r.status_code == 200
+    assert audit_rows(env)[-1]["via"] == "extension"
+    await web_put(env, {"ai.auto_cuts": False})
+    assert audit_rows(env)[-1]["via"] == "web"
 
 
 async def test_an_untouched_default_never_replaces_a_newer_web_value_on_first_sync(env):

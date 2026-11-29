@@ -17,6 +17,8 @@ One token per person (owner, partner, ...). Unknown token: `401
 language) lives on the backend, so two TVs with different tokens behave
 differently with the same APK.
 
+A call authenticates as one of three principal kinds: a paired device's token, a config/user token, or a browser session (a cookie from a password or Tailscale sign-in). A browser session may use the browser-only settings routes (`GET /v1/me/settings/status|history`, `GET/PUT /v1/me/devices/{id}/settings`); a session minted through one-time web-login is device-originated and is refused there exactly like a device token, so a paired TV's token cannot reach a sibling TV's settings through web-login; a paired device's token may use its own device channel and the user's own routes but not those browser-only routes; a config/user token is treated as a browser. A write through `PUT /v1/me/settings` is audited as `via="web"` for a browser session or config token and `via="extension"` for a device-originated caller (a paired TV's own writes go through the device channel, audited `via="tv"`).
+
 ## Common objects
 
 `VideoMeta` (what the app knows from the card; every field but `video_id`

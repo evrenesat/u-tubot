@@ -26,7 +26,17 @@ from starlette.datastructures import UploadFile
 from . import appchannel, buildinfo, changelog
 from .artifacts import KIND_NAMES, ArtifactCache
 from .assess import Assessor
-from .auth import CONFIG_TOKEN_ID, Auth, Forbidden, PairError, Principal, Unauthorized
+from .auth import (
+    CONFIG_TOKEN_ID,
+    SESSION_TOKEN_ID,
+    VIA_TAILSCALE,
+    VIA_WEB_LOGIN,
+    Auth,
+    Forbidden,
+    PairError,
+    Principal,
+    Unauthorized,
+)
 from .captions import events
 from .captions.asr import ASRBackend, make_asr
 from .captions.jobs import JobQueue
@@ -106,9 +116,6 @@ from .userproviders import UserBudgetError, UserProvider, UserProviders, bind_ca
 from .videoref import VIDEO_ID_RE
 from .voice import VoiceService, install_voice_routes
 from .webauth import (
-    SESSION_TOKEN_ID,
-    VIA_TAILSCALE,
-    VIA_WEB_LOGIN,
     WebAuth,
     WebLoginError,
     csrf_valid,
@@ -482,7 +489,7 @@ def create_app(
                 f"ses:{session.user.name}:{session.id_hash[:12]}",
                 cfg.security.rate_per_token_per_min,
             )
-            request.state.principal = Principal(session.user, SESSION_TOKEN_ID)
+            request.state.principal = Principal(session.user, SESSION_TOKEN_ID, session.via)
             if session.refreshed:
                 request.state.session_refresh = cookie
             return session.user
@@ -500,7 +507,7 @@ def create_app(
         svc.limiter.check(
             f"ses:{user.name}:{hash_session(token)[:12]}", cfg.security.rate_per_token_per_min
         )
-        request.state.principal = Principal(user, SESSION_TOKEN_ID)
+        request.state.principal = Principal(user, SESSION_TOKEN_ID, VIA_TAILSCALE)
         return user
 
     async def authenticated(request: Request, token: str | None) -> UserConfig:

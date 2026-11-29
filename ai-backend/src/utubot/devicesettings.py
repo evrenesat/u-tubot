@@ -568,8 +568,9 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
         return device_id
 
     def browser_only(request: Request) -> None:
-        """A paired TV's token must not read or change its sibling TVs' settings."""
-        if svc.auth.device_id_of(getattr(request.state, "principal", None)) is not None:
+        """A paired TV's token must not read or change its sibling TVs' settings, and neither may a
+        browser session minted through web-login: any device token can mint one, so it is device-originated."""
+        if svc.auth.is_device_originated(getattr(request.state, "principal", None)):
             raise Forbidden
 
     @app.get("/v1/settings/schema")

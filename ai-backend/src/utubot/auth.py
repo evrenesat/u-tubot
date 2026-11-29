@@ -19,6 +19,12 @@ TOKEN_BYTES = 32
 TOKEN_PREFIX = "utb_"
 PAIR_SALT = "utubot-pair:"
 CONFIG_TOKEN_ID = "config"
+# A browser session's token id and the marker of how it was made (VIA_* lives on the Principal via `via`).
+SESSION_TOKEN_ID = "session"
+VIA_PASSWORD = "password"
+VIA_TOKEN = "token"
+VIA_TAILSCALE = "tailscale"
+VIA_WEB_LOGIN = "web-login"
 
 
 class Unauthorized(Exception):
@@ -45,6 +51,9 @@ class PairError(Exception):
 class Principal:
     user: UserConfig
     token_id: str
+    # How a browser session was made (VIA_*); None for a token, so routes can tell a web-login
+    # session (device-originated) from a password sign-in.
+    via: str | None = None
 
 
 def hash_token(token: str) -> str:
@@ -364,6 +373,38 @@ class Auth:
             return None
         row = self.db.one("SELECT id FROM device_tokens WHERE id=?", [principal.token_id])
         return row["id"] if row else None
+
+    def principal_kind(self, principal: Principal | None) -> str | None:
+        """The kind a route can branch on: 'device' for a paired TV's token, 'session' for a browser
+        cookie, 'config' for a config/user token; None when the request has no principal."""
+        if principal is None:
+            return None
+        if principal.token_id == CONFIG_TOKEN_ID:
+            return "config"
+        if principal.token_id == SESSION_TOKEN_ID:
+            return "session"
+        return "device"
+
+    def is_web_login_session(self, principal: Principal | None) -> bool:
+        """A browser session minted through one-time web-login: it is device-originated, not a password
+        sign-in, so it does not get browser powers (see `is_device_originated`)."""
+        return (
+            principal is not None
+            and principal.token_id == SESSION_TOKEN_ID
+            and principal.via == VIA_WEB_LOGIN
+        )
+
+    def is_device_originated(self, principal: Principal | None) -> bool:
+        """A caller that must not get browser powers: a paired TV's token, or a browser session minted
+        by web-login (which any device token can create). A config/user token and a password sign-in are
+        not device-originated."""
+        if principal is None:
+            return False
+        if principal.token_id == SESSION_TOKEN_ID:
+            return self.is_web_login_session(principal)
+        if principal.token_id == CONFIG_TOKEN_ID:
+            return False
+        return self.device_id_of(principal) is not None
 
     def list_devices(self, user: str | None = None) -> list[dict]:
         sql = "SELECT id,user,device,created_at,last_used FROM device_tokens"

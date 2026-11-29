@@ -16,6 +16,8 @@ import uuid
 from dataclasses import dataclass
 
 from .auth import (
+    VIA_PASSWORD,
+    VIA_TOKEN,
     Auth,
     PairError,
     Unauthorized,
@@ -37,11 +39,6 @@ WEB_LOGIN_PREFIX = "wtl_"
 CSRF_SALT = "utubot-csrf:"
 AGENT_MAX_CHARS = 200
 SCOPE_NAME_MAX_CHARS = 64
-SESSION_TOKEN_ID = "session"
-VIA_PASSWORD = "password"
-VIA_TOKEN = "token"
-VIA_TAILSCALE = "tailscale"
-VIA_WEB_LOGIN = "web-login"
 GENERIC_LOGIN_ERROR = "invalid username or password"
 GENERIC_TOKEN_ERROR = "invalid token"
 LOCKED_MESSAGE = "too many failed sign-ins; try again later"
@@ -70,6 +67,7 @@ class SessionInfo:
     id_hash: str
     expires_at: float
     refreshed: bool
+    via: str
 
 
 def hash_session(token: str) -> str:
@@ -265,7 +263,7 @@ class WebAuth:
         now = time.time()
         digest = hash_session(token)
         row = self.db.one(
-            "SELECT user, last_seen, expires_at FROM sessions WHERE id_sha256=?", [digest]
+            "SELECT user, last_seen, expires_at, via FROM sessions WHERE id_sha256=?", [digest]
         )
         if row is None or row["expires_at"] <= now:
             return None
@@ -280,7 +278,7 @@ class WebAuth:
                 "UPDATE sessions SET last_seen=?, expires_at=? WHERE id_sha256=?",
                 [now, expires, digest],
             )
-        return SessionInfo(user, digest, expires, refreshed)
+        return SessionInfo(user, digest, expires, refreshed, row["via"])
 
     def end_session(self, token: str | None) -> None:
         if token:
