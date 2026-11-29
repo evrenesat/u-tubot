@@ -523,7 +523,7 @@ class WatchedBuilder:
         self.db.execute(
             "INSERT OR REPLACE INTO cuts(cache_key,video_id,version,preset_id,prompt,model,"
             "transcript_hash,json,duration_s,kept_s,created_at,mode,source_kind,source_key,"
-            "release_key,release_duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "release_key,release_duration_ms,user) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 cache_key,
                 video_id,
@@ -541,6 +541,7 @@ class WatchedBuilder:
                 src["key"],
                 src["release_key"],
                 src["release_duration_ms"],
+                row["user"] if own_upstream_active() else None,
             ],
         )
         self.db.execute(

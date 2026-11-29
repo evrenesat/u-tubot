@@ -2457,8 +2457,8 @@ class CutService:
         duration = self.duration_s(video_id)
         target_s = self.target_for(preset_id, duration, instruction, saved)
         row = self.db.one(
-            "SELECT json, transcript_hash FROM cuts WHERE video_id=? AND version=? AND model=?"
-            " AND mode=? ORDER BY created_at DESC LIMIT 1",
+            "SELECT json, transcript_hash FROM cuts WHERE video_id=? AND version=? AND model=? AND"
+            " user IS NULL AND mode=? ORDER BY created_at DESC LIMIT 1",
             [video_id, self._version(preset_id, instruction, target_s), model, mode],
         )
         if row is None:
@@ -2491,7 +2491,8 @@ class CutService:
         match = "preset_id=?" if preset_id else "prompt=? AND preset_id IS NULL"
         rows = self.db.all(
             "SELECT video_id, version, json, release_duration_ms FROM cuts WHERE source_kind=?"
-            f" AND source_key=? AND video_id!=? AND model=? AND mode=? AND {match}"
+            f" AND source_key=? AND video_id!=? AND model=? AND mode=? AND user IS NULL AND"
+            f" {match}"
             " ORDER BY created_at DESC LIMIT 20",
             [SOURCE_KIND_FILM, film.key, video_id, model, mode, preset_id or instruction],
         )
@@ -3035,7 +3036,7 @@ class CutService:
             self.db.execute(
                 "INSERT OR REPLACE INTO cuts(cache_key,video_id,version,preset_id,prompt,model,"
                 "transcript_hash,json,duration_s,kept_s,created_at,mode,source_kind,source_key,"
-                "release_key,release_duration_ms,algo_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "release_key,release_duration_ms,algo_version,user) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [
                     cache_key,
                     video_id,
@@ -3054,6 +3055,7 @@ class CutService:
                     src["release_key"],
                     src["release_duration_ms"],
                     CUT_BUILD_VERSION,
+                    row["user"] if own_upstream_active() else None,
                 ],
             )
             self.db.execute(

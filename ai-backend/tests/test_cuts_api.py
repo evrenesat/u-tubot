@@ -1606,6 +1606,18 @@ async def test_an_own_upstream_cut_is_not_shared(cuts_env):
     first = (await post_cut(cuts_env, preset="cut-answer")).json()
     own = await wait_ready(cuts_env, first["request_id"])
     assert own["state"] == "ready" and own["cut"]["parts"][0]["label"] == "OWN"
+    # The own-upstream cut is stored under the caller's own key (so the caller retrieves it),
+    # tagged with the caller: the shared menu keys by video, preset and model only, so a
+    # server-default reader must not pick it up.
+    row = cuts_env.svc.db.one("SELECT user FROM cuts WHERE video_id=?", [VID])
+    assert row["user"] == "owner"
+    menu = {
+        p["id"]: p
+        for p in (await httpx_client(cuts_env, OTHER_TOKEN).get(f"/v1/videos/{VID}/cuts")).json()[
+            "presets"
+        ]
+    }
+    assert menu["cut-answer"]["state"] == "none"
     calls = len(cuts_env.llm.cut_calls)
     partner = httpx_client(cuts_env, OTHER_TOKEN)
     second = await partner.post(f"/v1/videos/{VID}/cuts", json={"preset": "cut-answer"})

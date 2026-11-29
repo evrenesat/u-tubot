@@ -1,4 +1,24 @@
-## 2026-11-29 (Stremio client moved to the real API, #322)
+## 2026-11-29 (own-upstream cut kept out of another user's cut menu, issue #281 r1 M1)
+
+- Review r1 (UTB-455) closed the four #281 gaps but flagged M1: an own-upstream cut was still readable
+  by a server-default user through the cut menu. `ContentService._ready_cut` reads the shared `cuts`
+  table keyed by `(video_id, version, model, mode)` — none the caller — while the build stored the
+  own-upstream cut under an ordinary (unscoped) key, so a server-default menu for the same video and
+  preset matched the owner's upstream result.
+- The build keeps writing the cut (the caller retrieves it by their scoped `cache_key` via
+  `GET /v1/cuts/{request_id}`), so isolation lives in the reads. `cuts` gains one additive, nullable
+  `user` column (`db.py`, `CUTS_COLUMNS`): a build writes the caller's name under an own upstream and
+  `NULL` on the server default, so server-default cuts stay shared and own-upstream cuts are tagged.
+- The menu read (`_ready_cut`) and the film sibling-release read (`_release_sibling_cut`) now match
+  `user IS NULL`, so a server-default reader never picks up another user's own-upstream cut. Both build
+  paths (Quick in `cuts.py`, Watched in `watch/service.py`) write the `user` column.
+- The review's "return before the write" was not used: it would have dropped the own-upstream cut from
+  the shared table and left the caller's `GET /v1/cuts/{request_id}` returning a ready state with no
+  document.
+- Tests: `test_an_own_upstream_cut_is_not_shared` asserts the owner's own-upstream cut is stored tagged
+  with the caller and that a server-default user's `GET /v1/videos/{id}/cuts` menu reports the preset as
+  `none`; the partner then builds their own `SERVER` cut.
+
 
 - The client had been written against an invented API (`stremio.com/api/auth`, `lib.stremio.com`, which does not resolve). It now follows stremio-core: `POST https://api.strem.io/api/login` (`{"type":"Login","email","password","facebook":false}` -> `{"result":{"authKey","user"}}` or `{"error":{"message","code"}}`) and `POST https://api.strem.io/api/datastoreGet` (`{"authKey","collection":"libraryItem","ids":[],"all":true}` -> `{"result":[libraryItem,...]}`). Sources: `src/types/api/request.rs`, `src/types/api/response.rs`, `src/types/library/library_item.rs`, `stremio-watched-bitfield/src/{watched_bitfield,bitfield8}.rs`.
 - Mapping rewritten to `_id` + `state` (ms offsets, `video_id`, `timesWatched`, `flaggedWatched`). `state.watched` is decoded (`parse_watched_field`), but its bits are positions in the series' video list, which the library answer lacks: only the anchor episode and, for a season-1 anchor at index `episode - 1`, the set bits are mapped; other bits are not guessed. `parse_watched_key` and `WATCHED_SHARE` are gone. Removed items are skipped.

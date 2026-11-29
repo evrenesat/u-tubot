@@ -272,6 +272,7 @@ CUTS_COLUMNS = {
     "release_key": "TEXT",
     "release_duration_ms": "INTEGER",
     "algo_version": "INTEGER NOT NULL DEFAULT 0",
+    "user": "TEXT",
 }
 CUT_REQUEST_CLASS_COLUMNS = {"klass": "TEXT NOT NULL DEFAULT 'normal'"}
 CUT_REQUEST_MODE_COLUMNS = {
