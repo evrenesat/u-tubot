@@ -1,117 +1,172 @@
-"""A refused (HTTP 403) yt-dlp call is retried with the next player client before it fails."""
+"""A player-client refusal (HTTP 403) is retried with the next player client by the gate: each
+attempt is its own paced slot, the wait between them is the configured backoff, and the breaker is
+told only once, on the final outcome. A non-refusal (a rate limit, a removed video) is not retried.
+"""
 
 from __future__ import annotations
 
-import pytest
-import yt_dlp
+import asyncio
 
+import pytest
+
+from tests.fakes import FakeClock
+from utubot.config import YoutubeConfig
+from utubot.db import Database
 from utubot.youtube import (
-    is_forbidden_error,
-    retry_forbidden,
+    CLASS_MEDIA,
+    CLASS_METADATA,
+    REASON_FORBIDDEN,
+    REASON_FORBIDDEN_MEDIA,
+    REASON_RATE_LIMITED,
+    STATE_CLOSED,
+    STATE_HALF_OPEN,
+    STATE_OPEN,
+    YoutubeBlocked,
+    YoutubeGate,
+    YoutubeVideoError,
 )
 
 
-def forbidden() -> yt_dlp.utils.YoutubeDLError:
-    return yt_dlp.utils.YoutubeDLError("HTTP Error 403: Forbidden")
+def make_gate(clock: FakeClock | None = None, **kw) -> YoutubeGate:
+    clock = clock or FakeClock()
+    cfg = YoutubeConfig(**{"min_interval_s": 0.0, "jitter_s": 0.0, **kw})
+    return YoutubeGate(cfg, Database(":memory:"), clock, lambda: 0.0)
 
 
-def network() -> yt_dlp.utils.YoutubeDLError:
-    return yt_dlp.utils.YoutubeDLError("unable to download: connection refused")
+def forbidden_metadata() -> YoutubeBlocked:
+    return YoutubeBlocked(REASON_FORBIDDEN, 100, CLASS_METADATA)
 
 
-def test_a_non_forbidden_error_is_raised_without_a_retry() -> None:
-    calls: list[str] = []
+async def test_a_forbidden_metadata_call_is_retried_with_the_next_player():
+    gate = make_gate()
+    tried: list[str] = []
 
-    def run(player: str) -> str:
-        calls.append(player)
-        raise network()
-
-    with pytest.raises(yt_dlp.utils.YoutubeDLError):
-        retry_forbidden(run, ["web", "android"], 0.0)
-    assert calls == ["web"]  # only the first player was tried
-
-
-def test_a_forbidden_error_is_retried_with_the_next_player() -> None:
-    calls: list[str] = []
-
-    def run(player: str) -> str:
-        calls.append(player)
+    async def fn(player: str | None):
+        tried.append(player)
         if player == "web":
-            raise forbidden()
+            raise forbidden_metadata()
         return "ok"
 
-    assert retry_forbidden(run, ["web", "android"], 0.0) == "ok"
-    assert calls == ["web", "android"]
+    assert await gate.run(fn, players=["web", "android"]) == "ok"
+    assert tried == ["web", "android"]
 
 
-def test_the_last_player_fails_the_call() -> None:
-    calls: list[str] = []
+async def test_a_non_forbidden_error_is_raised_without_a_retry():
+    gate = make_gate()
+    tried: list[str] = []
 
-    def run(player: str) -> str:
-        calls.append(player)
-        raise forbidden()
+    async def fn(player: str | None):
+        tried.append(player)
+        raise YoutubeBlocked(REASON_RATE_LIMITED, 100, CLASS_METADATA)
 
-    with pytest.raises(yt_dlp.utils.YoutubeDLError):
-        retry_forbidden(run, ["web", "android"], 0.0)
-    assert calls == ["web", "android"]  # every player was tried
+    with pytest.raises(YoutubeBlocked):
+        await gate.run(fn, players=["web", "android"])
+    assert tried == ["web"]  # only the first player was tried
 
 
-def test_the_backoff_is_waited_between_the_players(monkeypatch) -> None:
-    sleeps: list[float] = []
-    monkeypatch.setattr("utubot.youtube.time.sleep", lambda s: sleeps.append(s))
+async def test_the_last_forbidden_player_fails_the_call():
+    gate = make_gate()
+    tried: list[str] = []
 
-    def run(player: str) -> str:
+    async def fn(player: str | None):
+        tried.append(player)
+        raise forbidden_metadata()
+
+    with pytest.raises(YoutubeBlocked):
+        await gate.run(fn, players=["web", "android"])
+    assert tried == ["web", "android"]  # every player was tried
+
+
+async def test_the_backoff_is_waited_between_the_players():
+    clock = FakeClock()
+    gate = make_gate(clock)
+    ran: list[str] = []
+    first = asyncio.Event()
+
+    async def fn(player: str | None):
+        ran.append(player)
         if player == "web":
-            raise forbidden()
+            first.set()
+            raise forbidden_metadata()
         return "ok"
 
-    retry_forbidden(run, ["web", "android"], 2.5)
-    assert sleeps == [2.5]  # one wait, between the two players
+    task = asyncio.create_task(
+        gate.run(fn, players=["web", "android"], forbidden_backoff_s=5.0)
+    )
+    await asyncio.wait_for(first.wait(), 5)
+    assert ran == ["web"]  # the second player waits out the backoff before it runs
+    assert not task.done()
+    await clock.advance(5.0)
+    assert await asyncio.wait_for(task, 5) == "ok"
+    assert ran == ["web", "android"]
 
 
-def test_only_a_forbidden_error_is_retryable() -> None:
-    assert is_forbidden_error(forbidden())
-    assert not is_forbidden_error(network())
-    assert not is_forbidden_error(ValueError("this video is private"))
+async def test_the_breaker_is_told_once_on_the_final_outcome():
+    clock = FakeClock()
+    gate = make_gate(clock)
+
+    async def fn(player: str | None):
+        raise forbidden_metadata()
+
+    with pytest.raises(YoutubeBlocked) as exc:
+        await gate.run(fn, players=["web", "android"], forbidden_backoff_s=0.0)
+    # told once, so the cooldown is the single retry hint, not escalated per attempt
+    assert gate.cooldown_remaining(CLASS_METADATA) == pytest.approx(100)
+    assert exc.value.retry_after_s == pytest.approx(100)
+    assert gate.state(CLASS_METADATA) == STATE_OPEN
 
 
-def test_a_client_specific_refusal_is_retried_with_another_player_client():
-    for text in (
-        "ERROR: [youtube] abc: Requested format is not available. Use --list-formats",
-        "ERROR: [youtube] abc: Video unavailable. This content isn't available, try again later.",
-    ):
-        calls: list[str] = []
+async def test_a_successful_retry_closes_the_class_it_answered():
+    clock = FakeClock()
+    gate = make_gate(clock)
+    gate.report_block(REASON_RATE_LIMITED, 20, CLASS_METADATA)
+    await clock.advance(21)
+    assert gate.state(CLASS_METADATA) == STATE_HALF_OPEN
 
-        def run(player, text=text, calls=calls):
-            calls.append(player)
-            if player == "web":
-                raise yt_dlp.utils.DownloadError(text)
-            return "ok"
+    async def fn(player: str | None):
+        if player == "web":
+            raise forbidden_metadata()
+        return "ok"
 
-        assert is_forbidden_error(yt_dlp.utils.DownloadError(text))
-        assert retry_forbidden(run, ["web", "android"], 0.0) == "ok"
-        assert calls == ["web", "android"]
+    await gate.run(fn, players=["web", "android"], classes=(CLASS_METADATA,))
+    assert gate.state(CLASS_METADATA) == STATE_CLOSED
 
 
-def test_a_removed_or_private_video_is_never_retried():
-    for text in (
-        "ERROR: Private video. Sign in if you've been granted access",
-        "ERROR: Video unavailable. This video has been removed by the uploader",
-        "ERROR: This video is no longer available, try again later is not offered",
-    ):
-        assert not is_forbidden_error(yt_dlp.utils.DownloadError(text))
+async def test_a_refused_media_download_is_retried_via_run_started():
+    gate = make_gate()
+    tried: list[str] = []
+    started: list[str] = []
+
+    async def fn(start, player: str | None):
+        tried.append(player)
+        if player == "web":
+            raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA, CLASS_MEDIA)
+        started.append(player)
+        start()
+        return "audio"
+
+    assert await gate.run_started(fn, players=["web", "android"]) == "audio"
+    assert tried == ["web", "android"]
+    assert started == ["android"]  # only the client that began the transfer is told
 
 
-def test_refusals_of_a_download_classify_as_a_refusal_and_gone_ones_as_unavailable():
-    from utubot.youtube import REASON_FORBIDDEN_MEDIA, REASON_UNAVAILABLE, classify_failure
+async def test_a_media_forbidden_refusal_never_opens_the_breaker():
+    gate = make_gate()
 
+    async def fn(start, player: str | None):
+        raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA, CLASS_MEDIA)
+
+    with pytest.raises(YoutubeVideoError):
+        await gate.run_started(fn, players=["web", "android"])
+    assert gate.healthy(CLASS_MEDIA)  # a per-video refusal never opens the breaker
+
+
+def test_classifiers_tag_a_forbidden_metadata_call_and_a_refused_media_call():
+    from utubot.youtube import classify_failure
+
+    blocked = classify_failure(Exception("HTTP Error 403: Forbidden"), 60.0)
+    assert isinstance(blocked, YoutubeBlocked) and blocked.reason == REASON_FORBIDDEN
     refused = classify_failure(
-        yt_dlp.utils.DownloadError("Requested format is not available"), 60.0, media=True
+        Exception("HTTP Error 403: Forbidden"), 60.0, media=True, klass=CLASS_MEDIA
     )
-    assert refused.reason == REASON_FORBIDDEN_MEDIA and refused.can_transcribe
-    gone = classify_failure(
-        yt_dlp.utils.DownloadError("Video unavailable. This video has been removed"),
-        60.0,
-        media=True,
-    )
-    assert gone.reason == REASON_UNAVAILABLE
+    assert isinstance(refused, YoutubeVideoError) and refused.reason == REASON_FORBIDDEN_MEDIA

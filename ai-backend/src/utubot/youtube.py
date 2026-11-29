@@ -743,8 +743,8 @@ class YoutubeGate:
         `players` is empty the operation runs once with no specific player client.
         """
         classes = tuple(classes)
-        attempts = [(player,) for player in (players or [None])]
-        for index, (player) in enumerate(attempts):
+        attempts = list(players or [None])
+        for index, player in enumerate(attempts):
             async with self.slot(priority, key, classes, klass):
                 try:
                     result = await _call_with_player(fn, player=player)
@@ -784,11 +784,11 @@ class YoutubeGate:
         final outcome. A 429 after the start still opens the breaker.
         """
         classes = tuple(classes)
-        attempts = [(player,) for player in (players or [None])]
+        attempts = list(players or [None])
         loop = asyncio.get_running_loop()
         last_task: asyncio.Task[T] | None = None
 
-        for index, (player) in enumerate(attempts):
+        for index, player in enumerate(attempts):
             started: asyncio.Future[None] = loop.create_future()
 
             def signal() -> None:

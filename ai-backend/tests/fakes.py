@@ -25,6 +25,8 @@ class FakeClock(Clock):
         return self.t
 
     async def sleep(self, seconds: float) -> None:
+        if seconds <= 0:
+            return
         fut = asyncio.get_running_loop().create_future()
         entry = (self.t + seconds, fut)
         self._sleepers.append(entry)

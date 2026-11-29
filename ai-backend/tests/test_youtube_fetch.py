@@ -249,11 +249,11 @@ async def test_interactive_caller_promotes_a_queued_background_fetch(tmp_path):
     release = asyncio.Event()
     real = rig.svc.fetcher
 
-    async def slow(video_id: str):
+    async def slow(video_id: str, player: str | None = None):
         order.append(video_id)
         if video_id == "holdholdhol":
             await release.wait()
-        return await real(video_id)
+        return await real(video_id, player)
 
     rig.svc.fetcher = slow
     hold = asyncio.create_task(rig.svc.get("holdholdhol", INTERACTIVE))
@@ -285,6 +285,7 @@ async def test_ttl_expires_youtube_captions_but_not_an_asr_transcript(tmp_path):
 
 async def test_403_on_the_caption_url_is_a_per_video_failure_not_a_breaker_trip(tmp_path):
     rig = Rig(tmp_path, lambda req: httpx.Response(403))
+    rig.cfg.youtube.player_clients = ["web"]
     with pytest.raises(YoutubeVideoError) as first:
         await rig.svc.get(VID)
     assert first.value.reason == REASON_FORBIDDEN_MEDIA
@@ -327,6 +328,7 @@ async def test_403_on_the_watch_request_still_opens_the_breaker(tmp_path):
 
 async def test_a_video_failure_expires_and_is_fetched_again(tmp_path):
     rig = Rig(tmp_path, lambda req: httpx.Response(403))
+    rig.cfg.youtube.player_clients = ["web"]
     with pytest.raises(YoutubeVideoError):
         await rig.svc.get(VID)
     rig.db.execute("UPDATE video_holds SET until=?", [time.time() - 1])
