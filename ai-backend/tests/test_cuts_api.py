@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from tests.conftest import OTHER_TOKEN, TOKEN
+from tests.test_cuts_watched import OTHER_VID, HeldTranscript
 from tests.test_job_report import event, wait_state
 from utubot.app import create_app
 from utubot.captions.asr import make_asr
@@ -897,15 +898,73 @@ class TestCapsAndConfig:
         first = (await post_cut(cuts_env, preset="cut-demo")).json()
         second = await post_cut(cuts_env, preset="cut-no-filler")
         assert second.status_code == 200, second.text
-        cuts_env.llm.delay_s = 0.0
+        # The model build holds the seat with its delay; the transcript phase no longer does, so
+        # either cut may reach the full per-user cap first. Keep the delay so the holder yields.
         await wait_ready(cuts_env, first["request_id"])
         doc = await wait_ready(cuts_env, second.json()["request_id"])
         assert doc["state"] in ("ready", "failed")
         assert "Too many cuts" not in (doc.get("error") or "")
-        job = (await cuts_env.client.get(f"/v1/jobs/{doc['job_id']}")).json()
-        assert "in_line" in {event["stage"] for event in job["events"]}
+        # The cut that reached the cap waits in line; with the transcript phase before the seat
+        # either request may be that cut, so check both jobs for the in-line event.
+        stages: set[str] = set()
+        for rid in (first["request_id"], second.json()["request_id"]):
+            job = (
+                await cuts_env.client.get(
+                    f"/v1/jobs/{(await cuts_env.client.get(f'/v1/cuts/{rid}')).json()['job_id']}"
+                )
+            ).json()
+            stages |= {event["stage"] for event in job["events"]}
+        assert "in_line" in stages
 
-    async def test_only_a_runaway_queue_is_refused(self, cuts_env):
+    async def test_a_cut_waiting_for_transcript_frees_the_user_seat(self, cuts_env):
+        # #268: a quick cut waiting for its transcript does not occupy the user's build seat, so
+        # with the per-user cap at 1 the user's other cut builds meanwhile instead of waiting on
+        # the cut that is only waiting.
+        segs = set_transcript(cuts_env.fetcher)
+        cuts_env.llm.cut_answer = {
+            "parts": [{"from": 1, "to": 3, "label": "Start"}],
+            "summary": "s",
+            "kept_s": 15,
+        }
+        cuts_env.cfg.cuts.max_active_per_user = 1
+        # A transcript already stored for the second video: its cut needs no refresh and can build.
+        cuts_env.svc.transcripts.store_meta(
+            OTHER_VID, {"title": "T", "channel": "C", "duration_s": 60}
+        )
+        cuts_env.svc.db.execute(
+            "INSERT OR REPLACE INTO transcripts"
+            "(video_id,lang,source,text,fetched_at,segments) VALUES(?,?,?,?,?,?)",
+            [
+                OTHER_VID,
+                "en",
+                "captions",
+                " ".join(text for _, _, text in segs),
+                time.time(),
+                json.dumps(segs),
+            ],
+        )
+        # Hold the first video's transcript so its cut waits for it.
+        held = HeldTranscript(cuts_env.svc.transcripts.fetcher, VID)
+        cuts_env.svc.transcripts.fetcher = held
+        try:
+            cut1 = (await post_cut(cuts_env, preset="cut-demo")).json()["request_id"]
+            waiting = await wait_ready(cuts_env, cut1, wait_ms=6000)
+            assert waiting["state"] == "needs_transcript", waiting
+            assert cuts_env.svc.cuts._user_running.get("owner", 0) == 0, (
+                "the transcript wait holds the user seat"
+            )
+
+            cut2 = (
+                await cuts_env.client.post(
+                    f"/v1/videos/{OTHER_VID}/cuts", json={"preset": "cut-demo"}
+                )
+            ).json()["request_id"]
+            doc2 = await wait_ready(cuts_env, cut2)
+            assert doc2["state"] == "ready", doc2.get("error")
+            still = (await cuts_env.client.get(f"/v1/cuts/{cut1}")).json()
+            assert still["state"] == "needs_transcript", still
+        finally:
+            held.release.set()
         set_transcript(cuts_env.fetcher)
         cuts_env.llm.delay_s = 0.5
         cuts_env.cfg.cuts.max_active_per_user = 1
