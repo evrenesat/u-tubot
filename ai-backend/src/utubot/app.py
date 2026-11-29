@@ -1619,6 +1619,7 @@ def create_app(
             mode=body.mode,
             force=body.force,
             refetch=body.refetch,
+            rebuild=body.rebuild,
             channel_id=meta.channel_id,
         )
         return {"request_id": row["id"], "state": row["state"]}

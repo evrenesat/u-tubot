@@ -170,6 +170,13 @@ public class UtubotCutsClientTest {
     }
 
     @Test
+    public void requestCutWithRebuild_sendsRebuild() throws IOException {
+        new UtubotClient(base(), TOKEN).requestCut("abcdefghijk", "cut-skim-film", null, false, null, "quick", false, true);
+
+        assertEquals("{\"rebuild\":true,\"preset\":\"cut-skim-film\",\"mode\":\"quick\"}", mBody.get());
+    }
+
+    @Test
     public void requestCutAwaitingThePrompt_sendsAwaitPrompt() throws IOException {
         new UtubotClient(base(), TOKEN).requestCut("abcdefghijk", null, null, true, null);
 

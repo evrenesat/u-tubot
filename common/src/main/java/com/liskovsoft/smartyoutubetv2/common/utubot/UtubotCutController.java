@@ -136,7 +136,12 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         updateEndingTime();
 
         if (item != null && item.videoId != null && UtubotSettings.instance(getContext()).isConfigured()) {
-            // A film names its release in the meta (the backend knows its id only from it); a YouTube video needs none
+            // A film names its release in the meta (the backend knows its id only from it); a YouTube video needs none. The release
+            // is remembered so a ready cut of it opens in the film player later (the notice and the inbox only know its id)
+            if (item.isFilm()) {
+                new UtubotFilmReleases(getContext()).remember(item.film, System.currentTimeMillis());
+            }
+
             UtubotManager.instance(getContext()).followCuts(item.videoId, item.isFilm() ? UtubotMeta.from(item) : null, this);
         }
     }

@@ -30,6 +30,8 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Entry;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStreamPick;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamLength;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMenu;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
@@ -69,6 +71,8 @@ public class FilmDetailsActivity extends Activity {
     private View mSelectedEpisodeCard;
     private Episode mEpisode;
     private List<Stream> mStreams = new ArrayList<>();
+    /** The stream the viewer picked (in the list or in the Cuts question); Play and Cuts both use it, else the best one */
+    private Stream mChosen;
     private LinearLayout mContent;
     private LinearLayout mEpisodeSlot;
     private LinearLayout mSeasonSlot;
@@ -432,6 +436,7 @@ public class FilmDetailsActivity extends Activity {
 
     private void loadStreams() {
         mStreams = new ArrayList<>();
+        mChosen = null;
         mStreamList.removeAllViews();
         mPlay.setEnabled(false);
         mPlay.setText("Loading...");
@@ -489,7 +494,10 @@ public class FilmDetailsActivity extends Activity {
 
         for (int i = 0; i < streams.size(); i++) {
             Stream stream = streams.get(i);
-            mStreamList.addView(FilmsUi.streamRow(this, stream, i == 0 && !stream.isUncached(), mDevice, v -> play(stream)));
+            mStreamList.addView(FilmsUi.streamRow(this, stream, i == 0 && !stream.isUncached(), mDevice, v -> {
+                mChosen = stream.isUncached() ? mChosen : stream;
+                play(stream);
+            }));
         }
 
         if (anyCached && !mFocusEpisode) {
@@ -520,7 +528,7 @@ public class FilmDetailsActivity extends Activity {
     }
 
     private void playBest() {
-        Stream best = firstCached();
+        Stream best = mChosen != null ? mChosen : firstCached();
 
         if (best != null) {
             play(best);
@@ -534,12 +542,11 @@ public class FilmDetailsActivity extends Activity {
             return;
         }
 
-        int from = Math.max(0, mStreams.indexOf(chosen));
         List<Stream> streams = new ArrayList<>(mStreams);
         UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
 
         mIo.execute(() -> {
-            Stream pick = UtubotRealDebridClient.firstPlayable(streams, from, client::resolvesToPlaceholder,
+            Stream pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesToPlaceholder,
                     () -> mHandler.post(() -> Toast.makeText(this, R.string.utubot_films_not_cached, Toast.LENGTH_SHORT).show()));
 
             mHandler.post(() -> {
@@ -617,19 +624,92 @@ public class FilmDetailsActivity extends Activity {
     }
 
     /**
-     * The cut picker of the best stream, before anything plays: a ready cut starts the film with it. The length the backend builds a cut
-     * for is the one the player saw last for this title, else the runtime the catalogue lists (the cut then applies within the film
-     * tolerance).
+     * The cut picker for the stream Play will use: the viewer's choice, else the best stream, resolved by the same rule as Play
+     * ({@link UtubotFilmStreamPick}). With no choice yet the viewer is asked which stream, the one Play would use first. A ready cut starts
+     * the film with it. The length the cut is built for is the one this release showed before, else its file's own header, else the
+     * catalogue's runtime.
      */
     private void openCuts() {
         if (firstCached() == null || mItem == null) {
             return;
         }
 
-        UtubotFilmPlay film = newFilm(firstCached());
-        Entry entry = mProgress.get(videoId());
-        film.setReleaseDurationMs(entry != null && entry.durationMs > 0 ? entry.durationMs : UtubotFilmsCatalog.runtimeMs(mItem.runtime));
-        UtubotMenu.showCuts(this, Video.fromFilm(film));
+        if (mChosen != null) {
+            cutsFor(mChosen);
+            return;
+        }
+
+        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
+        List<Stream> streams = new ArrayList<>(mStreams);
+
+        mIo.execute(() -> {
+            Stream playsNow = UtubotFilmStreamPick.resolve(streams, null, client::resolvesToPlaceholder, null);
+
+            mHandler.post(() -> {
+                if (!mDestroyed) {
+                    askStreamForCuts(playsNow);
+                }
+            });
+        });
+    }
+
+    private void askStreamForCuts(Stream playsNow) {
+        List<Stream> cached = new ArrayList<>();
+
+        for (Stream stream : mStreams) {
+            if (!stream.isUncached()) {
+                cached.add(stream);
+            }
+        }
+
+        if (cached.isEmpty()) {
+            return;
+        }
+
+        String[] labels = new String[cached.size()];
+        int[] selected = {Math.max(0, cached.indexOf(playsNow))};
+
+        for (int i = 0; i < labels.length; i++) {
+            labels[i] = cached.get(i).chipsLine() + (i == selected[0] ? "  (Play uses this)" : "");
+        }
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Cuts for which stream?")
+                .setSingleChoiceItems(labels, selected[0], (dialog, which) -> selected[0] = which)
+                .setPositiveButton("Cuts for this stream", (dialog, which) -> {
+                    mChosen = cached.get(selected[0]);
+                    cutsFor(mChosen);
+                })
+                .setNegativeButton(R.string.utubot_films_uncached_cancel, null)
+                .show();
+    }
+
+    private void cutsFor(Stream chosen) {
+        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
+        List<Stream> streams = new ArrayList<>(mStreams);
+
+        mIo.execute(() -> {
+            Stream pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesToPlaceholder, null);
+
+            if (pick == null) {
+                mHandler.post(() -> Toast.makeText(this, R.string.utubot_films_none_cached, Toast.LENGTH_LONG).show());
+                return;
+            }
+
+            UtubotFilmPlay film = newFilm(pick);
+            long length = UtubotStreamLength.resolve(new UtubotStreamLength.Known(this).get(film.videoId()), pick.url,
+                    UtubotFilmsCatalog.runtimeMs(mItem.runtime), UtubotStreamLength.platformProbe());
+            film.setReleaseDurationMs(length);
+
+            mHandler.post(() -> {
+                if (mDestroyed) {
+                    return;
+                }
+
+                mChosen = pick; // Play now plays this very stream
+                UtubotMenu.showCuts(this, Video.fromFilm(film));
+            });
+        });
     }
 
     @Override
