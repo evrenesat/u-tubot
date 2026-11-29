@@ -242,13 +242,13 @@ class Services:
     updates: UpdatesStatus
     artifacts: ArtifactCache
     ledger: LedgerService
-     user_providers: UserProviders
-     userservices: UserServices
-     device_reports: Any = None
-     device_settings: Any = None
-     secrets: Any = None
-     stremio_transport: Any = None
-     build: buildinfo.Build = field(default_factory=buildinfo.detect)
+    user_providers: UserProviders
+    userservices: UserServices
+    device_reports: Any = None
+    device_settings: Any = None
+    secrets: Any = None
+    stremio_transport: Any = None
+    build: buildinfo.Build = field(default_factory=buildinfo.detect)
 
 
 def build_services(
@@ -349,12 +349,12 @@ def build_services(
         updates=UpdatesStatus(cfg, github_transport),
         artifacts=ArtifactCache(db, transcripts, content, assessor, archive),
         ledger=ledger,
-         user_providers=user_providers,
-         secrets=secret_store,
-         device_reports=DeviceReports(cfg.reports, db),
-         stremio_transport=stremio_transport,
-         userservices=userservices,
-     )
+        user_providers=user_providers,
+        secrets=secret_store,
+        device_reports=DeviceReports(cfg.reports, db),
+        stremio_transport=stremio_transport,
+        userservices=userservices,
+    )
 
 
 def error(status: int, message: str) -> JSONResponse:
