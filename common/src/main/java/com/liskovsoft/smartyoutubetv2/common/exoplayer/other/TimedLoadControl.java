@@ -1,20 +1,29 @@
 package com.liskovsoft.smartyoutubetv2.common.exoplayer.other;
 
+import android.os.SystemClock;
+import android.util.Log;
+
 import com.google.android.exoplayer2.LoadControl;
 import com.google.android.exoplayer2.Renderer;
 import com.google.android.exoplayer2.source.TrackGroupArray;
 import com.google.android.exoplayer2.trackselection.TrackSelectionArray;
 import com.google.android.exoplayer2.upstream.Allocator;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.LoadHolds;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
 
 /**
  * The player's load control, whose decisions not to load are told to the timing of video starts (see LoadHolds)
  */
 final class TimedLoadControl implements LoadControl {
+    private static final String TAG = TimedLoadControl.class.getSimpleName();
+    private static final long MEMORY_LOG_PERIOD_MS = 30_000;
     private final LoadControl mLoadControl;
+    private final long mCapBytes;
+    private long mLastMemoryLogMs;
 
-    TimedLoadControl(LoadControl loadControl) {
+    TimedLoadControl(LoadControl loadControl, long capBytes) {
         mLoadControl = loadControl;
+        mCapBytes = capBytes;
     }
 
     @Override
@@ -45,7 +54,7 @@ final class TimedLoadControl implements LoadControl {
 
     @Override
     public long getBackBufferDurationUs() {
-        return mLoadControl.getBackBufferDurationUs();
+        return LoadBudget.backBufferUs(mLoadControl.getBackBufferDurationUs(), mLoadControl.getAllocator().getTotalBytesAllocated(), mCapBytes);
     }
 
     @Override
@@ -55,8 +64,11 @@ final class TimedLoadControl implements LoadControl {
 
     @Override
     public boolean shouldContinueLoading(long bufferedDurationUs, float playbackSpeed) {
-        boolean isLoading = mLoadControl.shouldContinueLoading(bufferedDurationUs, playbackSpeed);
-        LoadHolds.onDecision(isLoading, bufferedDurationUs, mLoadControl.getAllocator().getTotalBytesAllocated());
+        long allocated = mLoadControl.getAllocator().getTotalBytesAllocated();
+        boolean isLoading = LoadBudget.allowsLoading(mLoadControl.shouldContinueLoading(bufferedDurationUs, playbackSpeed), allocated, mCapBytes,
+                bufferedDurationUs);
+        LoadHolds.onDecision(isLoading, bufferedDurationUs, allocated);
+        logMemory(bufferedDurationUs, allocated);
 
         return isLoading;
     }
@@ -64,5 +76,24 @@ final class TimedLoadControl implements LoadControl {
     @Override
     public boolean shouldStartPlayback(long bufferedDurationUs, float playbackSpeed, boolean rebuffering) {
         return mLoadControl.shouldStartPlayback(bufferedDurationUs, playbackSpeed, rebuffering);
+    }
+
+    /**
+     * The buffer and the heap, now and then, so a report tells whether memory was short when the player stalled or died
+     */
+    private void logMemory(long bufferedDurationUs, long allocated) {
+        long now = SystemClock.elapsedRealtime();
+
+        if (now - mLastMemoryLogMs < MEMORY_LOG_PERIOD_MS) {
+            return;
+        }
+
+        mLastMemoryLogMs = now;
+        Runtime runtime = Runtime.getRuntime();
+        String detail = "bufferedMs=" + bufferedDurationUs / 1000 + " bufferMb=" + allocated / LoadBudget.MIB
+                + " capMb=" + mCapBytes / LoadBudget.MIB + " heapMb=" + (runtime.totalMemory() - runtime.freeMemory()) / LoadBudget.MIB
+                + " heapMaxMb=" + runtime.maxMemory() / LoadBudget.MIB;
+        Log.d(TAG, detail);
+        UtubotPlayerLog.event("player.memory", detail);
     }
 }

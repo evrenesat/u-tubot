@@ -29,6 +29,7 @@ import java.util.UUID;
 
 public class ExoPlayerInitializer {
     private final int mMaxBufferBytes;
+    private final long mBufferCapBytes;
     private final PlayerData mPlayerData;
     private final PlayerTweaksData mPlayerTweaksData;
     private VolumeBooster mVolumeBooster;
@@ -45,6 +46,7 @@ public class ExoPlayerInitializer {
         // If ram is too big, bigger then max int value DeviceRam will return a negative number...
         // use 196MB as that can only happens if device has more than 17GB of RAM, so 196 is enough and safe
         // https://github.com/yuliskov/SmartYouTubeTV/issues/532
+        mBufferCapBytes = LoadBudget.capBytes(deviceRam, Runtime.getRuntime().maxMemory());
         mMaxBufferBytes = deviceRam <= 0 ? 196_000_000 : (int)(deviceRam / 18);
     }
 
@@ -56,7 +58,7 @@ public class ExoPlayerInitializer {
 
         // Old initializer. Its decisions not to load are timed in video starts (see VideoStarts).
         SimpleExoPlayer player = ExoPlayerFactory.newSimpleInstance(context, renderersFactory, trackSelector,
-                new TimedLoadControl(loadControl));
+                new TimedLoadControl(loadControl, mBufferCapBytes));
 
         // New initializer
         //SimpleExoPlayer player = ExoPlayerFactory.newSimpleInstance(

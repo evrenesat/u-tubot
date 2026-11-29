@@ -19,6 +19,7 @@ import com.google.android.exoplayer2.source.sabr.parser.exceptions.UnknownPartEr
 import com.google.android.exoplayer2.source.sabr.parser.parts.PoTokenStatusSabrPart.PoTokenStatus;
 import com.google.android.exoplayer2.upstream.HttpDataSource.HttpDataSourceException;
 import com.google.android.exoplayer2.util.MimeTypes;
+import com.google.android.exoplayer2.ExoPlaybackException;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
@@ -92,6 +93,10 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
     /**
      * The last long stall (see isRepeatedStall)
      */
+    private static final int FILM_RETRIES = 2;
+    private String mFilmErrorVideoId;
+    private int mFilmRetries;
+    private String mFilmStallVideoId;
     private String mStallVideoId;
     private long mStallTimeMs;
     /**
@@ -115,9 +120,7 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
     @Override
     public void onEngineError(int type, int rendererIndex, Throwable error) {
         if (getVideo() != null && getVideo().isFilm()) {
-            // The YouTube fixes (other client, other format) do not apply to a direct stream
-            Log.e(TAG, "Film stream error: %s", type);
-            MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_stream_error);
+            onFilmError(type, rendererIndex, error);
             return;
         }
 
@@ -136,9 +139,63 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
         }
     }
 
+    /**
+     * The YouTube fixes (other client, other format) do not apply to a direct stream. A source error (a refused or dropped connection,
+     * an expired link) opens the same stream again at the same place, {@link #FILM_RETRIES} times; then the viewer is told and stays
+     * in the player to pick another stream.
+     */
+    private void onFilmError(int type, int rendererIndex, Throwable error) {
+        Log.e(TAG, "Film stream error: %s", type);
+        PlayerFailure failure = newFailure(PlayerFailure.KIND_ENGINE_ERROR).engineError(type, rendererIndex, error);
+        String videoId = getVideo().videoId;
+
+        if (!Helpers.equals(videoId, mFilmErrorVideoId)) {
+            mFilmErrorVideoId = videoId;
+            mFilmRetries = 0;
+        }
+
+        try {
+            if (type == ExoPlaybackException.TYPE_SOURCE && mFilmRetries < FILM_RETRIES) {
+                mFilmRetries++;
+                failure.action("film_retry " + mFilmRetries + "/" + FILM_RETRIES).action("reload_video");
+                mVideoLoaderController.reloadVideo();
+            } else {
+                failure.action("film_error_shown");
+                MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_stream_error);
+            }
+        } finally {
+            failure.record();
+        }
+    }
+
+    /**
+     * A film's stream is read as it plays: a slow link or a big file makes the player wait, and that is not a failure to reload from
+     * (a reload empties the buffer and starts the file again). Logged with the numbers; the viewer is told once.
+     */
+    private void onFilmStall() {
+        PlayerFailure failure = newFailure(PlayerFailure.KIND_STALL);
+        FormatAttempts.addStallDetails(failure, getPlayer().getPositionMs());
+        Runtime runtime = Runtime.getRuntime();
+        failure.detail("heapMb", (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024))
+                .detail("heapMaxMb", runtime.maxMemory() / (1024 * 1024))
+                .action("film_stall_kept");
+
+        if (!Helpers.equals(getVideo().videoId, mFilmStallVideoId)) {
+            mFilmStallVideoId = getVideo().videoId;
+            MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_stream_slow);
+        }
+
+        failure.record();
+    }
+
     @Override
     public void onLongBuffering() {
         if (getPlayer() == null) {
+            return;
+        }
+
+        if (getVideo() != null && getVideo().isFilm()) {
+            onFilmStall();
             return;
         }
 
