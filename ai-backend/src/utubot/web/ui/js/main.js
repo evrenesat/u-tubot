@@ -103,6 +103,11 @@ async function renderRoute() {
     cleanup = await more.render(view, { routes: ROUTES.filter((r) => !r.primary && !r.hidden && allowed(r)) });
     return;
   }
+  // With settings sync on, the filter settings live on one page: Settings, Filters.
+  if (path === "filters" && session.settingsSync) {
+    location.hash = "#/settings/p/filters";
+    return;
+  }
   const route = ROUTES.find((r) => r.path === path && allowed(r));
   if (!route) {
     location.hash = "#/home";

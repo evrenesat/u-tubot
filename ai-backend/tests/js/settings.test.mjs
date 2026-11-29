@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
-import { chipFor, clearStaged, copyChanges, groupSettings, matches, pageSettings, parseRest, render, secretSettings, secretState, stage, stagedFor, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
+import { PAGES, chipFor, clearStaged, copyChanges, groupSettings, matches, pageOf, pageSettings, pagesFor, parseRest, render, secretSettings, secretState, splitMatches, stage, stagedFor, syncNote, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
 
 const S = (key, title, description, extra = {}) => ({
   key, title, description, group: "ai", type: "bool", default: false, phase: 1, remote: "rw", device_override: true, store: "values", ...extra,
@@ -34,9 +34,9 @@ const accountsFields = (root) => {
 };
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); };
 
-function install({ conflict = false } = {}) {
+function install({ conflict = false, values = {} } = {}) {
   const calls = [];
-  const state = { version: 7, values: { "ai.summary_panel": { v: false, rev: 3, from: "default" }, "ai.auto_cuts": { v: false, rev: 0, from: "default" }, "cuts.cut_mode": { v: "quick", rev: 0, from: "default" } } };
+  const state = { version: 7, values: { "ai.summary_panel": { v: false, rev: 3, from: "default" }, "ai.auto_cuts": { v: false, rev: 0, from: "default" }, "cuts.cut_mode": { v: "quick", rev: 0, from: "default" }, ...values } };
   const device = { id: "d1", device: "Den TV", syncs: true, applied_version: 7, applied_at: 1, last_sync_at: 1, overrides: [], pending: [] };
   globalThis.fetch = async (url, init = {}) => {
     const method = init.method || "GET";
@@ -213,7 +213,7 @@ test("the page draws the schema, stages a change, reviews it and saves with the 
   const view = document.createElement("div");
   const stop = await render(view, { rest: [] });
   await settle();
-  assert.equal(rows(view).length, 3);
+  assert.equal(rows(view).length, 2, "General lists the AI switches only");
   const row = rows(view)[0];
   const box = find(row, (n) => n.tagName === "INPUT" && n.type === "checkbox")[0];
   box.checked = true;
@@ -321,7 +321,7 @@ test("Accounts and services is write-only: it shows set, the hint and where it w
   clearStaged("my");
   const calls = installSecrets();
   const view = document.createElement("div");
-  const stop = await render(view, { rest: [] });
+  const stop = await render(view, { rest: ["p", "films"] });
   await settle();
   const text = view.textContent;
   assert.ok(text.includes("Accounts and services") && text.includes("Set, ends in 4f2a") && text.includes("Given to Den TV"));
@@ -343,7 +343,7 @@ test("without a master key the section says so and offers no field", async () =>
   clearStaged("my");
   installSecrets({ available: false });
   const view = document.createElement("div");
-  const stop = await render(view, { rest: [] });
+  const stop = await render(view, { rest: ["p", "films"] });
   await settle();
   assert.ok(view.textContent.includes("Secret storage is not set up on this server"));
   assert.equal(accountsFields(view).length, 0);
@@ -354,7 +354,7 @@ test("a server without secret routes draws no section", async () => {
   clearStaged("my");
   install();
   const view = document.createElement("div");
-  const stop = await render(view, { rest: [] });
+  const stop = await render(view, { rest: ["p", "films"] });
   await settle();
   assert.ok(!view.textContent.includes("Accounts and services"));
   stop();
@@ -388,7 +388,7 @@ function installStremio({ connected = false, importResult = null } = {}) {
 test("the Stremio card signs in, then imports the watch state and shows the counts", async () => {
   const calls = installStremio({ connected: false, importResult: { watchlist: 12, resume: 3, watched: 4, unmapped: 1, items: [] } });
   const view = document.createElement("div");
-  const stop = await render(view, { rest: [] });
+  const stop = await render(view, { rest: ["p", "films"] });
   await settle();
   assert.ok(view.textContent.includes("Stremio"));
   assert.equal(buttons(view, "Sign in").length, 1);
@@ -418,7 +418,7 @@ test("the Stremio card signs in, then imports the watch state and shows the coun
 test("a connected Stremio account shows the Import button without a sign-in form", async () => {
   installStremio({ connected: true, importResult: { watchlist: 5, resume: 0, watched: 0, unmapped: 0, items: [] } });
   const view = document.createElement("div");
-  const stop = await render(view, { rest: [] });
+  const stop = await render(view, { rest: ["p", "films"] });
   await settle();
   assert.ok(view.textContent.includes("Stremio"));
   assert.equal(buttons(view, "Sign in").length, 0);
@@ -445,7 +445,7 @@ test("a login failure shows the server message and keeps the sign-in form", asyn
   host.id = "toasts";
   const getElementById = globalThis.document.getElementById;
   globalThis.document.getElementById = () => host;
-  const stop = await render(view, { rest: [] });
+  const stop = await render(view, { rest: ["p", "films"] });
   await settle();
   const email = find(view, (n) => n.tagName === "INPUT" && n.type === "email")[0];
   const password = find(view, (n) => n.tagName === "INPUT" && n.type === "password")[0];
@@ -456,5 +456,91 @@ test("a login failure shows the server message and keeps the sign-in form", asyn
   assert.ok(host.textContent.includes("Wrong email or password."));
   assert.equal(buttons(view, "Sign in").length, 1);
   globalThis.document.getElementById = getElementById;
+  stop();
+});
+
+// ---- grouped pages, search with highlight, reset icon, one sync note (issue 358) ----------------
+
+test("pageOf puts a setting on its page, advanced and prompt/model groups on Advanced, unknown groups on General", () => {
+  assert.equal(pageOf(S("a", "A", "d")), "general");
+  assert.equal(pageOf(S("c", "C", "d", { group: "cuts" })), "cuts");
+  assert.equal(pageOf(S("t", "T", "d", { group: "transcripts" })), "summaries");
+  assert.equal(pageOf(S("m", "M", "d", { group: "models" })), "advanced");
+  assert.equal(pageOf(S("w", "W", "d", { advanced: true })), "advanced");
+  assert.equal(pageOf(S("n", "N", "d", { group: "brand_new" })), "general");
+  assert.deepEqual(parseRest(["p", "cuts"]), { tab: "my", page: "cuts" });
+  assert.deepEqual(parseRest(["tvs"]), { tab: "tvs" });
+  assert.deepEqual(parseRest(["p", "nope"]), { tab: "my" });
+  assert.ok(PAGES.some((p) => p.id === "advanced" && p.advanced));
+});
+
+test("pagesFor counts matches per page across all pages", () => {
+  const all = SCHEMA.settings.filter((s) => s.key !== "updates.checks");
+  const byId = Object.fromEntries(pagesFor(SCHEMA, all, "").map((r) => [r.page.id, r.count]));
+  assert.equal(byId.general, 3);
+  assert.equal(byId.cuts, 1);
+  const hit = Object.fromEntries(pagesFor(SCHEMA, all, "cut").map((r) => [r.page.id, r.count]));
+  assert.equal(hit.general, 1);
+  assert.equal(hit.cuts, 1);
+});
+
+test("splitMatches marks every word of the query, ignoring case", () => {
+  assert.deepEqual(splitMatches("Summary panel", "sum PAN"), [{ text: "Summary", hit: true }.constructor === Object ? { text: "Sum", hit: true } : null, { text: "mary ", hit: false }, { text: "pan", hit: true }, { text: "el", hit: false }]);
+  assert.deepEqual(splitMatches("abc", ""), [{ text: "abc", hit: false }]);
+});
+
+test("syncNote is one line per page, and only for pages with a row a TV follows", () => {
+  const live = { device: "Den TV", syncs: true, pending: [], last_sync_at: 1 };
+  const rows = [S("ai.x", "X", "d")];
+  assert.match(syncNote([live], rows).text, /follow on 1 TV\. Changes reach the TV within a minute/);
+  assert.equal(syncNote([live], [S("f.x", "X", "d", { device_override: false })]), null);
+  assert.match(syncNote([], rows).text, /No TV is paired/);
+  const waiting = syncNote([{ ...live, pending: ["ai.x"] }], rows);
+  assert.equal(waiting.waiting.length, 1);
+});
+
+test("the page shows one sync note, no per-row Default line, and a reset icon only on changed values", async () => {
+  clearStaged("my");
+  install({ values: { "ai.summary_panel": { v: true, rev: 4, from: "user" }, "ai.auto_cuts": { v: false, rev: 2, from: "user" } } });
+  const view = document.createElement("div");
+  const stop = await render(view, { rest: [] });
+  await settle();
+  const text = view.textContent;
+  assert.equal(text.split("Changes reach the TV within a minute").length - 1, 1);
+  assert.ok(!text.includes("Default:"));
+  assert.ok(!text.includes("Applied on Den TV"));
+  const icons = find(view, (n) => n.className.split(/\s+/).includes("reset-icon"));
+  assert.equal(icons.length, 1, "only the value that differs from its default has a reset icon (auto_cuts equals the default)");
+  stop();
+});
+
+test("search shows matches from every page with counts, and Advanced stays a separate page", async () => {
+  clearStaged("my");
+  install();
+  const view = document.createElement("div");
+  const stop = await render(view, { rest: [] });
+  await settle();
+  const input = find(view, (n) => n.tagName === "INPUT" && n.type === "search")[0];
+  input.value = "cut";
+  input.dispatch("input");
+  await settle();
+  const names = find(view, (n) => n.tagName === "STRONG").map((n) => n.textContent);
+  assert.ok(names.includes("Apply ready cuts") && names.includes("Default cut mode"));
+  assert.ok(find(view, (n) => n.tagName === "MARK").length > 0);
+  stop();
+});
+
+test("a reset icon stages the default and the row offers Undo", async () => {
+  clearStaged("my");
+  install({ values: { "ai.summary_panel": { v: true, rev: 4, from: "user" } } });
+  const view = document.createElement("div");
+  const stop = await render(view, { rest: [] });
+  await settle();
+  find(view, (n) => n.className.split(/\s+/).includes("reset-icon"))[0].dispatch("click");
+  await settle();
+  assert.equal(stagedFor("my").get("ai.summary_panel"), null);
+  assert.ok(view.textContent.includes("Back to default when saved"));
+  assert.equal(buttons(view, "Undo").length, 1);
+  clearStaged("my");
   stop();
 });

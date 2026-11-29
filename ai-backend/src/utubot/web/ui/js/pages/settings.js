@@ -1,6 +1,6 @@
 import { api, ApiError, session } from "../api.js";
-import { h, mount } from "../dom.js";
-import { button, card, chipEditor, empty, errorText, every, fmtAgo, fmtTime, note, numberInput, pill, segmented, select, slider, switchRow, textInput, toast } from "../components.js";
+import { h, icon, mount } from "../dom.js";
+import { button, card, chipEditor, empty, errorText, every, fmtAgo, fmtTime, note, numberInput, pill, select, textInput, toast } from "../components.js";
 
 // The Settings page (ai/WEB_SETTINGS_PLAN.md, section 5): every setting from the schema, the TVs' own
 // values, a review before saving and the History. Nothing here names a setting: the page draws what
@@ -60,6 +60,59 @@ export function pageSettings(schema, values) {
   return schema.settings.filter((s) => (s.phase || 1) <= MAX_PHASE && s.scope !== "device" && s.remote === "rw" && s.type !== "secret" && values && s.key in values);
 }
 
+// The short pages. A setting lands on the page that lists its schema group; a setting flagged `advanced`
+// and the groups of the Advanced page (prompts, models) land there; a group no page lists falls back to
+// General, so a new schema group never disappears.
+export const PAGES = [
+  { id: "general", title: "General", groups: ["ai", "updates"] },
+  { id: "films", title: "Films and Stremio", groups: ["accounts"], stremio: true },
+  { id: "cuts", title: "Director's cuts", groups: ["cuts"] },
+  { id: "summaries", title: "Summaries and captions", groups: ["summaries", "transcripts"] },
+  { id: "filters", title: "Filters", groups: ["filters"] },
+  { id: "advanced", title: "Advanced", groups: ["prompts", "models"], advanced: true },
+];
+export const TVS_PAGE = "tvs";
+const FALLBACK_PAGE = "general";
+
+export function pageOf(setting) {
+  if (setting.advanced) return "advanced";
+  const page = PAGES.find((p) => p.groups.includes(setting.group));
+  return page ? page.id : FALLBACK_PAGE;
+}
+
+// Settings per page, each page split by schema group, for a search query (empty = everything).
+export function pagesFor(schema, settings, query) {
+  const out = [];
+  for (const page of PAGES) {
+    const groups = [];
+    for (const g of [...schema.groups].sort((a, b) => a.order - b.order)) {
+      const rows = settings.filter((s) => s.group === g.id && pageOf(s) === page.id && matches(s, query));
+      if (rows.length) groups.push({ group: g, rows });
+    }
+    out.push({ page, groups, count: groups.reduce((n, g) => n + g.rows.length, 0) });
+  }
+  return out;
+}
+
+// Cut text into pieces so the words of a query can be shown marked.
+export function splitMatches(text, query) {
+  const value = String(text || "");
+  const words = String(query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [{ text: value, hit: false }];
+  const lower = value.toLowerCase();
+  const hit = new Array(value.length).fill(false);
+  for (const word of words) {
+    for (let at = lower.indexOf(word); at !== -1; at = lower.indexOf(word, at + word.length)) hit.fill(true, at, at + word.length);
+  }
+  const pieces = [];
+  for (let i = 0; i < value.length; i++) {
+    const last = pieces[pieces.length - 1];
+    if (last && last.hit === hit[i]) last.text += value[i];
+    else pieces.push({ text: value[i], hit: hit[i] });
+  }
+  return pieces;
+}
+
 export function groupSettings(schema, settings, query) {
   const groups = [];
   for (const g of [...schema.groups].sort((a, b) => a.order - b.order)) {
@@ -75,6 +128,22 @@ export function chipFor(device, key, ownValue, fmt, since = 1) {
   if (device.overrides.includes(key)) return { kind: "", text: device.device + " has its own value: " + fmt(ownValue), own: true };
   if (device.pending.includes(key)) return { kind: "warn", text: "Waiting for " + device.device + " (last seen " + fmtAgo(device.last_sync_at) + ")" };
   return { kind: "ok", text: "Applied on " + device.device + ", " + fmtAgo(device.applied_at || device.last_sync_at) };
+}
+
+export function cannotSync(device, setting) {
+  return !device.syncs || (device.schema_version || 1) < (setting.since || 1);
+}
+
+// The one line per page about TV sync, or null when no row of the page reaches a TV.
+export function syncNote(devices, rows) {
+  const synced = rows.filter((s) => s.device_override);
+  if (!synced.length) return null;
+  const live = devices.filter((d) => d.syncs);
+  if (!devices.length) return { text: "No TV is paired yet. These settings reach a TV once you pair one.", waiting: [] };
+  if (!live.length) return { text: "Your TV cannot sync yet. Update the app on it.", waiting: [] };
+  const count = live.length === 1 ? "1 TV" : live.length + " TVs";
+  const waiting = live.filter((d) => synced.some((s) => d.pending.includes(s.key))).map((d) => "Waiting for " + d.device + " (last seen " + fmtAgo(d.last_sync_at) + ")");
+  return { text: "These settings follow on " + count + ". Changes reach the TV within a minute.", waiting };
 }
 
 // What to stage on a TV so that it matches another TV: only keys a TV may hold its own value of, only the
@@ -122,22 +191,30 @@ export function parseRest(rest) {
   const [first, second] = rest || [];
   if (first === "history") return { tab: "history" };
   if (first === "tv" && second) return { tab: "tv", id: second };
+  if (first === TVS_PAGE) return { tab: "tvs" };
+  if (first === "p" && PAGES.some((p) => p.id === second)) return { tab: "my", page: second };
   if (first && first.includes(".")) return { tab: "my", focus: first };
   return { tab: "my" };
 }
 
 // ---- controls -------------------------------------------------------------------------------
 
+function toggle(label, checked, onChange, disabled) {
+  const input = h("input", { type: "checkbox", checked: !!checked, role: "switch", "aria-label": label });
+  input.disabled = !!disabled;
+  input.addEventListener("change", () => onChange(input.checked));
+  return h("label", { class: "switch-row compact" }, input, h("span", { class: "switch-ui", "aria-hidden": "true" }));
+}
+
+// `el` sits to the right of the label on a wide screen; `wide` controls get a line of their own.
 function control(setting, value, onChange, disabled) {
   switch (setting.type) {
-    case "bool": {
-      const row = switchRow(setting.title, setting.description, value, onChange);
-      row.input.disabled = !!disabled;
-      return { el: row, inline: true };
-    }
+    case "bool":
+      return { el: toggle(setting.title, value, onChange, disabled) };
     case "int": {
       const input = numberInput(value, { min: setting.min, max: setting.max, step: setting.step || 1 });
       input.disabled = !!disabled;
+      input.setAttribute("aria-label", setting.title);
       input.addEventListener("input", () => {
         const n = Math.round(Number(input.value));
         if (input.value !== "" && Number.isFinite(n)) onChange(Math.min(setting.max, Math.max(setting.min, n)));
@@ -152,35 +229,48 @@ function control(setting, value, onChange, disabled) {
         return btn;
       });
       const unit = setting.unit ? h("span", { class: "muted", text: setting.unit }) : null;
-      return { el: h("div", { class: "row nowrap" }, input, unit), extra: presets.length ? h("div", { class: "row" }, presets) : null };
+      return { el: h("div", { class: "row nowrap set-number" }, input, unit), extra: presets.length ? h("div", { class: "row" }, presets) : null };
     }
     case "float": {
-      const wrap = slider({ label: setting.title, value, min: setting.min, max: setting.max, step: setting.step || 0.05, format: (v) => Number(v).toFixed(2), hint: setting.description, onChange });
-      return { el: wrap, inline: true };
+      const out = h("output", { class: "slider-value", text: Number(value).toFixed(2) });
+      const input = h("input", { type: "range", min: setting.min, max: setting.max, step: setting.step || 0.05, value, "aria-label": setting.title });
+      input.disabled = !!disabled;
+      input.addEventListener("input", () => {
+        out.textContent = Number(input.value).toFixed(2);
+        onChange(Number(input.value));
+      });
+      return { el: h("div", { class: "set-range" }, input, out) };
     }
     case "enum": {
       // option values are text in a select; choices may be numbers (minutes), so map back to the typed value
       const choices = setting.choices.map((c) => ({ value: String(c.value), label: c.label }));
       const sel = select(choices, String(value), (text) => onChange(setting.choices.find((c) => String(c.value) === text).value));
       sel.disabled = !!disabled;
+      sel.setAttribute("aria-label", setting.title);
       return { el: sel };
     }
     case "list": {
       const editor = chipEditor(value || [], { placeholder: "Add", onChange: (items) => onChange([...items]), max: setting.max_items });
-      return { el: editor };
+      return { el: editor, wide: true };
     }
     case "model":
     case "prompt": {
       const [href, label] = LINKED_PAGES[setting.type];
-      return { el: h("div", { class: "row" }, h("strong", { text: String(value || "default") }), h("a", { href, text: "Change on the " + label + " page" })) };
+      return { el: h("div", { class: "set-linked" }, h("strong", { text: String(value || "default") }), h("a", { href, text: "Change on " + label })) };
     }
     default: {
       const input = textInput(value, { maxlength: setting.max_len });
       input.disabled = !!disabled;
+      input.setAttribute("aria-label", setting.title);
       input.addEventListener("input", () => onChange(input.value));
       return { el: input };
     }
   }
+}
+
+// Text with the words of the search shown marked.
+function marked(text, query) {
+  return splitMatches(text, query).map((piece) => (piece.hit ? h("mark", { text: piece.text }) : piece.text));
 }
 
 // ---- the page -------------------------------------------------------------------------------
@@ -233,47 +323,58 @@ export async function render(view, { rest = [] } = {}) {
   }
 
   // ---- rows
+  // One line: label and help on the left, the control and (only when the value differs from the default)
+  // a reset icon on the right. A TV badge appears only when a TV has its own value or cannot take the key.
   function row(s, { base, from, scope, disabled }) {
     const map = stagedFor(scope);
     const isStaged = map.has(s.key);
     const shown = isStaged && map.get(s.key) !== null ? map.get(s.key) : base;
-    const metaHost = h("div", { class: "set-meta" });
+    const resetHost = h("span", { class: "set-reset" });
+    const stateHost = h("div", { class: "set-state" });
+    const el = h("div", { class: "set-row t-" + s.type, id: "set-" + s.key, dataset: { key: s.key } });
     const onChange = (v) => {
       stage(map, s.key, v, base);
+      el.classList[map.has(s.key) ? "add" : "remove"]("dirty");
       drawBar();
       drawMeta();
     };
     function drawMeta() {
       const resetting = map.has(s.key) && map.get(s.key) === null;
+      const own = (scope === "my" && from === "user") || (scope !== "my" && from === "device");
+      const defaultText = s.default !== undefined && s.default !== "" ? fmtValue(s, s.default) : "the default";
+      const label = scope === "my" ? "Reset to default (" + defaultText + ")" : "Use my default";
       mount(
-        metaHost,
-        s.default !== undefined && s.default !== "" ? h("small", { class: "muted", text: "Default: " + fmtValue(s, s.default) }) : null,
-        resetting ? pill("Back to default when saved", "warn") : null,
-        scope === "my" && from === "user" && !resetting && s.store !== undefined
-          ? h("button", { type: "button", class: "linklike", text: "Reset", onClick: () => (stage(map, s.key, null, base), draw()) })
-          : null,
-        scope !== "my" && from === "device" && !resetting
-          ? h("button", { type: "button", class: "linklike", text: "Use my default", onClick: () => (stage(map, s.key, null, base), draw()) })
-          : null,
+        resetHost,
+        own && !resetting && (scope !== "my" || !sameValue(base, s.default)) ? h("button", { type: "button", class: "reset-icon", title: label, "aria-label": label + ": " + s.title, onClick: () => (stage(map, s.key, null, base), draw()) }, icon("reset")) : null,
+      );
+      mount(
+        stateHost,
+        resetting ? h("span", { class: "warn", text: "Back to default when saved. " }) : null,
         resetting ? h("button", { type: "button", class: "linklike", text: "Undo", onClick: () => (map.delete(s.key), draw()) }) : null,
       );
     }
     const c = control(s, shown, onChange, disabled || (isStaged && map.get(s.key) === null));
     drawMeta();
-    const el = h(
-      "div",
-      { class: "set-row" + (where.focus === s.key ? " focus" : ""), id: "set-" + s.key, dataset: { key: s.key } },
-      c.inline ? null : h("div", { class: "set-head" }, h("strong", { text: s.title }), s.advanced ? pill("Advanced") : null, h("small", { class: "muted", text: s.description })),
-      c.el,
+    if (isStaged) el.classList.add("dirty");
+    if (where.focus === s.key) el.classList.add("focus");
+    mount(
+      el,
+      h(
+        "div",
+        { class: "set-line" },
+        h("div", { class: "set-head" }, h("strong", {}, marked(s.title, S.query)), h("small", { class: "muted" }, marked(s.description, S.query)), stateHost),
+        c.wide ? null : h("div", { class: "set-ctl" }, c.el, resetHost),
+      ),
+      c.wide ? h("div", { class: "set-wide" }, c.el, resetHost) : null,
       c.extra,
-      metaHost,
     );
     if (scope === "my" && s.device_override) {
-      const chips = h("div", { class: "chips-row" });
+      const badges = h("div", { class: "chips-row" });
       for (const d of S.status.devices) {
         const own = (S.devDocs[d.id] || { settings: {} }).settings[s.key];
         const chip = chipFor(d, s.key, own ? own.v : null, (v) => fmtValue(s, v), s.since || 1);
-        chips.appendChild(
+        if (!chip.own && !cannotSync(d, s)) continue;
+        badges.appendChild(
           h(
             "span",
             { class: "sync-chip" },
@@ -283,7 +384,7 @@ export async function render(view, { rest = [] } = {}) {
           ),
         );
       }
-      if (chips.children.length) el.appendChild(chips);
+      if (badges.children.length) el.appendChild(badges);
     }
     return el;
   }
@@ -390,12 +491,35 @@ export async function render(view, { rest = [] } = {}) {
     draw();
   }
 
-  // ---- tabs and bodies
-  function tabs() {
-    const items = [["#/settings", "My settings", where.tab === "my"]];
-    for (const d of S.status.devices) items.push(["#/settings/tv/" + encodeURIComponent(d.id), d.device, where.tab === "tv" && where.id === d.id]);
-    items.push(["#/settings/history", "History", where.tab === "history"]);
-    return h("nav", { class: "tabs", "aria-label": "Settings sections" }, items.map(([href, label, on]) => h("a", { href, class: "tab" + (on ? " on" : ""), "aria-current": on ? "page" : null, text: label })));
+  // ---- pages, search and bodies
+  function pageNav(counts) {
+    const items = PAGES.filter((p) => p.id !== "advanced").map((p) => [p.id, p.title, "#/settings/p/" + p.id]);
+    items.push([TVS_PAGE, "TVs", "#/settings/tvs"]);
+    items.push(["advanced", "Advanced", "#/settings/p/advanced"]);
+    items.push(["history", "History", "#/settings/history"]);
+    const current = where.tab === "history" ? "history" : where.tab === "tvs" || where.tab === "tv" ? TVS_PAGE : currentPage();
+    return h(
+      "nav",
+      { class: "set-nav", "aria-label": "Settings pages" },
+      items.map(([id, label, href]) => {
+        const hits = S.query && counts[id] !== undefined ? counts[id] : null;
+        return h(
+          "a",
+          { href, class: "set-nav-link" + (id === current && !S.query ? " on" : "") + (id === "advanced" ? " quiet" : ""), "aria-current": id === current && !S.query ? "page" : null },
+          h("span", { text: label }),
+          hits !== null ? h("span", { class: "set-count" + (hits ? " hit" : ""), text: String(hits) }) : null,
+        );
+      }),
+    );
+  }
+
+  function currentPage() {
+    if (where.page) return where.page;
+    if (where.focus) {
+      const s = setting(where.focus);
+      if (s) return pageOf(s);
+    }
+    return "general";
   }
 
   function searchBox() {
@@ -403,28 +527,91 @@ export async function render(view, { rest = [] } = {}) {
     input.value = S.query;
     input.addEventListener("input", () => {
       S.query = input.value;
+      drawNav();
       drawBody();
     });
     return input;
   }
 
   const body = h("div", { class: "stack" });
+  const navHost = h("div", { class: "set-nav-host" });
+
+  function drawNav() {
+    const counts = {};
+    if (S.query) {
+      for (const r of pagesFor(S.schema, pageSettings(S.schema, S.doc.values), S.query)) counts[r.page.id] = r.count + (r.page.id === "films" ? extraMatches().length : 0);
+    }
+    mount(navHost, pageNav(counts));
+  }
+
+  // The cards that are not schema rows: the secrets (Films and Stremio) and the Stremio sign-in.
+  function extraMatches() {
+    const q = S.query.trim().toLowerCase();
+    const words = q ? q.split(/\s+/) : [];
+    const hay = "stremio watchlist continue watching import films";
+    const stremio = !words.length || words.every((w) => hay.includes(w)) ? ["stremio"] : [];
+    return [...(S.secrets ? secretSettings(S.schema).filter((s) => matches(s, S.query)).map((s) => s.key) : []), ...(S.stremio ? stremio : [])];
+  }
+
+  function pageHead(title, noteInfo) {
+    return h(
+      "div",
+      { class: "set-page-head" },
+      h("h2", { text: title }),
+      noteInfo ? h("p", { class: "muted set-sync", text: noteInfo.text }) : null,
+      ...(noteInfo ? noteInfo.waiting.map((t) => h("p", { class: "warn set-sync", text: t })) : []),
+    );
+  }
+
+  function pageBody(result) {
+    const { page, groups } = result;
+    const rows = groups.flatMap((g) => g.rows);
+    const kids = [pageHead(page.title, syncNote(S.status.devices, rows))];
+    for (const { group, rows: groupRows } of groups) {
+      kids.push(card(groups.length > 1 || page.advanced ? group.title : null, groupRows.map((s) => row(s, { base: S.doc.values[s.key].v, from: S.doc.values[s.key].from, scope: "my" }))));
+    }
+    if (page.stremio) {
+      const stremio = stremioCard();
+      if (stremio && (!S.query || extraMatches().includes("stremio"))) kids.push(stremio);
+    }
+    if (page.id === "films") {
+      const accounts = secretsCard();
+      if (accounts) kids.push(accounts);
+    }
+    return kids;
+  }
 
   function myBody() {
-    const settings = pageSettings(S.schema, S.doc.values);
-    const groups = groupSettings(S.schema, settings, S.query);
-    const accounts = secretsCard();
-    const stremio = stremioCard();
-    if (!groups.length && !accounts && !stremio) return [empty("No setting matches \"" + S.query + "\".")];
+    const results = pagesFor(S.schema, pageSettings(S.schema, S.doc.values), S.query);
+    if (S.query) {
+      const found = results.filter((r) => r.count || (r.page.id === "films" && extraMatches().length));
+      if (!found.length) return [empty("No setting matches \"" + S.query + "\".")];
+      return found.map((r) => h("div", { class: "stack set-result" }, ...pageBody(r)));
+    }
+    const result = results.find((r) => r.page.id === currentPage()) || results[0];
+    return pageBody(result);
+  }
+
+  // The TVs page: one short card per paired TV with a link to its own settings.
+  function tvsBody() {
+    if (!S.status.devices.length) return [pageHead("TVs"), empty("No TV is paired yet.")];
     return [
-      ...groups.map(({ group, rows }) =>
-        card(
-          group.title,
-          rows.map((s) => row(s, { base: S.doc.values[s.key].v, from: S.doc.values[s.key].from, scope: "my" })),
+      pageHead("TVs"),
+      card(
+        null,
+        S.status.devices.map((d) =>
+          h(
+            "div",
+            { class: "set-row" },
+            h(
+              "div",
+              { class: "set-line" },
+              h("div", { class: "set-head" }, h("strong", { text: d.device }), h("small", { class: "muted", text: d.syncs ? "App " + (d.app_version || "unknown") + ", last sync " + fmtAgo(d.last_sync_at) + (d.overrides.length ? ", " + d.overrides.length + " own value" + (d.overrides.length === 1 ? "" : "s") : "") : "Cannot sync yet. Update the app on it." }), d.syncs ? null : null),
+              h("div", { class: "set-ctl" }, h("a", { class: "btn sec small", href: "#/settings/tv/" + encodeURIComponent(d.id), text: "Open settings" })),
+            ),
+          ),
         ),
       ),
-      accounts,
-      stremio,
     ];
   }
 
@@ -510,7 +697,7 @@ export async function render(view, { rest = [] } = {}) {
       await refresh();
     };
     return card(
-      "Stremio",
+      null,
       h("div", { class: "stremio-account" },
         h("div", { class: "set-head" }, h("strong", { text: "Stremio" }), h("small", { class: "muted", text: "Copy your Stremio watchlist and continue watching into u·tubot films. The server keeps only the auth key, never your password." })),
         connected ? h("div", { class: "row nowrap" }, pill("Set", "ok"), button("Import now", imp, { kind: "primary" })) : h("div", { class: "row nowrap" }, email, password, button("Sign in", signin, { kind: "primary" })),
@@ -527,6 +714,7 @@ export async function render(view, { rest = [] } = {}) {
     const hidden = tooNewFor(S.schema, dev);
     const facts = card(
       dev.device,
+      h("a", { class: "muted", href: "#/settings/tvs", text: "All TVs" }),
       dev.syncs ? null : note("This TV cannot sync yet. Update the app on it, then it shows up here.", "warn"),
       hidden.length ? note("This TV's app is older: " + hidden.length + " setting" + (hidden.length === 1 ? "" : "s") + " appear here once you update it.", "warn") : null,
       copyControl(dev),
@@ -613,7 +801,7 @@ export async function render(view, { rest = [] } = {}) {
   }
 
   async function drawBody() {
-    const kids = where.tab === "history" ? await historyBody() : where.tab === "tv" ? tvBody() : myBody();
+    const kids = where.tab === "history" ? await historyBody() : where.tab === "tv" ? tvBody() : where.tab === "tvs" ? tvsBody() : myBody();
     mount(body, kids);
     if (where.focus && typeof document.getElementById === "function") {
       const el = document.getElementById("set-" + where.focus);
@@ -625,10 +813,10 @@ export async function render(view, { rest = [] } = {}) {
     mount(
       host,
       h("h1", { class: "page-title", text: "Settings" }),
-      tabs(),
-      where.tab === "history" ? null : searchBox(),
-      body,
+      where.tab === "history" || where.tab === "tvs" ? null : searchBox(),
+      h("div", { class: "set-layout" }, navHost, body),
     );
+    drawNav();
     drawBar();
     return drawBody();
   }
