@@ -56,6 +56,19 @@ public class UtubotStremioClientTest {
     }
 
     @Test
+    public void everyRequestCarriesTheDeviceToken() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> auth = new java.util.concurrent.atomic.AtomicReference<>();
+        mServer.on("/v1/films/library", request -> {
+            auth.set(request.headers.get("authorization"));
+            return new TinyHttpServer.Response(200, "{\"connected\":false,\"items\":[],\"continue\":[]}");
+        });
+
+        client().library();
+
+        assertEquals("Bearer the-token", auth.get());
+    }
+
+    @Test
     public void statusUsesAGet() throws Exception {
         mServer.on("/v1/films/stremio/status", request -> {
             mMethod.set(request.method);
