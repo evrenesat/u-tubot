@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.common.app.models.data;
 
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxKind;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -82,6 +83,22 @@ public class VideoTest {
         assertNull(channel.findPlaylistId());
         assertNull(prefixOnly.findPlaylistId());
         assertNull(new Video().findPlaylistId());
+    }
+
+    /**
+     * The Inbox fields travel with the copy too (u-tubot #272): next and previous must still recognise a copied tile as a result
+     */
+    @Test
+    public void copyKeepsTheInboxResultFields() {
+        Video tile = new Video();
+        tile.videoId = "video";
+        tile.inboxKind = InboxKind.CUT;
+        tile.inboxId = 7;
+
+        Video copy = tile.copy();
+
+        assertEquals(InboxKind.CUT, copy.inboxKind);
+        assertEquals(7, copy.inboxId);
     }
 
     private static VideoGroup createGroup(int type) {
