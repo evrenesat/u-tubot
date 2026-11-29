@@ -237,7 +237,7 @@ def test_providers_key_is_moved_into_the_store_and_the_column_blanked(env):
     providers = env.svc.user_providers
     assert providers.migrate_keys() == 1
     assert db.one("SELECT api_key FROM user_providers WHERE user='owner'")["api_key"] == ""
-    assert providers.get_live("owner") == ("https://api.example/v1", CANARY)
+    assert providers.get_live("owner") == ("https://api.example/v1", CANARY, "")
     assert (
         providers.describe("owner")["key_sha256"]
         == ss.hashlib.sha256(CANARY.encode()).hexdigest()[:16]

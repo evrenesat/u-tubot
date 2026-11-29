@@ -239,10 +239,13 @@ class NewUser(BaseModel):
 
 class ProviderBody(BaseModel):
     """One user's own upstream: an OpenAI-compatible base url and the key that authenticates there.
-    Sent by a user for themselves; the key is stored on the server, never returned."""
+    Sent by a user for themselves; the key is stored on the server, never returned. `model` is the
+    name this upstream serves; when set, the caller's own-upstream calls send it (not the server's
+    alias) and it must be in the upstream's model list (checked at `PUT`)."""
 
     base_url: str = Field(min_length=1, max_length=512)
     api_key: str = Field(min_length=1, max_length=4096)
+    model: str = Field("", max_length=200)
 
 
 class ServicesBody(RootModel[dict[str, str | None]]):

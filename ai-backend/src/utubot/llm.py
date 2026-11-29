@@ -17,7 +17,7 @@ import httpx
 from .classes import NORMAL, RANK, current_class, normalize_class
 from .config import DEFAULT_PROVIDER, Config, LLMTask
 from .db import Database
-from .feature import FeatureStore, cost_for, run_accumulate
+from .feature import FeatureStore, cost_for, own_upstream_cost, run_accumulate
 from .usage import (
     METRIC_LLM_CALLS,
     METRIC_LLM_COMPLETION_TOKENS,
@@ -29,8 +29,10 @@ from .userproviders import (
     USER_PROVIDER,
     PerUserUsage,
     UserBudgetError,
+    UserProvider,
     current_user,
     current_user_provider,
+    own_upstream_active,
 )
 
 THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
@@ -232,16 +234,20 @@ class LLMClient:
             else:
                 # A user's own upstream is not in `[llm.providers]` (or the active identity is the
                 # synthetic USER_PROVIDER key): a modest shared slot limit, no prime reservation.
-                lim = self._limiters[provider] = PriorityLimiter(2, 1, 0)
+                up = self.cfg.llm
+                lim = self._limiters[provider] = PriorityLimiter(
+                    up.upstream_max_concurrent, up.upstream_reserved_interactive, 0
+                )
         return lim
 
     def resolve(self, task: LLMTask, model: str | None) -> tuple[str, str]:
         up = current_user_provider()
         if up is not None:
             # The caller's own upstream is the endpoint (its base url and key are bound separately);
-            # the model is the requested one, with any `provider:` prefix dropped since the endpoint
-            # is fixed. Every fallback in the chain runs on the same upstream.
-            name = model or task.model
+            # the model is the caller's own-upstream choice when they set one, else the requested
+            # one, with any `provider:` prefix dropped since the endpoint is fixed. Every fallback
+            # in the chain runs on the same upstream.
+            name = up.model or (model or task.model)
             _, sep, rest = name.partition(":")
             return USER_PROVIDER, (rest if sep else name)
         providers = self.cfg.llm.providers
@@ -399,8 +405,9 @@ class LLMClient:
             }
             if task.reasoning_effort:
                 body["reasoning_effort"] = task.reasoning_effort
-            # A user's own upstream runs on their daily budget: refuse before the send once it is hit.
-            if caller is not None and budget > 0:
+            # A user's own upstream runs on their daily budget (the owner pays for the server
+            # default): refuse before the send once it is hit. A call on the server default does not.
+            if caller is not None and budget > 0 and own_upstream_active():
                 spent, _ = self.user_usage.daily(caller)
                 if spent >= budget:
                     raise UserBudgetError(f"{caller} reached their daily budget of ${budget:.2f}")
@@ -420,12 +427,18 @@ class LLMClient:
             prompt_tokens, completion_tokens = self._count(resp)
             alias = self.alias_value(provider, name)
             elapsed_ms = max(0, int((loop.time() - started) * 1000))
-            cost = cost_for(self.cfg, alias, prompt_tokens, completion_tokens)
+            cost = (
+                own_upstream_cost(self.cfg, prompt_tokens, completion_tokens)
+                if own_upstream_active()
+                else cost_for(self.cfg, alias, prompt_tokens, completion_tokens)
+            )
             self.features.usage.record(
                 feature, alias, elapsed_ms, prompt_tokens, completion_tokens, cost
             )
             run_accumulate(cost)
-            if caller is not None:
+            # A user is billed only for their own upstream (the owner pays for the server default),
+            # so the per-user budget and the admin page see own-upstream spending alone.
+            if caller is not None and own_upstream_active():
                 self.user_usage.add(caller, cost)
             return self._parse(resp)
         raise last or LLMError("no llm model configured")
@@ -447,6 +460,27 @@ class LLMClient:
         url = self.cfg.llm.providers[provider].base_url.rstrip("/") + "/models"
         try:
             resp = await self._http.get(url, headers=self._headers(provider), timeout=timeout_s)
+        except httpx.HTTPError as exc:
+            raise LLMError(f"unreachable ({type(exc).__name__})") from None
+        if resp.status_code >= HTTP_ERROR_FLOOR:
+            raise LLMError(f"http {resp.status_code}")
+        try:
+            data = resp.json()
+            items = data["data"] if isinstance(data, dict) and "data" in data else data
+            ids = [i["id"] if isinstance(i, dict) else i for i in items]
+        except (ValueError, KeyError, TypeError):
+            raise LLMError("unreadable model list") from None
+        return [i for i in ids if isinstance(i, str) and i]
+
+    async def list_upstream_models(self, up: UserProvider, timeout_s: float) -> list[str]:
+        """Model ids a user's own upstream's `GET <base_url>/models` lists; errors carry no URL or
+        key. Used to validate an own upstream at `PUT` before it is stored."""
+        url = up.base_url.rstrip("/") + "/models"
+        headers = {"Content-Type": "application/json"}
+        if up.api_key:
+            headers["Authorization"] = f"Bearer {up.api_key}"
+        try:
+            resp = await self._http.get(url, headers=headers, timeout=timeout_s)
         except httpx.HTTPError as exc:
             raise LLMError(f"unreachable ({type(exc).__name__})") from None
         if resp.status_code >= HTTP_ERROR_FLOOR:

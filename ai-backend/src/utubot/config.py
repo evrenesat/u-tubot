@@ -62,6 +62,11 @@ class LLMConfig(BaseModel):
     )
     default_provider: str = DEFAULT_PROVIDER
     timeout_s: float = 120.0
+    # A user's own upstream is not in `[llm.providers]`, so it gets a modest shared slot pool of its
+    # own (one pool per user, so one person never queues behind another): `upstream_max_concurrent`
+    # calls at once, `upstream_reserved_interactive` of which are kept free for interactive runs.
+    upstream_max_concurrent: int = Field(2, ge=1)
+    upstream_reserved_interactive: int = Field(1, ge=0)
     retries_on_bad_json: int = 1
     json_retry_max_tokens: int = 6000
     reasoning_headroom_tokens: int = 2048
@@ -1096,6 +1101,10 @@ class UsageConfig(BaseModel):
     # own provider key overrides the owner's modelgate budget for their cuts/answers; these cap how
     # much and how fast they may spend, shared with the owner on the admin page. 0 = no limit.
     user_budget_usd: float = Field(0, ge=0)  # daily (UTC) cost ceiling per user; 0 = unlimited
+    # Price per 1M prompt+completion tokens charged to a user for calls on their own upstream (the
+    # server's price table does not know that provider). Own-upstream calls cost tokens * this / 1e6,
+    # so `user_budget_usd` counts own-upstream spending only once this is set (0 = not priced).
+    own_upstream_price_usd_per_million: float = Field(0, ge=0)
     user_requests_per_min: int = Field(
         0, ge=0
     )  # model calls per user per minute; 0 = follow the global limit

@@ -8,9 +8,10 @@ provider keys are held in memory: the self-hosted backend is trusted, and the ke
 upstream either way.
 
 Two things ride a per-request context variable (mirroring ``classes.bind_class``): the caller's user
-name and, when they have one, their upstream. Both are bound at the top of a request and at the top of
-a background job claim, so the LLM router and the per-user limits see the right person wherever the
-call runs.
+name and, when they have one, their upstream. Both are bound at the top of a request (``app.authenticated``),
+so the LLM router and the per-user limits see the right person for every call that request makes, including
+the background jobs it starts (an ``asyncio`` task inherits the request context). A background job claimed
+outside a request is not yet bound; binding there is #247.
 """
 
 from __future__ import annotations
@@ -33,10 +34,12 @@ KEY_HASH_PREFIX = 16
 
 @dataclass
 class UserProvider:
-    """One user's own upstream: where their calls go and which key authenticates them."""
+    """One user's own upstream: where their calls go and which key authenticates them. `model` is the
+    name this upstream serves; empty means the caller's calls send the server's alias (as before)."""
 
     base_url: str
     api_key: str
+    model: str = ""
 
 
 class UserBudgetError(RuntimeError):
@@ -105,6 +108,26 @@ def current_user_provider() -> UserProvider | None:
     return _CURRENT_PROVIDER.get()
 
 
+def own_upstream_active() -> bool:
+    """True while the bound caller runs their calls on their own upstream (they have one bound).
+
+    The router, the cache layer and the per-user budget all read this to treat an own-upstream call
+    apart from a call on the server default: the answer is not cached in the shared per-video caches,
+    and it counts toward the caller's own upstream budget.
+    """
+    return current_user_provider() is not None
+
+
+def cache_scope() -> str:
+    """A key suffix that keeps an own-upstream caller's entries apart from the shared ones.
+
+    Empty for the server default, so its keys are exactly what they were before; for an
+    own-upstream caller it names the caller, so a result their model produced is stored and read
+    only for them. The caller is stable while a request runs and is inherited by the jobs it spawns.
+    """
+    return f"|user={current_user() or '-'}" if own_upstream_active() else ""
+
+
 # --- the stored upstreams -----------------------------------------------------------------------
 
 
@@ -153,16 +176,25 @@ class UserProviders:
                 restored += 1
         return restored
 
-    def set(self, user: str, base_url: str, api_key: str) -> dict[str, Any]:
-        """Store (or replace) a user's upstream. `base_url` is trimmed of surrounding spaces; the
-        key is stored and hashed, never returned."""
+    def validate(self, base_url: str, model: str = "") -> None:
+        """The format of an own upstream, checked before storing. Reachability is checked by the caller."""
         base = base_url.strip().rstrip("/")
         if not base:
             raise ValueError("a base url is required")
         if not re.match(r"^https?://[^/\s]+", base, re.IGNORECASE):
             raise ValueError("the base url must be http(s)://host/v1")
+        if model.strip() and any(ch.isspace() for ch in model):
+            raise ValueError("the model name must not contain spaces")
+
+    def set(self, user: str, base_url: str, api_key: str, model: str = "") -> dict[str, Any]:
+        """Store (or replace) a user's upstream. `base_url` is trimmed of surrounding spaces; the
+        key is stored and hashed, never returned; `model` (empty: send the server's alias) is the
+        name this upstream serves, already checked to be reachable and listed at `PUT`."""
+        self.validate(base_url, model)
+        base = base_url.strip().rstrip("/")
         if not api_key:
             raise ValueError("an api key is required")
+        model = model.strip()
         now = datetime.now(UTC).timestamp()
         encrypted = self._encrypting()
         if encrypted:
@@ -170,10 +202,11 @@ class UserProviders:
                 user, PROVIDER_KEY, api_key, via="web", by=user, audit=False, quiet=True
             )
         self._db.execute(
-            "INSERT INTO user_providers(user,base_url,api_key_hash,api_key,updated_at)"
-            " VALUES(?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET base_url=excluded.base_url,"
-            " api_key_hash=excluded.api_key_hash, api_key=excluded.api_key, updated_at=excluded.updated_at",
-            [user, base, _hash_key(api_key), "" if encrypted else api_key, now],
+            "INSERT INTO user_providers(user,base_url,api_key_hash,api_key,model,updated_at)"
+            " VALUES(?,?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET base_url=excluded.base_url,"
+            " api_key_hash=excluded.api_key_hash, api_key=excluded.api_key, model=excluded.model,"
+            " updated_at=excluded.updated_at",
+            [user, base, _hash_key(api_key), "" if encrypted else api_key, model, now],
         )
         return self.describe(user)
 
@@ -182,25 +215,30 @@ class UserProviders:
             self._store.delete(user, PROVIDER_KEY, via="web", audit=False, quiet=True)
         return self._db.execute_rc("DELETE FROM user_providers WHERE user=?", [user]) > 0
 
-    def get_live(self, user: str) -> tuple[str, str] | None:
-        """The live `(base url, api key)` a call uses for `user`, or None when they have none."""
-        row = self._db.one("SELECT base_url, api_key FROM user_providers WHERE user=?", [user])
+    def get_live(self, user: str) -> tuple[str, str, str] | None:
+        """The live `(base url, api key, model)` a call uses for `user`, or None when they have none."""
+        row = self._db.one(
+            "SELECT base_url, api_key, model FROM user_providers WHERE user=?", [user]
+        )
         if row is None:
             return None
         key = row["api_key"]
         if not key and self._encrypting():
             key = self._store.get(user, PROVIDER_KEY) or ""
-        return (row["base_url"], key) if key else None
+        return (row["base_url"], key, row["model"] or "") if key else None
 
     def describe(self, user: str) -> dict[str, Any] | None:
-        """What the UI can show for a user's upstream: the host and a short key fingerprint, never
-        the key itself."""
-        row = self._db.one("SELECT base_url, api_key_hash FROM user_providers WHERE user=?", [user])
+        """What the UI can show for a user's upstream: the host, the pinned model (empty when the
+        server's alias is used) and a short key fingerprint, never the key itself."""
+        row = self._db.one(
+            "SELECT base_url, api_key_hash, model FROM user_providers WHERE user=?", [user]
+        )
         if row is None:
             return None
         return {
             "host": _host_of(row["base_url"]),
             "key_sha256": row["api_key_hash"][:KEY_HASH_PREFIX],
+            "model": row["model"] or "",
         }
 
     def list(self) -> list[str]:

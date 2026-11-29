@@ -57,7 +57,7 @@ from .inbox import (
     thumbnail_for,
 )
 from .ledger import LedgerService
-from .llm import LLMClient
+from .llm import LLMClient, LLMError
 from .media_archive import ENTRY_LIMIT, MediaArchive
 from .modelcatalog import ModelCatalog
 from .models import (
@@ -633,6 +633,15 @@ def create_app(
         row = svc.db.one("SELECT device FROM device_tokens WHERE id=?", [principal.token_id])
         return row["device"] if row else DEVICE_CLIENT
 
+    def from_browser(request: Request) -> bool:
+        """A browser session (not a paired TV/extension token, not a config token) reached this request.
+
+        Sensitive per-user writes are allowed only from a browser session, the same rule the settings
+        routes use: a paired device token must not be able to change what the user's own calls do.
+        """
+        principal = getattr(request.state, "principal", None)
+        return principal is not None and principal.token_id == SESSION_TOKEN_ID
+
     def mark_origin(request: Request, user: UserConfig) -> str:
         """Tell the job log who is behind this request (read when the request queues a job)."""
         route = request.scope.get("route")
@@ -901,23 +910,48 @@ def create_app(
 
     @app.get("/v1/me/provider")
     async def me_provider(user: UserConfig = Depends(current_user)):
-        """The caller's own upstream, shown without the key: a host and a short key fingerprint, or
-        `{"configured": false}` when they have none."""
+        """The caller's own upstream, shown without the key: a host, the pinned model (empty when
+        the server's alias is used) and a short key fingerprint, or `{"configured": false}` when
+        they have none."""
         return svc.user_providers.describe(user.name) or {"configured": False}
 
     @app.put("/v1/me/provider")
-    async def me_provider_set(body: ProviderBody, user: UserConfig = Depends(current_user)):
+    async def me_provider_set(
+        body: ProviderBody, request: Request, user: UserConfig = Depends(current_user)
+    ):
         """Store the caller's own upstream. Their next model calls run on it instead of the owner's
         modelgate budget, still under their per-user daily budget and request cap; clearing it returns
-        them to the server default."""
+        them to the server default. A paired TV or extension token cannot set it (only a browser
+        session can), so the weakest credential cannot redirect the user's calls to an arbitrary host.
+        The upstream's model list must be reachable before it is stored, and a named `model` must be
+        in that list."""
+        if not from_browser(request):
+            raise HTTPException(403, "an own upstream is set from the web settings, not a device")
+        upstream = UserProvider(body.base_url.strip().rstrip("/"), body.api_key, body.model.strip())
         try:
-            doc = svc.user_providers.set(user.name, body.base_url, body.api_key)
+            svc.user_providers.validate(upstream.base_url, upstream.model)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        try:
+            listed = await svc.llm.list_upstream_models(upstream, svc.cfg.models.timeout_s)
+        except LLMError as exc:
+            raise HTTPException(400, f"the upstream is unreachable: {exc}") from None
+        if upstream.model and upstream.model not in listed:
+            raise HTTPException(400, f"the model {upstream.model!r} is not listed by the upstream")
+        try:
+            doc = svc.user_providers.set(
+                user.name, upstream.base_url, upstream.api_key, upstream.model
+            )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {**doc, "configured": True}
 
     @app.delete("/v1/me/provider")
-    async def me_provider_clear(user: UserConfig = Depends(current_user)):
+    async def me_provider_clear(request: Request, user: UserConfig = Depends(current_user)):
+        if not from_browser(request):
+            raise HTTPException(
+                403, "an own upstream is cleared from the web settings, not a device"
+            )
         if svc.user_providers.remove(user.name):
             return {"ok": True}
         raise HTTPException(404, "no own upstream stored")

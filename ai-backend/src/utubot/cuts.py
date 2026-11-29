@@ -59,6 +59,7 @@ from .transcripts import (
     segments_to_text,
 )
 from .usage import METRIC_YOUTUBE_FORBIDDEN
+from .userproviders import cache_scope, own_upstream_active
 from .youtube import YoutubeGate
 
 log = logging.getLogger("utubot.cuts")
@@ -2440,6 +2441,10 @@ class CutService:
     ) -> dict[str, Any] | None:
         """The stored cut for this preset, unless the transcript or the `[llm.cuts]` model
         changed since it was built."""
+        if own_upstream_active():
+            # The stored rows do not carry the user who ran the model, so none of them can be
+            # handed to an own-upstream caller: their build starts fresh under their own key.
+            return None
         model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
         if isinstance(prompt, Prompt):
             saved = prompt
@@ -2477,6 +2482,8 @@ class CutService:
 
         The cut document is handed out under this release's id, so the TV applies it as its own.
         """
+        if own_upstream_active():
+            return None
         film = self.film(video_id)
         if film is None or not film.release_duration_ms:
             return None
@@ -3161,7 +3168,11 @@ class CutService:
 
     @staticmethod
     def _cache_key(video_id: str, version: str, model: str, thash: str) -> str:
-        return hashlib.sha256(f"{video_id}|{version}|{model}|{thash}".encode()).hexdigest()
+        # The scope suffix is empty on the server default, so those keys do not change; an
+        # own-upstream build is stored and read only under its caller's suffix.
+        return hashlib.sha256(
+            f"{video_id}|{version}|{model}|{thash}{cache_scope()}".encode()
+        ).hexdigest()
 
     async def _ensure_transcript(self, request_id: str, row: dict[str, Any]) -> Transcript:
         """A timed transcript for the cut: the cached one, else a queued refresh we wait for.

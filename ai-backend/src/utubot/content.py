@@ -22,7 +22,7 @@ from .prompts import (
 )
 from .transcribe import OK, Transcription
 from .transcripts import Transcript, TranscriptService, fmt_ts
-from .userproviders import UserBudgetError
+from .userproviders import UserBudgetError, cache_scope, own_upstream_active
 
 MAP_SYSTEM = (
     "You condense one part of a long video transcript into terse factual notes. Keep concrete "
@@ -52,10 +52,16 @@ SUMMARY_BG_TASK = "summary-bg"
 
 def summary_task_key(
     video_id: str, store_key: str, chash: str, language: str, priority: int
-) -> tuple[str, str, str, str, str]:
-    """Interactive and background runs of one summary are separate tasks with separate failures."""
+) -> tuple[str, ...]:
+    """Interactive and background runs of one summary are separate tasks with separate failures.
+
+    An own-upstream run gets a suffixed key, so it neither joins the server's in-flight task nor
+    shares its failure; the server's key is unchanged.
+    """
     kind = SUMMARY_TASK if priority == INTERACTIVE else SUMMARY_BG_TASK
-    return (kind, video_id, store_key, chash, language)
+    scope = cache_scope()
+    base = (kind, video_id, store_key, chash, language)
+    return (*base, scope) if scope else base
 
 
 def tokens_of(text: str, chars_per_token: int) -> int:
@@ -150,10 +156,12 @@ class ContentService:
             return text
         if s.strategy == "truncate":
             return truncate_smart(text, budget_chars)
-        row = self.db.one(
-            "SELECT text FROM condensed WHERE video_id=? AND budget=?",
-            [transcript.video_id, s.token_budget],
-        )
+        row = None
+        if not own_upstream_active():
+            row = self.db.one(
+                "SELECT text FROM condensed WHERE video_id=? AND budget=?",
+                [transcript.video_id, s.token_budget],
+            )
         if row:
             return row["text"]
         chunks = split_chunks(text, s.chunk_tokens * s.chars_per_token)
@@ -179,7 +187,7 @@ class ContentService:
         merged = truncate_smart(
             "\n\n".join(n.text + CUT_MARK if n.truncated else n.text for n in notes), budget_chars
         )
-        if not any(n.truncated for n in notes):
+        if not any(n.truncated for n in notes) and not own_upstream_active():
             self.db.execute(
                 "INSERT OR REPLACE INTO condensed(video_id,budget,text,created_at) VALUES(?,?,?,?)",
                 [transcript.video_id, s.token_budget, merged, time.time()],
@@ -279,11 +287,21 @@ class ContentService:
             generated = await self._generate(prompt, transcript, policy, priority=priority)
             text = generated.text + CUT_MARK if generated.truncated else generated.text
             used_key = ADHOC_KEY if generated.truncated else store_key
-            self.db.execute(
-                "INSERT OR REPLACE INTO summaries(video_id,prompt_key,content_hash,language,text,"
-                "source,created_at) VALUES(?,?,?,?,?,?,?)",
-                [video_id, used_key, chash, policy.language, text, transcript.source, time.time()],
-            )
+            # Keep an own-upstream answer out of the shared per-video cache (see `summary`).
+            if not own_upstream_active():
+                self.db.execute(
+                    "INSERT OR REPLACE INTO summaries(video_id,prompt_key,content_hash,language,text,"
+                    "source,created_at) VALUES(?,?,?,?,?,?,?)",
+                    [
+                        video_id,
+                        used_key,
+                        chash,
+                        policy.language,
+                        text,
+                        transcript.source,
+                        time.time(),
+                    ],
+                )
             return text, transcript.source
 
         task = self.registry.start(task_key, job)
@@ -315,7 +333,13 @@ class ContentService:
             "error": None,
             "transcript_status": None,
         }
-        hit = self._find_summary(policy, video_id, store_key, chash, adhoc)
+        # A call on the caller's own upstream answers from that upstream, not the shared per-video
+        # caches: storing it there would let one user's upstream decide what others read.
+        hit = (
+            None
+            if own_upstream_active()
+            else self._find_summary(policy, video_id, store_key, chash, adhoc)
+        )
         if hit:
             return {
                 **base,
@@ -426,12 +450,15 @@ class ContentService:
             "source": None,
             "transcript_status": None,
         }
-        cached = self.db.get_json(
-            "insights", "video_id=? AND language=?", [video_id, policy.language]
-        )
+        own = own_upstream_active()
+        cached = None
+        if not own:
+            cached = self.db.get_json(
+                "insights", "video_id=? AND language=?", [video_id, policy.language]
+            )
         if cached:
             return {**base, **cached, "status": "ready", "transcript_status": OK}
-        task_key = ("insight", video_id, policy.language)
+        task_key = ("insight", video_id, policy.language, cache_scope())
         failure = self.registry.recent_failure(task_key)
         if failure:
             return {**base, "status": "failed", "error": failure}
@@ -442,7 +469,7 @@ class ContentService:
                 **await self._auto(blocked, user, policy, video_id, qmeta, wait_ms=wait_ms),
             }
 
-        async def job() -> None:
+        async def job() -> dict[str, Any]:
             transcript = await self.source(video_id, qmeta)
             body = await self.condensed(transcript)
             values = self._values(transcript, body, policy)
@@ -486,10 +513,13 @@ class ContentService:
                 "inflation": inflation,
                 "source": transcript.source,
             }
-            self.db.execute(
-                "INSERT OR REPLACE INTO insights(video_id,language,json,created_at) VALUES(?,?,?,?)",
-                [video_id, policy.language, json.dumps(result), time.time()],
-            )
+            if not own:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO insights(video_id,language,json,created_at)"
+                    " VALUES(?,?,?,?)",
+                    [video_id, policy.language, json.dumps(result), time.time()],
+                )
+            return result
 
         task = self.registry.start(task_key, job)
         if not await wait_task(task, self.wait_cap(wait_ms)):
@@ -505,6 +535,8 @@ class ContentService:
                     **await self._auto(problem, user, policy, video_id, qmeta, wait_ms=wait_ms),
                 }
             return {**base, "status": "failed", "error": public_error(exc, "content task")}
+        if own:
+            return {**base, **task.result(), "status": "ready", "transcript_status": OK}
         cached = self.db.get_json(
             "insights", "video_id=? AND language=?", [video_id, policy.language]
         )
@@ -521,7 +553,14 @@ class ContentService:
         user: str | None = None,
     ) -> dict[str, Any]:
         qhash = hashlib.sha256(question.encode()).hexdigest()[:16]
-        task_key = ("ask", video_id, qhash, policy.language, policy.models.get(TASK_ANSWER))
+        task_key = (
+            "ask",
+            video_id,
+            qhash,
+            policy.language,
+            policy.models.get(TASK_ANSWER),
+            cache_scope(),
+        )
         results = self._ask_results
 
         async def job() -> str:

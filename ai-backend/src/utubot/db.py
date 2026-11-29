@@ -223,7 +223,7 @@ CREATE INDEX IF NOT EXISTS failures_ts ON failures(ts DESC);
 CREATE INDEX IF NOT EXISTS failures_category ON failures(category, ts DESC);
 CREATE TABLE IF NOT EXISTS user_providers(
    user TEXT PRIMARY KEY, base_url TEXT NOT NULL, api_key_hash TEXT NOT NULL, api_key TEXT NOT NULL,
-   updated_at REAL NOT NULL);
+   model TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS user_services(
    user TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at REAL NOT NULL,
    PRIMARY KEY(user, key));
@@ -242,6 +242,7 @@ JOB_COLUMNS = {
     "force": "INTEGER NOT NULL DEFAULT 0",
     "klass": "TEXT NOT NULL DEFAULT 'normal'",
 }
+USER_PROVIDER_COLUMNS = {"model": "TEXT NOT NULL DEFAULT ''"}
 POLICY_COLUMNS = {"version": "INTEGER NOT NULL DEFAULT 0", "updated_at": "REAL NOT NULL DEFAULT 0"}
 TRANSCRIPT_COLUMNS = {
     "engine": "TEXT",
@@ -317,6 +318,7 @@ class Database:
 
     def _migrate(self) -> None:
         self._add_missing_columns("jobs", JOB_COLUMNS)
+        self._add_missing_columns("user_providers", USER_PROVIDER_COLUMNS)
         self._add_missing_columns("policy_overrides", POLICY_COLUMNS)
         self._add_missing_columns("transcripts", TRANSCRIPT_COLUMNS)
         self._add_missing_columns("captions", CAPTION_COLUMNS)

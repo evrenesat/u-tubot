@@ -484,8 +484,10 @@ contract is built for both. Exceptions, each with its reason:
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
 - Update interval and development mode (offering the install at once when idle): TV only, the extension is updated by Firefox.
 - "What's new" after an app update: TV only (the extension's own version history is the add-on's). The two lists of `GET /v1/changelog`
-  (app versions, backend deploys) are in the extension options page too; until the options page exists, that is row `whats-new` of the
-  plan's parity matrix.
+   (app versions, backend deploys) are in the extension options page too; until the options page exists, that is row `whats-new` of the
+   plan's parity matrix.
+- The own upstream write (`PUT`/`DELETE /v1/me/provider`): browser only (the web settings surface). A paired device's token gets `403`;
+  it still reads `GET /v1/me/provider` and uses the configured upstream. Setting a key is a browser-session action, not a device one.
 
 The extension sends the bearer token from its background context only, to the backend's own origin, with no cookies
 (`credentials: "omit"`) and never as `?token=`. It needs no CORS headers from the backend.
@@ -500,9 +502,14 @@ The extension sends the bearer token from its background context only, to the ba
   `GET /app/update.json`, `GET /app/info.json`, `GET /app/<file>.apk`, `GET /app/latest/<abi>.apk`, and for the web UI `GET /`, `GET /ui/*`
    (static files, no data), `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /web-login/<token>`. Everything else needs a bearer token or a session cookie. Rate limits return `429
    {"error":"rate limited"}` with `Retry-After`. Bodies over 256 KiB return 413.
-- A user's own daily cost budget (`[usage] user_budget_usd`, `0` = unlimited) is checked before each of their calls; a call past it is refused with
-  `429 {"error": ...}` and a `Retry-After` (seconds to the next UTC day). `[usage] user_requests_per_min` (`0` = follow the global limit) caps their
-  requests the same way. A user's own upstream (see `/v1/me/provider`) is where their calls run; without one they use the server default.
+ - A user's own daily cost budget (`[usage] user_budget_usd`, `0` = unlimited) applies to a user's own upstream only: it is
+   checked before each of their own-upstream calls and a call past it is refused with `429 {"error": ...}` and a `Retry-After`
+   (seconds to the next UTC day), billed at `[usage] own_upstream_price_usd_per_million` (dollars per 1M tokens; `0` = not priced,
+   so an own upstream adds nothing to the budget unless the owner sets a price). Calls on the server default are not capped by it
+   (the owner pays for the default). `[usage] user_requests_per_min` (`0` = follow the global limit) caps their
+   requests the same way. A user's own upstream (see `/v1/me/provider`) is where their calls run; without one they use the server default.
+   Results it produces stay out of the shared caches (insight, ask, triage, deep analysis, cuts and watched descriptions), under a
+   per-user key where one exists, so another user's request never reads them.
 - Video ids must match `^[A-Za-z0-9_-]{11}$`, else `400`.
 - `POST /v1/pair` `{"code":"123456","device":"Living room TV"}` -> `{"token":"utb_...","user":"owner"}`.
   Codes are single use, valid 15 minutes, created by `utubot user pair NAME` or the admin UI.
@@ -1308,10 +1315,13 @@ secret store as `films_stremio_auth`, server-side only, never delivered to a TV 
 - Voice control additions to the web UI: see [Voice control](#voice-control-addendum-2026-11-26).
 - `GET /v1/me/devices` -> `{"devices":[{"id","user","device","created_at","last_used"}]}`, `DELETE /v1/me/devices/{id}` (own devices
   only), `POST /v1/me/pair` -> `{"user","code","expires_in_s"}` (a one-time pairing code for the caller).
-- `GET /v1/me/provider` -> the caller's own upstream as `{"host","key_sha256"}` (a short key fingerprint, never the key) or
-   `{"configured": false}`; `PUT /v1/me/provider` `{"base_url","api_key"}` stores it and returns that plus `"configured": true`
-   (`400` for a base url without a scheme or an empty key); `DELETE /v1/me/provider` clears it (`404` when none) and returns the
-   server default for the caller's next calls. The key is stored on the server, never returned.
+- `GET /v1/me/provider` -> the caller's own upstream as `{"host","key_sha256","model"}` (a short key fingerprint, never the key;
+   `model` is the pinned model, `""` when the server alias is used) or `{"configured": false}` (any authenticated user). `PUT /v1/me/provider` `{"base_url","api_key","model":""}` stores it and returns
+   that plus `"configured": true`; a browser session only (`403` for a paired device's token), the base url ending in `/v1` and
+   reachable (its `/v1/models` list comes back, else `400`), a non-empty key and a base url without a scheme refused with `400`, and a
+   named `model` not served by that list refused with `400`. `DELETE /v1/me/provider` (also a browser session only; `403` for a device)
+   clears it (`404` when none) and returns the server default for the caller's next calls. The key is stored on the server, never
+   returned; the optional `model` (empty: send the server's task alias) is what this upstream serves, stored alongside the key.
 - The user's service secrets — the Real-Debrid token and the stream add-on address (Torrentio, Comet or MediaFusion), keyed
    `realdebrid_token` and `addon_url` — are edited on the web UI's "Accounts and services" and delivered to their own TV. The
    values are encrypted at rest and per user; the server never uses them (Real-Debrid allows one IP at a time, so r22): it only

@@ -95,6 +95,12 @@ retry_max_s = 15.0
 deadline_interactive_s = 45.0     # summary, ask, insight requested by a user
 deadline_background_s = 120.0     # triage, tier-2 analysis, caption translation
 
+# A user's own upstream is not in [llm.providers]; it gets its own modest slot pool (one per user, so
+# one person never queues behind another): upstream_max_concurrent calls at once, with
+# upstream_reserved_interactive of them kept free for interactive runs.
+upstream_max_concurrent = 2
+upstream_reserved_interactive = 1
+
 # First provider: a local OpenAI-compatible server (Ollama, llama.cpp, vLLM, LM Studio ...).
 # Omit api_key_env for servers that need no key.
 [llm.providers.local]
@@ -642,8 +648,10 @@ keep_days = 90
 # Per-user limits (multi-user, issue 212). Cost is estimated from tokens and the alias price below, so an
 # alias with no price adds nothing to a user's budget. 0 = no limit.
 [usage]
-user_budget_usd = 0         # daily (UTC) cost ceiling per user
+user_budget_usd = 0         # daily (UTC) cost ceiling per user (applies to a user's own upstream only)
 user_requests_per_min = 0   # requests per user per minute; 0 = follow the global limit
+# Own-upstream calls are billed at this price (dollars per 1M prompt+completion tokens); 0 = not
+# priced, so a user's own upstream adds nothing to their budget unless the owner sets a price here.
 # price_usd_per_million = { "worker" = 0.5 }
 
 # The landing page "/" shows a public Download section from `utubot app publish`.
