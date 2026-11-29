@@ -60,11 +60,14 @@ def fmt_duration(seconds: float) -> str:
 
 # Part of the triage cache key: bump it when the triage prompt changes meaning, so labels the old
 # prompt gave (a regular show called clickbait) are re-judged the next time the video appears.
-TRIAGE_VERSION = 2
+# Version 3 adds the per-user subscription state to the key.
+TRIAGE_VERSION = 3
 
 
-def topics_hash(topics: list[str]) -> str:
-    return hashlib.sha256(json.dumps([TRIAGE_VERSION, sorted(topics)]).encode()).hexdigest()[:16]
+def topics_hash(topics: list[str], subscribed: bool | None = None) -> str:
+    return hashlib.sha256(
+        json.dumps([TRIAGE_VERSION, sorted(topics), subscribed]).encode()
+    ).hexdigest()[:16]
 
 
 def policy_hash(policy: UserPolicy) -> str:
@@ -203,7 +206,7 @@ class Assessor:
     def _enqueue(
         self, videos: list[VideoMeta], topics: list[str], thash: str, model: str | None
     ) -> None:
-        """Batches are shared between users with the same topics and the same triage model."""
+        """Batches are shared between users with the same topics, subscription state and triage model."""
         cfg = self.cfg.assess
         qkey = (thash, model)
         queue = self._pending.setdefault(qkey, [])
@@ -240,6 +243,28 @@ class Assessor:
             ttl_s=self.cfg.assess.triage_cache_ttl_s,
         )
 
+    def _remember_subscription(self, user: str, video: VideoMeta) -> None:
+        if video.is_subscribed is None:
+            return
+        self.db.execute(
+            "INSERT OR REPLACE INTO user_subscriptions(user,video_id,subscribed,updated_at)"
+            " VALUES(?,?,?,?)",
+            [user, video.video_id, int(video.is_subscribed), time.time()],
+        )
+
+    def _stored_subscription(self, user: str, video_id: str) -> bool | None:
+        row = self.db.one(
+            "SELECT subscribed FROM user_subscriptions WHERE user=? AND video_id=?",
+            [user, video_id],
+        )
+        return None if row is None else bool(row["subscribed"])
+
+    def _subscription(self, user: str, video: VideoMeta) -> bool | None:
+        """The freshest observation for this user, falling back to what was stored last time."""
+        if video.is_subscribed is not None:
+            return video.is_subscribed
+        return self._stored_subscription(user, video.video_id)
+
     def _deep(self, video_id: str) -> dict[str, Any] | None:
         return self.db.get_json("deep", "video_id=?", [video_id])
 
@@ -249,7 +274,8 @@ class Assessor:
         return ins is not None, cap is not None
 
     def verdict_for(self, user: str, policy: UserPolicy, video: VideoMeta) -> Verdict:
-        thash = topics_hash([*policy.hide_topics, *policy.mark_topics])
+        subscribed = self._subscription(user, video)
+        thash = topics_hash([*policy.hide_topics, *policy.mark_topics], subscribed)
         meta_duration = video.duration_s
         if meta_duration is None:
             meta_duration = (self.transcripts.cached_meta(video.video_id) or {}).get("duration_s")
@@ -280,16 +306,19 @@ class Assessor:
         cfg = self.cfg.assess
         wait_ms = max(0, min(wait_ms, cfg.wait_ms_cap))
         topics = [*policy.hide_topics, *policy.mark_topics]
-        thash = topics_hash(topics)
         for video in videos:
             self._remember_meta(video)
+            self._remember_subscription(user, video)
         waiting: list[asyncio.Future] = []
-        todo: list[VideoMeta] = []
+        todo: dict[str, list[VideoMeta]] = {}
         seen: set[str] = set()
         for video in videos:
             if video.video_id in seen:
                 continue
             seen.add(video.video_id)
+            subscribed = self._subscription(user, video)
+            video.is_subscribed = subscribed
+            thash = topics_hash(topics, subscribed)
             if self._cached_triage(video.video_id, thash) is not None:
                 continue
             key = (video.video_id, thash)
@@ -298,10 +327,10 @@ class Assessor:
                 fut = asyncio.get_running_loop().create_future()
                 fut.add_done_callback(lambda f: f.exception() if not f.cancelled() else None)
                 self._inflight[key] = fut
-                todo.append(video)
+                todo.setdefault(thash, []).append(video)
             waiting.append(fut)
-        if todo:
-            self._enqueue(todo, topics, thash, policy.models.get(TASK_TRIAGE))
+        for thash, batch in todo.items():
+            self._enqueue(batch, topics, thash, policy.models.get(TASK_TRIAGE))
         if waiting and wait_ms:
             await asyncio.wait(waiting, timeout=wait_ms / 1000.0)
         results = []
@@ -418,7 +447,8 @@ class Assessor:
     ) -> None:
         if verdict.status != "ready" or self._deep(video.video_id) is not None:
             return
-        thash = topics_hash([*policy.hide_topics, *policy.mark_topics])
+        subscribed = self._subscription(user, video)
+        thash = topics_hash([*policy.hide_topics, *policy.mark_topics], subscribed)
         triage = self._cached_triage(video.video_id, thash)
         if triage is None or not self._tier2_wanted(policy, triage):
             return
@@ -542,8 +572,8 @@ class Assessor:
         )
 
     def _clickbait_on_subscribed_channels(self, user: str, limit: int) -> list[str]:
-        """Recent verdicts of one user that are clickbait and whose stored metadata says the channel
-        is subscribed: the wrong labels the context-aware prompt should undo."""
+        """Recent verdicts of one user that are clickbait and whose stored per-user subscription
+        says the channel is subscribed: the wrong labels the context-aware prompt should undo."""
         targets: list[str] = []
         for row in self.db.all("SELECT video_id, json FROM verdicts WHERE user=?", [user]):
             try:
@@ -552,7 +582,7 @@ class Assessor:
                 continue
             if not any(flag.get("kind") == "clickbait" for flag in verdict.get("flags", [])):
                 continue
-            if (self.transcripts.cached_meta(row["video_id"]) or {}).get("is_subscribed"):
+            if self._stored_subscription(user, row["video_id"]):
                 targets.append(row["video_id"])
             if len(targets) >= limit:
                 break
@@ -567,7 +597,7 @@ class Assessor:
         cfg = self.cfg.assess
         limit = cfg.reassess_max_per_run if limit is None else limit
         topics = [*policy.hide_topics, *policy.mark_topics]
-        thash = topics_hash(topics)
+        thash = topics_hash(topics, True)
         targets = self._clickbait_on_subscribed_channels(user, limit)
         if not targets:
             return 0
@@ -575,7 +605,7 @@ class Assessor:
         for video_id in targets:
             stored = self.transcripts.cached_meta(video_id) or {}
             fields = {key: stored[key] for key in stored if key in VideoMeta.model_fields}
-            metas.append(VideoMeta(**{**fields, "video_id": video_id}))
+            metas.append(VideoMeta(**{**fields, "video_id": video_id, "is_subscribed": True}))
         try:
             results = await self._triage_call(metas, topics, model=policy.models.get(TASK_TRIAGE))
         except (LLMError, ValueError):
@@ -590,11 +620,8 @@ class Assessor:
                 " VALUES(?,?,?,?)",
                 [video_id, thash, json.dumps(triage), time.time()],
             )
-            # A deep (tier 2) analysis of the old label (inflation, answer) was gated on the old
-            # clickbait score; drop it when the new context no longer calls for one, so the rebuilt
-            # verdict carries only what the context-aware triage just decided.
-            if not self._tier2_wanted(policy, triage):
-                self.db.execute("DELETE FROM deep WHERE video_id=?", [video_id])
+            # The deep (tier 2) analysis is shared by every user and its transcript/answer/inflation
+            # facts do not depend on this label, so a per-user re-triage never deletes it.
             self.verdict_for(user, policy, metas[idx])
         return len(targets)
 

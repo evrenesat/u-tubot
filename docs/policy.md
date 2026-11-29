@@ -63,7 +63,9 @@ mark_topics = ["celebrity gossip"]
 mark_clickbait_above = 0.5
 ```
 
-Changing topics re-evaluates videos for that user; the shared title analysis is cached for `assess.triage_cache_ttl_s`.
+Changing topics, or a video's subscription state, re-evaluates videos for that user. The title analysis is shared by users
+with the same topics and subscription state and cached for `assess.triage_cache_ttl_s`; one user's subscription never changes
+another user's verdict.
 
 ## Mark only
 

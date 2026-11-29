@@ -274,8 +274,10 @@ is deleted by itself" rule.
 ## Cache and failures
 
 Everything generated or downloaded for a video is kept per video and reused: metadata, transcripts (captions or audio), HQ captions and
-their pipeline stages, triage and deep analysis, summaries (key: video, prompt key, prompt content hash, language; the model is part of
-the content hash), condensed text, insights, verdicts, and the media archive. Successes are never re-made while their key matches.
+their pipeline stages, triage (keyed by the user's topics and that user's subscription state for the video), shared deep analysis,
+summaries (key: video, prompt key, prompt content hash, language; the model is part of the content hash), condensed text, insights,
+verdicts, and the media archive. Successes are never re-made while their key matches. Subscription state lives in `user_subscriptions`
+(one row per user and video), never in the shared `video_meta` row.
 
 Failures are the opposite, short-lived and always bypassable:
 
@@ -468,7 +470,8 @@ only; anyone else gets `403`); the same goes for a provider whose list cannot be
 from a non-admin for the same reason.
 Summaries made with a user's model are cached apart from other models (the model is part of the prompt's content hash); the shared
 triage, insight and analysis caches are keyed without the model, so the first user to compute a video decides which model made it.
-Batches of the title triage are shared only between users with the same topics and the same triage model.
+The triage key also carries the user's subscription state for the video; deep analysis is shared and independent of subscription.
+Batches of the title triage are shared only between users with the same topics, the same subscription state and the same triage model.
 
 **Transcript policy and TV settings** are stored and served now. The server acts on `auto_transcribe` and
 `auto_transcribe_max_minutes` itself (a request that finds no captions starts the transcription, see
