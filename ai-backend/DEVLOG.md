@@ -14,6 +14,13 @@
 - stremio-core sources (Stremio/stremio-core, branch development): `src/types/api/request.rs` (`DatastoreRequest`, `DatastoreCommand::Put { changes }`, path `datastorePut`), `src/models/ctx/update_library.rs` (`push_items_to_api`, `AddToLibrary`, `RemoveFromLibrary`, `LibraryItemMarkAsWatched`), `src/types/library/library_item.rs` (`LibraryItem`, `LibraryItemState`, `mark_as_watched`), `stremio-watched-bitfield/src/watched_bitfield.rs` and `bitfield8.rs` (`WatchedField`, `BitField8`).
 - Tests: `tests/test_stremio_sync.py` (fixtures only, no real account): payloads, conflict rule, episode placement, routes, debounce, Films-open rule.
 - Not done: the real-account proof (add then remove one test title, read back) waits for the coordinator's go; a series episode outside the anchor's season is not written to Stremio; the item `_mtime` is coarse (a playback in Stremio can outdate a newer removal here).
+## 2026-11-29 (web Changelog page, #359)
+
+- New page `#/changelog` (More, then Changelog) with two tabs. Server: the running version and the deploy history of `GET /v1/changelog?kind=backend`. TV app: the app releases of `kind=app`, and above them one card per paired TV with the version it runs and what changed since ("2 versions behind", then the lines of each newer release, newest first; "Up to date"; "Version unknown" when the TV has not reported one).
+- Reused data only: `/v1/changelog` for both histories, `/v1/me/settings/status` for the TVs' `app_version` (needs `[settings_sync]`; without it the TVs are listed with no version, from `/v1/me/devices`), `/v1/updates` for the GitHub repo name. No new route or store.
+- "Since your last look": the newest entry time per tab is kept in the browser (`localStorage`); entries younger than the last visit show a New pill. The first visit marks nothing.
+- Links: a change links to its PR and a release to its GitHub page when the repository is configured. The stored changes carry no PR number yet (`pr` is null), so PR links appear once the release notes store it; release links work now.
+- Tests: `tests/js/changelog.test.mjs`. The web demo (`tests/webui_demo.py`) now seeds app releases, deploys and TV versions (0.3.3 and 0.3.0). Screenshots: `/tmp/utubot-films/web-settings/changelog/`.
 
 ## 2026-11-29 (Films library states, #351 part 1)
 
