@@ -747,3 +747,26 @@ def test_prune_runs_on_an_up_to_date_sync_and_reports_removals(tmp_path, github,
     assert "removed old APK files" in " ".join(result.lines)
     assert "u-tubot_0.1.0_arm64-v8a.apk" in " ".join(result.lines)
     assert not (app_dir / "u-tubot_0.1.0_arm64-v8a.apk").exists()
+
+
+def test_prune_never_deletes_the_version_it_just_published(tmp_path, github):
+    # keep_versions unset (0) and a paired TV on an older version: the new release must stay downloadable
+    # (29 Nov: 0.3.105 and 0.3.106 were published and deleted in the same sync; TVs got 404 'update error').
+    cfg = make_cfg(tmp_path)
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    (app_dir / "u-tubot_0.3.99_arm64-v8a.apk").write_bytes(b"old")
+    from utubot.db import Database
+
+    db = Database(cfg.db_path)
+    db.execute(
+        "INSERT INTO device_reports(user, device_id, device_name, received_at, app_version, size, body) "
+        "VALUES(?,?,?,?,?,?,?)",
+        ["owner", "dev1", "Den TV", 1700000000.0, "0.3.99", 0, b""],
+    )
+    db.close()
+    github.add_release("0.3.106", 3106)
+    sync(cfg, github)
+    names = {p.name for p in app_dir.iterdir()}
+    assert "u-tubot_0.3.106_universal.apk" in names
+    assert "u-tubot_0.3.99_arm64-v8a.apk" in names
