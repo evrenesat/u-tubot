@@ -1,0 +1,32 @@
+[server]
+host = "127.0.0.1"
+port = 18852
+data_dir = "@@W@@/data"
+app_dir = "@@W@@/data/app"
+public_base_url = "http://10.0.2.2:18852"
+
+[security]
+trusted_proxies = []
+
+[settings_sync]
+enabled = true
+
+[films]
+poster_origins = ["http://10.0.2.2:18851"]
+subtitles_url = "http://127.0.0.1:18851"
+download_hosts = ["127.0.0.1"]
+
+[[users]]
+name = "viewer"
+admin = true
+token_sha256 = "@@TOKEN_SHA@@"
+
+[llm]
+default_provider = "default"
+[llm.providers.default]
+base_url = "http://127.0.0.1:18853/v1"
+[llm.cuts]
+model = "cutmodel"
+
+[youtube]
+offline = true
