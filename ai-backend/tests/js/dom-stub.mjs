@@ -8,6 +8,7 @@ class Node {
     this.attributes = {};
     this.listeners = {};
     this.dataset = {};
+    this.style = {};
     this._class = new Set();
     this._text = null;
     this.value = "";

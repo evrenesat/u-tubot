@@ -1184,6 +1184,9 @@ def seed(cfg: Config, app, mock: MockOpenAI) -> None:
             [uuid.uuid4().hex[:12], "owner", uuid.uuid4().hex, name, now - 20 * 86400, used],
         )
     seed_voice(db, now)
+    from tests.studio_seed import seed_studio
+
+    seed_studio(svc, now, thumb_base=f"http://127.0.0.1:{APP_PORT}")
     seed_settings(svc, now)
     seed_changelog(svc.db, now)
     jobs = [

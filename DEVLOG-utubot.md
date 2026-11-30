@@ -4,6 +4,11 @@
 - Hardening: the automatic Trailer request of `FilmDetailsActivity` now runs on its own daemon thread (`UtubotAutoCuts.askInBackground`), reads settings and resolves the release there, catches every Throwable and frees the title for a retry. It no longer uses the screen's two-thread pool or the main thread. `UtubotAutoCutsTest` covers a hanging request, a failing one, an Error and a refused executor.
 - Logcat: tag `UtubotFilms` gets one line for each failed or skipped step of the film data path (backend call, catalogue call, film search skipped because the Films switch is off or no backend is set, details closed because the Films switch is off, details/streams failed). A line holds the step, the request path without query and the kind of error, never an address, token or title (`UtubotFilmLog`).
 - Emulator proof with the backend hung: details displayed in 265 ms, `/tmp/utubot-film-open/shots/film-details-backend-hung-1920x1080.png`.
+## 2026-11-30 (Cut studio on the web, UTB-529)
+
+- Owner (30 Nov), looking at the cut page: it should be a studio / eval harness: all cuts of a video in one place, the images the model analysed with its description of each scene, its prompt and reasoning reachable, searchable.
+- Web: Cuts > "Cut studio" (`#/studio`). A video shows every cut on one shared timeline (kept parts as bars); a cut shows its instruction, models, stats, the scenes with their frame thumbnails and descriptions (watched), and every model call (prompt as sent, reasoning, answer, parsed JSON). A building cut shows live progress and Dismiss. The old cut sheet forwards there. Backend, storage and retention: `ai-backend/DEVLOG.md`. TV and extension are untouched (a web page for the owner).
+- Tests: `ai-backend/tests/test_studio.py`, `tests/js/studio.test.mjs`. Screenshots (1440x900 and 390x844): `/tmp/utubot-cut-studio/shots/`.
 
 ## 2026-11-30 (automatic cuts: Trailer for films, channel rules, UTB-521)
 

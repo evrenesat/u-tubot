@@ -7,7 +7,7 @@ import time
 import pytest
 
 from tests.conftest import OTHER_TOKEN
-from tests.synth_video import ffmpeg_available, make_video
+from tests.synth_video import ffmpeg_available
 from tests.test_cuts_api import httpx_client
 from tests.test_cuts_watched import (
     VID,
@@ -44,7 +44,10 @@ class TestCompactMessages:
                     "role": "user",
                     "content": [
                         {"type": "text", "text": "describe"},
-                        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + "A" * 4000}},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": "data:image/jpeg;base64," + "A" * 4000},
+                        },
                     ],
                 },
                 {"role": "user", "content": long},
@@ -126,7 +129,9 @@ class TestWatchedBuildArtifacts:
         assert second["state"] == "ready"
         a = (await env.client.get(f"/v1/studio/requests/{first['id']}")).json()
         b = (await env.client.get(f"/v1/studio/requests/{second['id']}")).json()
-        assert len(a["calls"]) > 1 and len(b["calls"]) == 1, "the second build only asked the editor"
+        assert len(a["calls"]) > 1 and len(b["calls"]) == 1, (
+            "the second build only asked the editor"
+        )
         assert [s["description"] for s in b["frames"]] == [s["description"] for s in a["frames"]]
         listing = (await env.client.get(f"/v1/studio/videos/{VID}")).json()
         assert {c["request_id"] for c in listing["cuts"]} == {first["id"], second["id"]}
@@ -153,7 +158,9 @@ class TestWatchedBuildArtifacts:
 
 @needs_video
 class TestRetention:
-    async def test_old_calls_frames_and_files_are_deleted_and_the_cut_stays(self, studio_env, tmp_path):
+    async def test_old_calls_frames_and_files_are_deleted_and_the_cut_stays(
+        self, studio_env, tmp_path
+    ):
         env = studio_env
         doc = await build_watched(env, tmp_path)
         studio = env.svc.cuts.studio
@@ -247,20 +254,22 @@ class TestSearch:
             assert (await other.get(f"/v1/studio/videos/{VID}")).status_code == 404
             mine = (await env.client.get(f"/v1/studio/videos/{VID}")).json()["cuts"][0]
             assert (await other.get(f"/v1/studio/requests/{mine['request_id']}")).status_code == 404
-            calls = (await env.client.get(f"/v1/studio/requests/{mine['request_id']}")).json()["calls"]
+            calls = (await env.client.get(f"/v1/studio/requests/{mine['request_id']}")).json()[
+                "calls"
+            ]
             assert (await other.get(f"/v1/studio/calls/{calls[0]['id']}")).status_code == 404
             frame = (await env.client.get(f"/v1/studio/requests/{mine['request_id']}")).json()
             t = frame["frames"][0]["frames"][0]["t_ms"]
-            assert (await other.get(f"/v1/studio/frames/{VID}/{frame['sha']}/{t}.jpg")).status_code == 404
+            assert (
+                await other.get(f"/v1/studio/frames/{VID}/{frame['sha']}/{t}.jpg")
+            ).status_code == 404
         finally:
             await other.aclose()
 
     async def test_the_studio_needs_a_signed_in_user(self, studio_env):
         import httpx
 
-        anon = httpx.AsyncClient(
-            transport=studio_env.client._transport, base_url="http://utubot"
-        )
+        anon = httpx.AsyncClient(transport=studio_env.client._transport, base_url="http://utubot")
         try:
             for path in ("/v1/studio/videos", "/v1/studio/search?q=a", "/v1/studio/calls/1"):
                 assert (await anon.get(path)).status_code == 401
@@ -271,10 +280,15 @@ class TestSearch:
 class TestQuickBuild:
     async def test_a_quick_cut_records_its_model_call_with_the_task(self, studio_env):
         env = studio_env
-        from tests.test_cuts_api import post_cut, set_transcript as quick_transcript
+        from tests.test_cuts_api import post_cut
+        from tests.test_cuts_api import set_transcript as quick_transcript
 
         quick_transcript(env.fetcher)
-        env.llm.cut_answer = {"parts": [{"from": 1, "to": 3, "label": "Start"}], "summary": "s", "kept_s": 15}
+        env.llm.cut_answer = {
+            "parts": [{"from": 1, "to": 3, "label": "Start"}],
+            "summary": "s",
+            "kept_s": 15,
+        }
         env.llm.reasoning = "thinking about it"
         r = await post_cut(env, prompt="Cut it to the point of the fragments")
         rid = r.json()["request_id"]
@@ -288,5 +302,7 @@ class TestQuickBuild:
         assert "Task: Cut it to the point of the fragments" in call["messages"][1]["content"]
         assert detail["cut"]["instruction"] == "Cut it to the point of the fragments"
         assert detail["cut"]["editable"] is None
-        hits = (await env.client.get("/v1/studio/search", params={"q": "point fragments"})).json()["hits"]
+        hits = (await env.client.get("/v1/studio/search", params={"q": "point fragments"})).json()[
+            "hits"
+        ]
         assert any(h["kind"] == "call" and h["request_id"] == rid for h in hits)
