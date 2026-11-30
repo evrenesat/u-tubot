@@ -568,7 +568,6 @@ class ContentService:
         *,
         user: str | None = None,
     ) -> dict[str, Any]:
-        qhash = hashlib.sha256(question.encode()).hexdigest()[:16]
         task_key = self._ask_task_key(video_id, question, policy)
         results = self._ask_results
 
@@ -580,7 +579,9 @@ class ContentService:
         if blocked:
             return {
                 **base,
-                **await self._auto(blocked, user, policy, video_id, qmeta, passive=False, wait_ms=wait_ms),
+                **await self._auto(
+                    blocked, user, policy, video_id, qmeta, passive=False, wait_ms=wait_ms
+                ),
             }
         task = self._start_ask(policy, video_id, question, qmeta, INTERACTIVE)
         if not await wait_task(task, self.wait_cap(wait_ms)):
@@ -593,7 +594,9 @@ class ContentService:
             if problem:
                 return {
                     **base,
-                    **await self._auto(problem, user, policy, video_id, qmeta, passive=False, wait_ms=wait_ms),
+                    **await self._auto(
+                        problem, user, policy, video_id, qmeta, passive=False, wait_ms=wait_ms
+                    ),
                 }
             return {**base, "status": "failed", "error": public_error(exc, "content task")}
         return {**base, "answer": task.result(), "status": "ready", "transcript_status": OK}

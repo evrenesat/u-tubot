@@ -29,8 +29,8 @@ from . import appchannel, buildinfo, changelog
 from .artifacts import KIND_NAMES, ArtifactCache
 from .assess import Assessor
 from .auth import CONFIG_TOKEN_ID, Auth, Forbidden, PairError, Principal, Unauthorized
-from .batch import BatchQueue
 from .autocuts import AutoCuts
+from .batch import BatchQueue
 from .captions import events
 from .captions.asr import ASRBackend, make_asr
 from .captions.jobs import JobQueue
@@ -75,7 +75,6 @@ from .models import (
     AssessRequest,
     AutoCutRule,
     BatchRequest,
-    BatchVideo,
     BuiltinPresetEdit,
     CaptionsRequest,
     CategorizeRequest,
@@ -1222,7 +1221,9 @@ def create_app(
         user: UserConfig = Depends(current_user),
     ):
         if len(body.videos) > cfg.batch.max_videos_per_request:
-            raise HTTPException(400, f"at most {cfg.batch.max_videos_per_request} videos per request")
+            raise HTTPException(
+                400, f"at most {cfg.batch.max_videos_per_request} videos per request"
+            )
         for v in body.videos:
             check_video_id(v.video_id)
             if any(t.task not in ("summary", "answer", "assess") for t in v.tasks):
