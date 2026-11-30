@@ -246,3 +246,52 @@ async def test_backends_falls_back_to_the_alias_in_use_when_modelgate_cannot_lis
     body = (await env.client.get("/v1/speech/backends")).json()
     assert body["listed"] is False
     assert body["backends"] == [{"id": "stt", "targets": []}]
+
+
+def _wav(seconds: int, rate: int = 8000) -> bytes:
+    import io
+    import wave
+
+    out = io.BytesIO()
+    with wave.open(out, "wb") as dst:
+        dst.setnchannels(1)
+        dst.setsampwidth(2)
+        dst.setframerate(rate)
+        dst.writeframes(b"\x10\x00" * (seconds * rate))
+    return out.getvalue()
+
+
+def test_a_long_wav_is_cut_into_pieces_that_keep_every_sample():
+    import io
+    import wave
+
+    from utubot.speech import split_wav
+
+    pieces = split_wav(_wav(100), 45)
+
+    assert len(pieces) == 3
+    frames = 0
+    for piece in pieces:
+        with wave.open(io.BytesIO(piece)) as src:
+            assert src.getnframes() <= 45 * 8000
+            frames += src.getnframes()
+    assert frames == 100 * 8000
+
+
+def test_a_short_or_unreadable_recording_is_not_cut():
+    from utubot.speech import split_wav
+
+    short = _wav(10)
+    assert split_wav(short, 45) == [short]
+    assert split_wav(b"not a wav", 45) == [b"not a wav"]
+
+
+async def test_a_long_description_is_transcribed_in_pieces_and_joined(env):
+    speech = speech_cfg(env)
+    speech.chunk_s = 45
+
+    r = await env.client.post("/v1/speech", files={"audio": ("clip.wav", _wav(100), "audio/wav")})
+
+    assert r.status_code == 200, r.text
+    assert len(env.llm.audio_calls) == 3
+    assert r.json()["text"] == " ".join([env.llm.audio_text] * 3)

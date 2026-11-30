@@ -316,7 +316,8 @@
     <string name="utubot_cut_stale_hint">The server could not be reached, so this is the list saved earlier.</string>
     <string name="utubot_cut_describe_by_voice">Describe by voice…</string>
     <string name="utubot_speech_record">Record a description</string>
-    <string name="utubot_speech_recording">Recording… tap to stop</string>
+    <string name="utubot_speech_recording">Listening… press OK to stop</string>
+    <string name="utubot_speech_time">%1$s of %2$s</string>
     <string name="utubot_speech_use">Use this</string>
     <string name="utubot_speech_record_again">Record again</string>
     <string name="utubot_speech_edit">Edit the description</string>

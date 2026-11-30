@@ -903,6 +903,7 @@ def create_app(
                 "cuts_watched": svc.cuts.watched_available[0],
                 "speech": svc.speech.configured,
                 "speech_max_s": cfg.speech.max_record_s,
+                "speech_long_s": cfg.speech.long_record_s,
                 "voice": cfg.voice.enabled,
                 **({"settings_sync": True} if cfg.settings_sync.enabled else {}),
             },

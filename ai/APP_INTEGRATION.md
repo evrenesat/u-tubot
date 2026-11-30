@@ -240,7 +240,7 @@ so the other flavors behave as before.
   through a `Listener` (on a worker thread: the recording blocks and the upload is network; the view posts to the UI thread), asks for the
   RECORD_AUDIO permission through `MotherActivity.addOnPermissions` and forwards the speech recognizer result through `MotherActivity.OnResult`
   (an existing hook; the view re-registers it after each result, posted, since the activity is still iterating its callbacks). The capture is
-  `AudioCapture`: `AudioRecord` on the voice-recognition source until the cap (`speech_max_s`, 50 s) or the Stop tap; a silent recording
+  `AudioCapture`: `AudioRecord` on the voice-recognition source until the cap (50 s for search, 120 s for a described cut) or the Stop tap; it ends after 1.5 s of silence following speech (search) or 4 s (a described cut), and reports the level of every chunk for the meter; the describe sheet (`UtubotCutSpeechView`) is a dialog window of its own so the player underneath never takes the D-pad focus; a silent recording
   (`UtubotSpeechProbe.isUsable`) reports "no speech", and a recorder that cannot start (no microphone) falls back to the platform
   `SpeechRecognizer` (text only). The recorded 16 kHz mono 16-bit PCM is muxed to WAV on the device (`UtubotWav`) and uploaded
   (`UtubotClient.speech`, `POST /v1/speech`: multipart `audio` plus an optional `language` hint). The backend transcribes through modelgate

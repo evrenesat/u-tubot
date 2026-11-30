@@ -705,7 +705,7 @@ bytes and duration, never the audio or the words. Wire details:
   "Speech is not configured on this server; type the cut instead." and `GET /v1/me` features
   carries `"speech": false`.
 - `GET /v1/speech/backends` (any signed-in user) lists the speech aliases modelgate offers (its `GET /v1/audio/models`, cached 30 s) with the engines behind each and whether the alias balances load; `listed` is false when modelgate cannot be asked (an older modelgate), and the list then holds only the alias in use. A user picks one in the web UI under Advanced, Voice backend (`voice.speech_alias`); the Services page can reuse the same route. Failover and balancing between engines happen inside modelgate, not here.
-- The upload has its own cap (`[speech] max_upload_bytes`, 4 MiB default) because the global
+- The upload has its own cap (`[speech] max_upload_bytes`, 8 MiB default) because the global
   `security.max_body_bytes` (256 KiB) covers JSON bodies only; oversize answers `413`
   `"request too large"` before the form is read.
 - A per-user rate limit (`[speech] per_user_per_min`, 10 default) stops a retry loop. Upstream
@@ -714,7 +714,7 @@ bytes and duration, never the audio or the words. Wire details:
   be transcribed, try again or type it."`. The forwarded file part gets an extension from its
   content type when the client sent a bare filename (STT servers often pick the decoder by it).
 - The text lands in the description box and stays editable; the phone never sends it itself.
-  `[speech] max_record_s` (50 default) is the recording limit the sheet reads from `GET /v1/me`.
+  `[speech] max_record_s` (50 default) is the recording limit the sheet reads from `GET /v1/me`; `[speech] long_record_s` (120 default, `speech_long_s`) is the TV's describe-a-cut recording. A WAV longer than `[speech] chunk_s` (45 s) is cut at quiet points, transcribed piece by piece and joined, so the engine's limit never shows.
   The modelgate route's oMLX whisper refuses a chunk over about 55 s (upstream `500 "Engine not
   started"`, tracked in EVR-524), so one recording stops below that; a longer description is
   spoken in several taps and the answers append to the same box. The phone sends the whole

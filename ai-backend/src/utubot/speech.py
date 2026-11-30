@@ -8,8 +8,11 @@ duration.
 
 from __future__ import annotations
 
+import io
 import logging
 import time
+import wave
+from array import array
 
 import httpx
 
@@ -43,6 +46,67 @@ def filename_for(filename: str, content_type: str) -> str:
         return name
     ext = _EXT_BY_CONTENT_TYPE.get((content_type or "").split(";")[0].strip().lower())
     return name + ext if ext else name
+
+
+# The cut point is the quietest window of this length within the last stretch of a piece.
+_QUIET_WINDOW_S = 0.1
+_QUIET_SEARCH_S = 5.0
+_PCM16_WIDTH = 2
+
+
+def _quietest_frame(frames: bytes, start: int, end: int, window: int, width: int) -> int:
+    """The frame index in [start, end) where a window of `window` frames is quietest."""
+    samples = array("h")
+    samples.frombytes(frames[start * width : end * width])
+    best, best_energy = end, None
+    for offset in range(0, max(len(samples) - window, 1), window):
+        energy = sum(abs(v) for v in samples[offset : offset + window])
+        if best_energy is None or energy < best_energy:
+            best, best_energy = start + offset + window // 2, energy
+    return best
+
+
+def split_wav(audio: bytes, chunk_s: int) -> list[bytes]:
+    """The WAV cut into pieces of about `chunk_s` seconds at quiet points; [audio] when it is
+    short enough, not a 16-bit PCM WAV, or `chunk_s` is not positive."""
+    if chunk_s <= 0:
+        return [audio]
+    try:
+        with wave.open(io.BytesIO(audio)) as src:
+            rate, channels, width = src.getframerate(), src.getnchannels(), src.getsampwidth()
+            frames = src.readframes(src.getnframes())
+    except (wave.Error, EOFError):
+        return [audio]
+    if width != _PCM16_WIDTH or rate <= 0 or channels <= 0:
+        return [audio]
+    total = len(frames) // (width * channels)
+    piece = chunk_s * rate
+    if total <= piece:
+        return [audio]
+    frame_bytes = width * channels
+    window = max(int(_QUIET_WINDOW_S * rate), 1)
+    search = int(_QUIET_SEARCH_S * rate)
+    pieces, start = [], 0
+    while total - start > piece:
+        end = start + piece
+        if channels == 1:
+            end = _quietest_frame(frames, max(end - search, start + 1), end, window, width)
+        out = io.BytesIO()
+        with wave.open(out, "wb") as dst:
+            dst.setnchannels(channels)
+            dst.setsampwidth(width)
+            dst.setframerate(rate)
+            dst.writeframes(frames[start * frame_bytes : end * frame_bytes])
+        pieces.append(out.getvalue())
+        start = end
+    out = io.BytesIO()
+    with wave.open(out, "wb") as dst:
+        dst.setnchannels(channels)
+        dst.setsampwidth(width)
+        dst.setframerate(rate)
+        dst.writeframes(frames[start * frame_bytes :])
+    pieces.append(out.getvalue())
+    return pieces
 
 
 class SpeechError(RuntimeError):
@@ -152,7 +216,6 @@ class SpeechService:
         server's `[speech] language`, so the same build serves any client's language.
         """
         speech = self.cfg.speech
-        hint = (language or "").strip() or speech.language
         alias = (alias or "").strip() or speech.alias.strip()
 
         if not alias:
@@ -161,6 +224,18 @@ class SpeechService:
             raise SpeechError(MSG_EMPTY, status=400)
         if len(audio) > speech.max_upload_bytes:
             raise SpeechError(MSG_TOO_LARGE, status=413)
+        pieces = split_wav(audio, speech.chunk_s)
+        texts = [
+            await self._transcribe_piece(piece, filename, content_type, language, alias)
+            for piece in pieces
+        ]
+        return " ".join(t for t in texts if t)
+
+    async def _transcribe_piece(
+        self, audio: bytes, filename: str, content_type: str, language: str | None, alias: str
+    ) -> str:
+        speech = self.cfg.speech
+        hint = (language or "").strip() or speech.language
         provider = speech.provider or self.cfg.llm.default_provider
         provider_cfg = self.cfg.llm.providers.get(provider)
         if provider_cfg is None:
