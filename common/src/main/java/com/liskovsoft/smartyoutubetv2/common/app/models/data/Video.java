@@ -60,6 +60,11 @@ public final class Video {
     public String utubotMark; // the label of the u-tubot mark or null (see UtubotManager)
     public String inboxKind; // the kind of an Inbox section tile (see UtubotInboxSection), or null for a normal card
     public long inboxId; // the inbox item id, so a tile can be marked read or dismissed (see UtubotInboxSection)
+    public String shelfState; // the state of a Later section tile (see UtubotLaterSection), or null for a normal card
+    public boolean shelfSummary; // a ready Later tile has a summary (see UtubotLaterSection)
+    public boolean shelfCaptions; // a ready Later tile has HQ captions (see UtubotLaterSection)
+    public boolean shelfCuts; // a ready Later tile has a cut (see UtubotLaterSection)
+    public boolean shelfResearch; // a ready Later tile has a research answer (see UtubotLaterSection)
     public boolean isInWatchLater; // marked as in Watch later (see WatchLaterManager)
     public boolean isShowMarked; // marked as a show (see ShowsData)
     public boolean isStreamedMarked; // marked as a live stream that ended (see StreamedData)
@@ -979,6 +984,11 @@ public final class Video {
         video.durationMs = durationMs;
         video.inboxKind = inboxKind;
         video.inboxId = inboxId;
+        video.shelfState = shelfState;
+        video.shelfSummary = shelfSummary;
+        video.shelfCaptions = shelfCaptions;
+        video.shelfCuts = shelfCuts;
+        video.shelfResearch = shelfResearch;
 
         if (getGroup() != null) {
             video.setGroup(getGroup().copy()); // Needed for proper multi row fragments sync (row id == group id)

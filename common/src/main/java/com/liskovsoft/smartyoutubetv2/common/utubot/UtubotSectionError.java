@@ -22,7 +22,14 @@ public class UtubotSectionError implements ErrorFragmentData {
      * The backend answered with no video: a normal state, not a failure
      */
     public static UtubotSectionError empty(Context context) {
-        return new UtubotSectionError(context.getString(R.string.utubot_processed_empty));
+        return empty(context, R.string.utubot_processed_empty);
+    }
+
+    /**
+     * The backend answered with no video: a normal state, in the section's own words (see {@link #empty(Context)})
+     */
+    public static UtubotSectionError empty(Context context, int messageRes) {
+        return new UtubotSectionError(context.getString(messageRes));
     }
 
     /**
@@ -36,11 +43,18 @@ public class UtubotSectionError implements ErrorFragmentData {
      * The backend could not be reached or answered with an error
      */
     public static UtubotSectionError failed(Context context, @Nullable Throwable error) {
+        return failed(context, error, R.string.utubot_processed_failed);
+    }
+
+    /**
+     * The backend could not be reached or answered with an error, in the section's own words (see {@link #failed(Context, Throwable)})
+     */
+    public static UtubotSectionError failed(Context context, @Nullable Throwable error, int messageRes) {
         String reason = error != null && error.getMessage() != null
                 ? error.getMessage()
                 : context.getString(R.string.utubot_error_connect);
 
-        return new UtubotSectionError(context.getString(R.string.utubot_processed_failed, reason));
+        return new UtubotSectionError(context.getString(messageRes, reason));
     }
 
     @Override

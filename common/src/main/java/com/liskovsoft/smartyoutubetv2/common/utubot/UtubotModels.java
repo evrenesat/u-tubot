@@ -747,4 +747,51 @@ public final class UtubotModels {
     }
 
     //endregion
+
+    //region Later shelf
+
+    /** The state of a video in the later shelf (`waiting`, `processing`, `ready`), as `GET /v1/shelf` groups it */
+    public static final class ShelfState {
+        public static final String WAITING = "waiting";
+        public static final String PROCESSING = "processing";
+        public static final String READY = "ready";
+
+        private ShelfState() {
+        }
+    }
+
+    /** One video of the later shelf: its slow work's state and, once ready, the results it has */
+    public static final class ShelfVideo {
+        public String videoId;
+        @Nullable public String title;
+        @Nullable public String thumbnail;
+        /** The cached metadata duration in seconds, or UNKNOWN when unknown */
+        public long durationS = UNKNOWN;
+        public String state = ShelfState.WAITING;
+        /** 0 to 1: the work's progress while it runs, 0 otherwise */
+        public double progress;
+        public boolean summary;
+        public boolean captions;
+        public boolean cuts;
+        public boolean research;
+        /** The newest change of its slow work, in seconds since the epoch */
+        public double updatedAt;
+
+        public boolean isReady() {
+            return ShelfState.READY.equals(state);
+        }
+    }
+
+    /** One group of the later shelf: its state and its videos newest change first */
+    public static final class ShelfGroup {
+        public String state = ShelfState.WAITING;
+        public List<ShelfVideo> videos = Collections.emptyList();
+    }
+
+    /** The answer of `GET /v1/shelf`: the waiting, processing and ready groups, in that order */
+    public static final class ShelfList {
+        public List<ShelfGroup> groups = Collections.emptyList();
+    }
+
+    //endregion
 }

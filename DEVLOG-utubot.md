@@ -1,3 +1,9 @@
+## 2026-11-30 (the Later shelf, issue 16)
+
+- The rail has a `Later` section (id 29) between Inbox and Films in the built-in flavor: one grid of every video the viewer's backend is still working on, from `GET /v1/shelf`. The three server groups are flattened waiting, processing, ready; a tile carries its state and ready results in `Video.shelf*`, so opening it goes to the video, the Summary panel, an answer or the captions, in that order. Waiting/processing tiles just open the video.
+- The section is a current sidebar default (added once to an existing saved rail), reuses the browse cache, and drops it when the backend connection changes. Backend and web: `ai-backend/DEVLOG.md`; every touched upstream file: `ai/APP_INTEGRATION.md`.
+- Tests: `UtubotShelfParserTest`, `UtubotShelfClientTest`, `UtubotLaterSectionTest`, `UtubotLaterOpenTest`, `BrowsePresenterLaterTest`; full `:common:testStutubotDebugUnitTest` and `:smarttubetv:assembleStutubotDebug` pass.
+
 ## 2026-11-30 (import a one-step enrollment link, #10)
 
 - The server's *TVs, Link a TV* gives a one-time link and QR (`<server>/enroll/<token>`). Importing it in the app's existing *Import setup* dialog now stores the backend, update address, defaults **and** a device token in one step, with no 6-digit code.

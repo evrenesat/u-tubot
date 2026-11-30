@@ -410,4 +410,12 @@
     <string name="utubot_inbox_badge">%d unread</string>
     <string name="utubot_inbox_dismiss">Hide result</string>
     <string name="utubot_inbox_dismiss_confirm">Hide this result from your Inbox? It stays in your results and can be added again.</string>
+    <string name="utubot_later_title">Later</string>
+    <string name="utubot_later_message">Videos whose slow work is waiting, processing or ready</string>
+    <string name="utubot_later_empty">Nothing waiting, processing or ready</string>
+    <string name="utubot_later_failed">Can\'t load the later videos: %s</string>
+    <string name="utubot_later_waiting">Waiting</string>
+    <string name="utubot_later_processing">Processing</string>
+    <string name="utubot_later_progress">%1$d%%</string>
+    <string name="utubot_later_ready">Ready</string>
 </resources>

@@ -12,6 +12,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutRequest;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Me;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.PromptList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.PromptSet;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Summary;
@@ -996,6 +997,25 @@ public class UtubotClient {
         } catch (JSONException e) {
             throw new IOException(e);
         }
+    }
+
+    //endregion
+
+    //region Later shelf
+
+    /**
+     * The caller's slow pipeline (`GET /v1/shelf`): the waiting, processing and ready videos, in that order. Cheap, it starts nothing
+     *
+     * @param limit how many videos in all groups, 1 to 200; 0 for the backend's default
+     */
+    public ShelfList shelf(int limit) throws IOException {
+        HttpUrl.Builder url = urlBuilder("/shelf");
+
+        if (limit > 0) {
+            url.addQueryParameter("limit", String.valueOf(limit));
+        }
+
+        return parse(() -> UtubotParser.parseShelf(send(authorized(url), 0)));
     }
 
     //endregion

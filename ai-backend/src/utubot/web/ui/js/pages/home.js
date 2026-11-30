@@ -69,7 +69,7 @@ export async function render(view) {
           pill(status.jobs.processing + " running", status.jobs.processing ? "ok" : ""),
           pill(status.jobs.failed + " failed", status.jobs.failed ? "bad" : ""),
         ),
-        h("a", { class: "btn sec", href: "#/captions", text: "Open jobs" }),
+        h("div", { class: "row" }, h("a", { class: "btn sec", href: "#/later", text: "Later" }), h("a", { class: "btn sec", href: "#/captions", text: "Open jobs" })),
       ),
       status.reports
         ? card(

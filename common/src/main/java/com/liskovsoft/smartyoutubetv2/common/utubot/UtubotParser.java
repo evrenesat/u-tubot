@@ -30,6 +30,9 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfGroup;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfVideo;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.PromptSet;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Summary;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Transcript;
@@ -769,6 +772,75 @@ public final class UtubotParser {
         }
 
         list.unread = json.optInt("unread", 0);
+
+        return list;
+    }
+
+    //endregion
+
+    //region Later shelf
+
+    /**
+     * The caller's slow pipeline (`GET /v1/shelf`): the waiting, processing and ready groups, in that order
+     */
+    public static ShelfList parseShelf(String body) throws JSONException {
+        JSONObject json = new JSONObject(body);
+        ShelfList list = new ShelfList();
+        JSONArray groups = json.optJSONArray("groups");
+
+        if (groups != null) {
+            List<ShelfGroup> parsed = new ArrayList<>();
+
+            for (int i = 0; i < groups.length(); i++) {
+                JSONObject groupJson = groups.optJSONObject(i);
+
+                if (groupJson == null) {
+                    continue;
+                }
+
+                ShelfGroup group = new ShelfGroup();
+                group.state = groupJson.optString("state", group.state);
+                JSONArray videos = groupJson.optJSONArray("videos");
+
+                if (videos != null) {
+                    List<ShelfVideo> parsedVideos = new ArrayList<>();
+
+                    for (int j = 0; j < videos.length(); j++) {
+                        JSONObject videoJson = videos.optJSONObject(j);
+
+                        if (videoJson == null) {
+                            continue;
+                        }
+
+                        String videoId = videoJson.optString("video_id", null);
+
+                        if (videoId == null) {
+                            continue;
+                        }
+
+                        ShelfVideo video = new ShelfVideo();
+                        video.videoId = videoId;
+                        video.title = optString(videoJson, "title");
+                        video.thumbnail = optString(videoJson, "thumbnail");
+                        video.durationS = optSeconds(videoJson, "duration_s");
+                        video.state = videoJson.optString("state", group.state);
+                        video.progress = videoJson.optDouble("progress", 0);
+                        video.summary = videoJson.optBoolean("summary", false);
+                        video.captions = videoJson.optBoolean("captions", false);
+                        video.cuts = videoJson.optBoolean("cuts", false);
+                        video.research = videoJson.optBoolean("research", false);
+                        video.updatedAt = videoJson.optDouble("updated_at", 0);
+                        parsedVideos.add(video);
+                    }
+
+                    group.videos = parsedVideos;
+                }
+
+                parsed.add(group);
+            }
+
+            list.groups = parsed;
+        }
 
         return list;
     }

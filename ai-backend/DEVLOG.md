@@ -1,3 +1,10 @@
+## 2026-11-30 (the later shelf, issue 16)
+
+- `GET /v1/shelf` combines the caller's captions/transcript jobs, cut requests and Inbox results for one list. Every video is in one group by its furthest work: `waiting`, `processing`, then `ready`; failed and cancelled work is left out, and a video that still has another row keeps its group. Groups are always all three, newest change first inside one, and `limit` (default 50, 1..200) caps the videos in group order.
+- An item has `video_id`, `title`, `thumbnail`, `duration_s`, `state`, `progress`, `summary`, `captions`, `cuts`, `research` and `updated_at`; the shelf reads storage and writes none. Metadata comes from the transcript cache, the thumbnail falls back to `i.ytimg.com`. The transcript cache is shared, so the Inbox is the source of a ready result's flags.
+- Web: `#/later` (also on the home page) draws the three groups with state, progress, ready result pills and the video's YouTube link; it refreshes every 5 s. `js/pages/later.js`, route in `main.js`.
+- Tests: `tests/test_shelf.py` (grouping, order, limit, per-user isolation, failed work, metadata fallback), `tests/js/later.test.mjs`, a route/page check in `test_webui.py`. Wire and the extension parity row are in `ai/CONTRACT.md` and `ai/BROWSER_EXTENSION_PLAN.md`.
+
 ## 2026-11-30 (one-step onboarding: first admin, Link a TV, #10)
 
 - First run: a server with no users shows the create-first-admin form on the web UI's sign-in page. `GET /v1/bootstrap` (public) reports `{"onboarding","name"}`; `POST /v1/bootstrap {"name","password"}` creates the admin, signs them in (same JSON and cookie as `POST /v1/auth/login`) and is `409` once a user exists. An in-process `asyncio.Lock` makes the check-and-create atomic; same-origin checked, rate limited per address (`security.bootstrap_attempts_per_ip_per_min`). Password/name rules are the existing `webauth.create_user` ones (`PairError` -> 400).
