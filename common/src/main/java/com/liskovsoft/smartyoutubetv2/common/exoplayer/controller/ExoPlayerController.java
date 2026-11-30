@@ -26,6 +26,8 @@ import com.google.android.exoplayer2.source.SingleSampleMediaSource;
 import com.google.android.exoplayer2.upstream.DefaultDataSourceFactory;
 import com.google.android.exoplayer2.util.MimeTypes;
 import android.net.Uri;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.AudioTrackRoles;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmAudioChoice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitles;
 import java.io.File;
 import com.google.android.exoplayer2.source.TrackGroupArray;
@@ -77,6 +79,7 @@ import org.json.JSONArray;
 
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -109,6 +112,8 @@ public class ExoPlayerController implements Player.EventListener {
     private final FrameStepper mFrameStepper;
     private final RangeMuter mRangeMuter;
     private boolean mOnSourceChanged;
+    /** The film's remembered audio track is put back once, when the tracks of the source are known */
+    private boolean mFilmAudioRestorePending;
     private WeakReference<Video> mVideo;
     private final PlayerEventListener mEventListener;
     private SimpleExoPlayer mPlayer;
@@ -251,6 +256,7 @@ public class ExoPlayerController implements Player.EventListener {
         VideoTrack.sIsAltPresetsEnabled = playerTweaksData.isAltPresetsEnabled();
         MediaTrack.setAvcOverVp9Preferred(playerTweaksData.isAvcOverVp9Preferred());
         TrackSelectorUtil.setVoiceBoostMark(context.getString(R.string.audio_voice_boost));
+        AudioTrackRoles.setMarks(context.getString(R.string.audio_commentary), context.getString(R.string.audio_description));
     }
 
     /**
@@ -612,6 +618,7 @@ public class ExoPlayerController implements Player.EventListener {
         mTrackSelectorManager.setMergedSource(isMerged);
         mTrackSelectorManager.invalidate();
         mOnSourceChanged = true;
+        mFilmAudioRestorePending = true;
         mEventListener.onSourceChanged(getVideo());
         VideoStarts.onPrepare();
         FormatAttempts.onPrepare();
@@ -972,6 +979,7 @@ public class ExoPlayerController implements Player.EventListener {
         notifyOnVideoLoad();
         selectUtubotCaptions();
         selectFilmSubtitle();
+        handleFilmAudio(trackGroups, trackSelections);
 
         for (TrackSelection selection : trackSelections.getAll()) {
             if (selection != null && selection.length() > 0) { // a selection of no track has no format to read
@@ -997,6 +1005,50 @@ public class ExoPlayerController implements Player.EventListener {
         // Manage audio focus. E.g. use Spotify when audio is disabled. (NOT NEEDED!!!)
         //MediaTrack audioTrack = mTrackSelectorManager.getAudioTrack();
         //ExoPlayerInitializer.enableAudioFocus(mPlayer, audioTrack != null && !audioTrack.isEmpty());
+    }
+
+    /**
+     * A film's audio tracks go to the player log (every track, with its title, language, channels, flags and whether it plays), and the
+     * track the viewer picked for this title the last time is put back.
+     */
+    private void handleFilmAudio(TrackGroupArray trackGroups, TrackSelectionArray trackSelections) {
+        Video video = getVideo();
+
+        if (video == null || !video.isFilm()) {
+            return;
+        }
+
+        AudioTrackRoles.logTracks(trackGroups, trackSelections);
+
+        if (mFilmAudioRestorePending) {
+            mFilmAudioRestorePending = false;
+            restoreFilmAudioChoice(video);
+        }
+    }
+
+    private void restoreFilmAudioChoice(Video video) {
+        UtubotFilmAudioChoice choice = new UtubotFilmAudioChoice.Store(mContext).get(video.film.progressId);
+        Set<MediaTrack> tracks = mTrackSelectorManager.getAudioTracks();
+
+        if (choice == null || tracks == null) {
+            return;
+        }
+
+        List<MediaTrack> candidates = new ArrayList<>();
+        List<Format> formats = new ArrayList<>();
+
+        for (MediaTrack track : tracks) {
+            if (track.format != null) {
+                candidates.add(track);
+                formats.add(track.format);
+            }
+        }
+
+        int index = choice.indexIn(formats);
+
+        if (index >= 0) {
+            selectFormat(ExoFormatItem.from(candidates.get(index)));
+        }
     }
 
     private void notifyOnVideoLoad() {

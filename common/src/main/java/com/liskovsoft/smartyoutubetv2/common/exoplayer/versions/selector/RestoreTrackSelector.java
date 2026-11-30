@@ -9,6 +9,7 @@ import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
 import com.google.android.exoplayer2.trackselection.TrackSelection.Definition;
 import com.google.android.exoplayer2.trackselection.TrackSelection.Factory;
 import com.liskovsoft.sharedutils.mylogger.Log;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.AudioTrackRoles;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.TrackSelectorManager;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.MediaTrack;
 
@@ -165,7 +166,10 @@ public class RestoreTrackSelector extends DefaultTrackSelector {
 
         Log.d(TAG, "selectAudioTrack: choose default audio processing");
 
-        Pair<Definition, AudioTrackScore> definitionPair = super.selectAudioTrack(groups, formatSupports,
+        // The track flagged as default or the only one the TV decodes is not always the programme: leave out a commentary or a description
+        int[][] mainSupports = AudioTrackRoles.mainOnlySupports(groups, formatSupports);
+
+        Pair<Definition, AudioTrackScore> definitionPair = super.selectAudioTrack(groups, mainSupports != null ? mainSupports : formatSupports,
                 mixedMimeTypeAdaptationSupports, params, false);
 
         // Don't invoke if track already has been selected by the app

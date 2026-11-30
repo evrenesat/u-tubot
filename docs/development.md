@@ -298,6 +298,21 @@ After the first run the captions are in the app's storage (`files/utubot_caption
 without a backend. Screenshots of such a run: `docs/screenshots/captions/`. The harness is not the app's screens: the saved subtitle
 choice is applied by `VideoStateController`, which only the unit tests (`UtubotCaptionsRestoreTest`) run.
 
+### Checking a film's audio tracks
+
+`FilmAudioHarnessActivity` (debug builds, next to the other harnesses) plays an MKV as a film of the app (real `ExoPlayerController`,
+track selector and per-title audio memory), shows the audio format the decoder really gets and the rows of the audio list, and logs the
+player log's `player.audio.track` lines (tag `UtubotFilmAudioHarness`). Up and Down move through the rows, Center picks one like the player's
+audio list does. `scripts/make_film_audio_fixtures.sh OUTDIR [SECONDS]` makes the files (a 5.1 programme and a 2.0 commentary flagged default).
+
+```sh
+scripts/make_film_audio_fixtures.sh temp/audio 30
+$ADB push temp/audio/main_then_commentary.mkv /data/local/tmp/; $ADB shell run-as dev.utubot.tv cp /data/local/tmp/main_then_commentary.mkv files/
+$ADB shell am start -n dev.utubot.tv/com.liskovsoft.smartyoutubetv2.tv.utubot.harness.FilmAudioHarnessActivity \
+    --es progress_id tt0000001 --es url file:///data/data/dev.utubot.tv/files/main_then_commentary.mkv
+$ADB logcat -d -s UtubotFilmAudioHarness
+```
+
 ### Checking the director's cuts
 
 `CutsHarnessActivity` (debug builds, next to `CaptionsHarnessActivity`) plays a media file through the real engine AND the real playback
