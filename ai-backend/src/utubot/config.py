@@ -1144,6 +1144,14 @@ class SecurityConfig(BaseModel):
     pair_code_digits: int = 6
     pair_code_ttl_s: int = 900
     pair_attempts_per_ip_per_min: int = 5
+    # One-time enrollment links a signed-in admin makes for a TV: the link applies the setup and
+    # pairs in one step (GET /enroll/{token}), so it carries a device token and must stay short-lived.
+    enrollment_ttl_s: int = 900
+    enrollment_attempts_per_ip_per_min: int = 10
+    # First-run admin creation is unauthenticated until the first user exists; cap guesses per IP.
+    bootstrap_attempts_per_ip_per_min: int = 5
+    # The `data` a QR code may carry (GET /v1/qr): enrollment links are short, anything longer is a mistake.
+    qr_max_chars: int = 512
     web_login_ttl_s: int = 60
     web_login_attempts_per_ip_per_min: int = 10
     pair_lockout_failures: int = 5

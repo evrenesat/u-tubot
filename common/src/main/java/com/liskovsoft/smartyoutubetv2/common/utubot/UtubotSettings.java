@@ -279,20 +279,26 @@ public class UtubotSettings {
     }
 
     /**
-     * Stores what an imported setup says. The token of a previous backend is dropped when the backend address changes.
+     * Stores what an imported setup says. The token of a previous backend is dropped when the backend address changes,
+     * unless the setup carries one (a one-time enrollment link), which is then used as is.
      *
      * @return true when the device has no token for this backend and needs the pairing
      */
     public boolean applySetup(UtubotSetup setup) {
         String previous = getUrl();
+        boolean enrolled = setup.token != null && !setup.token.isEmpty();
 
-        if (!previous.equals(setup.backendUrl)) {
+        setUrl(setup.backendUrl);
+        setUpdateUrl(setup.updateUrl);
+
+        if (enrolled) {
+            setToken(setup.token);
+            setPairPromptDone(true);
+        } else if (!previous.equals(setup.backendUrl)) {
             setToken("");
             setPairPromptDone(false);
         }
 
-        setUrl(setup.backendUrl);
-        setUpdateUrl(setup.updateUrl);
         UtubotSetup.Defaults defaults = setup.defaults;
 
         if (defaults.assess != null) {

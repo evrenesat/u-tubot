@@ -53,6 +53,10 @@ public final class UtubotSetup {
     public String backendUrl = "";
     public String updateUrl = "";
     public boolean pairing = true;
+    /**
+     * A device token from a one-time enrollment link (/enroll/{token}); empty in a plain /setup.json
+     */
+    public String token = "";
     public final Defaults defaults = new Defaults();
     public final List<String> promptSetUrls = new ArrayList<>();
 
@@ -139,6 +143,7 @@ public final class UtubotSetup {
             String update = root.optString("update_url", "");
             setup.updateUrl = update.trim().isEmpty() ? "" : requireUrl(update, "update_url");
             setup.pairing = root.optBoolean("pairing", true);
+            setup.token = root.optString("token", "").trim();
             readDefaults(root.optJSONObject("defaults"), setup.defaults);
             JSONArray sets = root.optJSONArray("prompt_set_urls");
 

@@ -112,8 +112,12 @@ public final class UtubotSetupFlow {
         Log.d(TAG, "Import setup ok: server %s, pairing %s", name, setup.pairing);
         MessageHelpers.showMessage(context, context.getString(R.string.utubot_import_ok, name));
 
-        if (setup.pairing && needsPairing) {
-            UtubotPairing.showDialog(context);
+        if (needsPairing) {
+            if (setup.pairing) {
+                UtubotPairing.showDialog(context);
+            }
+        } else {
+            UtubotSetupFlow.importPendingPromptSets(context);
         }
     }
 

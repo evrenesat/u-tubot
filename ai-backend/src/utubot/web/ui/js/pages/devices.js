@@ -185,6 +185,7 @@ export async function render(view) {
   let doc = await api("/v1/me/settings");
   const host = h("div", { class: "stack" });
   const codeHost = h("div", {});
+  const enrollHost = h("div", {});
   const devicesHost = h("div", {});
   let stopCountdown = null;
 
@@ -236,16 +237,46 @@ export async function render(view) {
     );
   }
 
+  async function makeLink() {
+    const r = await api("/v1/me/devices/enroll", { method: "POST", body: {} });
+    const expires = Date.now() + r.expires_in_s * 1000;
+    const left = h("small", { class: "muted", text: "" });
+    const tick = () => {
+      const s = Math.max(0, Math.round((expires - Date.now()) / 1000));
+      left.textContent = s ? "Valid for " + fmtDuration(s) + ", single use." : "Expired. Make a new link.";
+    };
+    tick();
+    mount(
+      enrollHost,
+      h("img", {
+        class: "qr",
+        src: "/v1/qr?data=" + encodeURIComponent(r.link),
+        alt: "Link this TV to " + r.device,
+        width: "220",
+        height: "220",
+      }),
+      h("code", { class: "enroll-link", text: r.link }),
+      left,
+      h(
+        "ol",
+        { class: "steps" },
+        h("li", { text: "On the TV: Settings, u·tubot, Import setup, then pick Scan QR or paste this link." }),
+        h("li", { text: "The TV applies this server and is linked in one step; no code to type." }),
+      ),
+    );
+  }
+
   function draw() {
     mount(
       host,
       h("h1", { class: "page-title", text: "TV devices" }),
       card(
         "Link a TV",
-        note("Make a one-time code and type it on the TV. Each TV gets its own access that you can revoke here."),
+        note("Make a one-time code and type it on the TV, or show a link the TV opens in one step. Each TV gets its own access that you can revoke here."),
         button("Make a code", makeCode, { kind: "primary", full: true }),
         codeHost,
-        h("div", { class: "placeholder" }, h("strong", { text: "Scan to link" }), h("small", { class: "muted", text: "A QR code and a one-step enrollment link are planned for a later release." })),
+        button("Make a link and QR", makeLink, { kind: "sec", full: true }),
+        enrollHost,
       ),
       card("Linked TVs", devicesHost),
       session.voice ? voiceForm() : null,

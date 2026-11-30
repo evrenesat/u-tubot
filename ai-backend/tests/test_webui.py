@@ -27,6 +27,9 @@ PUBLIC = {
     ("GET", "/app/{filename}"),
     ("POST", "/v1/auth/login"),
     ("POST", "/v1/auth/logout"),
+    ("GET", "/v1/bootstrap"),
+    ("POST", "/v1/bootstrap"),
+    ("GET", "/enroll/{token}"),
     ("GET", "/cuts/{request_id}"),
     ("GET", "/web-login/{token}"),
 }

@@ -1,3 +1,10 @@
+## 2026-11-30 (import a one-step enrollment link, #10)
+
+- The server's *TVs, Link a TV* gives a one-time link and QR (`<server>/enroll/<token>`). Importing it in the app's existing *Import setup* dialog now stores the backend, update address, defaults **and** a device token in one step, with no 6-digit code.
+- `UtubotSetup.token` parses the optional `"token"` key (empty for a plain `/setup.json`). `UtubotSettings.applySetup` writes the addresses first, then: a token in the setup is stored and the prompt marked done; a plain setup for a different backend still drops the old token and pairs again (unchanged). It returns `getToken().isEmpty()`, so `UtubotSetupFlow` opens the pairing dialog only without a token.
+- After a token import the flow imports the setup's prompt sets itself (`importPendingPromptSets`) instead of only after pairing.
+- Tests: `UtubotSetupTest` (token parsed/empty, the enrollment link resolves as a full URL). The backend side is in `ai-backend/DEVLOG.md`; wire in `ai/CONTRACT.md`.
+
 ## 2026-11-30 (happy-path suite and the TV install gate, UTB-526)
 
 - Owner, after 0.3.118 shipped with film details that did not open (UTB-525): "Don't we have an integration test suite for happy paths at least?" We had unit tests, backend pytest and manual per-PR emulator checks, and `tv-install` put the release on the TV with no smoke test.

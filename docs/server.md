@@ -26,9 +26,11 @@ uv run utubot user add owner --admin   # prints the token once; only its hash is
 uv run utubot serve              # 127.0.0.1:8790
 ```
 
-Open `http://127.0.0.1:8790/`: sign in with a username and password (`uv run utubot user passwd owner` sets one) or paste the
-token. The phone-first [web UI](#web-ui) steers everything: models, prompts, filtering, transcripts, TVs, updates, users. Without a
-session the page shows the sign-in form and the public Download section only.
+Open `http://127.0.0.1:8790/`: on a server with no users the page asks for the first admin's username and
+password and creates it (no CLI step needed); afterwards it shows the sign-in form. Sign in with that
+username and password (or paste a token). The phone-first [web UI](#web-ui) steers everything: models,
+prompts, filtering, transcripts, TVs, updates, users. Without a session the page shows the sign-in form
+and the public Download section only.
 
 The config file is `$UTUBOT_CONFIG` or `./config.toml`; `utubot --config PATH SUBCOMMAND` overrides it. Config changes need a
 restart; `users.toml` changes are picked up live.
@@ -69,7 +71,9 @@ database file is the only protection); web
 sign-in: `session_cookie`, `session_ttl_s` (30 days),
 `session_refresh_s`, `max_sessions_per_user`, `password_min_chars` (10), `password_max_chars`, `scrypt_n` (2^17)/`scrypt_r`/`scrypt_p`/`scrypt_max_concurrent`,
 `login_attempts_per_ip_per_min`, `login_lockout_failures` (5), `login_lockout_s` (15 min), `login_user_lockout_failures` (10),
-`login_global_failures`, `login_global_window_s` (see [Web UI](#web-ui)).
+`login_global_failures`, `login_global_window_s` (see [Web UI](#web-ui)); one-step onboarding: `bootstrap_attempts_per_ip_per_min` (first
+admin form), `enrollment_ttl_s` (900, lifetime of a "Link a TV" link), `enrollment_attempts_per_ip_per_min` (opening those links),
+`qr_max_chars` (longest string `GET /v1/qr` draws).
 
 **`[auth]`**: `tailscale_identity` (off by default; sign in from the `Tailscale-User-Login` header of a loopback peer, see
 [Tailnet only](#tailnet-only-no-public-exposure)) and `tailscale_users` (tailnet login to local user name; matching ignores
@@ -312,23 +316,33 @@ space or gone) fails the job and keeps the file in its scratch directory instead
 
 ## Users, pairing, devices
 
-A *user* is a person (own settings, own prompt sets). Create users with `utubot user add NAME` (token printed once, hash stored in
-`users.toml`), with *Admin, Add a user* in the web UI (a user without a token that signs in with a password; `users.toml` gets a
-block with an empty `token_sha256`), or declare them in `[[users]]` with `admin = true` for admins and `prime = true` for the prime
-class (`utubot user prime NAME on|off` or the web UI for `users.toml` users). A person signs in to the web UI
-with a password (`utubot user passwd NAME`, or the web UI) or with their token. Users declared in `config.toml` keep their admin and
-prime flags there; the web UI changes them only for users that live in `users.toml`.
+A *user* is a person (own settings, own prompt sets). On a server with no users yet, open the web UI and
+create the first admin there (username and password); afterwards create more with `utubot user add NAME`
+(token printed once, hash stored in `users.toml`), with *Admin, Add a user* in the web UI (a user without
+a token that signs in with a password; `users.toml` gets a block with an empty `token_sha256`), or
+declare them in `[[users]]` with `admin = true` for admins and `prime = true` for the prime class
+(`utubot user prime NAME on|off` or the web UI for `users.toml` users). A person signs in to the web UI
+with a password (`utubot user passwd NAME`, or the web UI) or with their token. Users declared in
+`config.toml` keep their admin and prime flags there; the web UI changes them only for users that live
+in `users.toml`.
 
-TVs do not use that token. `utubot user pair NAME` (or *New pairing code* in the admin UI) prints a single-use 6-digit code,
-valid 15 minutes. The TV posts it to `POST /v1/pair` and receives a separate per-device token, so each TV is revocable:
+TVs do not use that token. `utubot user pair NAME` (or *New pairing code* in the admin UI) prints a
+single-use 6-digit code, valid 15 minutes. The TV posts it to `POST /v1/pair` and receives a separate
+per-device token, so each TV is revocable:
 
 ```sh
 uv run utubot user devices          # ids
 uv run utubot user revoke DEVICE_ID
 ```
 
-Pairing is rate limited and locks an IP out after repeated wrong codes. At most `max_devices_per_user` devices per user. Each user
-makes their own codes and revokes their own TVs under *TVs* in the web UI.
+The shorter way is *TVs, Link a TV* in the web UI: it makes a one-time link and QR
+(`<public_base_url>/enroll/<token>`, `enrollment_ttl_s` = 15 minutes). On the TV, *Import setup* takes
+that link (or scan the QR) and applies the backend, update address, defaults and a fresh device token in
+one step, without the 6-digit code. The link is spent on first use and pairs that one device; if the
+account is at `max_devices_per_user` it is refused without being spent, so revoke a device and retry.
+
+Pairing is rate limited and locks an IP out after repeated wrong codes. At most `max_devices_per_user`
+devices per user. Each user makes their own codes and revokes their own TVs under *TVs* in the web UI.
 
 ## Web UI
 
@@ -342,7 +356,7 @@ no external requests). Everything it shows comes from authenticated JSON endpoin
 | Prompts | defaults (side panel, long summary, language, background long summary), prompt sets (import from URL, refresh, edit JSON with validation messages), try a prompt on a video link or id |
 | Filters | hide and mark topics as chips, thresholds as sliders, mark-only |
 | Captions | the automatic-transcription policy, "transcribe this video" from a link, the job list with cancel and retry; every job links to its [detail report](#job-details) |
-| TVs | *Link a TV* (a big one-time code and the steps), linked devices with revoke, the TV settings kept on the server |
+| TVs | *Link a TV* (one-time link and QR, the steps), linked devices with revoke, the TV settings kept on the server |
 | Updates | the app version this server publishes, the newest GitHub release, the last `sync-github` run, and two histories: app versions (release time, notes) and backend deploys (time, real version, changes since the previous deploy) |
 | Admin | users (add, set a password, admin flag, pairing code), each user's settings and TVs, the [media archive](#media-archive) (usage, per-video entries, manual cleanup), the alias each feature runs on (last 7 days calls, tokens, estimated cost and median/p90 time, switched from the live model list; the choice overrides the config default for everyone and applies on the next call) |
 
