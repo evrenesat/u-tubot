@@ -288,15 +288,18 @@ public class UtubotSettings {
         String previous = getUrl();
         boolean enrolled = setup.token != null && !setup.token.isEmpty();
 
+        if (!previous.equals(setup.backendUrl)) {
+            // Clear the old token before the address changes, so no listener sends it to another server
+            setToken("");
+            setPairPromptDone(false);
+        }
+
         setUrl(setup.backendUrl);
         setUpdateUrl(setup.updateUrl);
 
         if (enrolled) {
             setToken(setup.token);
             setPairPromptDone(true);
-        } else if (!previous.equals(setup.backendUrl)) {
-            setToken("");
-            setPairPromptDone(false);
         }
 
         UtubotSetup.Defaults defaults = setup.defaults;
