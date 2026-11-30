@@ -152,6 +152,19 @@ def test_the_web_ui_carries_the_voice_pages_only_behind_the_feature():
     assert "/v1/voice/commands" in history
 
 
+def test_the_web_ui_has_the_later_shelf_page():
+    main = (WEB / "ui" / "js" / "main.js").read_text()
+    later = (WEB / "ui" / "js" / "pages" / "later.js").read_text()
+    home = (WEB / "ui" / "js" / "pages" / "home.js").read_text()
+
+    assert 'import * as later from "./pages/later.js"' in main
+    assert '{ path: "later", label: "Later", icon: "run", page: later }' in main
+    assert (
+        "/v1/shelf" in later and "waiting" in later and "processing" in later and "ready" in later
+    )
+    assert 'href: "#/later"' in home
+
+
 def test_ui_code_never_builds_markup_from_strings():
     forbidden = re.compile(
         r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|setAttribute\(\s*[\"']on|srcdoc"
