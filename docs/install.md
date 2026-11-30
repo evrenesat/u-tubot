@@ -52,9 +52,13 @@ installed copy was signed by another key: uninstall and install again (app data 
 2. Type your server's address, for example `utubot.example.com`. A bare host becomes `https://utubot.example.com/setup.json`.
    A full URL is fetched as typed. `http://` is accepted only for private addresses (LAN, loopback, tailnet, `.local`
    names, single-label names), so `10.0.0.20:8790` or `nas.local:8790` work for a server on your network.
+   The server operator can instead give you a one-time **enrollment link** from *TVs, Link a TV*
+   (`https://utubot.example.com/enroll/etrk_...`, valid 15 minutes, single use, shown with a QR). Paste it
+   here, or type the whole link; it carries the server, the defaults and a device token in one fetch.
 3. The app stores the server address, the update address and the server's default switches, then opens the
-   **6-digit pairing** dialog.
-4. Get a code from the server operator (`utubot user pair NAME`, or the admin section of the web UI). Type it. The code is
+   **6-digit pairing** dialog. With an enrollment link there is no code to type: the app is already paired
+   and goes straight to the next screen.
+4. Without a link, get a code from the server operator (`utubot user pair NAME`, or the admin section of the web UI). Type it. The code is
    single use and valid for 15 minutes. The app receives its own device token; nothing else is typed on the TV.
 
 Tip: some TV keyboards (for example TCL's T-IME) drop characters when text is sent in bulk with `adb shell input text`. Type
@@ -63,7 +67,8 @@ the address character by character (or paste it with the dialog's *Paste* button
 Pairing later or again: *Settings, Backend, Pair with code*. *Test connection* shows the server version and your user name.
 *Advanced* holds the backend address and the token for manual setup.
 
-Importing a setup from a different server replaces the stored address and drops the old token, so you pair again.
+Importing a setup from a different server replaces the stored address and drops the old token, so you pair again
+(an enrollment link for that server replaces it instead, with no pairing).
 
 ## 4. Updates
 

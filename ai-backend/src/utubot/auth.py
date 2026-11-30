@@ -17,6 +17,7 @@ from .db import Database
 
 TOKEN_BYTES = 32
 TOKEN_PREFIX = "utb_"
+ENROLLMENT_PREFIX = "etrk_"
 PAIR_SALT = "utubot-pair:"
 CONFIG_TOKEN_ID = "config"
 
@@ -357,6 +358,69 @@ class Auth:
             [uuid.uuid4().hex[:12], row["user"], hash_token(token), label, now],
         )
         return token, row["user"]
+
+    def create_enrollment(self, name: str, device: str = "TV") -> tuple[str, int]:
+        """A one-time link that pairs a TV and applies this server's setup in a single step.
+
+        The link carries a secret (`etrk_...`) that becomes a device token when opened, so it lives
+        only `enrollment_ttl_s` and is spent once. A signed-in admin makes it from the web UI for a
+        named device; the TV fetches the link as its setup file (`GET /enroll/{token}`).
+        """
+        sec = self.cfg.security
+        if self.user_config(name) is None:
+            raise PairError("unknown user", 404)
+        now = time.time()
+        token = ENROLLMENT_PREFIX + secrets.token_urlsafe(TOKEN_BYTES)
+        label = " ".join(device.split())[: sec.max_device_name_chars] or "TV"
+        self.db.execute("DELETE FROM enrollments WHERE expires_at<? OR used=1", [now])
+        self.db.execute(
+            "INSERT INTO enrollments(id,user,token_sha256,device,created_at,expires_at,used) "
+            "VALUES(?,?,?,?,?,?,0)",
+            [
+                uuid.uuid4().hex[:12],
+                name,
+                hash_token(token),
+                label,
+                now,
+                now + sec.enrollment_ttl_s,
+            ],
+        )
+        return token, sec.enrollment_ttl_s
+
+    def redeem_enrollment(self, token: str) -> tuple[str, str]:
+        """Spend a one-time enrollment link and return a fresh device token and its user.
+
+        The claim is atomic (`UPDATE ... WHERE used=0`), so a double open spends it once. The device
+        limit is checked before the claim, so a full account does not burn the link.
+        """
+        sec = self.cfg.security
+        if not token or not token.startswith(ENROLLMENT_PREFIX):
+            raise PairError("invalid or expired link", 403)
+        now = time.time()
+        row = self.db.one(
+            "SELECT id,user,device FROM enrollments WHERE token_sha256=? AND used=0"
+            " AND expires_at>?",
+            [hash_token(token), now],
+        )
+        if row is None:
+            raise PairError("invalid or expired link", 403)
+        count = self.db.one("SELECT COUNT(*) c FROM device_tokens WHERE user=?", [row["user"]])["c"]
+        if count >= sec.max_devices_per_user:
+            raise PairError("device limit reached; revoke one first", 409)
+        claimed = (
+            self.db.execute_rc(
+                "UPDATE enrollments SET used=1, used_at=? WHERE id=? AND used=0", [now, row["id"]]
+            )
+            == 1
+        )
+        if not claimed:
+            raise PairError("invalid or expired link", 403)
+        device_token = new_token()
+        self.db.execute(
+            "INSERT INTO device_tokens(id,user,token_sha256,device,created_at) VALUES(?,?,?,?,?)",
+            [uuid.uuid4().hex[:12], row["user"], hash_token(device_token), row["device"], now],
+        )
+        return device_token, row["user"]
 
     def device_id_of(self, principal: Principal | None) -> str | None:
         """The paired device behind a request, or None for a config token or a browser session."""

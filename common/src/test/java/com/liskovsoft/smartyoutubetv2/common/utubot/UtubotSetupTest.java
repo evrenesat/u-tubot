@@ -37,6 +37,12 @@ public class UtubotSetupTest {
     }
 
     @Test
+    public void enrollmentLinkIsAFullUrl() throws Exception {
+        assertEquals("http://10.0.0.10:8790/enroll/etrk_abc", UtubotSetup.resolveUrl("http://10.0.0.10:8790/enroll/etrk_abc"));
+        assertEquals("https://utubot.example.com/enroll/etrk_abc", UtubotSetup.resolveUrl("utubot.example.com/enroll/etrk_abc"));
+    }
+
+    @Test
     public void httpOnlyForPrivateAddresses() {
         assertRejected("http://example.com/setup.json");
         assertRejected("http://8.8.8.8/setup.json");
@@ -69,6 +75,7 @@ public class UtubotSetupTest {
     public void parsesTheSetupFile() throws Exception {
         UtubotSetup setup = UtubotSetup.parse("{\"utubot_setup\":1,\"name\":\"Home\",\"backend_url\":\"https://utubot.example.com/\","
                 + "\"update_url\":\"https://utubot.example.com/app/update.json\",\"pairing\":true,"
+                + "\"token\":\"utb_enrolled\","
                 + "\"defaults\":{\"assess\":true,\"mark_only\":true,\"summary_panel\":false,\"auto_captions\":true},"
                 + "\"prompt_set_urls\":[\"https://example.com/p.json\",\"\"]}");
 
@@ -76,6 +83,7 @@ public class UtubotSetupTest {
         assertEquals("https://utubot.example.com", setup.backendUrl);
         assertEquals("https://utubot.example.com/app/update.json", setup.updateUrl);
         assertTrue(setup.pairing);
+        assertEquals("utb_enrolled", setup.token);
         assertEquals(Boolean.TRUE, setup.defaults.markOnly);
         assertEquals(Boolean.FALSE, setup.defaults.summaryPanel);
         assertNull(setup.defaults.answerInMenu);
@@ -88,6 +96,7 @@ public class UtubotSetupTest {
 
         assertEquals("", setup.updateUrl);
         assertTrue(setup.pairing);
+        assertEquals("", setup.token);
         assertNull(setup.defaults.assess);
         assertTrue(setup.promptSetUrls.isEmpty());
     }

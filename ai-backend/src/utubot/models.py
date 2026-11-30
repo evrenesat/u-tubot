@@ -315,6 +315,19 @@ class NewUser(BaseModel):
     password: str | None = Field(default=None, max_length=512)
 
 
+class BootstrapRequest(BaseModel):
+    """The first admin, created on an empty server before any account exists."""
+
+    name: str = Field(max_length=64)
+    password: str = Field(max_length=512)
+
+
+class EnrollRequest(BaseModel):
+    """An optional device name for the one-time enrollment link a TV will open."""
+
+    device: str | None = Field(default=None, max_length=64)
+
+
 class ProviderBody(BaseModel):
     """One user's own upstream: an OpenAI-compatible base url and the key that authenticates there.
     Sent by a user for themselves; the key is stored on the server, never returned."""

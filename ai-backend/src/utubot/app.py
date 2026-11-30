@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import re
 import time
@@ -12,6 +13,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
+import segno
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
@@ -858,8 +860,8 @@ def create_app(
             "cache_schema": CACHE_SCHEMA,
         }
 
-    @app.get("/setup.json")
-    async def setup():
+    def setup_payload() -> dict[str, Any]:
+        """The portable setup file the TV imports; `/enroll/{token}` adds a device token to it."""
         base = cfg.server.public_base_url.rstrip("/")
         out = {
             "utubot_setup": 1,
@@ -874,6 +876,50 @@ def create_app(
         if cfg.setup.prompt_set_urls:
             out["prompt_set_urls"] = cfg.setup.prompt_set_urls
         return out
+
+    @app.get("/setup.json")
+    async def setup():
+        return setup_payload()
+
+    @app.get("/enroll/{token}")
+    async def enroll_redeem(request: Request, token: str):
+        """Open this on the TV as its setup file: pair now, apply the server, no code to type.
+
+        A one-time link from `POST /v1/me/devices/enroll`. It carries a device token, so it is
+        single use, short lived, never cached and never leaked through a Referer.
+        """
+        svc.limiter.check(
+            f"enroll-open:{ip_of(request)}", cfg.security.enrollment_attempts_per_ip_per_min
+        )
+        try:
+            device_token, user = await run_in_threadpool(svc.auth.redeem_enrollment, token)
+        except PairError as exc:
+            log.warning("enrollment link refused from %s", ip_of(request))
+            raise HTTPException(exc.status, str(exc)) from exc
+        log.info("enrollment link used: user=%s", user)
+        out = setup_payload()
+        out["token"] = device_token
+        return JSONResponse(
+            out, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+        )
+
+    @app.get("/v1/qr")
+    async def qr_code(
+        request: Request,
+        data: str = "",
+        user: UserConfig = Depends(current_user),
+    ):
+        """A PNG QR code of `data`, for the web UI to show a link a device can scan."""
+        if not data or len(data) > cfg.security.qr_max_chars:
+            raise HTTPException(400, "data must be a short string")
+        svc.limiter.check(f"qr:{ip_of(request)}", cfg.security.rate_per_ip_per_min)
+        buf = io.BytesIO()
+        segno.make(data, error="m").save(buf, kind="png", scale=6, border=2)
+        return Response(
+            buf.getvalue(),
+            media_type="image/png",
+            headers={"Cache-Control": "no-store"},
+        )
 
     def voice_me(req: Request, who: UserConfig) -> dict[str, Any]:
         """The `device` and `voice` objects of /v1/me; nothing at all while voice is off."""

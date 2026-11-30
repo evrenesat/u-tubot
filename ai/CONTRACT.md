@@ -550,7 +550,8 @@ The extension sends the bearer token from its background context only, to the ba
 ## Addendum (backend implementation, 2026-11-12)
 
 - Public endpoints (no token): `GET /setup.json`, `GET /v1/health`, `POST /v1/pair`,
-  `GET /app/update.json`, `GET /app/info.json`, `GET /app/<file>.apk`, `GET /app/latest/<abi>.apk`, and for the web UI `GET /`, `GET /ui/*`
+  `GET /app/update.json`, `GET /app/info.json`, `GET /app/<file>.apk`, `GET /app/latest/<abi>.apk`, `GET /enroll/<token>`,
+  `GET /v1/bootstrap`, `POST /v1/bootstrap`, and for the web UI `GET /`, `GET /ui/*`
    (static files, no data), `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /web-login/<token>`. Everything else needs a bearer token or a session cookie. Rate limits return `429
    {"error":"rate limited"}` with `Retry-After`. Bodies over 256 KiB return 413.
 - A user's own daily cost budget (`[usage] user_budget_usd`, `0` = unlimited) is checked before each of their calls; a call past it is refused with
@@ -581,6 +582,25 @@ The extension sends the bearer token from its background context only, to the ba
   link answers `400 {"error":"This sign-in link is invalid or expired"}`. The request is rate
   limited per address (`security.web_login_attempts_per_ip_per_min`). The QR of "Describe on phone…"
   stays the fallback only when no browser is installed on the device.
+- One-step onboarding (issue 10). A server with no users offers to create the first admin:
+  `GET /v1/bootstrap` (public) -> `{"onboarding": true|false, "name": "<setup name>"}`.
+  `POST /v1/bootstrap` `{"name":"owner","password":"..."}` (public) creates that admin, signs them in
+  and answers exactly like `POST /v1/auth/login` (cookie + `csrf`). Once any user exists it answers
+  `409 {"error":"this server already has users; sign in instead"}`; a weak password or bad name is
+  `400`; it is same-origin checked and rate limited per address
+  (`security.bootstrap_attempts_per_ip_per_min`). The web UI's sign-in page shows the form while
+  `onboarding` is true.
+- One-step device enrollment. `POST /v1/me/devices/enroll` `{"device":"Living room TV"}` (bearer or
+  session, `device` optional, default `TV`) -> `{"device","link","expires_in_s"}`, where `link` is
+  `<server.public_base_url>/enroll/<token>` and the token starts `etrk_`. Opening that link fetches a
+  setup file **with a device token**: `GET /enroll/<token>` (public) -> the `/setup.json` object plus
+  `"token":"utb_..."`, with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The link is
+  single use and lives `security.enrollment_ttl_s` (900 s). An unknown, used or expired link is
+  `403`; when the account already has `security.max_devices_per_user` devices it is `409` and the
+  link is **not** spent (retry after revoking one). A client that imports this setup applies the
+  backend, update address, defaults and the token and skips pairing; an older client ignores `token`
+  and pairs as usual. `GET /v1/qr?data=<url>` (authenticated) returns a PNG QR of `data` (at most
+  `security.qr_max_chars`), which the web UI shows for the enrollment link.
 - `GET /v1/me` policy also carries `auto_long` (`null` = follow the config).
 - Extra read endpoints: `GET /v1/prompts/sets/{set_id}` (raw set JSON), `GET /v1/captions/jobs`.
 - A prompt's `model` is an alias or `provider:model` naming a configured provider.
@@ -1193,6 +1213,11 @@ but a short address.
 - `defaults`: the app's switches; missing keys leave the current value. The backend takes
   them from `[setup.defaults]`.
 - `prompt_set_urls` (optional): imported after pairing succeeds.
+
+`GET /enroll/<token>` serves the same object plus one extra key, `token`, a device token for the
+caller of the one-time link (above). That is the only difference: same `utubot_setup`, `backend_url`,
+`update_url`, `pairing`, `defaults` and `prompt_set_urls`. A client that understands `token` stores
+it and treats the device as paired; one that does not ignores it and pairs normally.
 
 The app builds the address to fetch from what the user types: a bare host
 (`utubot.example.com`, `host:port`) becomes `https://<host>/setup.json` (`http` for a bare private

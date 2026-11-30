@@ -11,6 +11,11 @@ const ABI_NOTES = {
 };
 
 export async function render(view, { onSignedIn }) {
+  const firstRun = await onboarding();
+  if (firstRun && firstRun.onboarding) {
+    renderFirstRun(view, firstRun, onSignedIn);
+    return;
+  }
   let mode = "password";
   const message = h("p", { class: "bad", role: "alert", text: "" });
   const body = h("div", {});
@@ -59,6 +64,55 @@ export async function render(view, { onSignedIn }) {
   const downloads = h("div", {});
   mount(view, h("div", { class: "login" }, card("Sign in", modeSwitch, body), downloads));
   loadDownloads(downloads);
+}
+
+async function onboarding() {
+  try {
+    return await api("/v1/bootstrap");
+  } catch {
+    return null;
+  }
+}
+
+function renderFirstRun(view, state, onSignedIn) {
+  const message = h("p", { class: "bad", role: "alert", text: "" });
+  const user = textInput("", { autocomplete: "username", maxlength: 64 });
+  user.name = "username";
+  const pass = textInput("", { type: "password", autocomplete: "new-password", maxlength: 512 });
+  pass.name = "password";
+  const again = textInput("", { type: "password", autocomplete: "new-password", maxlength: 512 });
+  again.name = "password-confirm";
+  const form = h("form", { class: "stack", autocomplete: "on" });
+  form.append(
+    h("p", {
+      class: "muted",
+      text: `This server has no accounts yet. Create the first admin to finish setting up${state.name ? " " + state.name : ""}.`,
+    }),
+    field("Username", user),
+    field("Password", pass, "At least 10 characters."),
+    field("Repeat password", again),
+  );
+  const submit = async () => {
+    message.textContent = "";
+    if (pass.value !== again.value) {
+      message.textContent = "The passwords do not match";
+      return;
+    }
+    try {
+      adoptLogin(
+        await api("/v1/bootstrap", {
+          method: "POST",
+          body: { name: user.value.trim(), password: pass.value },
+        }),
+      );
+      await onSignedIn();
+    } catch (err) {
+      message.textContent = err instanceof ApiError ? err.message : "Could not create the admin";
+    }
+  };
+  form.append(button("Create admin and sign in", submit, { kind: "primary", full: true, type: "submit" }));
+  form.addEventListener("submit", (e) => e.preventDefault());
+  mount(view, h("div", { class: "login" }, card("Welcome to u·tubot", form, message)));
 }
 
 async function loadDownloads(host) {

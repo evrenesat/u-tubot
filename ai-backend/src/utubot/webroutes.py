@@ -15,6 +15,8 @@ from .auth import PairError
 from .captions.jobs import JobRefused
 from .config import UserConfig
 from .models import (
+    BootstrapRequest,
+    EnrollRequest,
     LoginRequest,
     NewUser,
     PasswordChange,
@@ -121,6 +123,46 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
             svc.webauth.end_session(cookie)
         resp = JSONResponse({"ok": True})
         d.clear_session_cookie(resp, request)
+        return resp
+
+    # ---- first run: the first admin -------------------------------------------------------
+
+    bootstrap_lock = asyncio.Lock()
+
+    @app.get("/v1/bootstrap")
+    async def bootstrap_state():
+        """Whether this server still has no users, so the web UI shows "Create the first admin"."""
+        return {"onboarding": not svc.auth.user_names(), "name": cfg.setup.name}
+
+    @app.post("/v1/bootstrap")
+    async def bootstrap(body: BootstrapRequest, request: Request):
+        """Create the first admin and sign them in. Refused once any user exists."""
+        d.check_same_origin(request)
+        ip = d.ip_of(request)
+        svc.limiter.check(f"bootstrap:{ip}", cfg.security.bootstrap_attempts_per_ip_per_min)
+        agent = request.headers.get("user-agent", "")
+        async with bootstrap_lock:
+            if svc.auth.user_names():
+                raise HTTPException(409, "this server already has users; sign in instead")
+            try:
+                await asyncio.to_thread(
+                    svc.webauth.create_user, body.name, True, body.password, False
+                )
+                token, user = await asyncio.to_thread(
+                    svc.webauth.login_password, body.name, body.password, ip, agent
+                )
+            except (PairError, LoginError) as exc:
+                raise HTTPException(exc.status, str(exc)) from exc
+        resp = JSONResponse(
+            {
+                "user": user.name,
+                "admin": user.admin,
+                "class": user.klass,
+                "csrf": csrf_token(token),
+                "expires_in_s": cfg.security.session_ttl_s,
+            }
+        )
+        d.set_session_cookie(resp, request, token)
         return resp
 
     @app.get("/v1/auth/session")
@@ -252,6 +294,23 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
         except PairError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
         return {"user": user.name, "code": code, "expires_in_s": ttl}
+
+    @app.post("/v1/me/devices/enroll")
+    async def enroll_my_tv(
+        body: EnrollRequest | None = None, user: UserConfig = Depends(current_user)
+    ):
+        """A one-time link a TV opens as its setup file: it applies this server and pairs in one step."""
+        device = ((body.device if body else None) or "TV").strip()
+        try:
+            token, ttl = await asyncio.to_thread(svc.auth.create_enrollment, user.name, device)
+        except PairError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        base = cfg.server.public_base_url.rstrip("/")
+        return {
+            "device": device[: cfg.security.max_device_name_chars],
+            "link": f"{base}/enroll/{token}",
+            "expires_in_s": ttl,
+        }
 
     # ---- jobs and video references --------------------------------------------------------
 

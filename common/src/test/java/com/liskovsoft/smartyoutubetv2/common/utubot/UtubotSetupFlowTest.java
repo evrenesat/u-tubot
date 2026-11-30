@@ -355,6 +355,21 @@ public class UtubotSetupFlowTest {
     }
 
     @Test
+    public void applySetup_withAnEnrollmentTokenPairsWithoutADialog() throws Exception {
+        UtubotSettings settings = UtubotSettings.instance(mActivity);
+        settings.setUrl("");
+        settings.setToken("");
+        settings.setPairPromptDone(false);
+
+        UtubotSetup enrolled = UtubotSetup.parse("{\"utubot_setup\":1,\"backend_url\":\"https://a.example.com\",\"token\":\"utb_enrolled\"}");
+
+        assertFalse(settings.applySetup(enrolled));
+        assertEquals("https://a.example.com", settings.getUrl());
+        assertEquals("utb_enrolled", settings.getToken());
+        assertTrue(settings.isPairPromptDone());
+    }
+
+    @Test
     public void withoutQuery_dropsQueryAndFragment() {
         assertEquals("https://h.example.com:8443/setup.json", UtubotSetupFlow.withoutQuery("https://h.example.com:8443/setup.json?code=abc#x"));
     }
