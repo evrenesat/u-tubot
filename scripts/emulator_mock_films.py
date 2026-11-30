@@ -3,7 +3,8 @@
 
 Serves, on one port: /catalog/{type}/{id}.json, /catalog/{type}/top/search={text}.json, /meta/{type}/{id}.json,
 /stream/{type}/{id}.json (a mix of formats, including Dolby Vision profile 5), /img/{name}.png (generated posters and backdrops with PIL)
-and /media/film.mp4 (the file given with --media, the address every stream points to).
+and /media/film.mp4 (the file given with --media, the address every stream points to, with byte ranges;
+`/__mock/media?latency=SECONDS` makes every answer of it wait first, like a debrid link that is slow to answer, 0 turns it off).
 It also stands in for the Stremio OpenSubtitles add-on: /subtitles/{type}/{id}[/extra].json lists three English subtitle files and
 /subs/{name}.srt serves them, generated for a film of --duration-s seconds: one timed for 25 frames per second (it runs past the stream,
 so the backend must refuse it), one for the whole film, one that stops halfway. Run the backend with
@@ -22,6 +23,7 @@ import argparse
 import io
 import json
 import os
+import re
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -151,6 +153,7 @@ def yt_rows(text, port):
 class Handler(BaseHTTPRequestHandler):
     media = None
     youtube_delay_s = 0.0
+    media_latency_s = 0.0
     duration_s = 300.0
 
     def log_message(self, *args):
@@ -163,6 +166,47 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(body)
+
+    def send_media(self, head):
+        """The film file with byte ranges, the way a debrid link answers; every answer waits `media_latency_s` first."""
+        time.sleep(Handler.media_latency_s)
+        size = os.path.getsize(self.media)
+        start, end = 0, size - 1
+        match = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+        if match:
+            if match.group(1):
+                start = int(match.group(1))
+                end = min(int(match.group(2)), size - 1) if match.group(2) else size - 1
+            elif match.group(2):
+                start = max(0, size - int(match.group(2)))
+        partial = bool(match)
+        self.send_response(206 if partial else 200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        if head:
+            return
+        try:
+            with open(self.media, "rb") as handle:
+                handle.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = handle.read(min(65536, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_HEAD(self):
+        if self.path.split("?")[0].startswith("/media/") and self.media and os.path.exists(self.media):
+            return self.send_media(head=True)
+        self.send_response(404)
+        self.end_headers()
 
     def do_GET(self):
         port = self.server.server_address[1]
@@ -182,9 +226,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(yt_thumb(parts[1].removeprefix("yt-").removesuffix(".png")), "image/png")
         if parts[0] == "img" and len(parts) == 2:
             return self.send(image(parts[1]), "image/png")
+        if parts[0] == "__mock" and parts[-1] == "media":
+            latency = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("latency", ["0"])[0]
+            Handler.media_latency_s = float(latency)
+            return self.send(json.dumps({"latency_s": Handler.media_latency_s}).encode())
         if parts[0] == "media" and self.media and os.path.exists(self.media):
-            with open(self.media, "rb") as handle:
-                return self.send(handle.read(), "video/mp4")
+            return self.send_media(head=False)
         if parts[0] == "catalog" and len(parts) >= 3:
             kind, rest = parts[1], "/".join(parts[2:])
             rows = entries(kind)
