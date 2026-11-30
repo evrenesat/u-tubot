@@ -521,6 +521,7 @@ the video facts). `GET|PUT|DELETE /v1/cut-channels` edit them.
 - Requests are rows in `cut_requests` (`waiting` → `building`/`needs_transcript` → `ready`/
   `failed`, or `dismissed`); the phone queue is `GET /v1/cut-requests`, the TV long-polls
   `GET /v1/cuts/{id}`. The QR target `GET /cuts/{id}` redirects into the web UI's cut sheet.
+- Your cuts: `GET /v1/own-cuts[?video_id=]` lists the described cuts, one entry per description (`cuts`, and with a video also `elsewhere`, the descriptions of other titles to use on it); `PUT /v1/own-cuts/{key}` renames one; `POST /v1/videos/{id}/own-cuts` with `{"keys": [...]}` queues several at once, each with its own request.
 - The viewer's choice is kept per `(user, video)` in `cut_choices` (a preset, a typed request, or
   `off`); the preset used last is kept per user in `cut_last_presets`. A video opens with the
   choice, else with the last-used preset when it has a ready cut here; otherwise

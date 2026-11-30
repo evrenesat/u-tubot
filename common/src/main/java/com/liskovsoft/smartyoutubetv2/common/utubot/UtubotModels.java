@@ -345,6 +345,69 @@ public final class UtubotModels {
         }
     }
 
+    /** One described cut of the owner ("Your cuts", `GET /v1/own-cuts`): the description, its name and where it stands */
+    public static final class OwnCut {
+        /** The identity of the description; the server builds, renames and reuses by it */
+        public String key;
+        public String name;
+        public String prompt;
+        public String state = CutState.NONE;
+        @Nullable public String requestId;
+        @Nullable public String videoId;
+        @Nullable public String title;
+        @Nullable public String error;
+        public double keptS = UNKNOWN;
+        public int parts;
+        /** How many titles this description was tried on */
+        public int titles;
+        @Nullable public Cut cut;
+
+        public boolean isReady() {
+            return CutState.READY.equals(state) && cut != null;
+        }
+
+        public boolean isBuilding() {
+            return CutState.BUILDING.equals(state) || CutState.WAITING.equals(state) || CutState.NEEDS_TRANSCRIPT.equals(state);
+        }
+
+        /** Nothing is being built and nothing is ready here: it can be queued (a failure is retried) */
+        public boolean canBuild() {
+            return CutState.NONE.equals(state) || CutState.FAILED.equals(state);
+        }
+    }
+
+    /** What "Build selected" got back: how many cuts were queued, how many were refused and the first reason */
+    public static final class BuildResult {
+        public int queued;
+        public int refused;
+        @Nullable public String firstError;
+        public final List<String> requestIds = new ArrayList<>();
+    }
+
+    /** The owner's described cuts for a video: {@link #cuts} were tried on it, {@link #elsewhere} are descriptions of other titles */
+    public static final class OwnCuts {
+        public List<OwnCut> cuts = Collections.emptyList();
+        public List<OwnCut> elsewhere = Collections.emptyList();
+
+        /** What "Build selected" can queue on this video: the ones not tried here yet and the failed ones */
+        public List<OwnCut> buildable() {
+            List<OwnCut> out = new ArrayList<>();
+
+            for (OwnCut cut : cuts) {
+                if (cut.canBuild()) {
+                    out.add(cut);
+                }
+            }
+
+            out.addAll(elsewhere);
+            return out;
+        }
+
+        public boolean isEmpty() {
+            return cuts.isEmpty() && elsewhere.isEmpty();
+        }
+    }
+
     /** A cut mode: Quick (transcript only) or Watched (picture analysis too) */
     public static final class CutMode {
         public static final String QUICK = "quick";

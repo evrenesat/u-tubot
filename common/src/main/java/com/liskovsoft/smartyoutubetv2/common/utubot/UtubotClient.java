@@ -4,7 +4,9 @@ import androidx.annotation.Nullable;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Captions;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Insight;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.BuildResult;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.OwnCuts;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutRequest;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Me;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
@@ -680,6 +682,31 @@ public class UtubotClient {
     }
 
     /**
+     * The owner's described cuts ("Your cuts", `GET /v1/own-cuts?video_id=...`): the ones tried on this video and the descriptions of
+     * other titles that can be used on it
+     */
+    public OwnCuts ownCuts(String videoId) throws IOException {
+        return parse(() -> UtubotParser.parseOwnCuts(send(authorized(urlBuilder("/own-cuts").addQueryParameter("video_id", videoId)), 0)));
+    }
+
+    /**
+     * Queues several described cuts on one video at once (`POST /v1/videos/{id}/own-cuts`); each keeps its own request
+     */
+    public BuildResult buildOwnCuts(String videoId, List<String> keys, @Nullable VideoMeta meta) throws IOException {
+        return parse(() -> {
+            JSONObject body = new JSONObject().put("keys", new JSONArray(keys));
+            return UtubotParser.parseOwnCutsBuild(send(authorized(cutBaseUrl(videoId, "/own-cuts", meta)).post(json(body)), 0));
+        });
+    }
+
+    /**
+     * Names a described cut (`PUT /v1/own-cuts/{key}`); an empty name returns it to the automatic one
+     */
+    public void renameOwnCut(String key, String name) throws IOException {
+        parse(() -> send(authorized(urlBuilder("/own-cuts/" + key)).put(json(new JSONObject().put("name", name))), 0));
+    }
+
+    /**
      * Remembers what the viewer chose for a video (`PUT /v1/videos/{id}/cut-choice`): a preset, one of their requests, or off.
      */
     public void chooseCut(String videoId, @Nullable String presetId, @Nullable String requestId, boolean off) throws IOException {
@@ -779,7 +806,12 @@ public class UtubotClient {
     }
 
     private HttpUrl.Builder cutUrl(String videoId, @Nullable VideoMeta meta) throws IOException {
-        HttpUrl.Builder url = urlBuilder("/videos/" + videoId + "/cuts");
+        return cutBaseUrl(videoId, "/cuts", meta);
+    }
+
+    /** A video route with the video facts the cut routes take (`/videos/{id}{suffix}?title=...`) */
+    private HttpUrl.Builder cutBaseUrl(String videoId, String suffix, @Nullable VideoMeta meta) throws IOException {
+        HttpUrl.Builder url = urlBuilder("/videos/" + videoId + suffix);
 
         if (meta != null) {
             if (meta.title != null) {

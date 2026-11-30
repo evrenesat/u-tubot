@@ -15,7 +15,9 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Captions;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Cut;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.BuildResult;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutRequest;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.OwnCuts;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Insight;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
@@ -1146,6 +1148,30 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
                                                     boolean awaitPrompt, @Nullable VideoMeta meta, @Nullable String mode,
                                                     boolean force, boolean rebuild, @Nullable String adjustFrom) {
         return cancellable(client -> client.requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, adjustFrom));
+    }
+
+    /**
+     * The owner's described cuts for a video ("Your cuts")
+     */
+    public Observable<OwnCuts> ownCutsObserve(String videoId) {
+        return cancellable(client -> client.ownCuts(videoId));
+    }
+
+    /**
+     * Queues several described cuts on a video at once ("Build selected", "Use on this film")
+     */
+    public Observable<BuildResult> buildOwnCutsObserve(String videoId, List<String> keys, @Nullable VideoMeta meta) {
+        return cancellable(client -> client.buildOwnCuts(videoId, keys, meta));
+    }
+
+    /**
+     * Names a described cut; empty goes back to the name made from its first words
+     */
+    public Observable<Boolean> renameOwnCutObserve(String key, String name) {
+        return cancellable(client -> {
+            client.renameOwnCut(key, name);
+            return true;
+        });
     }
 
     /**
