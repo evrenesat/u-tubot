@@ -315,6 +315,17 @@ class WatchedCutsConfig(BaseModel):
     progress_weight_grids: float = 0.10
     progress_weight_describing: float = 0.75
     progress_weight_model: float = 0.10
+    # Watch it for films: the server downloads the release the TV names (`stream_url` of the cut
+    # request) into a bounded cache, so a long film is not held to the YouTube length cap.
+    film_max_minutes: int = Field(240, ge=1)
+    film_max_bytes: int = Field(64 * 1024**3, ge=1)
+    film_cache_bytes: int = Field(48 * 1024**3, ge=0)
+    film_cache_hours: float = Field(24.0, gt=0)
+    film_timeout_s: float = Field(60.0, gt=0)
+    film_max_redirects: int = Field(5, ge=0)
+    # Hosts the server may fetch a film stream from although they are private or use a port other
+    # than 80/443 (a media host on the LAN, a test file server). Empty keeps the public-only rule.
+    film_stream_hosts: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _chunk_order(self) -> WatchedCutsConfig:

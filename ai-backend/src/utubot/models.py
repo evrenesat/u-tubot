@@ -114,6 +114,9 @@ class CutCreateRequest(BaseModel):
     # An alias named on purpose for this request (a cloud one, say); allowed ones are listed in
     # `[cuts] choosable_models`. Empty means the server's `[llm.cuts]` model, which is local.
     model: str | None = Field(None, max_length=80, pattern=r"^[A-Za-z0-9._:/@+-]+$")
+    # Watch it on a film: the address of the release's stream, for this job only. It can carry the
+    # Real-Debrid key, so it is kept in memory, never stored, logged or echoed.
+    stream_url: str | None = Field(None, max_length=4096, repr=False)
 
 
 class CutPromptBody(BaseModel):

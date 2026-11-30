@@ -48,6 +48,7 @@ from ..prompts import PromptStore
 from ..transcripts import Transcript, TranscriptService
 from ..youtube import YoutubeError, YoutubeGate
 from .describe import describe_scenes, is_watched_installed, tdt_cache_key, tdt_from_json
+from .film import FilmDownloadError, download_film
 from .grids import GridPlan, build_grid_plan, clean_grid_dirs, settings_key
 from .join import (
     WATCHED_SYSTEM_ADDITION,
@@ -78,6 +79,9 @@ DISABLED = "Watched cuts are switched off on this server."
 TOO_LONG = "This video is longer than the watched limit; use Quick."
 LIVE = "This is a live stream; live videos cannot be cut."
 NO_VISION = "no vision model configured"
+NO_FILM_STREAM = (
+    "Watch it needs the film's stream from the TV; open the film on the TV and ask again."
+)
 
 
 def watched_available(cfg: Config) -> tuple[bool, str | None]:
@@ -150,30 +154,38 @@ class WatchedBuilder:
         work: Path,
     ) -> tuple[dict[str, Any], GridPlan]:
         video_id = row["video_id"]
-        if _free_space(self.cfg.archive_dir) < self.cfg.cuts.watched.min_free_bytes:
+        film = cuts.film(video_id)
+        if (
+            film is None
+            and _free_space(self.cfg.archive_dir) < self.cfg.cuts.watched.min_free_bytes
+        ):
             raise CutRefused("The disk has too little free space for a watched cut.", status=409)
         if _free_space(self.cfg.media_dir) < self.cfg.cuts.watched.min_free_bytes:
             raise CutRefused("The disk has too little free space for the grid scratch.", status=409)
         with events.stage(STAGE_VIDEO) as stage_holder:
-            try:
-                entry = await ensure_video(
-                    self.cfg,
-                    self.db,
-                    self.archive,
-                    self.gate,
-                    self.transcripts,
-                    video_id,
-                    work,
-                    priority=INTERACTIVE,
+            if film is not None:
+                entry = await self._film_file(cuts, request_id, film.release_key, video_id)
+                stage_holder.set(source="downloaded", bytes=entry["size"])
+            else:
+                try:
+                    entry = await ensure_video(
+                        self.cfg,
+                        self.db,
+                        self.archive,
+                        self.gate,
+                        self.transcripts,
+                        video_id,
+                        work,
+                        priority=INTERACTIVE,
+                    )
+                except YoutubeError as exc:
+                    raise CutRefused(exc.message) from None
+                stage_holder.set(
+                    source="from_archive" if entry else "downloaded",
+                    bytes=entry["size"],
+                    sha256=entry["sha256"][:12],
+                    duration_s=duration_s,
                 )
-            except YoutubeError as exc:
-                raise CutRefused(exc.message) from None
-            stage_holder.set(
-                source="from_archive" if entry else "downloaded",
-                bytes=entry["size"],
-                sha256=entry["sha256"][:12],
-                duration_s=duration_s,
-            )
         cached = self.db.one(
             "SELECT * FROM video_scenes WHERE cache_key=?",
             [self.scene_cache_key(entry["sha256"], self.cfg)],
@@ -186,7 +198,7 @@ class WatchedBuilder:
             try:
                 plan = await asyncio.to_thread(
                     build_grid_plan,
-                    str(self.archive.path_of(entry)),
+                    str(self._entry_path(entry)),
                     self.cfg.cuts.watched,
                     grid_dir,
                     cancel=cancel,
@@ -227,6 +239,32 @@ class WatchedBuilder:
                     ],
                 )
         return entry, plan
+
+    def _entry_path(self, entry: dict[str, Any]) -> Path:
+        path = entry.get("film_file")
+        return Path(path) if path else self.archive.path_of(entry)
+
+    async def _film_file(
+        self, cuts: CutService, request_id: str, release_key: str | None, video_id: str
+    ) -> dict[str, Any]:
+        """The film release on the server's disk: the stream the TV named for this job, downloaded
+        once into the bounded film cache. The address stays in memory and out of every message."""
+        stream = cuts.film_stream(request_id)
+        if not stream:
+            raise CutRefused(NO_FILM_STREAM, status=409)
+        watched = self.cfg.cuts.watched
+        size = 0
+        if release_key and "|" in release_key:
+            tail = release_key.rsplit("|", 1)[1]
+            size = int(tail) if tail.isdigit() else 0
+
+        def progress(frac: float) -> None:
+            cuts._set_progress(request_id, watched.progress_weight_video * frac)
+
+        try:
+            return await download_film(self.cfg, video_id, stream, size, progress)
+        except FilmDownloadError as exc:
+            raise CutRefused(str(exc)) from None
 
     # ---- describing ----------------------------------------------------------------------------
 
@@ -379,16 +417,20 @@ class WatchedBuilder:
         transcript that takes minutes never holds the one slot a prime cut needs."""
         video_id = row["video_id"]
         watched = self.cfg.cuts.watched
-        if not (cuts._meta(video_id).get("duration_s")):
+        film = cuts.film(video_id)
+        limit_minutes = watched.film_max_minutes if film is not None else watched.max_video_minutes
+        if film is None and not (cuts._meta(video_id).get("duration_s")):
             await self.transcripts.ensure_length(video_id, wait_s=15.0)
         with events.stage(STAGE_TRANSCRIPT, video_id=video_id) as stage_holder:
             transcript = await cuts._ensure_transcript(request_id, row)
             meta = {**transcript.meta, **cuts._meta(video_id)}
-            if not meta.get("duration_s"):
+            if film is not None and film.release_duration_ms:
+                meta = {**meta, "duration_s": film.release_duration_ms / 1000.0}
+            if film is None and not meta.get("duration_s"):
                 await self.transcripts.ensure_length(video_id, wait_s=15.0)
                 meta = {**meta, **cuts._meta(video_id)}
             duration = meta.get("duration_s")
-            if duration and float(duration) > watched.max_video_minutes * 60:
+            if duration and float(duration) > limit_minutes * 60:
                 raise CutRefused(TOO_LONG, status=409)
             if meta.get("is_live"):
                 raise CutRefused(LIVE, status=409)

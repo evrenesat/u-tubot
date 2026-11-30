@@ -50,6 +50,8 @@ public final class UtubotModels {
         public float streamFps;
         public String subtitleLanguage;
         public String poster;
+        /** The stream address, for a Watch it job only: sent so the server can download the release, never stored or logged */
+        @Nullable public transient String streamUrl;
     }
 
     public static final class VideoMeta {
@@ -570,6 +572,8 @@ public final class UtubotModels {
         public String stage;
         /** Cut builds ahead of this one for the model; UNKNOWN when it is not queued */
         public int ahead = (int) UNKNOWN;
+        /** How far the download ({@code video}) or the analysis ({@code describing}) is, 0 to 1; UNKNOWN when the server does not say */
+        public double stageProgress = UNKNOWN;
         @Nullable public Cut cut;
 
         public boolean isWaiting() {

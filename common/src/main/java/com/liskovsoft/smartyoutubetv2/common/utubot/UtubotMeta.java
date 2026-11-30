@@ -60,6 +60,7 @@ public final class UtubotMeta {
         facts.streamFps = film.streamFps();
         facts.subtitleLanguage = film.subtitleLanguage();
         facts.poster = film.poster;
+        facts.streamUrl = film.streamUrl;
         meta.film = facts;
         meta.channel = null;
         meta.channelId = null;

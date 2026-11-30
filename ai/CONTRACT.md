@@ -784,8 +784,19 @@ A film or an episode playing in the TV's main player is cut like a YouTube video
   ("The subtitles end at 4 min but this stream is 126 min, so they belong to a different cut of the film."), shown as the preset's error.
   A stored transcript (an earlier fetch, or captions the TV sent through `POST /v1/videos/{id}/captions/client` from the file's own tracks)
   is used first and never refetched.
-- **Modes**: films are Quick only. `modes[watched]` is `available: false` with a reason, a request for `watched` is `409`, the default is
-  `quick`.
+- **Modes**: Quick (the default) and Watch it (`watched`, labelled `Watch it`). Watch it is offered when Watched is configured
+  (`[llm.cuts_vision]`); otherwise `modes[watched]` is `available: false` with the reason and a request for it is `409`. A film is never
+  made Watch it by a default, only by a request that says `mode: "watched"`.
+- **Watch it** (#403): the cut request body gains `"stream_url"` (the address of the release's stream, up to 4096 characters). It can carry the
+  Real-Debrid key, so it is used for that job only: kept in memory, never stored, logged, put in an event or an answer, and not sent for Quick.
+  A Watch it request without it is `409` ("Watch it needs the film's stream from the TV"); after a server restart a building request has no
+  address and fails the same way. The server downloads the file itself (`watch/film.py`: one guarded GET, public hosts only unless
+  `[cuts.watched] film_stream_hosts` lists the host) into `<media_dir>/film_watch/<release id>.film`, keeps the cache within
+  `film_cache_bytes` (48 GiB) and `film_cache_hours` (24 h), so another preset of the same film does not download it again, takes the frames
+  with the ordinary Watched pipeline and describes them on `[llm.cuts_vision]` (local); the editor call stays on `[llm.cuts]`. The length
+  limit is `film_max_minutes` (240), the file limit `film_max_bytes` (64 GiB). The request card of a building Watched request carries
+  `"stage_progress"` (0 to 1) while `stage` is `video` (the download) or `describing` (the analysis); the TV shows "Downloading the film: N %"
+  and "Analysing the picture: N %".
 - **Columns**: `cut_requests` and `cuts` keep `source_kind` `film`, `source_key`, `release_key`, `release_duration_ms`; the cut document's
   `source` is `{"kind":"film","key","release_key","release_duration_ms"}`.
 - **Other releases**: a cut built for another release of the same title is offered for this one (its `video_id` rewritten to this release's,

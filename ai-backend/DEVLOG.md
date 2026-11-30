@@ -4,6 +4,11 @@
 - Quick cut builds (watched builds have their own single slot) now take one place in a server-wide line (`[cuts] model_slots`, default 1) before their model work; a wait never fails. The card (and a preset's state) carries `ahead` and stage `queued` while it waits; contract in `../ai/CONTRACT.md`.
 - Cut model calls use `[cuts] model_deadline_s` (1800) and `model_read_timeout_s` (900); read/write/pool timeouts are retried like connection errors (`llm.RETRYABLE_TRANSPORT`), and a call that stays busy is retried `model_busy_retries` times with doubling `model_busy_backoff_s`. A hard failure still fails with its reason.
 - Tests in `tests/test_cuts_queue.py` (mock model with a slot count).
+## 2026-11-30 (Watch it for films, #403)
+
+- `watch/film.py`: one guarded download of the release into `<media_dir>/film_watch/` (bounded by `film_max_bytes`, free space, `film_cache_bytes`, `film_cache_hours`), reused by later presets; the stream address (`stream_url` of the cut request) lives in memory only (`CutService._film_streams`) and never reaches a log, event, row or answer.
+- `WatchedBuilder` builds film releases: `prepare` takes the film's duration and the `film_max_minutes` limit, `_video_and_grids` downloads instead of yt-dlp, descriptions and cuts are cached on a release-id hash. `_resolve_mode` allows `watched` for films (409 when Watched is not configured or the stream is missing); the Watched mode label for films is "Watch it". The request card gains `stage_progress` (download and analysis share).
+- Tests in `tests/test_cuts_film_watched.py`, `tests/test_cuts_film.py`; contract in `../ai/CONTRACT.md`, keys in `config.example.toml`.
 
 ## 2026-11-30 (processed film facts, #393)
 

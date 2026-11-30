@@ -1649,6 +1649,7 @@ def create_app(
             adjust_from=body.adjust_from,
             channel_id=meta.channel_id,
             model=body.model,
+            stream_url=body.stream_url,
         )
         return {"request_id": row["id"], "state": row["state"]}
 

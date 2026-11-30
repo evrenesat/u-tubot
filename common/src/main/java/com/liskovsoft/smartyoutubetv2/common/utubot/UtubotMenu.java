@@ -46,6 +46,12 @@ public final class UtubotMenu {
     private static boolean sNoteShown;
     private static boolean sViewStarted;
     @Nullable private static Runnable sPendingUpdate;
+    /** What a building cut says of its progress ("Downloading the film: 34 %"), by request id; filled by {@link #pollProgress} */
+    private static final java.util.Map<String, String> sProgress = new java.util.HashMap<>();
+    private static final long PROGRESS_POLL_MS = 3000;
+    private static final int PERCENT = 100;
+    private static final Handler sProgressHandler = new Handler(Looper.getMainLooper());
+    @Nullable private static Disposable sProgressAction;
 
     private UtubotMenu() {
     }
@@ -392,11 +398,83 @@ public final class UtubotMenu {
         }));
         dialog.setOnFinish(() -> {
             sOpenVideoId = null;
+            sProgressHandler.removeCallbacksAndMessages(null);
             sNoteShown = false;
             sViewStarted = false;
             sPendingUpdate = null;
         });
         dialog.showDialog(context.getString(R.string.utubot_cut));
+        schedulePoll(context, video, cuts, force, mode);
+    }
+
+    /**
+     * While a cut of the picker is building, asks the server how far it is every few seconds and draws the row again when the
+     * number changed: "Downloading the film: 34 %" while the server fetches the release, "Analysing the picture: 60 %" while it looks.
+     */
+    private static void schedulePoll(Context context, Video video, CutList cuts, boolean force, String mode) {
+        sProgressHandler.removeCallbacksAndMessages(null);
+        RxHelper.disposeActions(sProgressAction);
+
+        for (CutPreset preset : cuts.presets) {
+            CutPreset shown = preset.forMode(mode);
+
+            if (UtubotModels.CutState.BUILDING.equals(shown.state) && shown.requestId != null) {
+                sProgressHandler.postDelayed(() -> pollProgress(context, video, cuts, force, shown.requestId), PROGRESS_POLL_MS);
+                return;
+            }
+        }
+    }
+
+    private static void pollProgress(Context context, Video video, CutList cuts, boolean force, String requestId) {
+        if (!isCutsMenuOpen(video.videoId)) {
+            return;
+        }
+
+        sProgressAction = UtubotManager.instance(context).cutObserve(requestId, 0)
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(request -> {
+                    if (!isCutsMenuOpen(video.videoId)) {
+                        return;
+                    }
+
+                    String text = progressText(context, request);
+                    String before = sProgress.get(requestId);
+
+                    if (request.isBuilding() && !Helpers.equals(text, before)) {
+                        // a stage with no number (grids, model) goes back to "Building..."
+                        if (text != null) {
+                            sProgress.put(requestId, text);
+                        } else {
+                            sProgress.remove(requestId);
+                        }
+
+                        showCutsDialog(context, video, cuts, force);
+                    } else if (request.isBuilding()) {
+                        schedulePoll(context, video, cuts, force, selectedMode(cuts));
+                    } else {
+                        sProgress.remove(requestId);
+                        rebuildCuts(context, video);
+                    }
+                }, error -> schedulePoll(context, video, cuts, force, selectedMode(cuts)));
+    }
+
+    /** The progress line of a building request, or null when the server has no number for its stage */
+    @Nullable
+    static String progressText(Context context, CutRequest request) {
+        if (request.stageProgress < 0 || request.stage == null) {
+            return null;
+        }
+
+        int percent = (int) Math.round(Math.min(1.0, request.stageProgress) * PERCENT);
+
+        switch (request.stage) {
+            case "video":
+                return context.getString(R.string.utubot_cut_state_downloading, percent);
+            case "describing":
+                return context.getString(R.string.utubot_cut_state_analysing, percent);
+            default:
+                return null;
+        }
     }
 
     /**
@@ -451,7 +529,7 @@ public final class UtubotMenu {
     /**
      * "Mode: Quick (default)" / "Mode: Watched · about N min": the first row of the picker
      */
-    private static String modeTitle(Context context, CutList cuts, String mode) {
+    static String modeTitle(Context context, CutList cuts, String mode) {
         CutMode info = cuts.mode(mode);
         if (info == null) {
             return context.getString(R.string.utubot_cut_mode, mode);
@@ -473,6 +551,8 @@ public final class UtubotMenu {
         String other = CutMode.WATCHED.equals(selectedMode(cuts)) ? CutMode.QUICK : CutMode.WATCHED;
         CutMode info = cuts.mode(other);
         if (info == null) {
+            // the list is still the built-in one: the server has not said which modes it offers yet
+            MessageHelpers.showMessage(context, context.getString(R.string.utubot_cut_checking));
             return;
         }
         if (!info.available) {
@@ -545,7 +625,9 @@ public final class UtubotMenu {
             case UtubotModels.CutState.WAITING:
                 return context.getString(R.string.utubot_cut_state_waiting);
             case UtubotModels.CutState.BUILDING:
-                return buildingText(context, preset.ahead);
+                String progress = preset.requestId != null ? sProgress.get(preset.requestId) : null;
+
+                return progress != null ? progress : buildingText(context, preset.ahead);
             case UtubotModels.CutState.NEEDS_TRANSCRIPT:
                 // The server says what happens next (it waits for this TV's captions after YouTube refused it)
                 return preset.error != null && !preset.error.isEmpty()

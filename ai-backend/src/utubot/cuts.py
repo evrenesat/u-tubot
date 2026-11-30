@@ -96,7 +96,10 @@ STAGE_REDUCE = "reduce"  # long videos: the final choice over the candidates (de
 # server waits for the TV's own captions (the client proxy path) instead of failing the cut.
 # Built-in presets about a talking video: they mean nothing for a film.
 YOUTUBE_ONLY_PRESET_IDS = frozenset({"cut-no-filler", "cut-answer", "cut-demo"})
-FILM_WATCHED_MESSAGE = "Films are cut from their subtitles; the Watched mode is for YouTube videos."
+FILM_WATCH_IT_LABEL = "Watch it"
+FILM_NEEDS_STREAM = (
+    "Watch it needs the film's stream from the TV; open the film on the TV and ask again."
+)
 
 FORBIDDEN_CAPTIONS_MESSAGE = (
     "YouTube refused the server and no captions are stored for this video. "
@@ -1435,6 +1438,9 @@ class CutService:
         # a normal build releases the slot while it yields to a prime build and re-acquires it, so
         # the release in `_build`'s finally must not double-count a slot that was given up.
         self._watched_held: dict[str, bool] = {}
+        # The stream address a TV handed over for a Watch it film job (it can carry a key): in
+        # memory only, dropped when the build ends, never stored or logged.
+        self._film_streams: dict[str, str] = {}
         self.engine = CutEngine(cfg.cuts, lambda: cuts_task(cfg), llm)
         self._tasks: dict[str, asyncio.Task] = {}
         # One build in flight per cache key: a second request with the same key waits on the
@@ -1619,6 +1625,9 @@ class CutService:
         except ValueError:
             return None
 
+    def film_stream(self, request_id: str) -> str | None:
+        return self._film_streams.get(request_id)
+
     def duration_s(self, video_id: str) -> float | None:
         """The length a cut of this video is built for: a film's release length, else the video's."""
         film = self.film(video_id)
@@ -1630,11 +1639,16 @@ class CutService:
     def _resolve_mode(
         self, video_id: str, user: str, mode: str | None, channel_id: str | None
     ) -> tuple[str, str]:
-        """A film is cut from its subtitles only: Quick. Watched needs frames the server does not have."""
+        """A film is cut Quick unless Watch it is asked for; the server then downloads the release."""
         if self.film(video_id) is None:
             return self.resolve_mode_rule(user, mode, channel_id)
         if mode == "watched":
-            raise CutRefused(FILM_WATCHED_MESSAGE, status=409)
+            from .watch import watched_not_configured
+
+            reason = watched_not_configured(self.cfg)
+            if reason is not None:
+                raise CutRefused(reason, status=409)
+            return "watched", MODE_RULE_REQUEST
         return "quick", MODE_RULE_REQUEST
 
     def building_count(self, user: str) -> int:
@@ -1898,6 +1912,7 @@ class CutService:
         adjust_from: str | None = None,
         channel_id: str | None = None,
         model: str | None = None,
+        stream_url: str | None = None,
     ) -> dict[str, Any]:
         """Queue a cut. Exactly one of `preset` / `prompt`; `await_prompt` creates an empty
         request the phone fills later. An identical active request is returned as-is.
@@ -1913,6 +1928,8 @@ class CutService:
             raise CutRefused("Cuts are not configured on this server (no [llm.cuts] model).")
         channel_id, _ = self._video_channel(video_id, channel_id)
         chosen_mode, mode_rule = self._resolve_mode(video_id, user, mode, channel_id)
+        if self.film(video_id) is not None and chosen_mode == "watched" and not stream_url:
+            raise CutRefused(FILM_NEEDS_STREAM, status=409)
         if self.film(video_id) is not None:
             force = False  # nothing to transcribe again: the subtitles are the transcript
             refetch = rebuild  # a film's refetch is a rebuild: new subtitles, no stored cut
@@ -1959,6 +1976,8 @@ class CutService:
             adjust_from=adjust_from,
             model=model,
         )
+        if stream_url and chosen_mode == "watched":
+            self._film_streams[request_id] = stream_url
         if not await_prompt:
             row = self._row(request_id)
             if row is not None:
@@ -2322,6 +2341,9 @@ class CutService:
             if (row["mode"] or "quick") == "watched":
                 out["progress"] = float(row["progress"] or 0.0)
                 out["eta_s"] = self._eta(row)
+                share = self._stage_share(stage, float(row["progress"] or 0.0))
+                if share is not None:
+                    out["stage_progress"] = share
             else:
                 progress = self._last_progress(row["job_id"])
                 if progress:
@@ -2347,6 +2369,17 @@ class CutService:
             out["cost_usd"] = round(cost[0], 5)
             out["elapsed_s"] = cost[1]
         return out
+
+    def _stage_share(self, stage: str | None, progress: float) -> float | None:
+        """How far the video (download) or describing (analysis) stage is, from the whole build's progress."""
+        watched = self.cfg.cuts.watched
+        video, grids = watched.progress_weight_video, watched.progress_weight_grids
+        if stage == "video" and video > 0:
+            return round(min(1.0, progress / video), 3)
+        if stage == "describing" and watched.progress_weight_describing > 0:
+            share = (progress - video - grids) / watched.progress_weight_describing
+            return round(max(0.0, min(1.0, share)), 3)
+        return None
 
     def _eta(self, row: dict[str, Any]) -> int | None:
         """The estimate still ahead, from the duration and the progress the build writes."""
@@ -2484,8 +2517,7 @@ class CutService:
         from .watch import watched_available
 
         ok, reason = watched_available(self.cfg)
-        if self.film(video_id) is not None:
-            ok, reason = False, FILM_WATCHED_MESSAGE
+        is_film = self.film(video_id) is not None
         minutes = self.duration_s(video_id)
         duration_s = float(minutes) if minutes else 0.0
         tight_suggested = duration_s > self.cfg.cuts.tight_suggest_after_s
@@ -2503,7 +2535,7 @@ class CutService:
             {"id": "quick", "label": "Quick", "default": default == "quick", "available": True},
             {
                 "id": "watched",
-                "label": "Watched"
+                "label": (FILM_WATCH_IT_LABEL if is_film else "Watched")
                 + (f" · about {max(1, round((eta or 0) / 60))} min" if eta else ""),
                 "default": default == "watched",
                 "available": ok,
@@ -2604,8 +2636,6 @@ class CutService:
             from .watch import watched_available
 
             ok, reason = watched_available(self.cfg)
-            if self.film(video_id) is not None:
-                ok, reason = False, FILM_WATCHED_MESSAGE
             if not ok:
                 return {"state": "unavailable", "reason": reason}
         row = self.db.one(
@@ -3160,6 +3190,7 @@ class CutService:
                 events.unbind(token)
                 self._release_watched(request_id)
                 self._model_running.discard(request_id)
+                self._film_streams.pop(request_id, None)
                 if seat_taken:
                     self._release_user(user)
         # The build finished or was refused; remember its cost and time for the cut document.

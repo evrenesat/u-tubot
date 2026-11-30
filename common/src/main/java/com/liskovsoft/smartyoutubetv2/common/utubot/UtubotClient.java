@@ -677,6 +677,12 @@ public class UtubotClient {
                 body.put("mode", mode);
             }
 
+            // Watch it on a film: the server downloads the release itself, so it needs the stream address for this job
+            if (UtubotModels.CutMode.WATCHED.equals(mode) && meta != null && meta.film != null && meta.film.streamUrl != null
+                    && !meta.film.streamUrl.isEmpty()) {
+                body.put("stream_url", meta.film.streamUrl);
+            }
+
             return UtubotParser.parseCutRequest(send(authorized(cutUrl(videoId, meta)).post(json(body)), 0));
         });
     }

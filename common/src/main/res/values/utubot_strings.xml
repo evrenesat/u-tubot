@@ -302,11 +302,13 @@
     <string name="utubot_cut_state_waiting">Waiting for your description on the phone</string>
     <string name="utubot_cut_state_building">Building…</string>
     <string name="utubot_cut_state_queued">Queued, %d ahead</string>
+    <string name="utubot_cut_state_downloading">Downloading the film: %1$d %%</string>
+    <string name="utubot_cut_state_analysing">Analysing the picture: %1$d %%</string>
     <string name="utubot_cut_state_needs_transcript">Needs a transcript</string>
     <string name="utubot_cut_state_ready_length">%1$s of %2$s</string>
     <string name="utubot_cut_state_playing_now">Playing now · %s</string>
     <string name="utubot_cut_playing_mark">\u2713 %s</string>
-    <string name="utubot_cut_watch_full">Watch the full version</string>
+    <string name="utubot_cut_watch_full">Play without the cut</string>
     <string name="utubot_cut_chip">Cut: %s</string>
     <string name="utubot_cut_parts">Kept parts: %s</string>
     <string name="utubot_cut_outside">Outside the cut · ▶▶ next part in %s</string>
