@@ -14,6 +14,7 @@ import com.google.android.exoplayer2.trackselection.DefaultTrackSelector.Selecti
 import com.google.android.exoplayer2.trackselection.MappingTrackSelector.MappedTrackInfo;
 import com.google.android.exoplayer2.trackselection.TrackSelection;
 import com.google.android.exoplayer2.trackselection.TrackSelection.Definition;
+import com.google.android.exoplayer2.util.MimeTypes;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.AudioTrack;
@@ -424,8 +425,12 @@ public class TrackSelectorManager implements TrackSelectorCallback {
         // enable renderer
         mRenderers[rendererIndex].isDisabled = false;
 
-        MediaTrack matchedTrack = findBestMatch(track);
-        
+        MediaTrack matchedTrack = findExactAudioTrack(track);
+
+        if (matchedTrack == null) {
+            matchedTrack = findBestMatch(track);
+        }
+
         setSelection(matchedTrack.rendererIndex, matchedTrack.groupIndex, matchedTrack.trackIndex);
 
         // save immediately
@@ -474,6 +479,75 @@ public class TrackSelectorManager implements TrackSelectorCallback {
         mIsMergedSource = mergedSource;
     }
 
+    /**
+     * A track picked from the list of this file is the one to play. Matching it by bitrate and codec like a saved format would pick
+     * a neighbour when the tracks of a film file have no bitrate (a 5.1 programme and a stereo commentary).
+     */
+    private MediaTrack findExactAudioTrack(MediaTrack track) {
+        Renderer renderer = mRenderers[track.rendererIndex];
+
+        if (!(track instanceof AudioTrack) || track.format == null || track.groupIndex < 0 || track.trackIndex < 0 || renderer == null
+                || renderer.mediaTracks == null || track.groupIndex >= renderer.mediaTracks.length) {
+            return null;
+        }
+
+        MediaTrack[] group = renderer.mediaTracks[track.groupIndex];
+
+        if (group == null || track.trackIndex >= group.length) {
+            return null;
+        }
+
+        MediaTrack candidate = group[track.trackIndex];
+
+        return candidate != null && track.format.equals(candidate.format) ? candidate : null;
+    }
+
+    /**
+     * A saved format (or a programme track) never lands on a commentary or a description while a programme track is there
+     */
+    private static MediaTrack[][] keepProgrammeTracks(MediaTrack[][] trackGroupList, MediaTrack originTrack) {
+        if (!(originTrack instanceof AudioTrack) || !AudioTrackRoles.isMain(originTrack.format)) {
+            return trackGroupList;
+        }
+
+        boolean dropped = false;
+        MediaTrack[][] result = new MediaTrack[trackGroupList.length][];
+
+        for (int g = 0; g < trackGroupList.length; g++) {
+            MediaTrack[] group = trackGroupList[g];
+
+            if (group == null) {
+                continue;
+            }
+
+            result[g] = new MediaTrack[group.length];
+
+            for (int t = 0; t < group.length; t++) {
+                if (group[t] != null && group[t].format != null && !AudioTrackRoles.isMain(group[t].format)) {
+                    dropped = true;
+                } else {
+                    result[g][t] = group[t];
+                }
+            }
+        }
+
+        if (!dropped) {
+            return trackGroupList;
+        }
+
+        for (MediaTrack[] group : result) {
+            if (group != null) {
+                for (MediaTrack track : group) {
+                    if (track != null) {
+                        return result;
+                    }
+                }
+            }
+        }
+
+        return trackGroupList;
+    }
+
     private MediaTrack findBestMatch(MediaTrack originTrack) {
         Log.d(TAG, "findBestMatch: Starting: " + originTrack.format);
 
@@ -491,7 +565,7 @@ public class TrackSelectorManager implements TrackSelectorCallback {
             MediaTrack prevResult;
             MediaTrack tmpResult = null;
 
-            MediaTrack[][] mediaTracks = filterByLanguage(renderer.mediaTracks, originTrack);
+            MediaTrack[][] mediaTracks = keepProgrammeTracks(filterByLanguage(renderer.mediaTracks, originTrack), originTrack);
 
             outerloop:
             for (int groupIndex = 0; groupIndex < mediaTracks.length; groupIndex++) {
@@ -888,6 +962,20 @@ public class TrackSelectorManager implements TrackSelectorCallback {
             int delta = leftVal - rightVal;
             if (delta == 0) {
                 int delta2 = format2.bitrate - format1.bitrate;
+                if (delta2 == 0 && MimeTypes.isAudio(format1.sampleMimeType) && MimeTypes.isAudio(format2.sampleMimeType)) {
+                    // Tracks of a film file: the programme before a commentary, more channels first
+                    int roleDelta = AudioTrackRoles.roleOf(format1).compareTo(AudioTrackRoles.roleOf(format2));
+
+                    if (roleDelta != 0) {
+                        return roleDelta;
+                    }
+
+                    int channelsDelta = format2.channelCount - format1.channelCount;
+
+                    if (channelsDelta != 0) {
+                        return channelsDelta;
+                    }
+                }
                 return delta2 == 0 ? 1 : delta2; // NOTE: don't return 0 or track will be removed
             }
 

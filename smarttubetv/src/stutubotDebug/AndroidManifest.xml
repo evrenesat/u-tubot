@@ -12,6 +12,16 @@
             android:name="com.liskovsoft.smartyoutubetv2.tv.utubot.harness.CutsHarnessActivity"
             android:exported="true"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen" />
+        <!-- A film file's audio tracks: the default pick, the switch and the per-title memory (docs/development.md) -->
+        <activity
+            android:name="com.liskovsoft.smartyoutubetv2.tv.utubot.harness.FilmAudioHarnessActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen" />
+        <!-- Opens a local file as a film in the real player screen (see FilmOpenHarnessActivity) -->
+        <activity
+            android:name="com.liskovsoft.smartyoutubetv2.tv.utubot.harness.FilmOpenHarnessActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay" />
     </application>
 
 </manifest>

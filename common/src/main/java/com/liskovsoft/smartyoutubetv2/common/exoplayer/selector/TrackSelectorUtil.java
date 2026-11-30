@@ -56,8 +56,9 @@ public class TrackSelectorUtil {
             trackName = joinWithSeparator(buildResolutionShortString(format), buildFPSString(format), buildBitrateString(format),
                     extractCodec(format), buildHDRString(format), buildHighBitrateMark(format));
         } else if (MimeTypes.isAudio(format.sampleMimeType)) {
-            trackName = joinWithSeparator(buildLanguageString(format), buildAudioPropertyString(format), buildBitrateString(format),
-                    extractCodec(format), buildChannels(format), buildDrcMark(format), buildVbMark(format));
+            trackName = joinWithSeparator(buildLanguageString(format), buildTitleString(format), buildAudioPropertyString(format),
+                    buildBitrateString(format), extractCodec(format), buildChannels(format), buildDrcMark(format), buildVbMark(format),
+                    AudioTrackRoles.roleMark(format));
         } else if (MimeTypes.isText(format.sampleMimeType)) {
             String utubotName = UtubotCaptions.getTrackName(format.id);
             trackName = utubotName != null ? utubotName : buildLanguageString(format);
@@ -115,6 +116,11 @@ public class TrackSelectorUtil {
     private static String buildAudioPropertyString(Format format) {
         return format.channelCount == Format.NO_VALUE || format.sampleRate == Format.NO_VALUE ? "" :
                 format.channelCount + "ch, " + format.sampleRate + "Hz";
+    }
+
+    /** The title a film file gives the track (Matroska track name); YouTube formats have none */
+    private static String buildTitleString(Format format) {
+        return TextUtils.isEmpty(format.label) ? "" : format.label;
     }
 
     private static String buildLanguageString(Format format) {

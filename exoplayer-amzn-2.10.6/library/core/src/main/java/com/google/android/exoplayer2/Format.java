@@ -1341,6 +1341,41 @@ public final class Format implements Parcelable {
         lastModified);
   }
 
+  public Format copyWithRoleFlags(@C.RoleFlags int roleFlags) {
+    return new Format(
+        id,
+        label,
+        selectionFlags,
+        roleFlags,
+        bitrate,
+        codecs,
+        metadata,
+        containerMimeType,
+        sampleMimeType,
+        maxInputSize,
+        initializationData,
+        drmInitData,
+        subsampleOffsetUs,
+        width,
+        height,
+        frameRate,
+        rotationDegrees,
+        pixelWidthHeightRatio,
+        projectionData,
+        stereoMode,
+        colorInfo,
+        channelCount,
+        sampleRate,
+        pcmEncoding,
+        encoderDelay,
+        encoderPadding,
+        language,
+        accessibilityChannel,
+        isDrc,
+        isVb,
+        lastModified);
+  }
+
   public Format copyWithContainerInfo(
       @Nullable String id,
       @Nullable String label,
