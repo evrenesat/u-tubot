@@ -3568,6 +3568,10 @@ class CutService:
             return saved.label
         return PRESET_LABELS.get(preset_id or "", preset_id or "Cut")
 
+    def prompt_version(self, preset_id: str, instruction: str) -> str:
+        """The identity part of a preset's cuts for this instruction (the cut key's version)."""
+        return self._version(preset_id, instruction, None).split(":", 1)[1]
+
     def _version(self, preset_id: str | None, instruction: str, target_s: int | None = None) -> str:
         mark = "cut" if preset_id else "prompt"
         text = instruction

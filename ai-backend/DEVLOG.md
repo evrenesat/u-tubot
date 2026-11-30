@@ -1,3 +1,9 @@
+## 2026-11-30 (built-in cut presets are editable, UTB-520)
+
+- `GET/PUT/DELETE /v1/cut-presets/builtin[/{id}]`: each built-in shows its effective instruction, the shipped one, an `edited` flag and the shared editor rules (read-only). An edit is a per-user override stored as a prompt with the built-in's id in the user's `cut-presets` set (`PromptStore.set_builtin_cut_override`); `cut_prompts` already let it win, so cut building uses it. Reset removes it; the shipped text counts as no override. Saved presets (`own_cut_presets`, delete) ignore the override rows.
+- Cut identity is unchanged code: `CutService._version` hashes the effective instruction, so default cuts keep their key (no rebuild) and an edited prompt gets its own. `cutbench` still reads the shipped defaults.
+- Web: `js/builtin_presets.js` card on the Prompts and Cuts pages (edit, Save, Reset to default, "edited" mark). Tests: `tests/test_builtin_presets.py`, `tests/test_webui.py`.
+
 ## 2026-11-30 (cuts: one model queue, waiting is not failing, #402)
 
 - Cause: a cut's model call carried the 45 s interactive deadline, which also covered the wait for a model slot and the model service's own queue; the read timeout was not retried.

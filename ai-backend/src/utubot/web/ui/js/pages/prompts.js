@@ -1,5 +1,6 @@
 import { api } from "../api.js";
 import { h, mount } from "../dom.js";
+import { builtinPresetsCard } from "../builtin_presets.js";
 import { button, card, empty, errorText, field, note, pill, select, switchRow, textInput, toast } from "../components.js";
 
 const TEMPLATE = {
@@ -56,7 +57,7 @@ export async function render(view) {
 
   async function reload() {
     [listing, doc] = await Promise.all([api("/v1/prompts"), api("/v1/me/settings")]);
-    draw();
+    await draw();
   }
 
   // ---- defaults ----------------------------------------------------------------------------
@@ -269,12 +270,14 @@ export async function render(view) {
     return card("Try a prompt", field("Video", ref), field("Prompt", pick), adhoc, h("div", { class: "row" }, button("Run", run, { kind: "primary" })), status, out);
   }
 
-  function draw() {
+  async function draw() {
+    const builtins = await builtinPresetsCard();
     mount(
       host,
       h("h1", { class: "page-title", text: "Prompts" }),
       defaultsCard(),
       card("Prompt sets", listing.sets.length ? listing.sets.map(setCard) : empty("No sets.")),
+      builtins,
       importCard(),
       editorCard(),
       tryCard(),
@@ -282,7 +285,7 @@ export async function render(view) {
   }
 
   mount(view, host);
-  draw();
+  await draw();
   return () => {
     cancelled = true;
   };
