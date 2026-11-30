@@ -74,9 +74,12 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsWatchlist;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxOpen;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLaterOpen;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLaterSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedOpen;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSectionError;
@@ -123,6 +126,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private final Map<Integer, Callable<List<Video>>> mLocalGridMappings;
     private final Map<Integer, Observable<ProcessedList>> mProcessedMapping;
     private final Map<Integer, Observable<InboxList>> mInboxMapping;
+    private final Map<Integer, Observable<ShelfList>> mLaterMapping;
     private final Map<Integer, BrowseSection> mSectionsMapping;
     private final AppDataSourceManager mDataSourcePresenter;
     private final BrowseProcessorManager mBrowseProcessor;
@@ -194,6 +198,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         mLocalGridMappings = new HashMap<>();
         mProcessedMapping = new HashMap<>();
         mInboxMapping = new HashMap<>();
+        mLaterMapping = new HashMap<>();
         mSectionsMapping = new HashMap<>();
         MediaServiceManager.instance().addAccountListener(this);
 
@@ -330,6 +335,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         initLocalGridMapping();
         initProcessedMapping();
         initInboxMapping();
+        initLaterMapping();
     }
 
     /**
@@ -349,6 +355,16 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         if (UtubotSettings.isBuiltIn()) {
             mInboxMapping.put(UtubotInboxSection.ID,
                     UtubotManager.instance(getContext()).inboxObserve(UtubotInboxSection.LIMIT));
+        }
+    }
+
+    /**
+     * The u-tubot Later section: the user's slow pipeline, its content comes from the backend, not YouTube
+     */
+    private void initLaterMapping() {
+        if (UtubotSettings.isBuiltIn()) {
+            mLaterMapping.put(UtubotLaterSection.ID,
+                    UtubotManager.instance(getContext()).shelfObserve(UtubotLaterSection.LIMIT));
         }
     }
 
@@ -395,6 +411,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                      getContext().getString(R.string.utubot_inbox_title), BrowseSection.TYPE_GRID, R.drawable.icon_playlist);
              inbox.setMessage(getContext().getString(R.string.utubot_inbox_message));
              mSectionsMapping.put(UtubotInboxSection.ID, inbox);
+
+             BrowseSection later = new BrowseSection(UtubotLaterSection.ID,
+                     getContext().getString(R.string.utubot_later_title), BrowseSection.TYPE_GRID, R.drawable.icon_playlist);
+             later.setMessage(getContext().getString(R.string.utubot_later_message));
+             mSectionsMapping.put(UtubotLaterSection.ID, later);
 
              mSectionsMapping.put(UtubotFilmsSection.ID, new BrowseSection(UtubotFilmsSection.ID,
                      getContext().getString(R.string.utubot_films_title), BrowseSection.TYPE_ROW, R.drawable.icon_playlist, false));
@@ -760,6 +781,12 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         // An Inbox tile is a ready result already: open it where it stands (see UtubotInboxOpen)
         if (UtubotInboxOpen.isInbox(item)) {
             UtubotInboxOpen.open(getContext(), item);
+            return;
+        }
+
+        // A Later tile is a video in the slow pipeline: a ready result opens where it stands, the rest open the video (see UtubotLaterOpen)
+        if (UtubotLaterOpen.isLater(item)) {
+            UtubotLaterOpen.open(getContext(), item);
             return;
         }
 
@@ -1557,6 +1584,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                      updateProcessedGrid(section);
                  } else if (mInboxMapping.containsKey(section.getId())) {
                      updateInboxGrid(section);
+                 } else if (mLaterMapping.containsKey(section.getId())) {
+                     updateLaterGrid(section);
                  } else if (mLocalGridMappings.containsKey(section.getId())) {
                     Callable<List<Video>> localVideos = mLocalGridMappings.get(section.getId());
                     updateLocalGrid(section, localVideos);
@@ -2450,6 +2479,98 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     }
 
     /**
+     * The u-tubot Later section: its tiles from the backend answer, waiting first, then processing, then ready (see
+     * UtubotLaterSection). Empty and failed loads say so in the section's own words, and a cached section keeps its cards on a
+     * failed refresh.
+     */
+    private void updateLaterGrid(BrowseSection section) {
+        disposeActions();
+        mInvalidatedCachedSections.remove(section.getId());
+
+        if (getView() == null) {
+            Log.e(TAG, "Browse view has been unloaded from the memory. Low RAM?");
+            getViewManager().startView(BrowseView.class);
+            return;
+        }
+
+        // No backend yet: the section says how to set one instead of failing with "Bad backend address"
+        if (!UtubotSettings.instance(getContext()).isConfigured()) {
+            getView().showProgressBar(false);
+            getView().showError(UtubotSectionError.notConfigured(getContext()));
+            return;
+        }
+
+        Observable<ShelfList> later = mLaterMapping.get(section.getId());
+
+        if (later == null) {
+            return;
+        }
+
+        Log.d(TAG, "updateLaterGrid: Start loading section: " + section.getTitle());
+
+        boolean cached = mCachedContentShown && mCachedShownGroups != null;
+
+        getView().showProgressBar(!cached);
+
+        if (!cached) {
+            VideoGroup clear = VideoGroup.from(section);
+            clear.setAction(VideoGroup.ACTION_REPLACE);
+            getView().updateSection(clear);
+        }
+
+        Disposable updateAction = later.observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                        list -> {
+                            if (getView() == null) {
+                                Log.e(TAG, "Browse view has been unloaded from the memory. Low RAM?");
+                                getViewManager().startView(BrowseView.class);
+                                return;
+                            }
+
+                            getView().showProgressBar(false);
+
+                            VideoGroup videoGroup = UtubotLaterSection.toGroup(getContext(), section, list);
+
+                            if (cached) {
+                                int oldId = findCachedGroupId(videoGroup.getPosition());
+
+                                if (oldId != -1) {
+                                    videoGroup.setId(oldId);
+                                }
+                            }
+
+                            Video focusedBefore = mCurrentVideo;
+                            getView().updateSection(videoGroup);
+
+                            if (cached) {
+                                restoreCachedFocusedItem(videoGroup, focusedBefore);
+                            }
+
+                            mBrowseProcessor.process(videoGroup);
+                            saveCachedGroup(section, videoGroup);
+
+                            if (videoGroup.isEmpty()) {
+                                getView().showError(UtubotSectionError.empty(getContext(), R.string.utubot_later_empty));
+                            }
+                        },
+                        error -> {
+                            Log.e(TAG, "updateLaterGrid error: %s", error.getMessage());
+                            if (handleCachedRefreshError(error, section, -1)) {
+                                return;
+                            }
+                            if (getView() == null) {
+                                return;
+                            }
+                            getView().showProgressBar(false);
+                            getView().showError(UtubotSectionError.failed(getContext(), error, R.string.utubot_later_failed));
+                        }, () -> {
+                            finishCachedRefresh(section, -1);
+                        });
+
+        mActions.add(updateAction);
+    }
+
+    /**
      * The Inbox rail's badge: the unread count, so the rail shows new results without opening the section. The count is shared per
      * user (the phone and the extension see the same), so it is the same everywhere. Set while the Inbox is not open, cleared while it
      * is open (the results are on the screen the user is looking at). The old guard returned before setting the badge whenever the
@@ -2926,7 +3047,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     }
 
     /**
-     * Another u-tubot backend or token: the Processed section's cache is of the old connection and its user, so it can't be
+     * Another u-tubot backend or token: the backend sections' caches are of the old connection and its user, so they can't be
      * replayed under the new one. An in-flight cached refresh is cancelled, so it can't show or write the old answer.
      */
     private void onUtubotConnectionChanged() {
@@ -2934,19 +3055,21 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return;
         }
 
-        BrowseSection processed = Helpers.findFirst(mSectionsMapping.values(), section -> section.getId() == UtubotProcessedSection.ID);
+        for (int sectionId : new int[] {UtubotProcessedSection.ID, UtubotInboxSection.ID, UtubotLaterSection.ID}) {
+            BrowseSection section = Helpers.findFirst(mSectionsMapping.values(), value -> value.getId() == sectionId);
 
-        if (processed == null) {
-            return;
+            if (section == null) {
+                continue;
+            }
+
+            boolean inFlight = mCachedRefreshStarted && mCurrentSection != null && mCurrentSection.getId() == section.getId();
+
+            if (inFlight) {
+                disposeActions();
+            }
+
+            invalidateCachedSection(section);
         }
-
-        boolean inFlight = mCachedRefreshStarted && mCurrentSection != null && mCurrentSection.getId() == processed.getId();
-
-        if (inFlight) {
-            disposeActions();
-        }
-
-        invalidateCachedSection(processed);
     }
 
     @Override

@@ -21,6 +21,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.OwnCuts;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Insight;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.PromptList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Summary;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Transcript;
@@ -1204,6 +1205,19 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
      */
     public Observable<ProcessedList> processedObserve(int limit) {
         return cancellable(client -> client.processed(limit));
+    }
+
+    //endregion
+
+    //region Later shelf
+
+    /**
+     * The caller's slow pipeline, for the Later section (see {@link UtubotLaterSection}). Cancelled with the section
+     *
+     * @param limit how many videos in all groups, 1 to 200; 0 for the backend's default
+     */
+    public Observable<ShelfList> shelfObserve(int limit) {
+        return cancellable(client -> client.shelf(limit));
     }
 
     //endregion

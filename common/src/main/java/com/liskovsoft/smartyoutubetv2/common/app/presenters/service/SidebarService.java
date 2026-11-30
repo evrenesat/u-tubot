@@ -14,6 +14,7 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs.ProfileChangeListene
 import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLaterSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
@@ -47,7 +48,7 @@ public class SidebarService implements ProfileChangeListener {
      * The default sections added since the saved state started keeping the known ids: a sidebar saved before them has no
      * record, so they are the only ones its restore can't tell from a section turned off. Append a new default section here.
      */
-    private static final int[] SECTIONS_ADDED_SINCE_KNOWN = {UtubotProcessedSection.ID, UtubotInboxSection.ID, UtubotFilmsSection.ID};
+    private static final int[] SECTIONS_ADDED_SINCE_KNOWN = {UtubotProcessedSection.ID, UtubotInboxSection.ID, UtubotLaterSection.ID, UtubotFilmsSection.ID};
     /**
      * Boot to the section at the top of the sidebar, whichever it is. Below RESERVED_ID, so no pinned item has it (see
      * cleanupPinnedItems), and past the ids of the sections (MediaGroup.TYPE_...).
@@ -355,6 +356,7 @@ public class SidebarService implements ProfileChangeListener {
         if (UtubotSettings.isBuiltIn()) {
             mDefaultSections.put(R.string.utubot_processed_title, UtubotProcessedSection.ID);
             mDefaultSections.put(R.string.utubot_inbox_title, UtubotInboxSection.ID);
+            mDefaultSections.put(R.string.utubot_later_title, UtubotLaterSection.ID);
             mDefaultSections.put(R.string.utubot_films_title, UtubotFilmsSection.ID);
         }
 
