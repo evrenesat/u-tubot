@@ -2,8 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.app.presenters;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
-import com.liskovsoft.mediaserviceinterfaces.ContentService;
-import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
+import androidx.annotation.Nullable;
 import com.liskovsoft.mediaserviceinterfaces.data.SearchOptions;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.rx.RxHelper;
@@ -21,18 +20,18 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.VideoMe
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.interfaces.VideoGroupPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
 import com.liskovsoft.smartyoutubetv2.common.misc.BrowseProcessorManager;
-import com.liskovsoft.smartyoutubetv2.common.misc.HiddenVideoResolver;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AccountsData;
 import com.liskovsoft.smartyoutubetv2.common.utils.AppDialogUtil;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotGlobalSearch;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotYouTubeSearch;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
-import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import io.reactivex.Observable;
 import io.reactivex.Scheduler;
 import io.reactivex.android.schedulers.AndroidSchedulers;
@@ -40,8 +39,13 @@ import io.reactivex.disposables.Disposable;
 import io.reactivex.schedulers.Schedulers;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public class SearchPresenter extends BasePresenter<SearchView> implements VideoGroupPresenter {
     private static final String TAG = SearchPresenter.class.getSimpleName();
@@ -62,6 +66,15 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
     /** A mic press waits for the screen to be shown: the recording never starts in the screen the press came from */
     private boolean mVoicePending;
     private Disposable mFilmsAction;
+    private UtubotGlobalSearch.Chip mChip = UtubotGlobalSearch.Chip.ALL;
+    private UtubotGlobalSearch.Board mBoard;
+    private String mLastText;
+    private final Map<UtubotGlobalSearch.Kind, List<Video>> mRows = new EnumMap<>(UtubotGlobalSearch.Kind.class);
+    private final Map<UtubotGlobalSearch.Kind, String> mErrors = new EnumMap<>(UtubotGlobalSearch.Kind.class);
+    /** The pages after the ones shown, as the sources gave them, for the chip that pages */
+    private final List<Object> mYouTubeNext = new ArrayList<>();
+    private final Set<UtubotGlobalSearch.Source> mRunning = EnumSet.noneOf(UtubotGlobalSearch.Source.class);
+    private UtubotYouTubeSearch.Source mYouTubeSource;
     private Scheduler mFilmsIo = Schedulers.io();
     private Scheduler mFilmsMain = AndroidSchedulers.mainThread();
     private UtubotStremioClient mFilmsClient;
@@ -120,6 +133,8 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         mIsVoice = false;
         mFilmsMode = false;
         mVoicePending = false;
+        mChip = UtubotGlobalSearch.Chip.ALL;
+        mBoard = null;
     }
 
     @Override
@@ -148,7 +163,9 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         }
 
         if (item.filmCard != null) {
-            UtubotFilmMenu.show(getContext(), item, null);
+            if (!UtubotFilmsBrowse.isSearchNote(item)) {
+                UtubotFilmMenu.show(getContext(), item, null);
+            }
             return;
         }
 
@@ -211,143 +228,363 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         loadSearchResult(searchText);
     }
 
+    /**
+     * The one search (#392): every source starts at once, every row fills when its own source answers, and a source that fails shows its
+     * error in its own rows only. {@link UtubotGlobalSearch} decides what the rows are and where they stand.
+     */
     private void loadSearchResult(String searchText) {
-        if (mFilmsMode) {
-            loadFilmsResult(searchText);
-            return;
-        }
-
         Log.d(TAG, "Start search for '%s'", searchText);
 
         disposeActions();
-        getView().showProgressBar(true);
-
-        ContentService contentService = getContentService();
-
         getView().clearSearch();
 
-        mLoadAction = HiddenVideoResolver.resolveGroups(getContext(), contentService.getSearchObserve(searchText,
-                mUploadDateOptions | mDurationOptions | mTypeOptions | mFeatureOptions | mSortingOptions), null)
-                .subscribe(
-                        mediaGroups -> {
-                            Log.d(TAG, "Receiving results for '%s'", searchText);
-                            for (MediaGroup mediaGroup : mediaGroups) {
-                                VideoGroup group = VideoGroup.from(mediaGroup);
-                                startPlayFirstVideo(group);
-                                getView().updateSearch(group);
-                                mBrowseProcessor.process(group);
-                            }
-                        },
-                        error -> {
-                            Log.e(TAG, "loadSearchData error: %s", error.getMessage());
-                            if (getView() != null) {
-                                getView().showProgressBar(false);
-                            }
-                        },
-                        () -> {
-                            if (getView() != null) {
-                                getView().showProgressBar(false);
-                            }
-                        }
-                );
+        mLastText = searchText;
+        mRows.clear();
+        mErrors.clear();
+        mYouTubeNext.clear();
+        mBoard = new UtubotGlobalSearch.Board(mFilmsMode ? UtubotSearchRoute.Target.FILMS : UtubotSearchRoute.Target.YOUTUBE, mChip,
+                activeSources());
+
+        getView().showChips(Arrays.asList(UtubotGlobalSearch.Chip.values()), mChip);
+
+        for (UtubotGlobalSearch.Kind kind : mBoard.order()) {
+            render(kind);
+        }
+
+        if (mBoard.state(UtubotGlobalSearch.Kind.FILMS) == UtubotGlobalSearch.State.LOADING) {
+            startFilms(searchText);
+        }
+
+        startYouTube(searchText);
     }
 
-    /** The Movies and Series rows of `GET /v1/films/search`, then the card that runs the same words on YouTube */
-    private void loadFilmsResult(String searchText) {
-        disposeActions();
-        getView().showProgressBar(true);
-        getView().clearSearch();
+    private Set<UtubotGlobalSearch.Source> activeSources() {
+        Set<UtubotGlobalSearch.Source> sources = EnumSet.of(UtubotGlobalSearch.Source.YOUTUBE);
+        UtubotSettings settings = UtubotSettings.instance(getContext());
 
+        // A search that started in Films has Films on; any other one has the films rows when the owner turned Films on
+        if (mFilmsMode || mFilmsClient != null || settings.isFilmsDeveloperEnabled() && settings.isConfigured()) {
+            sources.add(UtubotGlobalSearch.Source.STREMIO);
+        }
+
+        return sources;
+    }
+
+    private void sourceStarted(UtubotGlobalSearch.Source source) {
+        mRunning.add(source);
+        getView().showProgressBar(true);
+    }
+
+    private void sourceDone(UtubotGlobalSearch.Source source) {
+        mRunning.remove(source);
+
+        if (mRunning.isEmpty() && getView() != null) {
+            getView().showProgressBar(false);
+        }
+    }
+
+    // Films and Series: one call of the backend, two rows
+
+    private void startFilms(String searchText) {
         Context context = getContext();
         UtubotSettings settings = UtubotSettings.instance(context);
         UtubotStremioClient client = mFilmsClient != null ? mFilmsClient : new UtubotStremioClient(settings.getUrl(), settings.getToken());
+
+        sourceStarted(UtubotGlobalSearch.Source.STREMIO);
 
         mFilmsAction = Observable.fromCallable(() -> {
                     List<UtubotStremioClient.SearchRow> found = client.search(searchText);
                     java.util.Set<String> hidden = UtubotFilmStates.hiddenIds(context);
 
-                    return UtubotFilmsBrowse.searchRows(searchText, found != null ? found : new ArrayList<UtubotStremioClient.SearchRow>(),
-                            hidden::contains);
+                    return UtubotFilmsBrowse.searchCards(found != null ? found : new ArrayList<UtubotStremioClient.SearchRow>(), hidden::contains);
                 })
                 .subscribeOn(mFilmsIo)
                 .observeOn(mFilmsMain)
                 .subscribe(
-                        found -> {
-                            if (getView() == null || !mFilmsMode) {
+                        cards -> {
+                            if (getView() == null || mBoard == null) {
                                 return;
                             }
 
-                            showFilmsRows(found);
-                            getView().showProgressBar(false);
+                            mRows.put(UtubotGlobalSearch.Kind.FILMS, cards.films);
+                            mRows.put(UtubotGlobalSearch.Kind.SERIES, cards.series);
+                            mBoard.set(UtubotGlobalSearch.Kind.FILMS, cards.films.isEmpty() ? UtubotGlobalSearch.State.EMPTY : UtubotGlobalSearch.State.READY);
+                            mBoard.set(UtubotGlobalSearch.Kind.SERIES, cards.series.isEmpty() ? UtubotGlobalSearch.State.EMPTY : UtubotGlobalSearch.State.READY);
+                            mBoard.setSeriesFirst(cards.seriesFirst);
+                            renderSource(UtubotGlobalSearch.Source.STREMIO);
+                            sourceDone(UtubotGlobalSearch.Source.STREMIO);
                         },
                         error -> {
                             Log.e(TAG, "films search error: %s", error.getMessage());
-                            if (getView() != null) {
-                                getView().showProgressBar(false);
-                                MessageHelpers.showMessage(getContext(), R.string.utubot_films_search_failed);
-                                getView().updateSearch(youTubeGroup());
-                            }
+                            fail(UtubotGlobalSearch.Source.STREMIO, error);
                         }
                 );
     }
 
-    private void showFilmsRows(List<UtubotFilmsBrowse.RowData> rows) {
-        for (UtubotFilmsBrowse.RowData data : rows) {
-            VideoGroup group = VideoGroup.from(new ArrayList<>(data.cards));
-            group.setId(data.title.hashCode());
-            group.setTitle(data.title);
-            getView().updateSearch(group);
+    // YouTube: videos, short videos, shorts, playlists, channels, sorted out of what the media service answers
+
+    private void startYouTube(String searchText) {
+        UtubotYouTubeSearch.Source source = youTubeSource();
+        int options = mUploadDateOptions | mDurationOptions | mTypeOptions | mFeatureOptions | mSortingOptions;
+
+        sourceStarted(UtubotGlobalSearch.Source.YOUTUBE);
+
+        mLoadAction = source.search(searchText, options)
+                .observeOn(mFilmsMain)
+                .subscribe(
+                        page -> {
+                            if (getView() != null && mBoard != null) {
+                                Log.d(TAG, "Receiving results for '%s'", searchText);
+                                startPlayFirstVideo(page.group);
+                                addYouTubePage(page, false);
+                            }
+                        },
+                        error -> {
+                            Log.e(TAG, "loadSearchData error: %s", error.getMessage());
+                            fail(UtubotGlobalSearch.Source.YOUTUBE, error);
+                        },
+                        () -> {
+                            if (getView() == null || mBoard == null) {
+                                return;
+                            }
+
+                            // What no page held is not there
+                            settleLoading(UtubotGlobalSearch.Source.YOUTUBE, UtubotGlobalSearch.State.EMPTY, null);
+                            sourceDone(UtubotGlobalSearch.Source.YOUTUBE);
+                        }
+                );
+    }
+
+    private UtubotYouTubeSearch.Source youTubeSource() {
+        return mYouTubeSource != null ? mYouTubeSource : UtubotYouTubeSearch.forContext(getContext());
+    }
+
+    /** Sorts a page into the rows; {@code more}: a later page of a row that is on screen (appended), not the first answer */
+    private void addYouTubePage(UtubotYouTubeSearch.Page page, boolean more) {
+        Map<UtubotGlobalSearch.Kind, List<Video>> sorted = new EnumMap<>(UtubotGlobalSearch.Kind.class);
+        List<Video> videos = page.group.getVideos();
+
+        for (Video video : videos != null ? videos : Collections.<Video>emptyList()) {
+            boolean isPlaylist = video.videoId == null && video.playlistId != null;
+            UtubotGlobalSearch.Kind kind = UtubotGlobalSearch.classify(video.isChannel(), isPlaylist, video.isShorts, video.getDurationMs());
+
+            if (!sorted.containsKey(kind)) {
+                sorted.put(kind, new ArrayList<>());
+            }
+
+            sorted.get(kind).add(video);
         }
 
-        getView().updateSearch(youTubeGroup());
+        if (page.next != null) {
+            mYouTubeNext.add(page.next);
+        }
+
+        for (UtubotGlobalSearch.Kind kind : mBoard.order()) {
+            List<Video> added = sorted.get(kind);
+
+            if (added == null) {
+                continue;
+            }
+
+            List<Video> row = mRows.get(kind);
+
+            if (row == null) {
+                row = new ArrayList<>();
+                mRows.put(kind, row);
+            }
+
+            row.addAll(added);
+
+            if (more && mBoard.chip() != UtubotGlobalSearch.Chip.ALL && mBoard.state(kind) == UtubotGlobalSearch.State.READY && mBoard.isShown(kind)) {
+                appendTo(kind, added);
+            } else {
+                mBoard.set(kind, UtubotGlobalSearch.State.READY);
+                render(kind);
+            }
+        }
+
+        mBrowseProcessor.process(page.group);
     }
 
-    private VideoGroup youTubeGroup() {
-        VideoGroup group = VideoGroup.from(new ArrayList<>(Collections.singletonList(UtubotFilmsBrowse.searchYouTubeCard(getContext()))));
-        group.setId(UtubotFilmsBrowse.TYPE_SEARCH_YOUTUBE.hashCode());
-        group.setTitle("");
+    /** More cards at the end of a row that is on screen: it keeps its place and the focus */
+    private void appendTo(UtubotGlobalSearch.Kind kind, List<Video> added) {
+        VideoGroup group = VideoGroup.from(new ArrayList<>(added), null, mBoard.positionOf(kind));
+        group.setId(kind.rowId());
+        group.setTitle(kind.title);
+        group.setAction(VideoGroup.ACTION_APPEND);
 
-        return group;
+        for (Video video : added) {
+            video.setGroup(group);
+        }
+
+        getView().updateSearch(group);
     }
 
-    /** The card under the film results: the same words, now on YouTube, in the same screen */
-    public void searchYouTubeInstead() {
-        mFilmsMode = false;
+    /** The rows of a source that had nothing yet end as {@code state} (with {@code message} when it is an error) */
+    private void settleLoading(UtubotGlobalSearch.Source source, UtubotGlobalSearch.State state, @Nullable String message) {
+        for (UtubotGlobalSearch.Kind kind : mBoard.order()) {
+            if (kind.source == source && mBoard.state(kind) == UtubotGlobalSearch.State.LOADING) {
+                mBoard.set(kind, state);
 
-        if (getView() != null && mSearchText != null) {
-            loadSearchResult(mSearchText);
+                if (message != null) {
+                    mErrors.put(kind, message);
+                }
+
+                render(kind);
+            }
         }
     }
 
-    private void continueGroup(VideoGroup group) {
-        continueGroup(group, true);
-    }
-
-    private void continueGroup(VideoGroup group, boolean showLoading) {
-        if (RxHelper.isAnyActionRunning(showLoading ? mScrollAction : mPreloadAction)) {
+    /** A source failed: its own rows show it, the rows of the other sources are not touched */
+    private void fail(UtubotGlobalSearch.Source source, Throwable error) {
+        if (getView() == null || mBoard == null) {
             return;
         }
 
-        if (getView() == null) {
+        String message = error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
+
+        settleLoading(source, UtubotGlobalSearch.State.ERROR, message);
+        sourceDone(source);
+    }
+
+    private void renderSource(UtubotGlobalSearch.Source source) {
+        for (UtubotGlobalSearch.Kind kind : mBoard.order()) {
+            if (kind.source == source) {
+                render(kind);
+            }
+        }
+    }
+
+    // Rows
+
+    /** Puts the row on screen as it is now (a loading note, the error, its cards), or takes it away when it has no place */
+    private void render(UtubotGlobalSearch.Kind kind) {
+        List<Video> cards = new ArrayList<>();
+
+        if (mBoard.isShown(kind)) {
+            Context context = getContext();
+
+            switch (mBoard.state(kind)) {
+                case LOADING:
+                    cards.add(UtubotFilmsBrowse.searchNoteCard(UtubotFilmsBrowse.TYPE_SEARCH_LOADING, kind.name(),
+                            context.getString(R.string.utubot_search_loading), ""));
+                    break;
+                case ERROR:
+                    cards.add(UtubotFilmsBrowse.searchNoteCard(UtubotFilmsBrowse.TYPE_SEARCH_ERROR, kind.source.name(),
+                            context.getString(R.string.utubot_search_failed), UtubotGlobalSearch.reasonOf(mErrors.get(kind))));
+                    break;
+                case READY:
+                    List<Video> row = mRows.get(kind) != null ? mRows.get(kind) : Collections.<Video>emptyList();
+                    int limit = UtubotGlobalSearch.limit(mBoard.chip());
+
+                    cards.addAll(row.subList(0, Math.min(limit, row.size())));
+
+                    if (row.size() > limit) {
+                        UtubotGlobalSearch.Chip more = UtubotGlobalSearch.Chip.moreOf(kind);
+                        cards.add(UtubotFilmsBrowse.searchNoteCard(UtubotFilmsBrowse.TYPE_SEARCH_MORE, more.name(),
+                                context.getString(R.string.utubot_search_more), context.getString(R.string.utubot_search_more_of, more.label)));
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        Log.d(TAG, "search.row kind=%s state=%s cards=%s position=%s chip=%s", kind, mBoard.state(kind), cards.size(), mBoard.positionOf(kind),
+                mBoard.chip());
+
+        VideoGroup group = VideoGroup.from(cards, null, mBoard.positionOf(kind));
+        group.setId(kind.rowId());
+        group.setTitle(kind.title);
+        group.setAction(VideoGroup.ACTION_REPLACE);
+
+        for (Video card : cards) {
+            card.setGroup(group);
+        }
+
+        getView().updateSearch(group);
+    }
+
+    /** One press on a chip: the rows narrow to its kind, from what the sources already answered (nothing is fetched again) */
+    public void onChipSelected(UtubotGlobalSearch.Chip chip) {
+        if (mBoard == null || getView() == null || chip == mChip) {
             return;
         }
 
-        Log.d(TAG, "continueGroup: start continue group: " + group.getTitle());
+        mChip = chip;
+        mBoard.setChip(chip);
+
+        // The rows the chip drops go first, so the others find their place
+        for (UtubotGlobalSearch.Kind kind : UtubotGlobalSearch.Kind.values()) {
+            if (!mBoard.isShown(kind)) {
+                render(kind);
+            }
+        }
+
+        for (UtubotGlobalSearch.Kind kind : mBoard.order()) {
+            if (mBoard.isShown(kind)) {
+                render(kind);
+            }
+        }
+
+        getView().showChips(Arrays.asList(UtubotGlobalSearch.Chip.values()), mChip);
+    }
+
+    public UtubotGlobalSearch.Chip getChip() {
+        return mChip;
+    }
+
+    /** A note card of a row was pressed: a failed source tries again, "More" opens its chip, a loading note does nothing */
+    public void onSearchNoteClicked(Video card) {
+        if (mBoard == null || getView() == null || card.filmCard == null) {
+            return;
+        }
+
+        if (UtubotFilmsBrowse.TYPE_SEARCH_MORE.equals(card.filmCard.type)) {
+            onChipSelected(UtubotGlobalSearch.Chip.valueOf(card.filmCard.id));
+        } else if (UtubotFilmsBrowse.TYPE_SEARCH_ERROR.equals(card.filmCard.type)) {
+            retry(UtubotGlobalSearch.Source.valueOf(card.filmCard.id));
+        }
+    }
+
+    private void retry(UtubotGlobalSearch.Source source) {
+        for (UtubotGlobalSearch.Kind kind : mBoard.order()) {
+            if (kind.source == source) {
+                mRows.remove(kind);
+                mErrors.remove(kind);
+                mBoard.set(kind, UtubotGlobalSearch.State.LOADING);
+                render(kind);
+            }
+        }
+
+        if (source == UtubotGlobalSearch.Source.STREMIO) {
+            startFilms(mLastText);
+        } else {
+            mYouTubeNext.clear();
+            startYouTube(mLastText);
+        }
+    }
+
+    // Paging: a chip shows its rows in full, the next page of YouTube's answer fills them
+
+    private void continueYouTube(boolean showLoading) {
+        if (RxHelper.isAnyActionRunning(showLoading ? mScrollAction : mPreloadAction) || getView() == null || mYouTubeNext.isEmpty()) {
+            return;
+        }
+
+        Log.d(TAG, "continueYouTube: start the next page");
 
         if (showLoading) {
             getView().showProgressBar(true);
         }
 
-        MediaGroup mediaGroup = group.getMediaGroup();
-
-        ContentService contentService = getContentService();
-
-        Disposable action = HiddenVideoResolver.resolveGroup(getContext(), contentService.continueGroupObserve(mediaGroup), group.getSection())
+        Disposable action = youTubeSource().next(mYouTubeNext.remove(0))
+                .observeOn(mFilmsMain)
                 .subscribe(
-                        continueMediaGroup -> {
-                            VideoGroup newGroup = VideoGroup.from(group, continueMediaGroup);
-                            getView().updateSearch(newGroup);
-                            mBrowseProcessor.process(newGroup);
+                        page -> {
+                            if (getView() != null && mBoard != null) {
+                                addYouTubePage(page, true);
+                            }
                         },
                         error -> {
                             Log.e(TAG, "continueGroup error: %s", error.getMessage());
@@ -369,6 +606,19 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         }
     }
 
+    private boolean pagesYouTube(Video item) {
+        if (item == null || item.getGroup() == null || UtubotFilmsBrowse.isSearchNote(item) || mBoard == null) {
+            return false;
+        }
+
+        int index = item.getGroup().getId() - UtubotGlobalSearch.ROW_ID_BASE;
+        UtubotGlobalSearch.Kind[] kinds = UtubotGlobalSearch.Kind.values();
+
+        // All shows a few cards per row and "More"; only a chip pages
+        return index >= 0 && index < kinds.length && kinds[index].source == UtubotGlobalSearch.Source.YOUTUBE
+                && mBoard.chip() != UtubotGlobalSearch.Chip.ALL;
+    }
+
     @Override
     public void onScrollEnd(Video item) {
         if (item == null) {
@@ -376,26 +626,16 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
             return;
         }
 
-        if (item.getGroup() == null || item.getGroup().getMediaGroup() == null) {
-            Log.d(TAG, "Nothing to continue: the group is null or not from YouTube (a film row).");
-            return;
+        if (pagesYouTube(item)) {
+            continueYouTube(true);
         }
-
-        VideoGroup group = item.getGroup();
-
-        Log.d(TAG, "onScrollEnd: Group title: " + group.getTitle());
-
-        continueGroup(group);
     }
 
     @Override
     public void onScrollNearEnd(Video item) {
-        if (item == null || item.getGroup() == null || item.getGroup().getMediaGroup() == null) {
-            Log.d(TAG, "Nothing to preload: no group, or not from YouTube (a film row).");
-            return;
+        if (pagesYouTube(item)) {
+            continueYouTube(false);
         }
-
-        continueGroup(item.getGroup(), false);
     }
 
     public void startVoice() {
@@ -452,6 +692,11 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         mViewShown = false;
     }
 
+    /** For tests: the YouTube side of the one search */
+    public void setYouTubeSearchForTest(UtubotYouTubeSearch.Source source) {
+        mYouTubeSource = source;
+    }
+
     /** For tests: the client and the schedulers of the films search */
     public void setFilmsSearchForTest(UtubotStremioClient client, Scheduler io, Scheduler main) {
         mFilmsClient = client;
@@ -469,6 +714,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         mStartPlay = startPlay;
         mFilmsMode = filmsMode;
         mVoicePending = false;
+        mChip = UtubotGlobalSearch.Chip.ALL;
 
         getViewManager().startView(SearchView.class);
         startSearchInt();
@@ -500,6 +746,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
 
     public void disposeActions() {
         RxHelper.disposeActions(mLoadAction, mScrollAction, mPreloadAction, mFilmsAction);
+        mRunning.clear();
         if (getView() != null) {
             getView().showProgressBar(false);
         }

@@ -84,6 +84,19 @@ class CaptionsRequest(BaseModel):
     force: bool = False
 
 
+class OwnCutName(BaseModel):
+    """The name the owner gives a described cut; empty goes back to the automatic name."""
+
+    name: str = Field("", max_length=200)
+
+
+class OwnCutsBuild(BaseModel):
+    """The described cuts to queue on one video, by their keys."""
+
+    keys: list[str] = Field(..., min_length=1, max_length=20)
+    mode: str | None = None
+
+
 class CutCreateRequest(BaseModel):
     """A director's cut request: a preset id, a prompt the owner typed, or an empty request
     (`await_prompt`) the phone fills later."""

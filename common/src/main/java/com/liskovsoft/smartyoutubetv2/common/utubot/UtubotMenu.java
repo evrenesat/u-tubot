@@ -379,6 +379,8 @@ public final class UtubotMenu {
                 option -> describeOnPhone(context, video, mode)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_cut_describe_by_voice),
                 option -> describeByVoice(context, video, mode)));
+        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts),
+                option -> UtubotOwnCutsMenu.show(context, video, controller, mode)));
         dialog.setOnStart(() -> new Handler(Looper.getMainLooper()).post(() -> {
             sViewStarted = true;
             Runnable pending = sPendingUpdate;
@@ -432,6 +434,11 @@ public final class UtubotMenu {
     private static String modeLabel(Context context, String mode) {
         return context.getString(UtubotModels.CutMode.WATCHED.equals(mode)
                 ? R.string.utubot_cut_mode_watched : R.string.utubot_cut_mode_quick);
+    }
+
+    @Nullable
+    private static String selectedModeOrNull() {
+        return sCutMode;
     }
 
     private static String selectedMode(CutList cuts) {
@@ -506,6 +513,12 @@ public final class UtubotMenu {
      */
     private static String stateText(Context context, CutPreset preset, @Nullable UtubotCutController controller, Video video) {
         boolean film = video.isFilm();
+        UtubotCutOutbox.Item kept = UtubotCutOutbox.instance(context).find(video.videoId, preset.id, selectedModeOrNull());
+
+        if (kept != null && !preset.isReady()) {
+            return kept.isFailed() ? context.getString(R.string.utubot_cut_not_sent, kept.error())
+                    : context.getString(R.string.utubot_cut_requested_sending);
+        }
 
         if (preset.isReady()) {
             String length = context.getString(R.string.utubot_cut_state_ready_length,
@@ -627,7 +640,7 @@ public final class UtubotMenu {
      * one-line summary above them. A part is pressed to jump the playing video to its start and
      * keep the cut active (the picker closes first).
      */
-    private static OptionCategory partsCategory(Context context, Cut cut, @Nullable UtubotCutController controller) {
+    static OptionCategory partsCategory(Context context, Cut cut, @Nullable UtubotCutController controller) {
         List<OptionItem> parts = new ArrayList<>();
 
         if (cut.summary != null && !cut.summary.trim().isEmpty()) {
@@ -650,25 +663,14 @@ public final class UtubotMenu {
     private static void onPresetPicked(Context context, Video video, CutPreset preset, @Nullable UtubotCutController controller,
                                        String mode, CutList cuts, boolean force) {
         if (!force && UtubotModels.CutState.READY.equals(preset.state) && preset.cut != null) {
-            AppDialogPresenter.instance(context).closeDialog(); // the state text is stale the moment the cut is toggled or the video opens
-
-            if (controller != null && controller.toggle(preset.cut)) {
-                return; // the video that plays: applied or turned off in place
-            }
-
-            // Opened from a list: a film opens in the film player on its release's stream (see UtubotFilmCutOpen), any other video
-            // through the normal playback path; the cut is applied as the video opens
-            if (video.isFilm() || UtubotFilmCutOpen.isKnownRelease(context, video.videoId)) {
-                UtubotFilmCutOpen.open(context, preset.cut, video, video.getTitle());
-                return;
-            }
-
-            if (controller != null) {
-                controller.applyOnOpen(preset.cut);
-            }
-
-            PlaybackPresenter.instance(context).openVideo(video);
+            applyReadyCut(context, video, preset.cut, controller);
             return;
+        }
+
+        UtubotCutOutbox.Item kept = UtubotCutOutbox.instance(context).find(video.videoId, preset.id, selectedModeOrNull());
+
+        if (kept != null && !kept.isFailed()) {
+            return; // saved and on its way: the state is the information
         }
 
         if (!force && !preset.canRequest()) {
@@ -679,29 +681,46 @@ public final class UtubotMenu {
     }
 
     /**
+     * Applies a ready cut: toggled in place on the video that plays, else the video opens with it applied
+     */
+    static void applyReadyCut(Context context, Video video, Cut cut, @Nullable UtubotCutController controller) {
+        AppDialogPresenter.instance(context).closeDialog(); // the state text is stale the moment the cut is toggled or the video opens
+
+        if (controller != null && controller.toggle(cut)) {
+            return; // the video that plays: applied or turned off in place
+        }
+
+        // Opened from a list: a film opens in the film player on its release's stream (see UtubotFilmCutOpen), any other video
+        // through the normal playback path; the cut is applied as the video opens
+        if (video.isFilm() || UtubotFilmCutOpen.isKnownRelease(context, video.videoId)) {
+            UtubotFilmCutOpen.open(context, cut, video, video.getTitle());
+            return;
+        }
+
+        if (UtubotFilmCutOpen.route(context, video.videoId, video.getTitle(), video.releaseFacts)) {
+            return; // a film id this TV has no facts for: the server is asked, never the YouTube player
+        }
+
+        if (controller != null) {
+            controller.applyOnOpen(cut);
+        }
+
+        PlaybackPresenter.instance(context).openVideo(video);
+    }
+
+    /**
      * Asks for one preset in a mode (Quick or Watched); Watched says its estimate before the video keeps playing.
      */
     private static void startPresetRequest(Context context, Video video, String presetId, String mode, CutList cuts,
                                            boolean force) {
-        RxHelper.disposeActions(sAction);
-        sAction = UtubotManager.instance(context).requestCutObserve(video.videoId, presetId, null, false, UtubotMeta.from(video), mode, force)
-                .observeOn(AndroidSchedulers.mainThread())
-                .subscribe(request -> {
-                    if (CutMode.WATCHED.equals(mode)) {
-                        long eta = cuts.mode(CutMode.WATCHED) != null ? cuts.mode(CutMode.WATCHED).etaSec : UtubotModels.UNKNOWN;
-                        MessageHelpers.showMessage(context, eta > 0
-                                ? context.getString(R.string.utubot_cut_watched_started, formatClock(eta))
-                                : context.getString(R.string.utubot_cut_watched_started_plain));
-                    } else {
-                        MessageHelpers.showMessage(context, context.getString(R.string.utubot_cut_state_building));
-                    }
-                    UtubotManager.instance(context).cutRequested(video.videoId, request.id, request.state);
+        // Saved on the device at once and sent in the background (retried, kept over a restart): the menu never waits for the server
+        UtubotCutOutbox.instance(context).enqueue(new UtubotCutOutbox.Item(video.videoId, presetId, null, mode, force, video.getTitle(),
+                UtubotMeta.from(video), System.currentTimeMillis()), System.currentTimeMillis());
+        MessageHelpers.showMessage(context, context.getString(R.string.utubot_cut_requested_sending));
 
-                    if (UtubotCutWatcher.isPending(request.state)) {
-                        UtubotCutNotices.instance(context).ordered(request.id, video.videoId, video.getTitle());
-                    }
-                }, error -> MessageHelpers.showLongMessage(context,
-                        context.getString(R.string.utubot_cut_failed, describeError(context, error))));
+        if (isCutsMenuOpen(video.videoId)) {
+            showCutsDialog(context, video, cuts, force);
+        }
     }
 
     /**
@@ -725,14 +744,14 @@ public final class UtubotMenu {
     /**
      * "Describe by voice…": a mic over the video; the transcript the backend returns becomes the cut prompt. The video keeps playing.
      */
-    private static void describeByVoice(Context context, Video video, String mode) {
+    static void describeByVoice(Context context, Video video, String mode) {
         RxHelper.disposeActions(sAction);
         sAction = null;
         AppDialogPresenter.instance(context).closeDialog();
 
         UtubotClient client = UtubotManager.instance(context).newClient();
         UtubotCutSpeechView.show(context, client, description -> requestVoiceCut(context, video, mode, description),
-                null, UtubotSpeechInput.DEFAULT_MAX_SECONDS);
+                null, UtubotSpeechInput.DESCRIBE_MAX_SECONDS);
     }
 
     private static void requestVoiceCut(Context context, Video video, String mode, String prompt) {
@@ -754,7 +773,7 @@ public final class UtubotMenu {
         UtubotCutQrView.show(context, request);
     }
 
-    private static String describeError(Context context, Throwable error) {
+    static String describeError(Context context, Throwable error) {
         return error.getMessage() != null ? error.getMessage() : context.getString(R.string.utubot_answer_none);
     }
 

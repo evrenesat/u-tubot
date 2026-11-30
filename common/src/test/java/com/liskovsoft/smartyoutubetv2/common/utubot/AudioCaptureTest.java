@@ -61,6 +61,8 @@ public class AudioCaptureTest {
     private static final class Outcome implements UtubotSpeechInput.Capture.Result {
         final AtomicReference<short[]> pcm = new AtomicReference<>();
         final AtomicReference<String> error = new AtomicReference<>();
+        final AtomicInteger levels = new AtomicInteger();
+        final AtomicInteger lastElapsedMs = new AtomicInteger();
 
         @Override
         public void onProgress(String message) {
@@ -78,6 +80,12 @@ public class AudioCaptureTest {
         @Override
         public void onError(String message) {
             error.set(message);
+        }
+
+        @Override
+        public void onLevel(float rms, int elapsedMs) {
+            levels.incrementAndGet();
+            lastElapsedMs.set(elapsedMs);
         }
     }
 
@@ -188,5 +196,48 @@ public class AudioCaptureTest {
 
         assertEquals(1, source.releases.get());
         assertTrue("stopped long before the 30 s cap", outcome.pcm.get().length < AudioCapture.SAMPLE_RATE * 10);
+    }
+
+    private static FakeSource speechThenSilence(int loudReads) {
+        return new FakeSource(true, -1, false, () -> { }) {
+            @Override
+            public int read(short[] buffer, int length) {
+                int n = super.read(buffer, length);
+
+                if (reads > loudReads) {
+                    java.util.Arrays.fill(buffer, 0, n, (short) 0);
+                }
+
+                return n;
+            }
+        };
+    }
+
+    @Test
+    public void aDescriptionWaitsForItsLongerSilenceBeforeEnding() {
+        int loudReads = 3;
+        Outcome search = new Outcome();
+        Outcome describe = new Outcome();
+
+        new AudioCapture(() -> speechThenSilence(loudReads)).record(MAX_MS * 30, UtubotSilenceGate.END_SILENCE_MS, search);
+        new AudioCapture(() -> speechThenSilence(loudReads)).record(MAX_MS * 30, UtubotSilenceGate.DESCRIBE_END_SILENCE_MS, describe);
+
+        int loudMs = loudReads * AudioCapture.BUFFER_SAMPLES * 1000 / AudioCapture.SAMPLE_RATE;
+        int searchMs = search.pcm.get().length * 1000 / AudioCapture.SAMPLE_RATE;
+        int describeMs = describe.pcm.get().length * 1000 / AudioCapture.SAMPLE_RATE;
+
+        assertTrue("search ends after its 1.5 s of silence", searchMs <= loudMs + UtubotSilenceGate.END_SILENCE_MS + 200);
+        assertTrue("a description is still recording after 3 s of silence", describeMs >= loudMs + 3_000);
+        assertTrue("and ends at its 4 s", describeMs <= loudMs + UtubotSilenceGate.DESCRIBE_END_SILENCE_MS + 200);
+    }
+
+    @Test
+    public void everyChunkReportsItsLevelAndTheTimeRecorded() {
+        Outcome outcome = new Outcome();
+
+        new AudioCapture(() -> new FakeSource(true, -1, false, () -> { })).record(MAX_MS, outcome);
+
+        assertEquals(MAX_MS / 100, outcome.levels.get());
+        assertEquals(MAX_MS, outcome.lastElapsedMs.get());
     }
 }

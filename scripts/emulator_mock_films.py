@@ -10,12 +10,19 @@ so the backend must refuse it), one for the whole film, one that stops halfway. 
 `[films] subtitles_url = "http://127.0.0.1:18791"` and `download_hosts = ["127.0.0.1"]`.
 
     python3 scripts/emulator_mock_films.py --port 18791 --media temp/film.mp4 &
+
     # prefs of the app: films_developer=true, films_catalog_url=http://10.0.2.2:18791, films_addon_url=http://10.0.2.2:18791
+
+It also stands in for YouTube's search of the one search screen (#392): /youtube/search?q=TEXT answers a few rows of videos, short
+videos, shorts, playlists and channels made up from the text (generated thumbnails, /img/yt-NAME.png). The word "failyt" in the text
+makes it answer HTTP 503; `/__mock/youtube?delay=SECONDS` delays every later answer of it (0 turns it off). The app reads it from the
+developer entry's `search_fixture_url` preference (http://10.0.2.2:18791).
 """
 import argparse
 import io
 import json
 import os
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -112,8 +119,38 @@ def image(name):
     return out.getvalue()
 
 
+YT_COUNTS = {"videos": 12, "short_videos": 3, "shorts": 6, "playlists": 12, "channels": 8}
+
+
+def yt_thumb(name):
+    """A generated thumbnail: 16:9 for videos and playlists, 9:16 for shorts, square for channels."""
+    kind = name.split("-")[0]
+    width, height = {"shorts": (360, 640), "channels": (400, 400)}.get(kind, (640, 360))
+    colour = COLOURS[sum(map(ord, name)) % len(COLOURS)]
+    picture = Image.new("RGB", (width, height), colour)
+    ImageDraw.Draw(picture).text((width * 0.08, height * 0.8), name, fill=(255, 255, 255))
+    out = io.BytesIO()
+    picture.save(out, "PNG")
+    return out.getvalue()
+
+
+def yt_rows(text, port):
+    """The rows of a made-up YouTube answer for the words: ids and titles carry them so a screenshot says what was asked."""
+    def items(kind, count):
+        return [{"id": f"{kind}{i}", "title": f"{text} {kind.replace('_', ' ')} {i + 1}", "author": f"Channel {i % 4 + 1}",
+                 "thumb": f"http://10.0.2.2:{port}/img/yt-{kind}-{i}.png"} for i in range(count)]
+    return [
+        {"kind": "videos", "items": [{**v, "duration_s": 600 + 90 * n} for n, v in enumerate(items("videos", YT_COUNTS["videos"]))]},
+        {"kind": "videos", "items": [{**v, "duration_s": 90 + 30 * n} for n, v in enumerate(items("short_videos", YT_COUNTS["short_videos"]))]},
+        {"kind": "shorts", "items": items("shorts", YT_COUNTS["shorts"])},
+        {"kind": "playlists", "items": items("playlists", YT_COUNTS["playlists"])},
+        {"kind": "channels", "items": items("channels", YT_COUNTS["channels"])},
+    ]
+
+
 class Handler(BaseHTTPRequestHandler):
     media = None
+    youtube_delay_s = 0.0
     duration_s = 300.0
 
     def log_message(self, *args):
@@ -131,6 +168,18 @@ class Handler(BaseHTTPRequestHandler):
         port = self.server.server_address[1]
         path = urllib.parse.unquote(self.path.split("?")[0])
         parts = path.strip("/").split("/")
+        if parts[0] == "__mock" and parts[-1] == "youtube":
+            delay = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("delay", ["0"])[0]
+            Handler.youtube_delay_s = float(delay)
+            return self.send(json.dumps({"delay_s": Handler.youtube_delay_s}).encode())
+        if parts[0] == "youtube" and parts[-1] == "search":
+            text = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("q", [""])[0]
+            if "failyt" in text:
+                return self.send(b"{}", code=503)
+            time.sleep(Handler.youtube_delay_s)
+            return self.send(json.dumps({"rows": yt_rows(text, port)}).encode())
+        if parts[0] == "img" and len(parts) == 2 and parts[1].startswith("yt-"):
+            return self.send(yt_thumb(parts[1].removeprefix("yt-").removesuffix(".png")), "image/png")
         if parts[0] == "img" and len(parts) == 2:
             return self.send(image(parts[1]), "image/png")
         if parts[0] == "media" and self.media and os.path.exists(self.media):

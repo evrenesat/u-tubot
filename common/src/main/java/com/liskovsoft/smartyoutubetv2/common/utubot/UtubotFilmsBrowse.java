@@ -26,8 +26,10 @@ public final class UtubotFilmsBrowse {
     public static final String EXTRA_ID = "id";
     public static final String EXTRA_NAME = "name";
     public static final String EXTRA_POSTER = "poster";
-    /** The type of the one card under the film search results that runs the same words on YouTube */
-    public static final String TYPE_SEARCH_YOUTUBE = "search_youtube";
+    /** The types of the notes of the one search: a row still loading, a row that failed, the end of a row cut short in All */
+    public static final String TYPE_SEARCH_LOADING = "search_loading";
+    public static final String TYPE_SEARCH_ERROR = "search_error";
+    public static final String TYPE_SEARCH_MORE = "search_more";
     public static final String ROW_CONTINUE = "Continue watching";
     public static final String ROW_MOVIES = "Library: Movies";
     public static final String ROW_SERIES = "Library: Series";
@@ -159,38 +161,58 @@ public final class UtubotFilmsBrowse {
                 UtubotFilmsSection.ID, voice);
     }
 
-    /** The card under the film results: the same words, searched on YouTube */
-    public static Video searchYouTubeCard(Context context) {
+    /** The cards of the one search's Films and Series rows, and which of the two the add-ons rank higher */
+    public static final class SearchCards {
+        public final List<Video> films = new ArrayList<>();
+        public final List<Video> series = new ArrayList<>();
+        public boolean seriesFirst;
+    }
+
+    /**
+     * The cards of `GET /v1/films/search` for the Films and Series rows of the one search: every add-on row's titles sorted by their
+     * type, in the add-on's order and the first of a title only, the titles the owner hid left out. The row that holds the better
+     * match comes first in the answer, so the first row decides which of the two stands above the other (Dexter: the series).
+     */
+    public static SearchCards searchCards(List<UtubotStremioClient.SearchRow> found, Predicate<String> hidden) {
+        SearchCards result = new SearchCards();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        boolean decided = false;
+
+        for (UtubotStremioClient.SearchRow row : found) {
+            for (ImportedItem item : row.items) {
+                if (hidden.test(item.titleId) || !seen.add(item.titleId)) {
+                    continue;
+                }
+
+                boolean isSeries = UtubotStremioClient.TYPE_SERIES.equals(item.type);
+
+                if (!decided) {
+                    result.seriesFirst = isSeries;
+                    decided = true;
+                }
+
+                (isSeries ? result.series : result.films).add(card(item.type, item.titleId, item.name, item.poster, isSeries ? "Series" : "Film", 0f));
+            }
+        }
+
+        return result;
+    }
+
+    /** A card of the one search that is no title: a row that is loading, failed (OK tries again) or goes on in a chip (OK opens it) */
+    public static Video searchNoteCard(String type, String id, String title, String subtitle) {
         Video video = new Video();
-        video.filmCard = new UtubotFilmCard(TYPE_SEARCH_YOUTUBE, "", "", "");
-        video.videoId = "film:" + TYPE_SEARCH_YOUTUBE;
-        video.title = context.getString(R.string.utubot_films_search_youtube);
-        video.secondTitle = "";
+        video.filmCard = new UtubotFilmCard(type, id, title, "");
+        video.videoId = "film:" + type + ":" + id;
+        video.title = title;
+        video.secondTitle = subtitle;
 
         return video;
     }
 
-    /**
-     * The result rows of the films search (`GET /v1/films/search`): one row per server row, the titles the owner hid left out, a row
-     * with no card dropped. Titles say which words they are for.
-     */
-    public static List<RowData> searchRows(String text, List<UtubotStremioClient.SearchRow> found, Predicate<String> hidden) {
-        List<RowData> rows = new ArrayList<>();
-
-        for (UtubotStremioClient.SearchRow row : found) {
-            List<Video> cards = new ArrayList<>();
-
-            for (ImportedItem item : row.items) {
-                if (!hidden.test(item.titleId)) {
-                    boolean isSeries = UtubotStremioClient.TYPE_SERIES.equals(item.type);
-                    cards.add(card(item.type, item.titleId, item.name, item.poster, isSeries ? "Series" : "Film", 0f));
-                }
-            }
-
-            add(rows, row.title + " for \"" + text + "\"", cards);
-        }
-
-        return rows;
+    /** Whether a card is a note of the one search (see {@link #searchNoteCard}) and not a title */
+    public static boolean isSearchNote(Video card) {
+        return card != null && card.filmCard != null && (TYPE_SEARCH_LOADING.equals(card.filmCard.type)
+                || TYPE_SEARCH_ERROR.equals(card.filmCard.type) || TYPE_SEARCH_MORE.equals(card.filmCard.type));
     }
 
     /** A click on a card: the details screen, or the films search for the search tile */
@@ -200,8 +222,8 @@ public final class UtubotFilmsBrowse {
             return;
         }
 
-        if (card.filmCard != null && TYPE_SEARCH_YOUTUBE.equals(card.filmCard.type)) {
-            SearchPresenter.instance(context).searchYouTubeInstead();
+        if (isSearchNote(card)) {
+            SearchPresenter.instance(context).onSearchNoteClicked(card);
             return;
         }
 

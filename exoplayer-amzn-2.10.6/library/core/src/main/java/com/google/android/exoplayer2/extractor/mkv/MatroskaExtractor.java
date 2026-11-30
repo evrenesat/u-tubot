@@ -156,6 +156,11 @@ public class MatroskaExtractor implements Extractor {
   private static final int ID_TRACK_TYPE = 0x83;
   private static final int ID_FLAG_DEFAULT = 0x88;
   private static final int ID_FLAG_FORCED = 0x55AA;
+  private static final int ID_FLAG_HEARING_IMPAIRED = 0x55AB;
+  private static final int ID_FLAG_VISUAL_IMPAIRED = 0x55AC;
+  private static final int ID_FLAG_TEXT_DESCRIPTIONS = 0x55AD;
+  private static final int ID_FLAG_ORIGINAL = 0x55AE;
+  private static final int ID_FLAG_COMMENTARY = 0x55AF;
   private static final int ID_DEFAULT_DURATION = 0x23E383;
   private static final int ID_NAME = 0x536E;
   private static final int ID_CODEC_ID = 0x86;
@@ -498,6 +503,11 @@ public class MatroskaExtractor implements Extractor {
       case ID_TRACK_TYPE:
       case ID_FLAG_DEFAULT:
       case ID_FLAG_FORCED:
+      case ID_FLAG_HEARING_IMPAIRED:
+      case ID_FLAG_VISUAL_IMPAIRED:
+      case ID_FLAG_TEXT_DESCRIPTIONS:
+      case ID_FLAG_ORIGINAL:
+      case ID_FLAG_COMMENTARY:
       case ID_DEFAULT_DURATION:
       case ID_CODEC_DELAY:
       case ID_SEEK_PRE_ROLL:
@@ -753,6 +763,16 @@ public class MatroskaExtractor implements Extractor {
         break;
       case ID_FLAG_FORCED:
         currentTrack.flagForced = value == 1;
+        break;
+      case ID_FLAG_VISUAL_IMPAIRED:
+      case ID_FLAG_TEXT_DESCRIPTIONS:
+        currentTrack.flagDescribesVideo |= value == 1;
+        break;
+      case ID_FLAG_ORIGINAL:
+        currentTrack.flagOriginal = value == 1;
+        break;
+      case ID_FLAG_COMMENTARY:
+        currentTrack.flagCommentary = value == 1;
         break;
       case ID_TRACK_TYPE:
         currentTrack.type = (int) value;
@@ -1763,6 +1783,10 @@ public class MatroskaExtractor implements Extractor {
     // Text elements.
     public boolean flagForced;
     public boolean flagDefault = true;
+    // Audio roles (Matroska 4 track flags); the track's name is its label
+    public boolean flagCommentary;
+    public boolean flagDescribesVideo;
+    public boolean flagOriginal;
     private String language = "eng";
 
     // Set when the output is initialized. nalUnitLengthFieldLength is only set for H264/H265.
@@ -1918,13 +1942,16 @@ public class MatroskaExtractor implements Extractor {
       @C.SelectionFlags int selectionFlags = 0;
       selectionFlags |= flagDefault ? C.SELECTION_FLAG_DEFAULT : 0;
       selectionFlags |= flagForced ? C.SELECTION_FLAG_FORCED : 0;
-      // TODO: Consider reading the name elements of the tracks and, if present, incorporating them
-      // into the trackId passed when creating the formats.
       if (MimeTypes.isAudio(mimeType)) {
         type = C.TRACK_TYPE_AUDIO;
         format = Format.createAudioSampleFormat(Integer.toString(trackId), mimeType, null,
             Format.NO_VALUE, maxInputSize, channelCount, sampleRate, pcmEncoding,
             initializationData, drmInitData, selectionFlags, language);
+        @C.RoleFlags int roleFlags = 0;
+        roleFlags |= flagCommentary ? C.ROLE_FLAG_COMMENTARY : 0;
+        roleFlags |= flagDescribesVideo ? C.ROLE_FLAG_DESCRIBES_VIDEO : 0;
+        roleFlags |= flagOriginal ? C.ROLE_FLAG_MAIN : 0;
+        format = format.copyWithRoleFlags(roleFlags).copyWithLabel(name);
       } else if (MimeTypes.isVideo(mimeType)) {
         type = C.TRACK_TYPE_VIDEO;
         if (displayUnit == Track.DISPLAY_UNIT_PIXELS) {

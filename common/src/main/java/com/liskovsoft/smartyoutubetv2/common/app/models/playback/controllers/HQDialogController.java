@@ -10,6 +10,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.MediaTrack;
 import com.liskovsoft.smartyoutubetv2.common.utils.AppDialogUtil;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmAudioChoice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlaybackSettings;
 
 import java.util.HashSet;
@@ -141,6 +142,7 @@ public class HQDialogController extends BasePlayerController {
         } else if (formatItem.getType() == FormatItem.TYPE_AUDIO) {
             // For this video only. The audio format of the other videos is in the settings.
             getPlayerData().setTempAudioFormat(formatItem);
+            UtubotFilmAudioChoice.remember(getContext(), getVideo(), formatItem); // a film's pick is kept for that title
 
             // A track picked: the sound is on
             if (!formatItem.isDefault() && getPlayerData().isSoundOff()) {

@@ -555,12 +555,15 @@ class SpeechConfig(BaseModel):
     """
 
     # The live modelgate route (oMLX whisper) refuses a chunk over about 55 s (upstream 500,
-    # "Engine not started"; EVR-524), so the sheet stops a single recording just below it. For
-    # a longer description, the owner taps Speak again: each answer appends to the same box.
+    # "Engine not started"; EVR-524). A longer WAV recording (a film cut is described at length,
+    # up to `long_record_s`; the phone's `max_record_s` stays below the limit) is cut here into pieces of `chunk_s` at quiet points, transcribed
+    # one after the other and joined, so the client records once.
     alias: str = ""
     provider: str | None = None
-    max_upload_bytes: int = 4 * 1024 * 1024
+    max_upload_bytes: int = 8 * 1024 * 1024
     max_record_s: int = 50
+    long_record_s: int = 120
+    chunk_s: int = 45
     per_user_per_min: int = 10
     timeout_s: float = 60.0
     language: str | None = None
@@ -895,6 +898,10 @@ Threshold = Annotated[float, Field(ge=0.0, le=MAX_THRESHOLD)]
 DEFAULT_SUMMARY_DELAY_MS = 1800
 
 
+MAX_SPEECH_ALIAS_CHARS = 64
+SPEECH_ALIAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
+
+
 class UserPolicy(BaseModel):
     """Everything the server keeps per user: filtering rules, models, transcript and TV settings.
 
@@ -925,6 +932,17 @@ class UserPolicy(BaseModel):
     captions_translate_to: str | None = Field(None, max_length=MAX_LANGUAGE_CHARS)
     update_checks: bool = True
     cut_mode: Literal["quick", "watched"] | None = None
+    speech_alias: str | None = Field(None, max_length=MAX_SPEECH_ALIAS_CHARS)
+
+    @field_validator("speech_alias")
+    @classmethod
+    def _speech_alias(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        clean = v.strip()
+        if clean and not SPEECH_ALIAS_RE.fullmatch(clean):
+            raise ValueError("speech_alias is a modelgate alias name")
+        return clean or None
 
     @field_validator("captions_translate_to")
     @classmethod

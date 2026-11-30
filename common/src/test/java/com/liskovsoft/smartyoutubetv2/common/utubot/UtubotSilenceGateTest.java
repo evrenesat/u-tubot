@@ -47,4 +47,21 @@ public class UtubotSilenceGateTest {
 
         assertTrue(stopped);
     }
+
+    @Test
+    public void aDescriptionWaitsFourSecondsOfSilenceAndASearchDoesNot() {
+        UtubotSilenceGate search = new UtubotSilenceGate();
+        UtubotSilenceGate describe = new UtubotSilenceGate(UtubotSilenceGate.DESCRIBE_END_SILENCE_MS);
+        search.onChunk(LOUD, CHUNK_MS);
+        describe.onChunk(LOUD, CHUNK_MS);
+        boolean searchEnded = false;
+
+        for (int ms = CHUNK_MS; ms < UtubotSilenceGate.DESCRIBE_END_SILENCE_MS; ms += CHUNK_MS) {
+            searchEnded |= search.onChunk(QUIET, CHUNK_MS);
+            assertFalse("a description is not cut off at " + ms + " ms", describe.onChunk(QUIET, CHUNK_MS));
+        }
+
+        assertTrue(searchEnded);
+        assertTrue(describe.onChunk(QUIET, CHUNK_MS));
+    }
 }

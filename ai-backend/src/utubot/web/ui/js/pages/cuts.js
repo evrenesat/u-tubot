@@ -209,6 +209,38 @@ function cutCard(req, reload) {
   );
 }
 
+// "Your cuts": every described cut once, with its own name (the first words until renamed), the
+// state of its newest build, the kept length and parts. The TV lists the same entries.
+function ownCutRow(c, reload) {
+  const kept = c.kept_s ? fmtDuration(Math.round(c.kept_s)) + " kept, " + (c.parts || 0) + " parts" : "";
+  const rename = button("Rename", async () => {
+    const name = window.prompt("Name of this cut (empty goes back to the first words)", c.name);
+    if (name === null) return;
+    await api("/v1/own-cuts/" + encodeURIComponent(c.key), { method: "PUT", body: { name } });
+    toast("Cut renamed");
+    await reload();
+  });
+  return h(
+    "div",
+    { class: "cut own-cut" },
+    h(
+      "div",
+      { class: "row between nowrap" },
+      h("div", { class: "cut-text" }, h("strong", { text: c.name }), h("small", { class: "muted", text: c.title || "" })),
+      pill(STATE_LABEL[c.state] || c.state, STATE_KIND[c.state] || ""),
+    ),
+    h("small", { class: "muted", text: "“" + c.prompt + "”" }),
+    h("small", { class: "muted", text: [kept, c.titles > 1 ? "tried on " + c.titles + " titles" : ""].filter(Boolean).join(", ") }),
+    c.error ? h("small", { class: "bad", text: c.error }) : null,
+    h(
+      "div",
+      { class: "row nowrap" },
+      c.request_id ? h("a", { class: "btn", href: "#/cuts/" + c.request_id, text: "Open" }) : null,
+      rename,
+    ),
+  );
+}
+
 function newCutCard(onCreated) {
   const ref = textInput("", { placeholder: "YouTube link or video id", maxlength: 500 });
   const msg = h("p", { class: "muted", text: "" });
@@ -307,6 +339,7 @@ async function startSharedCut(value) {
 async function queue(view) {
   const host = h("div", { class: "stack" });
   const listHost = h("div", { class: "stack" });
+  const ownHost = h("div", { class: "stack" });
   const presetHost = h("div", { class: "stack" });
   const channelHost = h("div", { class: "stack" });
 
@@ -370,13 +403,20 @@ async function queue(view) {
 
   async function load() {
     await loadSpeech();
-    const [queueDoc, ownDoc, channelDoc] = await Promise.all([
+    const [queueDoc, ownCutsDoc, ownDoc, channelDoc] = await Promise.all([
       api("/v1/cut-requests"),
+      api("/v1/own-cuts"),
       api("/v1/cut-presets"),
       api("/v1/cut-channels"),
     ]);
     const sorted = [...queueDoc.requests].sort((a, b) => (GROUP[a.state] ?? 9) - (GROUP[b.state] ?? 9));
     mount(listHost, sorted.length ? sorted.map((r) => cutCard(r, load)) : empty("No cuts yet. Paste a video above, or start one from the TV."));
+    mount(
+      ownHost,
+      ownCutsDoc.cuts.length
+        ? ownCutsDoc.cuts.map((c) => ownCutRow(c, load))
+        : empty("No described cuts yet. Describe one on the TV or from a cut sheet and it is kept here."),
+    );
     mount(presetHost, ownDoc.presets.length ? ownDoc.presets.map((p) => presetRow(p, load)) : empty("No saved presets yet. Save a description as one from a cut sheet."));
     const nextKey = (speech && speech.cuts_watched ? "watched:" : "quick:") + JSON.stringify(channelDoc.channels);
     if (nextKey === channelKey) return;
@@ -397,7 +437,8 @@ async function queue(view) {
         channelHost,
       ),
       card("Saved presets", presetHost),
-      card("Your cuts", listHost),
+      card("Your cuts", note("Every cut you described, side by side. Pick one on the TV under Your cuts to play it or to build it on another film."), ownHost),
+      card("Cut queue", listHost),
     );
   }
 

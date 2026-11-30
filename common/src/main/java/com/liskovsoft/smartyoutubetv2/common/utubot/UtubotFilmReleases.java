@@ -57,6 +57,32 @@ public final class UtubotFilmReleases {
             this.savedAtMs = savedAtMs;
         }
 
+        /** Facts the backend states for a release (the Processed list), by its backend id */
+        public static Facts fromBackend(String videoId, String progressId, String type, String titleId, String name, @Nullable String poster,
+                                        int season, int episode, String streamName, long sizeBytes) {
+            return new Facts(videoId, progressId, type, titleId, name, poster, season, episode, streamName, sizeBytes, "", "", 0);
+        }
+
+        /** The facts as a card keeps them in the browse cache, so a replayed Processed tile still opens its film */
+        public JSONObject toJson() throws JSONException {
+            return new JSONObject().put("videoId", videoId).put("progressId", progressId).put("type", type).put("titleId", titleId)
+                    .put("name", name).put("poster", poster == null ? "" : poster).put("season", season).put("episode", episode)
+                    .put("streamName", streamName).put("sizeBytes", sizeBytes);
+        }
+
+        @Nullable
+        public static Facts fromJson(@Nullable JSONObject json) {
+            if (json == null || json.optString("streamName").isEmpty()) {
+                return null;
+            }
+
+            String poster = json.optString("poster", "");
+
+            return fromBackend(json.optString("videoId"), json.optString("progressId"), json.optString("type"), json.optString("titleId"),
+                    json.optString("name"), poster.isEmpty() ? null : poster, json.optInt("season"), json.optInt("episode"),
+                    json.optString("streamName"), json.optLong("sizeBytes"));
+        }
+
         /** The release key of the stream these facts name; the backend's {@code release_key} */
         public String releaseKey() {
             return UtubotFilmPlay.normalizeReleaseKey(sizeBytes > 0 ? streamName + "|" + sizeBytes : streamName);
@@ -84,27 +110,43 @@ public final class UtubotFilmReleases {
             return;
         }
 
+        store(film.videoId(), film.progressId, film.type, film.titleId, film.name, film.poster, film.season, film.episode, film.streamName,
+                film.sizeBytes, film.year(), film.episodeTitle(), nowMs);
+    }
+
+    private void store(String videoId, String progressId, String type, String titleId, String name, @Nullable String poster, int season,
+                       int episode, String streamName, long sizeBytes, String year, String episodeTitle, long nowMs) {
         try {
             JSONObject all = load();
             JSONObject one = new JSONObject();
-            one.put("progressId", film.progressId);
-            one.put("type", film.type);
-            one.put("titleId", film.titleId);
-            one.put("name", film.name);
-            one.put("poster", film.poster == null ? "" : film.poster);
-            one.put("season", film.season);
-            one.put("episode", film.episode);
-            one.put("streamName", film.streamName);
-            one.put("sizeBytes", film.sizeBytes);
-            one.put("year", film.year());
-            one.put("episodeTitle", film.episodeTitle());
+            one.put("progressId", progressId);
+            one.put("type", type);
+            one.put("titleId", titleId);
+            one.put("name", name);
+            one.put("poster", poster == null ? "" : poster);
+            one.put("season", season);
+            one.put("episode", episode);
+            one.put("streamName", streamName);
+            one.put("sizeBytes", sizeBytes);
+            one.put("year", year);
+            one.put("episodeTitle", episodeTitle);
             one.put("savedAtMs", nowMs);
-            all.put(film.videoId(), one);
+            all.put(videoId, one);
             trim(all);
             mPrefs.edit().putString(KEY_VIDEO_ID, all.toString()).apply();
         } catch (JSONException e) {
             // a release that cannot be kept is opened from the film's own page
         }
+    }
+
+    /** Remembers the facts the backend stated for a release this TV never asked a cut for, under the backend's id */
+    public synchronized void remember(@Nullable Facts facts, long nowMs) {
+        if (facts == null || facts.videoId == null || facts.streamName.isEmpty()) {
+            return;
+        }
+
+        store(facts.videoId, facts.progressId, facts.type, facts.titleId, facts.name, facts.poster, facts.season, facts.episode,
+                facts.streamName, facts.sizeBytes, facts.year, facts.episodeTitle, nowMs);
     }
 
     @Nullable

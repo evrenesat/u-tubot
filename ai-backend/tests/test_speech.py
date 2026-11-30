@@ -186,3 +186,112 @@ async def test_a_missing_provider_is_reported_as_not_configured(env):
     assert r.status_code == 503
     assert r.json() == {"error": MSG_NOT_CONFIGURED}
     assert env.llm.audio_calls == []
+
+
+async def test_the_users_own_voice_backend_is_the_alias_sent(env):
+    speech_cfg(env)
+    r = await env.client.put(
+        "/v1/me/settings", json={"settings": {"voice": {"speech_alias": "stt-xtx"}}}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["settings"]["voice"] == {"speech_alias": "stt-xtx"}
+
+    r = await env.client.post("/v1/speech", files={"audio": ("c.webm", b"bytes", "audio/webm")})
+
+    assert r.status_code == 200, r.text
+    assert env.llm.audio_calls[-1]["model"] == "stt-xtx"
+
+
+async def test_without_a_choice_the_voice_backend_follows_the_server_alias(env):
+    speech_cfg(env)
+    doc = (await env.client.get("/v1/me/settings")).json()
+    assert doc["settings"]["voice"] == {"speech_alias": "stt"}
+    assert doc["overrides"] == {}
+
+
+async def test_a_voice_backend_modelgate_does_not_list_is_refused(env):
+    speech_cfg(env)
+    r = await env.client.put(
+        "/v1/me/settings", json={"settings": {"voice": {"speech_alias": "fast"}}}
+    )
+    assert r.status_code == 400
+    assert "not a speech alias" in r.text
+
+
+async def test_resetting_the_voice_backend_returns_to_the_server_alias(env):
+    speech_cfg(env)
+    await env.client.put(
+        "/v1/me/settings", json={"settings": {"voice": {"speech_alias": "stt-xtx"}}}
+    )
+    r = await env.client.put(
+        "/v1/me/settings", json={"settings": {"voice": {"speech_alias": None}}}
+    )
+    assert r.json()["settings"]["voice"] == {"speech_alias": "stt"}
+
+
+async def test_backends_lists_the_speech_aliases_with_their_engines(env):
+    speech_cfg(env)
+    r = await env.client.get("/v1/speech/backends")
+    body = r.json()
+    assert r.status_code == 200 and body["listed"] is True
+    assert body["default"] == "stt" and body["current"] == "stt"
+    stt = body["backends"][0]
+    assert stt["id"] == "stt" and stt["balanced"] is True
+    assert [t["engine"] for t in stt["targets"]] == ["mac-omlx", "xtx-stt"]
+
+
+async def test_backends_falls_back_to_the_alias_in_use_when_modelgate_cannot_list(env):
+    speech_cfg(env)
+    env.llm.audio_models_status = 404  # an older modelgate without the list
+    body = (await env.client.get("/v1/speech/backends")).json()
+    assert body["listed"] is False
+    assert body["backends"] == [{"id": "stt", "targets": []}]
+
+
+def _wav(seconds: int, rate: int = 8000) -> bytes:
+    import io
+    import wave
+
+    out = io.BytesIO()
+    with wave.open(out, "wb") as dst:
+        dst.setnchannels(1)
+        dst.setsampwidth(2)
+        dst.setframerate(rate)
+        dst.writeframes(b"\x10\x00" * (seconds * rate))
+    return out.getvalue()
+
+
+def test_a_long_wav_is_cut_into_pieces_that_keep_every_sample():
+    import io
+    import wave
+
+    from utubot.speech import split_wav
+
+    pieces = split_wav(_wav(100), 45)
+
+    assert len(pieces) == 3
+    frames = 0
+    for piece in pieces:
+        with wave.open(io.BytesIO(piece)) as src:
+            assert src.getnframes() <= 45 * 8000
+            frames += src.getnframes()
+    assert frames == 100 * 8000
+
+
+def test_a_short_or_unreadable_recording_is_not_cut():
+    from utubot.speech import split_wav
+
+    short = _wav(10)
+    assert split_wav(short, 45) == [short]
+    assert split_wav(b"not a wav", 45) == [b"not a wav"]
+
+
+async def test_a_long_description_is_transcribed_in_pieces_and_joined(env):
+    speech = speech_cfg(env)
+    speech.chunk_s = 45
+
+    r = await env.client.post("/v1/speech", files={"audio": ("clip.wav", _wav(100), "audio/wav")})
+
+    assert r.status_code == 200, r.text
+    assert len(env.llm.audio_calls) == 3
+    assert r.json()["text"] == " ".join([env.llm.audio_text] * 3)

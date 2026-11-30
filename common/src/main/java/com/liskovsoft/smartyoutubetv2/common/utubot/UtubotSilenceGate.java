@@ -10,9 +10,21 @@ final class UtubotSilenceGate {
     /** Without any speech the recording ends after this long. */
     static final int NO_SPEECH_MS = 7_000;
 
+    /** Silence after speech that ends a long description (a film cut is described in several breaths). */
+    static final int DESCRIBE_END_SILENCE_MS = 4_000;
+
+    private final int mEndSilenceMs;
     private int mHeardMs;
     private int mSilentMs;
     private boolean mSpoke;
+
+    UtubotSilenceGate() {
+        this(END_SILENCE_MS);
+    }
+
+    UtubotSilenceGate(int endSilenceMs) {
+        mEndSilenceMs = endSilenceMs;
+    }
 
     /** @return true when the recording should stop now */
     boolean onChunk(float rms, int chunkMs) {
@@ -26,6 +38,6 @@ final class UtubotSilenceGate {
 
         mSilentMs += chunkMs;
 
-        return mSpoke ? mSilentMs >= END_SILENCE_MS : mHeardMs >= NO_SPEECH_MS;
+        return mSpoke ? mSilentMs >= mEndSilenceMs : mHeardMs >= NO_SPEECH_MS;
     }
 }

@@ -729,6 +729,10 @@ video is not live or longer than `[cuts.watched] max_video_minutes` (90 by defau
   stays 1; Quick documents keep every existing field.
 - `GET /v1/processed`: each cut entry gains `"mode"` (`quick` for old rows), so a tile can
   label a Watched cut.
+- `GET /v1/processed` (#393): an item of a film release carries `"film"`: `{"source_key","release_key","title_id","type":"movie|series",
+  "progress_id","name","season","episode","file_name","stream_size","poster","release_duration_ms"}`, read from the facts the TV stated
+  with the cut request (nothing new is stored; `name` is the title without the episode suffix). A TV that never asked for the cut saves
+  them and opens the film on that release's stream. A YouTube video has no `film`.
 
 The per-user setting `cut_mode` (`"quick"` default or `"watched"`) is the viewer's default, in the
 `cuts` section of `GET/PUT /v1/me/settings` and `GET /v1/me`. Its choices are
@@ -801,10 +805,11 @@ the response leaves. Without `[speech] alias` (or without the named provider in 
 the route answers `503 {"error":"Speech is not configured on this server; type the cut instead."}`
 and `GET /v1/me` features carries `"speech": false`.
 
+- `GET /v1/speech/backends`: `{"listed", "default", "current", "backends":[{"id","class","balanced","targets":[{"engine","role"}]}]}`, the speech aliases the user may choose (`voice.speech_alias`); `POST /v1/speech` uses the user's choice, else `[speech] alias`.
 - `POST /v1/speech`: `multipart/form-data` with one recording in the field `audio` (the field
   name `file` is accepted too) and an optional `language` hint (the caller's language; it overrides
   `[speech] language` for that request). Authenticated like every `/v1` route. It has its own body cap,
-  `[speech] max_upload_bytes` (default 4 MiB) — `413 {"error":"request too large"}` before the
+  `[speech] max_upload_bytes` (default 8 MiB) — `413 {"error":"request too large"}` before the
   form is read; `security.max_body_bytes` (256 KiB) stays for every other route. A per-user
   rate limit, `[speech] per_user_per_min` (default 10), answers `429 {"error":"rate limited"}`
   with `Retry-After`.
@@ -817,7 +822,7 @@ and `GET /v1/me` features carries `"speech": false`.
   or type it."` (upstream `413`).
 - The forwarded file part keeps a decoder-friendly extension: the phone sends `recording.webm` or
   `recording.m4a`, the TV `recording.wav` (16 kHz mono PCM muxed on the device), and a bare client filename gets an extension from the content type.
-- `GET /v1/me` features adds `"speech":bool` and `"speech_max_s":int` (default 50), the phone's
+- `GET /v1/me` features adds `"speech":bool` and `"speech_max_s":int` (default 50) and `"speech_long_s":int` (default 120, the TV's describe-a-cut recording; a WAV over `[speech] chunk_s` is cut at quiet points and transcribed in pieces), the phone's
   recording limit. The modelgate route's engine refuses a chunk over about 55 s (EVR-524), so the
   default stays below it; a longer description takes several Speak taps, each appended to the
   box.

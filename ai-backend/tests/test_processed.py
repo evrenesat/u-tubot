@@ -203,3 +203,65 @@ async def test_limit_outside_the_range_is_refused(env):
         r = await env.client.get("/v1/processed", params={"limit": limit})
         assert r.status_code == 400, r.text
         assert r.json()["error"]
+
+
+FILM_ID = "ff0e374efa8"
+
+
+async def test_a_film_release_carries_the_facts_the_tv_stated(env):
+    env.svc.transcripts.store_meta(
+        FILM_ID,
+        {
+            "title": "Eternal Sunshine",
+            "source_kind": "film",
+            "source_key": "imdb:tt0338013",
+            "release_key": "Eternal.Sunshine.2004.mkv|74200000000",
+            "file_name": "Eternal.Sunshine.2004.mkv",
+            "stream_size": 74200000000,
+            "release_duration_ms": 6420000,
+            "thumbnail": "https://img.example/poster.jpg",
+        },
+    )
+    add_cut(env, FILM_ID)
+
+    video = (await env.client.get("/v1/processed")).json()["videos"][0]
+    assert video["film"] == {
+        "source_key": "imdb:tt0338013",
+        "release_key": "Eternal.Sunshine.2004.mkv|74200000000",
+        "title_id": "tt0338013",
+        "type": "movie",
+        "progress_id": "tt0338013",
+        "name": "Eternal Sunshine",
+        "season": 0,
+        "episode": 0,
+        "file_name": "Eternal.Sunshine.2004.mkv",
+        "stream_size": 74200000000,
+        "poster": "https://img.example/poster.jpg",
+        "release_duration_ms": 6420000,
+    }
+
+
+async def test_an_episode_names_its_series_progress_and_drops_the_title_suffix(env):
+    env.svc.transcripts.store_meta(
+        FILM_ID,
+        {
+            "title": "Severance  S2 E5",
+            "source_kind": "film",
+            "source_key": "imdb:tt11280740:S2E5",
+            "release_key": "Severance.S02E05.mkv|1500",
+        },
+    )
+    add_cut(env, FILM_ID)
+
+    film = (await env.client.get("/v1/processed")).json()["videos"][0]["film"]
+    assert film["type"] == "series" and film["progress_id"] == "tt11280740:2:5"
+    assert film["title_id"] == "tt11280740" and film["name"] == "Severance"
+    assert film["season"] == 2 and film["episode"] == 5
+    assert film["file_name"] == "Severance.S02E05.mkv" and film["stream_size"] == 1500
+
+
+async def test_a_youtube_video_has_no_film_facts(env):
+    env.svc.transcripts.store_meta(VID1, {"title": "A talk"})
+    add_cut(env, VID1)
+
+    assert "film" not in (await env.client.get("/v1/processed")).json()["videos"][0]

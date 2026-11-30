@@ -106,6 +106,9 @@ FORBIDDEN_CAPTIONS_MESSAGE = (
 REQUEST_STATES = ("waiting", "building", "needs_transcript", "ready", "failed", "dismissed")
 BUILDING_STATES = ("building", "needs_transcript")
 QUEUE_LIMIT = 100
+OWN_CUT_NAME_WORDS = 5
+OWN_CUT_NAME_CHARS = 60
+OWN_CUT_NAME_MAX_CHARS = 80
 CUT_DOC_VERSION = 1
 # Stored cuts remember the algorithm that built them. A repair only rebuilds cuts older than
 # this, so a rebuilt cut that legitimately keeps a high share is not queued again on every start.
@@ -2172,6 +2175,121 @@ class CutService:
             [user],
         )
         return [self.card(dict(row)) for row in rows]
+
+    # ---- "Your cuts": the owner's described cuts, one entry per description ----------------------
+
+    @staticmethod
+    def prompt_key(prompt: str) -> str:
+        """The identity of a description: the same words in any spacing or case are one cut."""
+        return hashlib.sha1(" ".join(prompt.split()).lower().encode()).hexdigest()[:12]
+
+    @staticmethod
+    def auto_cut_name(prompt: str) -> str:
+        """A name from the first words of the description."""
+        words = prompt.split()
+        name = " ".join(words[:OWN_CUT_NAME_WORDS])[:OWN_CUT_NAME_CHARS].rstrip(" ,.;:")
+        return name + ("..." if len(words) > OWN_CUT_NAME_WORDS else "")
+
+    def rename_own_cut(self, user: str, key: str, name: str) -> str:
+        """Give a described cut its own name; an empty name returns it to the automatic one."""
+        name = " ".join(name.split())[:OWN_CUT_NAME_MAX_CHARS]
+        if name:
+            self.db.execute(
+                "INSERT INTO cut_names(user,prompt_key,name,updated_at) VALUES(?,?,?,?)"
+                " ON CONFLICT(user,prompt_key) DO UPDATE SET name=excluded.name,"
+                " updated_at=excluded.updated_at",
+                [user, key, name, time.time()],
+            )
+        else:
+            self.db.execute("DELETE FROM cut_names WHERE user=? AND prompt_key=?", [user, key])
+        return name
+
+    def _own_cut_rows(self, user: str) -> list[dict[str, Any]]:
+        rows = self.db.all(
+            "SELECT * FROM cut_requests WHERE user=? AND prompt IS NOT NULL AND prompt!=''"
+            " AND state NOT IN ('dismissed','waiting') ORDER BY created_at DESC LIMIT ?",
+            [user, QUEUE_LIMIT * 5],
+        )
+        return [dict(r) for r in rows]
+
+    def own_cuts(self, user: str, video_id: str | None = None) -> dict[str, Any]:
+        """The owner's described cuts. Without a video, one entry per description with its newest
+        request (the web list). With a video, `cuts` are the descriptions already tried on it, with
+        the state there, and `elsewhere` the descriptions of other titles that can be used on it."""
+        names = {
+            r["prompt_key"]: r["name"]
+            for r in self.db.all("SELECT prompt_key,name FROM cut_names WHERE user=?", [user])
+        }
+        newest: dict[str, dict[str, Any]] = {}
+        on_video: dict[str, dict[str, Any]] = {}
+        videos: dict[str, set[str]] = {}
+        for row in self._own_cut_rows(user):
+            key = self.prompt_key(row["prompt"])
+            videos.setdefault(key, set()).add(row["video_id"])
+            newest.setdefault(key, row)
+            if video_id is not None and row["video_id"] == video_id:
+                on_video.setdefault(key, row)
+
+        def entry(key: str, row: dict[str, Any] | None, shown: dict[str, Any]) -> dict[str, Any]:
+            card = self.card(row) if row is not None else {}
+            cut = card.get("cut") or {}
+            out: dict[str, Any] = {
+                "key": key,
+                "name": names.get(key) or self.auto_cut_name(shown["prompt"]),
+                "prompt": shown["prompt"],
+                "state": card.get("state", "none"),
+                "request_id": card.get("id"),
+                "video_id": shown["video_id"],
+                "titles": len(videos.get(key, ())),
+                "updated_at": card.get("updated_at") or shown["updated_at"],
+            }
+            for field in ("title", "duration_s", "stage", "progress", "error", "mode"):
+                if card.get(field) is not None:
+                    out[field] = card[field]
+            if cut:
+                out["kept_s"] = cut.get("kept_s")
+                out["parts"] = len(cut.get("parts") or [])
+                out["cut"] = cut
+            return out
+
+        if video_id is None:
+            return {"cuts": [entry(k, r, r) for k, r in newest.items()]}
+        return {
+            "cuts": [entry(k, r, r) for k, r in on_video.items()],
+            "elsewhere": [entry(k, None, r) for k, r in newest.items() if k not in on_video],
+        }
+
+    def build_own_cuts(
+        self,
+        user: str,
+        video_id: str,
+        keys: list[str],
+        *,
+        source: str = "",
+        channel_id: str | None = None,
+        mode: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Queue several described cuts of this video at once ("Build selected", "Use on this
+        film"). Nothing is overwritten: each description keeps its own request; one that is
+        already building or ready here comes back as it is. A refusal is reported per cut."""
+        by_key: dict[str, str] = {}
+        for row in self._own_cut_rows(user):
+            by_key.setdefault(self.prompt_key(row["prompt"]), row["prompt"])
+        out: list[dict[str, Any]] = []
+        for key in dict.fromkeys(keys):
+            prompt = by_key.get(key)
+            if prompt is None:
+                out.append({"key": key, "error": "No such saved description."})
+                continue
+            try:
+                row = self.create(
+                    user, video_id, source=source, prompt=prompt, mode=mode, channel_id=channel_id
+                )
+            except CutRefused as exc:
+                out.append({"key": key, "error": str(exc)})
+                continue
+            out.append({"key": key, "request_id": row["id"], "state": row["state"]})
+        return out
 
     def card(self, row: dict[str, Any]) -> dict[str, Any]:
         out = {

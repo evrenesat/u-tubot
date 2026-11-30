@@ -7,6 +7,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Captions;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Flag;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Inflation;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Answer;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.BuildResult;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Cut;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutMode;
@@ -17,6 +18,8 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutRequest;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutSelection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Insight;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Me;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.OwnCut;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.OwnCuts;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Prompt;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.PromptList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedCaption;
@@ -374,6 +377,74 @@ public final class UtubotParser {
         return preset;
     }
 
+    public static OwnCuts parseOwnCuts(String body) throws JSONException {
+        JSONObject json = new JSONObject(body);
+        OwnCuts out = new OwnCuts();
+        out.cuts = parseOwnCutList(json.optJSONArray("cuts"));
+        out.elsewhere = parseOwnCutList(json.optJSONArray("elsewhere"));
+        return out;
+    }
+
+    private static List<OwnCut> parseOwnCutList(@Nullable JSONArray array) {
+        List<OwnCut> list = new ArrayList<>();
+
+        for (int i = 0; array != null && i < array.length(); i++) {
+            JSONObject json = array.optJSONObject(i);
+
+            if (json == null) {
+                continue;
+            }
+
+            OwnCut cut = new OwnCut();
+            cut.key = json.optString("key", null);
+            cut.name = json.optString("name", "");
+            cut.prompt = json.optString("prompt", "");
+            cut.state = json.optString("state", cut.state);
+            cut.requestId = optString(json, "request_id");
+            cut.videoId = optString(json, "video_id");
+            cut.title = optString(json, "title");
+            cut.error = optString(json, "error");
+            cut.keptS = json.has("kept_s") && !json.isNull("kept_s") ? json.optDouble("kept_s", UtubotModels.UNKNOWN) : UtubotModels.UNKNOWN;
+            cut.parts = json.optInt("parts");
+            cut.titles = json.optInt("titles");
+            cut.cut = parseCut(json.optJSONObject("cut"));
+
+            if (cut.key != null) {
+                list.add(cut);
+            }
+        }
+
+        return list;
+    }
+
+    /** The answer of "Build selected": the keys that were queued and the ones that were refused */
+    public static BuildResult parseOwnCutsBuild(String body) throws JSONException {
+        JSONArray array = new JSONObject(body).optJSONArray("results");
+        BuildResult result = new BuildResult();
+
+        for (int i = 0; array != null && i < array.length(); i++) {
+            JSONObject json = array.optJSONObject(i);
+
+            if (json == null) {
+                continue;
+            }
+
+            if (json.optString("error", "").isEmpty()) {
+                result.queued++;
+                String requestId = optString(json, "request_id");
+
+                if (requestId != null) {
+                    result.requestIds.add(requestId);
+                }
+            } else {
+                result.refused++;
+                result.firstError = result.firstError != null ? result.firstError : json.optString("error");
+            }
+        }
+
+        return result;
+    }
+
     public static CutRequest parseCutRequest(String body) throws JSONException {
         JSONObject json = new JSONObject(body);
         CutRequest request = new CutRequest();
@@ -510,6 +581,7 @@ public final class UtubotParser {
                 item.summary = videoJson.optBoolean("summary");
                 item.captions = parseProcessedCaptions(videoJson.optJSONArray("captions"));
                 item.cuts = parseProcessedCuts(videoJson.optJSONArray("cuts"));
+                item.film = parseProcessedFilm(videoId, videoJson.optJSONObject("film"));
                 parsed.add(item);
             }
 
@@ -517,6 +589,17 @@ public final class UtubotParser {
         }
 
         return list;
+    }
+
+    @Nullable
+    private static UtubotFilmReleases.Facts parseProcessedFilm(String videoId, @Nullable JSONObject film) {
+        if (film == null || film.optString("file_name").isEmpty()) {
+            return null;
+        }
+
+        return UtubotFilmReleases.Facts.fromBackend(videoId, film.optString("progress_id"), film.optString("type"), film.optString("title_id"),
+                film.optString("name"), optString(film, "poster"), film.optInt("season"), film.optInt("episode"), film.optString("file_name"),
+                film.optLong("stream_size"));
     }
 
     private static List<ProcessedCaption> parseProcessedCaptions(@Nullable JSONArray array) {

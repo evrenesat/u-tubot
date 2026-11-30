@@ -455,6 +455,11 @@ public final class UtubotBrowseCache {
             put(json, "channel_handle", video.channelHandle);
             put(json, "channel_group_id", video.channelGroupId);
             put(json, "utubot_mark", video.utubotMark);
+
+            if (video.releaseFacts != null) {
+                json.put("release_facts", video.releaseFacts.toJson());
+            }
+
             put(json, "search_query", video.searchQuery);
             put(json, "click_tracking_params", video.clickTrackingParams);
             put(json, "like_count", video.likeCount);
@@ -566,6 +571,7 @@ public final class UtubotBrowseCache {
         video.channelHandle = json.optString("channel_handle", null);
         video.channelGroupId = json.optString("channel_group_id", null);
         video.utubotMark = json.optString("utubot_mark", null);
+        video.releaseFacts = UtubotFilmReleases.Facts.fromJson(json.optJSONObject("release_facts"));
         video.searchQuery = json.optString("search_query", null);
         video.clickTrackingParams = json.optString("click_tracking_params", null);
         video.likeCount = json.optString("like_count", null);

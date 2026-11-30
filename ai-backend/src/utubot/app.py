@@ -83,6 +83,8 @@ from .models import (
     ImportRequest,
     InboxIds,
     LedgerReport,
+    OwnCutName,
+    OwnCutsBuild,
     PairCodeRequest,
     PairRequest,
     PolicyPatch,
@@ -451,6 +453,7 @@ def create_app(
         openapi_url=None,
     )
     app.state.svc = svc
+    svc.settings.speech = svc.speech
 
     @app.exception_handler(Unauthorized)
     async def _unauth(_r: Request, _e: Unauthorized):
@@ -902,6 +905,7 @@ def create_app(
                 "cuts_watched": svc.cuts.watched_available[0],
                 "speech": svc.speech.configured,
                 "speech_max_s": cfg.speech.max_record_s,
+                "speech_long_s": cfg.speech.long_record_s,
                 "voice": cfg.voice.enabled,
                 **({"settings_sync": True} if cfg.settings_sync.enabled else {}),
             },
@@ -1674,6 +1678,43 @@ def create_app(
         """One cut request's state, long-polled with `wait_ms`; the cut rides along once ready."""
         return await svc.cuts.get_wait(request_id, user.name, wait_ms)
 
+    @app.get("/v1/own-cuts")
+    async def own_cuts(video_id: str | None = None, user: UserConfig = Depends(current_user)):
+        """The owner's described cuts ("Your cuts"): one entry per description with its state,
+        kept length and parts. With `video_id`: those tried on it and the ones to reuse on it."""
+        if video_id is not None:
+            check_video_id(video_id)
+            video_id = check_film_meta(video_id, QueryMeta(), cfg, known_film_id)
+        return svc.cuts.own_cuts(user.name, video_id)
+
+    @app.put("/v1/own-cuts/{key}")
+    async def own_cut_rename(key: str, body: OwnCutName, user: UserConfig = Depends(current_user)):
+        return {"key": key, "name": svc.cuts.rename_own_cut(user.name, key, body.name)}
+
+    @app.post("/v1/videos/{video_id}/own-cuts")
+    async def own_cuts_build(
+        request: Request,
+        video_id: str,
+        body: OwnCutsBuild,
+        meta: QueryMeta = Depends(qmeta),
+        user: UserConfig = Depends(current_user),
+    ):
+        """Queue several described cuts on this video at once; each keeps its own request."""
+        check_video_id(video_id)
+        video_id = check_film_meta(video_id, meta, cfg, known_film_id)
+        mark_origin(request, user)
+        if meta.as_dict():
+            svc.transcripts.store_meta(video_id, meta.as_dict())
+        results = svc.cuts.build_own_cuts(
+            user.name,
+            video_id,
+            body.keys,
+            source=client_of(request),
+            channel_id=meta.channel_id,
+            mode=body.mode,
+        )
+        return {"results": results}
+
     @app.get("/v1/cut-requests")
     async def cuts_queue(user: UserConfig = Depends(current_user)):
         """The caller's cut queue, newest first (waiting and building first on the phone)."""
@@ -1749,11 +1790,19 @@ def create_app(
             await form.close()
         text = await svc.speech.transcribe(
             audio,
+            alias=user.policy.speech_alias,
             filename=upload.filename or "recording",
             content_type=upload.content_type or "application/octet-stream",
             language=language if isinstance(language, str) else None,
         )
         return {"text": text}
+
+    @app.get("/v1/speech/backends")
+    async def speech_backends(user: UserConfig = Depends(current_user)):
+        """The voice backends the user can pick: modelgate's speech aliases and what each runs on.
+
+        `listed` is false when modelgate cannot be asked; `backends` then holds only the alias in use."""
+        return await svc.speech.backend_choices(user.policy.speech_alias)
 
     @app.post("/v1/feedback")
     async def feedback(body: FeedbackRequest, user: UserConfig = Depends(current_user)):

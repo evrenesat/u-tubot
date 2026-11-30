@@ -38,6 +38,7 @@ SECTION_FIELDS: dict[str, tuple[str, ...]] = {
     "transcripts": ("auto_transcribe", "auto_transcribe_max_minutes", "captions_translate_to"),
     "tv": ("summary_delay_ms", "summary_panel", "auto_captions", "update_checks"),
     "cuts": ("cut_mode",),
+    "voice": ("speech_alias",),
 }
 PROMPT_KEYS = ("default", "panel_default")
 SECTIONS = ("models", "prompts", *SECTION_FIELDS)
@@ -81,6 +82,8 @@ def resolved_fields(cfg: Config, policy: UserPolicy) -> dict[str, Any]:
         values["captions_translate_to"] = cfg.captions.translate_to or TRANSLATE_OFF
     if values["cut_mode"] is None:
         values["cut_mode"] = cfg.cuts.default_mode
+    if values["speech_alias"] is None:
+        values["speech_alias"] = cfg.speech.alias
     return values
 
 
@@ -88,6 +91,7 @@ class SettingsService:
     def __init__(self, cfg: Config, auth: Auth, prompts: PromptStore, catalog: ModelCatalog):
         self.cfg, self.auth, self.prompts, self.catalog = cfg, auth, prompts, catalog
         self._sync: Any = None  # DeviceSettings
+        self.speech: Any = None  # SpeechService: checks a chosen voice backend
 
     @property
     def sync(self) -> Any:
@@ -229,6 +233,7 @@ class SettingsService:
         if not (fields or models or prompts or values):
             return self.document(name)
         await self._check_models(models, allow_unlisted)
+        await self._check_speech_alias(fields.get("speech_alias"))
         current, _ = self.auth.settings_version(name)
         if supplied is not None and supplied != current:
             raise SettingsError(
@@ -288,6 +293,14 @@ class SettingsService:
                 await self.catalog.check(value)
             except ModelNotListed as exc:
                 raise SettingsError(400, str(exc), unlisted=value) from exc
+
+    async def _check_speech_alias(self, alias: Any) -> None:
+        """A chosen voice backend must be a speech alias modelgate lists (when it can be asked)."""
+        if not alias or self.speech is None:
+            return
+        listed = await self.speech.backends()
+        if listed is not None and alias not in {b["id"] for b in listed}:
+            raise SettingsError(400, f"{alias!r} is not a speech alias on this server")
 
     def _apply_prompts(self, name: str, prompts: dict[str, str | None]) -> None:
         for key, value in prompts.items():

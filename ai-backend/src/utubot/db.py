@@ -146,6 +146,9 @@ CREATE TABLE IF NOT EXISTS cut_requests(
 CREATE TABLE IF NOT EXISTS cut_channel_modes(
   user TEXT NOT NULL, channel_id TEXT NOT NULL, channel_name TEXT, mode TEXT NOT NULL,
   updated_at REAL NOT NULL, PRIMARY KEY(user, channel_id));
+CREATE TABLE IF NOT EXISTS cut_names(
+  user TEXT NOT NULL, prompt_key TEXT NOT NULL, name TEXT NOT NULL, updated_at REAL NOT NULL,
+  PRIMARY KEY(user, prompt_key));
 CREATE INDEX IF NOT EXISTS cut_requests_user ON cut_requests(user, created_at);
 CREATE INDEX IF NOT EXISTS cut_requests_video ON cut_requests(video_id);
 CREATE TABLE IF NOT EXISTS cuts(

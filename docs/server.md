@@ -442,6 +442,7 @@ open pages cannot overwrite each other; scripts using a bearer token may leave i
 | `summaries` | `language`, `auto_long` |
 | `transcripts` | `auto_transcribe` (`off`, `on_dwell`, `on_open`, default `on_open`), `auto_transcribe_max_minutes` (default 30), `captions_translate_to` (subtitle language: a code such as `en`, or `off` to keep the spoken language; unset follows `[captions] translate_to`) |
 | `cuts` | `cut_mode` (`quick` default or `watched`): the viewer's default director's-cut mode; a request can still choose the other mode |
+| `voice` | `speech_alias`: the modelgate speech alias used for this user's voice prompts; unset follows `[speech] alias`. A chosen alias must be one `GET /v1/speech/backends` lists |
 | `tv` | `summary_delay_ms`, `summary_panel`, `auto_captions`, `update_checks` |
 
 **Precedence**, for each setting, highest first:
@@ -453,7 +454,7 @@ open pages cannot overwrite each other; scripts using a bearer token may leave i
 4. the built-in default.
 
 A setting still unset at that point follows the server setting it mirrors, so there is one place to change it for everyone:
-`cut_mode` follows `[cuts] default_mode`; `auto_long` follows `[summary] auto_long`; `mark_only`, `summary_panel` and `auto_captions` follow `[setup.defaults]` (the values a
+`cut_mode` follows `[cuts] default_mode`; `speech_alias` follows `[speech] alias`; `auto_long` follows `[summary] auto_long`; `mark_only`, `summary_panel` and `auto_captions` follow `[setup.defaults]` (the values a
 TV applies when it imports `/setup.json`); a task without a model follows its `[llm.<task>]` table (`glance` follows `[llm.glance]`,
 else `[llm.summary]`); the prompt defaults follow `builtin/tldr` and `[summary] panel_prompt`. When a model is actually used a prompt's
 own `model` (in the prompt set) wins over the user's model for that task, which wins over `[llm.<task>]`.
@@ -520,6 +521,7 @@ the video facts). `GET|PUT|DELETE /v1/cut-channels` edit them.
 - Requests are rows in `cut_requests` (`waiting` → `building`/`needs_transcript` → `ready`/
   `failed`, or `dismissed`); the phone queue is `GET /v1/cut-requests`, the TV long-polls
   `GET /v1/cuts/{id}`. The QR target `GET /cuts/{id}` redirects into the web UI's cut sheet.
+- Your cuts: `GET /v1/own-cuts[?video_id=]` lists the described cuts, one entry per description (`cuts`, and with a video also `elsewhere`, the descriptions of other titles to use on it); `PUT /v1/own-cuts/{key}` renames one; `POST /v1/videos/{id}/own-cuts` with `{"keys": [...]}` queues several at once, each with its own request.
 - The viewer's choice is kept per `(user, video)` in `cut_choices` (a preset, a typed request, or
   `off`); the preset used last is kept per user in `cut_last_presets`. A video opens with the
   choice, else with the last-used preset when it has a ready cut here; otherwise
@@ -703,7 +705,8 @@ bytes and duration, never the audio or the words. Wire details:
 - `[speech] alias` names modelgate's transcription alias; without it the sheet's mic says
   "Speech is not configured on this server; type the cut instead." and `GET /v1/me` features
   carries `"speech": false`.
-- The upload has its own cap (`[speech] max_upload_bytes`, 4 MiB default) because the global
+- `GET /v1/speech/backends` (any signed-in user) lists the speech aliases modelgate offers (its `GET /v1/audio/models`, cached 30 s) with the engines behind each and whether the alias balances load; `listed` is false when modelgate cannot be asked (an older modelgate), and the list then holds only the alias in use. A user picks one in the web UI under Advanced, Voice backend (`voice.speech_alias`); the Services page can reuse the same route. Failover and balancing between engines happen inside modelgate, not here.
+- The upload has its own cap (`[speech] max_upload_bytes`, 8 MiB default) because the global
   `security.max_body_bytes` (256 KiB) covers JSON bodies only; oversize answers `413`
   `"request too large"` before the form is read.
 - A per-user rate limit (`[speech] per_user_per_min`, 10 default) stops a retry loop. Upstream
@@ -712,7 +715,7 @@ bytes and duration, never the audio or the words. Wire details:
   be transcribed, try again or type it."`. The forwarded file part gets an extension from its
   content type when the client sent a bare filename (STT servers often pick the decoder by it).
 - The text lands in the description box and stays editable; the phone never sends it itself.
-  `[speech] max_record_s` (50 default) is the recording limit the sheet reads from `GET /v1/me`.
+  `[speech] max_record_s` (50 default) is the recording limit the sheet reads from `GET /v1/me`; `[speech] long_record_s` (120 default, `speech_long_s`) is the TV's describe-a-cut recording. A WAV longer than `[speech] chunk_s` (45 s) is cut at quiet points, transcribed piece by piece and joined, so the engine's limit never shows.
   The modelgate route's oMLX whisper refuses a chunk over about 55 s (upstream `500 "Engine not
   started"`, tracked in EVR-524), so one recording stops below that; a longer description is
   spoken in several taps and the answers append to the same box. The phone sends the whole

@@ -69,7 +69,7 @@ export const PAGES = [
   { id: "cuts", title: "Director's cuts", groups: ["cuts"] },
   { id: "summaries", title: "Summaries and captions", groups: ["summaries", "transcripts"] },
   { id: "filters", title: "Filters", groups: ["filters"] },
-  { id: "advanced", title: "Advanced", groups: ["prompts", "models"], advanced: true },
+  { id: "advanced", title: "Advanced", groups: ["prompts", "models", "voice"], advanced: true },
 ];
 export const TVS_PAGE = "tvs";
 const FALLBACK_PAGE = "general";
@@ -197,6 +197,21 @@ export function parseRest(rest) {
   return { tab: "my" };
 }
 
+// The Voice backend picker: modelgate's speech aliases with the engines behind each. `info` is
+// GET /v1/speech/backends; a value the list lacks (an alias since removed) stays selectable.
+export function backendOptions(info, value) {
+  const rows = (info && info.backends) || [];
+  const options = rows.map((b) => {
+    const engines = (b.targets || []).map((t) => t.engine).filter(Boolean);
+    const detail = engines.length ? " (" + engines.join(", ") + (b.balanced ? ", balanced" : "") + ")" : "";
+    return { value: b.id, label: b.id + detail };
+  });
+  if (value && !options.some((o) => o.value === value)) options.push({ value, label: value + " (not listed)" });
+  return options;
+}
+
+let speechBackends = null;
+
 // ---- controls -------------------------------------------------------------------------------
 
 function toggle(label, checked, onChange, disabled) {
@@ -259,6 +274,12 @@ function control(setting, value, onChange, disabled) {
       return { el: h("div", { class: "set-linked" }, h("strong", { text: String(value || "default") }), h("a", { href, text: "Change on " + label })) };
     }
     default: {
+      if (setting.options_from === "speech_backends" && speechBackends && speechBackends.listed) {
+        const sel = select(backendOptions(speechBackends, value), String(value || ""), onChange);
+        sel.disabled = !!disabled;
+        sel.setAttribute("aria-label", setting.title);
+        return { el: sel };
+      }
       const input = textInput(value, { maxlength: setting.max_len });
       input.disabled = !!disabled;
       input.setAttribute("aria-label", setting.title);
@@ -292,6 +313,11 @@ export async function render(view, { rest = [] } = {}) {
     S.doc = doc;
     S.status = status;
     S.devDocs = {};
+    try {
+      speechBackends = await api("/v1/speech/backends");
+    } catch {
+      speechBackends = null; // a server without the voice routes: the alias stays a text box
+    }
     try {
       S.secrets = await api("/v1/me/secrets");
     } catch {
