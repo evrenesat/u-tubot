@@ -32,8 +32,11 @@ def ulid(now_ms: float | None = None) -> str:
     return timestamp + _encode(randomness, _RANDOM_CHARS)
 
 
-def now_ms() -> float:
+def _now_ms() -> float:
     return time.time() * 1000.0
+
+
+now_ms = _now_ms
 
 
 def backoff_s(attempt: int, *, base: float = 1.0, cap: float = 30.0) -> float:

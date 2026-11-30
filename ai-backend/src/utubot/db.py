@@ -5,6 +5,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Iterable
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -484,6 +485,28 @@ class Database:
         with self._lock:
             self._conn.execute(sql, tuple(params))
             self._conn.commit()
+
+    @contextmanager
+    def transaction(self):
+        """One atomic unit of work: every statement inside commits together, or none does.
+
+        The connection is put into autocommit for the block so an explicit ``BEGIN`` is the only
+        transaction open; the original isolation level is restored afterwards. All access is under
+        the lock, so this composes with the single-statement helpers above."""
+        with self._lock:
+            conn = self._conn
+            original = conn.isolation_level
+            conn.isolation_level = None
+            try:
+                conn.execute("BEGIN")
+                yield conn
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            else:
+                conn.execute("COMMIT")
+            finally:
+                conn.isolation_level = original
 
     def scrub(self) -> None:
         """Rewrite the file and truncate the WAL, so values that were blanked or deleted leave no trace in it."""

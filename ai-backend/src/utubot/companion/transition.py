@@ -153,6 +153,12 @@ def transition(state: TaskState, event: Event, spec: RunSpec, now: float) -> tup
         # The screen did not answer in time; continue with whatever context the task already has.
         return _advance(state, spec, now, _next_step(state.step, spec.steps))
 
+    if name == m.EventName.DEADLINE:
+        # A scheduled retry time passed: run the step again.
+        if state.next_kind == m.NEXT_SCHEDULED:
+            return state.with_run(state.step, attempts=state.attempts), []
+        return state, []
+
     if name == m.EventName.QUESTION_CREATED:
         at = payload["deadline_at"]
         emission = Emission(
@@ -201,6 +207,7 @@ class EventName:
     STEP_DONE = "step_done"
     STEP_FAILED = "step_failed"
     DEVICE_TIMEOUT = "device_timeout"
+    DEADLINE = "deadline"
     QUESTION_CREATED = "question_created"
     QUESTION_ANSWERED = "question_answered"
     QUESTION_DEFAULTED = "question_defaulted"

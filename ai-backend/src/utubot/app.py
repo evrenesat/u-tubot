@@ -40,6 +40,7 @@ from .captions.pipeline import CaptionPipeline, Downloader
 from .captions.report import JobReports
 from .classes import bind_class
 from .client_captions import ClientCaptions, ClientCaptionsRefused, store_upload
+from .companion import CompanionService, install_companion_routes
 from .config import (
     LANG_CODE_RE,
     TRANSLATE_OFF_VALUES,
@@ -253,6 +254,7 @@ class Services:
     shelf: ShelfService
     inbox: InboxService
     voice: VoiceService
+    companion: CompanionService
     speech: SpeechService
     gate: YoutubeGate
     transcription: Transcription
@@ -359,6 +361,7 @@ def build_services(
         shelf=ShelfService(db, transcripts),
         inbox=inbox,
         voice=VoiceService(cfg.voice, db, auth),
+        companion=CompanionService(cfg, db, auth, llm),
         speech=SpeechService(cfg, transport=llm_transport),
         gate=gate,
         transcription=transcription,
