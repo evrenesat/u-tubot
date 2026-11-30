@@ -50,7 +50,11 @@ TRUNCATION_RETRY_FACTOR = 2
 CUT_MARK = " …"
 MIN_HTTP_TIMEOUT_S = 0.001
 JSON_NUDGE = "Reply with JSON only, no prose, no reasoning."
-RETRYABLE_TRANSPORT = (httpx.NetworkError, httpx.ConnectTimeout, httpx.RemoteProtocolError)
+RETRYABLE_TRANSPORT = (
+    httpx.NetworkError,
+    httpx.TimeoutException,
+    httpx.RemoteProtocolError,
+)
 
 
 class LLMError(RuntimeError):
@@ -321,6 +325,7 @@ class LLMClient:
         priority: int,
         deadline_at: float,
         klass: str | None = None,
+        read_timeout_s: float | None = None,
     ) -> httpx.Response:
         klass = normalize_class(klass if klass is not None else current_class())
         loop = asyncio.get_running_loop()
@@ -341,7 +346,10 @@ class LLMClient:
                     url,
                     json=body,
                     headers=self._headers(provider),
-                    timeout=max(MIN_HTTP_TIMEOUT_S, min(llm.timeout_s, deadline_at - loop.time())),
+                    timeout=max(
+                        MIN_HTTP_TIMEOUT_S,
+                        min(read_timeout_s or llm.timeout_s, deadline_at - loop.time()),
+                    ),
                 )
             except RETRYABLE_TRANSPORT as exc:
                 reason = f"connection error {type(exc).__name__}"
@@ -380,6 +388,7 @@ class LLMClient:
         deadline_at: float | None = None,
         klass: str | None = None,
         feature: str | None = None,
+        read_timeout_s: float | None = None,
     ) -> Completion:
         klass = normalize_class(klass if klass is not None else current_class())
         loop = asyncio.get_running_loop()
@@ -409,7 +418,10 @@ class LLMClient:
                 body["response_format"] = {"type": "json_object"}
             share = (deadline_at - loop.time()) / (len(chain) - idx)
             try:
-                resp = await self._call(provider, body, priority, loop.time() + share, klass)
+                extra = {"read_timeout_s": read_timeout_s} if read_timeout_s else {}
+                resp = await self._call(
+                    provider, body, priority, loop.time() + share, klass, **extra
+                )
             except LLMError as exc:
                 self.usage.add(METRIC_LLM_ERRORS)
                 last = exc
@@ -556,6 +568,7 @@ class LLMClient:
         deadline_s: float | None = None,
         klass: str | None = None,
         feature: str | None = None,
+        read_timeout_s: float | None = None,
     ) -> Any:
         klass = normalize_class(klass if klass is not None else current_class())
         llm = self.cfg.llm
@@ -575,6 +588,7 @@ class LLMClient:
                 deadline_at=deadline_at,
                 klass=klass,
                 feature=feature,
+                read_timeout_s=read_timeout_s,
             )
             try:
                 return extract_json(done.text)

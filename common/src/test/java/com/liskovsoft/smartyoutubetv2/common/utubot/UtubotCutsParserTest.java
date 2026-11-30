@@ -311,4 +311,20 @@ public class UtubotCutsParserTest {
         assertFalse(building.canAdjust());
         assertFalse(none.canAdjust());
     }
+
+    @Test
+    public void aQueuedCutShowsHowManyAreAheadAndABuildingOneBuilds() throws Exception {
+        android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        String body = "{\"configured\":true,\"presets\":[" +
+                "{\"id\":\"cut-answer\",\"label\":\"Just the answer\",\"state\":\"building\",\"ahead\":2}," +
+                "{\"id\":\"cut-demo\",\"label\":\"Only the demo\",\"state\":\"building\"}]}";
+        CutList list = UtubotParser.parseCuts(body);
+
+        assertEquals(2, list.presets.get(0).ahead);
+        assertEquals(UtubotModels.UNKNOWN, list.presets.get(1).ahead);
+        assertEquals("Queued, 2 ahead", UtubotMenu.buildingText(context, list.presets.get(0).ahead));
+        assertEquals("Building…", UtubotMenu.buildingText(context, list.presets.get(1).ahead));
+        assertEquals("Building…", UtubotMenu.buildingText(context, 0));
+        assertEquals(1, UtubotParser.parseCutRequest("{\"id\":\"c\",\"state\":\"building\",\"ahead\":1}").ahead);
+    }
 }

@@ -147,7 +147,7 @@ final class UtubotOwnCutsMenu {
         switch (cut.state) {
             case UtubotModels.CutState.BUILDING:
             case UtubotModels.CutState.WAITING:
-                return context.getString(R.string.utubot_cut_state_building);
+                return UtubotMenu.buildingText(context, cut.ahead);
             case UtubotModels.CutState.NEEDS_TRANSCRIPT:
                 return context.getString(R.string.utubot_cut_state_needs_transcript);
             case UtubotModels.CutState.FAILED:

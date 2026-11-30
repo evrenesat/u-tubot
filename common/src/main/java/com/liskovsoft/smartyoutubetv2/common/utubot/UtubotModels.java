@@ -356,6 +356,8 @@ public final class UtubotModels {
         @Nullable public String videoId;
         @Nullable public String title;
         @Nullable public String error;
+        /** Cut builds ahead of this one for the model; UNKNOWN when it is not queued */
+        public int ahead = UNKNOWN;
         public double keptS = UNKNOWN;
         public int parts;
         /** How many titles this description was tried on */
@@ -466,6 +468,8 @@ public final class UtubotModels {
         public String state = CutState.NONE;
         @Nullable public String requestId;
         @Nullable public String error;
+        /** Cut builds that must finish their model work before this one starts; UNKNOWN when it is not queued */
+        public int ahead = (int) UNKNOWN;
         @Nullable public Cut cut;
         /** A film's preset with no cut for this release: another release of the title has one that can be carried over (subtitle alignment) */
         @Nullable public String adjustFromVideoId;
@@ -564,6 +568,8 @@ public final class UtubotModels {
         public long etaSec = UNKNOWN;
         /** Where a building request stands: transcript, video, grids, describing, model or checking */
         public String stage;
+        /** Cut builds ahead of this one for the model; UNKNOWN when it is not queued */
+        public int ahead = (int) UNKNOWN;
         @Nullable public Cut cut;
 
         public boolean isWaiting() {

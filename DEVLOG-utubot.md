@@ -1,3 +1,8 @@
+## 2026-11-30 (cuts: "Queued, N ahead", #402)
+
+- The cut status (`ahead` on a preset's state, a request card and an own-cuts entry) shows "Queued, N ahead" while the server holds the cut for a model slot, else "Building…" (`UtubotMenu.buildingText`, also used by the own-cuts rows). Backend side in `ai-backend/DEVLOG.md`. Text only, no layout change.
+- Test: `UtubotCutsParserTest.aQueuedCutShowsHowManyAreAheadAndABuildingOneBuilds`.
+
 ## 2026-11-30 (film disk cache: the whole file on the USB stick, watchable in N min, #349)
 
 - Owner: most 4K films still do not play smoothly. He plugged a 512 GB USB disk into the TV and wants the whole file cached there, downloaded ahead as fast as the link allows, with the cached share and "watchable in N min" shown; without a stick a bounded internal buffer.

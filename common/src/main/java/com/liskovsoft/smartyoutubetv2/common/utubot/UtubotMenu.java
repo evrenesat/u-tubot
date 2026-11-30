@@ -508,6 +508,13 @@ public final class UtubotMenu {
                 : title;
     }
 
+    /** "Queued, N ahead" while the server holds the cut for a model slot, else "Building…" */
+    static String buildingText(Context context, int ahead) {
+        return ahead > 0
+                ? context.getString(R.string.utubot_cut_state_queued, ahead)
+                : context.getString(R.string.utubot_cut_state_building);
+    }
+
     /**
      * The state of the preset's cut for this video, under its label
      */
@@ -538,7 +545,7 @@ public final class UtubotMenu {
             case UtubotModels.CutState.WAITING:
                 return context.getString(R.string.utubot_cut_state_waiting);
             case UtubotModels.CutState.BUILDING:
-                return context.getString(R.string.utubot_cut_state_building);
+                return buildingText(context, preset.ahead);
             case UtubotModels.CutState.NEEDS_TRANSCRIPT:
                 // The server says what happens next (it waits for this TV's captions after YouTube refused it)
                 return preset.error != null && !preset.error.isEmpty()

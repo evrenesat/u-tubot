@@ -71,6 +71,9 @@ class MockOpenAI:
         self.length_first = 0
         self.active = 0
         self.max_active = 0
+        # With `slots` set the model has that many places; further calls wait inside the request,
+        # as in the model service's own queue, and do not time out.
+        self.slots: asyncio.Semaphore | None = None
         self.models = ["fast", "worker", "smart", "llama3.1:8b"]
         self.models_status = 200
         self.model_requests: list[dict[str, Any]] = []
@@ -112,6 +115,8 @@ class MockOpenAI:
                     status_code=self.busy_status,
                     headers=headers,
                 )
+            if self.slots is not None:
+                await self.slots.acquire()
             self.active += 1
             self.max_active = max(self.max_active, self.active)
             try:
@@ -119,6 +124,8 @@ class MockOpenAI:
                     await asyncio.sleep(self.delay_s)
             finally:
                 self.active -= 1
+                if self.slots is not None:
+                    self.slots.release()
             if self.fail_status:
                 return JSONResponse({"error": "boom"}, status_code=self.fail_status)
             message: dict[str, Any] = {"role": "assistant", "content": self.respond(body)}
