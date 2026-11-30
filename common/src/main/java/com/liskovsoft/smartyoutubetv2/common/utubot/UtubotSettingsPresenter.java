@@ -155,7 +155,8 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
             return context.getString(R.string.utubot_film_cache_desc);
         }
 
-        String where = context.getString(usage.removable ? R.string.utubot_film_cache_where_usb : R.string.utubot_film_cache_where_internal, usage.path);
+        String where = context.getString(usage.removable ? R.string.utubot_film_cache_where_usb : R.string.utubot_film_cache_where_internal,
+                FilmCacheText.volumeName(usage.path));
         String used = context.getString(R.string.utubot_film_cache_used, FilmCacheText.formatBytes(usage.usedBytes), FilmCacheText.formatBytes(usage.capBytes));
 
         return usage.available ? where + "\n" + used : where + "\n" + context.getString(R.string.utubot_film_cache_unavailable);

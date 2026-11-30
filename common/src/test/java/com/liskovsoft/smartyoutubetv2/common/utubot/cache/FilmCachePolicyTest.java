@@ -129,6 +129,12 @@ public class FilmCachePolicyTest {
     }
 
     @Test
+    public void theVolumeNameComesFromTheAppFolderPath() {
+        assertEquals("0BA7-78B4", FilmCacheText.volumeName("/storage/0BA7-78B4/Android/data/dev.utubot.tv/files"));
+        assertEquals("/data/user/0/x/files", FilmCacheText.volumeName("/data/user/0/x/files"));
+    }
+
+    @Test
     public void theTotalOfAContentRangeIsRead() {
         java.util.Map<String, java.util.List<String>> headers = new java.util.HashMap<>();
         headers.put("content-range", Collections.singletonList("bytes 0-0/2147483648"));

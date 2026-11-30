@@ -43,8 +43,7 @@ public final class UtubotFilmCacheNotice {
     }
 
     private static void showWait(Context context, PlayerEngine player, FilmCacheSession.Status status) {
-        String message = context.getString(R.string.utubot_film_cache_stall_wait, FilmCacheEta.minutes(status.waitSeconds), status.cachedPercent,
-                FilmCacheText.speed(context, status.speedBytesPerSec));
+        String message = context.getString(R.string.utubot_film_cache_stall_wait, FilmCacheEta.minutes(status.waitSeconds));
         AppDialogPresenter dialog = AppDialogPresenter.instance(context);
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_film_cache_wait_and_play), option -> {
             dialog.closeDialog();

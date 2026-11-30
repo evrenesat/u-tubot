@@ -32,6 +32,13 @@ public final class FilmCacheText {
         return context.getString(R.string.utubot_film_cache_status_speed, status.cachedPercent, speed(context, status.speedBytesPerSec));
     }
 
+    /** The volume's name from an app folder path ("/storage/0BA7-78B4/Android/data/..." gives "0BA7-78B4"), else the path */
+    public static String volumeName(String path) {
+        String[] parts = path.split("/");
+
+        return parts.length > 2 && "storage".equals(parts[1]) ? parts[2] : path;
+    }
+
     public static String formatBytes(long bytes) {
         if (bytes < 1024L * 1024L * 1024L) {
             return String.format(Locale.ROOT, "%.0f MB", bytes / MIB);
