@@ -70,6 +70,7 @@ public final class UtubotProcessedSection {
         video.title = item.title != null ? item.title : item.videoId;
         video.cardImageUrl = item.thumbnail;
         video.secondTitle = processedText(context, item);
+        video.releaseFacts = item.film;
         if (item.durationSec != UtubotModels.UNKNOWN) {
             video.badge = ServiceHelper.millisToTimeText(item.durationSec * 1000);
         }

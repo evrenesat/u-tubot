@@ -254,6 +254,7 @@
     <string name="utubot_cut_film_release_gone">The stream this cut was made for is no longer offered.</string>
     <string name="utubot_cut_film_streams_failed">Cannot load the film\'s streams. Check the connection and try again.</string>
     <string name="utubot_cut_film_describe_again">Open the film and describe the cut again for its current stream.</string>
+    <string name="utubot_cut_film_open_from_films">This is a film cut; open the film from Films.</string>
     <string name="utubot_cut_film_none_cached">No stream of this film is ready to play.</string>
     <string name="utubot_cut_other_length">This cut was built for a different length of the video</string>
     <string name="utubot_cut_skip_show">Show cut-out parts</string>

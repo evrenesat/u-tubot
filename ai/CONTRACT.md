@@ -729,6 +729,10 @@ video is not live or longer than `[cuts.watched] max_video_minutes` (90 by defau
   stays 1; Quick documents keep every existing field.
 - `GET /v1/processed`: each cut entry gains `"mode"` (`quick` for old rows), so a tile can
   label a Watched cut.
+- `GET /v1/processed` (#393): an item of a film release carries `"film"`: `{"source_key","release_key","title_id","type":"movie|series",
+  "progress_id","name","season","episode","file_name","stream_size","poster","release_duration_ms"}`, read from the facts the TV stated
+  with the cut request (nothing new is stored; `name` is the title without the episode suffix). A TV that never asked for the cut saves
+  them and opens the film on that release's stream. A YouTube video has no `film`.
 
 The per-user setting `cut_mode` (`"quick"` default or `"watched"`) is the viewer's default, in the
 `cuts` section of `GET/PUT /v1/me/settings` and `GET /v1/me`. Its choices are

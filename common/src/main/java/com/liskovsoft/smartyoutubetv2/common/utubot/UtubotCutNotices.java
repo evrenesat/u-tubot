@@ -295,6 +295,10 @@ public final class UtubotCutNotices {
             return;
         }
 
+        if (UtubotFilmCutOpen.route(context, item.entry.videoId, item.entry.title, null)) {
+            return; // a film id the TV has no facts for: the server is asked, never the YouTube player
+        }
+
         UtubotCutController controller = cutController(context);
 
         if (controller != null) {

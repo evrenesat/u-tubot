@@ -12,6 +12,8 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmReleases.Facts;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Cut;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedItem;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
 
 import java.util.List;
@@ -53,6 +55,113 @@ public final class UtubotFilmCutOpen {
     /** Whether a backend id is a film release this TV knows */
     public static boolean isKnownRelease(Context context, @Nullable String videoId) {
         return new UtubotFilmReleases(context).find(videoId) != null;
+    }
+
+    /** Where a backend id goes: the film player, or a message; false from {@link #route} means a YouTube video */
+    public interface Router {
+        void film(String videoId, @Nullable String title);
+
+        void filmUnknown();
+    }
+
+    /**
+     * A backend id is a YouTube video or a film release, and a film id must never reach the YouTube player ("This video is
+     * unavailable"). Facts the server states are saved first, so the film opens on a TV that never asked for the cut. A known release opens
+     * as a film; a film-shaped id with no facts is said plainly; anything else is a YouTube video (false).
+     */
+    static boolean route(Context context, @Nullable String videoId, @Nullable String title, @Nullable Facts stated, Router router) {
+        if (videoId == null) {
+            return false;
+        }
+
+        UtubotFilmReleases releases = new UtubotFilmReleases(context);
+
+        if (releases.find(videoId) == null && stated != null) {
+            releases.remember(stated, System.currentTimeMillis());
+        }
+
+        if (releases.find(videoId) != null) {
+            router.film(videoId, title);
+            return true;
+        }
+
+        if (looksLikeFilmId(videoId)) {
+            router.filmUnknown();
+            return true;
+        }
+
+        return false;
+    }
+
+    /** {@link #route} with the real film player and message; true when the id was taken here */
+    public static boolean route(Context context, @Nullable String videoId, @Nullable String title, @Nullable Facts stated) {
+        return route(context, videoId, title, stated, new Router() {
+            @Override
+            public void film(String id, @Nullable String name) {
+                openRelease(context, id, name);
+            }
+
+            @Override
+            public void filmUnknown() {
+                askServerForFacts(context, videoId, title);
+            }
+        });
+    }
+
+    /**
+     * A film id this TV holds no facts for (a replayed card of an older build, a notice about a cut asked elsewhere): the server's
+     * Processed list has them, so the film opens from there; the message only when the server does not know the release either.
+     */
+    private static void askServerForFacts(Context context, String videoId, @Nullable String title) {
+        UtubotManager.instance(context).processedObserve(UtubotProcessedSection.LIMIT)
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(list -> {
+                    Facts facts = factsIn(list, videoId);
+
+                    if (facts == null) {
+                        sayOpenFromFilms(context);
+                        return;
+                    }
+
+                    new UtubotFilmReleases(context).remember(facts, System.currentTimeMillis());
+                    openRelease(context, videoId, title);
+                }, error -> sayOpenFromFilms(context));
+    }
+
+    /** The facts the server lists for a release in its Processed answer, or null */
+    @Nullable
+    static Facts factsIn(@Nullable ProcessedList list, @Nullable String videoId) {
+        if (list == null || videoId == null) {
+            return null;
+        }
+
+        for (ProcessedItem item : list.videos) {
+            if (item != null && videoId.equals(item.videoId) && item.film != null) {
+                return item.film;
+            }
+        }
+
+        return null;
+    }
+
+    private static void sayOpenFromFilms(Context context) {
+        MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_film_open_from_films));
+    }
+
+    /** A film id as the backend derives it: {@code f} and ten hex digits; a YouTube id of that shape is a one in 10^8 chance */
+    public static boolean looksLikeFilmId(@Nullable String videoId) {
+        if (videoId == null || videoId.length() != UtubotFilmPlay.VIDEO_ID_PREFIX.length() + UtubotFilmPlay.VIDEO_ID_HEX_CHARS
+                || !videoId.startsWith(UtubotFilmPlay.VIDEO_ID_PREFIX)) {
+            return false;
+        }
+
+        for (int i = UtubotFilmPlay.VIDEO_ID_PREFIX.length(); i < videoId.length(); i++) {
+            if (Character.digit(videoId.charAt(i), 16) < 0 || Character.isUpperCase(videoId.charAt(i))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

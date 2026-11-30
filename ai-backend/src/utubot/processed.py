@@ -8,15 +8,58 @@ has them and the caption/cut entries for that video.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .captions.jobs import JOB_STATES, KIND_CAPTIONS
 from .cuts import PRESET_LABELS
 from .db import Database
+from .films import SOURCE_KIND_FILM, parse_source_key
 from .prompts import PromptStore
 from .transcripts import TranscriptService
 
 THUMBNAIL_URL = "https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
+EPISODE_SUFFIX_RE = re.compile(r"\s+S\d+\s*E\d+\s*$")
+
+
+def film_facts(meta: dict[str, Any]) -> dict[str, Any] | None:
+    """What a TV needs to open a film release again, from the facts it stated with the cut request.
+
+    Nothing new is stored: these are the `video_meta` facts the cut request already carried.
+    None for a YouTube video or facts that do not name a release.
+    """
+    if meta.get("source_kind") != SOURCE_KIND_FILM:
+        return None
+    source_key = str(meta.get("source_key") or "")
+    try:
+        imdb_id, season, episode = parse_source_key(source_key)
+    except ValueError:
+        return None
+    release_key = str(meta.get("release_key") or "")
+    file_name = str(meta.get("file_name") or "")
+    size = meta.get("stream_size")
+    if not file_name:
+        head, _, tail = release_key.rpartition("|")
+        file_name = head or release_key
+        if head and not size and tail.isdigit():
+            size = int(tail)
+    if not file_name:
+        return None
+    is_series = season is not None
+    return {
+        "source_key": source_key,
+        "release_key": release_key,
+        "title_id": imdb_id,
+        "type": "series" if is_series else "movie",
+        "progress_id": f"{imdb_id}:{season}:{episode}" if is_series else imdb_id,
+        "name": EPISODE_SUFFIX_RE.sub("", str(meta.get("title") or "")).strip(),
+        "season": season or 0,
+        "episode": episode or 0,
+        "file_name": file_name,
+        "stream_size": int(size or 0),
+        "poster": meta.get("thumbnail"),
+        "release_duration_ms": meta.get("release_duration_ms"),
+    }
 
 
 class ProcessedService:
@@ -102,6 +145,7 @@ class ProcessedService:
                 None,
             )
             thumb = meta.get("thumbnail") or meta.get("thumbnail_url")
+            facts = film_facts(meta)
             out.append(
                 {
                     "video_id": video_id,
@@ -112,6 +156,7 @@ class ProcessedService:
                     "summary": video_id in summaries,
                     "captions": captions,
                     "cuts": cuts_by_video.get(video_id, []),
+                    **({"film": facts} if facts else {}),
                 }
             )
         return out

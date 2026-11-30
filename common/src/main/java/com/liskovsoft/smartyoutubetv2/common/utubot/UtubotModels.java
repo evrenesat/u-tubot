@@ -647,6 +647,8 @@ public final class UtubotModels {
         public boolean summary;
         public List<ProcessedCaption> captions = Collections.emptyList();
         public List<ProcessedCut> cuts = Collections.emptyList();
+        /** The film release this id names, as the TV stated it with the cut request; null for a YouTube video */
+        @Nullable public UtubotFilmReleases.Facts film;
     }
 
     /** The answer of `GET /v1/processed`: one item per video, newest last change first */

@@ -697,6 +697,10 @@ public final class UtubotMenu {
             return;
         }
 
+        if (UtubotFilmCutOpen.route(context, video.videoId, video.getTitle(), video.releaseFacts)) {
+            return; // a film id this TV has no facts for: the server is asked, never the YouTube player
+        }
+
         if (controller != null) {
             controller.applyOnOpen(cut);
         }
