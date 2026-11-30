@@ -188,6 +188,16 @@ max_tokens = 2000
 # reasoning_effort = "none"
 # max_tokens = 900
 
+# Cuts the server asks for by itself: a film's Trailer when its details open (a per-user switch in
+# Settings, default on) and the presets a channel's rule names for every new video of the channel.
+# [cuts.auto]
+# enabled = true
+# max_age_h = 72                   # a channel rule cuts videos published within this many hours
+# max_duration_s = 14400           # longer videos are left alone
+# max_per_request = 5              # new cuts one feed answer may start
+# max_pending_per_user = 20        # automatic cuts waiting or building per user
+# trailer_story_frac = 0.7         # the Trailer is picked from this first share of the film (no ending)
+
 # How the cut engine works. All defaults shown.
 # `cut_mode` (the viewer's default) is in [default_policy]; the app still lets a request choose.
 # [cuts]
@@ -215,6 +225,7 @@ max_tokens = 2000
 # reuse_models = []                # earlier [llm.cuts].model values whose stored cuts still show as ready
 # max_active_per_user = 2          # cuts building at the same time per user; more wait in line
 # model_slots = 1                  # cut builds doing model work at once, server-wide; the rest are "queued, N ahead"
+#                                  # (cuts the server asks for itself, [cuts.auto], always wait behind a viewer's own)
 # model_deadline_s = 1800          # one model call may wait this long in the model service's queue
 # model_read_timeout_s = 900       # ... and take this long to answer before it counts as timed out
 # model_busy_retries = 3           # busy or timed-out calls retried this many more times (doubling pause)

@@ -74,6 +74,20 @@ public class UtubotCutsClientTest {
             mMethod.set(request.method);
             return new TinyHttpServer.Response(200, "{\"channel_id\":\"UCabc\",\"mode\":\"quick\"}");
         });
+        mServer.on("/v1/videos/f7bb94acc21/auto-cuts", request -> {
+            mAuth.set(request.headers.get("authorization"));
+            mQuery.set(request.query);
+            mBody.set(request.body);
+            mMethod.set(request.method);
+            return new TinyHttpServer.Response(200, "{\"requested\":[{\"preset\":\"cut-trailer\",\"request_id\":\"cut7\",\"state\":\"building\"}],\"reason\":\"ok\"}");
+        });
+        mServer.on("/v1/auto-cuts/channels", request -> {
+            mAuth.set(request.headers.get("authorization"));
+            mMethod.set(request.method);
+            return new TinyHttpServer.Response(200, "{\"trailer\":false,\"presets\":[{\"id\":\"cut-no-filler\",\"label\":\"No filler\"},"
+                    + "{\"id\":\"cut-demo\",\"label\":\"Only the demo\"}],\"channels\":[{\"channel_id\":\"UCabc\",\"channel_name\":\"A channel\","
+                    + "\"presets\":[\"cut-no-filler\",\"mine\"]},{\"channel_id\":\"UCno\",\"presets\":[\"cut-demo\"]}],\"known\":[]}");
+        });
         mServer.on("/v1/cuts/cut1", request -> {
             mAuth.set(request.headers.get("authorization"));
             mQuery.set(request.query);
@@ -326,5 +340,35 @@ public class UtubotCutsClientTest {
         new UtubotClient(base(), TOKEN).cuts("abcdefghijk", meta);
 
         assertFalse(mQuery.get().contains("source_kind"));
+    }
+
+    @Test
+    public void aFilmsDetailsAskForItsTrailerWithTheReleaseFactsAndNothingElse() throws IOException {
+        UtubotFilmPlay film = film();
+        VideoMeta meta = UtubotMeta.from(com.liskovsoft.smartyoutubetv2.common.app.models.data.Video.fromFilm(film));
+
+        int queued = new UtubotClient(base(), TOKEN).askAutoCuts(film.videoId(), meta);
+
+        assertEquals(1, queued);
+        assertEquals("POST", mMethod.get());
+        assertEquals("Bearer " + TOKEN, mAuth.get());
+        String query = URLDecoder.decode(mQuery.get(), StandardCharsets.UTF_8);
+        assertTrue(query, query.contains("source_kind=film"));
+        assertTrue(query, query.contains("source_key=imdb:tt0111161"));
+        assertFalse(query, query.contains("stream_url"));
+        assertEquals("{}", mBody.get());
+    }
+
+    @Test
+    public void theChannelRulesAreReadWithTheirPresetLabels() throws IOException {
+        UtubotModels.AutoCutRules rules = new UtubotClient(base(), TOKEN).autoCutRules();
+
+        assertFalse(rules.trailer);
+        assertEquals(2, rules.channels.size());
+        assertEquals("A channel", rules.channels.get(0).name());
+        assertEquals("UCno", rules.channels.get(1).name());
+        assertEquals("No filler", rules.labelOf("cut-no-filler"));
+        assertEquals("mine", rules.labelOf("mine"));
+        assertEquals("A channel: No filler, mine", UtubotSettingsPresenter.formatAutoChannel(rules.channels.get(0), rules));
     }
 }

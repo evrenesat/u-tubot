@@ -116,6 +116,7 @@ public class UtubotSettingsSchemaTest {
             case "assess":
             case "answer_in_menu":
             case "auto_captions":
+            case "auto_trailer":
                 return true;
             case "mark_only":
             case "summary_panel":

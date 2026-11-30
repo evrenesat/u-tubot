@@ -559,6 +559,26 @@
   },
   {
    "scope": "user",
+   "device_override": false,
+   "remote": "rw",
+   "confirm": false,
+   "clients": [
+    "tv",
+    "web"
+   ],
+   "since": 2,
+   "phase": 1,
+   "key": "cuts.auto_trailer",
+   "group": "cuts",
+   "title": "Trailer for films",
+   "description": "When a film's details open, build a Trailer cut of it in the background (a few minutes, no ending). Once per release.",
+   "type": "bool",
+   "default": true,
+   "store": "values",
+   "tv_pref": "auto_trailer"
+  },
+  {
+   "scope": "user",
    "device_override": true,
    "remote": "rw",
    "confirm": false,

@@ -66,7 +66,7 @@ export function pageSettings(schema, values) {
 export const PAGES = [
   { id: "general", title: "General", groups: ["ai", "updates"] },
   { id: "films", title: "Films and Stremio", groups: ["accounts"], stremio: true },
-  { id: "cuts", title: "Director's cuts", groups: ["cuts"] },
+  { id: "cuts", title: "Director's cuts", groups: ["cuts"], autoCuts: true },
   { id: "summaries", title: "Summaries and captions", groups: ["summaries", "transcripts"] },
   { id: "filters", title: "Filters", groups: ["filters"] },
   { id: "advanced", title: "Advanced", groups: ["prompts", "models", "voice"], advanced: true },
@@ -298,7 +298,7 @@ function marked(text, query) {
 
 export async function render(view, { rest = [] } = {}) {
   const where = parseRest(rest);
-  const S = { schema: null, doc: null, status: null, devDocs: {}, history: null, query: "", signature: "", secrets: null, stremio: null, stremio_sync: null, stremio_result: null };
+  const S = { schema: null, doc: null, status: null, devDocs: {}, history: null, query: "", signature: "", secrets: null, stremio: null, stremio_sync: null, stremio_result: null, autoCuts: null };
   const host = h("div", { class: "stack" });
   const bar = h("div", { class: "stage-host" });
   let stopPoll = null;
@@ -327,6 +327,11 @@ export async function render(view, { rest = [] } = {}) {
       S.stremio = await api("/v1/films/stremio/status");
     } catch {
       S.stremio = { set: false }; // a backend without the Stremio routes: the card is not drawn
+    }
+    try {
+      S.autoCuts = await api("/v1/auto-cuts/channels");
+    } catch {
+      S.autoCuts = null; // a backend without automatic cuts: the card is not drawn
     }
     try {
       S.stremio_sync = await api("/v1/films/stremio/sync");
@@ -605,6 +610,7 @@ export async function render(view, { rest = [] } = {}) {
       const stremio = stremioCard();
       if (stremio && (!S.query || extraMatches().includes("stremio"))) kids.push(stremio);
     }
+    if (page.autoCuts && S.autoCuts && !S.query) kids.push(autoCutsCard());
     if (page.id === "films") {
       const accounts = secretsCard();
       if (accounts) kids.push(accounts);
@@ -772,6 +778,101 @@ export async function render(view, { rest = [] } = {}) {
         last ? h("small", { class: "muted", text: result_summary(last) }) : null,
         stremioSyncRow(),
       ),
+    );
+  }
+
+  // Cuts for new videos (UTB-521): per channel, the presets built for every new video of it in the
+  // background. The film Trailer switch is a schema row above this card.
+  let autoPick = { channel: "", presets: new Set() };
+
+  async function saveRule(channelId, channelName, presets) {
+    await api("/v1/auto-cuts/channels/" + encodeURIComponent(channelId), { method: "PUT", body: { presets, channel_name: channelName } });
+    S.autoCuts = await api("/v1/auto-cuts/channels");
+    await refresh();
+  }
+
+  function presetBoxes(presets, chosen, onChange) {
+    return h(
+      "div",
+      { class: "chips preset-pick" },
+      ...presets.map((p) => {
+        const input = h("input", { type: "checkbox", checked: chosen.has(p.id) });
+        input.addEventListener("change", () => onChange(p.id, input.checked));
+        return h("label", { class: "chip" }, input, h("span", { class: "chip-text", text: p.label }));
+      }),
+    );
+  }
+
+  function ruleRow(rule) {
+    const chosen = new Set(rule.presets);
+    return h(
+      "div",
+      { class: "set-row auto-rule" },
+      h("div", { class: "set-head" }, h("strong", { text: rule.channel_name || rule.channel_id }), rule.channel_name ? h("small", { class: "muted", text: rule.channel_id }) : null),
+      presetBoxes(S.autoCuts.presets, chosen, async (id, on) => {
+        if (on) chosen.add(id);
+        else chosen.delete(id);
+        try {
+          await saveRule(rule.channel_id, rule.channel_name, [...chosen]);
+          toast(chosen.size ? "Rule saved" : "Rule removed");
+        } catch (err) {
+          toast(errorText(err), "bad");
+          await refresh();
+        }
+      }),
+      button(
+        "Remove",
+        async () => {
+          await api("/v1/auto-cuts/channels/" + encodeURIComponent(rule.channel_id), { method: "DELETE" });
+          S.autoCuts = await api("/v1/auto-cuts/channels");
+          toast("Rule removed");
+          await refresh();
+        },
+        { kind: "danger" },
+      ),
+    );
+  }
+
+  function addRuleForm() {
+    const known = S.autoCuts.known;
+    if (!known.length) return note("A channel appears here once your TV has shown one of its videos or you have cut one.");
+    const options = [{ value: "", label: "Pick a channel" }, ...known.map((c) => ({ value: c.channel_id, label: c.channel_name || c.channel_id }))];
+    const picker = select(options, autoPick.channel, (value) => {
+      autoPick.channel = value;
+    });
+    return h(
+      "div",
+      { class: "set-row" },
+      h("div", { class: "set-head" }, h("strong", { text: "Add a channel" })),
+      picker,
+      presetBoxes(S.autoCuts.presets, autoPick.presets, (id, on) => {
+        if (on) autoPick.presets.add(id);
+        else autoPick.presets.delete(id);
+      }),
+      button(
+        "Add rule",
+        async () => {
+          const channel = known.find((c) => c.channel_id === autoPick.channel);
+          if (!channel) throw new ApiError(0, "Pick a channel first.");
+          if (!autoPick.presets.size) throw new ApiError(0, "Pick at least one cut.");
+          await saveRule(channel.channel_id, channel.channel_name, [...autoPick.presets]);
+          autoPick = { channel: "", presets: new Set() };
+          toast("Rule saved");
+        },
+        { kind: "primary" },
+      ),
+    );
+  }
+
+  function autoCutsCard() {
+    const rules = S.autoCuts.channels;
+    return card(
+      "Cuts for new videos of a channel",
+      note(
+        "Every new video of a channel in the list gets these cuts, built in the background after your own requests. A new video is noticed when a TV shows it in a feed or you open it. Your TV reads the same list.",
+      ),
+      rules.length ? rules.map(ruleRow) : empty("No channel rules yet."),
+      addRuleForm(),
     );
   }
 

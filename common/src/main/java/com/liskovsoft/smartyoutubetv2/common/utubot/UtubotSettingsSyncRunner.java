@@ -248,6 +248,8 @@ public final class UtubotSettingsSyncRunner {
                 return R.string.utubot_auto_captions;
             case "ai.auto_cuts":
                 return R.string.utubot_auto_cuts;
+            case "cuts.auto_trailer":
+                return R.string.utubot_auto_trailer;
             case "updates.checks":
                 return R.string.utubot_update_checks;
             case "ai.auto_scroll_speed":

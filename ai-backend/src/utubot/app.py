@@ -29,6 +29,7 @@ from . import appchannel, buildinfo, changelog
 from .artifacts import KIND_NAMES, ArtifactCache
 from .assess import Assessor
 from .auth import CONFIG_TOKEN_ID, Auth, Forbidden, PairError, Principal, Unauthorized
+from .autocuts import AutoCuts
 from .captions import events
 from .captions.asr import ASRBackend, make_asr
 from .captions.jobs import JobQueue
@@ -71,6 +72,7 @@ from .models import (
     MAX_SOURCE_KEY_CHARS,
     AskRequest,
     AssessRequest,
+    AutoCutRule,
     BuiltinPresetEdit,
     CaptionsRequest,
     CategorizeRequest,
@@ -258,6 +260,7 @@ class Services:
     user_providers: UserProviders
     device_reports: Any = None
     device_settings: Any = None
+    autocuts: Any = None
     secrets: Any = None
     stremio_transport: Any = None
     stremio_resolver: Any = None
@@ -1184,6 +1187,10 @@ def create_app(
         for v in body.videos:
             check_video_id(v.video_id)
         wait = cfg.assess.default_wait_ms if body.wait_ms is None else body.wait_ms
+        try:
+            svc.autocuts.for_feed(user.name, body.videos)
+        except Exception:
+            log.warning("automatic cuts for a feed failed", exc_info=True)
         results = await svc.assessor.assess(user.name, user.policy, body.videos, wait)
         return {"results": [r.model_dump() for r in results]}
 
@@ -1594,6 +1601,16 @@ def create_app(
         """
         check_video_id(video_id)
         video_id = check_film_meta(video_id, meta, cfg, known_film_id)
+        if meta.source_kind != SOURCE_KIND_FILM and meta.channel_id:
+            try:
+                svc.autocuts.for_video(
+                    user.name,
+                    video_id,
+                    meta.as_dict(),
+                    seen_before=svc.autocuts.seen(video_id),
+                )
+            except Exception:
+                log.warning("automatic cuts for an opened video failed", exc_info=True)
         if meta.as_dict():
             svc.transcripts.store_meta(video_id, meta.as_dict())
         state = svc.cuts.presets_state(user.name, video_id, meta.channel_id)
@@ -1605,6 +1622,45 @@ def create_app(
         return JSONResponse(
             state, headers={"Cache-Control": f"max-age={cfg.cuts.cache_max_age_s}", "ETag": etag}
         )
+
+    @app.post("/v1/videos/{video_id}/auto-cuts")
+    async def auto_cuts_for_video(
+        request: Request,
+        video_id: str,
+        meta: QueryMeta = Depends(qmeta),
+        user: UserConfig = Depends(current_user),
+    ):
+        """A film's details opened: ask for its Trailer in the background (once per release, only
+        when the viewer's switch is on). Answers `{requested: [...], reason}`; nothing is built twice."""
+        check_video_id(video_id)
+        video_id = check_film_meta(video_id, meta, cfg, known_film_id)
+        if meta.source_kind != SOURCE_KIND_FILM:
+            raise HTTPException(400, "automatic cuts of a video come from its channel's rule")
+        mark_origin(request, user)
+        svc.transcripts.store_meta(video_id, meta.as_dict())
+        return svc.autocuts.for_film(user.name, video_id)
+
+    @app.get("/v1/auto-cuts/channels")
+    async def auto_cut_channels(user: UserConfig = Depends(current_user)):
+        """The channel rules (channel -> cut presets) the web settings edit and the TV reads, the
+        presets a rule may name and the switch of the film Trailer."""
+        return {
+            "trailer": svc.autocuts.trailer_enabled(user.name),
+            "presets": svc.autocuts.available_presets(user.name),
+            "channels": svc.autocuts.rules(user.name),
+            "known": svc.autocuts.known_channels(user.name),
+        }
+
+    @app.put("/v1/auto-cuts/channels/{channel_id}")
+    async def auto_cut_channel_set(
+        channel_id: str, body: AutoCutRule, user: UserConfig = Depends(current_user)
+    ):
+        return svc.autocuts.set_rule(user.name, channel_id, body.presets, body.channel_name)
+
+    @app.delete("/v1/auto-cuts/channels/{channel_id}")
+    async def auto_cut_channel_clear(channel_id: str, user: UserConfig = Depends(current_user)):
+        svc.autocuts.clear_rule(user.name, channel_id)
+        return {"ok": True}
 
     @app.get("/v1/cut-channels")
     async def cut_channels(user: UserConfig = Depends(current_user)):
@@ -1886,6 +1942,7 @@ def create_app(
 
     svc.device_settings = DeviceSettings(cfg, svc.db, svc.auth, svc.settings, default_schema())
     svc.device_settings.secrets = svc.secrets
+    svc.autocuts = AutoCuts(svc)
     deps = Deps(
         svc=svc,
         current_user=current_user,

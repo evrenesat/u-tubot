@@ -388,6 +388,35 @@ public final class UtubotModels {
         public final List<String> requestIds = new ArrayList<>();
     }
 
+    /** One channel's rule: the cut presets every new video of it gets in the background (set in the web settings, read by the TV) */
+    public static final class AutoCutRule {
+        public String channelId;
+        @Nullable public String channelName;
+        public List<String> presets = new ArrayList<>();
+
+        public String name() {
+            return channelName != null && !channelName.isEmpty() ? channelName : channelId;
+        }
+    }
+
+    /** The automatic cuts of the account: the film Trailer switch, the channel rules and the presets a rule may name */
+    public static final class AutoCutRules {
+        public boolean trailer = true;
+        public List<AutoCutRule> channels = new ArrayList<>();
+        public List<CutPreset> presets = new ArrayList<>();
+
+        /** The label of a preset id, the id itself when the server did not list it */
+        public String labelOf(String presetId) {
+            for (CutPreset preset : presets) {
+                if (presetId.equals(preset.id) && preset.label != null) {
+                    return preset.label;
+                }
+            }
+
+            return presetId;
+        }
+    }
+
     /** The owner's described cuts for a video: {@link #cuts} were tried on it, {@link #elsewhere} are descriptions of other titles */
     public static final class OwnCuts {
         public List<OwnCut> cuts = Collections.emptyList();

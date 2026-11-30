@@ -18,7 +18,7 @@ import math
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
@@ -48,7 +48,7 @@ from .films import (
     release_fits,
 )
 from .inbox import KIND_CUT, InboxService, thumbnail_for
-from .llm import INTERACTIVE, LLMBusyError, LLMClient, LLMError
+from .llm import BACKGROUND, INTERACTIVE, LLMBusyError, LLMClient, LLMError
 from .media_archive import MediaArchive
 from .prompts import CUT_PRESET_INSTRUCTIONS, Prompt, PromptStore
 from .transcripts import (
@@ -69,6 +69,9 @@ log = logging.getLogger("utubot.cuts")
 STAGE_TRANSCRIPT = "transcript"
 # The alias one request names on purpose (a cloud model, say), set while its build runs.
 CUT_MODEL: ContextVar[str | None] = ContextVar("cut_model", default=None)
+# Set while an automatic (background) cut builds: the coroutine it awaits before each model call,
+# which hands the model slot to a viewer's own cut that is waiting. Unset for every other build.
+CUT_YIELD: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar("cut_yield", default=None)
 
 
 def cuts_task(cfg: Config) -> LLMTask | None:
@@ -139,11 +142,15 @@ PRESET_LABELS = {
     "cut-demo": "Only the demo",
     "cut-highlights-5": "Highlights in 5 min",
     "cut-skim-film": "Skim the film",
+    "cut-trailer": "Trailer",
 }
 # A film-length cut: keeps the story beats and best scenes to a fraction of the runtime
 # (`cuts.preset_target_frac`), scene-aware. Its target scales with the video, so it is meant
 # for long films; a short video that already fits the band is cut without a target.
 CUT_SKIM_FILM_PRESET_ID = "cut-skim-film"
+# The trailer is made for films only (a hook, the tone, the key characters, no ending, a cliff).
+CUT_TRAILER_PRESET_ID = "cut-trailer"
+FILM_ONLY_PRESET_IDS = frozenset({CUT_TRAILER_PRESET_ID})
 # Removal presets keep whatever the video has left worth keeping; keeping nearly all of it is a
 # valid result ("little or no filler"), so a named preset has no upper keep guard. Only the broad
 # no-filler preset has the lower guard; a targeted answer or demo may legitimately be short.
@@ -1503,7 +1510,7 @@ class CutService:
         not the ones made for YouTube talk (answer, demo, filler), so every client lists the same."""
         presets = self.presets(user)
         if self.film(video_id) is None:
-            return presets
+            return [p for p in presets if p.id not in FILM_ONLY_PRESET_IDS]
         return [p for p in presets if p.id not in YOUTUBE_ONLY_PRESET_IDS]
 
     # ---- the viewer's choice --------------------------------------------------------------------
@@ -1654,10 +1661,25 @@ class CutService:
     def building_count(self, user: str) -> int:
         marks = ",".join("?" * len(BUILDING_STATES))
         row = self.db.one(
-            f"SELECT COUNT(*) AS n FROM cut_requests WHERE user=? AND state IN ({marks})",
+            f"SELECT COUNT(*) AS n FROM cut_requests WHERE user=? AND background=0"
+            f" AND state IN ({marks})",
             [user, *BUILDING_STATES],
         )
         return int(row["n"])
+
+    def background_count(self, user: str) -> int:
+        """The user's automatic cuts that are waiting or building."""
+        marks = ",".join("?" * len(BUILDING_STATES))
+        row = self.db.one(
+            f"SELECT COUNT(*) AS n FROM cut_requests WHERE user=? AND background=1"
+            f" AND state IN ({marks})",
+            [user, *BUILDING_STATES],
+        )
+        return int(row["n"])
+
+    def is_background(self, request_id: str) -> bool:
+        row = self.db.one("SELECT background FROM cut_requests WHERE id=?", [request_id])
+        return bool(row and row["background"])
 
     def _check_cap(self, user: str) -> None:
         """Requests are recorded and wait their turn; only a runaway queue is refused."""
@@ -1913,6 +1935,7 @@ class CutService:
         channel_id: str | None = None,
         model: str | None = None,
         stream_url: str | None = None,
+        background: bool = False,
     ) -> dict[str, Any]:
         """Queue a cut. Exactly one of `preset` / `prompt`; `await_prompt` creates an empty
         request the phone fills later. An identical active request is returned as-is.
@@ -1923,7 +1946,11 @@ class CutService:
 
         `adjust_from` (films only) names another release of the same title with a ready cut of
         this preset: its kept ranges are moved onto this release by subtitle alignment, without
-        the model; a fit that is not good enough builds the cut with the model as usual."""
+        the model; a fit that is not good enough builds the cut with the model as usual.
+
+        `background` marks a cut the server asks for itself: it waits behind every cut a viewer
+        asked for, holds no build seat of the user and never counts against their cap. A viewer
+        asking for the same cut while it waits takes it over as an ordinary request."""
         if not self.configured:
             raise CutRefused("Cuts are not configured on this server (no [llm.cuts] model).")
         channel_id, _ = self._video_channel(video_id, channel_id)
@@ -1955,11 +1982,13 @@ class CutService:
             user, video_id, preset, prompt, await_prompt, chosen_mode, force, refetch, model
         )
         if existing is not None:
-            if not await_prompt:
+            if existing.get("background") and not background:
+                existing = self._promote_background(existing)
+            if not await_prompt and not background:
                 self._remember_request(existing)
             return existing
         klass = self.jobs._class_for(user, None)
-        if not await_prompt:
+        if not await_prompt and not background:
             self._check_cap(user)
         request_id = self._enqueue(
             user,
@@ -1975,12 +2004,13 @@ class CutService:
             channel_id=channel_id,
             adjust_from=adjust_from,
             model=model,
+            background=background,
         )
         if stream_url and chosen_mode == "watched":
             self._film_streams[request_id] = stream_url
         if not await_prompt:
             row = self._row(request_id)
-            if row is not None:
+            if row is not None and not background:
                 self._remember_request(row)
             self._start(request_id)
         return self._row(request_id)  # type: ignore[return-value]
@@ -2002,6 +2032,7 @@ class CutService:
         channel_id: str | None = None,
         adjust_from: str | None = None,
         model: str | None = None,
+        background: bool = False,
     ) -> str:
         """Insert a request and its job row; the caller decides whether to start the build."""
         klass = klass or NORMAL
@@ -2021,8 +2052,8 @@ class CutService:
         self.db.execute(
             "INSERT INTO cut_requests(id,user,video_id,source,preset_id,prompt,state,job_id,"
             "created_at,updated_at,mode,source_kind,source_key,release_key,release_duration_ms,"
-            "force,klass,mode_rule,channel_id,refetch,adjust_from,model)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "force,klass,mode_rule,channel_id,refetch,adjust_from,model,background)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 request_id,
                 user,
@@ -2046,6 +2077,7 @@ class CutService:
                 1 if refetch else 0,
                 adjust_from,
                 model,
+                1 if background else 0,
             ],
         )
         origin = events.current_origin()
@@ -2062,6 +2094,8 @@ class CutService:
             "await_prompt": await_prompt,
             "mode": chosen_mode,
         }
+        if background:
+            detail["background"] = True
         if model:
             detail["model"] = model
         if message:
@@ -2074,6 +2108,21 @@ class CutService:
             ts=now,
         )
         return request_id
+
+    def _promote_background(self, row: dict[str, Any]) -> dict[str, Any]:
+        """A viewer asked for the cut an automatic request is already building: it is theirs now,
+        in the front of the line, counted against their cap and offered in their inbox."""
+        self.db.execute(
+            "UPDATE cut_requests SET background=0, updated_at=? WHERE id=?",
+            [time.time(), row["id"]],
+        )
+        self.jobs.events.record(
+            row["job_id"],
+            events.PROMOTED,
+            events.OK,
+            {"message": "The viewer asked for this cut; it no longer waits behind other cuts."},
+        )
+        return self._row(row["id"]) or row
 
     def _active_same(
         self,
@@ -3104,11 +3153,30 @@ class CutService:
         self._user_running[user] = self._user_running.get(user, 0) + 1
         return True
 
+    def _model_order(self) -> list[str]:
+        """The line for the model as it is served: cuts a viewer asked for first, each group in
+        the order it arrived; automatic cuts after them."""
+        wanted = [r for r in self._model_line if not self.is_background(r)]
+        return wanted + [r for r in self._model_line if r not in wanted]
+
     def queue_ahead(self, request_id: str) -> int | None:
         """How many cut builds must finish their model work first; None when not waiting."""
         if request_id not in self._model_line:
             return None
-        return len(self._model_running) + self._model_line.index(request_id)
+        return len(self._model_running) + self._model_order().index(request_id)
+
+    def _viewer_waiting(self) -> bool:
+        return any(not self.is_background(r) for r in self._model_line)
+
+    async def _yield_model(self, request_id: str, trace: events.JobTrace, lock: asyncio.Lock):
+        """An automatic build's pause between two model calls: while a viewer's own cut waits for
+        the model, give its slot up and take a place at the back of the line."""
+        async with lock:
+            if not self.is_background(request_id) or not self._viewer_waiting():
+                return
+            self._model_running.discard(request_id)
+            if not await self._acquire_model(request_id, trace):
+                raise CutRefused("The cut request was dismissed.")
 
     async def _acquire_model(self, request_id: str, trace: events.JobTrace) -> bool:
         """Wait in the single line for one of `model_slots`; false when dismissed meanwhile."""
@@ -3117,7 +3185,7 @@ class CutService:
         try:
             if self.queue_ahead(request_id):
                 trace.emit(events.IN_LINE, events.OK, message="Queued for the model.")
-            while self._model_line[0] != request_id or len(self._model_running) >= slots:
+            while self._model_order()[0] != request_id or len(self._model_running) >= slots:
                 await asyncio.sleep(self.cfg.cuts.poll_s)
                 if self._dismissed(request_id):
                     return False
@@ -3154,6 +3222,8 @@ class CutService:
         model_token = CUT_MODEL.set(row.get("model") or None)
         klass = normalize_class(row.get("klass"))
         seat_taken = False
+        background = bool(row.get("background"))
+        yield_token = None
         with feature_run() as run:
             try:
                 trace.emit(
@@ -3170,9 +3240,16 @@ class CutService:
                 prepared, done = await self._transcript_phase(request_id, row, trace)
                 if done:
                     return
-                if not await self._acquire_user(request_id, user, trace, klass):
+                if background:
+                    # No seat: an automatic cut must never keep the viewer's own cuts from starting.
+                    yield_lock = asyncio.Lock()
+                    yield_token = CUT_YIELD.set(
+                        lambda: self._yield_model(request_id, trace, yield_lock)
+                    )
+                elif not await self._acquire_user(request_id, user, trace, klass):
                     return
-                seat_taken = True
+                else:
+                    seat_taken = True
                 await self._run_model_build(row, trace, prepared, klass)
             except asyncio.CancelledError:
                 raise
@@ -3186,6 +3263,8 @@ class CutService:
                 self._fail(request_id, row["job_id"], "The cut could not be built; try again.")
             finally:
                 CUT_MODEL.reset(model_token)
+                if yield_token is not None:
+                    CUT_YIELD.reset(yield_token)
                 unbind_class(class_token)
                 events.unbind(token)
                 self._release_watched(request_id)
@@ -3252,6 +3331,8 @@ class CutService:
             if not units:
                 raise CutRefused("This transcript has no timed speech to cut.")
             thash = transcript_hash(transcript.segments)
+            if preset_id == CUT_TRAILER_PRESET_ID:
+                units = self._story_units(units, video_id)
             meta = {**transcript.meta, **self._meta(video_id)}
             film = self.film(video_id)
             if film is not None and film.release_duration_ms:
@@ -3317,6 +3398,16 @@ class CutService:
                 "cache_key": cache_key,
             }
         ), False
+
+    def _story_units(self, units: list[Unit], video_id: str) -> list[Unit]:
+        """The units a Trailer may choose from: only the first part of the film, so the ending
+        cannot be shown whatever the model picks (`[cuts.auto] trailer_story_frac`)."""
+        duration_s = self.duration_s(video_id) or (units[-1].end if units else 0.0)
+        limit_s = duration_s * self.cfg.cuts.auto.trailer_story_frac
+        early = [u for u in units if u.start < limit_s]
+        if not early:
+            raise CutRefused("This transcript has no timed speech to cut.")
+        return early
 
     async def _run_model_build(
         self, row: dict[str, Any], trace: events.JobTrace, prepared: Any, klass: str
@@ -3502,8 +3593,9 @@ class CutService:
         self, request_id: str, row: dict[str, Any], cache_key: str, doc: dict[str, Any]
     ) -> None:
         self._set_state(request_id, "ready", cut_key=cache_key, finished=True)
-        # A ready cut is an inbox result: the viewer can come back and start playing it.
-        if self.inbox is not None:
+        # A ready cut is an inbox result: the viewer can come back and start playing it. One the
+        # server asked for by itself is not: it waits in the picker, it does not announce itself.
+        if self.inbox is not None and not self.is_background(request_id):
             meta = self._meta(row["video_id"]) or {}
             self.inbox.add(
                 row["user"],
@@ -3623,11 +3715,12 @@ class CutService:
             row["user"],
             video_id,
             self._meta(video_id).get("title"),
-            priority=INTERACTIVE,
+            priority=BACKGROUND if row.get("background") else INTERACTIVE,
             force=forced,
             klass=row.get("klass"),
         )
-        self.jobs.promote_transcript(video_id, row.get("klass"))
+        if not row.get("background"):
+            self.jobs.promote_transcript(video_id, row.get("klass"))
         deadline = time.monotonic() + self.cfg.cuts.transcript_wait_s
         while time.monotonic() < deadline:
             if self._dismissed(request_id):
@@ -4295,13 +4388,16 @@ class CutEngine:
                 }
             )
         cfg = self.cfg
+        pause = CUT_YIELD.get()
         for attempt in range(cfg.model_busy_retries + 1):
+            if pause is not None:
+                await pause()
             try:
                 return await self.llm.chat_json(
                     task,
                     messages,
                     model=CUT_MODEL.get(),
-                    priority=INTERACTIVE,
+                    priority=BACKGROUND if pause is not None else INTERACTIVE,
                     deadline_s=cfg.model_deadline_s,
                     read_timeout_s=cfg.model_read_timeout_s,
                     klass=klass,

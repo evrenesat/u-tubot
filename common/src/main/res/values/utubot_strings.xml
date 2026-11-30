@@ -132,6 +132,11 @@
     <string name="utubot_auto_captions">Select HQ captions automatically</string>
     <string name="utubot_auto_captions_desc">Turns on the u·tubot captions when the video has them</string>
     <string name="utubot_auto_cuts">Apply ready cuts automatically</string>
+    <string name="utubot_auto_trailer">Trailer for films</string>
+    <string name="utubot_auto_trailer_desc">When a film\'s details open, a Trailer cut of it is built in the background</string>
+    <string name="utubot_auto_channels">Cuts for new videos of a channel</string>
+    <string name="utubot_auto_channels_desc">The cuts new videos of a channel get on their own, set in the web settings</string>
+    <string name="utubot_auto_channels_none">No rules yet. Set them in the web settings.</string>
     <string name="utubot_auto_cuts_desc">Turns on a director\'s cut that is already ready when the video opens</string>
     <string name="utubot_caption_storage">Caption storage</string>
     <string name="utubot_caption_storage_empty">No HQ captions are stored yet</string>

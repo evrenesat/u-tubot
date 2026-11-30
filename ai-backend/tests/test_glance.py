@@ -106,6 +106,7 @@ async def test_glance_prompt_text_and_budget():
         "cut-demo",
         "cut-highlights-5",
         "cut-skim-film",
+        "cut-trailer",
     }
 
 

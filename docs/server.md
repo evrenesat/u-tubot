@@ -518,6 +518,13 @@ every channel seen in their cut requests, with its current override and a `quick
 "follow the user" choice. Clearing it falls back to the user's choice, then the server default.
 Channel overrides belong to one user and need the video's `channel_id` (the clients send it with
 the video facts). `GET|PUT|DELETE /v1/cut-channels` edit them.
+`GET|PUT|DELETE /v1/cut-channels` edit them.
+
+Automatic cuts (UTB-521, `[cuts.auto]`): a film's Trailer when its details open on the TV (switch `cuts.auto_trailer`, default on) and the
+cut presets of a channel's rule for its new videos (web Settings, Director's cuts). They are background requests: they queue behind every
+cut a viewer asked for, give their model slot to a waiting viewer between two model calls, hold no build seat and do not count against
+`max_queued_per_user`. New videos are found when a device first shows them (a feed answer or an opened video), because the server never
+polls YouTube; `GET|PUT|DELETE /v1/auto-cuts/channels` edit the rules, `POST /v1/videos/{id}/auto-cuts` asks for a film's Trailer.
 
 - Requests are rows in `cut_requests` (`waiting` → `building`/`needs_transcript` → `ready`/
   `failed`, or `dismissed`); the phone queue is `GET /v1/cut-requests`, the TV long-polls

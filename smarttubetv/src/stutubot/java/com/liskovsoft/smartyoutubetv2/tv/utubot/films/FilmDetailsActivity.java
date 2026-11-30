@@ -29,6 +29,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Entry;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotAutoCuts;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStreamPick;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamLength;
@@ -527,6 +528,45 @@ public class FilmDetailsActivity extends Activity {
         if (anyCached && !mFocusEpisode) {
             mPlay.requestFocus();
         }
+
+        if (anyCached) {
+            askTrailer();
+        }
+    }
+
+    /**
+     * A film's details opened: the server builds its Trailer in the background (the switch in Settings, a film and not a series, once
+     * per release; the server decides). The release is the one Play would use; its length is the one the Cuts menu would state.
+     */
+    private void askTrailer() {
+        if (mItem == null || !UtubotAutoCuts.shouldAsk(UtubotAutoCuts.enabled(this), mItem.isSeries(), mItem.id)) {
+            return;
+        }
+
+        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
+        List<Stream> streams = new ArrayList<>(mStreams);
+        Stream chosen = mChosen;
+        String titleId = mItem.id;
+
+        mIo.execute(() -> {
+            try {
+                Stream pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesToPlaceholder, null);
+
+                if (pick == null) {
+                    UtubotAutoCuts.forget(titleId);
+                    return;
+                }
+
+                UtubotFilmPlay film = newFilm(pick);
+                film.setReleaseDurationMs(UtubotStreamLength.resolve(new UtubotStreamLength.Known(this).get(film.videoId()), pick.url,
+                        UtubotFilmsCatalog.runtimeMs(mItem.runtime), UtubotStreamLength.platformProbe()));
+                int queued = UtubotAutoCuts.askTrailer(this, Video.fromFilm(film));
+                Log.i(TAG, "Trailer asked for " + film.videoId() + ": " + queued + " queued");
+            } catch (Exception e) {
+                UtubotAutoCuts.forget(titleId);
+                Log.w(TAG, "Trailer request failed: " + e.getMessage());
+            }
+        });
     }
 
     /** The best stream that is cached; an uncached one is never chosen by itself */
