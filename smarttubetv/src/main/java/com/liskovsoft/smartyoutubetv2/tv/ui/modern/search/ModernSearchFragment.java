@@ -123,6 +123,9 @@ public class ModernSearchFragment extends Fragment implements SearchView {
         });
         mResults = new ModernRowsView(requireContext(), mPresenter, new SinglePresenterSelector(cardPresenter));
         ((FrameLayout) root.findViewById(R.id.modern_search_results)).addView(mResults);
+        // One compact card size for every YouTube row, so more kinds fit on one screen; posters keep theirs
+        mResults.setCompactTiles(getResources().getDimensionPixelSize(R.dimen.modern_search_tile_width),
+                getResources().getDimensionPixelSize(R.dimen.modern_search_tile_thumb_height));
         updateResultsFocusability();
 
         mMic = root.findViewById(R.id.modern_search_mic);
@@ -645,22 +648,20 @@ public class ModernSearchFragment extends Fragment implements SearchView {
             return;
         }
 
+        // The results come up under the box and the chips, which stay where they are: what was searched is always in sight
         float target = isInside(focused, mResults) ?
-                getResources().getDimension(R.dimen.modern_first_shelf_y) - getResources().getDimension(R.dimen.modern_search_results_top) : 0;
+                getResources().getDimension(R.dimen.modern_search_results_focused_top) - getResources().getDimension(R.dimen.modern_search_results_top) : 0;
 
         if (mPage.getTranslationY() != target) {
             mPage.animate().translationY(target).setDuration(ModernTheme.ANIM_SCROLL_MS).setInterpolator(ModernTheme.scrollInterpolator());
 
-            // Query panel makes room for the results
-            float alpha = target == 0 ? 1f : 0f;
-            for (View view : new View[] {mSuggestions, (View) mField.getParent()}) {
-                view.animate().alpha(alpha).setDuration(ModernTheme.ANIM_FAST_MS);
-            }
+            // The suggestions make room for the results
+            mSuggestions.animate().alpha(target == 0 ? 1f : 0f).setDuration(ModernTheme.ANIM_FAST_MS);
 
-            // The chips stay in sight over the results, at the height of the top bar, so the kind can be changed from there
-            float chipsShift = target == 0 ? 0 : -target + getResources().getDimension(R.dimen.modern_topbar_top)
-                    - getResources().getDimension(R.dimen.modern_search_chips_top);
-            mChips.animate().translationY(chipsShift).setDuration(ModernTheme.ANIM_SCROLL_MS).setInterpolator(ModernTheme.scrollInterpolator());
+            // The box and the chips are held at their place against the move of the page
+            for (View view : new View[] {(View) mField.getParent(), mChips}) {
+                view.animate().translationY(-target).setDuration(ModernTheme.ANIM_SCROLL_MS).setInterpolator(ModernTheme.scrollInterpolator());
+            }
         }
     }
 

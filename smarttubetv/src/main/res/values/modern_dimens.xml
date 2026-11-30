@@ -195,6 +195,10 @@
     <dimen name="modern_search_chip_padding">16dp</dimen>
     <dimen name="modern_search_chip_text">14sp</dimen>
     <dimen name="modern_search_chips_room">39dp</dimen>
+    <!-- Where the first shelf stands when the results have the focus (under the box and the chips), and the compact card of the results -->
+    <dimen name="modern_search_results_focused_top">122dp</dimen>
+    <dimen name="modern_search_tile_width">195dp</dimen>
+    <dimen name="modern_search_tile_thumb_height">109.7dp</dimen>
     <dimen name="modern_search_results_top">269.5dp</dimen>
     <dimen name="modern_search_results_height">459dp</dimen>
     <dimen name="modern_search_suggestion_height">33dp</dimen>
