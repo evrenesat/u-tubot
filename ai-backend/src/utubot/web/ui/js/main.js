@@ -15,6 +15,7 @@ import * as models from "./pages/models.js";
 import * as more from "./pages/more.js";
 import * as prompts from "./pages/prompts.js";
 import * as settings from "./pages/settings.js";
+import * as studio from "./pages/studio.js";
 import * as changelog from "./pages/changelog.js";
 import * as transcripts from "./pages/transcripts.js";
 import * as updates from "./pages/updates.js";
@@ -29,6 +30,7 @@ const ROUTES = [
   { path: "prompts", label: "Prompts", icon: "prompts", page: prompts, primary: true },
   { path: "filters", label: "Filters", icon: "filters", page: filtering, primary: true },
   { path: "captions", label: "Captions", icon: "captions", page: transcripts, primary: true },
+  { path: "studio", label: "Cut studio", icon: "cuts", page: studio, parent: "cuts", hidden: true },
   { path: "jobs", label: "Job", icon: "captions", page: job, parent: "captions", hidden: true },
   { path: "settings", label: "Settings", icon: "settings", page: settings, settingsOnly: true },
   { path: "tvs", label: "TVs", icon: "tv", page: devices },

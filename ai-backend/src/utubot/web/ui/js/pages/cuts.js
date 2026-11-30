@@ -206,6 +206,7 @@ function cutCard(req, reload) {
     req.prompt ? h("small", { class: "muted", text: "“" + req.prompt + "”" }) : null,
     req.state === "ready" && req.cut ? h("div", { class: "stack inset" }, keptLine(req.cut), partsList(req.cut)) : null,
     req.error ? h("small", { class: "bad", text: req.error }) : null,
+    req.state !== "waiting" && req.video_id ? h("a", { class: "studio-link", href: "#/studio/" + encodeURIComponent(req.video_id) + "/" + encodeURIComponent(req.id) }, "Open in the Cut studio") : null,
     cardActions(req, reload),
   );
 }
@@ -429,7 +430,7 @@ async function queue(view) {
     const builtins = await builtinPresetsCard().catch(() => null);
     mount(
       host,
-      h("h1", { class: "page-title", text: "Cuts" }),
+      h("div", { class: "row between" }, h("h1", { class: "page-title", text: "Cuts" }), h("a", { class: "btn sec", href: "#/studio" }, "Cut studio")),
       newCutCard((id) => {
         location.hash = "#/cuts/" + id;
       }),
@@ -789,6 +790,12 @@ async function sheet(view, requestId) {
       waitingSig = null;
       stopMic();
       mount(host, h("h1", { class: "page-title", text: "Cut" }), card(null, note(errorText(err), "bad"), h("a", { class: "btn sec", href: "#/cuts" }, h("span", { text: "Back to the queue" }))));
+      return;
+    }
+    // A cut that left "waiting" is read in the Cut studio: its steps, frames and model calls, live while it builds.
+    if (req.state !== "waiting" && req.video_id) {
+      stopped = true;
+      location.replace("#/studio/" + encodeURIComponent(req.video_id) + "/" + encodeURIComponent(req.id));
       return;
     }
     await loadPresets(req.video_id);

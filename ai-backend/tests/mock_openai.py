@@ -80,6 +80,8 @@ class MockOpenAI:
         # Cut answers: `cut_answers` entries are popped per cut call (a dict, or a callable that
         # receives (system, user) and returns the parsed answer object); `cut_answer` is the default.
         self.cut_answer: Any = None
+        # Text the mock returns as the model's reasoning (`reasoning_content`) with every answer.
+        self.reasoning: str | None = None
         self.cut_answers: list[Any] = []
         self.cut_calls: list[str] = []
         self.cut_followups: list[str] = []  # per cut call: the appended rejection text, or ""
@@ -132,6 +134,8 @@ class MockOpenAI:
             if self.empty_first > 0:
                 self.empty_first -= 1
                 message = {"role": "assistant", "content": "", "reasoning_content": "thinking..."}
+            if self.reasoning and message.get("content"):
+                message["reasoning_content"] = self.reasoning
             finish = self.finish_reason
             if self.length_first > 0:
                 self.length_first -= 1

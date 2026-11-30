@@ -51,6 +51,8 @@ from .inbox import KIND_CUT, InboxService, thumbnail_for
 from .llm import BACKGROUND, INTERACTIVE, LLMBusyError, LLMClient, LLMError
 from .media_archive import MediaArchive
 from .prompts import CUT_PRESET_INSTRUCTIONS, Prompt, PromptStore
+from .studio import RECORDER as STUDIO_RECORDER
+from .studio import Studio, step
 from .transcripts import (
     CAPTION_MANUAL,
     ROLLING_MIN_WORDS,
@@ -1449,6 +1451,7 @@ class CutService:
         # memory only, dropped when the build ends, never stored or logged.
         self._film_streams: dict[str, str] = {}
         self.engine = CutEngine(cfg.cuts, lambda: cuts_task(cfg), llm)
+        self.studio = Studio(cfg, db, self._meta)
         self._tasks: dict[str, asyncio.Task] = {}
         # One build in flight per cache key: a second request with the same key waits on the
         # leader's future instead of calling the model again (shared builds, plan v2).
@@ -3220,6 +3223,8 @@ class CutService:
         token = events.bind(trace)
         class_token = bind_class(row.get("klass"))
         model_token = CUT_MODEL.set(row.get("model") or None)
+        recorder = self.studio.begin(request_id, row["user"], row["video_id"])
+        recorder_token = STUDIO_RECORDER.set(recorder)
         klass = normalize_class(row.get("klass"))
         seat_taken = False
         background = bool(row.get("background"))
@@ -3263,6 +3268,7 @@ class CutService:
                 self._fail(request_id, row["job_id"], "The cut could not be built; try again.")
             finally:
                 CUT_MODEL.reset(model_token)
+                STUDIO_RECORDER.reset(recorder_token)
                 if yield_token is not None:
                     CUT_YIELD.reset(yield_token)
                 unbind_class(class_token)
@@ -3593,6 +3599,7 @@ class CutService:
         self, request_id: str, row: dict[str, Any], cache_key: str, doc: dict[str, Any]
     ) -> None:
         self._set_state(request_id, "ready", cut_key=cache_key, finished=True)
+        self.studio.finish(request_id, cache_key, row["video_id"])
         # A ready cut is an inbox result: the viewer can come back and start playing it. One the
         # server asked for by itself is not: it waits in the picker, it does not announce itself.
         if self.inbox is not None and not self.is_background(request_id):
@@ -4389,20 +4396,29 @@ class CutEngine:
             )
         cfg = self.cfg
         pause = CUT_YIELD.get()
+        if system == REDUCE_SYSTEM:
+            label = "Reduce: choose the final parts"
+        elif note:
+            label = "Map: " + note.splitlines()[0][:80]
+        else:
+            label = "Choose the parts"
+        if problem:
+            label += " (retry)"
         for attempt in range(cfg.model_busy_retries + 1):
             if pause is not None:
                 await pause()
             try:
-                return await self.llm.chat_json(
-                    task,
-                    messages,
-                    model=CUT_MODEL.get(),
-                    priority=BACKGROUND if pause is not None else INTERACTIVE,
-                    deadline_s=cfg.model_deadline_s,
-                    read_timeout_s=cfg.model_read_timeout_s,
-                    klass=klass,
-                    feature=task.feature,
-                )
+                with step(label):
+                    return await self.llm.chat_json(
+                        task,
+                        messages,
+                        model=CUT_MODEL.get(),
+                        priority=BACKGROUND if pause is not None else INTERACTIVE,
+                        deadline_s=cfg.model_deadline_s,
+                        read_timeout_s=cfg.model_read_timeout_s,
+                        klass=klass,
+                        feature=task.feature,
+                    )
             except LLMBusyError:
                 if attempt >= cfg.model_busy_retries:
                     raise

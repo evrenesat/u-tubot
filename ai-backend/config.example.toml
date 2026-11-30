@@ -302,6 +302,18 @@ max_tokens = 2000
 # the client re-validates with If-None-Match and gets 304 while nothing changed (offline-first, issue 146).
 # cache_max_age_s = 900          # how long the client may use the cached list before re-validating (15 min)
 
+# The cut studio (web "Cuts" > a video): what a build keeps so it can be read afterwards, as small thumbnails of the
+# frames the picture model saw and every model call (prompt, reasoning, answer). Deleted after `retention_days`.
+# [cuts.studio]
+# enabled = true
+# retention_days = 30
+# thumb_px = 192                   # width of a stored frame thumbnail
+# thumb_quality = 55               # JPEG quality of a thumbnail
+# message_head_chars = 6000        # a stored prompt keeps its system message whole, and this much of the user message ...
+# message_tail_chars = 1500        # ... plus this much of its end (the transcript lines between are left out)
+# max_answer_chars = 20000
+# max_reasoning_chars = 8000
+
 # The watched build. All defaults shown. It stores a small video copy (`<media>/watched`), samples
 # frames with ffmpeg, describes grids in one dedicated vision request at a time, then joins the
 # descriptions to the transcript units for the same editor model Quick uses. On a failure it offers
