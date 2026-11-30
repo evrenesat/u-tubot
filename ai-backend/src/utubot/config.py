@@ -1325,7 +1325,13 @@ def resolve_users(cfg: Config, declared: list[UserConfig]) -> list[UserConfig]:
             existing = users.get(entry["name"])
             if existing:
                 users[entry["name"]] = existing.model_copy(
-                    update={"token_sha256": entry.get("token_sha256") or existing.token_sha256}
+                    update={
+                        "token_sha256": entry.get("token_sha256") or existing.token_sha256,
+                        "user_budget_usd": entry.get("user_budget_usd", existing.user_budget_usd),
+                        "user_requests_per_min": entry.get(
+                            "user_requests_per_min", existing.user_requests_per_min
+                        ),
+                    }
                 )
             else:
                 users[entry["name"]] = UserConfig(**entry)

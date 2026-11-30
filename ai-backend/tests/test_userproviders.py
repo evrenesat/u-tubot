@@ -114,6 +114,43 @@ def test_per_user_limits_use_the_override_then_the_global():
     assert cfg.per_user_requests_per_min("nobody") == 100
 
 
+def test_a_users_toml_override_applies_to_a_user_declared_in_config(tmp_path):
+    from utubot.config import Config, UserConfig, resolve_users
+
+    cfg = Config()
+    cfg.usage.user_budget_usd = 10.0
+    cfg.usage.user_requests_per_min = 100
+    cfg.server.data_dir = str(tmp_path)
+    # alice is declared in config.toml (no per-user cap); users.toml adds one.
+    cfg.declared_users = [UserConfig(name="owner", admin=True), UserConfig(name="alice")]
+    (tmp_path / "users.toml").write_text(
+        '[[users]]\nname = "alice"\nuser_budget_usd = 0.5\nuser_requests_per_min = 3\n'
+    )
+    cfg.users = resolve_users(cfg, cfg.declared_users)
+    assert cfg.per_user_budget("alice") == 0.5
+    assert cfg.per_user_requests_per_min("alice") == 3
+    # the config.toml-only user still follows the global.
+    assert cfg.per_user_budget("owner") == 10.0
+    assert cfg.per_user_requests_per_min("owner") == 100
+
+
+def test_a_users_toml_override_defaults_to_the_declared_value_when_omitted(tmp_path):
+    from utubot.config import Config, UserConfig, resolve_users
+
+    cfg = Config()
+    cfg.usage.user_budget_usd = 10.0
+    cfg.server.data_dir = str(tmp_path)
+    # alice carries a per-user budget from config.toml; users.toml only adds a request cap.
+    cfg.declared_users = [UserConfig(name="alice", user_budget_usd=2.0)]
+    (tmp_path / "users.toml").write_text('[[users]]\nname = "alice"\nuser_requests_per_min = 7\n')
+    cfg.users = resolve_users(cfg, cfg.declared_users)
+    alice = next(u for u in cfg.users if u.name == "alice")
+    assert alice.user_budget_usd == 2.0
+    assert alice.user_requests_per_min == 7
+    assert cfg.per_user_budget("alice") == 2.0
+    assert cfg.per_user_requests_per_min("alice") == 7
+
+
 # --- per-request context -------------------------------------------------------------------
 
 
