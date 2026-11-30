@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 
-from tests.conftest import anon_client
+from tests.conftest import OTHER_TOKEN, anon_client
+from utubot import secretstore as ss
 from utubot.db import Database
 from utubot.llm import INTERACTIVE
 from utubot.userproviders import (
@@ -85,6 +88,67 @@ def test_list_reports_which_users_have_an_upstream():
     assert sorted(ups.list()) == ["owner", "partner"]
     ups.remove("partner")
     assert ups.list() == ["owner"]
+
+
+# --- per-user limits -----------------------------------------------------------------------
+
+
+def test_per_user_limits_use_the_override_then_the_global():
+    from utubot.config import Config, UserConfig
+
+    cfg = Config()
+    cfg.usage.user_budget_usd = 10.0
+    cfg.usage.user_requests_per_min = 100
+    cfg.users = [
+        UserConfig(name="owner", admin=True),  # no override -> the global value
+        UserConfig(name="limited", user_budget_usd=1.0, user_requests_per_min=5),  # their own cap
+    ]
+    # an override wins over the global ceiling
+    assert cfg.per_user_budget("limited") == 1.0
+    assert cfg.per_user_requests_per_min("limited") == 5
+    # a user with no override falls back to the server-wide value
+    assert cfg.per_user_budget("owner") == 10.0
+    assert cfg.per_user_requests_per_min("owner") == 100
+    # an unknown or anonymous name also falls back to the global
+    assert cfg.per_user_budget(None) == 10.0
+    assert cfg.per_user_requests_per_min("nobody") == 100
+
+
+def test_a_users_toml_override_applies_to_a_user_declared_in_config(tmp_path):
+    from utubot.config import Config, UserConfig, resolve_users
+
+    cfg = Config()
+    cfg.usage.user_budget_usd = 10.0
+    cfg.usage.user_requests_per_min = 100
+    cfg.server.data_dir = str(tmp_path)
+    # alice is declared in config.toml (no per-user cap); users.toml adds one.
+    cfg.declared_users = [UserConfig(name="owner", admin=True), UserConfig(name="alice")]
+    (tmp_path / "users.toml").write_text(
+        '[[users]]\nname = "alice"\nuser_budget_usd = 0.5\nuser_requests_per_min = 3\n'
+    )
+    cfg.users = resolve_users(cfg, cfg.declared_users)
+    assert cfg.per_user_budget("alice") == 0.5
+    assert cfg.per_user_requests_per_min("alice") == 3
+    # the config.toml-only user still follows the global.
+    assert cfg.per_user_budget("owner") == 10.0
+    assert cfg.per_user_requests_per_min("owner") == 100
+
+
+def test_a_users_toml_override_defaults_to_the_declared_value_when_omitted(tmp_path):
+    from utubot.config import Config, UserConfig, resolve_users
+
+    cfg = Config()
+    cfg.usage.user_budget_usd = 10.0
+    cfg.server.data_dir = str(tmp_path)
+    # alice carries a per-user budget from config.toml; users.toml only adds a request cap.
+    cfg.declared_users = [UserConfig(name="alice", user_budget_usd=2.0)]
+    (tmp_path / "users.toml").write_text('[[users]]\nname = "alice"\nuser_requests_per_min = 7\n')
+    cfg.users = resolve_users(cfg, cfg.declared_users)
+    alice = next(u for u in cfg.users if u.name == "alice")
+    assert alice.user_budget_usd == 2.0
+    assert alice.user_requests_per_min == 7
+    assert cfg.per_user_budget("alice") == 2.0
+    assert cfg.per_user_requests_per_min("alice") == 7
 
 
 # --- per-request context -------------------------------------------------------------------
@@ -348,3 +412,239 @@ def test_own_upstreams_get_one_limiter_per_user(env):
     finally:
         unbind_call(t2)
     assert a is not b
+
+
+# --- per-user limits on the routes ---------------------------------------------------------
+
+
+async def test_a_user_override_caps_that_user_when_the_global_is_higher(env):
+    # the global cap is generous; partner carries a lower per-user override from users.toml
+    env.cfg.usage.user_requests_per_min = 100
+    env.cfg.users = [
+        u.model_copy(update={"user_requests_per_min": 1}) if u.name == "partner" else u
+        for u in env.cfg.users
+    ]
+    partner = httpx.AsyncClient(
+        transport=env.client._transport,
+        base_url="http://utubot",
+        headers={"Authorization": f"Bearer {OTHER_TOKEN}"},
+    )
+    try:
+        assert (await partner.get("/v1/me")).status_code == 200
+        assert (await partner.get("/v1/me")).status_code == 429  # over their own override
+    finally:
+        await partner.aclose()
+    # the owner, on the global cap, is not affected by partner's override
+    assert (await env.client.get("/v1/me")).status_code == 200
+
+
+# --- admin usage over the window -----------------------------------------------------------
+
+
+async def test_admin_users_report_usage_over_the_window(env):
+    two_days_ago = (datetime.now(UTC) - timedelta(days=2)).strftime("%Y-%m-%d")
+    env.svc.db.execute(
+        "INSERT INTO user_usage(user,day,cost,calls) VALUES('owner',?,0.5,2)",
+        [two_days_ago],
+    )
+    users = {u["name"]: u for u in (await env.client.get("/v1/admin/users")).json()["users"]}
+    owner = users["owner"]
+    # today's usage is still reported separately
+    assert owner["usage"] == {"cost": 0, "calls": 0, "day": PerUserUsage.today()}
+    # usage from two days ago is reported over the admin window (7 days)
+    assert owner["usage_window"]["cost"] == 0.5
+    assert owner["usage_window"]["calls"] == 2
+    assert owner["usage_window"]["user"] == "owner"
+
+
+# --- own-provider base url guard -----------------------------------------------------------
+
+
+async def test_a_non_admin_cannot_set_a_private_base_url(env):
+    partner = httpx.AsyncClient(
+        transport=env.client._transport,
+        base_url="http://utubot",
+        headers={"Authorization": f"Bearer {OTHER_TOKEN}"},
+    )
+    try:
+        r = await partner.put(
+            "/v1/me/provider",
+            json={"base_url": "http://127.0.0.1:8000/v1", "api_key": "pk-partner"},
+        )
+        assert r.status_code == 400
+        # nothing was stored for the refused address
+        assert (await partner.get("/v1/me/provider")).json() == {"configured": False}
+    finally:
+        await partner.aclose()
+
+
+async def test_an_admin_may_set_a_private_base_url(env):
+    # the admin is exempt from the SSRF guard, so a LAN address is accepted
+    r = await env.client.put(
+        "/v1/me/provider",
+        json={"base_url": "http://127.0.0.1:8000/v1", "api_key": "pk-owner"},
+    )
+    assert r.status_code == 200
+    assert (await env.client.get("/v1/me/provider")).json()["host"] == "http://127.0.0.1:8000"
+
+
+async def test_a_non_admin_may_set_a_public_base_url(env):
+    # a public literal IP is allowed for a non-admin: no DNS is touched for a literal IP
+    partner = httpx.AsyncClient(
+        transport=env.client._transport,
+        base_url="http://utubot",
+        headers={"Authorization": f"Bearer {OTHER_TOKEN}"},
+    )
+    try:
+        r = await partner.put(
+            "/v1/me/provider",
+            json={"base_url": "http://93.184.216.34/v1", "api_key": "pk-partner"},
+        )
+        assert r.status_code == 200
+        assert (await partner.get("/v1/me/provider")).json()["host"] == "http://93.184.216.34"
+    finally:
+        await partner.aclose()
+
+
+async def test_assert_not_private_rejects_a_hostname_that_resolves_private():
+    from utubot.urlguard import UrlRejected, assert_not_private
+
+    async def resolver(host, port):
+        return ["192.168.1.10"]
+
+    with pytest.raises(UrlRejected):
+        await assert_not_private("https://lan.example/v1", resolver=resolver)
+
+
+async def test_assert_not_private_allows_a_public_hostname():
+    from utubot.urlguard import assert_not_private
+
+    async def resolver(host, port):
+        return ["93.184.216.34"]
+
+    # must not raise for a public resolution
+    await assert_not_private("https://example.com/v1", resolver=resolver)
+
+
+# --- the bound user on a claimed job -------------------------------------------------------
+
+
+async def test_a_claimed_job_runs_with_its_user_bound(env):
+    # partner stores their own upstream, then asks for a transcript
+    env.svc.user_providers.set("partner", "https://user-models.example.com/v1", "pk-partner")
+    env.svc.jobs.enqueue_transcript("partner", VID, None)
+    # capture the bound user/provider while the runner runs
+    captured: dict = {}
+
+    async def spy(job):
+        captured["user"] = current_user()
+        captured["provider"] = current_user_provider()
+
+    env.svc.jobs._run_transcript = spy
+    assert await env.svc.jobs.run_one() is True
+    # the job ran as partner, on partner's own upstream, not the server default
+    assert captured["user"] == "partner"
+    assert captured["provider"] == UserProvider("https://user-models.example.com/v1", "pk-partner")
+
+
+async def test_a_claimed_job_without_its_user_runs_on_the_server_default(env):
+    # a job with no owner of its own (none stored) still runs, on the server default
+    env.svc.jobs.enqueue_transcript("partner", VID, None)
+    captured: dict = {}
+
+    async def spy(job):
+        captured["user"] = current_user()
+        captured["provider"] = current_user_provider()
+
+    env.svc.jobs._run_transcript = spy
+    assert await env.svc.jobs.run_one() is True
+    assert captured["user"] == "partner"
+    assert captured["provider"] is None  # no own upstream -> the server default upstream
+
+
+# --- an unreadable key on rotation does not crash the worker or a request ----------------
+
+
+def _keyed_store(env, key_b64):
+    """Point the running service's secret store at `key_b64` (a base64 master key)."""
+    env.svc.user_providers._store = ss.SecretStore(env.svc.db, ss.parse_master_key(key_b64))
+
+
+async def test_a_claimed_job_with_an_unreadable_key_runs_on_the_server_default(env):
+    # a master key is set, partner stores a key, then the key is rotated so the stored value no
+    # longer decrypts: the claimed job must not crash the worker, it runs on the server default
+    # upstream and is still bound to partner for the budget
+    _keyed_store(env, ss.new_master_key())
+    env.svc.user_providers.set("partner", "https://user-models.example.com/v1", "pk-partner")
+    _keyed_store(env, ss.new_master_key())  # rotated at rest: the stored value no longer decrypts
+    env.svc.jobs.enqueue_transcript("partner", VID, None)
+    captured: dict = {}
+
+    async def spy(job):
+        captured["user"] = current_user()
+        captured["provider"] = current_user_provider()
+
+    env.svc.jobs._run_transcript = spy
+    assert await env.svc.jobs.run_one() is True  # the worker survives the unreadable key
+    assert captured["user"] == "partner"
+    assert captured["provider"] is None  # unreadable key -> server default, still bound to partner
+
+
+async def test_a_request_does_not_500_when_the_stored_key_cannot_be_decrypted(env):
+    # a master key set, partner stores an own upstream, then the key is rotated: an authenticated
+    # request must not 500, the unreadable key is treated as "no own upstream"
+    _keyed_store(env, ss.new_master_key())
+    env.svc.user_providers.set("partner", "https://user-models.example.com/v1", "pk-partner")
+    _keyed_store(env, ss.new_master_key())
+    partner = httpx.AsyncClient(
+        transport=env.client._transport,
+        base_url="http://utubot",
+        headers={"Authorization": f"Bearer {OTHER_TOKEN}"},
+    )
+    try:
+        assert (await partner.get("/v1/me")).status_code == 200
+    finally:
+        await partner.aclose()
+
+
+async def test_describe_user_does_not_raise_on_an_unreadable_key(env):
+    # describe only shows the host and key fingerprint (never the key), so a rotated secret is
+    # not a problem there
+    _keyed_store(env, ss.new_master_key())
+    env.svc.user_providers.set("partner", "https://user-models.example.com/v1", "pk-partner")
+    _keyed_store(env, ss.new_master_key())
+    doc = env.svc.webauth.describe_user("partner")
+    assert doc["provider"] == {
+        "host": "https://user-models.example.com",
+        "key_sha256": _sha("pk-partner")[:KEY_HASH_PREFIX],
+    }
+
+
+# --- usage_window on the user view -------------------------------------------------------
+
+
+async def test_describe_user_reports_usage_over_the_window(env):
+    two_days_ago = (datetime.now(UTC) - timedelta(days=2)).strftime("%Y-%m-%d")
+    env.svc.db.execute(
+        "INSERT INTO user_usage(user,day,cost,calls) VALUES('owner',?,0.5,2)",
+        [two_days_ago],
+    )
+    doc = env.svc.webauth.describe_user("owner")
+    assert doc["usage_window"] == {"cost": 0.5, "calls": 2}
+
+
+# --- the admin window is exactly window_days calendar days -----------------------------
+
+
+def test_for_admin_and_user_window_cover_exactly_the_window_days():
+    db = Database(":memory:")
+    usage = PerUserUsage(db)
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%d")
+    week_ago = (datetime.now(UTC) - timedelta(days=7)).strftime("%Y-%m-%d")
+    db.execute("INSERT INTO user_usage(user,day,cost,calls) VALUES('u',?,1.0,1)", [week_ago])
+    db.execute("INSERT INTO user_usage(user,day,cost,calls) VALUES('u',?,2.0,2)", [yesterday])
+    # the window is exactly 7 days (today + the 6 before): week_ago is outside, yesterday inside
+    row = {r["user"]: r for r in usage.for_admin(7)}["u"]
+    assert row["cost"] == 2.0
+    assert row["calls"] == 2
+    assert usage.for_user_window("u", 7) == {"cost": 2.0, "calls": 2}
