@@ -5,6 +5,14 @@
 - Failover and load balancing between the Mac Whisper and the XTX Nemotron engines live in modelgate (alias `stt`, Mac first, spill to XTX); see modelgate PR 28.
 - Tests: `tests/test_speech.py` (choice sent, default, unlisted refused, reset, list, older modelgate), `tests/js/settings.test.mjs` (`backendOptions`).
 
+## 2026-11-29 (cut requests are saved on the TV and sent in the background, #378 part 2)
+
+- Choosing a cut preset no longer waits for the server. `UtubotMenu.startPresetRequest` saves the request in `UtubotCutOutbox` (SharedPreferences `utubot_cut_outbox`, one item per video, preset, mode and force, so a second press is the same request), shows "Requested, sending..." at once and the row of the picker says the same.
+- `UtubotCutOutbox` sends in the background on one daemon thread. A try that fails (connection, 5xx, 401, 408, 429) is repeated after 5 s, then 15 s, 45 s, ... up to 5 min. The list is read again after an app restart (`UtubotCutNotices.install` and a connection change kick the sender). An item leaves only when the backend confirms it, or answers a client error asking again cannot change (other 4xx): it then stays with the reason, the row says "Not sent: <reason>. Press to ask again." and a press asks again. At most 50 items, refused ones dropped first.
+- Delivery goes through the existing path (`UtubotManager.cutRequested`, `UtubotCutNotices.ordered`), so the cut-ready notice and the settings long poll tell the viewer when the cut is ready, with or without the menu open; an open picker redraws.
+- Not covered: describe-on-phone, voice, rebuild and adjust requests still send directly (they need the answer at once: a QR code, a spoken prompt). TV only for now: the extension has no picker outbox; recorded in the parity matrix as a follow-up.
+- Tests: `UtubotCutOutboxTest` (saved and sent, one request per press, retry with growing pauses, kept over a restart with the film's facts, a client error kept with its reason and asked again on a press, the retry rules, row lookup, the background sender). Emulator: see below.
+- Emulator (x86 TV image, classic skin, uid nobody, loopback-only firewall rules already in place and left as found, real local ai-backend of this branch with a dummy `[llm.cuts]` alias, film mock and add-on stub): backend stopped, Cuts > Highlights in 5 min saved the request and the row said "Requested, sending..." at once; the app was force-stopped and started again with the backend still down (saved item kept, 3 failed tries); starting the backend delivered it (`POST /v1/videos/<id>/cuts` 200) and the saved list was empty. Before that, with a backend that had no cut model, the answer 409 stayed on the item as its reason. Screenshots: `/tmp/utubot-films/outbox/shots/`.
 ## 2026-11-29 (film cut menu: one id definition, the menu opens at once, #378)
 ## 2026-11-29 (one-press stream question, a sensible default stream, #377)
 

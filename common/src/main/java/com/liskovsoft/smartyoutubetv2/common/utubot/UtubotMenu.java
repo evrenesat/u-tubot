@@ -434,6 +434,11 @@ public final class UtubotMenu {
                 ? R.string.utubot_cut_mode_watched : R.string.utubot_cut_mode_quick);
     }
 
+    @Nullable
+    private static String selectedModeOrNull() {
+        return sCutMode;
+    }
+
     private static String selectedMode(CutList cuts) {
         if (sCutMode != null) {
             return sCutMode;
@@ -506,6 +511,12 @@ public final class UtubotMenu {
      */
     private static String stateText(Context context, CutPreset preset, @Nullable UtubotCutController controller, Video video) {
         boolean film = video.isFilm();
+        UtubotCutOutbox.Item kept = UtubotCutOutbox.instance(context).find(video.videoId, preset.id, selectedModeOrNull());
+
+        if (kept != null && !preset.isReady()) {
+            return kept.isFailed() ? context.getString(R.string.utubot_cut_not_sent, kept.error())
+                    : context.getString(R.string.utubot_cut_requested_sending);
+        }
 
         if (preset.isReady()) {
             String length = context.getString(R.string.utubot_cut_state_ready_length,
@@ -671,6 +682,12 @@ public final class UtubotMenu {
             return;
         }
 
+        UtubotCutOutbox.Item kept = UtubotCutOutbox.instance(context).find(video.videoId, preset.id, selectedModeOrNull());
+
+        if (kept != null && !kept.isFailed()) {
+            return; // saved and on its way: the state is the information
+        }
+
         if (!force && !preset.canRequest()) {
             return; // waiting or building without force: the state is the information; nothing to do
         }
@@ -683,25 +700,14 @@ public final class UtubotMenu {
      */
     private static void startPresetRequest(Context context, Video video, String presetId, String mode, CutList cuts,
                                            boolean force) {
-        RxHelper.disposeActions(sAction);
-        sAction = UtubotManager.instance(context).requestCutObserve(video.videoId, presetId, null, false, UtubotMeta.from(video), mode, force)
-                .observeOn(AndroidSchedulers.mainThread())
-                .subscribe(request -> {
-                    if (CutMode.WATCHED.equals(mode)) {
-                        long eta = cuts.mode(CutMode.WATCHED) != null ? cuts.mode(CutMode.WATCHED).etaSec : UtubotModels.UNKNOWN;
-                        MessageHelpers.showMessage(context, eta > 0
-                                ? context.getString(R.string.utubot_cut_watched_started, formatClock(eta))
-                                : context.getString(R.string.utubot_cut_watched_started_plain));
-                    } else {
-                        MessageHelpers.showMessage(context, context.getString(R.string.utubot_cut_state_building));
-                    }
-                    UtubotManager.instance(context).cutRequested(video.videoId, request.id, request.state);
+        // Saved on the device at once and sent in the background (retried, kept over a restart): the menu never waits for the server
+        UtubotCutOutbox.instance(context).enqueue(new UtubotCutOutbox.Item(video.videoId, presetId, null, mode, force, video.getTitle(),
+                UtubotMeta.from(video), System.currentTimeMillis()), System.currentTimeMillis());
+        MessageHelpers.showMessage(context, context.getString(R.string.utubot_cut_requested_sending));
 
-                    if (UtubotCutWatcher.isPending(request.state)) {
-                        UtubotCutNotices.instance(context).ordered(request.id, video.videoId, video.getTitle());
-                    }
-                }, error -> MessageHelpers.showLongMessage(context,
-                        context.getString(R.string.utubot_cut_failed, describeError(context, error))));
+        if (isCutsMenuOpen(video.videoId)) {
+            showCutsDialog(context, video, cuts, force);
+        }
     }
 
     /**
