@@ -33,10 +33,13 @@ public class FilmCachePolicyTest {
     }
 
     @Test
-    public void theCapOfInternalStorageIsSmaller() {
-        assertEquals(100 * GIB, FilmCacheLimits.capBytes(true, 100));
-        assertEquals(FilmCacheLimits.INTERNAL_MAX_CAP_BYTES, FilmCacheLimits.capBytes(false, 100));
-        assertEquals(GIB, FilmCacheLimits.capBytes(false, 1));
+    public void theInternalBufferIsAShareOfTheFreeSpaceBetweenAFloorAndACeiling() {
+        assertEquals(100 * GIB, FilmCacheLimits.removableCapBytes(100));
+        assertEquals("15 % of 40 GB", 6 * GIB, FilmCacheLimits.internalCapBytes(40 * GIB));
+        assertEquals("15 % of 50 GB", 15 * GIB / 2, FilmCacheLimits.internalCapBytes(50 * GIB));
+        assertEquals("ceiling", 8 * GIB, FilmCacheLimits.internalCapBytes(400 * GIB));
+        assertEquals("floor", 6 * GIB, FilmCacheLimits.internalCapBytes(10 * GIB));
+        assertEquals(75 * GIB, FilmCacheLimits.windowBytes(100 * GIB));
     }
 
     @Test

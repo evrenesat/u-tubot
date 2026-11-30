@@ -34,6 +34,8 @@ public final class FilmCacheSession {
     private static final String TAG = FilmCacheSession.class.getSimpleName();
     /** Fetched in one go: a span of the cache, and the unit the downloader gives way to the player in */
     public static final long CHUNK_BYTES = 16L * 1024 * 1024;
+    /** A move of the playhead longer than a second of play is a seek */
+    private static final long SEEK_MS = 10_000;
     private static final long IDLE_SLEEP_MS = 400;
     private static final long DONE_SLEEP_MS = 2_000;
     private static final int MAX_LINK_ERRORS = 5;
@@ -78,6 +80,7 @@ public final class FilmCacheSession {
     private volatile long mSizeBytes;
     private volatile List<long[]> mKeptMs;
     private Thread mThread;
+    private long mTouchedAtMs = -1;
     private long mLastLogMs;
     private long mLastHitBytes;
     private long mLastPlayerBytes;
@@ -128,6 +131,28 @@ public final class FilmCacheSession {
     public void setKeptMs(@Nullable List<long[]> keptMs) {
         mKeptMs = keptMs == null || keptMs.isEmpty() ? null : new ArrayList<>(keptMs);
         mAbort.set(true);
+        touch(); // a cut build or change is a use of the film
+    }
+
+    /** Marks every cached span of the film as used now: the least recently used film is the one evicted first */
+    void touch() {
+        mOwner.background(() -> {
+            if (mClosed) {
+                return;
+            }
+
+            for (CacheSpan span : new ArrayList<>(mState.cache.getCachedSpans(mKeys.key()))) {
+                try {
+                    CacheSpan touched = mState.cache.startReadWriteNonBlocking(mKeys.key(), span.position); // touches a cached span
+
+                    if (touched != null && !touched.isCached) {
+                        mState.cache.releaseHoleSpan(touched); // evicted meanwhile: nothing to lock
+                    }
+                } catch (com.google.android.exoplayer2.upstream.cache.Cache.CacheException e) {
+                    return;
+                }
+            }
+        });
     }
 
     /** "Wait and play": the downloader has the link until {@link #stopWaiting} */
@@ -151,6 +176,15 @@ public final class FilmCacheSession {
     public void update(long positionMs, long durationMs, long bufferedMs, boolean playWhenReady) {
         if (mClosed) {
             return;
+        }
+
+        if (mTouchedAtMs >= 0 && Math.abs(positionMs - mPositionMs) > SEEK_MS) {
+            touch(); // a seek is a use
+        }
+
+        if (mTouchedAtMs < 0) {
+            mTouchedAtMs = 0;
+            touch(); // a play is a use
         }
 
         mPositionMs = positionMs;
@@ -395,7 +429,7 @@ public final class FilmCacheSession {
         boolean fits = FilmCacheLimits.fitsWhole(size, cap);
         List<long[]> ranges = FilmCacheOrder.order(size, mDurationMs, origin, mKeptMs, fits);
 
-        return fits ? ranges : FilmCacheOrder.truncate(ranges, Math.max(CHUNK_BYTES, cap / 2));
+        return fits ? ranges : FilmCacheOrder.truncate(ranges, Math.max(CHUNK_BYTES, FilmCacheLimits.windowBytes(cap)));
     }
 
     /** What is already cached of the film that must stay: the chunk fits next to it, the other films give way */

@@ -39,9 +39,11 @@ public final class FilmCache {
         final PinnedLruEvictor evictor;
         final FilmCacheStorage.Location location;
         final long capBytes;
+        final int settingGb;
         volatile boolean broken;
 
-        State(SimpleCache cache, PinnedLruEvictor evictor, FilmCacheStorage.Location location, long capBytes) {
+        State(SimpleCache cache, PinnedLruEvictor evictor, FilmCacheStorage.Location location, long capBytes, int settingGb) {
+            this.settingGb = settingGb;
             this.cache = cache;
             this.evictor = evictor;
             this.location = location;
@@ -171,7 +173,7 @@ public final class FilmCache {
         if (state == null) {
             FilmCacheStorage.Location location = FilmCacheStorage.choose(mContext);
             return new Usage(location.removable, location.dir.getParentFile().getPath(), 0,
-                    FilmCacheLimits.capBytes(location.removable, UtubotSettings.instance(mContext).getFilmCacheGb()), false);
+                    location.removable ? FilmCacheLimits.removableCapBytes(UtubotSettings.instance(mContext).getFilmCacheGb()) : FilmCacheLimits.internalCapBytes(location.dir.getParentFile().getUsableSpace()), false);
         }
 
         return new Usage(state.location.removable, state.location.dir.getParentFile().getPath(), state.evictor.usedBytes(), state.capBytes, !state.broken);
@@ -296,11 +298,14 @@ public final class FilmCache {
         }
 
         FilmCacheStorage.Location location = FilmCacheStorage.choose(mContext);
-        long cap = FilmCacheLimits.capBytes(location.removable, settings.getFilmCacheGb());
+        int gb = settings.getFilmCacheGb();
 
-        if (state != null && !state.broken && state.location.equals(location) && state.capBytes == cap && volumeOk(state)) {
+        // the internal cap follows the free space of the day it was opened: it is not reopened for every change of free space
+        if (state != null && !state.broken && state.location.equals(location) && (!location.removable || state.settingGb == gb) && volumeOk(state)) {
             return;
         }
+
+        long cap = location.removable ? FilmCacheLimits.removableCapBytes(gb) : FilmCacheLimits.internalCapBytes(internalFreeBytes(location, state));
 
         release(state);
 
@@ -311,7 +316,7 @@ public final class FilmCache {
 
             State[] holder = new State[1];
             PinnedLruEvictor evictor = new PinnedLruEvictor(() -> maxBytes(holder[0]), mGuard);
-            holder[0] = new State(new SimpleCache(location.dir, evictor), evictor, location, cap);
+            holder[0] = new State(new SimpleCache(location.dir, evictor), evictor, location, cap, gb);
             mState = holder[0];
             UtubotPlayerLog.event("film.cache.open", (location.removable ? "removable" : "internal") + " capGb=" + cap / FilmCacheLimits.GIB);
         } catch (Throwable e) {
@@ -319,6 +324,18 @@ public final class FilmCache {
             UtubotPlayerLog.event("film.cache.open.failed", e.getClass().getSimpleName());
             mState = null;
         }
+    }
+
+    /** What the internal volume could give the cache: its free space and what the cache holds now */
+    private static long internalFreeBytes(FilmCacheStorage.Location location, @Nullable State state) {
+        File parent = location.dir.getParentFile();
+
+        return (parent != null ? parent.getUsableSpace() : 0) + (state != null ? state.evictor.usedBytes() : 0);
+    }
+
+    /** Runs a job that must not hold the player's thread */
+    void background(Runnable job) {
+        mWorker.execute(job);
     }
 
     private static long maxBytes(@Nullable State state) {
