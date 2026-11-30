@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+// The skill model: a skill is a typed task, declared in code as one frozen record (ai/COMPANION_PLAN.md,
+// section 6.4). There is no plugin loader and no DSL; registering a skill is adding a record to the
+// registry. GET /v1/companion/skills returns the public view of each skill so every client shows the
+// same buttons. proto3 has no dataclass, so these messages describe the same fields.
+package utubot.companion.v1;
+
+// Skill is the public view returned by GET /v1/companion/skills. `input` is "none" | "optional" |
+// "required"; `result` is the result type; `cost` is "instant" | "confirm".
+message Skill {
+  string id = 1;
+  string title = 2;
+  int32 version = 3;
+  string input = 4; // none | optional | required
+  ContextNeeds context = 5;
+  repeated string steps = 6; // need_context, gather, answer, report (ask_owner when the skill asks)
+  string result = 7; // text | text_with_sources | video_list | started | none
+  string report_screen = 8; // banner | card | side_panel | fullscreen
+  string report_controller = 9; // text
+  bool report_inbox = 10;
+  string cost = 11; // instant | confirm
+  string prompt_key = 12;
+}
+
+// ContextNeeds says which parts of a snapshot a skill can use. `screen_optional` is true when the
+// skill can answer without the screen at all (the answer says what it could not see).
+message ContextNeeds {
+  bool screen = 1;
+  bool playback = 2;
+  bool search = 3;
+  bool visible = 4;
+  bool recent = 5;
+  bool screen_optional = 6;
+  int32 transcript_window_s = 7; // 90 default; the transcript window around the position
+}

@@ -194,12 +194,11 @@ class CompanionStore:
         return {"status": "accepted", "task_id": envelope.task_id}
 
     def _record_receipt(self, conn, device_key, user, envelope: Any, now: float) -> dict[str, Any]:
-        # A receipt confirms a card or question left a screen. It is recorded but a lost one costs
-        # nothing: the task already reached a terminal state and the result is on the Tasks page.
+        # A receipt confirms a card or question left a screen. It is idempotent like every other
+        # message (companion_seen keyed by (device_key, msg_id)); recording it is all this does.
         conn.execute(
-            "INSERT INTO companion_seen(device_key,msg_id,answer_json,at) VALUES(?,?,?,?) "
-            "WHERE NOT EXISTS (SELECT 1 FROM companion_requests WHERE question_id=?)",
-            [device_key, envelope.msg_id, json.dumps({"state": envelope.receipt.state}), now, envelope.task_id],
+            "INSERT INTO companion_seen(device_key,msg_id,answer_json,at) VALUES(?,?,?,?)",
+            [device_key, envelope.msg_id, json.dumps({"state": envelope.receipt.state, "task_id": envelope.task_id}), now],
         )
         return {"status": "accepted"}
 

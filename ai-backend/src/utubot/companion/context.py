@@ -28,6 +28,7 @@ def build_snapshot(
     recent: list[dict[str, Any]] | None = None,
     recent_searches: list[str] | None = None,
     allow_frame: bool = False,
+    allow_history: bool = False,
     max_visible: int = 24,
     max_recent: int = 12,
     max_recent_searches: int = 12,

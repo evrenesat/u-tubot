@@ -1,0 +1,59 @@
+syntax = "proto3";
+
+// The companion task lane message definitions (ai/COMPANION_PLAN.md, section 4).
+//
+// This is the single definition of every message the phone, the TV, the web page and the Go live
+// server share. The wire encoding is proto3 JSON (application/json, field names in snake_case,
+// preserving_proto_field_name): the phone page and the TV app read JSON with what they have. Binary
+// (application/x-protobuf) is a later switch by Content-Type, with no change to these definitions.
+//
+// Compatibility rule: fields are only ever added; numbers are never reused; an unknown field or an
+// unknown event `type` is ignored by every side. Generated code is committed for Python only in
+// step 1 (a CI check that regeneration is a no-op); the other clients keep hand-written parsers
+// held to the same definition by the golden fixtures in proto/fixtures/companion/.
+package utubot.companion.v1;
+
+import "task.proto";
+import "context.proto";
+import "skill.proto";
+import "show.proto";
+
+// Envelope is device to server: one device sends a batch of them through POST /v1/companion/messages.
+// `msg_id` is the idempotency key (a ULID made by the sender); the server records (device_key,
+// msg_id) and applies the effect once. `type` selects which member of `body` is set.
+message Envelope {
+  string msg_id = 1; // ULID made by the sender; the idempotency key
+  string type = 2; // "task.create", "context.snapshot", "question.answer", "receipt", "task.cancel"
+  string task_id = 3; // empty for task.create (the server answers with it); set for the rest
+  int64 sent_at_ms = 4; // sender's clock, informational
+
+  oneof body {
+    TaskCreate task_create = 10;
+    ContextSnapshot context_snapshot = 11;
+    QuestionAnswer question_answer = 12;
+    Receipt receipt = 13;
+    TaskCancel task_cancel = 14;
+  }
+}
+
+// Event is server to device: every task change appends one row to companion_events, and a device
+// reads the events for itself from its own cursor (after). `seq` is the per-server order; within a
+// user the order is by seq. `audience` selects who receives it: "all", "device:<id>", "role:screen"
+// or "role:controller". `needs_receipt` marks a card or a question the sender must confirm.
+message Event {
+  int64 seq = 1; // per-server increasing number; order within a user is by seq
+  string type = 2; // "task.state", "context.request", "task.question", "task.result", "show", "reset"
+  string task_id = 3;
+  string audience = 4; // "all", "device:<id>", "role:screen", "role:controller"
+  int64 created_at_ms = 5;
+  int64 expires_at_ms = 6; // 0 = never; a device drops an expired event without showing it
+  bool needs_receipt = 7;
+
+  oneof body {
+    TaskState task_state = 10;
+    ContextRequest context_request = 11;
+    Question question = 12;
+    TaskResult task_result = 13;
+    Show show = 14;
+  }
+}

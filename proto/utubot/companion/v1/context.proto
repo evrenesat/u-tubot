@@ -1,0 +1,93 @@
+syntax = "proto3";
+
+// The screen/context snapshot a TV builds on demand and sends as a context.snapshot message, and the
+// context.request the task's need_context step appends for the target screen (ai/COMPANION_PLAN.md,
+// section 7). Capture is on demand only: nothing is streamed or collected when no task asks. The
+// snapshot is text context in step 1; the frame (field 11) is added in step 4 behind step 0.
+package utubot.companion.v1;
+
+// ContextSnapshot is the body of a context.snapshot message. The TV builds it on the main thread from
+// the classes of the player, the browse row and the recent ring; the server resolves the rest
+// (transcript window, summary, cut, film metadata, the user's state for the visible items).
+message ContextSnapshot {
+  string device_id = 1;
+  int64 taken_at_ms = 2;
+  string app_version = 3;
+  Screen screen = 4;
+  Item focused = 5;
+  repeated Item visible = 6; // the row or grid on screen, at most max_visible_items, in screen order
+  Search search = 7;
+  Playback playback = 8;
+  repeated Recent recent = 9; // last max_recent_items opened or watched
+  repeated string recent_searches = 10;
+  // Frame frame = 11; // step 4, behind the gate of step 0: jpeg bytes ref, width, height, position_s
+  repeated string omitted = 12; // parts left out and why: "frame:not_allowed", "recent:consent_off"
+}
+
+// Screen is where the viewer is: the kind (player, browse, search, films, film_detail, inbox, menu,
+// settings, other) and the section ("Home", "Subscriptions", "Films", ...).
+message Screen {
+  string kind = 1; // player | browse | search | films | film_detail | inbox | menu | settings | other
+  string section = 2; // "Home", "Subscriptions", "Films", ...
+}
+
+// Item is one thing on screen: the focused row, or one of the visible rows. `index` is its position
+// in the row; `channel_or_year` is the year for a film or the channel for a video.
+message Item {
+  string kind = 1; // video | film | episode | channel | playlist | chip | button
+  string id = 2;
+  string title = 3;
+  string channel_or_year = 4;
+  string row_title = 5;
+  int32 index = 6;
+}
+
+// Search is what the viewer typed and what it returned.
+message Search {
+  string text = 1;
+  string mode = 2; // youtube | films | all
+  repeated string chips = 3;
+  int32 result_count = 4;
+}
+
+// Playback is what is playing now. `cut` is the director's cut if one is active.
+message Playback {
+  string source = 1; // youtube | film
+  string id = 2;
+  string title = 3;
+  string channel = 4;
+  int32 duration_s = 5;
+  int32 position_s = 6;
+  bool playing = 7;
+  float rate = 8;
+  Cut cut = 9;
+  string captions_track = 10;
+  string audio_track = 11;
+}
+
+// Cut is an active director's cut: whether it is active, its label, the current part and all parts.
+message Cut {
+  bool active = 1;
+  string label = 2;
+  int32 part = 3;
+  repeated string parts = 4;
+}
+
+// Recent is one of the last items the viewer opened or watched.
+message Recent {
+  string id = 1;
+  string kind = 2; // video | film | episode | channel | playlist
+  string title = 3;
+  int64 at_ms = 4;
+  int32 position_s = 5;
+  bool finished = 6;
+}
+
+// ContextRequest is the body of a context.request event: which parts the task needs (screen, recent,
+// search, playback, visible), how long the target screen has to answer (ttl_s), after which the task
+// continues without the picture.
+message ContextRequest {
+  string request_id = 1;
+  repeated string parts = 2; // screen | recent | search | playback | visible
+  float ttl_s = 3; // 15.0 default; the task continues after this if the screen did not answer
+}

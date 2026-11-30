@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+// Task messages: the device starts a task, the server reports its state, the owner answers a
+// question, and the device confirms a card or a question left a screen (ai/COMPANION_PLAN.md,
+// sections 4 and 6). Field numbers are fixed; only new fields are ever added.
+package utubot.companion.v1;
+
+// TaskCreate starts a task. `skill` names the skill (e.g. "what_am_i_seeing"); `input` is the
+// viewer's hint ("who is the director?"); `target` is the device id to show the result on;
+// `presentation` overrides the result style for this one request.
+message TaskCreate {
+  string skill = 1;
+  string input = 2;
+  string target = 3; // device id to show the result on
+  string presentation = 4; // override style for this one request
+}
+
+// TaskState is the body of a task.state event: the phase the task is in (queued, looking, thinking,
+// needs_answer, done, failed, cancelled), an optional human message, and — for a failed task — the
+// failure class and a sentence for the viewer.
+message TaskState {
+  string phase = 1; // queued | looking | thinking | needs_answer | done | failed | cancelled
+  string message = 2;
+  string error_class = 3; // engine_busy | engine_error | device_offline | consent_off | timeout | ...
+  string error_text = 4;
+}
+
+// TaskResult is the body of a task.result event: the answer the report step produced. `markdown` is
+// the full answer; `summary` is a one-line preview; `style` is the presentation style; `phone`
+// says whether the phone is notified ("off" | "on").
+message TaskResult {
+  string title = 1;
+  string summary = 2;
+  string markdown = 3;
+  string style = 4; // banner | side_panel | fullscreen | inbox_only
+  string phone = 5; // off | on
+}
+
+// TaskCancel asks the server to stop the task. `reason` is the viewer's words, optional.
+message TaskCancel {
+  string reason = 1;
+}
+
+// Question is the body of a task.question event: the text shown with up to four options, the option
+// applied at the deadline when there is no answer, and the time the question expires.
+message Question {
+  string question_id = 1;
+  string text = 2;
+  repeated string options = 3; // two to four options, in display order
+  string default_option = 4; // applied at the deadline; empty means cancel the task
+  int64 expires_ms = 5;
+}
+
+// QuestionAnswer answers an open question. `option` is one of the question's options verbatim.
+message QuestionAnswer {
+  string option = 1;
+}

@@ -20,11 +20,14 @@ from .db import Database
 
 # The result kinds the inbox holds. Each maps to one way the client opens the outcome: a cut
 # starts playing with that cut, the text answers (summary, research) open and auto-scroll, and
-# done captions open the video with the HQ track.
+# done captions open the video with the HQ track. A companion "answer" (what am I seeing?) opens
+# the task's answer; it carries no video, so its video_id is the task id and its tile has none.
 KIND_CUT = "cut"
 KIND_SUMMARY = "summary"
 KIND_RESEARCH = "research"
 KIND_CAPTIONS = "captions"
+KIND_ANSWER = "answer"
+KIND_ANSWER = "answer"
 
 # The thumbnail an inbox item shows on its tile. The metadata carried with the result usually has
 # one; fall back to YouTube's own image for the video, like the processed list (see processed.py).

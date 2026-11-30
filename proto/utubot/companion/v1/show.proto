@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+// The result pop-up the report step shows on the target screen, and the receipt a device sends back
+// when a card or a question left a screen (ai/COMPANION_PLAN.md, sections 5 and 6.4).
+package utubot.companion.v1;
+
+// Show is the body of a show event: how the result appears on the screen, for how long, and whether
+// playback pauses while it is up. `expires_at_ms` on the event drops it if the TV returns late.
+message Show {
+  string presentation = 1; // banner | side_panel | fullscreen
+  int32 banner_seconds = 2; // 20 default
+  bool pause_playback = 3;
+}
+
+// Receipt confirms a card or a question left a screen. The task step that waited for it (a result
+// card, an ask_owner question) is satisfied; a lost receipt costs nothing, the result is on the
+// Tasks page and in the Inbox.
+message Receipt {
+  string state = 1; // shown | dismissed | expired | failed | expanded | timed_out
+}

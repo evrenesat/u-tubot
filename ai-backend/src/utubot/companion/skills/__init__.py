@@ -89,13 +89,6 @@ class SkillRegistry:
         ]
 
 
-REGISTRY = SkillRegistry(
-    [
-        _what_am_i_seeing(),
-    ]
-)
-
-
 def _what_am_i_seeing() -> Skill:
     return Skill(
         id="what_am_i_seeing",
@@ -111,3 +104,10 @@ def _what_am_i_seeing() -> Skill:
         model_task="companion.answer",
         prompt_key="companion/what-am-i-seeing",
     )
+
+
+REGISTRY = SkillRegistry(
+    [
+        _what_am_i_seeing(),
+    ]
+)

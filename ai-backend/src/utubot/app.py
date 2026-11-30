@@ -361,7 +361,7 @@ def build_services(
         shelf=ShelfService(db, transcripts),
         inbox=inbox,
         voice=VoiceService(cfg.voice, db, auth),
-        companion=CompanionService(cfg, db, auth, llm),
+        companion=CompanionService(cfg, db, auth, llm, inbox),
         speech=SpeechService(cfg, transport=llm_transport),
         gate=gate,
         transcription=transcription,
@@ -459,6 +459,7 @@ def create_app(
             logging.getLogger(__name__).exception("recording the deploy failed")
         svc.jobs.start()
         svc.cuts.start()
+        svc.companion.start()
         asyncio.create_task(svc.batch.prune())
         library_task = asyncio.create_task(FilmsLibrary(svc).run())
         yield
@@ -466,6 +467,7 @@ def create_app(
         await asyncio.gather(library_task, return_exceptions=True)
         await svc.cuts.stop()
         await svc.jobs.stop()
+        await svc.companion.stop()
         await svc.assessor.drain()
         await svc.speech.aclose()
         await svc.llm.aclose()
@@ -984,6 +986,7 @@ def create_app(
                 "speech_max_s": cfg.speech.max_record_s,
                 "speech_long_s": cfg.speech.long_record_s,
                 "voice": cfg.voice.enabled,
+                "companion": cfg.companion.enabled,
                 **({"settings_sync": True} if cfg.settings_sync.enabled else {}),
             },
             **voice_me(request, user),
@@ -2066,6 +2069,7 @@ def create_app(
     )
     install_web_routes(app, deps)
     install_voice_routes(app, deps)
+    install_companion_routes(app, deps)
     install_settings_routes(app, deps)
     install_report_routes(app, deps)
     install_film_routes(app, deps)

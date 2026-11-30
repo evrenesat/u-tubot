@@ -19,6 +19,7 @@ import json
 import logging
 from typing import Any
 
+from ..inbox import KIND_ANSWER
 from ..llm import INTERACTIVE, LLMBusyError, LLMError, LLMTask
 from . import models as m
 from .context import ContextSnapshot
@@ -148,6 +149,12 @@ class CompanionRunner:
             markdown=text,
             style=skill.report_screen if skill else "card",
             phone="off",
+        )
+        # The answer is one inbox item of kind `answer`, keyed by the task id so a second report of
+        # the same task does not make a second item (the inbox dedupes on (user, kind, video_id,
+        # result_id)); it carries no video, so its tile has no thumbnail.
+        self.svc.inbox.add(
+            user, task_id, KIND_ANSWER, task_id, title=title, thumbnail=None
         )
         extra = [self._result_event(task_id, result), self._show_event(task_id, result)]
         self.store.apply_trigger(
