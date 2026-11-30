@@ -84,6 +84,7 @@
     <string name="utubot_film_cache_used">%1$s used of %2$s</string>
     <string name="utubot_film_cache_unavailable">The cache storage is not available. Films play from the stream.</string>
     <string name="utubot_film_cache_size">Cache size</string>
+    <string name="utubot_film_cache_size_auto">Auto: %1$d %% of the volume</string>
     <string name="utubot_film_cache_size_gb">%1$d GB</string>
     <string name="utubot_film_cache_clear">Delete cached films</string>
     <string name="utubot_film_cache_clear_confirm">Delete every cached film?</string>

@@ -173,7 +173,7 @@ public final class FilmCache {
         if (state == null) {
             FilmCacheStorage.Location location = FilmCacheStorage.choose(mContext);
             return new Usage(location.removable, location.dir.getParentFile().getPath(), 0,
-                    location.removable ? FilmCacheLimits.removableCapBytes(UtubotSettings.instance(mContext).getFilmCacheGb()) : FilmCacheLimits.internalCapBytes(location.dir.getParentFile().getUsableSpace()), false);
+                    location.removable ? FilmCacheLimits.removableCapBytes(UtubotSettings.instance(mContext).getFilmCacheGb(), volumeTotal(location)) : FilmCacheLimits.internalCapBytes(location.dir.getParentFile().getUsableSpace()), false);
         }
 
         return new Usage(state.location.removable, state.location.dir.getParentFile().getPath(), state.evictor.usedBytes(), state.capBytes, !state.broken);
@@ -305,7 +305,7 @@ public final class FilmCache {
             return;
         }
 
-        long cap = location.removable ? FilmCacheLimits.removableCapBytes(gb) : FilmCacheLimits.internalCapBytes(internalFreeBytes(location, state));
+        long cap = location.removable ? FilmCacheLimits.removableCapBytes(gb, volumeTotal(location)) : FilmCacheLimits.internalCapBytes(internalFreeBytes(location, state));
 
         release(state);
 
@@ -324,6 +324,12 @@ public final class FilmCache {
             UtubotPlayerLog.event("film.cache.open.failed", e.getClass().getSimpleName());
             mState = null;
         }
+    }
+
+    private static long volumeTotal(FilmCacheStorage.Location location) {
+        File parent = location.dir.getParentFile();
+
+        return parent != null ? parent.getTotalSpace() : 0;
     }
 
     /** What the internal volume could give the cache: its free space and what the cache holds now */

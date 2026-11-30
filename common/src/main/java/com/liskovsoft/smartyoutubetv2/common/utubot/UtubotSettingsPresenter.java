@@ -178,6 +178,11 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
 
         List<OptionItem> sizes = new ArrayList<>();
 
+        sizes.add(UiOptionItem.from(context.getString(R.string.utubot_film_cache_size_auto, FilmCacheLimits.AUTO_VOLUME_PERCENT), option -> {
+            mSettings.setFilmCacheGb(FilmCacheLimits.AUTO_GB);
+            cache.prepare();
+        }, mSettings.getFilmCacheGb() == FilmCacheLimits.AUTO_GB));
+
         for (int gb : FilmCacheLimits.CAP_CHOICES_GB) {
             sizes.add(UiOptionItem.from(context.getString(R.string.utubot_film_cache_size_gb, gb), option -> {
                 mSettings.setFilmCacheGb(gb);

@@ -34,7 +34,8 @@ public class FilmCachePolicyTest {
 
     @Test
     public void theInternalBufferIsAShareOfTheFreeSpaceBetweenAFloorAndACeiling() {
-        assertEquals(100 * GIB, FilmCacheLimits.removableCapBytes(100));
+        assertEquals(100 * GIB, FilmCacheLimits.removableCapBytes(100, 512 * GIB));
+        assertEquals("auto is 80 % of the stick", 80 * 512 * GIB / 100, FilmCacheLimits.removableCapBytes(FilmCacheLimits.AUTO_GB, 512 * GIB));
         assertEquals("15 % of 40 GB", 6 * GIB, FilmCacheLimits.internalCapBytes(40 * GIB));
         assertEquals("15 % of 50 GB", 15 * GIB / 2, FilmCacheLimits.internalCapBytes(50 * GIB));
         assertEquals("ceiling", 8 * GIB, FilmCacheLimits.internalCapBytes(400 * GIB));
@@ -126,6 +127,18 @@ public class FilmCachePolicyTest {
         assertFalse(fallback.removable);
         assertEquals(new File("/data/files/film_cache"), fallback.dir);
         assertFalse(FilmCacheStorage.choose(Collections.emptyList(), internal).removable);
+    }
+
+    @Test
+    public void theCacheIsOnAndOnAutoSizeUntilTheViewerChangesIt() {
+        com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings settings =
+                com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings.instance(org.robolectric.RuntimeEnvironment.application);
+
+        assertTrue(settings.isFilmCacheEnabled());
+        assertEquals(FilmCacheLimits.AUTO_GB, settings.getFilmCacheGb());
+        settings.setFilmCacheEnabled(false);
+        assertFalse(settings.isFilmCacheEnabled());
+        settings.setFilmCacheEnabled(true);
     }
 
     @Test

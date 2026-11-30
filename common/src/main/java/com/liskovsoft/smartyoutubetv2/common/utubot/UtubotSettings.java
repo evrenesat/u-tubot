@@ -781,13 +781,13 @@ public class UtubotSettings {
         mPrefs.edit().putBoolean(KEY_FILM_CACHE, enabled).apply();
     }
 
-    /** The size cap of the film cache on a removable volume, in GB (the internal storage has a smaller cap of its own) */
+    /** The size cap of the film cache on a removable volume, in GB, 0 for 80 % of the volume (the default; the internal storage has its own rule) */
     public int getFilmCacheGb() {
-        return Math.max(1, mPrefs.getInt(KEY_FILM_CACHE_GB, com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCacheLimits.DEFAULT_CAP_GB));
+        return Math.max(0, mPrefs.getInt(KEY_FILM_CACHE_GB, com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCacheLimits.DEFAULT_CAP_GB));
     }
 
     public void setFilmCacheGb(int gb) {
-        mPrefs.edit().putInt(KEY_FILM_CACHE_GB, Math.max(1, gb)).apply();
+        mPrefs.edit().putInt(KEY_FILM_CACHE_GB, Math.max(0, gb)).apply();
     }
 
     /** Fewer cached streams than this make the films list also ask for the uncached ones (kept on this TV, not synced) */
