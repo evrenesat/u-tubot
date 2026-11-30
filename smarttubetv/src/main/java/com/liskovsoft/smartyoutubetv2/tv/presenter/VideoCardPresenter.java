@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Build.VERSION;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -38,6 +39,7 @@ import com.bumptech.glide.request.target.Target;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AiSListFilterData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.CategoryFilterData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.CollaborationsData;
@@ -264,6 +266,14 @@ public class VideoCardPresenter extends LongClickPresenter {
 
         if (context instanceof Activity && ((Activity) context).isDestroyed()) {
             // Glide.with(context): IllegalArgumentException: You cannot start a load for a destroyed activity
+            return;
+        }
+
+        // A note of the one search (loading, failed, "More") is no picture: a plain panel, never an address asked for
+        if (UtubotFilmsBrowse.isSearchNote(video)) {
+            Glide.with(context).clear(cardView.getMainImageView());
+            mShownImages.remove(cardView);
+            cardView.getMainImageView().setImageDrawable(new ColorDrawable(ContextCompat.getColor(context, R.color.modern_white_20)));
             return;
         }
 
