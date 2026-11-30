@@ -17,6 +17,11 @@
             android:name="com.liskovsoft.smartyoutubetv2.tv.utubot.harness.FilmAudioHarnessActivity"
             android:exported="true"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen" />
+        <!-- Opens a local file as a film in the real player screen (see FilmOpenHarnessActivity) -->
+        <activity
+            android:name="com.liskovsoft.smartyoutubetv2.tv.utubot.harness.FilmOpenHarnessActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay" />
     </application>
 
 </manifest>

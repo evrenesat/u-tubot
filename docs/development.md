@@ -313,6 +313,9 @@ $ADB shell am start -n dev.utubot.tv/com.liskovsoft.smartyoutubetv2.tv.utubot.ha
 $ADB logcat -d -s UtubotFilmAudioHarness
 ```
 
+`FilmOpenHarnessActivity` (same arguments) opens the file as a film in the app's own player screen: Center shows the controls, the HQ button opens
+"Advanced playback settings", and "Audio formats" there is the real audio list (use a long file, a 30 s one ends and leaves the screen).
+
 ### Checking the director's cuts
 
 `CutsHarnessActivity` (debug builds, next to `CaptionsHarnessActivity`) plays a media file through the real engine AND the real playback
