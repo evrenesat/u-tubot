@@ -581,6 +581,7 @@ public final class UtubotParser {
                 item.summary = videoJson.optBoolean("summary");
                 item.captions = parseProcessedCaptions(videoJson.optJSONArray("captions"));
                 item.cuts = parseProcessedCuts(videoJson.optJSONArray("cuts"));
+                item.film = parseProcessedFilm(videoId, videoJson.optJSONObject("film"));
                 parsed.add(item);
             }
 
@@ -588,6 +589,17 @@ public final class UtubotParser {
         }
 
         return list;
+    }
+
+    @Nullable
+    private static UtubotFilmReleases.Facts parseProcessedFilm(String videoId, @Nullable JSONObject film) {
+        if (film == null || film.optString("file_name").isEmpty()) {
+            return null;
+        }
+
+        return UtubotFilmReleases.Facts.fromBackend(videoId, film.optString("progress_id"), film.optString("type"), film.optString("title_id"),
+                film.optString("name"), optString(film, "poster"), film.optInt("season"), film.optInt("episode"), film.optString("file_name"),
+                film.optLong("stream_size"));
     }
 
     private static List<ProcessedCaption> parseProcessedCaptions(@Nullable JSONArray array) {

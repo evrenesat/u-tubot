@@ -93,13 +93,10 @@ public final class UtubotInboxOpen {
     private static boolean opensAsFilm(Context context, @Nullable Video video, @Nullable InboxItem item) {
         String kind = item != null ? item.kind : video != null ? video.inboxKind : null;
 
-        if (video == null || video.videoId == null || InboxKind.SUMMARY.equals(kind) || InboxKind.RESEARCH.equals(kind)
-                || !UtubotFilmCutOpen.isKnownRelease(context, video.videoId)) {
+        if (video == null || video.videoId == null || InboxKind.SUMMARY.equals(kind) || InboxKind.RESEARCH.equals(kind)) {
             return false;
         }
 
-        UtubotFilmCutOpen.openRelease(context, video.videoId, video.getTitle());
-
-        return true;
+        return UtubotFilmCutOpen.route(context, video.videoId, video.getTitle(), null);
     }
 }

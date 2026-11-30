@@ -47,6 +47,11 @@ public final class UtubotProcessedOpen {
     }
 
     public static void open(Context context, Video video) {
+        // A film cut's id names a release: it opens in the film player (the server's facts are saved first), never in the YouTube player
+        if (video != null && UtubotFilmCutOpen.route(context, video.videoId, video.getTitle(), video.releaseFacts)) {
+            return;
+        }
+
         open(video, PlaybackPresenter.instance(context)::openVideo);
     }
 }

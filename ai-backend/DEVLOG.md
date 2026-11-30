@@ -1,3 +1,7 @@
+## 2026-11-30 (processed film facts, #393)
+
+- `GET /v1/processed`: an item of a film release carries `film` (source key, release key, title and progress ids, type, name, season, episode, file name, stream size, poster, release length) from the facts the TV stated with the cut request; `processed.film_facts`. Nothing new is stored, YouTube items have none. Tests in `tests/test_processed.py`; contract in `../ai/CONTRACT.md`.
+
 ## 2026-11-29 (speech: long WAV recordings are cut and joined, #379 part 1)
 
 - `[speech] long_record_s` (120) is announced as `speech_long_s` in `GET /v1/me` for the TV's describe-a-cut recording. `SpeechService.transcribe` splits a 16-bit PCM WAV longer than `[speech] chunk_s` (45) at the quietest 100 ms window in the last 5 s of each piece, transcribes the pieces one after the other and joins the text with spaces; other formats go through whole as before. `max_upload_bytes` default 8 MiB.

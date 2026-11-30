@@ -83,6 +83,22 @@ public class UtubotBrowseCacheTest {
     }
 
     @Test
+    public void aProcessedFilmTileKeepsItsReleaseFactsOnDisk() {
+        BrowseSection section = section();
+        VideoGroup group = group(section, "Processed", -1, "f9a57ca0f40");
+        group.getVideos().get(0).releaseFacts = UtubotFilmReleases.Facts.fromBackend("f9a57ca0f40", "tt0338013", "movie", "tt0338013", "Eternal Sunshine",
+                null, 0, 0, "Eternal.Sunshine.mkv", 74_200L);
+
+        new UtubotBrowseCache(mRoot).save(section, Collections.singletonList(group), IDENTITY, 1_000_000);
+
+        Video replayed = new UtubotBrowseCache(mRoot).groups(section, IDENTITY).get(0).getVideos().get(0);
+
+        assertNotNull(replayed.releaseFacts);
+        assertEquals("Eternal.Sunshine.mkv|74200", replayed.releaseFacts.releaseKey());
+        assertEquals("tt0338013", replayed.releaseFacts.progressId);
+    }
+
+    @Test
     public void aLayoutChangeDoesNotReplayTheOldGroups() {
         UtubotBrowseCache cache = new UtubotBrowseCache(mRoot);
         BrowseSection rows = section(BrowseSection.TYPE_ROW, "Playlists");
