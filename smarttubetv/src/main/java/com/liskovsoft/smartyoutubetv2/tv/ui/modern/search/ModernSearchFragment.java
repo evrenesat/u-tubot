@@ -8,7 +8,10 @@ import android.speech.RecognizerIntent;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.graphics.Typeface;
 import android.text.TextWatcher;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -24,6 +27,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.leanback.widget.SinglePresenterSelector;
 
@@ -33,6 +37,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.search.MediaServiceSearchTagProvider;
 import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotGlobalSearch;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchFocus;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
 import com.liskovsoft.smartyoutubetv2.common.misc.CrashRestorer;
@@ -61,6 +66,8 @@ public class ModernSearchFragment extends Fragment implements SearchView {
     private View mPage;
     private EditText mField;
     private LinearLayout mSuggestions;
+    /** The category chips above the results (#392), shown once a search has started */
+    private LinearLayout mChips;
     /**
      * The previous searches or suggestions loaded for the query, shown as far as they fit (see showSuggestions)
      */
@@ -101,6 +108,7 @@ public class ModernSearchFragment extends Fragment implements SearchView {
         mPage = root.findViewById(R.id.modern_search_page);
         mField = root.findViewById(R.id.modern_search_field);
         mSuggestions = root.findViewById(R.id.modern_search_suggestions);
+        mChips = root.findViewById(R.id.modern_search_chips);
         mProgress = root.findViewById(R.id.modern_search_progress);
         ModernSpinner.apply((ProgressBar) mProgress);
 
@@ -262,6 +270,58 @@ public class ModernSearchFragment extends Fragment implements SearchView {
     }
 
     @Override
+    public void showChips(List<UtubotGlobalSearch.Chip> chips, UtubotGlobalSearch.Chip selected) {
+        boolean wasShown = mChips.getVisibility() == View.VISIBLE;
+
+        if (!wasShown || mChips.getChildCount() != chips.size()) {
+            buildChips(chips);
+        }
+
+        for (int i = 0; i < mChips.getChildCount(); i++) {
+            mChips.getChildAt(i).setActivated(chips.get(i) == selected);
+        }
+
+        if (!wasShown) {
+            mChips.setVisibility(View.VISIBLE);
+            // The suggestions make room for the chips
+            ((ViewGroup.MarginLayoutParams) mSuggestions.getLayoutParams()).topMargin = getSuggestionsTop();
+            mSuggestions.requestLayout();
+            fitSuggestions();
+        }
+    }
+
+    private void buildChips(List<UtubotGlobalSearch.Chip> chips) {
+        mChips.removeAllViews();
+        int gap = getResources().getDimensionPixelSize(R.dimen.modern_search_chip_gap);
+        int padding = getResources().getDimensionPixelSize(R.dimen.modern_search_chip_padding);
+
+        for (UtubotGlobalSearch.Chip chip : chips) {
+            TextView view = new TextView(requireContext());
+            view.setText(chip.label);
+            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, getResources().getDimension(R.dimen.modern_search_chip_text));
+            view.setTextColor(ContextCompat.getColorStateList(requireContext(), R.color.modern_pill_text));
+            view.setTypeface(view.getTypeface(), Typeface.BOLD);
+            view.setGravity(Gravity.CENTER);
+            view.setIncludeFontPadding(false);
+            view.setPadding(padding, 0, padding, 0);
+            view.setBackgroundResource(R.drawable.modern_chip_bg);
+            view.setFocusable(true);
+            view.setFocusableInTouchMode(true);
+            view.setOnClickListener(v -> mPresenter.onChipSelected(chip));
+
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            params.setMarginEnd(gap);
+            mChips.addView(view, params);
+        }
+    }
+
+    private int getSuggestionsTop() {
+        int top = getResources().getDimensionPixelSize(R.dimen.modern_search_panel_top);
+
+        return mChips.getVisibility() == View.VISIBLE ? top + getResources().getDimensionPixelSize(R.dimen.modern_search_chips_room) : top;
+    }
+
+    @Override
     public void clearSearchTags() {
         mTags = null;
         mSuggestions.removeAllViews();
@@ -403,7 +463,7 @@ public class ModernSearchFragment extends Fragment implements SearchView {
      */
     private int getMaxSuggestions() {
         int rowHeight = getResources().getDimensionPixelSize(R.dimen.modern_search_suggestion_height);
-        int top = getResources().getDimensionPixelSize(R.dimen.modern_search_panel_top);
+        int top = getSuggestionsTop();
         int bottom;
 
         if (!mResults.isEmpty()) {
@@ -535,7 +595,7 @@ public class ModernSearchFragment extends Fragment implements SearchView {
 
             // Query panel makes room for the results
             float alpha = target == 0 ? 1f : 0f;
-            for (View view : new View[] {mSuggestions, (View) mField.getParent()}) {
+            for (View view : new View[] {mSuggestions, mChips, (View) mField.getParent()}) {
                 view.animate().alpha(alpha).setDuration(ModernTheme.ANIM_FAST_MS);
             }
         }

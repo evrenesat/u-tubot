@@ -53,6 +53,16 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- The category chips: All, Films, Series, YouTube, Shorts, Playlists, Channels (filled by the screen once a search starts) -->
+        <LinearLayout
+            android:id="@+id/modern_search_chips"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/modern_search_chip_height"
+            android:layout_marginStart="@dimen/modern_content_left"
+            android:layout_marginTop="@dimen/modern_search_chips_top"
+            android:orientation="horizontal"
+            android:visibility="gone" />
+
         <!-- Previous searches and suggestions: one column across the screen -->
         <LinearLayout
             android:id="@+id/modern_search_suggestions"
