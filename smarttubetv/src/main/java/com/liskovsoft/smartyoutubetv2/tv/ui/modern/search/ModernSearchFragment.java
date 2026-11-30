@@ -37,6 +37,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.search.MediaServiceSearchTagProvider;
 import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotGlobalSearch;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchFocus;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
@@ -245,13 +246,23 @@ public class ModernSearchFragment extends Fragment implements SearchView {
         updateResultsFocusability();
         fitSuggestions();
 
-        // Search setting: the results take the focus once they arrive
-        if (mFocusResultsPending && !mResults.isEmpty()) {
+        // Search setting: the results take the focus once they arrive (a row that is still loading or failed is no result yet)
+        if (mFocusResultsPending && !mResults.isEmpty() && hasTitles(group)) {
             mFocusResultsPending = false;
             if (SearchData.instance(getContext()).isFocusOnResultsEnabled()) {
                 mResults.post(mResults::focusContent);
             }
         }
+    }
+
+    private static boolean hasTitles(VideoGroup group) {
+        for (Video video : group.getVideos()) {
+            if (!UtubotFilmsBrowse.isSearchNote(video)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     @Override
