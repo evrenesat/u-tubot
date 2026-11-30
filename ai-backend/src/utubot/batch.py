@@ -6,14 +6,14 @@ import time
 from typing import Any
 
 from .bg import TaskRegistry
-from .config import BatchConfig, Config, UserPolicy
+from .config import Config, UserPolicy
 from .db import Database
 from .errors import public_error
 from .llm import BACKGROUND
-from .models import BatchVideo, VideoMeta, Verdict
-from .prompts import Prompt, PromptStore
-from .userproviders import UserBudgetError
+from .models import BatchVideo, Verdict, VideoMeta
+from .prompts import PromptStore
 from .transcripts import NoCaptions, YoutubeDelayed
+from .userproviders import UserBudgetError
 
 SUMMARY = "summary"
 ANSWER = "answer"
@@ -76,7 +76,9 @@ class BatchQueue:
                 task,
                 priority,
                 status,
-                None if result is None else (
+                None
+                if result is None
+                else (
                     result.model_dump_json() if isinstance(result, Verdict) else json.dumps(result)
                 ),
                 error,
@@ -166,6 +168,34 @@ class BatchQueue:
             await asyncio.wait(spawned, timeout=min(wait_ms, self.cfg.wait_ms_cap) / 1000.0)
         return self._snapshot(user, video_ids)
 
+    def _snapshot(self, user: str, video_ids: list[str]) -> dict[str, Any]:
+        """The status of the just-submitted feed snapshot: every submitted row, in order, with the
+        status of each of its tasks (all `queued` the moment they are recorded, then `running`,
+        `ready` or `failed` as they progress)."""
+        rows = self.db.all(
+            "SELECT video_id,task,status,priority,result,error,updated_at FROM batch_tasks "
+            "WHERE user=? AND video_id IN ({})".format(",".join("?" * len(video_ids))),
+            [user, *video_ids],
+        )
+        by_video: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            by_video.setdefault(row["video_id"], []).append(
+                {
+                    "task": row["task"],
+                    "status": row["status"],
+                    "priority": row["priority"],
+                    "result": json.loads(row["result"]) if row["result"] else None,
+                    "error": row["error"],
+                    "updated_at": row["updated_at"],
+                }
+            )
+        return {
+            "tasks": [
+                {"video_id": video_id, "tasks": by_video.get(video_id, [])}
+                for video_id in video_ids
+            ]
+        }
+
     async def _run_task(
         self,
         user: str,
@@ -213,7 +243,9 @@ class BatchQueue:
         task = self.content._start_summary(
             policy, video_id, prompt, key, prompt.content_hash(), _meta_for(video), BACKGROUND
         )
-        await self._finish(user, video_id, SUMMARY, task, {"text": None, "source": None, "prompt": key})
+        await self._finish(
+            user, video_id, SUMMARY, task, {"text": None, "source": None, "prompt": key}
+        )
 
     async def _run_answer(
         self,
@@ -237,6 +269,10 @@ class BatchQueue:
         task_obj: asyncio.Task,
         ready_result: dict[str, Any],
     ) -> None:
+        try:
+            await task_obj
+        except UserBudgetError:
+            raise
         exc = task_obj.exception()
         if isinstance(exc, UserBudgetError):
             raise exc
@@ -253,7 +289,9 @@ class BatchQueue:
             ready_result["source"] = source
         self._record(user, video_id, task, "ready", result=ready_result)
 
-    def _transcript_problem(self, video_id: str, exc: BaseException | None) -> dict[str, Any] | None:
+    def _transcript_problem(
+        self, video_id: str, exc: BaseException | None
+    ) -> dict[str, Any] | None:
         if exc is None:
             return None
         return self.content.transcription.problem(video_id, exc, {})
@@ -268,7 +306,7 @@ class BatchQueue:
         if video_ids:
             rows = self.db.all(
                 "SELECT video_id,task,status,priority,result,error,updated_at FROM batch_tasks "
-                "WHERE user=? AND video_id IN (%s)" % ",".join("?" * len(video_ids)),
+                "WHERE user=? AND video_id IN ({})".format(",".join("?" * len(video_ids))),
                 [user, *video_ids],
             )
         else:
@@ -290,9 +328,7 @@ class BatchQueue:
                 }
             )
         return {
-            "tasks": [
-                {"video_id": video_id, "tasks": by_video[video_id]} for video_id in by_video
-            ]
+            "tasks": [{"video_id": video_id, "tasks": by_video[video_id]} for video_id in by_video]
         }
 
     async def prune(self) -> None:

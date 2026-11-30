@@ -418,6 +418,16 @@ coalesce_ms = 300                  # merge /v1/assess calls arriving within this
 tier2_daily_cap_per_user = 30      # transcript-based deep analyses per user per UTC day (only title-question or clickbait videos, only while YouTube is healthy)
 tier2_clickbait_threshold = 0.6
 triage_cache_ttl_s = 604800
+
+[batch]                            # the feed snapshot (`POST /v1/batch`): the visible rows' video
+                                   # ids with the summary/answer/assess tasks the TV wants preloaded
+                                   # in the background; every task runs at background priority so it
+                                   # never displaces a viewer's interactive work.
+max_videos_per_request = 50
+max_tasks_per_request = 150
+wait_ms_cap = 3000                 # bounds how long the POST waits for tasks before returning status
+retention_s = 604800               # how long a finished task's record is kept for `GET /v1/batch`
+failure_cooldown_s = 120           # a failed batch task is not re-run sooner than this
 title_max_chars = 200
 description_max_chars = 300
 channel_description_max_chars = 400
