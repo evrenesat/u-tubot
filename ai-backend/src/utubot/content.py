@@ -510,6 +510,54 @@ class ContentService:
         )
         return {**base, **(cached or {}), "status": "ready", "transcript_status": OK}
 
+    def _ask_task_key(
+        self, video_id: str, question: str, policy: UserPolicy
+    ) -> tuple[str, str, str, str, str | None]:
+        qhash = hashlib.sha256(question.encode()).hexdigest()[:16]
+        return ("ask", video_id, qhash, policy.language, policy.models.get(TASK_ANSWER))
+
+    def _start_ask(
+        self,
+        policy: UserPolicy,
+        video_id: str,
+        question: str,
+        qmeta: dict[str, Any],
+        priority: int,
+    ) -> asyncio.Task:
+        """Start one ask at the given priority and return its task; the answer is cached in-memory
+        keyed by (video, question hash, language, model), shared by interactive and background runs."""
+        task_key = self._ask_task_key(video_id, question, policy)
+        results = self._ask_results
+
+        async def job() -> str:
+            transcript = await self.source(video_id, qmeta)
+            body = await self.condensed(transcript)
+            values = self._values(transcript, body, policy, question)
+            ask_user = (
+                f"Title: {values['title']}\nChannel: {values['channel']}\n\n"
+                f"Transcript:\n{values['transcript']}\n\nQuestion: {question}"
+            )
+            if len(results) >= ASK_CACHE_MAX:
+                results.clear()
+            answer = await self.llm.chat_result(
+                self.cfg.llm.answer,
+                [
+                    {"role": "system", "content": render(ASK_SYSTEM, values)},
+                    {"role": "user", "content": ask_user},
+                ],
+                model=policy.models.get(TASK_ANSWER),
+                priority=priority,
+                feature=self.cfg.llm.answer.feature,
+            )
+            if answer.truncated:
+                expires = time.time() + self.cfg.summary.adhoc_ttl_s
+                results[task_key] = (answer.text + CUT_MARK, expires)
+            else:
+                results[task_key] = (answer.text, None)
+            return results[task_key][0]
+
+        return self.registry.start(task_key, job)
+
     async def ask(
         self,
         policy: UserPolicy,
@@ -521,35 +569,8 @@ class ContentService:
         user: str | None = None,
     ) -> dict[str, Any]:
         qhash = hashlib.sha256(question.encode()).hexdigest()[:16]
-        task_key = ("ask", video_id, qhash, policy.language, policy.models.get(TASK_ANSWER))
+        task_key = self._ask_task_key(video_id, question, policy)
         results = self._ask_results
-
-        async def job() -> str:
-            transcript = await self.source(video_id, qmeta)
-            body = await self.condensed(transcript)
-            values = self._values(transcript, body, policy, question)
-            user = (
-                f"Title: {values['title']}\nChannel: {values['channel']}\n\n"
-                f"Transcript:\n{values['transcript']}\n\nQuestion: {question}"
-            )
-            if len(results) >= ASK_CACHE_MAX:
-                results.clear()
-            answer = await self.llm.chat_result(
-                self.cfg.llm.answer,
-                [
-                    {"role": "system", "content": render(ASK_SYSTEM, values)},
-                    {"role": "user", "content": user},
-                ],
-                model=policy.models.get(TASK_ANSWER),
-                priority=INTERACTIVE,
-                feature=self.cfg.llm.answer.feature,
-            )
-            if answer.truncated:
-                expires = time.time() + self.cfg.summary.adhoc_ttl_s
-                results[task_key] = (answer.text + CUT_MARK, expires)
-            else:
-                results[task_key] = (answer.text, None)
-            return results[task_key][0]
 
         base: dict[str, Any] = {"answer": None, "transcript_status": None}
         cached = results.get(task_key)
@@ -559,9 +580,9 @@ class ContentService:
         if blocked:
             return {
                 **base,
-                **await self._auto(blocked, user, policy, video_id, qmeta, wait_ms=wait_ms),
+                **await self._auto(blocked, user, policy, video_id, qmeta, passive=False, wait_ms=wait_ms),
             }
-        task = self.registry.start(task_key, job)
+        task = self._start_ask(policy, video_id, question, qmeta, INTERACTIVE)
         if not await wait_task(task, self.wait_cap(wait_ms)):
             return {**base, "status": "pending"}
         exc = task.exception()
@@ -572,7 +593,7 @@ class ContentService:
             if problem:
                 return {
                     **base,
-                    **await self._auto(problem, user, policy, video_id, qmeta, wait_ms=wait_ms),
+                    **await self._auto(problem, user, policy, video_id, qmeta, passive=False, wait_ms=wait_ms),
                 }
             return {**base, "status": "failed", "error": public_error(exc, "content task")}
         return {**base, "answer": task.result(), "status": "ready", "transcript_status": OK}

@@ -29,6 +29,7 @@ from . import appchannel, buildinfo, changelog
 from .artifacts import KIND_NAMES, ArtifactCache
 from .assess import Assessor
 from .auth import CONFIG_TOKEN_ID, Auth, Forbidden, PairError, Principal, Unauthorized
+from .batch import BatchQueue
 from .autocuts import AutoCuts
 from .captions import events
 from .captions.asr import ASRBackend, make_asr
@@ -73,6 +74,8 @@ from .models import (
     AskRequest,
     AssessRequest,
     AutoCutRule,
+    BatchRequest,
+    BatchVideo,
     BuiltinPresetEdit,
     CaptionsRequest,
     CategorizeRequest,
@@ -240,6 +243,7 @@ class Services:
     assessor: Assessor
     prompts: PromptStore
     content: ContentService
+    batch: BatchQueue
     jobs: JobQueue
     reports: JobReports
     cuts: CutService
@@ -322,6 +326,7 @@ def build_services(
     catalog = ModelCatalog(cfg, db, llm)
     assessor = Assessor(cfg, db, llm, transcripts)
     content = ContentService(cfg, db, llm, transcripts, prompts, transcription)
+    batch = BatchQueue(cfg, db, content, assessor, prompts)
     return Services(
         cfg=cfg,
         db=db,
@@ -331,6 +336,7 @@ def build_services(
         assessor=assessor,
         prompts=prompts,
         content=content,
+        batch=batch,
         jobs=jobs,
         reports=reports,
         cuts=CutService(
@@ -446,6 +452,7 @@ def create_app(
             logging.getLogger(__name__).exception("recording the deploy failed")
         svc.jobs.start()
         svc.cuts.start()
+        asyncio.create_task(svc.batch.prune())
         library_task = asyncio.create_task(FilmsLibrary(svc).run())
         yield
         library_task.cancel()
@@ -1208,6 +1215,30 @@ def create_app(
             log.warning("automatic cuts for a feed failed", exc_info=True)
         results = await svc.assessor.assess(user.name, user.policy, body.videos, wait)
         return {"results": [r.model_dump() for r in results]}
+
+    @app.post("/v1/batch")
+    async def batch(
+        body: BatchRequest,
+        user: UserConfig = Depends(current_user),
+    ):
+        if len(body.videos) > cfg.batch.max_videos_per_request:
+            raise HTTPException(400, f"at most {cfg.batch.max_videos_per_request} videos per request")
+        for v in body.videos:
+            check_video_id(v.video_id)
+            if any(t.task not in ("summary", "answer", "assess") for t in v.tasks):
+                raise HTTPException(400, "a task must be summary, answer or assess")
+        return await svc.batch.submit(user.name, user.policy, body.videos, body.wait_ms)
+
+    @app.get("/v1/batch")
+    async def batch_progress(
+        video_id: list[str] | None = Query(None),
+        user: UserConfig = Depends(current_user),
+    ):
+        ids = video_id or None
+        if ids:
+            for vid in ids:
+                check_video_id(vid)
+        return svc.batch.progress(user.name, ids)
 
     @app.get("/v1/videos/{video_id}/insight")
     async def insight(

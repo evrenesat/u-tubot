@@ -63,6 +63,48 @@ class AssessRequest(BaseModel):
     wait_ms: int | None = None
 
 
+class BatchTaskRequest(BaseModel):
+    """One task the TV wants preloaded for a video: `summary`, `answer` or `assess`."""
+
+    task: Literal["summary", "answer", "assess"]
+
+
+class BatchVideo(BaseModel):
+    """A visible row the TV sends to the batch: its id, the tasks to preload and the card metadata
+    the summary/answer tasks need (the same fields a single insight or ask request carries)."""
+
+    video_id: str
+    tasks: list[BatchTaskRequest] = Field(default_factory=list, min_length=1)
+    title: str | None = None
+    channel: str | None = None
+    channel_id: str | None = None
+    duration_s: int | None = None
+    is_live: bool | None = None
+
+
+class BatchRequest(BaseModel):
+    """The feed snapshot: the visible rows' video ids and the tasks to preload, queued in the
+    background. `wait_ms` bounds how long the POST waits for tasks to finish before returning their
+    current status; they keep running afterwards."""
+
+    videos: list[BatchVideo] = Field(min_length=1)
+    wait_ms: int | None = None
+
+
+class BatchTaskStatus(BaseModel):
+    task: str
+    status: Literal["queued", "running", "ready", "failed"]
+    priority: int = 1
+    result: Any = None
+    error: str | None = None
+    updated_at: float | None = None
+
+
+class BatchResult(BaseModel):
+    video_id: str
+    tasks: list[BatchTaskStatus]
+
+
 class SummaryAdhoc(BaseModel):
     prompt_text: str
     system: str | None = None
