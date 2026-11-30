@@ -298,6 +298,39 @@ After the first run the captions are in the app's storage (`files/utubot_caption
 without a backend. Screenshots of such a run: `docs/screenshots/captions/`. The harness is not the app's screens: the saved subtitle
 choice is applied by `VideoStateController`, which only the unit tests (`UtubotCaptionsRestoreTest`) run.
 
+### Happy-path suite (the gate before a release reaches a TV)
+
+`scripts/happy_path.sh <x86 debug apk>` walks the screens a viewer uses, on an emulator, in under 6 minutes (about 4 on p100). Seven steps,
+each asserting something visible (uiautomator text, the activity on top, a picture that moves; a screenshot, the screen's texts and the logcat
+tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
+
+1. the app starts and shows the main screen (top bar, clock, the left rail);
+2. Films: OK on a film card opens the details page; the title and the streams show within 2 s;
+3. Play: the player opens, its state is PLAYING and the picture changes between two screenshots;
+4. Cuts: pick the stream, the Director's cut menu opens, "Highlights in 5 min" builds with the stubbed editor model (real backend) until the row says
+   "N:NN of 5:00", the cut is applied and Play starts the player again;
+5. a YouTube video opens from the search rows (the row data is the stub of `scripts/emulator_mock_films.py`), then the debug captions harness plays a
+   local stream through the app's player and its position advances (the app cannot fetch YouTube video info offline, so the video itself is a local file);
+6. search from Films shows rows for a query: the film from the real backend, the videos from the stub, the category chips;
+7. Settings opens from the rail.
+
+Stubs: the real `ai-backend` of the checkout (`scripts/happy_path/backend.py`) with Stremio's HTTP replaced by `scripts/happy_path/fixtures.py`, the editor
+model by the backend tests' mock OpenAI server, `[youtube] offline`; `scripts/emulator_mock_films.py` is the catalogue, add-on, subtitles, film file
+(byte ranges, `/__mock/media?latency=S`) and YouTube search. The emulator runs as uid nobody under the loopback-only firewall rule of that uid (added if
+missing and removed again only when the run added it). The whole run holds `/tmp/utubot-android.lock`. `HP_WORK`, `HP_RESULTS` and `HP_AVD_PORT` change
+the working directory, the pass-file directory and the emulator port; `--only 2,3` runs some steps (never signs off); `--keep` leaves the emulator up.
+
+Sign-off: a run that passes every step writes `/root/code/temp/happy-path/pass-<versionName of the apk>.json` (version, result, apk SHA-256, commit,
+steps and seconds); a failed run writes `last-fail-<version>.json`. The owner's TV only gets a release that has such a file: `tv-install --require-pass
+<version>` refuses otherwise (exit 5, reason in `/root/code/temp/tv-install/log.txt`). `scripts/happy_path_release.sh <version>` produces the file for a
+published release: it builds the tag's commit as a debug x86 APK under that version name (`UTUBOT_VERSION_NAME`) and runs the suite. p100's merge helper
+runs both after the release workflow finishes. CI does not run the suite: the self-hosted runner (VM 108) has 2 cores and 1 GB and no Android SDK, too little
+for an emulator.
+
+Proof it catches the failure it was written for (UTB-525, 0.3.118 where film details did not open): a build of 0.3.118 with an `Error` thrown in the Trailer
+request of the details page, which `catch (Exception)` let through, fails step 2 (the app dies and returns to the Films rows); the fix (#411) and every other build
+passes.
+
 ### Checking a film's audio tracks
 
 `FilmAudioHarnessActivity` (debug builds, next to the other harnesses) plays an MKV as a film of the app (real `ExoPlayerController`,

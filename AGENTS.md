@@ -21,3 +21,4 @@ u·tubot = Electric Eel (SmartTube fork) + an AI layer. Stylize the name "u·tub
   Real YouTube access happens only in production (the deployed backend): never from tests, CI, emulators or an agent's verification runs. To exercise
   videos end to end without it, run the backend with `[youtube] offline` (it answers from caches and recorded fixtures, `docs/development.md`,
   "Offline mode") and, to add a video, record a fixture with `uv run utubot youtube-record` — owner only, never an agent.
+- Happy-path suite: `scripts/happy_path.sh <x86 debug apk>` (docs/development.md, "Happy-path suite") must pass for a release before it is installed on the owner's TV (`tv-install --require-pass`). A change to a screen it walks (rail, Films, film details, player, cuts menu, search, settings) keeps its step working in the same pull request; a new screen a viewer uses daily gets a step.

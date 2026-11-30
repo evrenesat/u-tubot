@@ -1,3 +1,12 @@
+## 2026-11-30 (happy-path suite and the TV install gate, UTB-526)
+
+- Owner, after 0.3.118 shipped with film details that did not open (UTB-525): "Don't we have an integration test suite for happy paths at least?" We had unit tests, backend pytest and manual per-PR emulator checks, and `tv-install` put the release on the TV with no smoke test.
+- `scripts/happy_path.sh <apk>`: seven steps (start, film details with streams within 2 s, play, build and play a cut, a YouTube video from the search rows plus the player on a local stream, search rows, settings) on the x86 TV emulator against the real local backend with stubbed Stremio, add-on, model and YouTube rows. About 4 min on p100. Details: `docs/development.md`, "Happy-path suite".
+- Gate: a pass writes `/root/code/temp/happy-path/pass-<version>.json`; `tv-install --require-pass <version>` refuses without it. `scripts/happy_path_release.sh <version>` builds a published tag's commit under its version name and runs the suite; the merge helper runs it and then `tv-install --require-pass` after the release workflow. CI keeps its jobs: the self-hosted runner cannot run an emulator (2 cores, 1 GB, no SDK).
+- `scripts/emulator_mock_films.py` serves the film file with byte ranges and HEAD, and `/__mock/media?latency=S` delays its answers.
+- Proof: current 0.3.118 code passed on the emulator (the TV-only failure did not show on x86 with fast stubs); a 0.3.118 build with an `Error` thrown in the details page's Trailer request (the failure class #411 closed) fails step 2 with a screenshot; the #411 build passes all seven steps in 241 s.
+- Not done: the suite cannot show a real YouTube video (no check may reach YouTube), real Real-Debrid links, an ARM build, or the owner's TV itself; the step 5 video is a local file in the debug captions harness.
+
 ## 2026-11-30 (fix: film details and the Trailer request, UTB-525)
 
 - Owner (30 Nov): on 0.3.118 no film title opens and film search shows nothing. Not reproduced on the emulator (main and this branch, backend slow, hung or down, details displayed in 100 to 300 ms), so the cause is not found yet; the capture from the TV decides.
