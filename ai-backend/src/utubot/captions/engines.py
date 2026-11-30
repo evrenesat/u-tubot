@@ -821,8 +821,8 @@ class AsrRouter:
                 result = await self._transcribe(engine, job.wav, job)
             else:
                 part = job.scratch / f"{engine.name}-{span.index}-{int(span.start * 1000)}.wav"
-                await asyncio.to_thread(write_chunk, job.wav, span, part)
                 try:
+                    await thread_to_end(write_chunk, job.wav, span, part)
                     result = await self._transcribe(engine, part, job)
                 finally:
                     part.unlink(missing_ok=True)
@@ -1352,6 +1352,20 @@ class AsrRouter:
         ]
         reproduced = set().union(*(r.reproduced for r in results))
         return drop_flagged(segments, words, flags, reproduced)
+
+
+async def thread_to_end(fn: Callable[..., Any], *args: Any) -> Any:
+    """Run `fn` in a thread. On cancel, wait for the thread before re-raising.
+
+    A cancelled `asyncio.to_thread` does not stop its thread: a chunk it is still writing would
+    appear after the caller removed the scratch directory ("Directory not empty").
+    """
+    work = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        await asyncio.wait([work])
+        raise
 
 
 async def gather_all(coros: list[Awaitable[Any]]) -> list[Any]:
