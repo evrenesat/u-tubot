@@ -308,6 +308,8 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
 
             return response.body() != null ? response.body().string() : "{}";
         } catch (IOException e) {
+            UtubotFilmLog.failed("backend call", request.url().encodedPath(), e);
+
             // Transport errors quote the request address, which is the backend: say only the kind of failure.
             if (e.getMessage() != null && e.getMessage().startsWith("The backend returned")) {
                 throw e;

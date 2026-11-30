@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.utubot.films;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -109,6 +110,7 @@ public class FilmDetailsActivity extends Activity {
         mSettings = UtubotSettings.instance(this);
 
         if (!mSettings.isFilmsDeveloperEnabled()) {
+            com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.skipped("film details", "the Films switch is off");
             finish();
             return;
         }
@@ -151,6 +153,7 @@ public class FilmDetailsActivity extends Activity {
                 Item item = new UtubotFilmsCatalog(mSettings.getFilmsCatalogUrl()).meta(mType, mId);
                 mHandler.post(() -> onMeta(item));
             } catch (Exception e) {
+                com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.failed("film details", null, e);
                 Log.w(TAG, "Details failed: " + e.getMessage());
                 mHandler.post(this::showMetaError);
             }
@@ -491,6 +494,7 @@ public class FilmDetailsActivity extends Activity {
                     }
                 });
             } catch (Exception e) {
+                com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.failed("film streams", null, e);
                 Log.w(TAG, "Streams failed: " + e.getMessage());
                 mHandler.post(() -> {
                     if (mDestroyed || !videoId.equals(videoId())) {
@@ -539,32 +543,46 @@ public class FilmDetailsActivity extends Activity {
      * per release; the server decides). The release is the one Play would use; its length is the one the Cuts menu would state.
      */
     private void askTrailer() {
-        if (mItem == null || !UtubotAutoCuts.shouldAsk(UtubotAutoCuts.enabled(this), mItem.isSeries(), mItem.id)) {
+        if (mItem == null) {
             return;
         }
 
-        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
+        Context context = getApplicationContext();
+        String addonUrl = mSettings.getFilmsAddonUrl();
+        String token = mSettings.getFilmsRealDebridToken();
         List<Stream> streams = new ArrayList<>(mStreams);
         Stream chosen = mChosen;
+        boolean series = mItem.isSeries();
         String titleId = mItem.id;
+        String runtime = mItem.runtime;
 
-        mIo.execute(() -> {
-            try {
-                Stream pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesToPlaceholder, null);
+        UtubotAutoCuts.askInBackground(titleId, () -> {
+            if (!UtubotAutoCuts.shouldAsk(UtubotAutoCuts.enabled(context), series, titleId)) {
+                return 0;
+            }
 
-                if (pick == null) {
-                    UtubotAutoCuts.forget(titleId);
-                    return;
-                }
+            UtubotRealDebridClient client = new UtubotRealDebridClient(addonUrl, token);
+            Stream pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesToPlaceholder, null);
 
-                UtubotFilmPlay film = newFilm(pick);
-                film.setReleaseDurationMs(UtubotStreamLength.resolve(new UtubotStreamLength.Known(this).get(film.videoId()), pick.url,
-                        UtubotFilmsCatalog.runtimeMs(mItem.runtime), UtubotStreamLength.platformProbe()));
-                int queued = UtubotAutoCuts.askTrailer(this, Video.fromFilm(film));
-                Log.i(TAG, "Trailer asked for " + film.videoId() + ": " + queued + " queued");
-            } catch (Exception e) {
+            if (pick == null) {
                 UtubotAutoCuts.forget(titleId);
-                Log.w(TAG, "Trailer request failed: " + e.getMessage());
+                return 0;
+            }
+
+            UtubotFilmPlay film = newFilm(pick);
+            film.setReleaseDurationMs(UtubotStreamLength.resolve(new UtubotStreamLength.Known(context).get(film.videoId()), pick.url,
+                    UtubotFilmsCatalog.runtimeMs(runtime), UtubotStreamLength.platformProbe()));
+
+            return UtubotAutoCuts.askTrailer(context, Video.fromFilm(film));
+        }, new UtubotAutoCuts.Result() {
+            @Override
+            public void onDone(int queued) {
+                Log.i(TAG, "Trailer asked for " + titleId + ": " + queued + " queued");
+            }
+
+            @Override
+            public void onFailed(Throwable error) {
+                Log.w(TAG, "Trailer request failed: " + error);
             }
         });
     }

@@ -9,6 +9,8 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.VideoMeta;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 /**
  * Cuts the server builds by itself (UTB-521). The TV only says what it opened: a film's details ask for a Trailer of the release the
@@ -17,6 +19,25 @@ import java.util.Set;
  */
 public final class UtubotAutoCuts {
     private static final Set<String> sAsked = new HashSet<>();
+    private static final Executor BACKGROUND = Executors.newCachedThreadPool(task -> {
+        Thread thread = new Thread(task, "utubot-auto-cuts");
+        thread.setDaemon(true);
+
+        return thread;
+    });
+
+    /** What the background thread does: the whole request, from resolving the release to the server's answer */
+    public interface Request {
+        /** @return how many cuts the server queued */
+        int run() throws Exception;
+    }
+
+    /** Hears how the background request ended; called on the background thread */
+    public interface Result {
+        void onDone(int queued);
+
+        void onFailed(Throwable error);
+    }
 
     private UtubotAutoCuts() {
     }
@@ -27,6 +48,30 @@ public final class UtubotAutoCuts {
      */
     public static synchronized boolean shouldAsk(boolean trailerOn, boolean isSeries, @Nullable String titleId) {
         return trailerOn && !isSeries && titleId != null && sAsked.add(titleId);
+    }
+
+    /**
+     * Runs the whole request on its own daemon thread and returns at once: it never touches the caller's thread or its pool, so a slow
+     * or dead server, a probe that hangs or any error (also an Error) cannot delay or break the screen that asked. A failure makes the
+     * title askable again.
+     */
+    public static void askInBackground(@Nullable String titleId, Request request, Result result) {
+        askInBackground(BACKGROUND, titleId, request, result);
+    }
+
+    static void askInBackground(Executor executor, @Nullable String titleId, Request request, Result result) {
+        try {
+            executor.execute(() -> {
+                try {
+                    result.onDone(request.run());
+                } catch (Throwable e) {
+                    forget(titleId);
+                    result.onFailed(e);
+                }
+            });
+        } catch (RuntimeException e) {
+            forget(titleId);
+        }
     }
 
     /** A failed call is tried again the next time the details open */

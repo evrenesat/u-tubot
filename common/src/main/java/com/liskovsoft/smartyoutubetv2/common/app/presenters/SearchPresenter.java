@@ -265,6 +265,9 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         // A search that started in Films has Films on; any other one has the films rows when the owner turned Films on
         if (mFilmsMode || mFilmsClient != null || settings.isFilmsDeveloperEnabled() && settings.isConfigured()) {
             sources.add(UtubotGlobalSearch.Source.STREMIO);
+        } else {
+            com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.skipped("films search", "developer=" + settings.isFilmsDeveloperEnabled()
+                    + " configured=" + settings.isConfigured() + " filmsMode=" + mFilmsMode);
         }
 
         return sources;
@@ -315,6 +318,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
                             sourceDone(UtubotGlobalSearch.Source.STREMIO);
                         },
                         error -> {
+                            com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.failed("films search", null, error);
                             Log.e(TAG, "films search error: %s", error.getMessage());
                             fail(UtubotGlobalSearch.Source.STREMIO, error);
                         }

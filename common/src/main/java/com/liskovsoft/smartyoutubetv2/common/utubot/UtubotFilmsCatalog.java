@@ -146,6 +146,7 @@ public class UtubotFilmsCatalog {
         try {
             request = new Request.Builder().url(mBaseUrl + path).get().build();
         } catch (IllegalArgumentException e) {
+            UtubotFilmLog.failed("catalogue call", null, e);
             throw new IOException("The catalogue address is not a valid web address");
         }
 
@@ -155,6 +156,9 @@ public class UtubotFilmsCatalog {
             }
 
             return response.body() != null ? response.body().string() : "";
+        } catch (IOException e) {
+            UtubotFilmLog.failed("catalogue call", path.replaceAll("^(/[a-z]+/[a-z]+).*$", "$1"), e);
+            throw e;
         }
     }
 
