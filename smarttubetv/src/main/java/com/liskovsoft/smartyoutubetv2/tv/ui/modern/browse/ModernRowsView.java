@@ -10,6 +10,7 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.leanback.widget.BaseGridView;
 import androidx.leanback.widget.HorizontalGridView;
@@ -165,6 +166,23 @@ public class ModernRowsView extends FrameLayout implements ModernSection, ShelfL
         } else {
             mPendingPosition = index;
         }
+    }
+
+    /** The title of the shelf at the index, or null (a shelf is found again by its title when rows come and go around it) */
+    @Nullable
+    public String getShelfTitle(int index) {
+        return index >= 0 && index < mModel.size() ? mModel.get(index).getTitle() : null;
+    }
+
+    /** The index of the shelf with this title, or -1 */
+    public int indexOfShelf(String title) {
+        for (int i = 0; i < mModel.size(); i++) {
+            if (title.equals(mModel.get(i).getTitle())) {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     @Override

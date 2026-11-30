@@ -242,7 +242,20 @@ public class ModernSearchFragment extends Fragment implements SearchView {
 
     @Override
     public void updateSearch(VideoGroup group) {
+        // A row that is replaced or inserted above the focused one moves it: the focus stays on its row, found again by its title
+        View focused = getView() != null ? getView().findFocus() : null;
+        String focusedShelf = focused != null && isInside(focused, mResults) ? mResults.getShelfTitle(mResults.getPosition()) : null;
+
         mResults.update(group);
+
+        if (focusedShelf != null) {
+            int index = mResults.indexOfShelf(focusedShelf);
+
+            if (index >= 0 && index != mResults.getPosition()) {
+                mResults.setPosition(index);
+            }
+        }
+
         updateResultsFocusability();
         fitSuggestions();
 
@@ -250,7 +263,11 @@ public class ModernSearchFragment extends Fragment implements SearchView {
         if (mFocusResultsPending && !mResults.isEmpty() && hasTitles(group)) {
             mFocusResultsPending = false;
             if (SearchData.instance(getContext()).isFocusOnResultsEnabled()) {
-                mResults.post(mResults::focusContent);
+                // The first row of the results, whatever came and went above it while the others were loading
+                mResults.post(() -> {
+                    mResults.setPosition(0);
+                    mResults.focusContent();
+                });
             }
         }
     }
@@ -591,6 +608,36 @@ public class ModernSearchFragment extends Fragment implements SearchView {
     }
 
     /**
+     * Up from the first shelf of the results goes back to the category chips (or the field): the shelf grid keeps the focus at its top edge
+     * otherwise, and the owner could not change the chip once the results had it.
+     *
+     * @return true when the key was used
+     */
+    public boolean onUpKey() {
+        View focused = getView() != null ? getView().findFocus() : null;
+
+        if (focused == null || !isInside(focused, mResults)) {
+            return false;
+        }
+
+        View next = focused.focusSearch(View.FOCUS_UP);
+
+        if (next != null && next != focused && isInside(next, mResults)) {
+            return false;
+        }
+
+        View target = null;
+
+        if (mChips.getVisibility() == View.VISIBLE) {
+            for (int i = 0; i < mChips.getChildCount() && target == null; i++) {
+                target = mChips.getChildAt(i).isActivated() ? mChips.getChildAt(i) : null;
+            }
+        }
+
+        return (target != null ? target : mField).requestFocus();
+    }
+
+    /**
      * Results scroll up to the top of the page when focused, like the other sections.
      */
     private void onFocusMoved(View focused) {
@@ -606,9 +653,14 @@ public class ModernSearchFragment extends Fragment implements SearchView {
 
             // Query panel makes room for the results
             float alpha = target == 0 ? 1f : 0f;
-            for (View view : new View[] {mSuggestions, mChips, (View) mField.getParent()}) {
+            for (View view : new View[] {mSuggestions, (View) mField.getParent()}) {
                 view.animate().alpha(alpha).setDuration(ModernTheme.ANIM_FAST_MS);
             }
+
+            // The chips stay in sight over the results, at the height of the top bar, so the kind can be changed from there
+            float chipsShift = target == 0 ? 0 : -target + getResources().getDimension(R.dimen.modern_topbar_top)
+                    - getResources().getDimension(R.dimen.modern_search_chips_top);
+            mChips.animate().translationY(chipsShift).setDuration(ModernTheme.ANIM_SCROLL_MS).setInterpolator(ModernTheme.scrollInterpolator());
         }
     }
 

@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.modern.search;
 
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.widget.FrameLayout;
 
 import com.liskovsoft.smartyoutubetv2.tv.R;
@@ -27,6 +28,16 @@ public class ModernSearchActivity extends LeanbackActivity {
                     .replace(R.id.modern_browse_container, mFragment, FRAGMENT_TAG)
                     .commitNow();
         }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
+                && mFragment != null && mFragment.onUpKey()) {
+            return true;
+        }
+
+        return super.dispatchKeyEvent(event);
     }
 
     @Override

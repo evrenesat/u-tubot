@@ -1,5 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import androidx.annotation.Nullable;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -123,6 +125,15 @@ public final class UtubotGlobalSearch {
         }
 
         return durationMs > 0 && durationMs <= SHORT_VIDEO_MAX_MS ? Kind.SHORT_VIDEOS : Kind.VIDEOS;
+    }
+
+    private static final java.util.regex.Pattern HTTP_CODE = java.util.regex.Pattern.compile("HTTP \\d{3}");
+
+    /** What a failed row says under its title, short enough for a card: the HTTP code when the error has one, else a plain word */
+    public static String reasonOf(@Nullable String message) {
+        java.util.regex.Matcher matcher = HTTP_CODE.matcher(message != null ? message : "");
+
+        return matcher.find() ? matcher.group() : "No answer";
     }
 
     /** How many cards a row shows under this chip; the rest is behind "More" (All) or paging (a chip) */

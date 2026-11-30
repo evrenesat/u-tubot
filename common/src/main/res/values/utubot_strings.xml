@@ -368,7 +368,6 @@
     <string name="utubot_release_page_on_phone">Open the release page on a phone (QR code)</string>
     <string name="utubot_search_loading">Searching...</string>
     <string name="utubot_search_failed">Could not load</string>
-    <string name="utubot_search_retry">OK tries again</string>
     <string name="utubot_search_more">More</string>
     <string name="utubot_search_more_of">All %1$s</string>
     <string name="utubot_films_no_addon">Set the stream addon in your u·tubot web settings (Accounts and services), or in Settings, Updates, Films developer entry</string>

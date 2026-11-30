@@ -11,11 +11,12 @@ so the backend must refuse it), one for the whole film, one that stops halfway. 
 
     python3 scripts/emulator_mock_films.py --port 18791 --media temp/film.mp4 &
 
-It also stands in for YouTube's search of the one search screen (#392): /youtube/search?q=TEXT answers a few rows of videos, short
-videos, shorts, playlists and channels made up from the text (generated thumbnails, /img/yt-NAME.png). The words "failyt" in the
-text make it answer HTTP 503, "slowyt" delays the answer by five seconds; "failfilms" makes the add-on search answer HTTP 500. The app
-reads it from the developer entry's `search_fixture_url` preference (http://10.0.2.2:18791).
     # prefs of the app: films_developer=true, films_catalog_url=http://10.0.2.2:18791, films_addon_url=http://10.0.2.2:18791
+
+It also stands in for YouTube's search of the one search screen (#392): /youtube/search?q=TEXT answers a few rows of videos, short
+videos, shorts, playlists and channels made up from the text (generated thumbnails, /img/yt-NAME.png). The word "failyt" in the text
+makes it answer HTTP 503; `/__mock/youtube?delay=SECONDS` delays every later answer of it (0 turns it off). The app reads it from the
+developer entry's `search_fixture_url` preference (http://10.0.2.2:18791).
 """
 import argparse
 import io
@@ -118,7 +119,6 @@ def image(name):
     return out.getvalue()
 
 
-YT_SLOW_S = 5
 YT_COUNTS = {"videos": 12, "short_videos": 3, "shorts": 6, "playlists": 12, "channels": 8}
 
 
@@ -150,6 +150,7 @@ def yt_rows(text, port):
 
 class Handler(BaseHTTPRequestHandler):
     media = None
+    youtube_delay_s = 0.0
     duration_s = 300.0
 
     def log_message(self, *args):
@@ -167,12 +168,15 @@ class Handler(BaseHTTPRequestHandler):
         port = self.server.server_address[1]
         path = urllib.parse.unquote(self.path.split("?")[0])
         parts = path.strip("/").split("/")
+        if parts[0] == "__mock" and parts[-1] == "youtube":
+            delay = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("delay", ["0"])[0]
+            Handler.youtube_delay_s = float(delay)
+            return self.send(json.dumps({"delay_s": Handler.youtube_delay_s}).encode())
         if parts[0] == "youtube" and parts[-1] == "search":
             text = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("q", [""])[0]
             if "failyt" in text:
                 return self.send(b"{}", code=503)
-            if "slowyt" in text:
-                time.sleep(YT_SLOW_S)
+            time.sleep(Handler.youtube_delay_s)
             return self.send(json.dumps({"rows": yt_rows(text, port)}).encode())
         if parts[0] == "img" and len(parts) == 2 and parts[1].startswith("yt-"):
             return self.send(yt_thumb(parts[1].removeprefix("yt-").removesuffix(".png")), "image/png")
@@ -186,8 +190,6 @@ class Handler(BaseHTTPRequestHandler):
             rows = entries(kind)
             if "search=" in rest:
                 text = rest.split("search=")[1].removesuffix(".json").lower()
-                if "failfilms" in text:
-                    return self.send(b"{}", code=500)
                 rows = [r for r in rows if text in r[1].lower()]
             elif rest.startswith("year"):
                 rows = list(reversed(rows))

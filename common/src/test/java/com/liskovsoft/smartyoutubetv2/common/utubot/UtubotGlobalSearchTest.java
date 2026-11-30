@@ -113,4 +113,12 @@ public class UtubotGlobalSearchTest {
         assertEquals(Kind.SERIES, board.shown().get(0));
         assertEquals(1, board.positionOf(Kind.FILMS));
     }
+
+    @Test
+    public void aFailedRowSaysTheHttpCodeOrAPlainWord() {
+        assertEquals("HTTP 502", UtubotGlobalSearch.reasonOf("The backend returned HTTP 502"));
+        assertEquals("HTTP 503", UtubotGlobalSearch.reasonOf("YouTube search returned HTTP 503"));
+        assertEquals("No answer", UtubotGlobalSearch.reasonOf("The backend could not be reached (SocketTimeoutException)"));
+        assertEquals("No answer", UtubotGlobalSearch.reasonOf(null));
+    }
 }

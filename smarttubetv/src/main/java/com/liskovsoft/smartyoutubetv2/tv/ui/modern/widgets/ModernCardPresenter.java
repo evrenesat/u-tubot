@@ -6,6 +6,7 @@ import android.content.ContextWrapper;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.util.Pair;
 import android.view.LayoutInflater;
@@ -13,6 +14,7 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.RequestBuilder;
@@ -27,6 +29,7 @@ import com.bumptech.glide.request.target.Target;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
 import com.liskovsoft.smartyoutubetv2.common.utils.ClickbaitRemover;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.ui.modern.common.ModernTheme;
 import com.liskovsoft.smartyoutubetv2.tv.presenter.CardHold;
@@ -117,6 +120,14 @@ public class ModernCardPresenter extends LongClickPresenter {
 
         // The card clips the thumbnail with its outline (API 21+): no costly bitmap rounding per image
         // Electric Eel's min SDK is 24: the outline is always there
+        // A note of the one search (loading, failed, "More") is no picture: a plain panel at once, never held back for an image
+        if (UtubotFilmsBrowse.isSearchNote(video)) {
+            Glide.with(context).clear(card.getThumbView());
+            mShownImages.remove(card);
+            card.getThumbView().setImageDrawable(new ColorDrawable(ContextCompat.getColor(context, R.color.modern_white_20)));
+            return;
+        }
+
         Transformation<Bitmap> shape = new CenterCrop();
 
         String imageUrl = ClickbaitRemover.updateThumbnail(video, mThumbQuality);

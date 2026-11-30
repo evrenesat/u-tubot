@@ -471,7 +471,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
                     break;
                 case ERROR:
                     cards.add(UtubotFilmsBrowse.searchNoteCard(UtubotFilmsBrowse.TYPE_SEARCH_ERROR, kind.source.name(),
-                            context.getString(R.string.utubot_search_failed), mErrors.get(kind) + ". " + context.getString(R.string.utubot_search_retry)));
+                            context.getString(R.string.utubot_search_failed), UtubotGlobalSearch.reasonOf(mErrors.get(kind))));
                     break;
                 case READY:
                     List<Video> row = mRows.get(kind) != null ? mRows.get(kind) : Collections.<Video>emptyList();
@@ -489,6 +489,9 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
                     break;
             }
         }
+
+        Log.d(TAG, "search.row kind=%s state=%s cards=%s position=%s chip=%s", kind, mBoard.state(kind), cards.size(), mBoard.positionOf(kind),
+                mBoard.chip());
 
         VideoGroup group = VideoGroup.from(cards, null, mBoard.positionOf(kind));
         group.setId(kind.rowId());
