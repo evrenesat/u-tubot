@@ -22,6 +22,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.manager.PlayerU
 import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SponsorBlockData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Cut;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutPart;
 import com.liskovsoft.sharedutils.rx.RxHelper;
@@ -674,6 +675,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
 
     private void turnOff() {
         stopSkipping();
+        FilmCache.onCut(mVideo != null ? mVideo.videoId : null, null);
         UtubotCutSeekBar.setCut(mVideo != null ? mVideo.videoId : null, null);
         UtubotCutSeekBar.paint(getPlayer());
         mCut = null;
@@ -689,6 +691,17 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
 
     //endregion
 
+    /** The kept parts of a cut as [from, to) in ms, for the film disk cache to fetch first */
+    private static List<long[]> keptRanges(Cut cut) {
+        List<long[]> ranges = new ArrayList<>();
+
+        for (CutPart part : cut.parts) {
+            ranges.add(new long[]{part.startMs, part.endMs});
+        }
+
+        return ranges;
+    }
+
     private void apply(Cut cut) {
         if (!isLivePlayer()) {
             return;
@@ -696,6 +709,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
 
         mCut = cut;
         mSkipActive = true;
+        FilmCache.onCut(cut.videoId, keptRanges(cut));
         mSkipper = new UtubotCutSkipper(cut, activeSponsorSegments(), this::isSponsorSegmentSkipped);
         resetJumpPress();
         UtubotCutSeekBar.setCut(cut.videoId, UtubotCutSeekBar.segmentsFor(cut, getPlayer().getDurationMs()));

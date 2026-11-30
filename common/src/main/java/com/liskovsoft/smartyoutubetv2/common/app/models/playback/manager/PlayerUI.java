@@ -47,6 +47,11 @@ public interface PlayerUI {
     void showSubtitles(boolean show);
     void loadStoryboard();
     void setTitle(String title);
+    /**
+     * A short status after the subtitle line of the player's controls (a film's cached share and download speed); null removes it
+     */
+    default void setCacheStatus(@androidx.annotation.Nullable CharSequence status) {
+    }
     void showProgressBar(boolean show);
     void setSeekBarSegments(List<SeekBarSegment> segments);
     void updateEndingTime();

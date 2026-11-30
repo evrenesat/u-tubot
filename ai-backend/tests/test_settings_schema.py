@@ -34,6 +34,8 @@ DEVICE_ONLY = {
     "films_catalog_url",
     "films_few_streams",
     "films_show_disliked",
+    "film_cache",
+    "film_cache_gb",
 }
 
 

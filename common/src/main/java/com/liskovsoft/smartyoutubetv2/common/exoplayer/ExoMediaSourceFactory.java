@@ -121,7 +121,18 @@ public class ExoMediaSourceFactory {
      * extractor plays): one media source, next to {@link #fromUrlList} which takes a list of format alternatives.
      */
     public MediaSource fromProgressiveUrl(String url) {
-        return buildMediaSource(Uri.parse(url), null);
+        return fromProgressiveUrl(url, null);
+    }
+
+    /** Lets the caller put its own layer (the film disk cache) over the data source the stream is read with */
+    public interface SourceWrapper {
+        /** @return the data source factory to read with, or null to read with the upstream one */
+        @androidx.annotation.Nullable
+        DataSource.Factory wrap(DataSource.Factory upstream);
+    }
+
+    public MediaSource fromProgressiveUrl(String url, @androidx.annotation.Nullable SourceWrapper wrapper) {
+        return buildMediaSource(Uri.parse(url), null, wrapper);
     }
 
     /**
@@ -165,8 +176,12 @@ public class ExoMediaSourceFactory {
                                 buildDefaultHttpDataSourceFactory(bandwidthMeter, readTimeoutMs);
     }
 
-    @SuppressWarnings("deprecation")
     private MediaSource buildMediaSource(Uri uri, String overrideExtension) {
+        return buildMediaSource(uri, overrideExtension, null);
+    }
+
+    @SuppressWarnings("deprecation")
+    private MediaSource buildMediaSource(Uri uri, String overrideExtension, @androidx.annotation.Nullable SourceWrapper wrapper) {
         int type = TextUtils.isEmpty(overrideExtension) ? Util.inferContentType(uri) : Util.inferContentType("." + overrideExtension);
         switch (type) {
             case C.TYPE_SS:
@@ -200,7 +215,9 @@ public class ExoMediaSourceFactory {
                 }
                 return hlsSource;
             case C.TYPE_OTHER:
-                ExtractorMediaSource extractorSource = new ExtractorMediaSource.Factory(getMediaDataSourceFactory())
+                DataSource.Factory extractorFactory = getMediaDataSourceFactory();
+                DataSource.Factory wrapped = wrapper != null ? wrapper.wrap(extractorFactory) : null;
+                ExtractorMediaSource extractorSource = new ExtractorMediaSource.Factory(wrapped != null ? wrapped : extractorFactory)
                         .setExtractorsFactory(new DefaultExtractorsFactory())
                         .createMediaSource(uri);
                 if (mTrackErrorFixer != null) {

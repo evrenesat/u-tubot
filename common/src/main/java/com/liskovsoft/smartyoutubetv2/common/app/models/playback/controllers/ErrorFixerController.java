@@ -42,6 +42,7 @@ import com.liskovsoft.smartyoutubetv2.common.misc.BufferingDetector.OnLongBuffer
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCacheNotice;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 import com.liskovsoft.youtubeapi.videoinfo.V2.ClientAttempts;
 
@@ -182,7 +183,11 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
 
         if (!Helpers.equals(getVideo().videoId, mFilmStallVideoId)) {
             mFilmStallVideoId = getVideo().videoId;
-            MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_stream_slow);
+
+            // With the disk cache the viewer gets the cached share and how long to wait; without it, to pick a smaller stream
+            if (!UtubotFilmCacheNotice.onStall(getContext(), getPlayer())) {
+                MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_stream_slow);
+            }
         }
 
         failure.record();
