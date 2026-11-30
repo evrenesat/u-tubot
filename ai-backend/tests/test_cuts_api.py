@@ -1514,3 +1514,35 @@ class TestForbiddenTranscriptFallback:
         assert r.status_code == 200, r.text
         doc = await wait_ready(cuts_env, request_id, wait_ms=2000)
         assert doc["state"] == "dismissed"
+
+
+async def test_zz_debug_cut(cuts_env):
+    f = TestForbiddenTranscriptFallback()
+    calls = []
+    cuts_env.fetcher.meta_extra = {"duration_s": 60}
+    cuts_env.cfg.cuts.client_captions_wait_s = 0.2
+
+    async def _forbidden(video_id, out_dir, started=None, player=None):
+        calls.append(player)
+        raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA)
+
+    cuts_env.fetcher.text = None
+    cuts_env.svc.jobs.pipeline.downloader = _forbidden
+    r = await post_cut(cuts_env, preset="cut-demo")
+    rid = r.json()["request_id"]
+    for _ in range(200):
+        doc = (await cuts_env.client.get(f"/v1/cuts/{rid}", params={"wait_ms": 50})).json()
+        job = cuts_env.svc.db.one(
+            "SELECT status, attempts, error FROM jobs WHERE video_id='abcdefghijk' ORDER BY created_at DESC LIMIT 1"
+        )
+        evs = cuts_env.svc.db.all(
+            "SELECT stage, status FROM job_events WHERE job_id=(SELECT id FROM jobs WHERE video_id='abcdefghijk' ORDER BY created_at DESC LIMIT 1) ORDER BY rowid LIMIT 8"
+        )
+        print(
+            "STATE", doc["state"], "| JOB", job["status"], "CALLS", list(calls),
+            "| EVS", [(e["stage"], e["status"]) for e in evs],
+            flush=True,
+        )
+        if doc["state"] in ("ready", "failed", "dismissed"):
+            break
+        await asyncio.sleep(0.02)

@@ -811,7 +811,9 @@ class YoutubeGate:
                     await start_phase()
                 except (YoutubeBlocked, YoutubeVideoError) as exc:
                     if self._retryable_via_player(exc) and index < len(attempts) - 1:
+                        import sys; print("RETRYABLE player=", player, "index=", index, "n=", len(attempts), "fbs=", forbidden_backoff_s, flush=True, file=sys.stderr)
                         await self._clock.sleep(forbidden_backoff_s)
+                        print("SLEPT player=", player, flush=True, file=sys.stderr)
                         continue
                     if isinstance(exc, YoutubeBlocked):
                         exc.retry_after_s = self.report_block(
