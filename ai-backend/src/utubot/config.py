@@ -354,6 +354,25 @@ class AutoCutsConfig(BaseModel):
     trailer_story_frac: float = Field(default=0.7, gt=0.1, le=1.0)
 
 
+class StudioConfig(BaseModel):
+    """The cut studio: what a cut build leaves behind so it can be read afterwards (the frames the
+    picture model saw as small thumbnails, every model call with its prompt, reasoning and answer).
+    Rows and thumbnails older than `retention_days` are deleted; the cuts themselves stay."""
+
+    enabled: bool = True
+    retention_days: int = Field(default=30, ge=1)
+    thumb_px: int = Field(default=192, ge=32, le=512)
+    thumb_quality: int = Field(default=55, ge=20, le=95)
+    # A prompt keeps its system message whole; the user message (which carries the transcript
+    # lines) keeps this many characters from its start and `message_tail_chars` from its end.
+    message_head_chars: int = Field(default=6000, ge=200)
+    message_tail_chars: int = Field(default=1500, ge=0)
+    max_answer_chars: int = Field(default=20000, ge=200)
+    max_reasoning_chars: int = Field(default=8000, ge=0)
+    prune_interval_s: int = Field(default=3600, ge=60)
+    search_limit: int = Field(default=40, ge=1, le=200)
+
+
 class CutsConfig(BaseModel):
     """Director's cuts: model-picked skip timelines built from the transcript.
 
@@ -464,6 +483,7 @@ class CutsConfig(BaseModel):
     reuse_models: list[str] = Field(default_factory=list)
     watched: WatchedCutsConfig = Field(default_factory=WatchedCutsConfig)
     auto: AutoCutsConfig = Field(default_factory=AutoCutsConfig)
+    studio: StudioConfig = Field(default_factory=StudioConfig)
 
     @model_validator(mode="after")
     def _frac_range(self) -> CutsConfig:

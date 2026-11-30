@@ -21,6 +21,7 @@ from typing import Any
 
 from ..config import Config
 from ..llm import INTERACTIVE, LLMClient, LLMError
+from ..studio import step
 from ..transcripts import Transcript, fmt_ts
 from .grids import GRIDS_DIRNAME, GridPlan, ManifestRow, settings_key
 from .memory import BoundedSceneMemory, format_carry, format_recent
@@ -156,6 +157,7 @@ async def describe_scenes(
     on_segment: Callable[[dict[str, Any]], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
     yield_check: Callable[[], Awaitable[None]] | None = None,
+    on_grid: Callable[[ManifestRow, bytes], None] | None = None,
 ) -> DescribingResult:
     """Describe every grid in order, resuming the seen segments of `existing_tdt`."""
     task = cfg.llm.cuts_vision
@@ -205,8 +207,12 @@ async def describe_scenes(
         context = watched.describe_context_chars
         seen = False
         try:
-            messages = describe_message(row, plan, memory, context, path.read_bytes())
-            data, raw = await _ask(llm, cfg, messages, timeout_s=watched.describe_timeout_s)
+            grid_bytes = path.read_bytes()
+            if on_grid is not None:
+                on_grid(row, grid_bytes)
+            messages = describe_message(row, plan, memory, context, grid_bytes)
+            with step(f"Describe {fmt_ts(row.chunk_start)} to {fmt_ts(row.chunk_end)}"):
+                data, raw = await _ask(llm, cfg, messages, timeout_s=watched.describe_timeout_s)
             try:
                 scene = parse_description(data)
             except DescribeFormatError as exc:
@@ -221,7 +227,8 @@ async def describe_scenes(
                         ),
                     }
                 )
-                data, raw = await _ask(llm, cfg, messages, timeout_s=watched.describe_timeout_s)
+                with step(f"Describe {fmt_ts(row.chunk_start)} to {fmt_ts(row.chunk_end)} (retry)"):
+                    data, raw = await _ask(llm, cfg, messages, timeout_s=watched.describe_timeout_s)
                 scene = parse_description(data)
             seen = True
         except LLMError as exc:

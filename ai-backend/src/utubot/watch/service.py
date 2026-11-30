@@ -45,6 +45,7 @@ from ..db import Database
 from ..llm import INTERACTIVE, LLMClient, LLMError
 from ..media_archive import MediaArchive
 from ..prompts import PromptStore
+from ..studio import step
 from ..transcripts import Transcript, TranscriptService
 from ..youtube import YoutubeError, YoutubeGate
 from .describe import describe_scenes, is_watched_installed, tdt_cache_key, tdt_from_json
@@ -284,6 +285,7 @@ class WatchedBuilder:
         if task is None:
             raise LLMError(NO_VISION)
         desc_key = tdt_cache_key(self.cfg, entry["sha256"], task.model, thash)
+        cuts.studio.note_descriptions(request_id, desc_key, entry["sha256"])
         stored = self.db.one("SELECT * FROM scene_descriptions WHERE cache_key=?", [desc_key])
         existing = tdt_from_json(stored["json"]) if stored else None
         if (
@@ -324,6 +326,9 @@ class WatchedBuilder:
                     on_segment=partial,
                     should_stop=lambda: cuts._dismissed(request_id),
                     yield_check=yield_check,
+                    on_grid=lambda grid, data: cuts.studio.save_grid(
+                        row["video_id"], entry["sha256"], grid, data
+                    ),
                 )
             except LLMError as exc:
                 raise CutRefused(
@@ -659,24 +664,26 @@ class WatchedBuilder:
             return out
 
         async def ask(problem: str | None) -> tuple[Any, list[Any]]:
-            data = await self.llm.chat_json(
-                task,
-                messages_for(problem),
-                model=CUT_MODEL.get(),
-                priority=INTERACTIVE,
-                feature=task.feature,
-            )
-            try:
-                return data, parse_cut_answer(data, units)
-            except CutFormatError as exc:
-                trace.emit(STAGE_MODEL, events.WARN, problem=exc.problem, repair=1)
+            with step("Choose the parts (watched)" + (" (retry)" if problem else "")):
                 data = await self.llm.chat_json(
                     task,
-                    messages_for(exc.problem),
+                    messages_for(problem),
                     model=CUT_MODEL.get(),
                     priority=INTERACTIVE,
                     feature=task.feature,
                 )
+            try:
+                return data, parse_cut_answer(data, units)
+            except CutFormatError as exc:
+                trace.emit(STAGE_MODEL, events.WARN, problem=exc.problem, repair=1)
+                with step("Choose the parts (watched, repair)"):
+                    data = await self.llm.chat_json(
+                        task,
+                        messages_for(exc.problem),
+                        model=CUT_MODEL.get(),
+                        priority=INTERACTIVE,
+                        feature=task.feature,
+                    )
                 try:
                     return data, parse_cut_answer(data, units)
                 except CutFormatError as exc2:

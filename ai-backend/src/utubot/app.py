@@ -127,6 +127,7 @@ from .speech import SpeechError, SpeechService
 from .status import StatusService, UpdatesStatus
 from .stremio_library import FilmsLibrary
 from .stremio_routes import install_stremio_routes
+from .studioroutes import install_studio_routes
 from .transcribe import TranscribeRefused, Transcription
 from .transcripts import Fetcher, TranscriptService
 from .urlguard import Resolver, UrlRejected, assert_not_private, system_resolver
@@ -1978,6 +1979,7 @@ def create_app(
     install_film_routes(app, deps)
     install_stremio_routes(app, deps)
     install_film_state_routes(app, deps)
+    install_studio_routes(app, deps)
     return app
 
 

@@ -530,6 +530,13 @@ Channel overrides belong to one user and need the video's `channel_id` (the clie
 the video facts). `GET|PUT|DELETE /v1/cut-channels` edit them.
 `GET|PUT|DELETE /v1/cut-channels` edit them.
 
+Cut studio (UTB-529, `[cuts.studio]`): the web page `#/studio` reads how a cut was made. Every cut of a video sits on one timeline; a cut shows
+its instruction, the frames the picture model saw (192 px thumbnails, four per scene) with its description of each scene, and every model call
+(prompt as sent, reasoning when the provider returns it, raw and parsed answer, tokens, time). A box searches video titles, cut prompts, frame
+descriptions and model answers (SQLite FTS5). Calls and thumbnails are kept `retention_days` (30) and then deleted; the cuts stay. About 4 KB
+a thumbnail, and a 15 scene watched build is about 0.3 MB. Routes: `GET /v1/studio/videos`, `/search`, `/videos/{id}`, `/requests/{id}`,
+`/calls/{id}`, `/frames/{video}/{sha}/{t_ms}.jpg`; all need a signed-in user and show only that user's videos.
+
 Automatic cuts (UTB-521, `[cuts.auto]`): a film's Trailer when its details open on the TV (switch `cuts.auto_trailer`, default on) and the
 cut presets of a channel's rule for its new videos (web Settings, Director's cuts). They are background requests: they queue behind every
 cut a viewer asked for, give their model slot to a waiting viewer between two model calls, hold no build seat and do not count against

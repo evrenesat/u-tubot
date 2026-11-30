@@ -183,6 +183,24 @@ CREATE TABLE IF NOT EXISTS scene_descriptions(
   model TEXT NOT NULL, prompt_hash TEXT NOT NULL, transcript_hash TEXT NOT NULL,
   json TEXT NOT NULL, created_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS scene_descriptions_video ON scene_descriptions(video_id);
+CREATE TABLE IF NOT EXISTS studio_runs(
+  request_id TEXT PRIMARY KEY, user TEXT NOT NULL, video_id TEXT NOT NULL, desc_key TEXT,
+  sha TEXT, cut_key TEXT, created_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS studio_runs_video ON studio_runs(video_id, created_at);
+CREATE INDEX IF NOT EXISTS studio_runs_cut ON studio_runs(cut_key);
+CREATE TABLE IF NOT EXISTS studio_calls(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, seq INTEGER NOT NULL,
+  step TEXT, alias TEXT, model TEXT, effort TEXT, messages BLOB, reasoning TEXT, answer TEXT,
+  parsed TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, elapsed_ms INTEGER, error TEXT,
+  created_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS studio_calls_request ON studio_calls(request_id, seq);
+CREATE INDEX IF NOT EXISTS studio_calls_created ON studio_calls(created_at);
+CREATE TABLE IF NOT EXISTS studio_frames(
+  video_id TEXT NOT NULL, sha TEXT NOT NULL, grid_filename TEXT NOT NULL, idx INTEGER NOT NULL,
+  t_ms INTEGER NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, created_at REAL NOT NULL,
+  PRIMARY KEY(video_id, sha, grid_filename, idx));
+CREATE INDEX IF NOT EXISTS studio_frames_created ON studio_frames(created_at);
+CREATE TABLE IF NOT EXISTS studio_indexed(video_id TEXT PRIMARY KEY, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS scene_labels(
   descriptions_key TEXT NOT NULL, source_key TEXT, release_key TEXT,
   segment_id TEXT NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,

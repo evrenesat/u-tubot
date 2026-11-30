@@ -18,6 +18,7 @@ from .classes import NORMAL, RANK, current_class, normalize_class
 from .config import DEFAULT_PROVIDER, Config, LLMTask
 from .db import Database
 from .feature import FeatureStore, cost_for, run_accumulate
+from .studio import RECORDER as STUDIO_RECORDER
 from .usage import (
     METRIC_LLM_CALLS,
     METRIC_LLM_COMPLETION_TOKENS,
@@ -173,6 +174,8 @@ class Completion:
     text: str
     reasoning: bool
     finish_reason: str | None
+    reasoning_text: str = ""
+    raw_text: str = ""
 
 
 def strip_thinking(text: str) -> str:
@@ -425,6 +428,20 @@ class LLMClient:
             except LLMError as exc:
                 self.usage.add(METRIC_LLM_ERRORS)
                 last = exc
+                recorder = STUDIO_RECORDER.get()
+                if recorder is not None:
+                    recorder.call(
+                        alias=self.alias_value(provider, name),
+                        model=name,
+                        effort=task.reasoning_effort or None,
+                        messages=messages,
+                        reasoning="",
+                        answer="",
+                        prompt_tokens=0,
+                        completion_tokens=0,
+                        elapsed_ms=max(0, int((loop.time() - started) * 1000)),
+                        error=str(exc)[:300],
+                    )
                 if not exc.failover or idx == len(chain) - 1:
                     raise
                 log.warning("llm %s:%s failed (%s), trying fallback", provider, name, exc)
@@ -439,8 +456,38 @@ class LLMClient:
             run_accumulate(cost)
             if caller is not None:
                 self.user_usage.add(caller, cost)
-            return self._parse(resp)
+            done = self._parse(resp)
+            self._record_call(
+                alias, name, task, messages, done, prompt_tokens, completion_tokens, elapsed_ms
+            )
+            return done
         raise last or LLMError("no llm model configured")
+
+    @staticmethod
+    def _record_call(
+        alias: str,
+        name: str,
+        task: LLMTask,
+        messages: list[dict[str, Any]],
+        done: Completion,
+        prompt_tokens: int,
+        completion_tokens: int,
+        elapsed_ms: int,
+    ) -> None:
+        """Hand the call to the cut studio's recorder when a build bound one (see `studio.py`)."""
+        recorder = STUDIO_RECORDER.get()
+        if recorder is not None:
+            recorder.call(
+                alias=alias,
+                model=name,
+                effort=task.reasoning_effort or None,
+                messages=messages,
+                reasoning=done.reasoning_text,
+                answer=done.raw_text or done.text,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                elapsed_ms=elapsed_ms,
+            )
 
     def _count(self, resp: httpx.Response) -> tuple[int, int]:
         self.usage.add(METRIC_LLM_CALLS)
@@ -479,9 +526,11 @@ class LLMClient:
             content = message.get("content") or ""
         except (KeyError, IndexError, ValueError, TypeError, AttributeError) as exc:
             raise LLMError("malformed llm response") from exc
-        reasoning = bool(message.get("reasoning_content") or message.get("reasoning"))
+        thought = message.get("reasoning_content") or message.get("reasoning") or ""
+        if not isinstance(thought, str):
+            thought = ""
         finish = choice.get("finish_reason")
-        return Completion(strip_thinking(content), reasoning, finish)
+        return Completion(strip_thinking(content), bool(thought), finish, thought, content)
 
     async def chat_result(
         self,
