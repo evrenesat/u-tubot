@@ -565,4 +565,3 @@ git checkout -b feat/sync-electriceel origin/main && git merge master   # then o
 
 If Electric Eel stops merging upstream releases, move the layer to upstream SmartTube with the fallback plan in
 [../ai/APP_INTEGRATION.md](../ai/APP_INTEGRATION.md) ("Fallback: move the layer onto upstream SmartTube") instead of carrying the base.
-
