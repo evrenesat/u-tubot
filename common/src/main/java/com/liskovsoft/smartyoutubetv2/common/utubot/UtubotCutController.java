@@ -881,7 +881,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
     }
 
     /**
-     * "Watch the full version": the applied cut is taken off in one press and the playback stays where it is
+     * "Play without the cut": the applied cut is taken off in one press and the playback stays where it is
      *
      * @return true when a cut was on
      */

@@ -97,7 +97,8 @@ because the grids never go elsewhere. Pick the cuts model with the offline test 
 `pad_after_s`, `min_keep_frac`, `max_keep_frac`, `max_input_tokens`), the queue (`max_active_per_user`,
 `default_wait_ms`, `wait_ms_cap`, `transcript_wait_s`, `poll_s`, `max_report_chars`) and `release_duration_tolerance_ms`. Watched adds
 `[cuts.watched]`: `enabled`, `max_video_minutes` (90), video size/format and free-space floors, the ffmpeg scene/analysis/chunk
-thresholds, `max_grids` (240) with its cap, the vision context (`recent_window_count`, `carry_forward_scenes`, `describe_context_chars`,
+thresholds, `max_grids` (240) with its cap, the film settings for Watch it (`film_max_minutes`, `film_max_bytes`, `film_cache_bytes`,
+`film_cache_hours`, `film_timeout_s`, `film_stream_hosts`; the server downloads the release the TV names into `<media_dir>/film_watch/`), the vision context (`recent_window_count`, `carry_forward_scenes`, `describe_context_chars`,
 `max_input_tokens`, `max_unseen_frac`), `describe_concurrency`/`max_concurrent`, the timeouts and the ETA/progress weights. Every
 key and its default is in `config.example.toml`.
 

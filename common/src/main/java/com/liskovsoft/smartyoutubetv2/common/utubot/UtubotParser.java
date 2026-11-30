@@ -468,6 +468,7 @@ public final class UtubotParser {
         request.etaSec = optSeconds(json, "eta_s");
         request.stage = optString(json, "stage");
         request.ahead = json.optInt("ahead", (int) UtubotModels.UNKNOWN);
+        request.stageProgress = json.optDouble("stage_progress", UtubotModels.UNKNOWN);
         request.cut = parseCut(json.optJSONObject("cut"));
         return request;
     }

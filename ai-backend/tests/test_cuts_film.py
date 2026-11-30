@@ -237,10 +237,10 @@ class TestFilmRefusals:
         )
         assert r.status_code == 400
 
-    async def test_watched_is_not_offered_and_not_accepted(self, film_env):
+    async def test_watch_it_is_refused_without_a_vision_model_and_offered_with_one(self, film_env):
         state = (await film_env.client.get(f"/v1/videos/{FID}/cuts", params=film_params())).json()
         watched = next(m for m in state["modes"] if m["id"] == "watched")
-        assert watched["available"] is False and "subtitles" in watched["reason"]
+        assert watched["available"] is False and "cuts_vision" in watched["reason"]
         assert state["default_mode"] == "quick"
         r = await post_film(film_env, preset="cut-highlights-5", mode="watched")
         assert r.status_code == 409

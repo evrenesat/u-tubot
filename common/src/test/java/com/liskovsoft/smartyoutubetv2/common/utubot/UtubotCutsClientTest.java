@@ -280,6 +280,34 @@ public class UtubotCutsClientTest {
     }
 
     @Test
+    public void watchItOnAFilmSendsTheStreamInTheBodyOnly() throws IOException {
+        UtubotFilmPlay film = film();
+        VideoMeta meta = UtubotMeta.from(com.liskovsoft.smartyoutubetv2.common.app.models.data.Video.fromFilm(film));
+
+        new UtubotClient(base(), TOKEN).requestCut(film.videoId(), "cut-skim-film", null, false, meta, "watched");
+
+        try {
+            org.json.JSONObject body = new org.json.JSONObject(mBody.get());
+            assertEquals("watched", body.getString("mode"));
+            assertEquals("https://host/secret-key/file.mkv", body.getString("stream_url"));
+        } catch (org.json.JSONException e) {
+            throw new AssertionError(e);
+        }
+        assertFalse(URLDecoder.decode(mQuery.get(), StandardCharsets.UTF_8).contains("secret-key"));
+    }
+
+    @Test
+    public void aQuickFilmCutNeverSendsTheStream() throws IOException {
+        UtubotFilmPlay film = film();
+        VideoMeta meta = UtubotMeta.from(com.liskovsoft.smartyoutubetv2.common.app.models.data.Video.fromFilm(film));
+
+        new UtubotClient(base(), TOKEN).requestCut(film.videoId(), "cut-skim-film", null, false, meta, "quick");
+
+        assertFalse(mBody.get().contains("secret-key"));
+        assertFalse(mBody.get().contains("stream_url"));
+    }
+
+    @Test
     public void theCutListOfAFilmCarriesTheReleaseToo() throws IOException {
         UtubotFilmPlay film = film();
         VideoMeta meta = UtubotMeta.from(com.liskovsoft.smartyoutubetv2.common.app.models.data.Video.fromFilm(film));
