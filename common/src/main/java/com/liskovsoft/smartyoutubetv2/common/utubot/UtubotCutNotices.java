@@ -72,6 +72,7 @@ public final class UtubotCutNotices {
         mInstalled = true;
         mSettings.addConnectionListener(this::onConnectionChanged);
         watcher().start();
+        UtubotCutOutbox.instance(mContext).kick(); // requests saved before the app was closed go out now
     }
 
     /**
@@ -99,6 +100,7 @@ public final class UtubotCutNotices {
     }
 
     public synchronized void onConnectionChanged() {
+        UtubotCutOutbox.instance(mContext).kick(); // another backend or token: what was waiting is sent to it
         if (mWatcher != null) {
             mWatcher.stop();
         }
