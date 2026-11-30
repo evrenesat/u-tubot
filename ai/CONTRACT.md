@@ -326,7 +326,7 @@ Only the fields that apply are present (`source`/`lang` with `ok`, plus `engine`
 `unknown` (only here) means the backend has not looked yet.
 
 ### `GET /v1/jobs?limit=50`
-The caller's background jobs of every kind, newest first (groundwork for a "check later" shelf). `limit` 1-200.
+The caller's background jobs of every kind, newest first (the raw list behind the later shelf; `GET /v1/shelf` below groups these with cuts and results). `limit` 1-200.
 
 ```json
 {"jobs":[{"id":"a1b2c3d4e5f6","kind":"transcript|captions","video_id":"...","title":"...or null",
@@ -1070,6 +1070,53 @@ leaving the video.
 /v1/inbox/read-all` marks all the caller's items read; `POST /v1/inbox/dismiss` `{"ids":[...]}`
 (`{"ok":true}`) hides them (a read-only flag — the item can be created again later). All three
 affect only the caller's items; another user's rows are untouched.
+
+## Later shelf (addendum, 2026-11-30, issue 16)
+
+The TV's *Later* section answers "where is the video I asked about?" without reopening it. A
+caption/transcript job, a cut or a ready result can take minutes, so the viewer leaves and comes
+back to one list. This is a read-only view: it combines the caller's jobs (kinds `captions`,
+`transcript`), the caller's `cut_requests` and the caller's non-dismissed [Inbox](#inbox-addendum-2026-11-26)
+results. No new storage is written and nothing reaches YouTube or a model. Only the caller's rows
+are combined; another user's jobs, cuts and results never appear. (The `summaries` table is shared
+per video, so it is not used here; the summary flag comes from the caller's Inbox.)
+
+`GET /v1/shelf?limit=50` (auth required; default 50, 1..200, `400` outside the range) returns one
+item per video, in three groups always present in this order:
+
+```json
+{"groups":[
+  {"state":"waiting","videos":[...]},
+  {"state":"processing","videos":[...]},
+  {"state":"ready","videos":[...]}]}
+```
+
+A video's group is the furthest its work has got: `processing` when any of its work is running,
+else `waiting` when any is queued, else `ready` (a video whose work only failed or was cancelled is
+not listed). Job `queued` is `waiting`, `running` is `processing`, `ready` is `ready`; a cut
+`waiting` or `needs_transcript` is `waiting`, `building` is `processing`, `ready` is `ready`; an
+Inbox result is `ready`. `limit` caps the number of videos across all groups, taking `waiting`
+first, then `processing`, then `ready`; within a group the newest change is first, ties by
+`video_id`.
+
+Item:
+
+```json
+{"video_id":"dQw4w9WgXcQ",
+ "title":"...",              // cached metadata title, else the newest job/inbox title, else the video id
+ "thumbnail":"https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg", // metadata thumbnail_url/thumbnail, else the inbox thumbnail, else this standard URL
+ "duration_s":633.0,         // cached metadata duration, else the inbox length; null when unknown
+ "state":"waiting|processing|ready",
+ "progress":0.4,             // the running job's or cut's progress, 0..1; 0 when nothing is running
+ "updated_at":1763900000.0,  // newest change among the item's jobs, cuts and results
+ "summary":false,            // a ready summary in the Inbox
+ "captions":false,           // a ready caption job or caption result
+ "cuts":false,               // a ready cut
+ "research":false}           // a ready research/insight answer
+```
+
+A ready item can be opened with the video's existing summary, transcript and cut routes; the shelf
+itself adds no result payload.
 
 ## Voice control (addendum, 2026-11-26)
 

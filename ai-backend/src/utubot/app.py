@@ -127,6 +127,7 @@ from .security import (
 )
 from .settings import SettingsError, SettingsService
 from .settingsschema import default_schema
+from .shelf import ShelfService
 from .speech import SpeechError, SpeechService
 from .status import StatusService, UpdatesStatus
 from .stremio_library import FilmsLibrary
@@ -249,6 +250,7 @@ class Services:
     reports: JobReports
     cuts: CutService
     processed: ProcessedService
+    shelf: ShelfService
     inbox: InboxService
     voice: VoiceService
     speech: SpeechService
@@ -354,6 +356,7 @@ def build_services(
             FilmSubtitles(cfg.films, films_transport, films_resolver),
         ),
         processed=ProcessedService(db, transcripts, prompts),
+        shelf=ShelfService(db, transcripts),
         inbox=inbox,
         voice=VoiceService(cfg.voice, db, auth),
         speech=SpeechService(cfg, transport=llm_transport),
@@ -1626,6 +1629,14 @@ def create_app(
     ):
         """The caller's recently processed videos, newest first: captions jobs and cuts per video."""
         return {"videos": svc.processed.recent(user.name, limit)}
+
+    @app.get("/v1/shelf")
+    async def shelf(
+        limit: int = Query(JOBS_LIMIT_DEFAULT, ge=1, le=JOBS_LIMIT_MAX),
+        user: UserConfig = Depends(current_user),
+    ):
+        """The caller's slow-pipeline videos, grouped waiting, processing and ready."""
+        return {"groups": svc.shelf.groups(user.name, limit)}
 
     @app.get("/v1/inbox")
     async def inbox(
