@@ -115,6 +115,8 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     private static final int UPDATE_DELAY_MS = 100;
     private static final int SUGGESTIONS_START_INDEX = 1;
     private VideoPlayerGlue mPlayerGlue;
+    /** The cached share and download speed of a film, after the subtitle line (see setCacheStatus) */
+    private CharSequence mCacheStatus;
     private SimpleExoPlayer mPlayer;
     private PlaybackPresenter mPlaybackPresenter;
     private ArrayObjectAdapter mRowsAdapter;
@@ -972,12 +974,26 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
         if (mPlayerGlue != null && video != null) {
             // Preserve player formatting
             mPlayerGlue.setTitle(video.getTitleFull() != null ? video.getTitleFull() : "...");
+            mCacheStatus = null;
             mPlayerGlue.setSubtitle(video.getSecondTitleFull() != null ? createSubtitle(video) : "...");
             mPlayerGlue.setFilmMode(video);
             initializeGlobalClock();
             initializeGlobalEndingTime();
             mPlayerGlue.setVideo(video);
         }
+    }
+
+    @Override
+    public void setCacheStatus(CharSequence status) {
+        Video video = getVideo();
+
+        if (mPlayerGlue == null || video == null || video.getSecondTitleFull() == null || TextUtils.equals(mCacheStatus, status)) {
+            return;
+        }
+
+        mCacheStatus = status;
+        CharSequence subtitle = createSubtitle(video);
+        mPlayerGlue.setSubtitle(TextUtils.isEmpty(status) ? subtitle : TextUtils.concat(subtitle, " ", Video.TERTIARY_TEXT_DELIM, " ", status));
     }
 
     @Override

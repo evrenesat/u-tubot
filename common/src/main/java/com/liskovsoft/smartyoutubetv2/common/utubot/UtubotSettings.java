@@ -67,6 +67,8 @@ public class UtubotSettings {
     private static final String KEY_SEARCH_FIXTURE = "search_fixture_url";
     private static final String KEY_FILMS_IMDB = "films_imdb_id";
     private static final String KEY_FILMS_CATALOG = "films_catalog_url";
+    private static final String KEY_FILM_CACHE = "film_cache";
+    private static final String KEY_FILM_CACHE_GB = "film_cache_gb";
     private static final String KEY_PENDING_PROMPT_SETS = "pending_prompt_sets";
     private static final String LIST_SEPARATOR = "\n";
     @SuppressLint("StaticFieldLeak")
@@ -770,6 +772,24 @@ public class UtubotSettings {
 
     public void setFilmsAddonUrl(String value) {
         mPrefs.edit().putString(KEY_FILMS_ADDON, value == null ? "" : value.trim()).apply();
+    }
+
+    /** The disk cache of films (see utubot.cache.FilmCache): on by default, kept on this TV, not synced */
+    public boolean isFilmCacheEnabled() {
+        return mPrefs.getBoolean(KEY_FILM_CACHE, true);
+    }
+
+    public void setFilmCacheEnabled(boolean enabled) {
+        mPrefs.edit().putBoolean(KEY_FILM_CACHE, enabled).apply();
+    }
+
+    /** The size cap of the film cache on a removable volume, in GB, 0 for 80 % of the volume (the default; the internal storage has its own rule) */
+    public int getFilmCacheGb() {
+        return Math.max(0, mPrefs.getInt(KEY_FILM_CACHE_GB, com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCacheLimits.DEFAULT_CAP_GB));
+    }
+
+    public void setFilmCacheGb(int gb) {
+        mPrefs.edit().putInt(KEY_FILM_CACHE_GB, Math.max(0, gb)).apply();
     }
 
     /** Fewer cached streams than this make the films list also ask for the uncached ones (kept on this TV, not synced) */

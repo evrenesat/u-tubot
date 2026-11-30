@@ -36,6 +36,8 @@ DEVICE_ONLY = {
     "films_preferred_gb",
     "search_fixture_url",
     "films_show_disliked",
+    "film_cache",
+    "film_cache_gb",
 }
 
 

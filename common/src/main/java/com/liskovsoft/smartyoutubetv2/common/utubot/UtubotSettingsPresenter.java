@@ -12,6 +12,9 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.base.BasePresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptionStore.Usage;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Prompt;
+import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCache;
+import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCacheLimits;
+import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCacheText;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.PromptList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.PromptSet;
 import com.liskovsoft.smartyoutubetv2.common.utils.AppDialogUtil;
@@ -139,7 +142,61 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_caption_storage),
                 formatCaptionStorage(context, UtubotCaptionStore.instance(context).usage()), option -> showCaptionStorage())));
 
+        if (UtubotSettings.isBuiltIn()) {
+            categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_film_cache),
+                    formatFilmCache(context, FilmCache.instance(context).usage()), option -> showFilmCache())));
+        }
+
         return categories;
+    }
+
+    static String formatFilmCache(Context context, FilmCache.Usage usage) {
+        if (!UtubotSettings.instance(context).isFilmCacheEnabled()) {
+            return context.getString(R.string.utubot_film_cache_desc);
+        }
+
+        String where = context.getString(usage.removable ? R.string.utubot_film_cache_where_usb : R.string.utubot_film_cache_where_internal,
+                FilmCacheText.volumeName(usage.path));
+        String used = context.getString(R.string.utubot_film_cache_used, FilmCacheText.formatBytes(usage.usedBytes), FilmCacheText.formatBytes(usage.capBytes));
+
+        return usage.available ? where + "\n" + used : where + "\n" + context.getString(R.string.utubot_film_cache_unavailable);
+    }
+
+    /** Settings → AI features → Film disk cache: on or off, where it is and how full, the size cap, delete */
+    private void showFilmCache() {
+        Context context = getContext();
+        AppDialogPresenter dialog = AppDialogPresenter.instance(context);
+        FilmCache cache = FilmCache.instance(context);
+        FilmCache.Usage usage = cache.usage();
+
+        dialog.appendSingleSwitch(UiOptionItem.from(context.getString(R.string.utubot_film_cache), context.getString(R.string.utubot_film_cache_desc),
+                option -> {
+                    mSettings.setFilmCacheEnabled(option.isSelected());
+                    cache.prepare();
+                }, mSettings.isFilmCacheEnabled()));
+        dialog.appendSingleButton(UiOptionItem.from(formatFilmCache(context, usage), option -> { }));
+
+        List<OptionItem> sizes = new ArrayList<>();
+
+        sizes.add(UiOptionItem.from(context.getString(R.string.utubot_film_cache_size_auto, FilmCacheLimits.AUTO_VOLUME_PERCENT), option -> {
+            mSettings.setFilmCacheGb(FilmCacheLimits.AUTO_GB);
+            cache.prepare();
+        }, mSettings.getFilmCacheGb() == FilmCacheLimits.AUTO_GB));
+
+        for (int gb : FilmCacheLimits.CAP_CHOICES_GB) {
+            sizes.add(UiOptionItem.from(context.getString(R.string.utubot_film_cache_size_gb, gb), option -> {
+                mSettings.setFilmCacheGb(gb);
+                cache.prepare();
+            }, mSettings.getFilmCacheGb() == gb));
+        }
+
+        dialog.appendRadioCategory(context.getString(R.string.utubot_film_cache_size), sizes);
+        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_film_cache_clear), option -> AppDialogUtil.showConfirmationDialog(context,
+                context.getString(R.string.utubot_film_cache_clear_confirm), () -> {
+                    cache.clear();
+                    MessageHelpers.showMessage(context, R.string.utubot_film_cache_cleared);
+                })));
+        dialog.showDialog(context.getString(R.string.utubot_film_cache));
     }
 
     private void showCaptionStorage() {
