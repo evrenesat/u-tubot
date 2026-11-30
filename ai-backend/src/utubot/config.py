@@ -143,6 +143,19 @@ class LLMConfig(BaseModel):
         return self.feature_model(feature) is not None
 
 
+class BatchConfig(BaseModel):
+    """The feed-snapshot batch (`POST /v1/batch`): the visible rows' video ids with the tasks the
+    TV wants preloaded (summary, answer, assess), queued at background priority so they never
+    displace a viewer's interactive work."""
+
+    max_videos_per_request: int = 50
+    max_tasks_per_request: int = 150
+    wait_ms_cap: int = 3000
+    # How long a finished task's record is kept for `GET /v1/batch` progress before it is dropped.
+    retention_s: int = 7 * 86400
+    failure_cooldown_s: int = 120
+
+
 class AssessConfig(BaseModel):
     batch_size: int = 25
     max_videos_per_request: int = 50
@@ -1242,6 +1255,7 @@ class Config(BaseModel):
     server: ServerConfig = Field(default_factory=ServerConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     assess: AssessConfig = Field(default_factory=AssessConfig)
+    batch: BatchConfig = Field(default_factory=BatchConfig)
     youtube: YoutubeConfig = Field(default_factory=YoutubeConfig)
     archive: ArchiveConfig = Field(default_factory=ArchiveConfig)
     transcripts: TranscriptConfig = Field(default_factory=TranscriptConfig)

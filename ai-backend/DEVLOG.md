@@ -1,3 +1,11 @@
+## 2026-11-30 (batch: preload summary/answer/assess for the visible rows, the feed snapshot)
+
+- `POST /v1/batch` (the feed snapshot): the TV sends the visible rows' video ids with the `summary`, `answer` and `assess` tasks to preload; `GET /v1/batch` reports each user's progress. Every task is queued at background priority (`batch.py`, `BACKGROUND`) so a feed snapshot never displaces a viewer's interactive work, and each result is stored per user. This is also the "feed snapshot" that drives preloading (R6).
+- The draft endpoint did not run: `BatchQueue.submit` called a `_snapshot` method that did not exist (500 on POST), and `_finish` inspected the summary/ask job before awaiting it (`InvalidStateError`). Added `_snapshot` (the submitted rows, in order, with each task's status) and awaited the job in `_finish` (a `UserBudgetError` still propagates).
+- `BatchConfig` (`[batch]` in `config.example.toml`): `max_videos_per_request` 50, `max_tasks_per_request` 150, `wait_ms_cap` 3000, `retention_s` 7 days, `failure_cooldown_s` 120. New table `batch_tasks` (additive; a rollback to the previous revision needs no DB step).
+- Tests: `tests/test_batch.py` (queueing, background priority order, per-user progress, dedup of a re-submitted snapshot, answer without a question fails only that task, the 400s). Fake fetcher, mock LLM, the autouse YouTube guard: no YouTube, no host, token or key in the tree.
+- Wire: `ai/CONTRACT.md` documents both endpoints and the `BatchVideo`/`BatchTaskStatus` objects; the "Clients" note and the `feed-snapshot` parity row in `ai/BROWSER_EXTENSION_PLAN.md`.
+
 ## 2026-11-30 (Cut studio: the steps of every build, kept and searchable, UTB-529)
 
 - Owner: the web cut page showed only a title, "building · describing the scenes (62%)" and Dismiss. It should read like a studio / eval harness: every cut of a video in one place, the images the model analysed with its description of each scene, the model's prompt and reasoning, and search.

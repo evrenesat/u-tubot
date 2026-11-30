@@ -50,6 +50,11 @@ CREATE TABLE IF NOT EXISTS insights(
 CREATE TABLE IF NOT EXISTS verdicts(
   user TEXT NOT NULL, video_id TEXT NOT NULL, policy_hash TEXT NOT NULL, json TEXT NOT NULL,
   updated_at REAL NOT NULL, PRIMARY KEY(user, video_id));
+CREATE TABLE IF NOT EXISTS batch_tasks(
+  user TEXT NOT NULL, video_id TEXT NOT NULL, task TEXT NOT NULL, priority INTEGER NOT NULL
+  DEFAULT 1, status TEXT NOT NULL, result TEXT, error TEXT, created_at REAL NOT NULL,
+  updated_at REAL NOT NULL, PRIMARY KEY(user, video_id, task));
+CREATE INDEX IF NOT EXISTS batch_tasks_user ON batch_tasks(user, status, updated_at DESC);
 CREATE TABLE IF NOT EXISTS user_subscriptions(
   user TEXT NOT NULL, video_id TEXT NOT NULL, subscribed INTEGER NOT NULL, updated_at REAL NOT NULL,
   PRIMARY KEY(user, video_id));

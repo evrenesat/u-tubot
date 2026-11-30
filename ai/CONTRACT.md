@@ -52,6 +52,26 @@ called clickbait:
  "insight_ready":true, "captions_ready":false}
 ```
 
+`BatchVideo` (one visible row the TV sends to `POST /v1/batch`):
+
+```json
+{"video_id":"...",
+ "tasks":[{"task":"summary"},{"task":"answer"},{"task":"assess"}],
+ "title":"...","channel":"...","channel_id":"UC...",
+ "duration_s":754,"is_live":false}
+```
+
+`BatchTaskStatus` (the state of one preloaded task, reported by `POST /v1/batch` and `GET /v1/batch`):
+
+```json
+{"task":"summary|answer|assess",
+ "status":"queued|running|ready|failed",
+ "priority":1,                       // background priority, never the interactive one
+ "result":{...},                     // the stored result, null until `ready`
+ "error":"the title poses no question",  // null until `failed`
+ "updated_at":1700000000.0}
+```
+
 ## Transcript status
 
 Summaries, insights and answers are made from a real transcript only: YouTube captions (`source`
@@ -135,6 +155,39 @@ Rules:
   user's recent clickbait verdicts on subscribed channels (`utubot assess-fixup`)
   so a wrong label from the title-only prompt disappears without the owner
   asking; the shared deep analysis is kept.
+
+### `POST /v1/batch` (the feed snapshot)
+The visible rows the TV is showing, with the tasks the TV wants preloaded for each: `summary`,
+`answer` and `assess`. This is also the "feed snapshot" that drives preloading (R6).
+
+Request: `{"videos":[BatchVideo],"wait_ms":1200}`
+
+`BatchVideo`: `{video_id, tasks:[{task:"summary|answer|assess"}], title, channel, channel_id,
+duration_s, is_live}` — the same card metadata a single insight or ask request carries.
+
+Response: `{"tasks":[{video_id, tasks:[BatchTaskStatus]}]}` — one entry per input video, in input
+order; `BatchTaskStatus`: `{task, status:"queued|running|ready|failed", priority, result, error,
+updated_at}`.
+
+Rules:
+- Every task is queued at background priority (`priority` = the backend's background value, never
+  the interactive one) so a feed snapshot never displaces a viewer's interactive work.
+- The backend waits at most `wait_ms` (cap 3000) before returning the current status; the tasks
+  keep running in the background afterwards. The TV shows a working indicator and polls `GET /v1/batch`
+  to fill its panels and marks as results land.
+- A video whose title poses no question is queued for `answer` and fails it immediately ("the title
+  poses no question"); its `summary` and `assess` tasks still run.
+- A re-submission of a snapshot that already has a task `queued` or `running` for this user does not
+  re-queue it. At most `[batch] max_videos_per_request` (50) videos and `[batch] max_tasks_per_request`
+  (150) tasks are accepted per request; more return 400.
+- Results are stored per user, so `GET /v1/batch` reports each user's own progress.
+
+### `GET /v1/batch`
+The calling user's batch progress. Optional query field `video_id` (repeatable) restricts the report
+to those videos; without it the report covers the user's recently submitted rows.
+
+Response: `{"tasks":[{video_id, tasks:[BatchTaskStatus]}]}`, the same `BatchTaskStatus` as above,
+grouped by video. A user with no rows returns `{"tasks":[]}`.
 
 ### `GET /v1/videos/{id}/insight?wait_ms=20000`
 Optional query fields: `title`, `channel`, `duration_s` (used if the backend has
@@ -474,6 +527,10 @@ contract is built for both. Exceptions, each with its reason:
 - Caption upload (`POST /v1/videos/{id}/captions/client`): TV only for now. The TV player is handed YouTube's caption tracks with
   the stream; the extension only draws HQ captions and reads no caption track of YouTube's page yet. Its row is in the plan's parity
   matrix; the extension sends the same body when it reads the page's own tracks.
+- The feed snapshot (`POST /v1/batch`, `GET /v1/batch`): the visible rows' video ids with the summary/answer/assess tasks to preload,
+   queued at background priority so they never displace a viewer's interactive work, and filled into panels and marks as the results
+   land (`GET /v1/batch`). It is also the feed snapshot that drives preloading (R6). TV first; the extension sends the visible cards of
+   a page as one snapshot, and its row `feed-snapshot` is in the plan's parity matrix.
 - Content extraction cache (one speech-recognition run serves every feature: "Prepare HQ captions", cuts and watched cuts reuse a
   transcript's run instead of recognising again; the `asr` stage of a job reports `cached`/`reused_from_job`/`saved_s`): TV + backend
   only. The extension does no extraction and has no jobs UI, so it shows no job-stage details; these fields are backend metadata the web
