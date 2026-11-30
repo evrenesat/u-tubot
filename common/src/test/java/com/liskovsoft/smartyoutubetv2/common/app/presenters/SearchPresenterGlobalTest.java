@@ -319,7 +319,9 @@ public class SearchPresenterGlobalTest {
             } else if (group.getAction() == VideoGroup.ACTION_APPEND) {
                 for (VideoGroup shelf : shelves) {
                     if (shelf.getId() == group.getId()) {
-                        shelf.getVideos().addAll(group.getVideos());
+                        for (Video video : group.getVideos()) {
+                            shelf.add(video);
+                        }
                     }
                 }
             }
