@@ -859,6 +859,17 @@ cut carries the saved label (`label` in the cut document), not the id.
   answers `400 {"error":"<plain reason>"}`. The description becomes the preset's task text.
 - `DELETE /v1/cut-presets/{preset_id}` -> `{"ok":true}`; `404` for an unknown id (a built-in id
   is unknown here). The last saved preset deletes the set.
+- Built-in presets show their full prompt and can be edited per user (UTB-520):
+  `GET /v1/cut-presets/builtin` -> `{"presets":[{"id","label","instruction","default_instruction",
+  "edited","prompt_version","editor_rules":{"system","reminder"}}]}` (`instruction` is what the
+  user's cuts run on; `editor_rules` are the shared rules sent with every cut, read-only);
+  `GET .../builtin/{id}` is one of them; `PUT .../builtin/{id}` `{"instruction"}` stores the user's
+  own text (an override in the `cut-presets` set; the shipped text, or empty, is refused or
+  removes it) and answers the preset; `DELETE .../builtin/{id}` removes the override ("Reset to
+  default"). `404` for an id that is not a built-in. Cuts of the user use the override; the cut
+  identity is the hash of the effective instruction, so edited and default cuts never answer for
+  each other and the default identity is the one existing cuts already have. Both web pages
+  (Prompts, Cuts) edit through these routes; the phone app is this web UI.
 
 The web UI is a PWA (manifest at `/manifest.webmanifest`, icon, standalone) and takes Android's
 Share target: YouTube -> Share -> u·tubot. Nothing on the server receives the shared POST.

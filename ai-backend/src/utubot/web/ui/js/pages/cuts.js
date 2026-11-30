@@ -1,3 +1,4 @@
+import { builtinPresetsCard } from "../builtin_presets.js";
 import { api, upload } from "../api.js";
 import { h, icon, mount } from "../dom.js";
 import {
@@ -424,7 +425,8 @@ async function queue(view) {
     mount(channelHost, channelDoc.channels.length ? channelDoc.channels.map((row) => channelRow(row, load)) : empty("No channels yet. A video's channel appears here after its first cut."));
   }
 
-  function draw() {
+  async function draw() {
+    const builtins = await builtinPresetsCard().catch(() => null);
     mount(
       host,
       h("h1", { class: "page-title", text: "Cuts" }),
@@ -437,13 +439,14 @@ async function queue(view) {
         channelHost,
       ),
       card("Saved presets", presetHost),
+      builtins,
       card("Your cuts", note("Every cut you described, side by side. Pick one on the TV under Your cuts to play it or to build it on another film."), ownHost),
       card("Cut queue", listHost),
     );
   }
 
   mount(view, host);
-  draw();
+  await draw();
   // Start the queue and its poller before the shared link is taken: the queue must load even
   // when the service worker is unavailable, and taking a shared link can wait up to 1.5 s.
   const stop = every(3000, () => load().catch(() => {}));

@@ -460,3 +460,6 @@ mark { background: color-mix(in srgb, var(--warn) 40%, transparent); color: inhe
 .changelog-entry h3 { margin: 8px 0 2px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .tv-version { gap: 4px; }
 .tv-version .stack { margin-top: 6px; gap: 8px; }
+.builtin-preset textarea { min-height: 150px; }
+.builtin-preset details { min-width: 0; }
+.builtin-preset .result { font-size: 0.85rem; }

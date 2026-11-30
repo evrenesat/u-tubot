@@ -388,6 +388,9 @@ BUILTIN_SET = PromptSet(
     ],
 )
 
+BUILTIN_CUT_DEFAULTS = {p.id: p for p in (cut_preset_prompt(n) for n in CUT_PRESET_INSTRUCTIONS)}
+BUILTIN_CUT_PRESET_IDS = frozenset(BUILTIN_CUT_DEFAULTS)
+
 
 class PromptStore:
     def __init__(
@@ -605,12 +608,67 @@ class PromptStore:
                     out[p.id] = p
         return list(out.values())
 
-    def own_cut_presets(self, user: str) -> list[Prompt]:
-        """The presets this user saved on the phone, in the order they were saved."""
+    def _cut_store(self, user: str) -> list[Prompt]:
+        """Everything in the user's cut-presets set: their saved presets and built-in overrides."""
         found = self.get_set(user, CUT_SET_ID)
         if not found:
             return []
         return [p for p in found[0].prompts if p.task == TASK_CUTS]
+
+    def _write_cut_store(self, user: str, prompts: list[Prompt]) -> None:
+        if not prompts:
+            self.db.execute("DELETE FROM prompt_sets WHERE user=? AND set_id=?", [user, CUT_SET_ID])
+            return
+        pset = PromptSet(
+            tubeai_prompt_set=SET_FORMAT_VERSION,
+            id=CUT_SET_ID,
+            name=CUT_SET_NAME,
+            version=str(len(prompts)),
+            prompts=prompts,
+        )
+        self.save_set(user, pset, from_cut_store=True)
+
+    def own_cut_presets(self, user: str) -> list[Prompt]:
+        """The presets this user saved on the phone, in the order they were saved."""
+        return [p for p in self._cut_store(user) if p.id not in BUILTIN_CUT_PRESET_IDS]
+
+    def builtin_cut_presets(self, user: str) -> list[dict[str, Any]]:
+        """Every built-in cut preset with the instruction it runs on for this user."""
+        return [self.builtin_cut_preset(user, pid) for pid in BUILTIN_CUT_DEFAULTS]
+
+    def builtin_cut_preset(self, user: str, preset_id: str) -> dict[str, Any]:
+        """One built-in preset: its effective instruction, the shipped one and whether it is edited."""
+        default = BUILTIN_CUT_DEFAULTS[preset_id]
+        mine = next((p for p in self._cut_store(user) if p.id == preset_id), None)
+        instruction = mine.template if mine else default.template
+        return {
+            "id": preset_id,
+            "label": default.label,
+            "instruction": instruction,
+            "default_instruction": default.template,
+            "edited": mine is not None,
+        }
+
+    def set_builtin_cut_override(self, user: str, preset_id: str, instruction: str) -> None:
+        """Store this user's own instruction for a built-in preset. Text equal to the shipped one
+        is no override."""
+        default = BUILTIN_CUT_DEFAULTS[preset_id]
+        instruction = (instruction or "").strip()
+        if not instruction:
+            raise PromptError("the instruction cannot be empty; reset it to go back to the default")
+        if len(instruction) > MAX_TEXT_CHARS:
+            raise PromptError(f"the instruction is longer than {MAX_TEXT_CHARS} characters")
+        if instruction == default.template:
+            self.reset_builtin_cut_override(user, preset_id)
+            return
+        rest = [p for p in self._cut_store(user) if p.id != preset_id]
+        self._write_cut_store(user, [*rest, default.model_copy(update={"template": instruction})])
+
+    def reset_builtin_cut_override(self, user: str, preset_id: str) -> None:
+        store = self._cut_store(user)
+        rest = [p for p in store if p.id != preset_id]
+        if len(rest) != len(store):
+            self._write_cut_store(user, rest)
 
     def save_cut_preset(
         self,
@@ -641,16 +699,9 @@ class PromptStore:
         own = self.own_cut_presets(user)
         if not any(p.id == made.id for p in own) and len(own) >= MAX_CUT_PRESETS:
             raise PromptError(f"at most {MAX_CUT_PRESETS} saved presets; delete one first")
-        prompts = [p for p in own if p.id != made.id]
+        prompts = [p for p in self._cut_store(user) if p.id != made.id]
         prompts.append(made)
-        pset = PromptSet(
-            tubeai_prompt_set=SET_FORMAT_VERSION,
-            id=CUT_SET_ID,
-            name=CUT_SET_NAME,
-            version=str(len(prompts)),
-            prompts=prompts,
-        )
-        self.save_set(user, pset, from_cut_store=True)
+        self._write_cut_store(user, prompts)
         return made
 
     @staticmethod
@@ -670,18 +721,9 @@ class PromptStore:
 
     def delete_cut_preset(self, user: str, prompt_id: str) -> bool:
         """Remove one saved preset; the last one deletes the set."""
-        own = [p for p in self.own_cut_presets(user) if p.id != prompt_id]
-        if len(own) == len(self.own_cut_presets(user)):
+        store = self._cut_store(user)
+        rest = [p for p in store if p.id != prompt_id or p.id in BUILTIN_CUT_PRESET_IDS]
+        if len(rest) == len(store):
             return False
-        if not own:
-            self.db.execute("DELETE FROM prompt_sets WHERE user=? AND set_id=?", [user, CUT_SET_ID])
-            return True
-        pset = PromptSet(
-            tubeai_prompt_set=SET_FORMAT_VERSION,
-            id=CUT_SET_ID,
-            name=CUT_SET_NAME,
-            version=str(len(own)),
-            prompts=own,
-        )
-        self.save_set(user, pset, from_cut_store=True)
+        self._write_cut_store(user, rest)
         return True

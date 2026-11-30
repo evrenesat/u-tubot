@@ -530,3 +530,17 @@ async def test_no_secret_material_in_account_responses(env):
         "scrypt$",
     ):
         assert secret not in joined
+
+
+async def test_prompts_page_lists_builtin_presets_with_edit_and_reset(env):
+    prompts = (WEB / "ui" / "js" / "pages" / "prompts.js").read_text()
+    cuts = (WEB / "ui" / "js" / "pages" / "cuts.js").read_text()
+    shared = (WEB / "ui" / "js" / "builtin_presets.js").read_text()
+
+    assert "builtinPresetsCard" in prompts and "builtinPresetsCard" in cuts
+    assert "/v1/cut-presets/builtin/" in shared and "Reset to default" in shared
+    assert '"edited"' in shared and "editor_rules" in shared
+    res = await env.client.get("/ui/js/builtin_presets.js")
+    assert res.status_code == 200 and res.headers["content-type"].startswith("text/javascript")
+    listing = (await env.client.get("/v1/cut-presets/builtin")).json()["presets"]
+    assert {"id", "label", "instruction", "edited", "editor_rules"} <= set(listing[0])

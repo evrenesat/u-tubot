@@ -141,6 +141,12 @@ class CutChannelMode(BaseModel):
     channel_name: str | None = Field(None, max_length=MAX_CHANNEL_NAME_CHARS)
 
 
+class BuiltinPresetEdit(BaseModel):
+    """The user's own instruction for a built-in cut preset."""
+
+    instruction: str = Field(min_length=1, max_length=20000)
+
+
 class CutPresetSave(BaseModel):
     """A description the owner saves as his own cut preset (phone only in v1)."""
 

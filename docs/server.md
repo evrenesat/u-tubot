@@ -611,6 +611,11 @@ the video facts). `GET|PUT|DELETE /v1/cut-channels` edit them.
   chip on later sheets and a row of the TV picker; `GET` lists them and `DELETE` removes one.
   The same name and description replace the earlier copy; at most 20; built-ins cannot be
   deleted here. The set stays out of the summary prompt pickers.
+- Built-in presets are not a black box: `GET /v1/cut-presets/builtin` lists each with its full
+  instruction (and, read-only, the shared editor rules), `PUT /v1/cut-presets/builtin/{id}` stores
+  the user's own text, `DELETE` resets it. Overrides live in the same `cut-presets` set and are
+  per user; the cut cache version is the hash of the effective instruction. The web Prompts and
+  Cuts pages mark edited presets. `cutbench` keeps the shipped defaults.
 - The web UI is installable (manifest `/manifest.webmanifest`, icons `/ui/icon-192.png` and
   `/ui/icon-512.png` rendered from `/ui/icon.svg`) and takes Android's YouTube Share button:
   the manifest's `share_target` is `/shared`, and `/sw.js` keeps the shared link in the Cache

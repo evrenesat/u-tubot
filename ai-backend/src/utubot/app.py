@@ -44,7 +44,7 @@ from .config import (
     load_config,
 )
 from .content import ContentService
-from .cuts import CutRefused, CutService
+from .cuts import CUT_JSON_RULES, CUT_SYSTEM, CutRefused, CutService
 from .db import MAX_CHANNEL_ID_CHARS, Database
 from .devicereports import DeviceReports, install_report_routes
 from .devicesettings import DeviceSettings, install_settings_routes
@@ -71,6 +71,7 @@ from .models import (
     MAX_SOURCE_KEY_CHARS,
     AskRequest,
     AssessRequest,
+    BuiltinPresetEdit,
     CaptionsRequest,
     CategorizeRequest,
     CutChannelMode,
@@ -93,7 +94,15 @@ from .models import (
     SummaryAdhoc,
 )
 from .processed import ProcessedService
-from .prompts import PANEL_ALIAS, TASK_CUTS, Prompt, PromptError, PromptStore, validate_prompt_set
+from .prompts import (
+    BUILTIN_CUT_DEFAULTS,
+    PANEL_ALIAS,
+    TASK_CUTS,
+    Prompt,
+    PromptError,
+    PromptStore,
+    validate_prompt_set,
+)
 from .secretstore import SecretStore
 from .security import (
     CLIENT_HEADER,
@@ -1763,6 +1772,43 @@ def create_app(
         if not svc.prompts.delete_cut_preset(user.name, preset_id):
             raise HTTPException(404, "no saved cut preset with that id")
         return {"ok": True}
+
+    def _builtin_doc(user: UserConfig, preset_id: str) -> dict[str, Any]:
+        if preset_id not in BUILTIN_CUT_DEFAULTS:
+            raise HTTPException(404, "no built-in cut preset with that id")
+        doc = svc.prompts.builtin_cut_preset(user.name, preset_id)
+        # The shared rules every cut instruction is sent with: shown, never editable.
+        doc["editor_rules"] = {"system": CUT_SYSTEM, "reminder": CUT_JSON_RULES}
+        doc["prompt_version"] = svc.cuts.prompt_version(preset_id, doc["instruction"])
+        return doc
+
+    @app.get("/v1/cut-presets/builtin")
+    async def cut_builtin_list(user: UserConfig = Depends(current_user)):
+        """The built-in presets with the full prompt each one runs on for this user."""
+        return {"presets": [_builtin_doc(user, pid) for pid in BUILTIN_CUT_DEFAULTS]}
+
+    @app.get("/v1/cut-presets/builtin/{preset_id}")
+    async def cut_builtin_show(preset_id: str, user: UserConfig = Depends(current_user)):
+        return _builtin_doc(user, preset_id)
+
+    @app.put("/v1/cut-presets/builtin/{preset_id}")
+    async def cut_builtin_edit(
+        preset_id: str, body: BuiltinPresetEdit, user: UserConfig = Depends(current_user)
+    ):
+        """Store this user's own instruction for a built-in preset (an override)."""
+        _builtin_doc(user, preset_id)
+        try:
+            svc.prompts.set_builtin_cut_override(user.name, preset_id, body.instruction)
+        except PromptError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return _builtin_doc(user, preset_id)
+
+    @app.delete("/v1/cut-presets/builtin/{preset_id}")
+    async def cut_builtin_reset(preset_id: str, user: UserConfig = Depends(current_user)):
+        """Remove this user's override: the preset runs on the shipped instruction again."""
+        _builtin_doc(user, preset_id)
+        svc.prompts.reset_builtin_cut_override(user.name, preset_id)
+        return _builtin_doc(user, preset_id)
 
     @app.get("/cuts/{request_id}")
     async def cuts_short_url(request_id: str):
