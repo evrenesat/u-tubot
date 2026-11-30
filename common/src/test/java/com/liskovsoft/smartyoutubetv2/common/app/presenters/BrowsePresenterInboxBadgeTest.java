@@ -22,6 +22,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.TinyHttpServer;
 
 import org.junit.After;
 import org.junit.Assume;
@@ -38,11 +39,15 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.reactivex.Observable;
 import io.reactivex.subjects.PublishSubject;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /**
  * The Inbox's unread badge (u-tubot #160): the rail shows new results without opening the section. The badge is set while the Inbox is
@@ -55,6 +60,7 @@ public class BrowsePresenterInboxBadgeTest {
     private FakeBrowseView mView;
     private BrowsePresenter mPresenter;
     private UtubotBrowseCache mCache;
+    private TinyHttpServer mServer;
 
     @Before
     public void setUp() throws Exception {
@@ -75,6 +81,10 @@ public class BrowsePresenterInboxBadgeTest {
 
     @After
     public void tearDown() throws Exception {
+        if (mServer != null) {
+            mServer.stop();
+        }
+
         UtubotSettings settings = UtubotSettings.instance(mView);
         settings.setUrl("");
         settings.setToken("");
@@ -136,6 +146,28 @@ public class BrowsePresenterInboxBadgeTest {
         ShadowLooper.idleMainLooper();
 
         assertEquals(mView.getString(R.string.utubot_inbox_title), mView.lastSectionTitle(UtubotInboxSection.ID));
+    }
+
+    /**
+     * Opening the Inbox marks every result read, so a tile opened from the list is read too. The write must survive the section load,
+     * which disposes the presenter's section actions (u-tubot #272).
+     */
+    @Test
+    public void openingTheInboxMarksEveryResultRead() throws Exception {
+        mServer = new TinyHttpServer();
+        CountDownLatch readAll = new CountDownLatch(1);
+        AtomicReference<String> method = new AtomicReference<>();
+        mServer.on("/v1/inbox/read-all", request -> {
+            method.set(request.method);
+            readAll.countDown();
+            return new TinyHttpServer.Response(200, "{}");
+        });
+        UtubotSettings.instance(mView).setUrl("http://127.0.0.1:" + mServer.getPort() + "/");
+
+        mPresenter.onSectionFocused(UtubotInboxSection.ID);
+
+        assertTrue("POST /v1/inbox/read-all", readAll.await(5, TimeUnit.SECONDS));
+        assertEquals("POST", method.get());
     }
 
     private PublishSubject subject() {

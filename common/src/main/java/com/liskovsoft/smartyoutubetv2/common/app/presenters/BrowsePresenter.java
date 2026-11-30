@@ -158,6 +158,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private long mInboxBadgeLastRefreshMs;
     /** The inbox unread badge's refresh, tracked apart from the section loads (disposeActions would drop it): disposed before re-subscribing */
     private Disposable mInboxBadgeAction;
+    /** The read-all write when the Inbox opens, tracked apart from the section loads (disposeActions would drop it) */
+    private Disposable mInboxReadAllAction;
     private int mBootSectionIndex;
     private int mBootstrapSectionId = -1;
     private Locale mSectionsLocale;
@@ -1072,7 +1074,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         // Opening the Inbox marks the caller's results read: the state is on the server, shared across the user's clients,
         // so the new-results badge clears here and on the phone and the extension (see updateInboxBadge)
         if (mCurrentSection != null && mCurrentSection.getId() == UtubotInboxSection.ID) {
-            mActions.add(RxHelper.execute(UtubotManager.instance(getContext()).readAllInbox()));
+            // Tracked apart from the section loads: updateCurrentSection disposes the actions and would cancel the write
+            if (mInboxReadAllAction != null) {
+                mInboxReadAllAction.dispose();
+            }
+            mInboxReadAllAction = RxHelper.execute(UtubotManager.instance(getContext()).readAllInbox());
         } else {
             // The Inbox is not open: refresh its unread badge, so a result that became ready while watching shows on the rail
             refreshInboxBadge();

@@ -18,6 +18,15 @@
 - Owner (30 Nov), looking at the cut page: it should be a studio / eval harness: all cuts of a video in one place, the images the model analysed with its description of each scene, its prompt and reasoning reachable, searchable.
 - Web: Cuts > "Cut studio" (`#/studio`). A video shows every cut on one shared timeline (kept parts as bars); a cut shows its instruction, models, stats, the scenes with their frame thumbnails and descriptions (watched), and every model call (prompt as sent, reasoning, answer, parsed JSON). A building cut shows live progress and Dismiss. The old cut sheet forwards there. Backend, storage and retention: `ai-backend/DEVLOG.md`. TV and extension are untouched (a web page for the owner).
 - Tests: `ai-backend/tests/test_studio.py`, `tests/js/studio.test.mjs`. Screenshots (1440x900 and 390x844): `/tmp/utubot-cut-studio/shots/`.
+## 2026-11-29 (Inbox results stay read when opened, issue #272)
+
+- `Video.copy()` keeps `inboxKind` and `inboxId`: a copied Inbox tile is still recognised as a result, so next/previous
+  (`UtubotInboxNavigation`) works on copies too.
+- Opening the Inbox marks every result read, including a tile opened from the list. The `read-all` write is now tracked apart from
+  the section loads: `updateCurrentSection` disposes those, which could cancel the write before it reached the backend.
+- Tests: `VideoTest.copyKeepsTheInboxResultFields`, `BrowsePresenterInboxBadgeTest.openingTheInboxMarksEveryResultRead` (local
+  `TinyHttpServer`); the extension has no Inbox page yet, so row `inbox-next-prev` in `ai/BROWSER_EXTENSION_PLAN.md` records the
+  same read-all and mark-read behaviour.
 
 ## 2026-11-30 (automatic cuts: Trailer for films, channel rules, UTB-521)
 
