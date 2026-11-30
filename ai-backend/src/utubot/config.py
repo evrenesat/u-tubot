@@ -679,6 +679,44 @@ class VoiceConfig(BaseModel):
     commands_per_min: int = Field(120, ge=1)
 
 
+class CompanionConfig(BaseModel):
+    """The task lane (ai/COMPANION_PLAN.md, checkpoints 1 and 2): durable tasks between phone, TV and
+    the backend, a skill model on top of them, and the screen/history context a task attaches to.
+
+    Off by default: with `enabled = false` the companion routes answer 404 and `GET /v1/me` says
+    `features.companion = false`.
+    """
+
+    enabled: bool = False
+    # how long a context snapshot and the events of a task are kept (0 keeps nothing; reuse the voice value)
+    retention_days: int = Field(30, ge=0, le=365)
+    # how long a context.request waits for the screen before the task continues without the picture
+    context_request_ttl_s: float = Field(15.0, gt=0)
+    # how long a shown result or question stays on a screen before it is dropped (a task is never lost)
+    show_ttl_s: float = Field(300.0, gt=0)
+    # how long a question waits for the owner's answer before the default is applied or the task is cancelled
+    question_ttl_s: float = Field(30.0, gt=0)
+    max_open_tasks_per_user: int = Field(25, ge=1)
+    max_tasks_per_min: int = Field(30, ge=1)
+    max_input_chars: int = Field(4000, ge=1)
+    max_snapshot_bytes: int = Field(65536, ge=1024)
+    max_visible_items: int = Field(24, ge=1)
+    max_recent_items: int = Field(12, ge=1)
+    max_recent_searches: int = Field(12, ge=1)
+    max_attempts: int = Field(3, ge=1)
+    poll_interval_s: float = Field(0.5, gt=0)
+    presence_window_s: float = Field(60.0, gt=0)
+    # the longest a device's events GET is held open waiting for a new row (the long poll)
+    long_poll_max_ms: int = Field(20000, ge=0)
+    # default presentation style for a result when nothing else matches (banner | side_panel | fullscreen | inbox_only)
+    default_style: str = "banner"
+    # the model aliases the task lane uses; text for answers, vision for a frame
+    text_model: str = "coder"
+    vision_model: str = "watched_vision"
+    # how many seconds after t0 the TV shows "Looking…"; a task that passes its deadline ends with a sentence
+    default_deadline_s: float = Field(60.0, gt=0)
+
+
 WORDS_REAL_MIN_SHARE = 0.9
 ASR_KIND_OPENAI = "openai"
 ASR_KIND_FASTER_WHISPER = "faster_whisper"
@@ -1274,6 +1312,7 @@ class Config(BaseModel):
     classes: ClassesConfig = Field(default_factory=ClassesConfig)
     speech: SpeechConfig = Field(default_factory=SpeechConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
+    companion: CompanionConfig = Field(default_factory=CompanionConfig)
     settings_sync: SettingsSyncConfig = Field(default_factory=SettingsSyncConfig)
     captions: CaptionsConfig = Field(default_factory=CaptionsConfig)
     setup: SetupConfig = Field(default_factory=SetupConfig)

@@ -254,6 +254,46 @@ CREATE TABLE IF NOT EXISTS voice_commands(
   at REAL NOT NULL, text TEXT NOT NULL DEFAULT '', tool TEXT NOT NULL DEFAULT '',
   args TEXT NOT NULL DEFAULT '{}', outcome TEXT NOT NULL DEFAULT '', marks TEXT NOT NULL DEFAULT '{}');
 CREATE INDEX IF NOT EXISTS voice_commands_user ON voice_commands(user, at DESC);
+-- Companion task lane (ai/COMPANION_PLAN.md, checkpoints 1 and 2). All additive; every column on an
+-- existing table is nullable or defaulted so an older revision can still insert.
+CREATE TABLE IF NOT EXISTS companion_tasks(
+  id TEXT PRIMARY KEY, user TEXT NOT NULL, skill TEXT NOT NULL, skill_version INTEGER NOT NULL DEFAULT 0,
+  origin_device TEXT NOT NULL DEFAULT '', target_screen TEXT, input_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'open', next_kind TEXT, next_ref TEXT, next_at REAL,
+  step TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0, context_id TEXT, result_json TEXT,
+  error_class TEXT, error_text TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL, finished_at REAL,
+  CHECK ((status = 'open') = (next_kind IS NOT NULL)));
+CREATE INDEX IF NOT EXISTS companion_tasks_run
+  ON companion_tasks(status, next_kind, next_ref, next_at) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS companion_tasks_user ON companion_tasks(user, created_at DESC);
+CREATE TABLE IF NOT EXISTS companion_events(
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, task_id TEXT, type TEXT NOT NULL,
+  audience TEXT NOT NULL DEFAULT 'all', body_json TEXT NOT NULL DEFAULT '{}', created_at REAL NOT NULL,
+  expires_at REAL NOT NULL DEFAULT 0, needs_receipt INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS companion_events_user ON companion_events(user, seq);
+CREATE TABLE IF NOT EXISTS companion_seen(
+  device_key TEXT NOT NULL, msg_id TEXT NOT NULL, answer_json TEXT NOT NULL DEFAULT '', at REAL NOT NULL,
+  PRIMARY KEY(device_key, msg_id));
+CREATE TABLE IF NOT EXISTS companion_cursors(
+  device_key TEXT PRIMARY KEY, user TEXT NOT NULL, acked_seq INTEGER NOT NULL DEFAULT 0, roles TEXT,
+  polled_at REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS companion_questions(
+  id TEXT PRIMARY KEY, task_id TEXT NOT NULL, text TEXT NOT NULL, options_json TEXT NOT NULL DEFAULT '[]',
+  default_option TEXT, state TEXT NOT NULL DEFAULT 'open', answer TEXT, asked_at REAL NOT NULL,
+  deadline_at REAL NOT NULL, answered_at REAL, answered_by TEXT);
+CREATE TABLE IF NOT EXISTS companion_contexts(
+  id TEXT PRIMARY KEY, user TEXT NOT NULL, device_id TEXT NOT NULL DEFAULT '', task_id TEXT, taken_at REAL
+  NOT NULL, body_json TEXT NOT NULL DEFAULT '{}', frame_path TEXT NOT NULL DEFAULT '', expires_at REAL
+  NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS companion_steps(
+  task_id TEXT NOT NULL, step TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL
+  DEFAULT 'started', started_at REAL NOT NULL, ended_at REAL, output_json TEXT NOT NULL DEFAULT '',
+  error_class TEXT, PRIMARY KEY(task_id, step, attempt));
+CREATE TABLE IF NOT EXISTS device_context(
+  device_id TEXT PRIMARY KEY, user TEXT NOT NULL, share_screen INTEGER NOT NULL DEFAULT 0,
+  share_history INTEGER NOT NULL DEFAULT 0, share_frame INTEGER NOT NULL DEFAULT 0, consent_version INTEGER,
+  consented_at REAL, updated_at REAL NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS device_context_user ON device_context(user);
 CREATE TABLE IF NOT EXISTS failures(
    id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, component TEXT NOT NULL,
    operation TEXT NOT NULL, category TEXT NOT NULL, video_id TEXT, message TEXT NOT NULL,
