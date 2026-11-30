@@ -8,7 +8,10 @@ import android.speech.RecognizerIntent;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.graphics.Typeface;
 import android.text.TextWatcher;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -24,6 +27,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.leanback.widget.SinglePresenterSelector;
 
@@ -33,6 +37,8 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.search.MediaServiceSearchTagProvider;
 import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotGlobalSearch;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchFocus;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
 import com.liskovsoft.smartyoutubetv2.common.misc.CrashRestorer;
@@ -61,6 +67,8 @@ public class ModernSearchFragment extends Fragment implements SearchView {
     private View mPage;
     private EditText mField;
     private LinearLayout mSuggestions;
+    /** The category chips above the results (#392), shown once a search has started */
+    private LinearLayout mChips;
     /**
      * The previous searches or suggestions loaded for the query, shown as far as they fit (see showSuggestions)
      */
@@ -101,6 +109,7 @@ public class ModernSearchFragment extends Fragment implements SearchView {
         mPage = root.findViewById(R.id.modern_search_page);
         mField = root.findViewById(R.id.modern_search_field);
         mSuggestions = root.findViewById(R.id.modern_search_suggestions);
+        mChips = root.findViewById(R.id.modern_search_chips);
         mProgress = root.findViewById(R.id.modern_search_progress);
         ModernSpinner.apply((ProgressBar) mProgress);
 
@@ -114,6 +123,9 @@ public class ModernSearchFragment extends Fragment implements SearchView {
         });
         mResults = new ModernRowsView(requireContext(), mPresenter, new SinglePresenterSelector(cardPresenter));
         ((FrameLayout) root.findViewById(R.id.modern_search_results)).addView(mResults);
+        // One compact card size for every YouTube row, so more kinds fit on one screen; posters keep theirs
+        mResults.setCompactTiles(getResources().getDimensionPixelSize(R.dimen.modern_search_tile_width),
+                getResources().getDimensionPixelSize(R.dimen.modern_search_tile_thumb_height));
         updateResultsFocusability();
 
         mMic = root.findViewById(R.id.modern_search_mic);
@@ -233,17 +245,44 @@ public class ModernSearchFragment extends Fragment implements SearchView {
 
     @Override
     public void updateSearch(VideoGroup group) {
+        // A row that is replaced or inserted above the focused one moves it: the focus stays on its row, found again by its title
+        View focused = getView() != null ? getView().findFocus() : null;
+        String focusedShelf = focused != null && isInside(focused, mResults) ? mResults.getShelfTitle(mResults.getPosition()) : null;
+
         mResults.update(group);
+
+        if (focusedShelf != null) {
+            int index = mResults.indexOfShelf(focusedShelf);
+
+            if (index >= 0 && index != mResults.getPosition()) {
+                mResults.setPosition(index);
+            }
+        }
+
         updateResultsFocusability();
         fitSuggestions();
 
-        // Search setting: the results take the focus once they arrive
-        if (mFocusResultsPending && !mResults.isEmpty()) {
+        // Search setting: the results take the focus once they arrive (a row that is still loading or failed is no result yet)
+        if (mFocusResultsPending && !mResults.isEmpty() && hasTitles(group)) {
             mFocusResultsPending = false;
             if (SearchData.instance(getContext()).isFocusOnResultsEnabled()) {
-                mResults.post(mResults::focusContent);
+                // The first row of the results, whatever came and went above it while the others were loading
+                mResults.post(() -> {
+                    mResults.setPosition(0);
+                    mResults.focusContent();
+                });
             }
         }
+    }
+
+    private static boolean hasTitles(VideoGroup group) {
+        for (Video video : group.getVideos()) {
+            if (!UtubotFilmsBrowse.isSearchNote(video)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     @Override
@@ -259,6 +298,58 @@ public class ModernSearchFragment extends Fragment implements SearchView {
      */
     private void updateResultsFocusability() {
         mResults.setDescendantFocusability(mResults.isEmpty() ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_AFTER_DESCENDANTS);
+    }
+
+    @Override
+    public void showChips(List<UtubotGlobalSearch.Chip> chips, UtubotGlobalSearch.Chip selected) {
+        boolean wasShown = mChips.getVisibility() == View.VISIBLE;
+
+        if (!wasShown || mChips.getChildCount() != chips.size()) {
+            buildChips(chips);
+        }
+
+        for (int i = 0; i < mChips.getChildCount(); i++) {
+            mChips.getChildAt(i).setActivated(chips.get(i) == selected);
+        }
+
+        if (!wasShown) {
+            mChips.setVisibility(View.VISIBLE);
+            // The suggestions make room for the chips
+            ((ViewGroup.MarginLayoutParams) mSuggestions.getLayoutParams()).topMargin = getSuggestionsTop();
+            mSuggestions.requestLayout();
+            fitSuggestions();
+        }
+    }
+
+    private void buildChips(List<UtubotGlobalSearch.Chip> chips) {
+        mChips.removeAllViews();
+        int gap = getResources().getDimensionPixelSize(R.dimen.modern_search_chip_gap);
+        int padding = getResources().getDimensionPixelSize(R.dimen.modern_search_chip_padding);
+
+        for (UtubotGlobalSearch.Chip chip : chips) {
+            TextView view = new TextView(requireContext());
+            view.setText(chip.label);
+            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, getResources().getDimension(R.dimen.modern_search_chip_text));
+            view.setTextColor(ContextCompat.getColorStateList(requireContext(), R.color.modern_pill_text));
+            view.setTypeface(view.getTypeface(), Typeface.BOLD);
+            view.setGravity(Gravity.CENTER);
+            view.setIncludeFontPadding(false);
+            view.setPadding(padding, 0, padding, 0);
+            view.setBackgroundResource(R.drawable.modern_chip_bg);
+            view.setFocusable(true);
+            view.setFocusableInTouchMode(true);
+            view.setOnClickListener(v -> mPresenter.onChipSelected(chip));
+
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            params.setMarginEnd(gap);
+            mChips.addView(view, params);
+        }
+    }
+
+    private int getSuggestionsTop() {
+        int top = getResources().getDimensionPixelSize(R.dimen.modern_search_panel_top);
+
+        return mChips.getVisibility() == View.VISIBLE ? top + getResources().getDimensionPixelSize(R.dimen.modern_search_chips_room) : top;
     }
 
     @Override
@@ -403,7 +494,7 @@ public class ModernSearchFragment extends Fragment implements SearchView {
      */
     private int getMaxSuggestions() {
         int rowHeight = getResources().getDimensionPixelSize(R.dimen.modern_search_suggestion_height);
-        int top = getResources().getDimensionPixelSize(R.dimen.modern_search_panel_top);
+        int top = getSuggestionsTop();
         int bottom;
 
         if (!mResults.isEmpty()) {
@@ -520,6 +611,36 @@ public class ModernSearchFragment extends Fragment implements SearchView {
     }
 
     /**
+     * Up from the first shelf of the results goes back to the category chips (or the field): the shelf grid keeps the focus at its top edge
+     * otherwise, and the owner could not change the chip once the results had it.
+     *
+     * @return true when the key was used
+     */
+    public boolean onUpKey() {
+        View focused = getView() != null ? getView().findFocus() : null;
+
+        if (focused == null || !isInside(focused, mResults)) {
+            return false;
+        }
+
+        View next = focused.focusSearch(View.FOCUS_UP);
+
+        if (next != null && next != focused && isInside(next, mResults)) {
+            return false;
+        }
+
+        View target = null;
+
+        if (mChips.getVisibility() == View.VISIBLE) {
+            for (int i = 0; i < mChips.getChildCount() && target == null; i++) {
+                target = mChips.getChildAt(i).isActivated() ? mChips.getChildAt(i) : null;
+            }
+        }
+
+        return (target != null ? target : mField).requestFocus();
+    }
+
+    /**
      * Results scroll up to the top of the page when focused, like the other sections.
      */
     private void onFocusMoved(View focused) {
@@ -527,16 +648,19 @@ public class ModernSearchFragment extends Fragment implements SearchView {
             return;
         }
 
+        // The results come up under the box and the chips, which stay where they are: what was searched is always in sight
         float target = isInside(focused, mResults) ?
-                getResources().getDimension(R.dimen.modern_first_shelf_y) - getResources().getDimension(R.dimen.modern_search_results_top) : 0;
+                getResources().getDimension(R.dimen.modern_search_results_focused_top) - getResources().getDimension(R.dimen.modern_search_results_top) : 0;
 
         if (mPage.getTranslationY() != target) {
             mPage.animate().translationY(target).setDuration(ModernTheme.ANIM_SCROLL_MS).setInterpolator(ModernTheme.scrollInterpolator());
 
-            // Query panel makes room for the results
-            float alpha = target == 0 ? 1f : 0f;
-            for (View view : new View[] {mSuggestions, (View) mField.getParent()}) {
-                view.animate().alpha(alpha).setDuration(ModernTheme.ANIM_FAST_MS);
+            // The suggestions make room for the results
+            mSuggestions.animate().alpha(target == 0 ? 1f : 0f).setDuration(ModernTheme.ANIM_FAST_MS);
+
+            // The box and the chips are held at their place against the move of the page
+            for (View view : new View[] {(View) mField.getParent(), mChips}) {
+                view.animate().translationY(-target).setDuration(ModernTheme.ANIM_SCROLL_MS).setInterpolator(ModernTheme.scrollInterpolator());
             }
         }
     }

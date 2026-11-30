@@ -366,8 +366,10 @@
     <string name="utubot_whats_new_failed">Couldn\'t load the version history: %s</string>
     <string name="utubot_whats_new_none">No versions are recorded yet</string>
     <string name="utubot_release_page_on_phone">Open the release page on a phone (QR code)</string>
-    <string name="utubot_films_search_failed">The films search did not work. Check the connection and try again.</string>
-    <string name="utubot_films_search_youtube">Search YouTube instead</string>
+    <string name="utubot_search_loading">Searching...</string>
+    <string name="utubot_search_failed">Could not load</string>
+    <string name="utubot_search_more">More</string>
+    <string name="utubot_search_more_of">All %1$s</string>
     <string name="utubot_films_no_addon">Set the stream addon in your u·tubot web settings (Accounts and services), or in Settings, Updates, Films developer entry</string>
     <string name="utubot_films_title">Films</string>
     <string name="utubot_films_turn_on">Turn on Settings, Updates, Films developer entry to use Films</string>

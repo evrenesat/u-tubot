@@ -10,6 +10,7 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.leanback.widget.BaseGridView;
 import androidx.leanback.widget.HorizontalGridView;
@@ -57,8 +58,11 @@ public class ModernRowsView extends FrameLayout implements ModernSection, ShelfL
     private final int mTileTopMargin;
     private final int mRingRoom;
     private final int mChannelSize;
-    private final int mShortsWidth;
-    private final int mShortsHeight;
+    private int mShortsWidth;
+    private int mShortsHeight;
+    // The size of the cards that are no poster: the row size, or one compact size set by the page (see setCompactTiles)
+    private int mTileWidth;
+    private int mTileThumbHeight;
     private final int mHeaderFocusedColor;
     private final int mHeaderColor;
     private int mFocusedShelf = 0;
@@ -79,6 +83,8 @@ public class ModernRowsView extends FrameLayout implements ModernSection, ShelfL
         mFocusedThumbHeight = ModernTiles.size(context, R.dimen.modern_tile_thumb_height_focused_row);
         mWidth = ModernTiles.size(context, R.dimen.modern_tile_width_row);
         mThumbHeight = ModernTiles.size(context, R.dimen.modern_tile_thumb_height_row);
+        mTileWidth = mWidth;
+        mTileThumbHeight = mThumbHeight;
         mTextArea = res.getDimensionPixelSize(mHybrid ? R.dimen.modern_tile_text_area_hybrid : R.dimen.modern_tile_text_area);
         mTileTopMargin = res.getDimensionPixelSize(R.dimen.modern_tile_top_margin);
         // The hybrid skin: the focus ring goes around the text area at the bottom of a card
@@ -119,6 +125,18 @@ public class ModernRowsView extends FrameLayout implements ModernSection, ShelfL
      */
     public void setContentLeft(int contentLeft) {
         mContentLeft = contentLeft;
+    }
+
+    /**
+     * One compact card size for every row that is no poster (the one search: more kinds on one screen), the same focused or not.
+     * Posters keep their own size. Call before the first update.
+     */
+    public void setCompactTiles(int width, int thumbHeight) {
+        mEnlargeFocusedShelf = false;
+        mTileWidth = width;
+        mTileThumbHeight = thumbHeight;
+        mShortsWidth = width * 3 / 5;
+        mShortsHeight = mShortsWidth * 16 / 9;
     }
 
     /**
@@ -165,6 +183,23 @@ public class ModernRowsView extends FrameLayout implements ModernSection, ShelfL
         } else {
             mPendingPosition = index;
         }
+    }
+
+    /** The title of the shelf at the index, or null (a shelf is found again by its title when rows come and go around it) */
+    @Nullable
+    public String getShelfTitle(int index) {
+        return index >= 0 && index < mModel.size() ? mModel.get(index).getTitle() : null;
+    }
+
+    /** The index of the shelf with this title, or -1 */
+    public int indexOfShelf(String title) {
+        for (int i = 0; i < mModel.size(); i++) {
+            if (title.equals(mModel.get(i).getTitle())) {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     @Override
@@ -219,8 +254,8 @@ public class ModernRowsView extends FrameLayout implements ModernSection, ShelfL
             ModernVideoCard card = (ModernVideoCard) view;
             // A poster keeps its size in the focused shelf: the row would jump
             focusedShelf = focusedShelf && !card.isFilmCard();
-            int width = shorts ? mShortsWidth : focusedShelf ? mFocusedWidth : mWidth;
-            int thumbHeight = shorts ? mShortsHeight : focusedShelf ? mFocusedThumbHeight : mThumbHeight;
+            int width = shorts ? mShortsWidth : focusedShelf ? mFocusedWidth : card.isFilmCard() ? mWidth : mTileWidth;
+            int thumbHeight = shorts ? mShortsHeight : focusedShelf ? mFocusedThumbHeight : mTileThumbHeight;
             card.setThumbSize(width, thumbHeight);
             ViewGroup.LayoutParams params = card.getLayoutParams();
             if (params != null) {
@@ -327,7 +362,7 @@ public class ModernRowsView extends FrameLayout implements ModernSection, ShelfL
 
             boolean big = focused && mEnlargeFocusedShelf;
             int rowHeight = (mIsShorts ? mShortsHeight : isChannelShelf() ? mChannelSize : isFilmShelf() ? ModernVideoCard.posterHeight(mWidth)
-                    : big ? mFocusedThumbHeight : mThumbHeight) + mTextArea;
+                    : big ? mFocusedThumbHeight : mTileThumbHeight) + mTextArea;
             mItems.setRowHeight(rowHeight);
             ViewGroup.LayoutParams params = mItems.getLayoutParams();
             params.height = rowHeight + mTileTopMargin + mRingRoom;

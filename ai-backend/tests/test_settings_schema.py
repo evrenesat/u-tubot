@@ -34,6 +34,7 @@ DEVICE_ONLY = {
     "films_catalog_url",
     "films_few_streams",
     "films_preferred_gb",
+    "search_fixture_url",
     "films_show_disliked",
 }
 

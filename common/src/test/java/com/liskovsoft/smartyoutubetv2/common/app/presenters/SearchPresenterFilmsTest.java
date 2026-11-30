@@ -61,33 +61,6 @@ public class SearchPresenterFilmsTest {
     }
 
     @Test
-    public void filmsModeAnswersWithTheMoviesAndSeriesRowsThenTheYouTubeCard() {
-        mPresenter.startFilmsSearch(false);
-        assertTrue(mPresenter.isFilmsMode());
-
-        mPresenter.onSearch("harbour");
-
-        assertEquals(3, mView.groups.size());
-        assertEquals("Movies for \"harbour\"", mView.groups.get(0).getTitle());
-        assertEquals("Night Harbour", mView.groups.get(0).getVideos().get(0).title);
-        assertNotNull(mView.groups.get(0).getVideos().get(0).filmCard);
-        assertEquals("Series for \"harbour\"", mView.groups.get(1).getTitle());
-        assertEquals(UtubotFilmsBrowse.TYPE_SEARCH_YOUTUBE, mView.groups.get(2).getVideos().get(0).filmCard.type);
-        assertFalse(mView.progressShown);
-    }
-
-    @Test
-    public void theYouTubeCardRunsTheSameWordsInTheSameScreenAndLeavesFilmsMode() {
-        mPresenter.startFilmsSearch(false);
-        mPresenter.onSearch("harbour");
-
-        mPresenter.onVideoItemClicked(mView.groups.get(2).getVideos().get(0));
-
-        assertFalse(mPresenter.isFilmsMode());
-        assertEquals("the films rows were cleared for the YouTube search", 2, mView.clears);
-    }
-
-    @Test
     public void aNewYouTubeSearchLeavesFilmsMode() {
         mPresenter.startFilmsSearch(false);
         mPresenter.onFinish();
