@@ -41,6 +41,7 @@ from .inbox import KIND_CUT, InboxService, thumbnail_for
 from .llm import INTERACTIVE, LLMClient, LLMError
 from .media_archive import MediaArchive
 from .prompts import CUT_PRESET_INSTRUCTIONS, Prompt, PromptStore
+from .transcribe import Transcription
 from .transcripts import (
     CAPTION_MANUAL,
     ROLLING_MIN_WORDS,
@@ -60,13 +61,6 @@ STAGE_MODEL = "model"
 STAGE_CHECKING = "checking"
 STAGE_MAP = "map"  # long videos: excerpt i of n (detail `done`, `of`)
 STAGE_REDUCE = "reduce"  # long videos: the final choice over the candidates (detail `round`)
-
-# Shown on the TV when a cut cannot fetch the transcript because YouTube refused the download: the
-# server waits for the TV's own captions (the client proxy path) instead of failing the cut.
-FORBIDDEN_CAPTIONS_MESSAGE = (
-    "YouTube refused the server and no captions are stored for this video. "
-    "Play the video on the TV for a few seconds so it can send its captions; this cut then builds."
-)
 
 REQUEST_STATES = ("waiting", "building", "needs_transcript", "ready", "failed", "dismissed")
 BUILDING_STATES = ("building", "needs_transcript")
@@ -1238,9 +1232,11 @@ class CutService:
         archive: MediaArchive | None = None,
         gate: YoutubeGate | None = None,
         inbox: InboxService | None = None,
+        transcription: Transcription | None = None,
     ):
         self.cfg, self.db, self.llm = cfg, db, llm
         self.transcripts, self.prompts, self.jobs = transcripts, prompts, jobs
+        self.transcription = transcription or Transcription(cfg, transcripts, jobs)
         self.auth, self.archive, self.gate = auth, archive, gate
         self.inbox = inbox
         self._watched_running = 0
@@ -2611,7 +2607,9 @@ class CutService:
             thash = transcript_hash(transcript.segments)
             meta = {**transcript.meta, **self._meta(video_id)}
             if not meta.get("duration_s"):
-                await self.transcripts.ensure_length(video_id, wait_s=15.0)
+                await self.transcripts.ensure_length(
+                    video_id, wait_s=self.cfg.youtube.length_wait_s
+                )
                 meta = {**meta, **self._meta(video_id)}
             chapters = parse_chapters(meta.get("description"))
             trace.emit(
@@ -2904,9 +2902,17 @@ class CutService:
             job_row = self.jobs.get(job["id"])
             if job_row and job_row["status"] in ("failed", "cancelled"):
                 # A download refused by YouTube (HTTP 403) is not a block: while the TV plays the
-                # video it can upload its own captions, so wait for those instead of failing.
-                if job_row["status"] == "failed" and self.transcripts.forbidden_refusal(video_id):
-                    return await self._wait_for_client_captions(request_id, row, job)
+                # video it can upload its own captions, so wait for those instead of failing. The
+                # rule (and its message) is shared with every other transcript consumer.
+                refusal = (
+                    self.transcription.client_captions(video_id)
+                    if job_row["status"] == "failed"
+                    else None
+                )
+                if refusal is not None:
+                    return await self._wait_for_client_captions(
+                        request_id, row, job, refusal["message"]
+                    )
                 raise CutRefused(
                     "No transcript could be built for this video ("
                     + (job_row.get("error") or "transcription failed")
@@ -2926,7 +2932,7 @@ class CutService:
         )
 
     async def _wait_for_client_captions(
-        self, request_id: str, row: dict[str, Any], job: dict[str, Any]
+        self, request_id: str, row: dict[str, Any], job: dict[str, Any], message: str
     ) -> Transcript:
         """A YouTube download was refused (HTTP 403): wait for the TV's own captions before failing.
 
@@ -2935,12 +2941,12 @@ class CutService:
         request stays `needs_transcript` with a message, so the TV shows what happens next.
         """
         video_id = row["video_id"]
-        self._set_state(request_id, "needs_transcript", error=FORBIDDEN_CAPTIONS_MESSAGE)
+        self._set_state(request_id, "needs_transcript", error=message)
         self.jobs.events.record(
             job["id"],
             STAGE_TRANSCRIPT,
             events.WARN,
-            {"message": FORBIDDEN_CAPTIONS_MESSAGE},
+            {"message": message},
         )
         usage = getattr(self.llm, "usage", None)
         if usage is not None:

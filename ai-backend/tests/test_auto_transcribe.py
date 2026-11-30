@@ -222,7 +222,7 @@ async def test_a_slow_length_request_does_not_hold_the_answer_past_wait_ms(env):
     release = asyncio.Event()
     fast = env.svc.transcripts.meta_fetcher
 
-    async def slow(video_id: str):
+    async def slow(video_id: str, player: str | None = None):
         await release.wait()
         return await fast(video_id)
 

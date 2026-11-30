@@ -186,7 +186,7 @@ async def test_real_captions_clear_the_no_captions_hold(env):
 async def test_a_waiting_fetch_picks_the_upload_up_at_once(env):
     gate_open = asyncio.Event()
 
-    async def slow(video_id):
+    async def slow(video_id, player=None):
         await gate_open.wait()
         raise YoutubeDelayed("network", 1.0)
 

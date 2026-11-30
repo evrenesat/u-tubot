@@ -377,12 +377,14 @@ class WatchedBuilder:
         video_id = row["video_id"]
         watched = self.cfg.cuts.watched
         if not (cuts._meta(video_id).get("duration_s")):
-            await self.transcripts.ensure_length(video_id, wait_s=15.0)
+            await self.transcripts.ensure_length(video_id, wait_s=self.cfg.youtube.length_wait_s)
         with events.stage(STAGE_TRANSCRIPT, video_id=video_id) as stage_holder:
             transcript = await cuts._ensure_transcript(request_id, row)
             meta = {**transcript.meta, **cuts._meta(video_id)}
             if not meta.get("duration_s"):
-                await self.transcripts.ensure_length(video_id, wait_s=15.0)
+                await self.transcripts.ensure_length(
+                    video_id, wait_s=self.cfg.youtube.length_wait_s
+                )
                 meta = {**meta, **cuts._meta(video_id)}
             duration = meta.get("duration_s")
             if duration and float(duration) > watched.max_video_minutes * 60:

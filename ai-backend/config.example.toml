@@ -357,6 +357,7 @@ max_background_queue = 5           # tier-2 is not scheduled while this many bac
 # answers the common case, the rest resolve a 403 that is specific to one player.
 # player_clients = ["web", "android"]   # default; the rest are tried only on a 403
 # forbidden_backoff_s = 1.0             # wait this long (seconds) between player-client retries of a refused download
+# length_wait_s = 15.0                  # how long a caller waits for one paced metadata request that learns a video's length
 # yt-dlp needs a JavaScript runtime to unscramble some YouTube stream URLs (the "n challenge"). A service started
 # by systemd often has no `deno` on its PATH, so name it. The solver script is not part of yt-dlp itself:
 # allow its download once (it is cached) or install the `yt-dlp-ejs` package that matches your yt-dlp.

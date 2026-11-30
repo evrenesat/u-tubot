@@ -25,8 +25,6 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-import yt_dlp
-
 from .classes import NORMAL, class_rank, current_class, normalize_class
 from .config import YoutubeConfig
 from .db import Database
@@ -37,7 +35,7 @@ log = logging.getLogger("utubot.youtube")
 T = TypeVar("T")
 
 
-def _call_with_player(fn: Callable[..., T], *first_args: Any, player: str | None = None) -> T:
+def _call_with_player[U](fn: Callable[..., U], *first_args: Any, player: str | None = None) -> U:
     """Call `fn` with `first_args`, appending `player` only when `fn` is written to receive it.
 
     The player-client retry runs each attempt with a client; an operation written for the retry takes
@@ -791,10 +789,12 @@ class YoutubeGate:
         for index, player in enumerate(attempts):
             started: asyncio.Future[None] = loop.create_future()
 
-            def signal() -> None:
+            def signal(started: asyncio.Future[None] = started) -> None:
                 loop.call_soon_threadsafe(lambda: started.done() or started.set_result(None))
 
-            async def start_phase() -> None:
+            async def start_phase(
+                started: asyncio.Future[None] = started, player: str | None = player
+            ) -> None:
                 nonlocal last_task
                 task = loop.create_task(_call_with_player(fn, signal, player=player))
                 last_task = task
@@ -811,9 +811,7 @@ class YoutubeGate:
                     await start_phase()
                 except (YoutubeBlocked, YoutubeVideoError) as exc:
                     if self._retryable_via_player(exc) and index < len(attempts) - 1:
-                        import sys; print("RETRYABLE player=", player, "index=", index, "n=", len(attempts), "fbs=", forbidden_backoff_s, flush=True, file=sys.stderr)
                         await self._clock.sleep(forbidden_backoff_s)
-                        print("SLEPT player=", player, flush=True, file=sys.stderr)
                         continue
                     if isinstance(exc, YoutubeBlocked):
                         exc.retry_after_s = self.report_block(
@@ -828,10 +826,11 @@ class YoutubeGate:
             self.report_ok(classes)
             try:
                 return await last_task
+            except asyncio.CancelledError:
+                last_task.cancel()
+                raise
             except YoutubeBlocked as exc:
-                exc.retry_after_s = self.report_block(
-                    exc.reason, exc.hint_s, exc.klass or classes
-                )
+                exc.retry_after_s = self.report_block(exc.reason, exc.hint_s, exc.klass or classes)
                 raise
             except YoutubeVideoError as exc:
                 self.report_ok(exc.klass or classes)

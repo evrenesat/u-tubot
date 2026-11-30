@@ -129,7 +129,7 @@ async def test_a_legacy_row_survives_any_failed_refetch(tmp_path, failure):
         "generic": YoutubeError("boom"),
     }
 
-    async def broken(video_id):
+    async def broken(video_id, player=None):
         raise errors[failure]
 
     rig.svc.fetcher = broken

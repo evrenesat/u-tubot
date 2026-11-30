@@ -15,7 +15,9 @@ from utubot.captions.pipeline import CaptionPipeline, audio_filter, download_aud
 from utubot.config import Config, YoutubeConfig
 from utubot.db import Database
 from utubot.llm import BACKGROUND, INTERACTIVE
+from utubot.media_archive import KIND_VIDEO, MediaArchive
 from utubot.transcripts import TranscriptService
+from utubot.watch.video import ensure_video
 from utubot.youtube import (
     CLASS_MEDIA,
     REASON_LIVE,
@@ -247,6 +249,37 @@ def test_the_default_downloader_and_the_metadata_fetch_use_the_configured_runtim
     assert seen[0]["skip_download"] is True
 
 
+async def test_a_refused_watched_video_download_is_retried_with_the_next_player(
+    tmp_path, cfg, monkeypatch
+):
+    players: list[str | None] = []
+
+    class Refusing(FakeYDL):
+        def extract_info(self, url, download=True):
+            args = self.opts.get("extractor_args", {}).get("youtube", {})
+            player = (args.get("player_client") or [None])[0]
+            players.append(player)
+            if player == "web":
+                raise pipeline_mod.yt_dlp.utils.DownloadError("ERROR: HTTP Error 403: Forbidden")
+            return super().extract_info(url, download)
+
+    FakeYDL.info = {"duration": 60}
+    monkeypatch.setattr(pipeline_mod.yt_dlp, "YoutubeDL", Refusing)
+    cfg.youtube.player_clients = ["web", "android"]
+    cfg.youtube.forbidden_backoff_s = 0.0
+    db = Database(tmp_path / "watched.sqlite")
+    gate = YoutubeGate(cfg.youtube, db)
+    transcripts = TranscriptService(cfg, db, gate=gate)
+    archive = MediaArchive(cfg, db)
+
+    entry = await ensure_video(
+        cfg, db, archive, gate, transcripts, VID, tmp_path / "work", priority=INTERACTIVE
+    )
+
+    assert players == ["web", "android"]  # the 403 did not fail the watched copy
+    assert entry["kind"] == KIND_VIDEO
+
+
 @pytest.mark.parametrize(
     ("info", "reason"),
     [
@@ -344,7 +377,7 @@ class Rig:
         self.started_flag = asyncio.Event()
         self.fetches: list[str] = []
 
-        async def fetcher(video_id):
+        async def fetcher(video_id, player=None):
             from utubot.transcripts import FetchResult
 
             self.fetches.append(video_id)

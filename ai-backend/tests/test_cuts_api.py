@@ -15,8 +15,9 @@ from tests.test_job_report import event, wait_state
 from utubot.app import create_app
 from utubot.captions.asr import make_asr
 from utubot.config import LLMTask
-from utubot.cuts import FORBIDDEN_CAPTIONS_MESSAGE, CutService, transcript_hash
+from utubot.cuts import CutService, transcript_hash
 from utubot.prompts import CUT_PRESET_INSTRUCTIONS
+from utubot.transcribe import CLIENT_CAPTIONS_MESSAGE
 from utubot.usage import METRIC_YOUTUBE_FORBIDDEN
 from utubot.youtube import REASON_FORBIDDEN_MEDIA, YoutubeVideoError
 
@@ -1399,7 +1400,7 @@ async def _waiting_for_captions(env, request_id: str, *, wait_s: float = 5.0) ->
     doc = {"state": "building"}
     while time.monotonic() < deadline:
         doc = (await env.client.get(f"/v1/cuts/{request_id}", params={"wait_ms": 200})).json()
-        if doc["state"] == "needs_transcript":
+        if doc["state"] == "needs_transcript" and doc.get("error"):
             return doc
         await asyncio.sleep(env.cfg.cuts.poll_s)
     return doc
@@ -1438,6 +1439,7 @@ class TestForbiddenTranscriptFallback:
     async def _forbidden(self, cuts_env) -> None:
         # No captions to fetch; the audio download is refused by YouTube (HTTP 403).
         cuts_env.fetcher.text = None
+        cuts_env.cfg.youtube.forbidden_backoff_s = 0.0
 
         async def forbidden(video_id, out_dir, started=None, player=None):
             raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA)
@@ -1458,7 +1460,7 @@ class TestForbiddenTranscriptFallback:
         # It cannot fetch the transcript, so it waits for the TV's captions and says what happens.
         waiting = await _waiting_for_captions(cuts_env, request_id)
         assert waiting["state"] == "needs_transcript"
-        assert waiting["error"] == FORBIDDEN_CAPTIONS_MESSAGE
+        assert waiting["error"] == CLIENT_CAPTIONS_MESSAGE
 
         # The TV uploads its captions mid-build; the cut proceeds from them and builds normally.
         assert (await self._upload(cuts_env)).json()["stored"] is True
@@ -1514,35 +1516,3 @@ class TestForbiddenTranscriptFallback:
         assert r.status_code == 200, r.text
         doc = await wait_ready(cuts_env, request_id, wait_ms=2000)
         assert doc["state"] == "dismissed"
-
-
-async def test_zz_debug_cut(cuts_env):
-    f = TestForbiddenTranscriptFallback()
-    calls = []
-    cuts_env.fetcher.meta_extra = {"duration_s": 60}
-    cuts_env.cfg.cuts.client_captions_wait_s = 0.2
-
-    async def _forbidden(video_id, out_dir, started=None, player=None):
-        calls.append(player)
-        raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA)
-
-    cuts_env.fetcher.text = None
-    cuts_env.svc.jobs.pipeline.downloader = _forbidden
-    r = await post_cut(cuts_env, preset="cut-demo")
-    rid = r.json()["request_id"]
-    for _ in range(200):
-        doc = (await cuts_env.client.get(f"/v1/cuts/{rid}", params={"wait_ms": 50})).json()
-        job = cuts_env.svc.db.one(
-            "SELECT status, attempts, error FROM jobs WHERE video_id='abcdefghijk' ORDER BY created_at DESC LIMIT 1"
-        )
-        evs = cuts_env.svc.db.all(
-            "SELECT stage, status FROM job_events WHERE job_id=(SELECT id FROM jobs WHERE video_id='abcdefghijk' ORDER BY created_at DESC LIMIT 1) ORDER BY rowid LIMIT 8"
-        )
-        print(
-            "STATE", doc["state"], "| JOB", job["status"], "CALLS", list(calls),
-            "| EVS", [(e["stage"], e["status"]) for e in evs],
-            flush=True,
-        )
-        if doc["state"] in ("ready", "failed", "dismissed"):
-            break
-        await asyncio.sleep(0.02)

@@ -363,7 +363,8 @@ the video's language, its automatic original, any authored, any automatic) and s
 words kept for json3) but marked `origin = client`. A fresh stored copy that is manual is never replaced by an automatic upload, a
 stored speech-recognition transcript is never replaced, and an upload that brings nothing better than a fresh stored copy of the same
 kind is dropped; real captions clear the video's "no captions" and failure memories and end the wait of a fetch, cut or summary that
-was waiting for the transcript. Every later request finds the copy in the 30-day cache, so no yt-dlp call follows.
+was waiting for the transcript. Every later request finds the copy in the cache and no yt-dlp call follows: an uploaded copy never
+expires (unlike a copy the server fetched itself, which lives `[transcripts] cache_ttl_s`, 30 days by default).
 → `{"stored":true|false,"reason":"stored|kept_manual|kept_asr|kept_existing","lang":"en","kind":"auto|manual","tracks":1}`
 
 ### `GET /v1/videos/{id}/captions`
@@ -532,11 +533,17 @@ it the build routes (`POST /v1/videos/{id}/cuts`, `PUT /v1/cut-requests/{id}`) a
 routes answer `200` with `"configured": false`, and `GET /v1/me` features carries `"cuts": false`.
 
 Refused download (addendum, 2026-11-26, issue #205): when YouTube answers the server's download with HTTP 403 the server retries with
-the next `[youtube] player_clients` entry after `forbidden_backoff_s`. If that fails too, a cut waits up to `[cuts] client_captions_wait_s`
-for the TV to upload its captions (`POST /v1/videos/{id}/captions/client`) instead of failing: the request stays `needs_transcript` with
-`error` = "YouTube refused the server; using the TV's captions…" (the TV's cut picker shows it in place of "Needs a transcript"), then
-builds as soon as the captions arrive, or fails once the wait ends. Each such refusal adds one to the `youtube_forbidden` metric of the
-day (`usage_daily`). Only the TV uploads captions, so the extension's cut fails after the wait (see "Clients").
+the next `[youtube] player_clients` entry after `forbidden_backoff_s`; each attempt is its own paced slot and the breaker is told only
+once, on the final outcome. This applies to metadata, caption text, audio and the watched video download.
+
+When every client is refused, one rule applies to every transcript consumer: a server refusal is not a failure while the client's own
+captions can stand in. The video answers `needs_transcript` (`transcript_status` = `none`) with `can_transcribe` and
+`error` = "YouTube refused the server and no captions are stored for this video. Play the video on the TV for a few seconds so it can
+send its captions, then try again." A cut waits up to `[cuts] client_captions_wait_s` for the TV to upload its captions
+(`POST /v1/videos/{id}/captions/client`) and then builds as soon as they arrive (or fails once the wait ends); summaries, insights and
+answers return the same fields instead of `failed`. Client captions never expire (only captions the server fetched itself do, after
+`[transcripts] cache_ttl_s`), so a later upload still serves the video. Each such refusal adds one to the `youtube_forbidden` metric of
+the day (`usage_daily`). Only the TV uploads captions, so the extension's cut fails after the wait (see "Clients").
 
 Channel defaults (addendum, 2026-11-26): the owner can store a cut mode per channel, from the
 TV's cut sheet or the web UI. A channel is the YouTube `channel_id` the client sends with the video
@@ -578,8 +585,8 @@ unavailable still reports its rule but runs `quick`.
   captions and builds the transcript from the audio, as `force` does for transcribe and captions. Neither is echoed in the
   request document, and a forced or refetching request never joins a request of another kind. Transcripts the TV uploaded
   (`captions/client`) and speech-to-text ones never expire. When YouTube refuses the download (HTTP 403, "Requested
-  format is not available", "try again later") the server tries the next player client, then the cut waits for the TV's captions and says so
-  in `error`; removed, private or members-only videos fail at once.
+  format is not available", "try again later") the server tries the next player client, paced like any other attempt; then the cut waits
+  for the TV's captions and says so in `error` (see "Refused download" above). Removed, private or members-only videos fail at once.
   Duplicate active requests (same video + preset/prompt/waiting) return the existing row; a
   `failed` row never blocks a new request, so asking for the same preset again starts a fresh
   build and keeps the failure in the history. A per-user cap on concurrent builds answers `429`.

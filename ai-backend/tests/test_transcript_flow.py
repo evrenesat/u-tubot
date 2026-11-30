@@ -12,6 +12,7 @@ from tests.fakes import settle
 from utubot.config import AssessConfig, Config
 from utubot.db import Database
 from utubot.llm import BACKGROUND
+from utubot.transcribe import CLIENT_CAPTIONS_MESSAGE
 from utubot.youtube import (
     CLASS_MEDIA,
     FETCH_CLASSES,
@@ -508,7 +509,9 @@ def job_finished(env, vid: str = VID):
     return lambda: job_row(env, vid)["status"] in ("ready", "failed")
 
 
-async def test_a_403_on_the_media_url_fails_the_one_video_and_leaves_the_breaker_alone(env):
+async def test_a_403_on_the_media_url_asks_for_the_client_captions_and_leaves_the_breaker_alone(
+    env,
+):
     env.fetcher.text = None
     await summary(env)
     calls = []
@@ -521,17 +524,23 @@ async def test_a_403_on_the_media_url_fails_the_one_video_and_leaves_the_breaker
     await env.client.post(f"/v1/videos/{VID}/transcribe")
     await run_until(env, job_finished(env))
     job = job_row(env)
-    assert job["status"] == "failed" and job["attempts"] == 0 and len(calls) == 1
+    assert (
+        job["status"] == "failed"
+        and job["attempts"] == 0
+        and len(calls) == len(env.cfg.youtube.player_clients)
+    )
     assert job["error"] == "YouTube refused the download for this video."
     assert env.svc.gate.healthy() and env.svc.gate.state() == "closed"
     env.fetcher.text = "[00:00] Plenty of captions here. " * 5
     other = (await summary(env, OTHER)).json()
     assert other["status"] == "ready"
     failed = (await summary(env)).json()
-    assert failed["status"] == "failed" and failed["transcript_status"] == "failed"
-    assert failed["reason"] == "forbidden" and failed["can_transcribe"] is True
+    assert failed["status"] == "needs_transcript" and failed["transcript_status"] == "none"
+    assert failed["can_transcribe"] is True
+    assert failed["message"] == CLIENT_CAPTIONS_MESSAGE
     status = (await env.client.get(f"/v1/videos/{VID}/transcript")).json()
-    assert status["transcript_status"] == "failed" and status["reason"] == "forbidden"
+    assert status["transcript_status"] == "none"
+    assert status["message"] == CLIENT_CAPTIONS_MESSAGE
 
 
 async def test_a_private_video_is_reported_as_failed_with_a_reason_and_cannot_be_transcribed(env):

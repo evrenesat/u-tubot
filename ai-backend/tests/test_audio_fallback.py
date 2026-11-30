@@ -81,9 +81,9 @@ class Spy:
         self._run = env.svc.gate.run
         env.svc.gate.run = self.run
 
-    async def run(self, fn, priority=INTERACTIVE, key=None, classes=FETCH_CLASSES):
+    async def run(self, fn, priority=INTERACTIVE, key=None, classes=FETCH_CLASSES, **kw):
         self.seen.append((priority, tuple(classes), key))
-        return await self._run(fn, priority, key, classes)
+        return await self._run(fn, priority, key, classes, **kw)
 
 
 class HeldFetcher:

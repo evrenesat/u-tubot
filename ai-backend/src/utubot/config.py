@@ -192,6 +192,10 @@ class YoutubeConfig(BaseModel):
     player_clients: list[str] = Field(default_factory=lambda: ["web", "android"])
     # How long to wait between player-client retries of a refused (HTTP 403) download.
     forbidden_backoff_s: float = 1.0
+    # How long a caller waits for one paced metadata request that learns a video's length (watch
+    # limits, cut length checks) before carrying on; the request finishes in the background and
+    # stores the answer for the next call.
+    length_wait_s: float = 15.0
 
 
 class ArchiveConfig(BaseModel):

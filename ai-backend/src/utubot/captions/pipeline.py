@@ -33,7 +33,6 @@ from ..youtube import (
     YoutubeGate,
     YoutubeVideoError,
     classify_failure,
-
     ytdlp_runtime_options,
 )
 from . import events, gate, reference
@@ -496,7 +495,9 @@ class CaptionPipeline:
         else:
             self.archive.require_room()
 
-            async def fetch(started: Started, player: str | None = None) -> tuple[Path, dict[str, Any]]:
+            async def fetch(
+                started: Started, player: str | None = None
+            ) -> tuple[Path, dict[str, Any]]:
                 events.emit(
                     events.GATE_WAIT,
                     events.OK,

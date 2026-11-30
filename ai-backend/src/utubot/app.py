@@ -267,7 +267,9 @@ def build_services(
         content=content,
         jobs=jobs,
         reports=reports,
-        cuts=CutService(cfg, db, llm, transcripts, prompts, jobs, auth, archive, gate, inbox),
+        cuts=CutService(
+            cfg, db, llm, transcripts, prompts, jobs, auth, archive, gate, inbox, transcription
+        ),
         processed=ProcessedService(db, transcripts, prompts),
         inbox=inbox,
         voice=VoiceService(cfg.voice, db, auth),

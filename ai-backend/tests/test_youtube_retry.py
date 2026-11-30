@@ -9,7 +9,7 @@ import asyncio
 
 import pytest
 
-from tests.fakes import FakeClock
+from tests.fakes import FakeClock, settle
 from utubot.config import YoutubeConfig
 from utubot.db import Database
 from utubot.youtube import (
@@ -90,15 +90,34 @@ async def test_the_backoff_is_waited_between_the_players():
             raise forbidden_metadata()
         return "ok"
 
-    task = asyncio.create_task(
-        gate.run(fn, players=["web", "android"], forbidden_backoff_s=5.0)
-    )
+    task = asyncio.create_task(gate.run(fn, players=["web", "android"], forbidden_backoff_s=5.0))
     await asyncio.wait_for(first.wait(), 5)
     assert ran == ["web"]  # the second player waits out the backoff before it runs
     assert not task.done()
     await clock.advance(5.0)
     assert await asyncio.wait_for(task, 5) == "ok"
     assert ran == ["web", "android"]
+
+
+async def test_each_player_attempt_is_its_own_paced_slot():
+    clock = FakeClock()
+    gate = make_gate(clock, min_interval_s=10.0)
+    starts: list[float] = []
+
+    async def fn(player: str | None):
+        starts.append(clock.now())
+        if player == "web":
+            raise forbidden_metadata()
+        return "ok"
+
+    task = asyncio.create_task(gate.run(fn, players=["web", "android"], forbidden_backoff_s=0.0))
+    await settle()
+    assert len(starts) == 1  # the retry waits for the next paced slot, not just the backoff
+    assert not task.done()
+
+    await clock.advance(10.0)
+    assert await asyncio.wait_for(task, 5) == "ok"
+    assert starts[1] - starts[0] == pytest.approx(10.0)
 
 
 async def test_the_breaker_is_told_once_on_the_final_outcome():

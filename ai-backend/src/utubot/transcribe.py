@@ -31,6 +31,7 @@ from .youtube import (
     REASON_BOT_CHECK,
     REASON_COOLDOWN,
     REASON_FORBIDDEN,
+    REASON_FORBIDDEN_MEDIA,
     REASON_RATE_LIMITED,
     YoutubeDelayed,
     YoutubeVideoError,
@@ -57,6 +58,14 @@ AUTO_ON_DWELL = "on_dwell"
 # YouTube told the server to back off (or the breaker is open); the audio may still be reachable.
 BACK_OFF_REASONS = frozenset(
     {REASON_RATE_LIMITED, REASON_FORBIDDEN, REASON_BOT_CHECK, REASON_COOLDOWN}
+)
+# Shown on the TV when the server's download was refused (HTTP 403) and the client's own captions
+# can stand in. One message for every transcript consumer (`ai/CONTRACT.md`, "A server refusal
+# and client captions"): a summary, insight, answer or cut never fails for this, it waits for an
+# upload that never expires.
+CLIENT_CAPTIONS_MESSAGE = (
+    "YouTube refused the server and no captions are stored for this video. "
+    "Play the video on the TV for a few seconds so it can send its captions, then try again."
 )
 
 
@@ -138,6 +147,36 @@ class Transcription:
             "can_transcribe": True,
             "message": captions_limited_message(estimate),
             "estimate_s": estimate,
+        }
+
+    def client_captions(
+        self,
+        video_id: str,
+        hint: dict[str, Any] | None = None,
+        *,
+        refused: bool = False,
+    ) -> dict[str, Any] | None:
+        """`needs_transcript` fields when a refused server download can be filled by the client.
+
+        One rule every transcript consumer follows (`ai/CONTRACT.md`, "A server refusal and client
+        captions"): a 403 on the server's media download is not `failed`, because the TV's own
+        captions can stand in and never expire. The answer asks the user to play the video; a
+        retry after the upload succeeds. None when this video's download was not refused.
+
+        `refused` is for a caller that caught the refusal itself, before it was remembered.
+        """
+        if not refused and not self.transcripts.forbidden_refusal(video_id):
+            return None
+        meta = self._meta(video_id, hint)
+        can = self.can_transcribe(meta)
+        return {
+            "status": STATUS_FOR[NONE],
+            "transcript_status": NONE,
+            "can_transcribe": can,
+            "message": CLIENT_CAPTIONS_MESSAGE,
+            "estimate_s": self.estimate_s(meta.get("duration_s"), meta.get("language"))
+            if can
+            else None,
         }
 
     def auto_allowed(self, policy: UserPolicy, meta: dict[str, Any], *, passive: bool) -> bool:
@@ -246,6 +285,8 @@ class Transcription:
                 "error": delayed_message(wait),
                 "retry_after_s": max(1, math.ceil(wait.retry_after_s)),
             }
+        if held["reason"] == REASON_FORBIDDEN_MEDIA:
+            return self.client_captions(video_id, meta, refused=True)
         failure = YoutubeVideoError(held["reason"])
         return {
             "transcript_status": FAILED,
@@ -330,6 +371,8 @@ class Transcription:
                 "retry_after_s": max(1, math.ceil(exc.retry_after_s)),
             }
         if isinstance(exc, YoutubeVideoError):
+            if exc.reason == REASON_FORBIDDEN_MEDIA:
+                return self.client_captions(video_id, hint, refused=True)
             return {
                 "status": STATUS_FOR[FAILED],
                 "transcript_status": FAILED,

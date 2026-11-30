@@ -133,7 +133,9 @@ async def ensure_video(
     archive.require_room()
     work.mkdir(parents=True, exist_ok=True)
 
-    async def fetch(started: Callable[[], None], player: str | None = None) -> tuple[Path, dict[str, Any]]:
+    async def fetch(
+        started: Callable[[], None], player: str | None = None
+    ) -> tuple[Path, dict[str, Any]]:
         events.emit(
             events.GATE_WAIT,
             events.OK,

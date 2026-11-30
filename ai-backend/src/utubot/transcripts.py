@@ -339,7 +339,7 @@ class YoutubeFetcher:
         self._extract_fn: Extractor = extract or self._extract
         self._transport = transport
 
-    def _extract(self, video_id: str) -> dict[str, Any]:
+    def _extract(self, video_id: str, player: str | None = None) -> dict[str, Any]:
         base_opts: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
@@ -744,9 +744,7 @@ class TranscriptService:
             waiting.cancel()
             fetched.cancel()
 
-    async def _fetch_unless_uploaded(
-        self, video_id: str, player: str | None = None
-    ) -> FetchResult:
+    async def _fetch_unless_uploaded(self, video_id: str, player: str | None = None) -> FetchResult:
         kept = self.cached(video_id)
         if kept is not None and kept.origin == ORIGIN_CLIENT:
             raise _UploadedMeanwhile(kept)
