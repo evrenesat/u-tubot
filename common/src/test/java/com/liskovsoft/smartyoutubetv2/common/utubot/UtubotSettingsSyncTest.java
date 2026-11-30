@@ -590,7 +590,7 @@ public class UtubotSettingsSyncTest {
         assertEquals(1, post.optInt("from_schema"));
         assertEquals(2, post.optInt("schema_version"));
         JSONArray changes = post.optJSONArray("changes");
-        assertEquals(6, changes.length());
+        assertEquals(7, changes.length());
 
         for (int i = 0; i < changes.length(); i++) {
             JSONObject change = changes.optJSONObject(i);

@@ -806,7 +806,38 @@ A film or an episode playing in the TV's main player is cut like a YouTube video
 - The queue card and the inbox carry `title`, `thumbnail` (the poster) and `source_kind`; the phone page shows the poster and no YouTube link.
 - Clients: TV only. Films play in the TV app; the extension has no film player. Its row is in the plan's parity matrix.
 
-## Voice prompts (addendum, 2026-11-21)
+## Automatic cuts (addendum, 2026-11-30, UTB-521)
+
+The server asks for some cuts by itself. They are ordinary quick cuts of a built-in or saved preset, marked `background`: they wait behind
+every cut a viewer asked for, hold none of the viewer's build seats, do not count against `[cuts] max_queued_per_user` and add nothing to the
+inbox. A viewer asking for the same cut while it waits takes it over (the request becomes theirs, at the front). They show in the picker like
+any cut (building, ready, failed). Limits in `[cuts.auto]` (`enabled`, `max_age_h`, `max_duration_s`, `max_per_request`,
+`max_pending_per_user`, `trailer_story_frac`).
+
+- **Trailer** (`cut-trailer`, label "Trailer"): a built-in preset for films only (a YouTube video is not offered it, a request for it is
+  `409`). About 3 minutes (`[cuts] preset_target_s`): a hook, the tone, the key characters, no ending, stop on a cliff. The model picks only
+  from the first `trailer_story_frac` (0.7) of the film, so the ending cannot be shown whatever it picks. Like the other built-in presets it is
+  shared by every viewer of the release.
+- `POST /v1/videos/{id}/auto-cuts` with the film facts as on the cut routes (the TV calls it when a film's details open, with the release the
+  Play button would use) -> `{"requested":[{"preset","request_id","state"}],"reason":"ok"|"series"|"off"|"not a film"}`. One request per
+  (user, release), remembered in `auto_cut_log`, so a cut that is building, ready or was dismissed is never asked for again; a series
+  episode is never asked for (`series`); the viewer's switch `cuts.auto_trailer` (user scope, default on, TV pref `auto_trailer`, web
+  Settings > Director's cuts) off answers `off` and builds nothing. A YouTube video is `400`. The stream address is never sent.
+- **Channel rules**: per channel, a list of preset ids (built-in YouTube presets or the viewer's saved ones). `GET /v1/auto-cuts/channels` ->
+  `{"trailer":bool,"presets":[{id,label}],"channels":[{channel_id,channel_name?,presets,updated_at}],"known":[{channel_id,channel_name?}]}`
+  (`known`: channels this viewer's devices showed or cut that have no rule); `PUT /v1/auto-cuts/channels/{channel_id}` `{"presets":[...],
+  "channel_name"?}` (an empty list removes the rule; an unknown preset or the Trailer is `400`); `DELETE` removes it. The web Settings page edits
+  them; the TV reads the list (Settings, AI features).
+- **Finding new videos.** The backend keeps no list of a channel's uploads and never polls YouTube (all YouTube access stays behind the gate),
+  so there is no feed to follow. A video counts as new when a device first shows it: a card in a feed answer (`POST /v1/assess`) or an opened
+  video (`GET /v1/videos/{id}/cuts` with `channel_id`). It is cut when its channel has a rule, it is not a short or live, is not longer than
+  `max_duration_s`, and is no older than `max_age_h` by the card's text ("3 hours ago", English only); a card whose age cannot be read counts
+  only when the backend had never seen the video. One feed answer starts at most `max_per_request` cuts. Gap: a channel's videos that no
+  device shows are not cut until one does.
+- Clients: the Trailer and the switch are TV only (films play on the TV); the channel rules are set on the web page and read by the TV. The
+  browser extension row is `auto-cuts` in the plan's parity matrix.
+
+## Voice prompts (addendum, 2026-11-21)## Voice prompts (addendum, 2026-11-21)
 
 The phone's spoken cut description becomes text through modelgate only: this backend posts the
 audio to modelgate `POST /v1/audio/transcriptions` (`[speech] alias`, EVR-464). The audio is not

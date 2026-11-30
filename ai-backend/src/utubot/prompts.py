@@ -80,6 +80,7 @@ PRETTY_CUT_LABELS = {
     "demo": "Only the demo",
     "highlights-5": "Highlights in 5 min",
     "skim-film": "Skim the film",
+    "trailer": "Trailer",
 }
 CUT_PRESET_INSTRUCTIONS = {
     "no-filler": (
@@ -109,6 +110,16 @@ CUT_PRESET_INSTRUCTIONS = {
         "matter — not only the loudest highlights. Cut at scene and sentence boundaries, never "
         "mid-shot or mid-sentence; drop repeats, dead patches, filler and tangents that do not "
         "move the story forward."
+    ),
+    "trailer": (
+        "Cut a trailer for this film, a few minutes long, the way a studio would: open on a hook "
+        "within the first seconds, set the tone and the world, introduce the key characters and the "
+        "central conflict, then build the tension with the film's most striking moments, spread "
+        "over the first two thirds of the story. Keep it in the film's own order. Never include "
+        "the ending, the final act's turns, a death that is a surprise or any answer to the film's "
+        "central question; stop on an unresolved cliff, the last strong moment before the "
+        "outcome, so the viewer wants the rest. Cut at scene and sentence boundaries, never "
+        "mid-shot or mid-sentence."
     ),
     "answer": (
         "Keep only what directly answers what the title promises or asks — the reveal, the "
@@ -385,6 +396,7 @@ BUILTIN_SET = PromptSet(
         cut_preset_prompt("demo"),
         cut_preset_prompt("highlights-5"),
         cut_preset_prompt("skim-film"),
+        cut_preset_prompt("trailer"),
     ],
 )
 

@@ -135,6 +135,10 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
                 option -> mSettings.setAutoCaptionsEnabled(option.isSelected()), mSettings.isAutoCaptionsEnabled())));
         categories.add(OptionCategory.singleSwitch(UiOptionItem.from(context.getString(R.string.utubot_auto_cuts), context.getString(R.string.utubot_auto_cuts_desc),
                 option -> mSettings.setApplyReadyCutsEnabled(option.isSelected()), mSettings.isApplyReadyCutsEnabled())));
+        categories.add(OptionCategory.singleSwitch(UiOptionItem.from(context.getString(R.string.utubot_auto_trailer), context.getString(R.string.utubot_auto_trailer_desc),
+                option -> mSettings.setAutoTrailerEnabled(option.isSelected()), mSettings.isAutoTrailerEnabled())));
+        categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_auto_channels),
+                context.getString(R.string.utubot_auto_channels_desc), option -> showAutoChannels())));
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_cut_jump),
                 formatCutJump(context, mSettings.getCutJumpBinding()), option -> showCutJump())));
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_prompts), context.getString(R.string.utubot_prompts_desc),
@@ -353,6 +357,51 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
         String text = seconds == Math.floor(seconds) ? String.valueOf((int) seconds) : String.valueOf(seconds);
 
         return context.getString(R.string.utubot_panel_delay_value, text);
+    }
+
+    /**
+     * The channel rules the web settings hold, read-only: each channel and the cuts its new videos get
+     */
+    private void showAutoChannels() {
+        Context context = getContext();
+
+        if (!mSettings.isConfigured()) {
+            MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_not_configured));
+            return;
+        }
+
+        RxHelper.disposeActions(mAction);
+        mAction = Single.fromCallable(() -> mManager.newClient().autoCutRules())
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(this::showAutoChannelsDialog,
+                        error -> MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_prompts_failed, error.getMessage())));
+    }
+
+    private void showAutoChannelsDialog(UtubotModels.AutoCutRules rules) {
+        Context context = getContext();
+        AppDialogPresenter dialog = AppDialogPresenter.instance(context);
+
+        if (rules.channels.isEmpty()) {
+            dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_auto_channels_none), option -> { }));
+        }
+
+        for (UtubotModels.AutoCutRule rule : rules.channels) {
+            dialog.appendSingleButton(UiOptionItem.from(formatAutoChannel(rule, rules), option -> { }));
+        }
+
+        dialog.showDialog(context.getString(R.string.utubot_auto_channels));
+    }
+
+    /** "Channel name: No filler, Highlights in 5 min" */
+    static String formatAutoChannel(UtubotModels.AutoCutRule rule, UtubotModels.AutoCutRules rules) {
+        List<String> labels = new ArrayList<>();
+
+        for (String id : rule.presets) {
+            labels.add(rules.labelOf(id));
+        }
+
+        return rule.name() + ": " + android.text.TextUtils.join(", ", labels);
     }
 
     private void showPrompts() {

@@ -336,6 +336,24 @@ class WatchedCutsConfig(BaseModel):
         return self
 
 
+class AutoCutsConfig(BaseModel):
+    """Cuts the server asks for by itself (UTB-521): a film's Trailer, and the presets a channel's rule names.
+
+    They run at the back of the model line (`[cuts] model_slots`), behind every cut a viewer asked for.
+    """
+
+    enabled: bool = True
+    # A channel rule builds cuts for videos published within this many hours (an unknown age counts as old).
+    max_age_h: float = Field(default=72.0, gt=0)
+    max_duration_s: int = Field(default=4 * 3600, ge=60)
+    # Videos of one feed answer that start cuts at most; the rest wait for the next time they are seen.
+    max_per_request: int = Field(default=5, ge=1)
+    # Automatic cuts waiting or building per user; past it nothing new is queued.
+    max_pending_per_user: int = Field(default=20, ge=1)
+    # The Trailer is picked from the first part of the film only, so it cannot show the ending.
+    trailer_story_frac: float = Field(default=0.7, gt=0.1, le=1.0)
+
+
 class CutsConfig(BaseModel):
     """Director's cuts: model-picked skip timelines built from the transcript.
 
@@ -407,7 +425,9 @@ class CutsConfig(BaseModel):
     tight_suggest_after_s: float = Field(default=1800.0, ge=0.0)
     repair_on_start: bool = True
     # Presets with a target kept length (s); typed prompts and saved presets have none.
-    preset_target_s: dict[str, int] = Field(default_factory=lambda: {"cut-highlights-5": 300})
+    preset_target_s: dict[str, int] = Field(
+        default_factory=lambda: {"cut-highlights-5": 300, "cut-trailer": 180}
+    )
     # Presets whose target is a fraction of the video's length (kept seconds = duration * frac),
     # for a film-length cut such as "skim the film" that keeps about half a film. A fixed
     # preset_target_s for the same preset id wins over this fraction.
@@ -443,6 +463,7 @@ class CutsConfig(BaseModel):
     # switched (the cut stays the one that model made; a new build uses the current model).
     reuse_models: list[str] = Field(default_factory=list)
     watched: WatchedCutsConfig = Field(default_factory=WatchedCutsConfig)
+    auto: AutoCutsConfig = Field(default_factory=AutoCutsConfig)
 
     @model_validator(mode="after")
     def _frac_range(self) -> CutsConfig:

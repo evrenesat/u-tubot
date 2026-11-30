@@ -75,6 +75,7 @@ public final class UtubotSettingsSync {
             new Key("ai.auto_captions", "auto_captions", Kind.BOOL, 1),
             new Key("ai.auto_cuts", "auto_cuts", Kind.BOOL, 1),
             new Key("ai.wait_ms", "wait_ms", Kind.INT, 1),
+            new Key("cuts.auto_trailer", "auto_trailer", Kind.BOOL, 2),
             new Key("updates.checks", "update_checks", Kind.BOOL, 2),
             new Key("ai.auto_scroll_speed", "auto_scroll_speed", Kind.INT, 2),
             new Key("ai.cut_jump", "cut_jump", Kind.STRING, 2),

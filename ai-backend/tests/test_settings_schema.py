@@ -100,6 +100,7 @@ def test_a_schema_one_client_still_gets_the_eight_ai_switches(schema):
 def test_a_schema_two_client_also_gets_the_per_tv_keys(schema):
     assert [s["tv_pref"] for s in schema.synced()] == [
         *MVP_PREFS,
+        "auto_trailer",
         "update_checks",
         "auto_scroll_speed",
         "cut_jump",
@@ -113,6 +114,7 @@ def test_every_key_brought_by_a_version_says_so(schema):
     for s in schema.doc["settings"]:
         assert 1 <= s["since"] <= schema.version, s["key"]
     assert {s["key"] for s in schema.doc["settings"] if s["since"] == 2} == {
+        "cuts.auto_trailer",
         "updates.checks",
         "ai.auto_scroll_speed",
         "ai.cut_jump",

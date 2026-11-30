@@ -147,6 +147,13 @@ class BuiltinPresetEdit(BaseModel):
     instruction: str = Field(min_length=1, max_length=20000)
 
 
+class AutoCutRule(BaseModel):
+    """The cut presets one channel's new videos get on their own; an empty list removes the rule."""
+
+    presets: list[str] = Field(default_factory=list, max_length=24)
+    channel_name: str | None = Field(None, max_length=MAX_CHANNEL_NAME_CHARS)
+
+
 class CutPresetSave(BaseModel):
     """A description the owner saves as his own cut preset (phone only in v1)."""
 

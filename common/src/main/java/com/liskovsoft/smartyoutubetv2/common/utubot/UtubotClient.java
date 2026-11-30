@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import androidx.annotation.Nullable;
 
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.AutoCutRules;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Captions;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Insight;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.BuildResult;
@@ -685,6 +686,26 @@ public class UtubotClient {
 
             return UtubotParser.parseCutRequest(send(authorized(cutUrl(videoId, meta)).post(json(body)), 0));
         });
+    }
+
+    /**
+     * A film's details opened: asks the server for its Trailer in the background (`POST /v1/videos/{id}/auto-cuts`). The server decides
+     * (the account's switch, a film not an episode, once per release); the answer says how many cuts it queued.
+     */
+    public int askAutoCuts(String videoId, VideoMeta meta) throws IOException {
+        return parse(() -> {
+            JSONObject answer = new JSONObject(send(authorized(cutBaseUrl(videoId, "/auto-cuts", meta)).post(json(new JSONObject())), 0));
+            JSONArray requested = answer.optJSONArray("requested");
+
+            return requested == null ? 0 : requested.length();
+        });
+    }
+
+    /**
+     * The channel rules and the Trailer switch of the account (`GET /v1/auto-cuts/channels`); the web settings edit them
+     */
+    public AutoCutRules autoCutRules() throws IOException {
+        return parse(() -> UtubotParser.parseAutoCutRules(send(authorized(urlBuilder("/auto-cuts/channels")), 0)));
     }
 
     /**

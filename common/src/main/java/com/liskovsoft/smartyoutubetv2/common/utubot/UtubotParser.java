@@ -2,6 +2,8 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import androidx.annotation.Nullable;
 
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.AutoCutRule;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.AutoCutRules;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CaptionTrack;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Captions;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Flag;
@@ -376,6 +378,49 @@ public final class UtubotParser {
         }
 
         return preset;
+    }
+
+    public static AutoCutRules parseAutoCutRules(String body) throws JSONException {
+        JSONObject json = new JSONObject(body);
+        AutoCutRules rules = new AutoCutRules();
+        rules.trailer = json.optBoolean("trailer", true);
+        JSONArray presets = json.optJSONArray("presets");
+
+        for (int i = 0; presets != null && i < presets.length(); i++) {
+            JSONObject item = presets.optJSONObject(i);
+
+            if (item != null) {
+                CutPreset preset = new CutPreset();
+                preset.id = item.optString("id", null);
+                preset.label = item.optString("label", preset.id);
+                rules.presets.add(preset);
+            }
+        }
+
+        JSONArray channels = json.optJSONArray("channels");
+
+        for (int i = 0; channels != null && i < channels.length(); i++) {
+            JSONObject item = channels.optJSONObject(i);
+
+            if (item == null) {
+                continue;
+            }
+
+            AutoCutRule rule = new AutoCutRule();
+            rule.channelId = item.optString("channel_id", null);
+            rule.channelName = optString(item, "channel_name");
+            JSONArray ids = item.optJSONArray("presets");
+
+            for (int j = 0; ids != null && j < ids.length(); j++) {
+                rule.presets.add(ids.optString(j));
+            }
+
+            if (rule.channelId != null) {
+                rules.channels.add(rule);
+            }
+        }
+
+        return rules;
     }
 
     public static OwnCuts parseOwnCuts(String body) throws JSONException {

@@ -463,3 +463,6 @@ mark { background: color-mix(in srgb, var(--warn) 40%, transparent); color: inhe
 .builtin-preset textarea { min-height: 150px; }
 .builtin-preset details { min-width: 0; }
 .builtin-preset .result { font-size: 0.85rem; }
+.preset-pick .chip { padding: 6px 14px 6px 10px; gap: 8px; cursor: pointer; }
+.preset-pick .chip input { width: 18px; height: 18px; margin: 0; }
+.auto-rule { align-content: start; }

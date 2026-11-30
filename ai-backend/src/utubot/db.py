@@ -146,6 +146,15 @@ CREATE TABLE IF NOT EXISTS cut_requests(
 CREATE TABLE IF NOT EXISTS cut_channel_modes(
   user TEXT NOT NULL, channel_id TEXT NOT NULL, channel_name TEXT, mode TEXT NOT NULL,
   updated_at REAL NOT NULL, PRIMARY KEY(user, channel_id));
+CREATE TABLE IF NOT EXISTS auto_cut_channels(
+  user TEXT NOT NULL, channel_id TEXT NOT NULL, channel_name TEXT, presets TEXT NOT NULL,
+  updated_at REAL NOT NULL, PRIMARY KEY(user, channel_id));
+CREATE TABLE IF NOT EXISTS auto_cut_seen_channels(
+  user TEXT NOT NULL, channel_id TEXT NOT NULL, channel_name TEXT, seen_at REAL NOT NULL,
+  PRIMARY KEY(user, channel_id));
+CREATE TABLE IF NOT EXISTS auto_cut_log(
+  user TEXT NOT NULL, video_id TEXT NOT NULL, preset_id TEXT NOT NULL, reason TEXT NOT NULL,
+  request_id TEXT, created_at REAL NOT NULL, PRIMARY KEY(user, video_id, preset_id));
 CREATE TABLE IF NOT EXISTS cut_names(
   user TEXT NOT NULL, prompt_key TEXT NOT NULL, name TEXT NOT NULL, updated_at REAL NOT NULL,
   PRIMARY KEY(user, prompt_key));
@@ -294,6 +303,8 @@ CUT_REQUEST_MODE_COLUMNS = {
     "mode_rule": "TEXT NOT NULL DEFAULT 'request'",
     "channel_id": "TEXT",
 }
+# An automatic cut (a film's Trailer, a channel rule) waits behind every cut a viewer asked for.
+CUT_REQUEST_BACKGROUND_COLUMNS = {"background": "INTEGER NOT NULL DEFAULT 0"}
 MODE_RULE_REQUEST = "request"
 MODE_RULE_CHANNEL = "channel"
 MODE_RULE_USER = "user"
@@ -342,6 +353,7 @@ class Database:
         self._add_missing_columns("cuts", CUTS_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_CLASS_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_MODE_COLUMNS)
+        self._add_missing_columns("cut_requests", CUT_REQUEST_BACKGROUND_COLUMNS)
         # Subscription state used to be written into the shared per-video row, where one user's
         # answer leaked into every other user's verdict. It is per user now.
         self._conn.execute(

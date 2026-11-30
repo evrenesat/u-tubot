@@ -18,9 +18,10 @@ public class UtubotCutLocalListTest {
         CutList list = UtubotCutLocalList.initial(true, null);
 
         assertTrue(list.configured);
-        assertEquals(2, list.presets.size());
+        assertEquals(3, list.presets.size());
         assertEquals("cut-highlights-5", list.presets.get(0).id);
         assertEquals("cut-skim-film", list.presets.get(1).id);
+        assertEquals("cut-trailer", list.presets.get(2).id);
 
         for (CutPreset preset : list.presets) {
             assertTrue(preset.canRequest());

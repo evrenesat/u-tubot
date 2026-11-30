@@ -43,6 +43,7 @@ public class UtubotSettings {
     private static final String KEY_PANEL = "summary_panel";
     private static final String KEY_AUTO_CAPTIONS = "auto_captions";
     private static final String KEY_AUTO_CUTS = "auto_cuts";
+    private static final String KEY_AUTO_TRAILER = "auto_trailer";
     private static final String KEY_CUT_JUMP = "cut_jump";
     private static final String KEY_CUT_LEGEND_SHOWN = "cut_legend_shown";
     private static final String KEY_WAIT_MS = "wait_ms";
@@ -420,6 +421,16 @@ public class UtubotSettings {
         changed(KEY_AUTO_CAPTIONS);
     }
 
+    /** A film's details open: ask the server for a Trailer cut of it in the background (on by default) */
+    public boolean isAutoTrailerEnabled() {
+        return mPrefs.getBoolean(KEY_AUTO_TRAILER, true);
+    }
+
+    public void setAutoTrailerEnabled(boolean enabled) {
+        mPrefs.edit().putBoolean(KEY_AUTO_TRAILER, enabled).apply();
+        changed(KEY_AUTO_TRAILER);
+    }
+
     public boolean isApplyReadyCutsEnabled() {
         return mPrefs.getBoolean(KEY_AUTO_CUTS, false);
     }
@@ -565,6 +576,8 @@ public class UtubotSettings {
                 return isAutoCaptionsEnabled();
             case KEY_AUTO_CUTS:
                 return isApplyReadyCutsEnabled();
+            case KEY_AUTO_TRAILER:
+                return isAutoTrailerEnabled();
             case KEY_WAIT_MS:
                 return getWaitMs();
             case KEY_UPDATE_CHECKS:
@@ -616,6 +629,9 @@ public class UtubotSettings {
                 break;
             case KEY_AUTO_CUTS:
                 setApplyReadyCutsEnabled((Boolean) value);
+                break;
+            case KEY_AUTO_TRAILER:
+                setAutoTrailerEnabled((Boolean) value);
                 break;
             case KEY_WAIT_MS:
                 setWaitMs((Integer) value);

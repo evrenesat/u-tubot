@@ -17,6 +17,7 @@ import java.util.List;
 final class UtubotCutLocalList {
     static final String HIGHLIGHTS = "cut-highlights-5";
     static final String SKIM_FILM = "cut-skim-film";
+    static final String TRAILER = "cut-trailer";
     static final String NO_FILLER_TIGHT = "cut-no-filler-tight";
     static final String NO_FILLER = "cut-no-filler";
 
@@ -43,6 +44,7 @@ final class UtubotCutLocalList {
         if (film) {
             presets.add(preset(HIGHLIGHTS, "Highlights in 5 min"));
             presets.add(preset(SKIM_FILM, "Skim the film"));
+            presets.add(preset(TRAILER, "Trailer"));
         } else {
             presets.add(preset(NO_FILLER, "No filler"));
             presets.add(preset(NO_FILLER_TIGHT, "No filler · Tight"));

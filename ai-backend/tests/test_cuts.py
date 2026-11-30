@@ -370,6 +370,7 @@ class TestPromptFiltering:
             "cut-demo",
             "cut-highlights-5",
             "cut-skim-film",
+            "cut-trailer",
         }
 
     def test_highlights_preset_names_the_payoffs_and_the_filler(self):
@@ -407,6 +408,7 @@ class TestPromptFiltering:
             "cut-demo",
             "cut-highlights-5",
             "cut-skim-film",
+            "cut-trailer",
         ]
 
     def test_user_set_can_override_a_preset_and_add_one(self, tmp_path):
