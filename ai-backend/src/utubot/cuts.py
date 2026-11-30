@@ -48,7 +48,7 @@ from .films import (
     release_fits,
 )
 from .inbox import KIND_CUT, InboxService, thumbnail_for
-from .llm import INTERACTIVE, LLMClient, LLMError
+from .llm import INTERACTIVE, LLMBusyError, LLMClient, LLMError
 from .media_archive import MediaArchive
 from .prompts import CUT_PRESET_INSTRUCTIONS, Prompt, PromptStore
 from .transcripts import (
@@ -1427,6 +1427,10 @@ class CutService:
         self.inbox = inbox
         self._watched_running = 0
         self._user_running: dict[str, int] = {}
+        # The one line for the model: request ids waiting for a slot, oldest first, and those
+        # holding one. A wait here is never a failure.
+        self._model_line: list[str] = []
+        self._model_running: set[str] = set()
         # Whether the build that holds the single watched slot for a request currently holds it:
         # a normal build releases the slot while it yields to a prime build and re-acquires it, so
         # the release in `_build`'s finally must not double-count a slot that was given up.
@@ -2243,7 +2247,7 @@ class CutService:
                 "titles": len(videos.get(key, ())),
                 "updated_at": card.get("updated_at") or shown["updated_at"],
             }
-            for field in ("title", "duration_s", "stage", "progress", "error", "mode"):
+            for field in ("title", "duration_s", "stage", "progress", "ahead", "error", "mode"):
                 if card.get(field) is not None:
                     out[field] = card[field]
             if cut:
@@ -2322,7 +2326,11 @@ class CutService:
                 progress = self._last_progress(row["job_id"])
                 if progress:
                     out["progress"] = progress
-            if stage == events.IN_LINE:
+            ahead = self.queue_ahead(row["id"])
+            if ahead is not None:
+                out["stage"] = "queued"
+                out["ahead"] = ahead
+            elif stage == events.IN_LINE:
                 out["reason"] = "priority"
                 out["message"] = "Waiting for a priority job."
                 done = self._job_progress(row["job_id"])
@@ -2607,7 +2615,12 @@ class CutService:
             [user, video_id, prompt.id, mode],
         )
         if row:
-            return {"state": row["state"], "request_id": row["id"]}
+            ahead = self.queue_ahead(row["id"])
+            return {
+                "state": row["state"],
+                "request_id": row["id"],
+                **({"ahead": ahead} if ahead is not None else {}),
+            }
         cut = self._ready_cut(video_id, prompt, mode)
         if cut is not None:
             return {"state": "ready", "cut": cut}
@@ -3061,6 +3074,28 @@ class CutService:
         self._user_running[user] = self._user_running.get(user, 0) + 1
         return True
 
+    def queue_ahead(self, request_id: str) -> int | None:
+        """How many cut builds must finish their model work first; None when not waiting."""
+        if request_id not in self._model_line:
+            return None
+        return len(self._model_running) + self._model_line.index(request_id)
+
+    async def _acquire_model(self, request_id: str, trace: events.JobTrace) -> bool:
+        """Wait in the single line for one of `model_slots`; false when dismissed meanwhile."""
+        slots = self.cfg.cuts.model_slots
+        self._model_line.append(request_id)
+        try:
+            if self.queue_ahead(request_id):
+                trace.emit(events.IN_LINE, events.OK, message="Queued for the model.")
+            while self._model_line[0] != request_id or len(self._model_running) >= slots:
+                await asyncio.sleep(self.cfg.cuts.poll_s)
+                if self._dismissed(request_id):
+                    return False
+            self._model_running.add(request_id)
+            return True
+        finally:
+            self._model_line.remove(request_id)
+
     def _release_user(self, user: str) -> None:
         self._user_running[user] = max(0, self._user_running.get(user, 0) - 1)
 
@@ -3124,6 +3159,7 @@ class CutService:
                 unbind_class(class_token)
                 events.unbind(token)
                 self._release_watched(request_id)
+                self._model_running.discard(request_id)
                 if seat_taken:
                     self._release_user(user)
         # The build finished or was refused; remember its cost and time for the cut document.
@@ -3325,6 +3361,8 @@ class CutService:
             return self._build_class.get(cache_key, normalize_class(row.get("klass")))
 
         try:
+            if not await self._acquire_model(request_id, trace):
+                raise CutRefused("The cut request was dismissed.")
             await self._wait_for_prime(row, trace, build_class)
             data, parts = await self.engine.pick_parts(
                 prepared["units"],
@@ -4221,11 +4259,21 @@ class CutEngine:
                     "content": f"Your previous answer was rejected: {problem} {CUT_JSON_RULES}",
                 }
             )
-        return await self.llm.chat_json(
-            task,
-            messages,
-            model=CUT_MODEL.get(),
-            priority=INTERACTIVE,
-            klass=klass,
-            feature=task.feature,
-        )
+        cfg = self.cfg
+        for attempt in range(cfg.model_busy_retries + 1):
+            try:
+                return await self.llm.chat_json(
+                    task,
+                    messages,
+                    model=CUT_MODEL.get(),
+                    priority=INTERACTIVE,
+                    deadline_s=cfg.model_deadline_s,
+                    read_timeout_s=cfg.model_read_timeout_s,
+                    klass=klass,
+                    feature=task.feature,
+                )
+            except LLMBusyError:
+                if attempt >= cfg.model_busy_retries:
+                    raise
+                await asyncio.sleep(cfg.model_busy_backoff_s * 2**attempt)
+        raise LLMError("no model answer")

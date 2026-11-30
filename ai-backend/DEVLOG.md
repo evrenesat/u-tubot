@@ -1,3 +1,10 @@
+## 2026-11-30 (cuts: one model queue, waiting is not failing, #402)
+
+- Cause: a cut's model call carried the 45 s interactive deadline, which also covered the wait for a model slot and the model service's own queue; the read timeout was not retried.
+- Quick cut builds (watched builds have their own single slot) now take one place in a server-wide line (`[cuts] model_slots`, default 1) before their model work; a wait never fails. The card (and a preset's state) carries `ahead` and stage `queued` while it waits; contract in `../ai/CONTRACT.md`.
+- Cut model calls use `[cuts] model_deadline_s` (1800) and `model_read_timeout_s` (900); read/write/pool timeouts are retried like connection errors (`llm.RETRYABLE_TRANSPORT`), and a call that stays busy is retried `model_busy_retries` times with doubling `model_busy_backoff_s`. A hard failure still fails with its reason.
+- Tests in `tests/test_cuts_queue.py` (mock model with a slot count).
+
 ## 2026-11-30 (processed film facts, #393)
 
 - `GET /v1/processed`: an item of a film release carries `film` (source key, release key, title and progress ids, type, name, season, episode, file name, stream size, poster, release length) from the facts the TV stated with the cut request; `processed.film_facts`. Nothing new is stored, YouTube items have none. Tests in `tests/test_processed.py`; contract in `../ai/CONTRACT.md`.

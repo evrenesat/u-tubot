@@ -366,6 +366,7 @@ public final class UtubotParser {
         preset.state = json.optString("state", UtubotModels.CutState.NONE);
         preset.requestId = optString(json, "request_id");
         preset.error = optString(json, "error");
+        preset.ahead = json.optInt("ahead", (int) UtubotModels.UNKNOWN);
         preset.cut = parseCut(json.optJSONObject("cut"));
         JSONObject adjust = json.optJSONObject("adjust_from");
 
@@ -404,6 +405,7 @@ public final class UtubotParser {
             cut.videoId = optString(json, "video_id");
             cut.title = optString(json, "title");
             cut.error = optString(json, "error");
+            cut.ahead = json.optInt("ahead", (int) UtubotModels.UNKNOWN);
             cut.keptS = json.has("kept_s") && !json.isNull("kept_s") ? json.optDouble("kept_s", UtubotModels.UNKNOWN) : UtubotModels.UNKNOWN;
             cut.parts = json.optInt("parts");
             cut.titles = json.optInt("titles");
@@ -465,6 +467,7 @@ public final class UtubotParser {
         request.mode = json.optString("mode", CutMode.QUICK);
         request.etaSec = optSeconds(json, "eta_s");
         request.stage = optString(json, "stage");
+        request.ahead = json.optInt("ahead", (int) UtubotModels.UNKNOWN);
         request.cut = parseCut(json.optJSONObject("cut"));
         return request;
     }

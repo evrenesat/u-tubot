@@ -366,6 +366,16 @@ class CutsConfig(BaseModel):
     map_max_keep_frac: float = Field(default=0.90, gt=0.0, le=1.0)
     max_active_per_user: int = 2
     max_queued_per_user: int = 100
+    # One server-wide line for cut builds: this many run their model work at once (set it to the
+    # model slots a cut may use); the rest wait, and the cut reports "queued, N ahead".
+    model_slots: int = Field(default=1, ge=1)
+    # A model call may wait this long in the model service's own queue and answer slowly before it
+    # counts as failed; a busy or timed-out call is retried `model_busy_retries` more times with
+    # a doubling pause from `model_busy_backoff_s` before the cut fails.
+    model_deadline_s: float = Field(default=1800.0, gt=0)
+    model_read_timeout_s: float = Field(default=900.0, gt=0)
+    model_busy_retries: int = Field(default=3, ge=0)
+    model_busy_backoff_s: float = Field(default=5.0, ge=0)
     max_prompt_chars: int = 2000
     default_wait_ms: int = 3000
     wait_ms_cap: int = 20000

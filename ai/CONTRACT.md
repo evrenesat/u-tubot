@@ -609,7 +609,7 @@ unavailable still reports its rule but runs `quick`.
 
 Request document (both the queue cards and the single request):
 `{"id","video_id","state","source","mode_rule","preset_id","prompt","error","created_at","updated_at",
-"title"?,"channel"?,"channel_id"?,"duration_s"?,"stage"?,"progress"?,"cut"?,"job_id"?,"instruction"?,"raw_answer"?}`.
+"title"?,"channel"?,"channel_id"?,"duration_s"?,"stage"?,"ahead"?,"progress"?,"cut"?,"job_id"?,"instruction"?,"raw_answer"?}`.
 `stage` (`transcript`|`model`|`checking`, `in_line` while a normal build waits for prime work, and for a video too long for one request `map`|`reduce`;
 clients show an unknown stage as its name) rides while building; `progress` (`{"done","of"}`,
 additive) rides during `map` and counts the excerpts answered; `cut` once ready; `job_id`
