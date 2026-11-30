@@ -529,15 +529,40 @@ It needs the cairo library (`apt install libcairo2`). Edit the SVGs, render, com
 
 ## Merging upstream
 
-`master` mirrors Electric Eel; `main` is the default branch and work lands on it through pull requests.
+`master` mirrors Electric Eel; `main` is the default branch and work lands on it through pull requests. The u·tubot layer lives in its
+own packages with small hooks in upstream files ([../ai/APP_INTEGRATION.md](../ai/APP_INTEGRATION.md) lists every hook), so a sync is a
+merge and a re-apply of those hooks, not a port.
+
+### Weekly trial merge
+
+`.github/workflows/utubot-upstream-sync.yml` runs every Monday, and on demand from the Actions tab. It fetches
+`cygnusx-1-org/electriceel`, merges `electriceel/master` into a local `master`, cuts `sync/electriceel-trial` from `origin/main`, merges
+`master` into it, and then runs `:common:testStutubotDebugUnitTest` and `:smarttubetv:assembleStutubotDebug`. It never pushes, tags or
+releases; `scripts/upstream_sync_check.py` does the trial merge (its unit tests are in `ai-backend/tests/test_upstream_sync.py`). A red run
+means the base moved under the layer, and a conflict names the files to re-apply.
+
+The job uses the hosted `ubuntu-24.04` runner like the other u·tubot workflows. Set the repository variable
+`UTUBOT_UPSTREAM_SYNC_RUNNER` to a runner label (for example the private installation's `prx-ci`) to move it to a self-hosted runner; the
+build still needs the JDK 25 and Android SDK that `.github/actions/android-env` installs.
+
+### Doing a sync
 
 ```sh
-git fetch electriceel
+git fetch electriceel smarttube --tags
 git checkout master && git merge electriceel/master
+git push origin master
 git checkout -b feat/sync-electriceel origin/main && git merge master   # then open a PR
 ```
 
-Conflicts can only be in the files listed in [../ai/APP_INTEGRATION.md](../ai/APP_INTEGRATION.md): re-apply the small hooks (grep
-`Utubot`). Inherited workflows are guarded with `if: github.repository == 'cygnusx-1-org/electriceel'` so they stay inert here.
-After a merge, update the sibling checkouts and the pinned SHAs in `.github/actions/android-env/action.yml`, run the unit tests, build both the
-`stutubot` and an Electric Eel flavor, and note the change in `DEVLOG-utubot.md`.
+1. Re-apply the hooks in the files the merge conflicts on; they are one to a few lines each (grep `Utubot`/`utubot`). A conflict in a file
+   missing from `ai/APP_INTEGRATION.md` is a new hook: keep it small, add the row, and do not move layer code into the upstream file.
+2. Inherited workflows are guarded with `if: github.repository == 'cygnusx-1-org/electriceel'` so they stay inert here; keep new guards that
+   way instead of editing inherited workflows.
+3. Update the sibling checkouts and the pinned SHAs in `.github/actions/android-env/action.yml` when the base moved them.
+4. Run `:common:testStutubotDebugUnitTest` and `:smarttubetv:assembleStutubotDebug`, then build an Electric Eel flavor (`ststable`) to prove
+   the hooks are inert outside `stutubot`. Note the sync and any new hook in `DEVLOG-utubot.md`.
+5. Open the PR from the sync branch. The app tests must stay green; the release follows the merge as usual.
+
+If Electric Eel stops merging upstream releases, move the layer to upstream SmartTube with the fallback plan in
+[../ai/APP_INTEGRATION.md](../ai/APP_INTEGRATION.md) ("Fallback: move the layer onto upstream SmartTube") instead of carrying the base.
+

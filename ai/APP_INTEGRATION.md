@@ -410,9 +410,36 @@ downloaded APK must carry the package `dev.utubot.tv` and the same signing key, 
 
 ## Merging upstream
 
-1. Merge Electric Eel into `master`, then `master` into a branch cut from `main` and open a PR.
-2. Conflicts appear only in the files above. Re-apply the hooks, they are one to a few lines each (grep `Utubot`/`utubot`).
+1. Merge Electric Eel (`electriceel/master`) into `master`, push it, then merge `master` into a branch cut from `main` and open a PR.
+   `docs/development.md` ("Merging upstream") has the full routine and the weekly trial merge that runs
+   `.github/workflows/utubot-upstream-sync.yml` and `scripts/upstream_sync_check.py`.
+2. Conflicts appear only in the files above. Re-apply the hooks, they are one to a few lines each (grep `Utubot`/`utubot`). A conflict in a
+   file missing from this table is a new hook: keep it small and add the row here.
 3. Run the unit tests and build both flavors: the layer must not change other flavors.
+
+## Fallback: move the layer onto upstream SmartTube
+
+The layer is built to leave the base if Electric Eel stops carrying upstream releases. Take this plan when Electric Eel has not merged an
+upstream SmartTube release for about three months, or when a release the layer needs is only upstream, not for a one-off merge conflict in
+the hooks above. `ai/FORK_SURVEY.md` has the base comparison.
+
+1. Cut `feat/smarttube-base` from `yuliskov/SmartTube` `master` (or the tag the layer needs) in a fresh worktree. Keep `electriceel` as a
+   remote for reference until the move is verified.
+2. Bring only the layer and its tests: `common/.../common/utubot/` and `common/src/test/.../common/utubot/`,
+   `smarttubetv/.../tv/utubot/` and its tests, the `stutubot` flavor trees (`common/src/stutubot`, `smarttubetv/src/stutubot`,
+   `smarttubetv/src/stutubotDebug`, `leanbackassistant/src/stutubot`), `assets/brand/`, the build flavor blocks, and the scripts and
+   workflows that build and release it.
+3. Re-apply the rows of the table above, smallest first. The layer is gated by `UtubotSettings.isBuiltIn()` (`BuildConfig.UTUBOT_ENABLED`,
+   true only in `stutubot`), so a hook with no counterpart on the new base compiles out and does not block the move.
+4. The filtering hooks are Electric Eel code, not upstream SmartTube code: `VideoGroup`'s add-filter chain, `HiddenVideoResolver`'s
+   pre-resolution, the coloured marks and per-account settings. Port the verdict lookup into upstream's own filtering chain, or leave those
+   screens on an Electric Eel build until they are ported; every other screen only uses the hooks above.
+5. Keep `ai/CONTRACT.md` unchanged. The backend, web admin and browser extension do not care which base the TV app uses, so their tests and
+   the wire format stay as they are.
+6. Build `:common:testStutubotDebugUnitTest` and `:smarttubetv:assembleStutubotDebug`, run `scripts/happy_path.sh`, and update the pins in
+   `.github/actions/android-env/action.yml` to the sibling commits the new base needs.
+7. Point `master` at the new base and update `ai/FORK_SURVEY.md`, `AGENTS.md` and this file. The fallback is done when main builds, the
+   happy path passes and every row above has a home on the new base.
 
 ## Build
 

@@ -53,6 +53,17 @@ def test_pipeline_file_runs_backend_app_and_extension_and_never_releases():
     )
 
 
+def test_the_upstream_sync_workflow_is_a_pipeline_file():
+    assert classify_files([".github/workflows/utubot-upstream-sync.yml"]) == Classification(
+        backend=True,
+        app=True,
+        release=False,
+        extension=True,
+        extension_release=False,
+        realtime=True,
+    )
+
+
 def test_live_server_files_run_only_the_realtime_job():
     assert classify_files(
         ["realtime/internal/session/hub.go", "realtime/go.mod"]
