@@ -136,12 +136,17 @@ public final class UtubotFilmsBrowse {
             return;
         }
 
-        context.startActivity(new Intent().setClassName(context, DETAILS_ACTIVITY)
-                .putExtra(EXTRA_TYPE, film.type)
-                .putExtra(EXTRA_ID, film.id)
-                .putExtra(EXTRA_NAME, film.name)
-                .putExtra(EXTRA_POSTER, film.poster)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            context.startActivity(new Intent().setClassName(context, DETAILS_ACTIVITY)
+                    .putExtra(EXTRA_TYPE, film.type)
+                    .putExtra(EXTRA_ID, film.id)
+                    .putExtra(EXTRA_NAME, film.name)
+                    .putExtra(EXTRA_POSTER, film.poster)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException e) {
+            UtubotFilmLog.failed("film details start", null, e);
+            throw e;
+        }
     }
 
     /** The one tile that opens the search of the films screen */
