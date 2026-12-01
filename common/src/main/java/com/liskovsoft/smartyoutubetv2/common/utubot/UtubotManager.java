@@ -385,6 +385,14 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     }
 
     /**
+     * The user's settings changed on the server (the summary model or language, or a prompt): a kept summary may be the answer to the
+     * old settings, so the summaries are asked again
+     */
+    public void onSettingsVersionChanged() {
+        forgetSummaries();
+    }
+
+    /**
      * The default prompt or the prompt sets changed: no summary of before is the answer to the same request anymore. The generation
      * moves in the same step, so a request that is already in flight does not store its old prompt's answer after the clear.
      */

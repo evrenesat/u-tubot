@@ -263,8 +263,19 @@ public final class UtubotSettingsSync {
 
     private volatile ChannelListener mChannelListener;
 
+    /** Told when the user's settings version moved on the server: a change of any setting, the summary model and language included */
+    public interface PolicyListener {
+        void onSettingsVersionChanged();
+    }
+
+    private volatile PolicyListener mPolicyListener;
+
     public void setChannelListener(ChannelListener listener) {
         mChannelListener = listener;
+    }
+
+    public void setPolicyListener(PolicyListener listener) {
+        mPolicyListener = listener;
     }
 
     private void noteChannel(JSONObject doc) {
@@ -473,7 +484,15 @@ public final class UtubotSettingsSync {
             revs.put(key.key, entry.optInt("rev"));
         }
 
-        mState.edit().putString(STATE_REVS, revs.toString()).putInt(STATE_VERSION, doc.optInt("version", mState.getInt(STATE_VERSION, 0))).apply();
+        int before = mState.getInt(STATE_VERSION, 0);
+        int version = doc.optInt("version", before);
+        mState.edit().putString(STATE_REVS, revs.toString()).putInt(STATE_VERSION, version).apply();
+
+        PolicyListener listener = mPolicyListener;
+
+        if (version != before && listener != null) {
+            listener.onSettingsVersionChanged();
+        }
     }
 
     private static boolean hasType(Key key, Object value) {

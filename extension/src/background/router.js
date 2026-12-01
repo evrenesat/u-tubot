@@ -34,6 +34,20 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
     return connectionFrom(await storage.local.get([KEYS.backend, KEYS.token, KEYS.user]));
   }
 
+  /**
+   * The user's settings changed on the server (the summary model or language, or a prompt): a summary kept under the old
+   * settings is asked again. A miss already makes a backend request, so the settings version is read there, not on a hit.
+   */
+  async function forgetSummariesOnSettingsChange(client) {
+    const version = (await client.me()).settingsVersion;
+    const policy = createCache(storage, "summaryPolicy", 1);
+
+    if ((await policy.get("settings_version")) !== version) {
+      await createCache(storage, "summaries", MAX_SUMMARIES).clear();
+      await policy.set("settings_version", version);
+    }
+  }
+
   async function forgetSummariesAfter(answer) {
     try {
       return await answer;
@@ -203,6 +217,7 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
           return cached;
         }
 
+        await forgetSummariesOnSettingsChange(client);
         const answer = await client.summary(payload.video_id, payload.prompt, payload.meta, payload.wait_ms ?? SUMMARY_WAIT_MS);
 
         if (answer.status === "ready") {

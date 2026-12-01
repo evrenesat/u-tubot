@@ -14,6 +14,19 @@ export const MAX_CAPTIONS = 30;
 
 const PREFIX = "utubot.cache.";
 
+/**
+ * Every read-modify-write of one cache runs after the previous one: a hit that writes back its use time cannot drop an entry a
+ * concurrent set stored in between.
+ */
+const chains = new Map();
+
+function serial(key, task) {
+  const previous = chains.get(key) ?? Promise.resolve();
+  const next = previous.then(task, task);
+  chains.set(key, next.catch(() => {}));
+  return next;
+}
+
 export function createCache(storage, name, max) {
   const key = PREFIX + name;
 
@@ -23,43 +36,51 @@ export function createCache(storage, name, max) {
   }
 
   return {
-    async get(itemKey) {
-      const entries = await readEntries();
-      const entry = entries.find((candidate) => candidate.key === itemKey);
+    get(itemKey) {
+      return serial(key, async () => {
+        const entries = await readEntries();
+        const entry = entries.find((candidate) => candidate.key === itemKey);
 
-      if (!entry) {
-        return null;
-      }
+        if (!entry) {
+          return null;
+        }
 
-      entry.at = Date.now();
-      await storage.session.set({ [key]: entries });
-      return entry.value;
+        entry.at = Date.now();
+        await storage.session.set({ [key]: entries });
+        return entry.value;
+      });
     },
 
-    async set(itemKey, value) {
-      const entries = (await readEntries()).filter((entry) => entry.key !== itemKey);
+    set(itemKey, value) {
+      return serial(key, async () => {
+        const entries = (await readEntries()).filter((entry) => entry.key !== itemKey);
 
-      if (entries.length >= max) {
-        entries.sort((a, b) => a.at - b.at);
-        entries.splice(0, entries.length - max + 1);
-      }
+        if (entries.length >= max) {
+          entries.sort((a, b) => a.at - b.at);
+          entries.splice(0, entries.length - max + 1);
+        }
 
-      entries.push({ key: itemKey, value, at: Date.now() });
-      await storage.session.set({ [key]: entries });
+        entries.push({ key: itemKey, value, at: Date.now() });
+        await storage.session.set({ [key]: entries });
+      });
     },
 
-    async delete(itemKey) {
-      const entries = (await readEntries()).filter((entry) => entry.key !== itemKey);
-      await storage.session.set({ [key]: entries });
+    delete(itemKey) {
+      return serial(key, async () => {
+        const entries = (await readEntries()).filter((entry) => entry.key !== itemKey);
+        await storage.session.set({ [key]: entries });
+      });
     },
 
-    async deleteWhere(predicate) {
-      const entries = (await readEntries()).filter((entry) => !predicate(entry.key));
-      await storage.session.set({ [key]: entries });
+    deleteWhere(predicate) {
+      return serial(key, async () => {
+        const entries = (await readEntries()).filter((entry) => !predicate(entry.key));
+        await storage.session.set({ [key]: entries });
+      });
     },
 
-    async clear() {
-      await storage.session.remove([key]);
+    clear() {
+      return serial(key, () => storage.session.remove([key]));
     },
   };
 }

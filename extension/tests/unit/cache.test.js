@@ -87,3 +87,20 @@ test("clear empties the cache", async () => {
 
   assert.equal(await cache.get("aaaaaaaaaaa|panel"), null);
 });
+
+test("concurrent sets and hits keep every stored entry", async () => {
+  const { storage } = memory();
+  const cache = createCache(storage, "summaries", 10);
+  await cache.set("aaaaaaaaaaa|panel", { status: "ready", text: "one" });
+
+  await Promise.all([
+    cache.get("aaaaaaaaaaa|panel"),
+    cache.set("bbbbbbbbbbb|panel", { status: "ready", text: "two" }),
+    cache.get("aaaaaaaaaaa|panel"),
+    cache.set("ccccccccccc|panel", { status: "ready", text: "three" }),
+  ]);
+
+  assert.notEqual(await cache.get("aaaaaaaaaaa|panel"), null);
+  assert.notEqual(await cache.get("bbbbbbbbbbb|panel"), null);
+  assert.notEqual(await cache.get("ccccccccccc|panel"), null);
+});

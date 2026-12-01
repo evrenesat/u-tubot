@@ -14,7 +14,11 @@ import java.util.Map;
  * <li>Retry: the user's Retry drops every summary of its video before asking again ({@link #removeVideo});</li>
  * <li>prompt change: an import, a refresh or a default change of the prompt sets clears everything ({@link #clear});</li>
  * <li>connection change: a new backend or token clears everything ({@link #clear}).</li>
+ * <li>settings change: a change of the summary model or language on the server clears everything ({@link #clear}); the TV does
+ * not sync those, so it sees them as a move of the user's settings version ({@code UtubotSettingsSync}).</li>
  * </ul>
+ * The key is the video and the prompt key, not the prompt's content hash. That holds because the TV has no edit path for a prompt:
+ * an edited prompt reaches it through an import, a refresh or a default change, which all clear. A new edit path must clear too.
  * Only a ready answer that is not a transcript state is kept: the others are the answer of the moment.
  */
 public class SummaryCache {

@@ -132,6 +132,33 @@ public class UtubotSummaryCacheTest {
     }
 
     @Test
+    public void aSettingsVersionChangeAsksTheReadySummaryAgain() {
+        ask(READY_ID);
+        assertEquals(1, mRequests.get());
+
+        // A summary model or language change on the server moves the settings version: the kept summary is the old one's answer
+        mManager.onSettingsVersionChanged();
+        Summary again = ask(READY_ID);
+
+        assertEquals(2, mRequests.get());
+        assertEquals("- one", again.text);
+        assertNotNull(mManager.getCachedSummary(READY_ID, "panel"));
+    }
+
+    @Test
+    public void aPromptEditAsksTheReadySummaryAgain() {
+        mServer.on("/v1/prompts/default", request -> new TinyHttpServer.Response(200, "{\"default\":\"mine/p1\"}"));
+        ask(READY_ID);
+        assertEquals(1, mRequests.get());
+
+        // An edited prompt is the same key with other content: the import, refresh and default change all clear the summaries
+        mManager.setDefaultPromptObserve("mine/p1").blockingFirst();
+        ask(READY_ID);
+
+        assertEquals(2, mRequests.get());
+    }
+
+    @Test
     public void aPendingJobIsPolledAndNeverKept() {
         Summary summary = ask(PENDING_ID);
 
