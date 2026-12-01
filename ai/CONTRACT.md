@@ -1235,6 +1235,18 @@ Frames are JSON text, every one has `"t"`; unknown types and fields are ignored.
 - Clients: the TV app is the screen (checkpoint 3), the phone page, the phone app and later the extension are controllers. Server only in this
   checkpoint: no client speaks this protocol yet, so the parity matrix row `voice-control` is unchanged.
 
+## Screen state, frame and asks (addendum, UTB-605)
+
+`POST /v1/device/screen` (bearer token, the device's own token). The TV tells the backend what it shows. Body (JSON, at most 64 KiB):
+`{"screen":"browse|search|channel|player|film|settings|other","query"?,"at":<seconds since epoch>,"focused"?:{"video_id","title"?,"thumbnail"?},
+"visible":[{"video_id","title"?}] (at most 30),"video_id"?,"title"?,"film"?:{"id","name"?,"stream_url"?},"position_s","duration_s","paused"}`.
+`position_s`, `duration_s` and `paused` are present only with a player or film. Empty text is left out. Answer `204`; the state is kept
+per device, the latest one wins. A failed post is silent: the next change sends the state again.
+
+Sent on every change (screen, focus, play, pause, seek) after a debounce of about 1 s, with a heartbeat every 30 s while the player runs.
+With the device setting `screen.share` off the TV sends one `{"screen":"other"}` and stops. The setting is device scope, default on.
+The browser extension sends the same document from its watch, search and channel pages (parity row `screen-share`, not built yet).
+
 ## Setup file (`GET /setup.json`)
 
 Public, rate limited like `/v1/health`. The app's "Import setup" fetches it so nothing is typed
