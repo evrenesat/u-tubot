@@ -54,6 +54,19 @@ STEP_CONTEXT, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
 )
 BLOCK_TYPES = ("text", "heading", "image", "card", "links", "video", "timeline", "quote", "table")
 DEFAULT_QUESTION = "What am I seeing?"
+BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/124.0.0.0 Safari/537.36"
+)
+WIKIMEDIA_USER_AGENT = "u-tubot/1.0 (personal research assistant)"
+WIKIMEDIA_DOMAINS = ("wikipedia.org", "wikimedia.org")
+PAGE_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+IMAGE_ACCEPT = "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5"
+JSON_ACCEPT = "application/json"
+ACCEPT_LANGUAGE = "en-US,en;q=0.9"
+WIKI_PATH_PREFIX = "/wiki/"
+WIKI_SUMMARY_URL = "https://{host}/api/rest_v1/page/summary/{title}"
+WRITE_IMAGES_MAX = 4
 IMAGE_ROUTE = "/v1/me/research/image?u="
 FRAME_ROUTE = "/v1/me/research/{id}/frame"
 SECONDS_PER_DAY = 86400
@@ -243,6 +256,32 @@ def is_web_url(value: Any) -> bool:
         return parts.scheme in ("http", "https") and bool(parts.hostname)
     except ValueError:
         return False
+
+
+def is_wikimedia(host: str) -> bool:
+    host = host.lower()
+    return any(host == d or host.endswith("." + d) for d in WIKIMEDIA_DOMAINS)
+
+
+def browse_headers(url: str, accept: str) -> dict[str, str]:
+    """The request headers for a page or picture on the open web: a descriptive agent for Wikimedia, a browser's elsewhere."""
+    agent = WIKIMEDIA_USER_AGENT if is_wikimedia(httpx.URL(url).host) else BROWSER_USER_AGENT
+    return {"User-Agent": agent, "Accept": accept, "Accept-Language": ACCEPT_LANGUAGE}
+
+
+def wikipedia_summary_url(url: str) -> str | None:
+    """The REST summary address of a Wikipedia article url, or None for any other address."""
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL:
+        return None
+    host = parsed.host.lower()
+    path = parsed.raw_path.decode().split("?", 1)[0]
+    if not (host == "wikipedia.org" or host.endswith(".wikipedia.org")):
+        return None
+    if not path.startswith(WIKI_PATH_PREFIX) or len(path) == len(WIKI_PATH_PREFIX):
+        return None
+    return WIKI_SUMMARY_URL.format(host=host, title=path[len(WIKI_PATH_PREFIX) :])
 
 
 def site_of(url: str) -> str:
@@ -669,6 +708,16 @@ def first_image(answer: dict[str, Any] | None) -> str | None:
     return None
 
 
+def fill_card_images(answer: dict[str, Any], found: Found) -> None:
+    """Give every card without a picture the first picture the research found."""
+    if not found.images:
+        return
+    lead = next(iter(found.images))
+    for block in answer["blocks"]:
+        if block["type"] == "card" and not block.get("image"):
+            block["image"] = lead
+
+
 def proxied(url: str | None) -> str:
     return IMAGE_ROUTE + quote(url, safe="") if url else ""
 
@@ -918,6 +967,7 @@ class ResearchService:
         if not quick and rc.read_pages:
             await self._read(task_id, found)
         answer = await self._write(task_id, user, question, context, description, found, quick)
+        fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
         return answer
 
@@ -1099,7 +1149,13 @@ class ResearchService:
         return category, results[:limit]
 
     async def _get(
-        self, url: str, *, allow_hosts: list[str], limit: int, timeout: float
+        self,
+        url: str,
+        *,
+        allow_hosts: list[str],
+        limit: int,
+        timeout: float,
+        accept: str | None = None,
     ) -> tuple[bytes, str] | None:
         """`(body, content type)` of a 200 answer, read under `limit`; None for anything else. Never raises on the network."""
         rc = self.cfg.research
@@ -1111,6 +1167,7 @@ class ResearchService:
                 timeout_s=timeout,
                 transport=self.transport,
                 resolver=self.resolver,
+                headers=browse_headers(url, accept) if accept else None,
             ) as resp:
                 if resp.status_code != HTTP_OK:
                     return None
@@ -1130,12 +1187,20 @@ class ResearchService:
         rc = self.cfg.research
         gate = asyncio.Semaphore(rc.read_concurrency)
         targets = found.sources[: rc.read_pages]
+        leads: dict[str, tuple[str, tuple[str, str]]] = {}
 
         async def one(source: Source) -> None:
             async with gate:
                 got = await self._get(
-                    source.url, allow_hosts=[], limit=rc.page_max_bytes, timeout=rc.page_timeout_s
+                    source.url,
+                    allow_hosts=[],
+                    limit=rc.page_max_bytes,
+                    timeout=rc.page_timeout_s,
+                    accept=PAGE_ACCEPT,
                 )
+                lead = await self._wikipedia_lead(source.url)
+            if lead:
+                leads[source.url] = (lead, (source.title, source.url))
             if got is None or not any(kind in got[1] for kind in TEXT_TYPES):
                 self.step(task_id, STEP_READ, f"Could not read {source.site}")
                 return
@@ -1149,6 +1214,36 @@ class ResearchService:
             self.step(task_id, STEP_READ, f"Read {source.site}")
 
         await asyncio.gather(*(one(s) for s in targets))
+        first = dict(leads[s.url] for s in targets if s.url in leads)
+        found.images = {**first, **{u: m for u, m in found.images.items() if u not in first}}
+
+    async def _wikipedia_lead(self, url: str) -> str | None:
+        """The lead picture of a Wikipedia article from its REST summary, or None."""
+        rc = self.cfg.research
+        endpoint = wikipedia_summary_url(url)
+        if endpoint is None:
+            return None
+        got = await self._get(
+            endpoint,
+            allow_hosts=[],
+            limit=rc.page_max_bytes,
+            timeout=rc.page_timeout_s,
+            accept=JSON_ACCEPT,
+        )
+        if got is None:
+            return None
+        try:
+            doc = json.loads(got[0])
+        except ValueError:
+            return None
+        if not isinstance(doc, dict):
+            return None
+        for key in ("thumbnail", "originalimage"):
+            entry = doc.get(key)
+            image = entry.get("source") if isinstance(entry, dict) else None
+            if is_web_url(image):
+                return image
+        return None
 
     async def _write(
         self, task_id, user, question, context, description, found: Found, quick: bool
@@ -1307,7 +1402,11 @@ class ResearchService:
         data = self.images.get(key)
         if data is None:
             got = await self._get(
-                url, allow_hosts=[], limit=rc.image_max_bytes, timeout=rc.image_timeout_s
+                url,
+                allow_hosts=[],
+                limit=rc.image_max_bytes,
+                timeout=rc.image_timeout_s,
+                accept=IMAGE_ACCEPT,
             )
             if got is None:
                 return None
@@ -1364,6 +1463,9 @@ def _write_prompt(question: str, context: str, description: str | None, found: F
     if found.images:
         parts.append(
             "Images you may use (copy urls exactly):\n"
-            + "\n".join(f"- {url} ({caption})" for url, (caption, _page) in found.images.items())
+            + "\n".join(
+                f"- {url} ({caption})"
+                for url, (caption, _page) in list(found.images.items())[:WRITE_IMAGES_MAX]
+            )
         )
     return "\n\n".join(parts)

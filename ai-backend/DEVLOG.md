@@ -1,3 +1,13 @@
+## 2026-12-01 (phone research live fixes)
+
+- `guarded_get` takes `headers`, sent on every hop (the pinned `Host` still wins). Research page reads, the Wikipedia summary call and the image proxy
+  send a browser User-Agent with Accept/Accept-Language; `*.wikipedia.org` / `*.wikimedia.org` get `u-tubot/1.0 (personal research assistant)`.
+- Pictures: the SearXNG image category returns nothing in production, so the lead picture of each read Wikipedia article comes from the REST summary
+  endpoint (listed first), then page `og:image`/`twitter:image`. The writer sees at most 4; a card without a picture gets the first one. All of them are
+  recorded in `research_urls` for the proxy.
+- TV frame for a YouTube video: yt-dlp selector `bv*[height<=720]/bv*/b`; the chosen stream's `http_headers` go to ffmpeg (`-headers`) with the address.
+- Tests: `tests/test_research.py`, `tests/test_screens.py`.
+
 ## 2026-12-01 (phone research, UTB-646)
 
 - `research.py` + `research_routes.py`: `POST /v1/me/research`, long-poll `GET /v1/me/research/{id}`, history, image proxy and frame; tables
