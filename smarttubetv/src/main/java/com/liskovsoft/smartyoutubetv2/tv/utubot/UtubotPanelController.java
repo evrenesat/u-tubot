@@ -33,12 +33,14 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Prompt;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotOpenRequests;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPanelModel;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScheduler;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotUiHost;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -593,12 +595,14 @@ public class UtubotPanelController implements UtubotUiHost.Host {
         if (video == null || video.videoId == null) {
             mFocusedVideo = null;
             UtubotCutFocus.set(null);
+            UtubotScreenShare.setFocus(null, Collections.emptyList());
             mCoordinator.onNothingFocused();
             return;
         }
 
         mFocusedVideo = video;
         UtubotCutFocus.set(video.videoId);
+        UtubotScreenShare.setFocus(video, Collections.singletonList(video));
         watchCard(newFocus);
         mCoordinator.onCardFocused(video.videoId);
     }

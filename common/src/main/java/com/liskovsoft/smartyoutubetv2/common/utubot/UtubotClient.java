@@ -73,10 +73,12 @@ public class UtubotClient {
     private static final int DEFAULT_READ_TIMEOUT_SEC = 15;
     /** A recording uploads fast, but the backend's speech-to-text can take a while (its own timeout) */
     private static final int SPEECH_TIMEOUT_MS = 120_000;
+    private static final int SCREEN_TIMEOUT_MS = 5_000;
     private static final int HTTP_UNAUTHORIZED = 401;
     private static final int HTTP_SERVER_ERROR = 500;
     private static final String LEDGER_PATH = "/ledger";
     private static final String REPORTS_PATH = "/device/reports";
+    private static final String SCREEN_PATH = "/device/screen";
     public static final int MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
     private static final UtubotFailureThrottle sThrottle = new UtubotFailureThrottle();
     private static final int HTTP_BAD_REQUEST = 400;
@@ -288,6 +290,14 @@ public class UtubotClient {
         RequestBody body = RequestBody.create(gzipJson, MediaType.get("application/json; charset=utf-8"));
 
         return send(builder("/device/reports", true).header("Content-Encoding", "gzip").post(body), timeoutMs);
+    }
+
+    /**
+     * What this TV shows (ai/CONTRACT.md, "Screen state, frame and asks"): the state document, answered 204. Not reported to the error
+     * ledger when it fails: the next change sends it again.
+     */
+    public void postDeviceScreen(String body) throws IOException {
+        send(builder(SCREEN_PATH, true).post(RequestBody.create(body, JSON)), SCREEN_TIMEOUT_MS);
     }
 
     /**
@@ -1223,7 +1233,8 @@ public class UtubotClient {
         String path = request.url().encodedPath();
         boolean clientSide = !(error instanceof HttpException) || ((HttpException) error).code >= HTTP_SERVER_ERROR;
 
-        if (mIsCancelled || mIsQuiet || mToken.isEmpty() || path.endsWith(LEDGER_PATH) || path.endsWith(REPORTS_PATH) || !clientSide) {
+        if (mIsCancelled || mIsQuiet || mToken.isEmpty() || path.endsWith(LEDGER_PATH) || path.endsWith(REPORTS_PATH)
+                || path.endsWith(SCREEN_PATH) || !clientSide) {
             return;
         }
 

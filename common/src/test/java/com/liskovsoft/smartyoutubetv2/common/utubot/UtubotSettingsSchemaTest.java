@@ -135,6 +135,8 @@ public class UtubotSettingsSchemaTest {
                 return UtubotSettings.DEFAULT_UPDATE_INTERVAL_MINUTES;
             case "browse_refresh_minutes":
                 return BrowseCachePolicy.DEFAULT_REFRESH_MINUTES;
+            case "screen_share":
+                return true;
             default:
                 return UtubotSettings.DEFAULT_WAIT_MS;
         }

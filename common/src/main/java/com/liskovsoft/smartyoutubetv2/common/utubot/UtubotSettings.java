@@ -50,6 +50,7 @@ public class UtubotSettings {
     private static final String KEY_PANEL_DELAY_MS = "panel_delay_ms";
     private static final String KEY_AUTO_SCROLL_SPEED = "auto_scroll_speed";
     private static final String KEY_BROWSE_REFRESH_MINUTES = "browse_refresh_minutes";
+    private static final String KEY_SCREEN_SHARE = "screen_share";
     private static final String KEY_PAIR_PROMPT_DONE = "pair_prompt_done";
     private static final String KEY_SETUP_PROMPT_DONE = "setup_prompt_done";
     private static final String KEY_UPDATE_URL = "update_url";
@@ -600,6 +601,8 @@ public class UtubotSettings {
                 return isDevelopmentMode();
             case KEY_BROWSE_REFRESH_MINUTES:
                 return getBrowseRefreshMinutes();
+            case KEY_SCREEN_SHARE:
+                return isScreenShareEnabled();
             default:
                 return null;
         }
@@ -661,6 +664,9 @@ public class UtubotSettings {
                 break;
             case KEY_BROWSE_REFRESH_MINUTES:
                 setBrowseRefreshMinutes((Integer) value);
+                break;
+            case KEY_SCREEN_SHARE:
+                setScreenShareEnabled((Boolean) value);
                 break;
             default:
                 break;
@@ -882,6 +888,16 @@ public class UtubotSettings {
 
     public void setFilmsImdbId(String value) {
         mPrefs.edit().putString(KEY_FILMS_IMDB, value == null ? "" : value.trim()).apply();
+    }
+
+    /** Share what this TV shows with the phone app and the web page (ai/CONTRACT.md, "Screen state"); on by default */
+    public boolean isScreenShareEnabled() {
+        return mPrefs.getBoolean(KEY_SCREEN_SHARE, true);
+    }
+
+    public void setScreenShareEnabled(boolean enabled) {
+        mPrefs.edit().putBoolean(KEY_SCREEN_SHARE, enabled).apply();
+        changed(KEY_SCREEN_SHARE);
     }
 
     public int getBrowseRefreshMinutes() {

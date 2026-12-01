@@ -262,6 +262,8 @@ public final class UtubotSettingsSyncRunner {
                 return R.string.utubot_development_mode;
             case "browse.refresh_minutes":
                 return R.string.utubot_browse_refresh;
+            case "screen.share":
+                return R.string.utubot_screen_share;
             default:
                 return 0;
         }

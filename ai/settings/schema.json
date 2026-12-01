@@ -1,5 +1,5 @@
 {
- "schema_version": 2,
+ "schema_version": 3,
  "groups": [
   {
    "id": "ai",
@@ -886,6 +886,25 @@
      "label": "1 hour"
     }
    ]
+  },
+  {
+   "scope": "device",
+   "device_override": true,
+   "remote": "rw",
+   "confirm": false,
+   "clients": [
+    "tv"
+   ],
+   "since": 3,
+   "phase": 2,
+   "key": "screen.share",
+   "group": "tv",
+   "title": "Share what's on screen with my phone",
+   "description": "The phone app and the web page can see what this TV shows: the screen, the focused card and the playing video.",
+   "type": "bool",
+   "default": true,
+   "store": "values",
+   "tv_pref": "screen_share"
   },
   {
    "scope": "user",

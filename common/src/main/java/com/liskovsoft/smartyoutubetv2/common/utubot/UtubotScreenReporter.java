@@ -1,0 +1,191 @@
+package com.liskovsoft.smartyoutubetv2.common.utubot;
+
+import androidx.annotation.Nullable;
+
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+
+import org.json.JSONObject;
+
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Tells the owner's backend what this TV shows (ai/CONTRACT.md, "Screen state, frame and asks"). Every change of the screen, the focus,
+ * the playback (play, pause, seek) arms one send after {@link #DEBOUNCE_MS}; while the player runs a heartbeat resends every
+ * {@link #HEARTBEAT_MS}. The scheduler is the app's main thread; the building and the post run on one background thread, and a
+ * send that waits is replaced by the newer one (latest wins). A failed post is silent: the next change sends again.
+ */
+public final class UtubotScreenReporter {
+    public static final long DEBOUNCE_MS = 1_000;
+    public static final long HEARTBEAT_MS = 30_000;
+    private static final long MS_PER_S = 1_000;
+
+    /** The facts of the screen, read on the main thread when a send is due */
+    public interface Source {
+        /** The screen the app shows and its facts, or null when nothing is known yet */
+        @Nullable
+        Snapshot snapshot();
+    }
+
+    /** What is on screen, as the reporter needs it */
+    public static final class Snapshot {
+        public final String screen;
+        @Nullable
+        public final String query;
+        @Nullable
+        public final UtubotScreenState.Card focused;
+        public final List<UtubotScreenState.Card> visible;
+        @Nullable
+        public final UtubotScreenState.Playback playback;
+
+        public Snapshot(String screen, @Nullable String query, @Nullable UtubotScreenState.Card focused,
+                        List<UtubotScreenState.Card> visible, @Nullable UtubotScreenState.Playback playback) {
+            this.screen = screen;
+            this.query = query;
+            this.focused = focused;
+            this.visible = visible;
+            this.playback = playback;
+        }
+    }
+
+    /** Posts one state document; a failure throws and is dropped by the reporter */
+    public interface Poster {
+        void post(String body) throws Exception;
+    }
+
+    private final UtubotScheduler mScheduler;
+    private final Source mSource;
+    private final Poster mPoster;
+    private final UtubotSettings mSettings;
+    private final ExecutorService mNetwork;
+    private final AtomicReference<String> mPending = new AtomicReference<>();
+    private final Runnable mSend = this::sendNow;
+    private final Runnable mHeartbeat = this::beat;
+    private boolean mIsPlaying;
+    private boolean mWasShared = true;
+
+    public UtubotScreenReporter(UtubotScheduler scheduler, Source source, Poster poster, UtubotSettings settings) {
+        this(scheduler, source, poster, settings, Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "utubot-screen");
+            thread.setDaemon(true);
+            return thread;
+        }));
+    }
+
+    UtubotScreenReporter(UtubotScheduler scheduler, Source source, Poster poster, UtubotSettings settings, ExecutorService network) {
+        mScheduler = scheduler;
+        mSource = source;
+        mPoster = poster;
+        mSettings = settings;
+        mNetwork = network;
+    }
+
+    /**
+     * The screen, the focus or the playback changed: send once the change has settled
+     */
+    public void changed() {
+        mScheduler.remove(mSend);
+        mScheduler.postDelayed(mSend, DEBOUNCE_MS);
+    }
+
+    /**
+     * The player started or stopped: a heartbeat runs only while it plays
+     */
+    public void setPlaying(boolean playing) {
+        mIsPlaying = playing;
+        mScheduler.remove(mHeartbeat);
+
+        if (playing) {
+            mScheduler.postDelayed(mHeartbeat, HEARTBEAT_MS);
+        }
+
+        changed();
+    }
+
+    /**
+     * Stops every send that is scheduled (the app goes away or the reporter is no longer used)
+     */
+    public void stop() {
+        mScheduler.remove(mSend);
+        mScheduler.remove(mHeartbeat);
+        mIsPlaying = false;
+        mPending.set(null);
+    }
+
+    private void beat() {
+        if (!mIsPlaying) {
+            return;
+        }
+
+        sendNow();
+        mScheduler.postDelayed(mHeartbeat, HEARTBEAT_MS);
+    }
+
+    /**
+     * Builds the document on the main thread (the facts are read there) and hands it to the network thread, replacing a send that
+     * has not gone yet
+     */
+    private void sendNow() {
+        String body = build();
+
+        if (body == null) {
+            return;
+        }
+
+        mPending.set(body);
+        mNetwork.execute(this::post);
+    }
+
+    private void post() {
+        String body = mPending.getAndSet(null);
+
+        if (body == null) {
+            return;
+        }
+
+        try {
+            mPoster.post(body);
+        } catch (Exception e) {
+            // Silent by design: the next change or heartbeat sends the state again
+        }
+    }
+
+    @Nullable
+    private String build() {
+        boolean shared = mSettings.isScreenShareEnabled();
+
+        if (!shared) {
+            if (!mWasShared) {
+                return null;
+            }
+
+            mWasShared = false;
+            return UtubotScreenState.off().toString();
+        }
+
+        mWasShared = true;
+        Snapshot snapshot = mSource.snapshot();
+
+        if (snapshot == null) {
+            return null;
+        }
+
+        JSONObject doc = UtubotScreenState.build(snapshot.screen, snapshot.query, snapshot.focused, snapshot.visible,
+                snapshot.playback, System.currentTimeMillis() / (double) MS_PER_S);
+        return doc.toString();
+    }
+
+    /**
+     * The card a video is shown as: id, title and its thumbnail
+     */
+    @Nullable
+    static UtubotScreenState.Card cardOf(@Nullable Video video) {
+        if (video == null || video.videoId == null || video.videoId.isEmpty()) {
+            return null;
+        }
+
+        return new UtubotScreenState.Card(video.videoId, video.getTitle(), video.cardImageUrl);
+    }
+}
