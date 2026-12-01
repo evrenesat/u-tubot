@@ -20,6 +20,8 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 PAGE_URL = "https://news.example/story"
 OTHER_URL = "https://wiki.example/page"
 IMG_URL = "https://img.example/a.png"
+WIKI_THUMB = "https://upload.wikimedia.org/thumb/bridge.png"
+WIKI_URL = "https://en.wikipedia.org/wiki/Bridge"
 PUBLIC_IP = "93.184.216.34"
 PAGE_HTML = (
     "<html><head><title>The story</title><meta property='og:image' content='/og.png'></head><body>"
@@ -56,7 +58,10 @@ class World:
         self.calls: list[tuple[str, str]] = []
         self.replies: list = [json.dumps(GOOD)]
         self.queries = ["bridge history"]
-        self.images = {IMG_URL: PNG}
+        self.images = {IMG_URL: PNG, WIKI_THUMB: PNG}
+        self.headers: dict[str, httpx.Headers] = {}
+        self.search_results = None
+        self.no_image_search = False
         env.svc.research.transport = httpx.MockTransport(self.handle)
         env.svc.research.resolver = _resolve
         monkeypatch.setattr(env.svc.research.llm, "chat", self.chat)
@@ -70,10 +75,30 @@ class World:
         host = request.headers.get("host", request.url.host)
         url = f"{request.url.scheme}://{host}{request.url.raw_path.decode()}"
         self.requests.append(url)
+        self.headers[url] = request.headers
+        if host.endswith("wikipedia.org") and not request.headers.get("user-agent", "").startswith(
+            "u-tubot/"
+        ):
+            return httpx.Response(403)
+        if host == "en.wikipedia.org" and request.url.path == "/wiki/Bridge":
+            return httpx.Response(
+                200, text=PAGE_HTML, headers={"content-type": "text/html; charset=utf-8"}
+            )
+        if host == "en.wikipedia.org" and request.url.path == "/api/rest_v1/page/summary/Bridge":
+            return httpx.Response(
+                200,
+                json={"thumbnail": {"source": WIKI_THUMB}, "originalimage": {"source": IMG_URL}},
+            )
         if request.url.path == "/search":
             category = request.url.params.get("categories")
             if category == "images":
-                results = [{"img_src": IMG_URL, "title": "Bridge", "url": PAGE_URL}]
+                results = (
+                    []
+                    if self.no_image_search
+                    else [{"img_src": IMG_URL, "title": "Bridge", "url": PAGE_URL}]
+                )
+            elif self.search_results is not None:
+                results = self.search_results
             else:
                 results = [
                     {"url": PAGE_URL, "title": "Story", "content": "About the bridge"},
@@ -84,7 +109,7 @@ class World:
             return httpx.Response(
                 200, text=PAGE_HTML, headers={"content-type": "text/html; charset=utf-8"}
             )
-        if host == "img.example":
+        if host == "img.example" or host == "upload.wikimedia.org":
             return httpx.Response(
                 200,
                 content=self.images.get(url, b"not an image"),
@@ -759,3 +784,116 @@ async def test_the_task_view_does_not_read_the_frame_blob_and_a_cache_error_fail
     monkeypatch.setattr(env.svc.research, "_reuse", broken)
     failed = await finished(env, (await ask(env, "quick: other"))["id"])
     assert failed["status"] == "failed" and failed["error"] == research.FAILED_TEXT
+
+
+BARE_CARD = {
+    "spoken": "A bridge.",
+    "blocks": [
+        {"type": "card", "title": "Bridge", "subtitle": "", "facts": []},
+        {"type": "links", "items": [{"title": "Wikipedia", "url": WIKI_URL}]},
+    ],
+}
+
+
+async def test_page_reads_and_pictures_send_a_browser_agent_and_wikipedia_gets_a_descriptive_one(
+    env, world
+):
+    world.search_results = [
+        {"url": PAGE_URL, "title": "Story", "content": "x"},
+        {"url": WIKI_URL, "title": "Bridge", "content": "y"},
+    ]
+    view = await finished(env, (await ask(env, "accurate: q"))["id"])
+    assert view["status"] == "done"
+    page = world.headers[PAGE_URL]
+    assert page["user-agent"] == research.BROWSER_USER_AGENT
+    assert page["accept"] == research.PAGE_ACCEPT and page["accept-language"]
+    wiki = world.headers[WIKI_URL]
+    assert wiki["user-agent"] == research.WIKIMEDIA_USER_AGENT
+    assert not any(s["text"].startswith("Could not read") for s in view["steps"])
+    got = await env.client.get("/v1/me/research/image", params={"u": IMG_URL})
+    assert got.status_code == 200
+    assert world.headers[IMG_URL]["user-agent"] == research.BROWSER_USER_AGENT
+    assert world.headers[IMG_URL]["accept"] == research.IMAGE_ACCEPT
+
+
+async def test_a_wikipedia_lead_picture_is_offered_first_and_fills_a_bare_card(env, world):
+    world.no_image_search = True
+    world.search_results = [
+        {"url": PAGE_URL, "title": "Story", "content": "x"},
+        {"url": WIKI_URL, "title": "Bridge", "content": "y"},
+    ]
+    world.replies = [json.dumps(BARE_CARD)]
+    view = await finished(env, (await ask(env, "accurate: q"))["id"])
+    summary = "https://en.wikipedia.org/api/rest_v1/page/summary/Bridge"
+    assert summary in world.requests
+    assert world.headers[summary]["user-agent"] == research.WIKIMEDIA_USER_AGENT
+    prompt = world.last_messages[1]["content"]
+    images = prompt.split("Images you may use (copy urls exactly):\n")[1].splitlines()
+    assert images[0].startswith(f"- {WIKI_THUMB}")
+    card = view["answer"]["blocks"][0]
+    assert card["image"] == research.proxied(WIKI_THUMB)
+    got = await env.client.get("/v1/me/research/image", params={"u": WIKI_THUMB})
+    assert got.status_code == 200 and got.content == PNG
+
+
+async def test_the_writer_is_offered_at_most_four_pictures(env, world):
+    found = Found(
+        sources=[Source("T", PAGE_URL, "s")],
+        images={f"https://img.example/{n}.png": ("c", PAGE_URL) for n in range(9)},
+    )
+    prompt = research._write_prompt("q", "ctx", None, found)
+    assert prompt.count("- https://img.example/") == research.WRITE_IMAGES_MAX == 4
+
+
+def test_wikipedia_summary_urls_are_built_only_for_article_addresses():
+    build = research.wikipedia_summary_url
+    assert (
+        build("https://de.wikipedia.org/wiki/K%C3%B6ln?x=1")
+        == "https://de.wikipedia.org/api/rest_v1/page/summary/K%C3%B6ln"
+    )
+    for url in (
+        "https://en.wikipedia.org/",
+        "https://en.wikipedia.org/w/index.php",
+        "https://wiki.example/wiki/X",
+        "http://[bad",
+    ):
+        assert build(url) is None
+
+
+async def test_guarded_get_sends_the_headers_on_every_hop_and_keeps_the_guard():
+    from utubot.urlguard import UrlRejected, guarded_get
+
+    seen = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append((request.headers["host"], request.headers.get("user-agent")))
+        if request.headers["host"] == "a.example":
+            return httpx.Response(302, headers={"location": "https://b.example/x"})
+        return httpx.Response(200, text="ok")
+
+    async with guarded_get(
+        "https://a.example/",
+        allow_hosts=[],
+        max_redirects=3,
+        timeout_s=5,
+        transport=httpx.MockTransport(handle),
+        resolver=_resolve,
+        headers={"User-Agent": "ua", "Host": "evil.example"},
+    ) as resp:
+        assert resp.status_code == 200
+    assert seen == [("a.example", "ua"), ("b.example", "ua")]
+
+    async def private(host, port):
+        return ["10.0.0.1"]
+
+    with pytest.raises(UrlRejected):
+        async with guarded_get(
+            "https://a.example/",
+            allow_hosts=[],
+            max_redirects=3,
+            timeout_s=5,
+            transport=httpx.MockTransport(handle),
+            resolver=private,
+            headers={"User-Agent": "ua"},
+        ):
+            pass

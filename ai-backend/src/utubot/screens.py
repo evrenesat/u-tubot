@@ -23,7 +23,7 @@ import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 import httpx
@@ -67,7 +67,7 @@ LONG_POLL_STEP_S = 0.2
 SECONDS_PER_DAY = 86400
 THUMBNAIL_URL = "https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
 WATCH_URL = "https://www.youtube.com/watch?v={}"
-YOUTUBE_FORMAT = "best[height<=720]/best"
+YOUTUBE_FORMAT = "bv*[height<=720]/bv*/b"
 JPEG_QUALITY = "4"
 FFMPEG_THREADS = 1
 FRAME_ROUTE = "/v1/me/screen/frame?device={device}"
@@ -289,8 +289,21 @@ def bucket_of(position_s: float, step_s: int) -> float:
     return float(int(position_s // step_s) * step_s)
 
 
+class StreamSource(NamedTuple):
+    """A direct media address and the request headers its server expects."""
+
+    url: str
+    headers: dict[str, str]
+
+
 def grab_frame(
-    source: str, position_s: float, width: int, timeout_s: float, *, local: bool = False
+    source: str,
+    position_s: float,
+    width: int,
+    timeout_s: float,
+    *,
+    local: bool = False,
+    headers: dict[str, str] | None = None,
 ) -> bytes:
     """One JPEG of `source` at `position_s`, scaled to `width`. Blocking; ffmpeg's stderr never leaves here.
 
@@ -309,6 +322,7 @@ def grab_frame(
             "-protocol_whitelist",
             LOCAL_PROTOCOLS if local else REMOTE_PROTOCOLS,
             *(["-format_whitelist", LOCAL_FORMATS] if local else []),
+            *(["-headers", _header_block(headers)] if headers else []),
             "-i",
             source,
             "-frames:v",
@@ -329,8 +343,13 @@ def grab_frame(
         return target.read_bytes()
 
 
-def youtube_stream(cfg: Config, video_id: str) -> str:
-    """The direct address of a YouTube video's stream through yt-dlp. Blocking; failures are classified."""
+def _header_block(headers: dict[str, str]) -> str:
+    return "".join(f"{name}: {value}\r\n" for name, value in headers.items())
+
+
+def youtube_stream(cfg: Config, video_id: str) -> StreamSource:
+    """The direct address of a YouTube video's stream, with the headers yt-dlp says it needs, through yt-dlp.
+    Blocking; failures are classified."""
     opts = {
         "quiet": True,
         "no_warnings": True,
@@ -349,7 +368,12 @@ def youtube_stream(cfg: Config, video_id: str) -> str:
     url = (info or {}).get("url")
     if not url:
         raise FrameUnavailable(NO_PICTURE)
-    return url
+    headers = {
+        str(k): str(v)
+        for k, v in ((info or {}).get("http_headers") or {}).items()
+        if "\r" not in f"{k}{v}" and "\n" not in f"{k}{v}"
+    }
+    return StreamSource(url, headers)
 
 
 def film_scratch_dir(cfg: Config) -> Path:
@@ -542,11 +566,25 @@ class ScreenFrames:
         if not done.cancelled():
             done.exception()
 
-    async def _grab(self, source: str, position: float, *, local: bool = False) -> bytes:
+    async def _grab(
+        self,
+        source: str,
+        position: float,
+        *,
+        local: bool = False,
+        headers: dict[str, str] | None = None,
+    ) -> bytes:
         async with self._grabs:
-            return await self._run_grab(source, position, local=local)
+            return await self._run_grab(source, position, local=local, headers=headers)
 
-    async def _run_grab(self, source: str, position: float, *, local: bool = False) -> bytes:
+    async def _run_grab(
+        self,
+        source: str,
+        position: float,
+        *,
+        local: bool = False,
+        headers: dict[str, str] | None = None,
+    ) -> bytes:
         screens = self.cfg.screens
         return await asyncio.to_thread(
             grab_frame,
@@ -555,6 +593,7 @@ class ScreenFrames:
             screens.frame_width,
             screens.frame_timeout_s,
             **({"local": True} if local else {}),
+            **({"headers": headers} if headers else {}),
         )
 
     async def _video(self, video_id: str, position: float) -> bytes:
@@ -567,7 +606,7 @@ class ScreenFrames:
         if self.cfg.youtube.offline:
             raise FrameUnavailable(NOT_OFFLINE)
 
-        async def resolve() -> str:
+        async def resolve() -> StreamSource:
             return await asyncio.to_thread(youtube_stream, self.cfg, video_id)
 
         async def make() -> bytes:
@@ -577,7 +616,7 @@ class ScreenFrames:
                 )
             except YoutubeError:
                 raise FrameUnavailable(YOUTUBE_DOWN) from None
-            return await self._grab(stream, bucket)
+            return await self._grab(stream.url, bucket, headers=stream.headers)
 
         return await self._shared(key, make)
 
