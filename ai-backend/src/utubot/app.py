@@ -436,6 +436,23 @@ def check_film_meta(
     return video_id
 
 
+def create_periodic_catalog_refresh(svc: Services, interval_s: int) -> None:
+    """Refresh the model catalog every `interval_s` seconds so newly exposed models show up without a
+    restart. A cancelled task leaves nothing dangling; a refresh that fails is logged and swallowed."""
+
+    async def _loop() -> None:
+        while True:
+            try:
+                await asyncio.sleep(interval_s)
+                await svc.catalog.refresh(force=False, admin=False)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger(__name__).exception("model catalog refresh failed")
+
+    svc.catalog._refresh_task = asyncio.create_task(_loop())
+
+
 def create_app(
     cfg: Config | None = None, services: Services | None = None, **kwargs: Any
 ) -> FastAPI:
@@ -458,6 +475,8 @@ def create_app(
         svc.cuts.start()
         asyncio.create_task(svc.batch.prune())
         library_task = asyncio.create_task(FilmsLibrary(svc).run())
+        if cfg.models.refresh_interval_s > 0:
+            create_periodic_catalog_refresh(svc, cfg.models.refresh_interval_s)
         yield
         library_task.cancel()
         await asyncio.gather(library_task, return_exceptions=True)
@@ -467,6 +486,8 @@ def create_app(
         await svc.speech.aclose()
         await svc.llm.aclose()
         svc.db.close()
+        if svc.catalog._refresh_task is not None:
+            svc.catalog._refresh_task.cancel()
 
     app = FastAPI(
         title="u·tubot",

@@ -1425,6 +1425,8 @@ are additive and need a signed-in caller.
   while an older list is kept). Admins also get `base_url` (no credentials). API keys are never returned.
 - `POST /v1/models/refresh` fetches again now (at most every 10 s; `refreshed:false` when it was too soon).
 
+The server re-fetches the provider lists on an interval (`[models] refresh_interval_s`, 3600 s by default; `0` disables it) so a model a provider starts serving shows up in `GET /v1/models` without a restart. A summary request that names no model uses the owner's default summary model (`[models] default_summary_model`, a bare model or `provider:model`) when set, else the `[llm.summary].model` from config.toml; a per-prompt or per-user model always wins.
+
 ### Status and updates
 
 - `GET /v1/status` -> `{"version","uptime_s","youtube":{"state":"closed|half_open|open","healthy":true,"cooldown_remaining_s":0,

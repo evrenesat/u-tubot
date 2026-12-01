@@ -80,6 +80,8 @@ refresh_min_interval_s = 10       # the "refresh" button is honoured at most thi
 timeout_s = 10.0
 new_for_s = 259200                # a model that appeared since the last list is marked "new" for 3 days
 max_models_per_provider = 2000
+refresh_interval_s = 3600         # re-fetch the provider lists this often so new models show up without a restart (0 = never)
+default_summary_model = ""        # the summary task's model when none is named (a bare model or "provider:model"); empty keeps [llm.summary].model
 
 # ---- LLM providers (all OpenAI-compatible chat completions) -----------------------------
 [llm]
