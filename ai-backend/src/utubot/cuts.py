@@ -2246,7 +2246,8 @@ class CutService:
         prompt = self._validate_prompt(prompt)
         if prompt is None:
             raise CutRefused("The description of the cut is empty.")
-        stored_model = self.resolve_model(user, model or row.get("model"))
+        local = self.cfg.llm.cuts.model if self.cfg.llm.cuts else None
+        stored_model = self.resolve_model(user, model or row.get("model") or local)
         self._check_cap(user)
         self.db.execute(
             "UPDATE cut_requests SET prompt=?, mode=?, mode_rule=?, channel_id=?, model=?,"
@@ -2515,7 +2516,7 @@ class CutService:
         )
         fallback: dict[str, Any] = {"mode": "quick", "state": "none"}
         ready = (
-            self._ready_cut(row["video_id"], saved or prompt, "quick")
+            self._ready_cut(row["video_id"], saved or prompt, "quick", row.get("model"))
             if (preset_id or prompt)
             else None
         )
@@ -2613,7 +2614,11 @@ class CutService:
     # ---- the picker -----------------------------------------------------------------------------
 
     def presets_state(
-        self, user: str, video_id: str, channel_id: str | None = None
+        self,
+        user: str,
+        video_id: str,
+        channel_id: str | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """Every preset with its state for this video and each mode; what the pickers show.
 
@@ -2622,6 +2627,7 @@ class CutService:
         """
         channel_id, channel_name = self._video_channel(video_id, channel_id)
         default, mode_rule = self._resolve_mode(video_id, user, None, channel_id)
+        shown_model = self.resolve_model(user, model)
         from .watch import watched_available
 
         ok, reason = watched_available(self.cfg)
@@ -2653,8 +2659,8 @@ class CutService:
         ]
         out = []
         for prompt in self.presets_for(user, video_id):
-            quick = self._preset_state(user, video_id, prompt, "quick")
-            watched = self._preset_state(user, video_id, prompt, "watched")
+            quick = self._preset_state(user, video_id, prompt, "quick", shown_model)
+            watched = self._preset_state(user, video_id, prompt, "watched", shown_model)
             top = quick if default == "quick" else watched
             entry: dict[str, Any] = {
                 "id": prompt.id,
@@ -2740,7 +2746,9 @@ class CutService:
 
         return None
 
-    def _preset_state(self, user: str, video_id: str, prompt: Prompt, mode: str) -> dict[str, Any]:
+    def _preset_state(
+        self, user: str, video_id: str, prompt: Prompt, mode: str, model: str | None = None
+    ) -> dict[str, Any]:
         if mode == "watched":
             from .watch import watched_available
 
@@ -2760,7 +2768,7 @@ class CutService:
                 "request_id": row["id"],
                 **({"ahead": ahead} if ahead is not None else {}),
             }
-        cut = self._ready_cut(video_id, prompt, mode)
+        cut = self._ready_cut(video_id, prompt, mode, model)
         if cut is not None:
             return {"state": "ready", "cut": cut}
         offer = self._adjust_offer(video_id, prompt, mode)
@@ -2798,12 +2806,16 @@ class CutService:
         return {"adjust_from": {"video_id": other["video_id"], "release": name}}
 
     def _ready_cut(
-        self, video_id: str, prompt: Prompt | str | None, mode: str = "quick"
+        self,
+        video_id: str,
+        prompt: Prompt | str | None,
+        mode: str = "quick",
+        shown_model: str | None = None,
     ) -> dict[str, Any] | None:
         """The stored cut for this preset, unless the transcript or the `[llm.cuts]` model
         changed since it was built."""
-        model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
-        models = self._known_models()
+        model = shown_model or (self.cfg.llm.cuts.model if self.cfg.llm.cuts else "")
+        models = list(dict.fromkeys([*self._known_models(), model]))
         if isinstance(prompt, Prompt):
             saved = prompt
             preset_id, instruction = prompt.id, prompt.template

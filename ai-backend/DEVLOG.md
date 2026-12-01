@@ -1,3 +1,9 @@
+## 2026-12-01 (cut listing follows the shown model)
+
+- `GET /v1/videos/{id}/cuts` takes an optional `model` (validated like POST, else the user's effective default); `_ready_cut` looks that
+  model up and prefers it, so a cloud-only build shows ready and the user's default wins when both are stored. The TV sends its pick.
+- Filling a waiting row whose model is NULL builds on `[llm.cuts].model`, not the user's `cuts_model`.
+
 ## 2026-12-01 (cut-model review fixes)
 
 - The effective model is resolved once at enqueue (explicit `model`, else the user's `cuts_model` while it is still choosable, else

@@ -204,6 +204,7 @@ public final class UtubotMenu {
 
         sCutMode = null;
         sCutModel = null;
+        UtubotManager.instance(context).setCutsModel(null);
         sCutsVideo = video;
         rebuildCuts(context, video, true);
     }
@@ -633,8 +634,10 @@ public final class UtubotMenu {
 
         CutModel next = cuts.models.get((index + 1) % cuts.models.size());
         sCutModel = next.id;
+        UtubotManager.instance(context).setCutsModel(next.id);
         AppDialogPresenter.instance(context).closeDialog();
         showCutsDialog(context, video, cuts, false);
+        rebuildCuts(context, video);
     }
 
     /**

@@ -165,6 +165,7 @@ public class UtubotClient {
     private volatile boolean mIsCancelled;
     private volatile boolean mIsQuiet;
     private volatile boolean mIsBackground;
+    @Nullable private String mCutModel;
 
     /**
      * @param baseUrl the backend address, with or without a trailing slash
@@ -216,6 +217,14 @@ public class UtubotClient {
      */
     public UtubotClient background() {
         mIsBackground = true;
+        return this;
+    }
+
+    /**
+     * The model whose cuts the list shows (`GET /v1/videos/{id}/cuts?model=`); null shows the viewer's default
+     */
+    public UtubotClient cutModel(@Nullable String model) {
+        mCutModel = model;
         return this;
     }
 
@@ -853,7 +862,13 @@ public class UtubotClient {
     }
 
     private HttpUrl.Builder cutUrl(String videoId, @Nullable VideoMeta meta) throws IOException {
-        return cutBaseUrl(videoId, "/cuts", meta);
+        HttpUrl.Builder url = cutBaseUrl(videoId, "/cuts", meta);
+
+        if (mCutModel != null) {
+            url.addQueryParameter("model", mCutModel);
+        }
+
+        return url;
     }
 
     /** A video route with the video facts the cut routes take (`/videos/{id}{suffix}?title=...`) */

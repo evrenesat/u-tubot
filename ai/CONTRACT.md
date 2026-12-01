@@ -654,7 +654,7 @@ unavailable still reports its rule but runs `quick`.
   `models` lists the models a cut may build with, the local one (`[llm.cuts].model`, `local:true`,
   `default:true`) first, then the owner's `[cuts] choosable_models` (cloud, `local:false`); a server
   with no local model lists none. The picker offers these and a request names one with `model`;
-  the `default` entry is what a request without a model runs on for this user (their `cuts_model` while it is still allowed, else the local one).
+  the optional query parameter `model` (validated like the POST body, `400` otherwise) names the model whose ready cuts the listing shows, else the user's effective default; a cut built on another model does not show as ready in that view, and with both stored the shown model's cut wins. The TV sends its picked model there. the `default` entry is what a request without a model runs on for this user (their `cuts_model` while it is still allowed, else the local one).
   `suggested` is present on every preset; `suggested_preset` names the one a client should
   offer first (today `cut-no-filler-tight`, on videos longer than `[cuts] tight_suggest_after_s`,
   30 min by default) or is `null`. A suggestion only changes order and marking; it never builds
