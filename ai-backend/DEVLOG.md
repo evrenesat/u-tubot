@@ -1,3 +1,20 @@
+## 2026-12-01 (cut-model: a model a cut builds with)
+
+- A cut can now build on a model the viewer picks. `GET /v1/videos/{id}/cuts` lists the choosable `models` (`{id,label,local,default}`
+  — the local one first, then the owner's `[cuts] choosable_models`); `POST /v1/videos/{id}/cuts` takes an optional `"model":"<alias>"`
+  (400 unless the server lists it, no fallback); the cut document's `model` says which one built it, and a request with its own model
+  never joins another one. Every cut model call carries one `x-session-id` per video (a stable id the client picks) so the model's
+  session and prompt cache stay with the cut across its map/reduce excerpts and repair rounds; the backend stores it on the request.
+- `cuts.py` `cut_models()` resolves the server's model list, `resolve_model()` picks the alias (the request's `model`, else the
+  viewer's `cuts_model` setting, else `[llm.cuts].model`) and `x-session-id` is threaded through the build. `cut_requests` gains a
+  `session_id` column holding the video's id for the build.
+- The per-user `cuts_model` setting (the `cuts` section of `GET/PUT /v1/me/settings`, `ai/settings/schema.json`): the model a cut builds
+  with when the phone does not name one; an unknown alias is refused (`400`). Changing it does not start a build.
+- Tests: `tests/test_cuts_api.py` (the model choice, the refused unknown alias, the `x-session-id` threading, per-model isolation),
+  `tests/test_settings.py` (`cuts_model`). Additive schema (a `session_id` column on `cut_requests`; no DB step to roll back). Fake
+  fetcher, mock LLM, the autouse YouTube guard: no YouTube, no host, token or key in the tree. Wire and the extension parity row are in
+  `ai/CONTRACT.md` and `ai/BROWSER_EXTENSION_PLAN.md`.
+
 ## 2026-11-30 (the later shelf, issue 16)
 
 - `GET /v1/shelf` combines the caller's captions/transcript jobs, cut requests and Inbox results for one list. Every video is in one group by its furthest work: `waiting`, `processing`, then `ready`; failed and cancelled work is left out, and a video that still has another row keeps its group. Groups are always all three, newest change first inside one, and `limit` (default 50, 1..200) caps the videos in group order.

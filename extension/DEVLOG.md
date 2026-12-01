@@ -1,5 +1,20 @@
 # u·tubot browser extension devlog
 
+## 2026-12-01 (cut-model: a model a cut builds with, parity)
+
+- A cut can now build on a model the viewer picks. `shared/models.js` parses the `GET /v1/videos/{id}/cuts` `models` list
+  (`{id,label,local,default}`, the local one first) and the cut document's `model`; `background/client.js` `requestCut` sends an
+  optional `model` in the body and the `x-session-id` header; `background/router.js` `cuts.request` uses the viewer's `cuts_model`
+  setting as the default (an explicit `payload.model` overrides it) and makes one `x-session-id` per video; `background/cache.js`
+  keeps that id in `storage.session` (cleared on a backend/token change); `background/settings.js` stores `cuts_model` (a model
+  alias or null, a wrong type dropped). The extension and the TV app both carry one `x-session-id` per video on every cut model call.
+- `ai/BROWSER_EXTENSION_PLAN.md`: the `cut-model` parity row (section 3) describes the "Cut" tab / chip-model segment, the model on a
+  ready or failed cut, and the per-video `x-session-id`. The cut-picker UI is later work, so this is the parity box for the feature.
+- Evidence: extension `npm run lint` clean, `npm test` (67 pass, new cases in `tests/unit/models.test.js`, `client.test.js` and
+  `router.test.js` for the `models` list, the cut `model`, the `x-session-id` header and the `cuts_model` default); backend
+  `ruff check` clean and `pytest -q` (2122 pass; the one `test_status_version` failure is a test-ordering flake that passes in
+  isolation and is unrelated to the wire). No test or check contacts YouTube; no host, token or key in the tree.
+
 ## 2026-11-27 (assess: send channel and video context, issue #243)
 
 - The assess request now carries the optional context of `ai/CONTRACT.md` (`VideoMeta`): `is_subscribed`, `upload_date`, `likes`,
