@@ -56,8 +56,12 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
 
     if (!loaded) return
     if (pairing == null) {
-        PairScreen(error = pairError) { server, code -> vm.pair(server, code) }
+        PairScreen(
+            error = pairError,
+            onPair = { server, code -> vm.pair(server, code) },
+            onQr = vm::pairWithQrImage,
+        )
     } else {
-        HomeScreen(ui = ui, onAsk = vm::ask, onForget = vm::forget)
+        HomeScreen(ui = ui, onAsk = { text, sent -> vm.ask(text, sent) }, onForget = vm::forget)
     }
 }

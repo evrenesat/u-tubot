@@ -543,6 +543,11 @@ contract is built for both. Exceptions, each with its reason:
   and until then its row `voice-control` in the parity matrix is the exception. The live server is the plan's `realtime/`.
 - What the TV shows (`POST /v1/device/screen`, `GET /v1/me/screen`, the frame and the asks): TV and phone only. The extension has no
   TV player to report and nothing on its page is a screen the owner asks about; its row `screen-state` is in the plan's parity matrix.
+- The phone app (`phone/`, the second screen; epic #189, part C): a client of the pairing and screen routes below, not of
+  the TV's features. It pairs with a 6-digit code (`POST /v1/pair`) or from the QR of the web admin's "Link a TV" (`GET /enroll/<token>`,
+  the device token in the reply), shows "Now on TV" (`GET /v1/me/screen?wait_ms=25000`, `GET /v1/me/screen/frame`) and asks
+  (`POST /v1/me/screen/ask`, `GET /v1/me/screen/asks`, `GET /v1/me/screen/asks/{id}/frame`). The extension has no second-screen
+  view yet; its side is the parity matrix row `phone-screen` in `ai/BROWSER_EXTENSION_PLAN.md`.
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
 - Update interval and development mode (offering the install at once when idle): TV only, the extension is updated by Firefox.
 - "What's new" after an app update: TV only (the extension's own version history is the add-on's). The two lists of `GET /v1/changelog`

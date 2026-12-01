@@ -20,7 +20,7 @@ fun backoffMs(failures: Int): Long {
 }
 
 fun shouldRefreshFrame(changed: Boolean, playing: Boolean, sinceLastMs: Long): Boolean =
-    changed || (playing && sinceLastMs >= 5_000L)
+    if (playing) sinceLastMs >= 5_000L else changed
 
 fun errorLine(error: Throwable): String =
     (error.message ?: "Something went wrong").lineSequence().first().take(200)

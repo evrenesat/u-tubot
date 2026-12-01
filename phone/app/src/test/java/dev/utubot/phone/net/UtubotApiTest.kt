@@ -138,9 +138,9 @@ class UtubotApiTest {
 
     @Test
     fun parseBaseUrlAcceptsBareHostsAndRejectsEmpty() {
-        assertEquals("http://utubot.example.com/", UtubotApi.parseBaseUrl("utubot.example.com")!!.toString())
+        assertEquals("https://utubot.example.com/", UtubotApi.parseBaseUrl("utubot.example.com")!!.toString())
         assertEquals("https://utubot.example.com/x", UtubotApi.parseBaseUrl(" https://utubot.example.com/x/ ")!!.toString())
-        assertEquals("http://127.0.0.1:8790/", UtubotApi.parseBaseUrl("127.0.0.1:8790")!!.toString())
+        assertEquals("https://127.0.0.1:8790/", UtubotApi.parseBaseUrl("127.0.0.1:8790")!!.toString())
         assertNull(UtubotApi.parseBaseUrl("   "))
         assertNull(UtubotApi.parseBaseUrl("http://"))
     }

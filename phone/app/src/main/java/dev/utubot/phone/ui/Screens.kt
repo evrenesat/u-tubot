@@ -2,6 +2,7 @@ package dev.utubot.phone.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -24,9 +25,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,9 +49,16 @@ import dev.utubot.phone.state.PhoneUi
 import dev.utubot.phone.state.isOpen
 
 @Composable
-fun PairScreen(error: String?, onPair: (server: String, code: String) -> Unit) {
+fun PairScreen(
+    error: String?,
+    onPair: (server: String, code: String) -> Unit,
+    onQr: (Uri) -> Unit,
+) {
     var server by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let(onQr)
+    }
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center,
@@ -55,7 +66,7 @@ fun PairScreen(error: String?, onPair: (server: String, code: String) -> Unit) {
         Text("Pair with u·tubot", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(
-            "On the server's web admin or the TV, create a pairing code, then enter it here.",
+            "On the web admin, show the phone QR (Devices, Link a TV) and pick its picture, or enter the server address and a pairing code from the TV or web admin. Addresses use https.",
             style = MaterialTheme.typography.bodyMedium,
         )
         Spacer(Modifier.height(20.dp))
@@ -79,6 +90,11 @@ fun PairScreen(error: String?, onPair: (server: String, code: String) -> Unit) {
             onClick = { onPair(server, code) },
             modifier = Modifier.fillMaxWidth().height(52.dp),
         ) { Text("Pair") }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = { picker.launch("image/*") },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+        ) { Text("Pair from a QR picture") }
         if (error != null) {
             Spacer(Modifier.height(12.dp))
             Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -89,7 +105,7 @@ fun PairScreen(error: String?, onPair: (server: String, code: String) -> Unit) {
 @Composable
 fun HomeScreen(
     ui: PhoneUi,
-    onAsk: (String) -> Unit,
+    onAsk: (String, () -> Unit) -> Unit,
     onForget: () -> Unit,
 ) {
     var question by remember { mutableStateOf("") }
@@ -101,7 +117,7 @@ fun HomeScreen(
         item { NowOnTv(ui.screen, ui.frame, ui.frameSerial) }
         item {
             Button(
-                onClick = { onAsk("") },
+                onClick = { onAsk("") {} },
                 enabled = !ui.asking,
                 modifier = Modifier.fillMaxWidth().height(64.dp),
             ) { Text("What am I seeing?", style = MaterialTheme.typography.titleMedium) }
@@ -116,10 +132,7 @@ fun HomeScreen(
                 )
                 Spacer(Modifier.width(8.dp))
                 Button(
-                    onClick = {
-                        onAsk(question)
-                        question = ""
-                    },
+                    onClick = { onAsk(question) { question = "" } },
                     enabled = !ui.asking && question.isNotBlank(),
                 ) { Text("Ask") }
             }

@@ -4,6 +4,7 @@ import dev.utubot.phone.model.Ask
 import dev.utubot.phone.model.AskCreated
 import dev.utubot.phone.model.AskList
 import dev.utubot.phone.model.AskRequest
+import dev.utubot.phone.model.EnrollResponse
 import dev.utubot.phone.model.PairRequest
 import dev.utubot.phone.model.PairResponse
 import dev.utubot.phone.model.ScreenState
@@ -40,6 +41,10 @@ class UtubotApi(
     suspend fun pair(code: String, device: String): PairResponse = withContext(Dispatchers.IO) {
         val body = json.encodeToString(PairRequest(code, device)).toRequestBody(JSON)
         call(request("v1/pair").post(body).build()) { json.decodeFromString(it) }
+    }
+
+    suspend fun enroll(link: HttpUrl): EnrollResponse = withContext(Dispatchers.IO) {
+        call(Request.Builder().url(link).build()) { json.decodeFromString(it) }
     }
 
     override suspend fun screen(waitMs: Int?): ScreenState = withContext(Dispatchers.IO) {
@@ -109,10 +114,10 @@ class UtubotApi(
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
-                fun parseBaseUrl(input: String): HttpUrl? {
+        fun parseBaseUrl(input: String): HttpUrl? {
             val trimmed = input.trim().trimEnd('/')
             if (trimmed.isEmpty() || trimmed.endsWith(":")) return null
-            val withScheme = if (trimmed.contains("://")) trimmed else "http://$trimmed"
+            val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
             return withScheme.toHttpUrlOrNull()?.takeIf { it.host.isNotEmpty() }
         }
     }

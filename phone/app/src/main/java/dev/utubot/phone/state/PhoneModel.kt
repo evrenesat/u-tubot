@@ -26,6 +26,8 @@ data class PhoneUi(
 
 const val SCREEN_WAIT_MS = 25_000
 private const val ASK_POLL_MS = 3_000L
+private const val ASK_POLL_LIMIT_MS = 10 * 60_000L
+private const val FRAME_EVERY_MS = 5_000L
 
 class PhoneModel(
     private val scope: CoroutineScope,
@@ -39,8 +41,8 @@ class PhoneModel(
     private var api: PhoneApi? = null
     private var screenJob: Job? = null
     private var askJob: Job? = null
-    private var lastFrameAt = 0L
-    private var lastScreen: ScreenState? = null
+    private var lastFrameAt: Long? = null
+    private var lastShown: ScreenState? = null
 
     fun setAsks(saved: List<Ask>) {
         state.value = state.value.copy(asks = mergeAsks(state.value.asks, saved))
@@ -50,8 +52,8 @@ class PhoneModel(
         pairing = value
         api = apiFor(value)
         state.value = PhoneUi(asks = state.value.asks)
-        lastScreen = null
-        lastFrameAt = 0L
+        lastShown = null
+        lastFrameAt = null
     }
 
     fun disconnect() {
@@ -78,7 +80,7 @@ class PhoneModel(
         askJob = null
     }
 
-    fun ask(question: String) {
+    fun ask(question: String, onSent: () -> Unit = {}) {
         val client = api ?: return
         val text = question.trim()
         scope.launch {
@@ -87,6 +89,7 @@ class PhoneModel(
                 val created = client.ask(text)
                 val queued = Ask(id = created.id, question = text, status = created.status ?: "queued")
                 state.value = state.value.copy(asks = mergeAsks(state.value.asks, listOf(queued)))
+                onSent()
                 if (askJob?.isActive != true) askJob = scope.launch { pollAsks() }
             } catch (e: CancellationException) {
                 throw e
@@ -105,10 +108,11 @@ class PhoneModel(
             try {
                 val screen = client.screen(waitMs = SCREEN_WAIT_MS)
                 failures = 0
-                val changed = screen != lastScreen
-                lastScreen = screen
+                val changed = screen.withoutPosition() != lastShown?.withoutPosition()
+                lastShown = screen
                 state.value = state.value.copy(screen = screen, error = null)
-                if (shouldRefreshFrame(changed, screen.playing, now() - lastFrameAt)) refreshFrame(client)
+                val since = lastFrameAt?.let { now() - it } ?: Long.MAX_VALUE
+                if (shouldRefreshFrame(changed, screen.playing, since)) refreshFrame(client)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -119,6 +123,8 @@ class PhoneModel(
             }
         }
     }
+
+    private fun ScreenState.withoutPosition(): ScreenState = copy(positionS = null)
 
     private suspend fun refreshFrame(client: PhoneApi) {
         lastFrameAt = now()
@@ -134,6 +140,7 @@ class PhoneModel(
 
     private suspend fun pollAsks() {
         val client = api ?: return
+        val started = now()
         while (true) {
             try {
                 val fresh = client.asks()
@@ -146,8 +153,19 @@ class PhoneModel(
                 state.value = state.value.copy(error = errorLine(e))
             }
             if (!hasOpenAsk(state.value.asks)) return
+            if (now() - started >= ASK_POLL_LIMIT_MS) {
+                giveUpOpenAsks()
+                return
+            }
             delay(ASK_POLL_MS)
         }
+    }
+
+    private fun giveUpOpenAsks() {
+        val asks = state.value.asks.map {
+            if (isOpen(it)) it.copy(status = "failed", error = "No answer from the server.") else it
+        }
+        state.value = state.value.copy(asks = asks)
     }
 
     private suspend fun fetchAskFrames(client: PhoneApi, asks: List<Ask>) {

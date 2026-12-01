@@ -98,6 +98,74 @@ class PhoneModelTest {
     }
 
     @Test
+    fun aPositionTickWhilePlayingDoesNotRefreshTheFrameBeforeFiveSeconds() = runTest {
+        val api = FakeApi()
+        var now = 0L
+        repeat(3) { api.frames += byteArrayOf(9) }
+        val model = model(api) { now }
+
+        model.connect(pairing)
+        model.resume()
+        api.screens.send(Result.success(ScreenState(title = "Film", kind = "player", positionS = 5.0, playing = true)))
+        runCurrent()
+        assertEquals(1, api.frameCalls)
+
+        for (tick in 1..4) {
+            now = tick * 1_000L
+            api.screens.send(Result.success(ScreenState(title = "Film", kind = "player", positionS = 5.0 + tick, playing = true)))
+            runCurrent()
+        }
+        assertEquals(1, api.frameCalls)
+
+        now = 5_000
+        api.screens.send(Result.success(ScreenState(title = "Film", kind = "player", positionS = 10.0, playing = true)))
+        runCurrent()
+        assertEquals(2, api.frameCalls)
+        model.pause()
+    }
+
+    @Test
+    fun aPausedScreenWithOnlyAPositionChangeKeepsTheFrame() = runTest {
+        val api = FakeApi()
+        val model = model(api)
+
+        model.connect(pairing)
+        model.resume()
+        api.screens.send(Result.success(ScreenState(title = "Film", kind = "player", positionS = 5.0, playing = false)))
+        runCurrent()
+        assertEquals(1, api.frameCalls)
+
+        api.screens.send(Result.success(ScreenState(title = "Film", kind = "player", positionS = 9.0, playing = false)))
+        runCurrent()
+        assertEquals(1, api.frameCalls)
+        model.pause()
+    }
+
+    @Test
+    fun aQuestionThatNeverGetsAnAnswerEndsAsFailedAfterTenMinutes() = runTest {
+        val api = FakeApi()
+        var clock = 0L
+        api.asksLists += listOf(Ask("a1", status = "queued"))
+        val model = model(api) { clock }
+
+        model.connect(pairing)
+        model.ask("")
+        runCurrent()
+        repeat(250) {
+            clock += 3_000
+            advanceTimeBy(3_000)
+            runCurrent()
+        }
+        val ask = model.ui.value.asks.single()
+        assertEquals("failed", ask.status)
+        val calls = api.askCalls
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(calls, api.askCalls)
+        model.pause()
+    }
+
+    @Test
     fun asksGoQueuedToDoneWhileTheTaskIsOpen() = runTest {
         val api = FakeApi()
         api.asksLists += listOf(Ask("a1", status = "queued"))
