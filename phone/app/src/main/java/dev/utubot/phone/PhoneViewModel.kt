@@ -14,13 +14,20 @@ import dev.utubot.phone.qr.readQrFromImage
 import dev.utubot.phone.state.PhoneModel
 import dev.utubot.phone.state.PhoneUi
 import dev.utubot.phone.state.errorLine
+import dev.utubot.phone.voice.VoiceHub
+import dev.utubot.phone.voice.VoiceService
+import dev.utubot.phone.voice.VoiceSettings
+import dev.utubot.phone.voice.VoiceSettingsStore
+import dev.utubot.phone.voice.VoiceStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -47,6 +54,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             model.setAsks(askStore.asks.first())
             model.ui.map { it.asks }.distinctUntilChanged().collect { askStore.save(it) }
         }
+        viewModelScope.launch { VoiceHub.asks.collect { model.addAsk(it) } }
         viewModelScope.launch {
             val saved = pairingStore.pairing.first()
             paired.value = saved
@@ -105,12 +113,29 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun forget() {
+        stopListening()
         viewModelScope.launch {
             pairingStore.clear()
             paired.value = null
             model.disconnect()
         }
     }
+
+    private val voiceStore = VoiceSettingsStore(application)
+    val voiceSettings: StateFlow<VoiceSettings> = voiceStore.settings
+        .stateIn(viewModelScope, SharingStarted.Eagerly, VoiceSettings())
+    val voice: StateFlow<VoiceStatus> = VoiceHub.status
+    val voiceError: StateFlow<String?> = VoiceHub.error
+
+    fun saveVoiceSettings(value: VoiceSettings) {
+        viewModelScope.launch { voiceStore.save(value) }
+    }
+
+    fun startListening() = VoiceService.start(getApplication())
+
+    fun stopListening() = VoiceService.stop(getApplication())
+
+    fun micTap() = VoiceService.tap(getApplication())
 
     fun resume() = model.resume()
 
@@ -120,3 +145,4 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 private fun Pairing.baseUrl() = UtubotApi.parseBaseUrl(server)!!
+

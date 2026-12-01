@@ -19,6 +19,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MultipartBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -77,6 +78,31 @@ class UtubotApi(
         bytes(request(path.removePrefix("/")).build())
     }
 
+    override suspend fun speech(wav: ByteArray, language: String?): String = withContext(Dispatchers.IO) {
+        val form = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("audio", "recording.wav", wav.toRequestBody("audio/wav".toMediaType()))
+        if (!language.isNullOrBlank()) form.addFormDataPart("language", language)
+        val request = request("v1/speech").post(form.build()).build()
+        val client = http.newBuilder().writeTimeout(SPEECH_TIMEOUT_S, TimeUnit.SECONDS).readTimeout(SPEECH_TIMEOUT_S, TimeUnit.SECONDS).build()
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw ApiException(response.code, speechError(response.code, text))
+            val spoken = try {
+                json.parseToJsonElement(text).jsonObject["text"]?.jsonPrimitive?.content
+            } catch (e: Exception) {
+                null
+            }
+            spoken?.trim().takeUnless { it.isNullOrEmpty() } ?: throw ApiException(response.code, "No speech heard")
+        }
+    }
+
+    private fun speechError(code: Int, text: String): String {
+        if (code == 401) return errorText(code, text)
+        val json = runCatching { json.parseToJsonElement(text).jsonObject.errorField() }.getOrNull()
+        val plain = json ?: text.trim()
+        return plain.lineSequence().firstOrNull().orEmpty().take(200).ifBlank { "Server error (HTTP $code)" }
+    }
+
     private fun request(path: String): Request.Builder {
         val builder = Request.Builder().url(baseUrl.resolve(path) ?: throw ApiException(null, "Bad server address"))
         if (token != null) builder.header("Authorization", "Bearer $token")
@@ -117,6 +143,7 @@ class UtubotApi(
     private fun JsonObject.errorField(): String? = this["error"]?.jsonPrimitive?.content
 
     companion object {
+        private const val SPEECH_TIMEOUT_S = 60L
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
         fun parseBaseUrl(input: String): HttpUrl? {

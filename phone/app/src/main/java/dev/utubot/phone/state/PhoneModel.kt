@@ -51,6 +51,11 @@ class PhoneModel(
         state.value = state.value.copy(asks = mergeAsks(state.value.asks, saved))
     }
 
+    fun addAsk(ask: Ask) {
+        state.value = state.value.copy(asks = mergeAsks(state.value.asks, listOf(ask)))
+        if (api != null && askJob?.isActive != true) askJob = scope.launch { pollAsks() }
+    }
+
     fun connect(value: Pairing) {
         pairing = value
         api = apiFor(value)

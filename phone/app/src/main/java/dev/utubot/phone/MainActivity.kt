@@ -17,6 +17,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.utubot.phone.ui.HomeScreen
 import dev.utubot.phone.ui.PairScreen
+import dev.utubot.phone.ui.SettingsScreen
+import dev.utubot.phone.voice.VoiceState
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,6 +43,10 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
     val pairing by vm.pairing.collectAsState()
     val loaded by vm.isLoaded.collectAsState()
     val ui by vm.ui.collectAsState()
+    val voice by vm.voice.collectAsState()
+    val voiceError by vm.voiceError.collectAsState()
+    val voiceSettings by vm.voiceSettings.collectAsState()
+    var showSettings by remember { mutableStateOf(false) }
     val pairError by vm.pairErrorText.collectAsState()
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -62,6 +73,26 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
             onQr = vm::pairWithQrImage,
         )
     } else {
-        HomeScreen(ui = ui, onAsk = { text, sent -> vm.ask(text, sent) }, onForget = vm::forget)
+        if (showSettings) {
+            BackHandler { showSettings = false }
+            SettingsScreen(
+                settings = voiceSettings,
+                server = pairing?.server.orEmpty(),
+                onSave = vm::saveVoiceSettings,
+                onForget = { showSettings = false; vm.forget() },
+                onBack = { showSettings = false },
+            )
+        } else {
+            HomeScreen(
+                ui = ui,
+                voice = voice,
+                voiceError = voiceError,
+                wakeConfigured = voiceSettings.wakeWordConfigured,
+                onMic = vm::micTap,
+                onToggleListening = { if (voice.state == VoiceState.Idle) vm.startListening() else vm.stopListening() },
+                onSettings = { showSettings = true },
+                onAsk = { text, sent -> vm.ask(text, sent) },
+            )
+        }
     }
 }

@@ -10,4 +10,5 @@ interface PhoneApi {
     suspend fun ask(question: String): AskCreated
     suspend fun asks(): List<Ask>
     suspend fun frameUrl(path: String): ByteArray?
+    suspend fun speech(wav: ByteArray, language: String?): String = throw UnsupportedOperationException()
 }

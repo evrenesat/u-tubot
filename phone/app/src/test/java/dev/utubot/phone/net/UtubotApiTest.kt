@@ -182,4 +182,32 @@ class UtubotApiTest {
         assertNull(UtubotApi.parseBaseUrl("   "))
         assertNull(UtubotApi.parseBaseUrl("http://"))
     }
+
+    @Test
+    fun speechUploadsWavAsMultipartWithTokenAndLanguage() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"text":" what is this "}"""))
+        val text = api().speech(byteArrayOf(1, 2, 3, 4), "tr")
+
+        assertEquals("what is this", text)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/v1/speech", request.requestUrl!!.encodedPath)
+        assertEquals("Bearer utb_phone", request.headers["Authorization"])
+        assertTrue(request.headers["Content-Type"]!!.startsWith("multipart/form-data"))
+        val body = request.body.readUtf8()
+        assertTrue(body.contains("""name="audio"; filename="recording.wav""""))
+        assertTrue(body.contains("""name="language""""))
+    }
+
+    @Test
+    fun speechShowsPlainErrorMessage() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(503).setBody("Busy, try again\nlater"))
+        try {
+            api().speech(byteArrayOf(1, 2), null)
+            fail("expected error")
+        } catch (e: ApiException) {
+            assertEquals("Busy, try again", e.message)
+        }
+        Unit
+    }
 }
