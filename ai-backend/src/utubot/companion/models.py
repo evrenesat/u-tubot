@@ -19,20 +19,39 @@ from pydantic import BaseModel, Field
 
 # ---- envelope: device to server -------------------------------------------------------------
 
-TaskCreate = "task.create"
-ContextSnapshot = "context.snapshot"
-QuestionAnswer = "question.answer"
-Receipt = "receipt"
-TaskCancel = "task.cancel"
+TASK_CREATE = "task.create"
+CONTEXT_SNAPSHOT = "context.snapshot"
+QUESTION_ANSWER = "question.answer"
+RECEIPT = "receipt"
+TASK_CANCEL = "task.cancel"
+
+
+class EventName:
+    """The internal event names the task state machine understands (ai/COMPANION_PLAN.md, section 6.2).
+
+    Kept separate from the wire ``type`` values above so the two cannot drift: the store maps each
+    ``EventName`` to the ``companion_events.type`` row it writes.
+    """
+
+    CREATED = "created"
+    CONTEXT_RECEIVED = "context_received"
+    STEP_DONE = "step_done"
+    STEP_FAILED = "step_failed"
+    DEVICE_TIMEOUT = "device_timeout"
+    DEADLINE = "deadline"
+    QUESTION_CREATED = "question_created"
+    QUESTION_ANSWERED = "question_answered"
+    QUESTION_DEFAULTED = "question_defaulted"
+    CANCEL = "cancel"
 
 # ---- events: server to device ---------------------------------------------------------------
 
-TaskStateEvent = "task.state"
-ContextRequestEvent = "context.request"
-TaskQuestionEvent = "task.question"
-TaskResultEvent = "task.result"
-ShowEvent = "show"
-ResetEvent = "reset"
+TASK_STATE_EVENT = "task.state"
+CONTEXT_REQUEST_EVENT = "context.request"
+TASK_QUESTION_EVENT = "task.question"
+TASK_RESULT_EVENT = "task.result"
+SHOW_EVENT = "show"
+RESET_EVENT = "reset"
 
 AUDIENCE_ALL = "all"
 AUDIENCE_SCREEN = "role:screen"

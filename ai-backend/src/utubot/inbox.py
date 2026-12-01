@@ -27,7 +27,6 @@ KIND_SUMMARY = "summary"
 KIND_RESEARCH = "research"
 KIND_CAPTIONS = "captions"
 KIND_ANSWER = "answer"
-KIND_ANSWER = "answer"
 
 # The thumbnail an inbox item shows on its tile. The metadata carried with the result usually has
 # one; fall back to YouTube's own image for the video, like the processed list (see processed.py).

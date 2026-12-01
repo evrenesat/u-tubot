@@ -194,7 +194,7 @@ class CompanionRunner:
         from .transition import Emission
 
         return Emission(
-            m.TaskResultEvent,
+            m.TASK_RESULT_EVENT,
             result.model_dump(),
             audience=m.AUDIENCE_ALL,
             needs_receipt=False,
@@ -205,7 +205,7 @@ class CompanionRunner:
         from .transition import Emission
 
         return Emission(
-            m.ShowEvent,
+                        m.SHOW_EVENT,
             {"presentation": result.style, "banner_seconds": 20, "pause_playback": False},
             audience=m.AUDIENCE_SCREEN,
             needs_receipt=True,

@@ -86,15 +86,15 @@ class CompanionStore:
 
     def _ingest_one(self, conn, device_key, user, envelope: Any, now: float) -> dict[str, Any]:
         envelope_type = envelope.type
-        if envelope_type == m.TaskCreate:
+        if envelope_type == m.TASK_CREATE:
             return self._create_task(conn, device_key, user, envelope, now)
-        if envelope_type == m.ContextSnapshot:
+        if envelope_type == m.CONTEXT_SNAPSHOT:
             return self._receive_snapshot(conn, device_key, user, envelope, now)
-        if envelope_type == m.QuestionAnswer:
+        if envelope_type == m.QUESTION_ANSWER:
             return self._answer_question(conn, device_key, user, envelope, now)
-        if envelope_type == m.Receipt:
+        if envelope_type == m.RECEIPT:
             return self._record_receipt(conn, device_key, user, envelope, now)
-        if envelope_type == m.TaskCancel:
+        if envelope_type == m.TASK_CANCEL:
             return self._cancel_task(conn, device_key, user, envelope, now)
         return {"status": "rejected", "error": "unknown message type"}
 
@@ -129,7 +129,7 @@ class CompanionStore:
             ],
         )
         self._insert_event(
-            conn, user, task_id, m.ContextRequestEvent,
+            conn, user, task_id, m.CONTEXT_REQUEST_EVENT,
             {"request_id": req_id, "parts": skill.context_parts(), "ttl_s": ttl},
             m.AUDIENCE_SCREEN, False, now + ttl * 1000.0,
         )

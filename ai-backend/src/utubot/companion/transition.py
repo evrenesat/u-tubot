@@ -121,7 +121,7 @@ def _failure_text(klass: str) -> str:
 def _advance(state: TaskState, spec: RunSpec, now: float, next_step: str | None) -> tuple[TaskState, list[Emission]]:
     if next_step is None:
         return state.done(), []
-    return state.with_run(next_step), [Emission(m.TaskStateEvent, {"phase": _phase_for_step(next_step)})]
+    return state.with_run(next_step), [Emission(m.TASK_STATE_EVENT, {"phase": _phase_for_step(next_step)})]
 
 
 def transition(state: TaskState, event: Event, spec: RunSpec, now: float) -> tuple[TaskState, list[Emission]]:
@@ -132,7 +132,7 @@ def transition(state: TaskState, event: Event, spec: RunSpec, now: float) -> tup
         ttl = payload.get("ttl_s", spec.context_ttl_s)
         parts = payload.get("parts", ["screen", "recent"])
         at = now + ttl * 1000.0
-        emission = Emission(m.ContextRequestEvent, {"request_id": payload["request_id"], "parts": parts, "ttl_s": ttl},
+        emission = Emission(m.CONTEXT_REQUEST_EVENT, {"request_id": payload["request_id"], "parts": parts, "ttl_s": ttl},
                             audience=m.AUDIENCE_SCREEN, expires_at_ms=at)
         return state.with_waiting_device(payload["request_id"], at), [emission]
 
@@ -162,7 +162,7 @@ def transition(state: TaskState, event: Event, spec: RunSpec, now: float) -> tup
     if name == m.EventName.QUESTION_CREATED:
         at = payload["deadline_at"]
         emission = Emission(
-            m.TaskQuestionEvent,
+                        m.TASK_QUESTION_EVENT,
             {"question_id": payload["question_id"], "text": payload["text"],
              "options": payload.get("options", []), "default_option": payload.get("default_option"),
              "expires_ms": at},
@@ -172,18 +172,18 @@ def transition(state: TaskState, event: Event, spec: RunSpec, now: float) -> tup
 
     if name == m.EventName.QUESTION_ANSWERED:
         return _advance(state, spec, now, payload["step"]), [
-            Emission(m.TaskStateEvent, {"phase": m.PHASE_THINKING, "message": "Thanks"})
+            Emission(m.TASK_STATE_EVENT, {"phase": m.PHASE_THINKING, "message": "Thanks"})
         ]
 
     if name == m.EventName.QUESTION_DEFAULTED:
         if payload.get("continue"):
             return _advance(state, spec, now, payload["step"]), [
-                Emission(m.TaskStateEvent, {"phase": m.PHASE_THINKING})
+                Emission(m.TASK_STATE_EVENT, {"phase": m.PHASE_THINKING})
             ]
-        return state.cancelled(now), [Emission(m.TaskStateEvent, {"phase": m.PHASE_CANCELLED, "message": "No answer"})]
+        return state.cancelled(now), [Emission(m.TASK_STATE_EVENT, {"phase": m.PHASE_CANCELLED, "message": "No answer"})]
 
     if name == m.EventName.CANCEL:
-        return state.cancelled(now), [Emission(m.TaskStateEvent, {"phase": m.PHASE_CANCELLED, "message": "Cancelled"})]
+        return state.cancelled(now), [Emission(m.TASK_STATE_EVENT, {"phase": m.PHASE_CANCELLED, "message": "Cancelled"})]
 
     return state, []
 
@@ -193,22 +193,7 @@ def _on_failure(state: TaskState, step: str, klass: str, now: float, spec: RunSp
         attempt = state.attempts + 1
         at = now + backoff_s(attempt) * 1000.0
         return state.with_scheduled(step, at, attempt), [
-            Emission(m.TaskStateEvent, {"phase": m.PHASE_QUEUED, "message": "Busy, trying again"})
+            Emission(m.TASK_STATE_EVENT, {"phase": m.PHASE_QUEUED, "message": "Busy, trying again"})
         ]
     text = _failure_text(klass)
     return state.failed(klass, text, now), []
-
-
-# Event names the machine understands, kept separate from the wire ``type`` values so the two cannot
-# drift. The store maps them to and from ``companion_events.type``.
-class EventName:
-    CREATED = "created"
-    CONTEXT_RECEIVED = "context_received"
-    STEP_DONE = "step_done"
-    STEP_FAILED = "step_failed"
-    DEVICE_TIMEOUT = "device_timeout"
-    DEADLINE = "deadline"
-    QUESTION_CREATED = "question_created"
-    QUESTION_ANSWERED = "question_answered"
-    QUESTION_DEFAULTED = "question_defaulted"
-    CANCEL = "cancel"
