@@ -1,0 +1,741 @@
+"""What the owner's TV shows: the latest state per device, a frame of it, and durable asks about it.
+
+A paired TV reports its screen (`POST /v1/device/screen`); the owner reads the latest state, long-polled (`GET /v1/me/screen`),
+gets a JPEG of what is on screen (`GET /v1/me/screen/frame`) and asks about it as a task the backend answers in the background
+(`POST /v1/me/screen/ask`). See `ai/CONTRACT.md` ("Screen state, frame and asks").
+
+YouTube is reached only inside `YoutubeGate.run`; a film address is checked like a film download before ffmpeg reads it. Stream
+addresses never reach a log line or an error message.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import tempfile
+import threading
+import time
+from collections import OrderedDict
+from pathlib import Path
+from typing import Any
+
+import httpx
+import yt_dlp
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
+
+from .config import Config, UserConfig
+from .db import Database
+from .llm import BACKGROUND, INTERACTIVE
+from .prompts import TASK_SUMMARY
+from .secretstore import SecretsUnavailable
+from .urlguard import UrlRejected, guarded_get, system_resolver, validate_url
+from .userproviders import UserProvider, bind_call, unbind_call
+from .videoref import VIDEO_ID_RE
+from .watch import ffmpeg
+from .youtube import CLASS_MEDIA, YoutubeError, YoutubeGate, classify_failure
+
+log = logging.getLogger("utubot.screens")
+
+SCREENS = ("browse", "search", "channel", "player", "film", "settings", "other")
+VISIBLE_MAX = 30
+TEXT_MAX_CHARS = 300
+URL_MAX_CHARS = 4000
+ID_MAX_CHARS = 200
+LONG_POLL_STEP_S = 0.2
+SECONDS_PER_DAY = 86400
+THUMBNAIL_URL = "https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
+WATCH_URL = "https://www.youtube.com/watch?v={}"
+YOUTUBE_FORMAT = "best[height<=720]/best"
+JPEG_QUALITY = "4"
+FFMPEG_THREADS = 1
+FRAME_ROUTE = "/v1/me/screen/frame?device={device}"
+ASK_QUEUED, ASK_WORKING, ASK_DONE, ASK_FAILED = "queued", "working", "done", "failed"
+ASK_PENDING = "pending"
+ASK_POLL_S = 0.5
+WHAT_IS_ON_SCREEN = "What am I seeing? Say what is on the screen, who or what it shows, and give one useful fact about it."
+ASK_SCREEN_SYSTEM = (
+    "You answer a question about what is on a TV screen. The screen state is JSON: the screen, its title, the card in focus"
+    " and the cards visible. Use only that state and say so when it does not tell. Be direct, at most 4 sentences."
+    " Reply in plain Markdown."
+)
+NO_PICTURE = "nothing on the screen has a picture"
+FRAME_FAILED = "the frame could not be grabbed"
+NOT_OFFLINE = "the frame is not available offline"
+ASK_TOO_LONG = "the answer took too long"
+ASK_FAILED_TEXT = "the answer could not be made"
+YOUTUBE_DOWN = "YouTube could not be reached just now"
+ASK_KEEP_DAYS_STATES = (ASK_DONE, ASK_FAILED)
+
+
+class ScreenRefused(ValueError):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+class FrameUnavailable(RuntimeError):
+    """No picture of this screen; the message is fixed and safe to show."""
+
+
+def _text(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > limit:
+        raise ScreenRefused(400, "a text field is not a short string")
+    return value
+
+
+def _video_id(value: Any) -> str | None:
+    text = _text(value, 32)
+    if text is not None and not VIDEO_ID_RE.match(text):
+        raise ScreenRefused(400, "invalid video id")
+    return text
+
+
+def _seconds(value: Any, name: str) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        raise ScreenRefused(400, f"{name} must be a number of seconds")
+    return float(value)
+
+
+def validate_state(doc: Any) -> dict[str, Any]:
+    """The state as stored: the known keys only, bounded fields, the screen from the closed list."""
+    if not isinstance(doc, dict):
+        raise ScreenRefused(400, "the screen state must be a JSON object")
+    screen = doc.get("screen")
+    if screen not in SCREENS:
+        raise ScreenRefused(400, "screen must be one of " + ", ".join(SCREENS))
+    out: dict[str, Any] = {
+        "screen": screen,
+        "title": _text(doc.get("title")),
+        "video_id": _video_id(doc.get("video_id")),
+        "position_s": _seconds(doc.get("position_s"), "position_s"),
+        "duration_s": _seconds(doc.get("duration_s"), "duration_s"),
+        "query": _text(doc.get("query")),
+        "at": _seconds(doc.get("at"), "at"),
+    }
+    film = doc.get("film")
+    if film is not None:
+        if not isinstance(film, dict):
+            raise ScreenRefused(400, "film must be an object")
+        out["film"] = {
+            "id": _text(film.get("id"), ID_MAX_CHARS),
+            "name": _text(film.get("name")),
+            "stream_url": _text(film.get("stream_url"), URL_MAX_CHARS),
+        }
+    paused = doc.get("paused")
+    if paused is not None and not isinstance(paused, bool):
+        raise ScreenRefused(400, "paused must be true or false")
+    out["paused"] = paused
+    focused = doc.get("focused")
+    if focused is not None:
+        if not isinstance(focused, dict):
+            raise ScreenRefused(400, "focused must be an object")
+        out["focused"] = {
+            "video_id": _video_id(focused.get("video_id")),
+            "title": _text(focused.get("title")),
+            "thumbnail": _text(focused.get("thumbnail"), URL_MAX_CHARS),
+        }
+    visible = doc.get("visible")
+    if visible is not None:
+        if not isinstance(visible, list) or len(visible) > VISIBLE_MAX:
+            raise ScreenRefused(400, f"visible is a list of at most {VISIBLE_MAX} cards")
+        out["visible"] = []
+        for card in visible:
+            if not isinstance(card, dict):
+                raise ScreenRefused(400, "a visible card is an object")
+            out["visible"].append(
+                {"video_id": _video_id(card.get("video_id")), "title": _text(card.get("title"))}
+            )
+    return {k: v for k, v in out.items() if v is not None}
+
+
+class ScreenStore:
+    """The latest state per device (one row, overwritten) and the last `history_keep` per device."""
+
+    def __init__(self, cfg: Config, db: Database, clock=time.time):
+        self.cfg, self.db, self.clock = cfg, db, clock
+
+    def save(self, user: str, device_id: str, state: dict[str, Any]) -> int:
+        body = json.dumps(state, separators=(",", ":"), ensure_ascii=False)
+        if len(body.encode()) > self.cfg.screens.max_state_bytes:
+            raise ScreenRefused(413, "the screen state is too large")
+        now = self.clock()
+        row = self.db.one("SELECT rev FROM screen_state WHERE device_id=?", [device_id])
+        rev = (int(row["rev"]) if row else 0) + 1
+        self.db.execute(
+            "INSERT INTO screen_state(device_id,user,rev,received_at,body) VALUES(?,?,?,?,?)"
+            " ON CONFLICT(device_id) DO UPDATE SET user=excluded.user, rev=excluded.rev,"
+            " received_at=excluded.received_at, body=excluded.body",
+            [device_id, user, rev, now, body],
+        )
+        self.db.execute(
+            "INSERT INTO screen_history(device_id,user,rev,received_at,body) VALUES(?,?,?,?,?)",
+            [device_id, user, rev, now, body],
+        )
+        self.db.execute(
+            "DELETE FROM screen_history WHERE device_id=? AND id <= ("
+            " SELECT id FROM screen_history WHERE device_id=? ORDER BY id DESC LIMIT 1 OFFSET ?)",
+            [device_id, device_id, self.cfg.screens.history_keep],
+        )
+        return rev
+
+    def latest(self, user: str, device: str | None = None) -> dict[str, Any] | None:
+        """The user's most recent TV, or the named one of theirs."""
+        if device:
+            row = self.db.one(
+                "SELECT * FROM screen_state WHERE user=? AND device_id=?", [user, device]
+            )
+        else:
+            row = self.db.one(
+                "SELECT * FROM screen_state WHERE user=? ORDER BY received_at DESC LIMIT 1", [user]
+            )
+        if row is None:
+            return None
+        return {
+            "rev": int(row["rev"]),
+            "device": row["device_id"],
+            "age_s": max(0.0, round(self.clock() - float(row["received_at"]), 1)),
+            "state": json.loads(row["body"]),
+        }
+
+    def history(self, device_id: str, limit: int) -> list[dict[str, Any]]:
+        """The device's last states, newest first."""
+        rows = self.db.all(
+            "SELECT rev,received_at,body FROM screen_history WHERE device_id=? ORDER BY id DESC LIMIT ?",
+            [device_id, limit],
+        )
+        return [
+            {"rev": int(r["rev"]), "at": float(r["received_at"]), "state": json.loads(r["body"])}
+            for r in rows
+        ]
+
+    async def wait(
+        self, user: str, device: str | None, have: int | None, wait_s: float, disconnected
+    ) -> dict[str, Any] | None:
+        """The latest state, held until its `rev` differs from `have` or `wait_s` has passed."""
+        answer = self.latest(user, device)
+        deadline = time.monotonic() + wait_s
+        while answer is None or answer["rev"] == have:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or await disconnected():
+                break
+            await asyncio.sleep(min(LONG_POLL_STEP_S, remaining))
+            answer = self.latest(user, device)
+        return answer
+
+
+class FrameCache:
+    """Frames by key, least recently used first, held to a size in bytes."""
+
+    def __init__(self, max_bytes: int):
+        self.max_bytes = max_bytes
+        self._items: OrderedDict[str, bytes] = OrderedDict()
+        self._size = 0
+        self._lock = threading.Lock()
+
+    def get(self, key: str) -> bytes | None:
+        with self._lock:
+            data = self._items.get(key)
+            if data is not None:
+                self._items.move_to_end(key)
+            return data
+
+    def put(self, key: str, data: bytes) -> None:
+        if len(data) > self.max_bytes:
+            return
+        with self._lock:
+            old = self._items.pop(key, None)
+            if old is not None:
+                self._size -= len(old)
+            self._items[key] = data
+            self._size += len(data)
+            while self._size > self.max_bytes and self._items:
+                _, dropped = self._items.popitem(last=False)
+                self._size -= len(dropped)
+
+
+def bucket_of(position_s: float, step_s: int) -> float:
+    return float(int(position_s // step_s) * step_s)
+
+
+def grab_frame(source: str, position_s: float, width: int, timeout_s: float) -> bytes:
+    """One JPEG of `source` at `position_s`, scaled to `width`. Blocking; ffmpeg's stderr never leaves here."""
+    with tempfile.TemporaryDirectory(prefix="screen-frame-") as scratch:
+        target = Path(scratch) / "frame.jpg"
+        args = [
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-ss",
+            f"{position_s:.3f}",
+            "-i",
+            source,
+            "-frames:v",
+            "1",
+            "-vf",
+            f"scale={width}:-2",
+            "-q:v",
+            JPEG_QUALITY,
+            "-y",
+            str(target),
+        ]
+        try:
+            ffmpeg.run(args, threads=FFMPEG_THREADS, timeout_s=timeout_s)
+        except ffmpeg.FfmpegError:
+            raise FrameUnavailable(FRAME_FAILED) from None
+        if not target.is_file() or target.stat().st_size == 0:
+            raise FrameUnavailable(FRAME_FAILED)
+        return target.read_bytes()
+
+
+def youtube_stream(cfg: Config, video_id: str) -> str:
+    """The direct address of a YouTube video's stream through yt-dlp. Blocking; failures are classified."""
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "skip_download": True,
+        "format": YOUTUBE_FORMAT,
+        "socket_timeout": cfg.screens.frame_timeout_s,
+    }
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(WATCH_URL.format(video_id), download=False)
+    except yt_dlp.utils.YoutubeDLError as exc:
+        raise classify_failure(
+            exc, cfg.youtube.network_retry_s, media=True, klass=CLASS_MEDIA
+        ) from None
+    url = (info or {}).get("url")
+    if not url:
+        raise FrameUnavailable(NO_PICTURE)
+    return url
+
+
+class ScreenFrames:
+    """The JPEG of what a TV shows: a player or film frame at its position, or the focused card's thumbnail."""
+
+    def __init__(
+        self, cfg: Config, gate: YoutubeGate, store: ScreenStore, resolver=system_resolver
+    ):
+        self.cfg, self.gate, self.store, self.resolver = cfg, gate, store, resolver
+        self.cache = FrameCache(cfg.screens.frame_cache_mb * 1024 * 1024)
+
+    async def frame(self, state: dict[str, Any]) -> bytes:
+        screens = self.cfg.screens
+        step = screens.frame_position_step_s
+        position = state.get("position_s") or 0.0
+        if state.get("screen") == "player" and state.get("video_id"):
+            return await self._video(state["video_id"], position)
+        film = state.get("film") or {}
+        if state.get("screen") == "film" and film.get("stream_url"):
+            source = film["stream_url"]
+            key = "film:" + hashlib.sha256(source.encode()).hexdigest()
+            return await self._film(key, source, position, step)
+        focused = (state.get("focused") or {}).get("video_id")
+        if focused:
+            return await self._thumbnail(focused)
+        raise FrameUnavailable(NO_PICTURE)
+
+    async def _video(self, video_id: str, position: float) -> bytes:
+        step = self.cfg.screens.frame_position_step_s
+        key = f"yt:{video_id}@{bucket_of(position, step)}"
+        cached = self.cache.get(key)
+        if cached is not None:
+            return cached
+        if self.cfg.youtube.offline:
+            raise FrameUnavailable(NOT_OFFLINE)
+        screens = self.cfg.screens
+
+        async def work() -> bytes:
+            stream = await asyncio.to_thread(youtube_stream, self.cfg, video_id)
+            return await asyncio.to_thread(
+                grab_frame,
+                stream,
+                bucket_of(position, step),
+                screens.frame_width,
+                screens.frame_timeout_s,
+            )
+
+        try:
+            data = await self.gate.run(work, BACKGROUND, key=video_id, classes=(CLASS_MEDIA,))
+        except YoutubeError:
+            raise FrameUnavailable(YOUTUBE_DOWN) from None
+        self.cache.put(key, data)
+        return data
+
+    async def _film(self, source_key: str, source: str, position: float, step: int) -> bytes:
+        key = f"{source_key}@{bucket_of(position, step)}"
+        cached = self.cache.get(key)
+        if cached is not None:
+            return cached
+        watched = self.cfg.cuts.watched
+        try:
+            await validate_url(httpx.URL(source), watched.film_stream_hosts, self.resolver)
+        except (UrlRejected, httpx.InvalidURL):
+            raise FrameUnavailable(NO_PICTURE) from None
+        screens = self.cfg.screens
+        data = await asyncio.to_thread(
+            grab_frame,
+            source,
+            bucket_of(position, step),
+            screens.frame_width,
+            screens.frame_timeout_s,
+        )
+        self.cache.put(key, data)
+        return data
+
+    async def _thumbnail(self, video_id: str) -> bytes:
+        key = f"thumb:{video_id}"
+        cached = self.cache.get(key)
+        if cached is not None:
+            return cached
+
+        async def fetch() -> bytes:
+            async with guarded_get(
+                THUMBNAIL_URL.format(video_id=video_id),
+                allow_hosts=(),
+                max_redirects=0,
+                timeout_s=self.cfg.screens.frame_timeout_s,
+            ) as resp:
+                if resp.status_code != 200:
+                    raise FrameUnavailable(NO_PICTURE)
+                return await resp.aread()
+
+        try:
+            data = await self.gate.run(fetch, BACKGROUND, key=video_id, classes=(CLASS_MEDIA,))
+        except YoutubeError:
+            raise FrameUnavailable(YOUTUBE_DOWN) from None
+        except (httpx.HTTPError, UrlRejected):
+            raise FrameUnavailable(NO_PICTURE) from None
+        self.cache.put(key, data)
+        return data
+
+
+class ScreenAsks:
+    """Questions about the screen as durable tasks: the screen state is stored with the question before any work."""
+
+    def __init__(
+        self, cfg: Config, db: Database, auth, user_providers, content, llm, clock=time.time
+    ):
+        self.cfg, self.db, self.auth = cfg, db, auth
+        self.user_providers, self.content, self.llm = user_providers, content, llm
+        self.clock = clock
+        self._tasks: list[asyncio.Task] = []
+        self._queue: asyncio.Queue[int] | None = None
+
+    def submit(
+        self, user: str, device_id: str, question: str, state: dict[str, Any]
+    ) -> dict[str, str]:
+        if len(question) > self.cfg.screens.ask_max_question_chars:
+            raise ScreenRefused(400, "the question is too long")
+        text = question.strip() or WHAT_IS_ON_SCREEN
+        now = self.clock()
+        screen = json.dumps(state, separators=(",", ":"), ensure_ascii=False)
+        ask_id = self.db.execute_id(
+            "INSERT INTO screen_asks(user,device_id,question,status,screen,created_at,updated_at)"
+            " VALUES(?,?,?,?,?,?,?)",
+            [user, device_id, text, ASK_QUEUED, screen, now, now],
+        )
+        if self._queue is not None:
+            self._queue.put_nowait(ask_id)
+        return {"id": str(ask_id), "status": ASK_QUEUED}
+
+    def _set(self, ask_id: int, status: str, **fields: Any) -> None:
+        cols = {"status": status, "updated_at": self.clock(), **fields}
+        assign = ", ".join(f"{k}=?" for k in cols)
+        self.db.execute(f"UPDATE screen_asks SET {assign} WHERE id=?", [*cols.values(), ask_id])
+
+    def requeue_stale(self) -> int:
+        """Queue again the asks a restart left `working` for longer than `ask_stale_s`."""
+        cutoff = self.clock() - self.cfg.screens.ask_stale_s
+        rows = self.db.all(
+            "SELECT id FROM screen_asks WHERE status=? AND updated_at<?", [ASK_WORKING, cutoff]
+        )
+        for row in rows:
+            self._set(int(row["id"]), ASK_QUEUED, error=None, answer=None, frame_url=None)
+        return len(rows)
+
+    def prune(self) -> None:
+        cutoff = self.clock() - self.cfg.screens.ask_keep_days * SECONDS_PER_DAY
+        self.db.execute(
+            "DELETE FROM screen_asks WHERE updated_at<? AND status IN (?,?)",
+            [cutoff, *ASK_KEEP_DAYS_STATES],
+        )
+
+    def start(self) -> None:
+        if self._queue is not None:
+            return
+        self.prune()
+        self.requeue_stale()
+        self._queue = asyncio.Queue()
+        for row in self.db.all(
+            "SELECT id FROM screen_asks WHERE status=? ORDER BY id", [ASK_QUEUED]
+        ):
+            self._queue.put_nowait(int(row["id"]))
+        self._tasks = [
+            asyncio.create_task(self._worker()) for _ in range(self.cfg.screens.ask_workers)
+        ]
+
+    async def stop(self) -> None:
+        for task in self._tasks:
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        self._tasks.clear()
+        self._queue = None
+
+    async def _worker(self) -> None:
+        assert self._queue is not None
+        while True:
+            ask_id = await self._queue.get()
+            try:
+                await self.run_one(ask_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("a screen ask could not be recorded")
+
+    async def run_one(self, ask_id: int) -> None:
+        row = self.db.one("SELECT * FROM screen_asks WHERE id=?", [ask_id])
+        if row is None or row["status"] != ASK_QUEUED:
+            return
+        self._set(ask_id, ASK_WORKING)
+        user = self.auth.user_config(row["user"])
+        if user is None:
+            self._set(ask_id, ASK_FAILED, error=ASK_FAILED_TEXT)
+            return
+        tokens = self._bind(user)
+        try:
+            answer, frame_url = await asyncio.wait_for(
+                self._answer(user, row), timeout=self.cfg.screens.ask_timeout_s
+            )
+        except asyncio.CancelledError:
+            raise
+        except TimeoutError:
+            self._set(ask_id, ASK_FAILED, error=ASK_TOO_LONG)
+            return
+        except Exception as exc:
+            log.warning("a screen ask failed: %s", type(exc).__name__)
+            self._set(ask_id, ASK_FAILED, error=_public(exc))
+            return
+        finally:
+            unbind_call(tokens)
+        self._set(
+            ask_id,
+            ASK_DONE,
+            answer=answer[: self.cfg.screens.ask_max_chars],
+            frame_url=frame_url,
+        )
+
+    def _bind(self, user: UserConfig):
+        try:
+            live = self.user_providers.get_live(user.name)
+        except SecretsUnavailable:
+            live = None
+        return bind_call(user.name, UserProvider(*live) if live else None)
+
+    async def _answer(self, user: UserConfig, row) -> tuple[str, str | None]:
+        state = json.loads(row["screen"])
+        frame_url = FRAME_ROUTE.format(device=row["device_id"]) if _has_picture(state) else None
+        if state.get("screen") == "player" and state.get("video_id"):
+            text = await self._video_answer(user, row["question"], state)
+        else:
+            text = await self.llm.chat(
+                self.cfg.llm.summary,
+                [
+                    {"role": "system", "content": ASK_SCREEN_SYSTEM},
+                    {
+                        "role": "user",
+                        "content": f"Screen state: {json.dumps(state, ensure_ascii=False)}\n\nQuestion: {row['question']}",
+                    },
+                ],
+                model=user.policy.models.get(TASK_SUMMARY),
+                priority=INTERACTIVE,
+                feature=self.cfg.llm.summary.feature,
+            )
+        if frame_url:
+            text = f"{text.rstrip()}\n\n[Frame]({frame_url})"
+        return text, frame_url
+
+    async def _video_answer(self, user: UserConfig, question: str, state: dict[str, Any]) -> str:
+        """The path of `POST /v1/videos/{id}/ask`, with the position and the title of the screen in the question."""
+        prompt = f"{question}\n\n{screen_context(state)}"
+        while True:
+            result = await self.content.ask(
+                user.policy,
+                state["video_id"],
+                prompt,
+                {"title": state.get("title")},
+                None,
+                user=user.name,
+            )
+            if result.get("status") != ASK_PENDING:
+                break
+            await asyncio.sleep(ASK_POLL_S)
+        if result.get("status") != "ready":
+            raise RuntimeError(result.get("error") or result.get("status") or "not ready")
+        return str(result["answer"])
+
+
+def screen_context(state: dict[str, Any]) -> str:
+    position = clock_text(state.get("position_s"))
+    duration = (
+        clock_text(state.get("duration_s")) if state.get("duration_s") is not None else "unknown"
+    )
+    title = (state.get("title") or "").replace("'", "")
+    return f"(The viewer is at {position} of {duration}; the video is titled '{title}'.)"
+
+
+def clock_text(seconds: float | None) -> str:
+    total = int(seconds or 0)
+    hours, rest = divmod(total, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def _has_picture(state: dict[str, Any]) -> bool:
+    return bool(
+        state.get("video_id")
+        or (state.get("film") or {}).get("stream_url")
+        or (state.get("focused") or {}).get("video_id")
+    )
+
+
+def _public(exc: BaseException) -> str:
+    if isinstance(exc, FrameUnavailable):
+        return str(exc)
+    if isinstance(exc, YoutubeError):
+        return YOUTUBE_DOWN
+    return ASK_FAILED_TEXT
+
+
+def ask_view(row) -> dict[str, Any]:
+    return {
+        "id": str(row["id"]),
+        "status": row["status"],
+        "question": row["question"],
+        "answer": row["answer"],
+        "error": row["error"],
+        "frame_url": row["frame_url"],
+        "device": row["device_id"],
+        "created_at": float(row["created_at"]),
+        "updated_at": float(row["updated_at"]),
+    }
+
+
+NO_DEVICE = "this route is for a paired TV; a browser session or config token has no device"
+
+
+def install_screen_routes(app: FastAPI, d: Any) -> None:
+    svc = d.svc
+    current_user = d.current_user
+    cfg = svc.cfg
+
+    def device_of(request: Request) -> str:
+        device_id = svc.auth.device_id_of(getattr(request.state, "principal", None))
+        if device_id is None:
+            raise HTTPException(400, NO_DEVICE)
+        return device_id
+
+    def chosen_device(user: UserConfig, device: str | None) -> str | None:
+        if device is None:
+            return None
+        if device not in {dev["id"] for dev in svc.auth.list_devices(user.name)}:
+            raise HTTPException(404, "no such device")
+        return device
+
+    @app.post("/v1/device/screen", status_code=204)
+    async def device_screen_post(request: Request, user: UserConfig = Depends(current_user)):
+        device_id = device_of(request)
+        limit = cfg.screens.max_state_bytes
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > limit:
+                return JSONResponse({"error": "the screen state is too large"}, status_code=413)
+        try:
+            state = validate_state(json.loads(bytes(raw) or b"{}"))
+            svc.screens.save(user.name, device_id, state)
+        except ValueError:
+            return JSONResponse({"error": "body must be JSON"}, status_code=400)
+        except ScreenRefused as exc:
+            return JSONResponse({"error": exc.message}, status_code=exc.status)
+        return Response(status_code=204)
+
+    @app.get("/v1/me/screen")
+    async def me_screen(
+        request: Request,
+        device: str | None = Query(None),
+        have: int | None = Query(None, ge=0),
+        wait_ms: int | None = Query(None, ge=0),
+        user: UserConfig = Depends(current_user),
+    ):
+        chosen = chosen_device(user, device)
+        wait_s = min(wait_ms or 0, cfg.screens.long_poll_max_ms) / 1000.0
+        answer = await svc.screens.wait(user.name, chosen, have, wait_s, request.is_disconnected)
+        resp = JSONResponse(answer if answer is not None else {"state": None})
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.get("/v1/me/screen/frame")
+    async def me_screen_frame(
+        device: str | None = Query(None), user: UserConfig = Depends(current_user)
+    ):
+        answer = svc.screens.latest(user.name, chosen_device(user, device))
+        if answer is None:
+            raise HTTPException(404, "nothing reported yet")
+        try:
+            jpeg = await svc.screen_frames.frame(answer["state"])
+        except FrameUnavailable as exc:
+            raise HTTPException(404, str(exc)) from None
+        return Response(
+            jpeg,
+            media_type="image/jpeg",
+            headers={"Cache-Control": f"max-age={cfg.screens.frame_max_age_s}"},
+        )
+
+    @app.post("/v1/me/screen/ask", status_code=202)
+    async def me_screen_ask(request: Request, user: UserConfig = Depends(current_user)):
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "body must be JSON") from None
+        if not isinstance(body, dict):
+            raise HTTPException(400, "body must be JSON")
+        question = body.get("question") or ""
+        if not isinstance(question, str):
+            raise HTTPException(400, "question must be a string")
+        answer = svc.screens.latest(user.name, chosen_device(user, body.get("device")))
+        if answer is None:
+            raise HTTPException(404, "nothing reported yet")
+        try:
+            return svc.screen_asks.submit(user.name, answer["device"], question, answer["state"])
+        except ScreenRefused as exc:
+            raise HTTPException(exc.status, exc.message) from None
+
+    @app.get("/v1/me/screen/asks")
+    async def me_screen_asks(
+        limit: int = Query(20, ge=1, le=100),
+        after: int | None = Query(None, ge=0),
+        user: UserConfig = Depends(current_user),
+    ):
+        """Newest first; `after` is the id of the last ask seen, the list continues below it."""
+        rows = svc.db.all(
+            "SELECT * FROM screen_asks WHERE user=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",
+            [user.name, after, after or 0, limit],
+        )
+        return {"asks": [ask_view(r) for r in rows]}
+
+    @app.get("/v1/me/screen/asks/{ask_id}")
+    async def me_screen_ask_one(ask_id: int, user: UserConfig = Depends(current_user)):
+        row = svc.db.one("SELECT * FROM screen_asks WHERE id=? AND user=?", [ask_id, user.name])
+        if row is None:
+            raise HTTPException(404, "no such ask")
+        return ask_view(row)

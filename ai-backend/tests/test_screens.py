@@ -1,0 +1,422 @@
+"""What the TV shows: the screen state, the frame of it and the durable asks about it (issue #425, part A).
+
+Nothing here reaches YouTube or ffmpeg for real: the stream lookup and the frame grab are replaced by fakes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+
+import pytest
+
+from tests.test_voice_api import anon_client, as_device, pair_device
+from utubot import screens
+from utubot.screens import ScreenRefused, validate_state
+
+JPEG = b"\xff\xd8\xff\xe0fake-jpeg\xff\xd9"
+PLAYER = {
+    "screen": "player",
+    "title": "A video",
+    "video_id": "abcdefghijk",
+    "position_s": 73.4,
+    "duration_s": 600,
+    "paused": False,
+    "focused": {
+        "video_id": "abcdefghijk",
+        "title": "A video",
+        "thumbnail": "https://i.ytimg.com/vi/x/mq.jpg",
+    },
+    "visible": [{"video_id": "abcdefghijk", "title": "A video"}],
+    "at": 1700000000,
+}
+
+
+async def tv(env, name="Den TV"):
+    device_id, token = await pair_device(env, name)
+    return device_id, as_device(env, token)
+
+
+class Grabs:
+    """Stands in for ffmpeg's frame grab and yt-dlp's stream lookup; counts the calls."""
+
+    def __init__(self, monkeypatch):
+        self.frames: list[tuple[str, float]] = []
+        self.streams: list[str] = []
+        monkeypatch.setattr(screens, "grab_frame", self.grab)
+        monkeypatch.setattr(screens, "youtube_stream", self.stream)
+
+    def grab(self, source, position_s, width, timeout_s):
+        self.frames.append((source, position_s))
+        return JPEG
+
+    def stream(self, cfg, video_id):
+        self.streams.append(video_id)
+        return "https://stream.example/video.mp4"
+
+
+@pytest.fixture
+def grabs(monkeypatch):
+    return Grabs(monkeypatch)
+
+
+# ---- validation -----------------------------------------------------------------------------
+
+
+def test_state_keeps_known_fields_and_refuses_bad_ones():
+    state = validate_state({**PLAYER, "unknown": 1})
+    assert "unknown" not in state and state["screen"] == "player"
+    with pytest.raises(ScreenRefused):
+        validate_state({"screen": "nowhere"})
+    with pytest.raises(ScreenRefused):
+        validate_state({"screen": "player", "video_id": "short"})
+    with pytest.raises(ScreenRefused):
+        validate_state({"screen": "browse", "visible": [{}] * 31})
+    with pytest.raises(ScreenRefused):
+        validate_state({"screen": "player", "position_s": -1})
+
+
+# ---- device state and auth ------------------------------------------------------------------
+
+
+async def test_a_tv_posts_its_screen_and_the_user_reads_it_with_a_long_poll(env):
+    device_id, client = await tv(env)
+    assert (await client.post("/v1/device/screen", json=PLAYER)).status_code == 204
+    read = (await env.client.get("/v1/me/screen")).json()
+    assert read["device"] == device_id and read["rev"] == 1 and read["state"]["title"] == "A video"
+    assert read["age_s"] >= 0
+    # the same rev is held until the wait ends, and the wait ends with nothing new
+    started = time.monotonic()
+    held = (await env.client.get("/v1/me/screen", params={"have": 1, "wait_ms": 300})).json()
+    assert held["rev"] == 1 and time.monotonic() - started >= 0.25
+
+
+async def test_the_long_poll_wakes_when_the_tv_reports(env):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+
+    async def report_later():
+        await asyncio.sleep(0.3)
+        await client.post("/v1/device/screen", json={**PLAYER, "title": "Next"})
+
+    started = time.monotonic()
+    waiting = asyncio.create_task(
+        env.client.get("/v1/me/screen", params={"have": 1, "wait_ms": 10000})
+    )
+    await report_later()
+    answer = (await waiting).json()
+    assert answer["rev"] == 2 and answer["state"]["title"] == "Next"
+    assert time.monotonic() - started < 5
+
+
+async def test_nothing_reported_answers_a_null_state(env):
+    assert (await env.client.get("/v1/me/screen")).json() == {"state": None}
+
+
+async def test_the_device_param_picks_a_tv_and_only_the_owners_own(env):
+    first, first_client = await tv(env, "Den TV")
+    second, second_client = await tv(env, "Bed TV")
+    await first_client.post("/v1/device/screen", json={**PLAYER, "title": "Den"})
+    await second_client.post("/v1/device/screen", json={**PLAYER, "title": "Bed"})
+    assert (await env.client.get("/v1/me/screen", params={"device": first})).json()["state"][
+        "title"
+    ] == "Den"
+    assert (await env.client.get("/v1/me/screen")).json()["state"]["title"] == "Bed"
+    assert (await env.client.get("/v1/me/screen", params={"device": "nope"})).status_code == 404
+
+
+async def test_device_token_is_required_to_post_and_the_user_token_is_not_a_device(env):
+    assert (await env.client.post("/v1/device/screen", json=PLAYER)).status_code == 400
+    assert (await anon_client(env).post("/v1/device/screen", json=PLAYER)).status_code == 401
+    assert (await anon_client(env).get("/v1/me/screen")).status_code == 401
+
+
+async def test_a_tv_state_is_limited_in_size(env):
+    _, client = await tv(env)
+    env.cfg.screens.max_state_bytes = 1024
+    big = {"screen": "browse", "query": "x" * 900, "visible": [{"video_id": None, "title": "t"}]}
+    big["title"] = "y" * 600
+    assert (await client.post("/v1/device/screen", json=big)).status_code == 413
+    assert (await client.post("/v1/device/screen", json={"screen": "browse"})).status_code == 204
+
+
+async def test_history_keeps_the_last_states_per_device(env):
+    device_id, client = await tv(env)
+    env.cfg.screens.history_keep = 3
+    for n in range(5):
+        await client.post("/v1/device/screen", json={"screen": "browse", "query": str(n)})
+    history = env.svc.screens.history(device_id, 10)
+    assert [h["state"]["query"] for h in history] == ["4", "3", "2"]
+    assert env.svc.db.one("SELECT COUNT(*) n FROM screen_state")["n"] == 1
+
+
+# ---- frame ----------------------------------------------------------------------------------
+
+
+async def test_a_frame_of_the_player_is_grabbed_at_the_position(env, grabs):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+    resp = await env.client.get("/v1/me/screen/frame")
+    assert resp.status_code == 200 and resp.content == JPEG
+    assert resp.headers["content-type"] == "image/jpeg"
+    assert resp.headers["cache-control"] == "max-age=5"
+    assert grabs.streams == ["abcdefghijk"]
+    assert grabs.frames == [("https://stream.example/video.mp4", 70.0)]
+
+
+async def test_frames_of_the_same_position_come_from_the_cache(env, grabs):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+    await env.client.get("/v1/me/screen/frame")
+    await client.post("/v1/device/screen", json={**PLAYER, "position_s": 71.0})
+    assert (await env.client.get("/v1/me/screen/frame")).status_code == 200
+    assert len(grabs.frames) == 1 and len(grabs.streams) == 1
+
+
+async def test_the_frame_cache_is_least_recently_used_within_its_size(env, grabs):
+    store = env.svc.screen_frames.cache
+    store.max_bytes = 2 * len(JPEG) + 1
+    store.put("a", JPEG)
+    store.put("b", JPEG)
+    assert store.get("a") == JPEG
+    store.put("c", JPEG)
+    assert store.get("b") is None and store.get("a") == JPEG and store.get("c") == JPEG
+
+
+async def test_a_film_frame_uses_its_stream_only_on_an_allowed_host(env, grabs, monkeypatch):
+    _, client = await tv(env)
+    film = {
+        "screen": "film",
+        "film": {"id": "f1", "name": "A film", "stream_url": "http://127.0.0.1/a.mp4"},
+    }
+    await client.post("/v1/device/screen", json={**film, "position_s": 12})
+    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
+    assert grabs.frames == []
+    env.cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
+    resp = await env.client.get("/v1/me/screen/frame")
+    assert resp.status_code == 200
+    assert grabs.frames == [("http://127.0.0.1/a.mp4", 10.0)]
+    assert grabs.streams == []
+
+
+async def test_a_card_without_a_video_has_no_frame_and_a_card_with_one_has_its_thumbnail(
+    env, monkeypatch
+):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={"screen": "browse"})
+    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
+
+    async def fake_thumb(self, video_id):
+        return JPEG
+
+    monkeypatch.setattr(screens.ScreenFrames, "_thumbnail", fake_thumb)
+    await client.post(
+        "/v1/device/screen",
+        json={"screen": "browse", "focused": {"video_id": "abcdefghijk", "title": "t"}},
+    )
+    assert (await env.client.get("/v1/me/screen/frame")).content == JPEG
+
+
+async def test_a_frame_needs_a_user_token(env):
+    assert (await anon_client(env).get("/v1/me/screen/frame")).status_code == 401
+
+
+# ---- asks -----------------------------------------------------------------------------------
+
+
+async def wait_for_status(env, ask_id, *states, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        row = (await env.client.get(f"/v1/me/screen/asks/{ask_id}")).json()
+        if row["status"] in states:
+            return row
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"ask never reached {states}: {row}")
+
+
+async def test_an_ask_about_a_video_goes_queued_then_done(env, grabs, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+    seen = []
+
+    async def answer(policy, video_id, question, meta, wait_ms, *, user=None):
+        seen.append(question)
+        return {"status": "ready", "answer": "A bridge at 1:13.", "transcript_status": "ok"}
+
+    monkeypatch.setattr(env.svc.content, "ask", answer)
+    accepted = await env.client.post("/v1/me/screen/ask", json={"question": "Where is this?"})
+    assert accepted.status_code == 202
+    assert accepted.json()["status"] == "queued"
+    done = await wait_for_status(env, accepted.json()["id"], "done", "failed")
+    assert done["status"] == "done" and done["answer"].startswith("A bridge at 1:13.")
+    assert done["frame_url"].startswith("/v1/me/screen/frame?device=")
+    assert f"[Frame]({done['frame_url']})" in done["answer"]
+    assert "1:13" in seen[0] and "A video" in seen[0]
+
+
+async def test_an_empty_question_asks_what_am_i_seeing(env, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={"screen": "settings", "title": "Settings"})
+    prompts = []
+
+    async def chat(task, messages, **kwargs):
+        prompts.append(messages[-1]["content"])
+        return "A settings page."
+
+    monkeypatch.setattr(env.llm, "chat", chat, raising=False)
+    monkeypatch.setattr(env.svc.screen_asks.llm, "chat", chat)
+    ask_id = (await env.client.post("/v1/me/screen/ask", json={"question": ""})).json()["id"]
+    done = await wait_for_status(env, ask_id, "done", "failed")
+    assert done["status"] == "done" and done["answer"] == "A settings page."
+    assert screens.WHAT_IS_ON_SCREEN in prompts[0]
+
+
+async def test_a_screen_without_a_video_is_answered_with_the_summary_model(env, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={"screen": "search", "query": "jazz"})
+    calls = []
+
+    async def chat(task, messages, **kwargs):
+        calls.append((task, messages[-1]["content"], kwargs.get("model")))
+        return "Results for jazz."
+
+    monkeypatch.setattr(env.svc.screen_asks.llm, "chat", chat)
+    ask_id = (await env.client.post("/v1/me/screen/ask", json={"question": "what?"})).json()["id"]
+    done = await wait_for_status(env, ask_id, "done", "failed")
+    assert done["answer"] == "Results for jazz."
+    assert '"query": "jazz"' in calls[0][1]
+    assert calls[0][0] is env.cfg.llm.summary
+
+
+async def test_a_failed_answer_is_recorded_with_a_safe_error(env, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={"screen": "browse"})
+
+    async def boom(task, messages, **kwargs):
+        raise RuntimeError("https://secret.example/token=abc")
+
+    monkeypatch.setattr(env.svc.screen_asks.llm, "chat", boom)
+    ask_id = (await env.client.post("/v1/me/screen/ask", json={"question": "q"})).json()["id"]
+    failed = await wait_for_status(env, ask_id, "done", "failed")
+    assert failed["status"] == "failed" and failed["error"] == screens.ASK_FAILED_TEXT
+    assert "secret.example" not in json.dumps(failed)
+
+
+async def test_an_ask_that_takes_too_long_fails(env, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={"screen": "browse"})
+    env.cfg.screens.ask_timeout_s = 0.2
+
+    async def slow(task, messages, **kwargs):
+        await asyncio.sleep(5)
+        return "late"
+
+    monkeypatch.setattr(env.svc.screen_asks.llm, "chat", slow)
+    ask_id = (await env.client.post("/v1/me/screen/ask", json={"question": "q"})).json()["id"]
+    failed = await wait_for_status(env, ask_id, "done", "failed", seconds=5)
+    assert failed["status"] == "failed" and failed["error"] == screens.ASK_TOO_LONG
+
+
+async def test_the_state_is_stored_with_the_ask_before_any_work(env, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={"screen": "browse", "query": "before"})
+
+    async def hold(self, ask_id):
+        return None
+
+    monkeypatch.setattr(env.svc.screen_asks, "run_one", hold.__get__(env.svc.screen_asks))
+    ask_id = (await env.client.post("/v1/me/screen/ask", json={"question": "q"})).json()["id"]
+    await client.post("/v1/device/screen", json={"screen": "browse", "query": "after"})
+    row = env.svc.db.one("SELECT screen, status FROM screen_asks WHERE id=?", [int(ask_id)])
+    assert row["status"] == "queued" and json.loads(row["screen"])["query"] == "before"
+
+
+async def test_asks_are_listed_newest_first_with_a_cursor(env):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={"screen": "browse"})
+    ids = [
+        (await env.client.post("/v1/me/screen/ask", json={"question": f"q{n}"})).json()["id"]
+        for n in range(3)
+    ]
+    listed = (await env.client.get("/v1/me/screen/asks", params={"limit": 2})).json()["asks"]
+    assert [a["id"] for a in listed] == [ids[2], ids[1]]
+    more = (await env.client.get("/v1/me/screen/asks", params={"after": ids[1]})).json()["asks"]
+    assert [a["id"] for a in more] == [ids[0]]
+    assert (await env.client.get(f"/v1/me/screen/asks/{ids[0]}")).json()["question"] == "q0"
+    assert (await env.client.get("/v1/me/screen/asks/999")).status_code == 404
+
+
+async def test_another_user_cannot_read_an_ask(env):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={"screen": "browse"})
+    ask_id = (await env.client.post("/v1/me/screen/ask", json={"question": "q"})).json()["id"]
+    from tests.conftest import OTHER_TOKEN
+
+    other = anon_client(env)
+    other.headers["Authorization"] = f"Bearer {OTHER_TOKEN}"
+    assert (await other.get(f"/v1/me/screen/asks/{ask_id}")).status_code == 404
+
+
+async def test_an_ask_is_refused_when_too_long_or_when_no_tv_reported(env):
+    assert (await env.client.post("/v1/me/screen/ask", json={"question": "q"})).status_code == 404
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={"screen": "browse"})
+    env.cfg.screens.ask_max_question_chars = 5
+    assert (
+        await env.client.post("/v1/me/screen/ask", json={"question": "far too long"})
+    ).status_code == 400
+
+
+async def test_asks_still_working_at_a_restart_are_queued_again(env, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={"screen": "browse"})
+    svc = env.svc
+
+    async def hold(ask_id):
+        return None
+
+    monkeypatch.setattr(svc.screen_asks, "run_one", hold)
+    ask_id = int((await env.client.post("/v1/me/screen/ask", json={"question": "q"})).json()["id"])
+    svc.db.execute("UPDATE screen_asks SET status='working', updated_at=0 WHERE id=?", [ask_id])
+    svc.db.execute(
+        "INSERT INTO screen_asks(user,device_id,question,status,screen,created_at,updated_at)"
+        " VALUES('owner','d','fresh','working','{}',?,?)",
+        [time.time(), time.time()],
+    )
+    assert svc.screen_asks.requeue_stale() == 1
+    assert svc.db.one("SELECT status FROM screen_asks WHERE id=?", [ask_id])["status"] == "queued"
+    assert (
+        svc.db.one("SELECT status FROM screen_asks WHERE question='fresh'")["status"] == "working"
+    )
+
+    monkeypatch.undo()
+    monkeypatch.setattr(svc.screen_asks.llm, "chat", _chat("Answered after restart."))
+    await svc.screen_asks.stop()
+    svc.screen_asks.start()
+    done = await wait_for_status(env, ask_id, "done", "failed")
+    assert done["status"] == "done" and done["answer"].startswith("Answered after restart.")
+
+
+def _chat(text):
+    async def chat(task, messages, **kwargs):
+        return text
+
+    return chat
+
+
+async def test_the_one_done_when_path(env, grabs, monkeypatch):
+    """Post a state as a device, read it as the owner with a long poll, get a frame, and an ask goes queued -> done."""
+    _, client = await tv(env)
+    assert (await client.post("/v1/device/screen", json=PLAYER)).status_code == 204
+    assert (await env.client.get("/v1/me/screen")).json()["state"]["video_id"] == "abcdefghijk"
+    assert (await env.client.get("/v1/me/screen/frame")).content == JPEG
+
+    async def answer(policy, video_id, question, meta, wait_ms, *, user=None):
+        return {"status": "ready", "answer": "Done.", "transcript_status": "ok"}
+
+    monkeypatch.setattr(env.svc.content, "ask", answer)
+    queued = (await env.client.post("/v1/me/screen/ask", json={"question": "?"})).json()
+    assert queued["status"] == "queued"
+    done = await wait_for_status(env, queued["id"], "done")
+    assert done["answer"].startswith("Done.")
