@@ -109,6 +109,7 @@ from .prompts import (
     PromptStore,
     validate_prompt_set,
 )
+from .screens import ScreenAsks, ScreenFrames, ScreenStore, install_screen_routes
 from .secretstore import SecretStore, SecretsUnavailable
 from .security import (
     CLIENT_HEADER,
@@ -268,6 +269,9 @@ class Services:
     user_providers: UserProviders
     device_reports: Any = None
     device_settings: Any = None
+    screens: Any = None
+    screen_frames: Any = None
+    screen_asks: Any = None
     autocuts: Any = None
     secrets: Any = None
     stremio_transport: Any = None
@@ -374,6 +378,7 @@ def build_services(
         user_providers=user_providers,
         secrets=secret_store,
         device_reports=DeviceReports(cfg.reports, db),
+        screens=ScreenStore(cfg, db),
         stremio_transport=stremio_transport,
         stremio_resolver=stremio_resolver,
     )
@@ -473,6 +478,7 @@ def create_app(
             logging.getLogger(__name__).exception("recording the deploy failed")
         svc.jobs.start()
         svc.cuts.start()
+        svc.screen_asks.start()
         asyncio.create_task(svc.batch.prune())
         library_task = asyncio.create_task(FilmsLibrary(svc).run())
         if cfg.models.refresh_interval_s > 0:
@@ -480,6 +486,7 @@ def create_app(
         yield
         library_task.cancel()
         await asyncio.gather(library_task, return_exceptions=True)
+        await svc.screen_asks.stop()
         await svc.cuts.stop()
         await svc.jobs.stop()
         await svc.assessor.drain()
@@ -2076,6 +2083,8 @@ def create_app(
     svc.device_settings = DeviceSettings(cfg, svc.db, svc.auth, svc.settings, default_schema())
     svc.device_settings.secrets = svc.secrets
     svc.autocuts = AutoCuts(svc)
+    svc.screen_frames = ScreenFrames(cfg, svc.gate, svc.screens)
+    svc.screen_asks = ScreenAsks(cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm)
     deps = Deps(
         svc=svc,
         current_user=current_user,
@@ -2094,6 +2103,7 @@ def create_app(
     install_voice_routes(app, deps)
     install_settings_routes(app, deps)
     install_report_routes(app, deps)
+    install_screen_routes(app, deps)
     install_film_routes(app, deps)
     install_stremio_routes(app, deps)
     install_film_state_routes(app, deps)

@@ -282,6 +282,19 @@ CREATE INDEX IF NOT EXISTS film_states_seq ON film_states(user, seq);
 CREATE TABLE IF NOT EXISTS user_usage(
    user TEXT NOT NULL, day TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, day));
+CREATE TABLE IF NOT EXISTS screen_state(
+  device_id TEXT PRIMARY KEY, user TEXT NOT NULL, rev INTEGER NOT NULL, received_at REAL NOT NULL,
+  body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS screen_state_user ON screen_state(user, received_at DESC);
+CREATE TABLE IF NOT EXISTS screen_history(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, user TEXT NOT NULL, rev INTEGER NOT NULL,
+  received_at REAL NOT NULL, body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS screen_history_device ON screen_history(device_id, id);
+CREATE TABLE IF NOT EXISTS screen_asks(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, device_id TEXT NOT NULL, question TEXT NOT NULL,
+  status TEXT NOT NULL, screen TEXT NOT NULL, answer TEXT, error TEXT, frame_url TEXT,
+  created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS screen_asks_user ON screen_asks(user, created_at DESC);
 """
 
 JOB_COLUMNS = {

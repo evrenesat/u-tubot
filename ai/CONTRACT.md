@@ -541,6 +541,8 @@ contract is built for both. Exceptions, each with its reason:
 - Voice control (consent, history, the live socket, the Talk page): TV app, phone page and phone app first; the extension's intended
   role (the playing tab as a screen, a Talk button in the panel) waits for the background-socket check of the plan's checkpoint 12,
   and until then its row `voice-control` in the parity matrix is the exception. The live server is the plan's `realtime/`.
+- What the TV shows (`POST /v1/device/screen`, `GET /v1/me/screen`, the frame and the asks): TV and phone only. The extension has no
+  TV player to report and nothing on its page is a screen the owner asks about; its row `screen-state` is in the plan's parity matrix.
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
 - Update interval and development mode (offering the install at once when idle): TV only, the extension is updated by Firefox.
 - "What's new" after an app update: TV only (the extension's own version history is the add-on's). The two lists of `GET /v1/changelog`
@@ -1481,6 +1483,52 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
 - The TV sends (`ReportUploader`) only while nothing plays: a minute after the app starts, 30 s after the player closes and every 6 hours,
   with a doubling wait (1 min up to 1 h) after a failure; what the server confirmed is deleted on the TV. Clients: TV only; the browser
   extension has no player to log (`ai/BROWSER_EXTENSION_PLAN.md`, parity matrix).
+
+### Screen state, frame and asks (addendum, 2026-12-01, issue 425 part A)
+
+What the owner's TV shows, a picture of it and questions about it. Settings in `[screens]` (`docs/server.md`). Built in
+`src/utubot/screens.py`.
+
+- `POST /v1/device/screen` (paired TV token only; a browser session or config token is refused with 400) with the screen as JSON:
+  `screen` one of `browse|search|channel|player|film|settings|other` (required), `title`, `video_id`, `film` `{id,name,stream_url}`,
+  `position_s`, `duration_s`, `paused`, `focused` `{video_id,title,thumbnail}`, `query`, `visible` (at most 30 `{video_id,title}`),
+  `at`. Unknown keys are dropped; a bad value is 400. Above `[screens] max_state_bytes` (32 KiB) it is 413. Answers 204.
+  The latest state per device is one row (overwritten), and the last `history_keep` (50) per device are kept for history.
+- `/v1/me/screen*` accept a user token, a browser session or the user's own paired device token (same user only: a device sees
+  its owner's data and never another user's). `position_s`, `duration_s` and `at` must be finite numbers from 0 to 10^10, else 400.
+- `GET /v1/me/screen?device=&have=<rev>&wait_ms=<=25000` (user token or browser session) -> `{"rev","device","age_s","state"}` for the
+  user's most recent TV, or the named one of theirs (404 for a device that is not theirs). Long poll: held until `rev` differs from
+  `have` or the wait ends (the answer is then the same rev). `{"state":null}` when nothing was reported. `no-store`.
+- `GET /v1/me/screen/frame?device=` -> a JPEG of what is on screen, `Cache-Control: max-age=5`:
+  - `player` with a `video_id`: the stream address through yt-dlp (`YoutubeGate.run`, class `media`, paced like every YouTube request),
+    one frame at `position_s` rounded down to 5 s, scaled to `[screens] frame_width` (1280) px by ffmpeg.
+  - `film` with a `stream_url`: the first `[screens] frame_film_max_bytes` (256 MiB) of that address are downloaded to a scratch file
+    with the film download's guarded client (host rule `[cuts.watched] film_stream_hosts`, the public-address rule otherwise; the
+    address is pinned and every redirect hop is checked) and ffmpeg reads only that local file. A playlist (HLS or DASH, by path,
+    content type or first bytes) is refused (404). Only the first `frame_film_max_bytes` of the stream are read, so a position beyond
+    that (or an MP4 with its index at the end) returns 404. The head is kept on disk per address (`frame_film_cache_files` 4,
+    `frame_film_cache_bytes` 1 GiB, least recently used evicted) and one frame is given up after `frame_total_timeout_s` (180 s).
+    ffmpeg opens it with `-protocol_whitelist file -format_whitelist mov,matroska,mpegts,avi`; a YouTube stream gets no `file` protocol.
+  - any other screen with a `focused.video_id`: that card's YouTube thumbnail.
+  - anything else, or a frame that cannot be grabbed: 404 with a fixed reason. Offline: 404.
+  Frames are cached by source and position bucket, least recently used first, in at most `frame_cache_mb` (64) MB; a hit runs no
+  ffmpeg and no yt-dlp. Concurrent misses of one key share one run, and at most `frame_max_concurrent` (2) ffmpeg runs go at once;
+  the YouTube gate is held only for the stream lookup.
+- `POST /v1/me/screen/ask` `{"question","device"?}` -> `202 {"id","status":"queued"}`. The screen state the owner's latest TV reported
+  is stored with the question before any work. An empty question means "What am I seeing?" (what is on screen, who or what, and one
+  useful fact). Longer than `ask_max_question_chars` (1000) is 400; no TV reported is 404.
+- The worker answers each queued ask (`ask_workers`, 1), with the user's own upstream bound as for other calls, at most `ask_timeout_s`:
+  - a video on screen: the video ask path (`ContentService.ask`, the transcript and the answer model), with the position and the
+    title added to the question;
+  - any other screen: the summary model with the screen JSON as context.
+  The answer is plain Markdown, cut to `ask_max_chars`, and ends with a link to the frame used (`[Frame](/v1/me/screen/frame?device=...)`)
+  when the screen has a picture. States: `queued|working|done|failed`, with `error` on a failure (a fixed, public message).
+- `GET /v1/me/screen/asks?limit=<=100&after=<id>` -> `{"asks":[...]}` newest first; `after` is the id of the last one seen.
+  `GET /v1/me/screen/asks/{id}` -> one ask: `id`, `status`, `question`, `answer`, `error`, `frame_url`, `device`, `created_at`,
+  `updated_at`. An ask of another user is 404.
+- Restart: every ask left `working` is queued again at start (this process is the only worker) (their answer is cleared). Asks finished
+  for longer than `ask_keep_days` (7) are deleted at start.
+- Tables `screen_state`, `screen_history`, `screen_asks` (additive; see `db.py`). Clients: TV and phone; see "Clients".
 
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
 

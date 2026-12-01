@@ -269,6 +269,26 @@ max_tokens = 2000
 # max_bytes_per_user = 52428800    # the oldest are dropped past this
 # max_report_bytes = 2097152       # one report, compressed and unpacked
 
+# [screens]                       # what the TV shows: state, frame and asks about it
+# max_state_bytes = 32768         # one state report, refused past this size
+# history_keep = 50               # states kept per device for history
+# long_poll_max_ms = 25000
+# frame_width = 1280              # a frame grabbed from a video or film
+# frame_max_age_s = 5
+# frame_cache_mb = 64             # the frame cache, least recently used first
+# frame_position_step_s = 5       # frames are cached per source and position rounded to this
+# frame_timeout_s = 120.0
+# frame_total_timeout_s = 180.0     # one frame, download included, is given up after this
+# frame_film_cache_files = 4      # downloaded film heads kept on disk
+# frame_film_cache_bytes = 1073741824
+# frame_max_concurrent = 2        # ffmpeg frame grabs at once
+# frame_film_max_bytes = 268435456  # a film frame is read from the first this many bytes of the stream
+# ask_timeout_s = 300.0           # one ask fails past this
+# ask_workers = 1
+# ask_keep_days = 7
+# ask_max_chars = 4000            # an answer is cut to this
+# ask_max_question_chars = 1000
+
 # [films]
 # subtitles_url = "https://opensubtitles-v3.strem.io"
 # download_hosts = []             # hosts subtitle files may come from even at a private address (an add-on on the LAN)

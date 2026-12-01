@@ -517,6 +517,42 @@ class ReportsConfig(BaseModel):
     max_report_bytes: int = Field(2 * 1024 * 1024, ge=1024)
 
 
+class ScreensConfig(BaseModel):
+    """What the TV shows (`POST /v1/device/screen`, `GET /v1/me/screen`), its frame and the asks about it.
+
+    See `ai/CONTRACT.md` ("Screen state, frame and asks").
+    """
+
+    # one state, refused past this size
+    max_state_bytes: int = Field(32 * 1024, ge=1024)
+    # the last states kept per device for history
+    history_keep: int = Field(50, ge=1)
+    long_poll_max_ms: int = Field(25000, ge=0)
+    # a frame grabbed from a video or film, scaled to this width
+    frame_width: int = Field(1280, ge=160)
+    # frames are reused for this many seconds (Cache-Control max-age) and the cache holds at most this many MB
+    frame_max_age_s: int = Field(5, ge=0)
+    frame_cache_mb: int = Field(64, ge=1)
+    # the position of a frame is rounded to this many seconds for the cache key
+    frame_position_step_s: int = Field(5, ge=1)
+    frame_timeout_s: float = Field(120.0, gt=0)
+    # at most this many frame grabs (ffmpeg runs) at once
+    frame_max_concurrent: int = Field(2, ge=1)
+    # one frame (download, lookup and grab together) is given up after this long
+    frame_total_timeout_s: float = Field(180.0, gt=0)
+    # downloaded film heads kept on disk (under the data dir) for later positions: at most this many files and bytes
+    frame_film_cache_files: int = Field(4, ge=1)
+    frame_film_cache_bytes: int = Field(1024**3, ge=1024)
+    # a film frame is grabbed from the first this many bytes of the stream, downloaded to a scratch file
+    frame_film_max_bytes: int = Field(256 * 1024**2, ge=1024)
+    # an ask fails past this; every ask left `working` is queued again when the server starts
+    ask_timeout_s: float = Field(300.0, gt=0)
+    ask_workers: int = Field(1, ge=1)
+    ask_keep_days: int = Field(7, ge=1)
+    ask_max_chars: int = Field(4000, ge=200)
+    ask_max_question_chars: int = Field(1000, ge=1)
+
+
 class StremioConfig(BaseModel):
     """The two Stremio endpoints (one host, `api.strem.io`) the server reaches for a films library import.
 
@@ -1274,6 +1310,7 @@ class Config(BaseModel):
     cuts: CutsConfig = Field(default_factory=CutsConfig)
     films: FilmsConfig = Field(default_factory=FilmsConfig)
     reports: ReportsConfig = Field(default_factory=ReportsConfig)
+    screens: ScreensConfig = Field(default_factory=ScreensConfig)
     classes: ClassesConfig = Field(default_factory=ClassesConfig)
     speech: SpeechConfig = Field(default_factory=SpeechConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
