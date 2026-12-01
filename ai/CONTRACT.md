@@ -1606,15 +1606,15 @@ All routes take a user token or browser session (a state-changing call from a se
 - `POST /v1/me/research` also takes `parent_id` (the user's own task; 404 otherwise) and `session_id` (400 when it is not the parent's session);
   a follow-up joins its parent's session whatever the TV shows, is never answered from the cache of the same words, and its planner and writer
   get the thread so far (`followup_depth` 4 answers: question, spoken, start of the article; at most `followup_context_chars`).
-  `202` also returns `mode_reason` and `session_id`.
-- `GET /v1/me/research/sessions?limit=&before=` -> `{"items":[{"id","subject_kind","subject_id","title","thumbnail","count","last_question",
+  `202` also returns `mode_reason` and `session_id`. `session_id` without `parent_id` is 400. `utc_offset_min` (minutes east of UTC, default 0) sets the day of the `other` session.
+- `GET /v1/me/research/sessions?limit=&before=` (newest `updated_at` first; `before` is the `next` of the previous page) -> `{"next","items":[{"id","subject_kind","subject_id","title","thumbnail","count","last_question",
   "created_at","updated_at"}]}` newest first; `GET /v1/me/research/sessions/{id}` -> the session with `tasks` as a tree (`id`, `parent_id`, `question`,
   `mode`, `status`, `error`, `created_at`, `spoken`, `document_title`, `children`); failed and working tasks are in it. `GET /v1/me/research` still works
   (items add `session_id`).
 - Server speech: after the answer is stored, a background job sends `spoken` sentence by sentence to `[research] tts_url` (OpenAI-compatible
   `POST {tts_url}/audio/speech` with `{model,input,voice,response_format:"mp3",speed}`, bearer key from `tts_key_file`, one retry after
-  `tts_retry_wait_s` on 429) and joins the MP3 pieces; the file is kept under `<data_dir>/research-speech/<id>.mp3` and deleted with the task.
-  `GET /v1/me/research/{id}/speech` -> `audio/mpeg`, 404 until `speech` is `ready`. The service is English only. Config only for now (`tts_*`).
+  `tts_retry_wait_s` on 429; one request at a time) and joins the MP3 pieces without their ID3 tags and Xing/Info frames; a cached answer copies the file; a voice interrupted by a restart is made again at start; the file is kept under `<data_dir>/research-speech/<id>.mp3` and deleted with the task.
+  `GET /v1/me/research/{id}/speech` -> `audio/mpeg`, 404 until `speech` is `ready`. The service is English only. Off by default (`tts_enabled`, `tts_url` empty): the server's own config turns it on; the page then uses `UtubotNative.speak`.
 - Page: `/phone/?theme=auto|light|dark` (default auto; auto follows `prefers-color-scheme` live); routes `#/r/<id>` (document view, opened
   automatically when a research the page started finishes) and `#/s/<id>` (session thread). The page plays the server speech with an `<audio>` element
   (CSP `media-src 'self'`) and falls back to `UtubotNative.speak(spoken)` only when the server speech fails; a new question calls `stopSpeaking()`.

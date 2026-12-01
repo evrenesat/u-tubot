@@ -51,8 +51,11 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
         device = chosen_device(user, body.get("device"))
         parent = _id_field(body, "parent_id")
         session = _id_field(body, "session_id")
+        offset = body.get("utc_offset_min", 0)
+        if isinstance(offset, bool) or not isinstance(offset, int):
+            raise HTTPException(400, "utc_offset_min must be a whole number of minutes")
         try:
-            return svc.research.submit(user.name, question, mode, device, parent, session)
+            return svc.research.submit(user.name, question, mode, device, parent, session, offset)
         except ResearchRefused as exc:
             raise HTTPException(exc.status, exc.message) from None
 
@@ -67,10 +70,13 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
     @app.get("/v1/me/research/sessions")
     async def research_sessions(
         limit: int = Query(20, ge=1, le=cfg.research.history_max),
-        before: int | None = Query(None, ge=0),
+        before: str | None = Query(None, max_length=64),
         user: UserConfig = Depends(current_user),
     ):
-        return {"items": svc.research.sessions.listing(user.name, limit, before)}
+        try:
+            return svc.research.sessions.page(user.name, limit, before)
+        except ValueError:
+            raise HTTPException(400, "before must be the next value of an earlier page") from None
 
     @app.get("/v1/me/research/sessions/{session_id}")
     async def research_session(session_id: int, user: UserConfig = Depends(current_user)):

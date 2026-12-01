@@ -21,6 +21,7 @@ from utubot.research import (
     extract_page,
     resolve_mode,
     validate_answer,
+    validate_document,
 )
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
@@ -80,6 +81,8 @@ class World:
         self.speech: list[dict] = []
         self.speech_codes: list[int] = []
         env.svc.research.speech_transport = httpx.MockTransport(self.handle_speech)
+        env.svc.cfg.research.tts_enabled = True
+        env.svc.cfg.research.tts_url = "http://tts.example:8789/v1"
         env.svc.cfg.research.tts_retry_wait_s = 0
         env.svc.cfg.research.tts_key_file = str(env.svc.cfg.data_dir / "tts.key")
         (env.svc.cfg.data_dir / "tts.key").write_text("secret-key\n")
@@ -1310,3 +1313,170 @@ def test_the_additive_migration_adds_the_session_columns_to_an_old_table(tmp_pat
     cols = {r["name"] for r in db.all("PRAGMA table_info(research_tasks)")}
     assert {"session_id", "parent_id", "mode_reason", "raw_question", "speech_state"} <= cols
     assert db.all("SELECT * FROM research_sessions") == []
+
+
+# ---- review fixes --------------------------------------------------------------------------------
+
+
+def test_no_personal_host_is_a_default_and_speech_is_off_until_configured():
+    rc = ResearchConfig()
+    assert (rc.tts_url, rc.tts_key_file, rc.tts_enabled) == ("", "", False)
+
+
+async def test_speech_is_skipped_when_disabled_or_the_url_is_empty(env, world):
+    for enabled, url in ((False, "http://tts.example/v1"), (True, "")):
+        env.svc.cfg.research.tts_enabled, env.svc.cfg.research.tts_url = enabled, url
+        task = (await ask(env, f"quick: off {enabled}{url}"))["id"]
+        view = await finished(env, task)
+        await asyncio.sleep(0.1)
+        view = (await env.client.get(f"/v1/me/research/{task}")).json()
+        assert view["speech"] == "none" and view["status"] == "done"
+    assert world.speech == []
+
+
+async def test_a_voice_interrupted_by_a_restart_is_made_again_or_marked_failed(env, world):
+    done = await finished(env, (await ask(env, "quick: restart one"))["id"])
+    await speech_ready(env, done["id"])
+    db = env.svc.db
+    db.execute("UPDATE research_tasks SET speech_state='pending' WHERE id=?", [int(done["id"])])
+    other = await finished(env, (await ask(env, "quick: restart two"))["id"])
+    await speech_ready(env, other["id"])
+    db.execute(
+        "UPDATE research_tasks SET speech_state='pending', answer=NULL WHERE id=?",
+        [int(other["id"])],
+    )
+    world.speech.clear()
+    env.svc.research.resume_speech()
+    again = await speech_ready(env, done["id"])
+    assert again["speech"] == "ready" and world.speech
+    broken = (await env.client.get(f"/v1/me/research/{other['id']}")).json()
+    assert broken["speech"] == "failed"
+    env.svc.cfg.research.tts_enabled = False
+    db.execute("UPDATE research_tasks SET speech_state='pending' WHERE id=?", [int(done["id"])])
+    env.svc.research.resume_speech()
+    assert (await env.client.get(f"/v1/me/research/{done['id']}")).json()["speech"] == "failed"
+
+
+async def test_sessions_are_ordered_by_last_activity_and_paged_with_a_cursor(env, world):
+    ids = []
+    for state in (VIDEO_A, VIDEO_B, BROWSE):
+        await with_tv(env, state)
+        ids.append((await ask(env, "q"))["session_id"])
+    await with_tv(env, VIDEO_A)
+    await ask(env, "again")
+    first = (await env.client.get("/v1/me/research/sessions", params={"limit": 2})).json()
+    assert [s["id"] for s in first["items"]] == [ids[0], ids[2]] and first["next"]
+    rest = (
+        await env.client.get(
+            "/v1/me/research/sessions", params={"limit": 2, "before": first["next"]}
+        )
+    ).json()
+    assert [s["id"] for s in rest["items"]] == [ids[1]] and rest["next"] is None
+    bad = await env.client.get("/v1/me/research/sessions", params={"before": "x"})
+    assert bad.status_code == 400
+
+
+def test_document_pictures_become_the_canonical_listed_address():
+    found = Found([Source("S", PAGE_URL)], {"https://img.example/a.png": ("c", PAGE_URL)})
+    doc = {"title": "T", "markdown": "Lead [1].\n\n![x](https://IMG.example/a.png/)"}
+    ok, problems = validate_document(doc, ResearchConfig(), found, 1)
+    assert problems == [] and "![x](https://img.example/a.png)" in ok["markdown"]
+
+
+def test_plain_text_with_a_less_than_sign_is_not_html():
+    found = Found()
+    for text in ("a < b and c > d", "5 <3", "x<-y"):
+        assert validate_document({"title": "T", "markdown": text}, ResearchConfig(), found, 0)[0]
+    for text in ("<b>x</b>", "<script src=a>", "a <br/> b", "<!-- c -->", "<img src=x>"):
+        assert (
+            validate_document({"title": "T", "markdown": text}, ResearchConfig(), found, 0)[0]
+            is None
+        )
+
+
+async def test_every_document_picture_is_in_the_proxy_allow_list(env, world):
+    task = (await ask(env, "quick: pictures"))["id"]
+    await finished(env, task)
+    got = await env.client.get("/v1/me/research/image", params={"u": IMG_URL})
+    assert got.status_code == 200
+
+
+async def test_the_tts_service_gets_one_request_at_a_time_and_a_cached_voice_is_copied(env, world):
+    live = peak = 0
+
+    class Slow(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            nonlocal live, peak
+            live += 1
+            peak = max(peak, live)
+            await asyncio.sleep(0.05)
+            live -= 1
+            return httpx.Response(200, content=b"MP3[x]")
+
+    env.svc.research.speech_transport = Slow()
+    tasks = [(await ask(env, f"quick: gate {n}"))["id"] for n in range(3)]
+    for task in tasks:
+        await speech_ready(env, task, 10)
+    assert peak == 1
+    env.svc.research.speech_transport = httpx.MockTransport(world.handle_speech)
+    first = (await ask(env, "who built this?", mode="quick"))["id"]
+    await speech_ready(env, first)
+    seen = len(world.speech)
+    second = (await ask(env, "who built this?", mode="quick"))["id"]
+    view = await finished(env, second)
+    assert view["cached"] and view["speech"] == "ready" and len(world.speech) == seen
+    a = await env.client.get(f"/v1/me/research/{first}/speech")
+    b = await env.client.get(f"/v1/me/research/{second}/speech")
+    assert a.content == b.content
+
+
+def _frame(fill=b"\x00", size=417):
+    return b"\xff\xfb\x90\x64" + fill * (size - 4)
+
+
+def test_mp3_pieces_are_joined_without_tags_or_info_frames():
+    from utubot.research_speech import clean_mp3, join_mp3
+
+    tag = b"ID3\x04\x00\x00\x00\x00\x00\x0a" + b"T" * 10
+    info = b"\xff\xfb\x90\x64" + b"\x00" * 32 + b"Xing" + b"\x00" * (417 - 40)
+    one = tag + info + _frame(b"\x01") + _frame(b"\x02")
+    two = tag + _frame(b"\x03")
+    three = b"\xff\xfb\x90\x64" + b"\x00" * 32 + b"Info" + b"\x00" * (417 - 40) + _frame(b"\x04")
+    joined = join_mp3([one, two, three])
+    assert joined == _frame(b"\x01") + _frame(b"\x02") + _frame(b"\x03") + _frame(b"\x04")
+    assert b"ID3" not in joined and b"Xing" not in joined and b"Info" not in joined
+    assert clean_mp3(_frame(b"\x05")) == _frame(b"\x05")
+    assert clean_mp3(b"not mp3 at all") == b"not mp3 at all"
+
+
+async def test_the_speech_file_has_no_tags_between_the_sentences(env, world):
+    tag = b"ID3\x04\x00\x00\x00\x00\x00\x04abcd"
+
+    def handle(request):
+        return httpx.Response(200, content=tag + _frame(b"\x07"))
+
+    env.svc.research.speech_transport = httpx.MockTransport(handle)
+    world.replies = [json.dumps({**GOOD, "spoken": "One. Two."})]
+    task = (await ask(env, "quick: tags"))["id"]
+    await speech_ready(env, task)
+    got = await env.client.get(f"/v1/me/research/{task}/speech")
+    assert got.content == _frame(b"\x07") * 2
+
+
+def test_the_other_session_follows_the_users_time_zone():
+    from utubot.research_sessions import subject_of
+
+    late = 1_700_000_000.0 + 3600 * 3
+    assert subject_of({}, late)[2] == subject_of({}, late, 0)[2]
+    assert subject_of({}, late, 14 * 60)[2] != subject_of({}, late, -14 * 60)[2]
+
+
+async def test_an_offset_is_validated_and_a_session_id_alone_is_refused(env, world):
+    for body in (
+        {"question": "q", "session_id": 1},
+        {"question": "q", "utc_offset_min": 5000},
+        {"question": "q", "utc_offset_min": "x"},
+    ):
+        assert (await env.client.post("/v1/me/research", json=body)).status_code == 400, body
+    ok = await env.client.post("/v1/me/research", json={"question": "q", "utc_offset_min": 120})
+    assert ok.status_code == 202

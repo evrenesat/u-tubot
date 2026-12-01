@@ -23,6 +23,7 @@ const app = {
   toggle: ACCURATE,
   current: null,
   sessions: [],
+  sessionsNext: null,
   session: null,
   collapsed: new Set(),
   speech: {},
@@ -145,7 +146,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null) 
   }
   let accepted;
   try {
-    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined } });
+    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset() } });
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
     app.current = { id: null, question: text || "What am I seeing?", mode: "accurate", status: "failed", error: err.message, steps: [], answer: null, speak: false };
@@ -278,9 +279,13 @@ function home() {
   applyRoute();
 }
 
-async function loadHistory() {
+async function loadHistory(more = false) {
   try {
-    app.sessions = (await api("/v1/me/research/sessions", { query: { limit: HISTORY_LIMIT } })).items;
+    const query = { limit: HISTORY_LIMIT };
+    if (more && app.sessionsNext) query.before = app.sessionsNext;
+    const page = await api("/v1/me/research/sessions", { query });
+    app.sessions = more ? [...app.sessions, ...page.items] : page.items;
+    app.sessionsNext = page.next;
   } catch {
     return;
   }
@@ -417,6 +422,7 @@ function renderHistory() {
         ),
       ),
     ),
+    app.sessionsNext ? h("button", { class: "linklike more", type: "button", onclick: () => loadHistory(true) }, "Show more") : null,
   );
 }
 

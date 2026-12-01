@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import re
+import shutil
 import time
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -95,6 +96,7 @@ FAILED_TEXT = "the research could not be completed"
 TOO_LONG_TEXT = "the research took too long"
 MODEL_DOWN_TEXT = "the answer model did not respond"
 FALLBACK_KEY = "fallback"
+MAX_UTC_OFFSET_MIN = 14 * 60
 SPEECH_DIR = "research-speech"
 SPEECH_PENDING = "pending"
 SPEECH_READY = "ready"
@@ -102,7 +104,7 @@ SPEECH_FAILED = "failed"
 SUMMARY_CHARS = 500
 DOCUMENT_KEY = "document"
 HERO_FRAME = "frame"
-HTML_RE = re.compile(r"<\s*[A-Za-z/!?]")
+HTML_RE = re.compile(r"</?[A-Za-z][^<>]*>|<!--|<![A-Za-z]|<\?")
 MD_IMAGE_RE = re.compile(r"!\[([^\]\n]*)\]\(([^)\s]*)\)")
 HEADING_RE = re.compile(r"^#{1,6}\s")
 SECTION_HEADING = "## "
@@ -558,11 +560,15 @@ def validate_document(
     for number in sorted({int(n) for n in CITATION_RE.findall(MD_IMAGE_RE.sub("", markdown))}):
         if not 1 <= number <= link_count:
             problems.append(f"document citation [{number}] has no links item")
-    allowed = found.image_urls()
+    canonical = {norm_url(u): u for u in found.images}
     for _caption, url in MD_IMAGE_RE.findall(markdown):
-        if norm_url(url) not in allowed:
+        if norm_url(url) not in canonical:
             problems.append("document pictures must be one of the listed image urls")
             break
+    else:
+        markdown = MD_IMAGE_RE.sub(
+            lambda m: f"![{m.group(1)}]({canonical[norm_url(m.group(2))]})", markdown
+        )
     title = _text(raw.get("title"), TITLE_MAX_CHARS)
     if title is None:
         problems.append("document.title must be a non-empty string")
@@ -917,6 +923,7 @@ class ResearchService:
         self.sessions = SessionStore(db, clock)
         self._tasks: list[asyncio.Task] = []
         self._speech_jobs: set[asyncio.Task] = set()
+        self._tts_gate = asyncio.Semaphore(1)
         self._queue: asyncio.Queue[int] | None = None
         self._changed = asyncio.Event()
 
@@ -930,9 +937,14 @@ class ResearchService:
         device: str | None,
         parent_id: int | None = None,
         session_id: int | None = None,
+        utc_offset_min: int = 0,
     ) -> dict[str, str]:
         rc = self.cfg.research
         parent = None
+        if session_id is not None and parent_id is None:
+            raise ResearchRefused(400, "session_id needs the parent_id of the task it follows")
+        if abs(utc_offset_min) > MAX_UTC_OFFSET_MIN:
+            raise ResearchRefused(400, "utc_offset_min must be a time zone offset in minutes")
         if parent_id is not None:
             parent = self.db.one(
                 "SELECT id, session_id FROM research_tasks WHERE id=? AND user=?", [parent_id, user]
@@ -956,7 +968,11 @@ class ResearchService:
         latest = self.screens.latest(user, device)
         state = (latest or {}).get("state") or {}
         now = self.clock()
-        session = int(parent["session_id"]) if parent else self.sessions.join(user, state, now)
+        session = (
+            int(parent["session_id"])
+            if parent
+            else self.sessions.join(user, state, now, utc_offset_min)
+        )
         key = cache_key(text, state, resolved, rc.position_bucket_s)
         task_id = self.db.execute_id(
             "INSERT INTO research_tasks(user,device_id,question,mode,status,screen,cache_key,created_at,updated_at,"
@@ -1048,6 +1064,27 @@ class ResearchService:
         self._tasks = [
             asyncio.create_task(self._worker()) for _ in range(self.cfg.research.workers)
         ]
+        self.resume_speech()
+
+    def resume_speech(self) -> None:
+        """A voice that was being made when the server stopped is made again, so no player waits for ever."""
+        for row in self.db.all(
+            "SELECT id, answer FROM research_tasks WHERE speech_state=? AND status=?",
+            [SPEECH_PENDING, DONE],
+        ):
+            task_id = int(row["id"])
+            try:
+                spoken = json.loads(row["answer"])["spoken"] if row["answer"] else ""
+            except (ValueError, KeyError, TypeError):
+                spoken = ""
+            if not spoken or not self._speech_on():
+                self._set(task_id, DONE, speech_state=SPEECH_FAILED)
+            else:
+                self._start_speech(task_id, spoken)
+        self.db.execute(
+            "UPDATE research_tasks SET speech_state=? WHERE speech_state=? AND status<>?",
+            [SPEECH_FAILED, SPEECH_PENDING, DONE],
+        )
 
     async def stop(self) -> None:
         for task in self._tasks:
@@ -1123,7 +1160,7 @@ class ResearchService:
         ttl = self.cfg.research.cache_ttl_s
         earlier = None
         for candidate in self.db.all(
-            "SELECT id, answer, frame FROM research_tasks WHERE user=? AND cache_key=? AND status=? AND id<?"
+            "SELECT id, answer, frame, speech_state FROM research_tasks WHERE user=? AND cache_key=? AND status=? AND id<?"
             " AND finished_at>=? ORDER BY id DESC LIMIT ?",
             [row["user"], row["cache_key"], DONE, row["id"], self.clock() - ttl, CACHE_LOOKBACK],
         ):
@@ -1146,7 +1183,8 @@ class ResearchService:
             cached=1,
             finished_at=self.clock(),
         )
-        self._start_speech(task_id, json.loads(earlier["answer"])["spoken"])
+        if not self._copy_speech(int(earlier["id"]), earlier["speech_state"], task_id):
+            self._start_speech(task_id, json.loads(earlier["answer"])["spoken"])
         return True
 
     # -- the spoken answer
@@ -1154,10 +1192,26 @@ class ResearchService:
     def _speech_path(self, task_id: int):
         return self.cfg.data_dir / SPEECH_DIR / f"{task_id}.mp3"
 
+    def _copy_speech(self, source: int, state: str | None, target: int) -> bool:
+        """A cached answer has the same words: its voice file is copied, not made again."""
+        if state != SPEECH_READY or not self._speech_path(source).is_file():
+            return False
+        try:
+            self._speech_path(target).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self._speech_path(source), self._speech_path(target))
+        except OSError:
+            return False
+        self._set(target, DONE, speech_state=SPEECH_READY)
+        return True
+
+    def _speech_on(self) -> bool:
+        rc = self.cfg.research
+        return rc.tts_enabled and bool(rc.tts_url.strip())
+
     def _start_speech(self, task_id: int, spoken: str) -> None:
         """Make the audio of the answer in the background; the answer is already readable."""
         rc = self.cfg.research
-        if not rc.tts_enabled or not spoken.strip() or self._queue is None:
+        if not self._speech_on() or not spoken.strip() or self._queue is None:
             return
         self._set(task_id, DONE, speech_state=SPEECH_PENDING)
         job = asyncio.create_task(self._speak(task_id, spoken[: rc.tts_max_chars]))
@@ -1165,20 +1219,9 @@ class ResearchService:
         job.add_done_callback(self._speech_jobs.discard)
 
     async def _speak(self, task_id: int, spoken: str) -> None:
-        rc = self.cfg.research
         try:
-            audio = await synthesize(
-                spoken,
-                url=rc.tts_url,
-                model=rc.tts_model,
-                voice=rc.tts_voice,
-                speed=rc.tts_speed,
-                key=read_key(rc.tts_key_file),
-                timeout_s=rc.tts_timeout_s,
-                sentence_max=rc.tts_sentence_max_chars,
-                retry_wait_s=rc.tts_retry_wait_s,
-                transport=self.speech_transport,
-            )
+            async with self._tts_gate:
+                audio = await self._synthesize(spoken)
             path = self._speech_path(task_id)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(audio)
@@ -1191,6 +1234,21 @@ class ResearchService:
         except Exception as exc:
             log.warning("the spoken answer could not be stored: %s", type(exc).__name__)
             self._set(task_id, DONE, speech_state=SPEECH_FAILED)
+
+    async def _synthesize(self, spoken: str) -> bytes:
+        rc = self.cfg.research
+        return await synthesize(
+            spoken,
+            url=rc.tts_url,
+            model=rc.tts_model,
+            voice=rc.tts_voice,
+            speed=rc.tts_speed,
+            key=read_key(rc.tts_key_file),
+            timeout_s=rc.tts_timeout_s,
+            sentence_max=rc.tts_sentence_max_chars,
+            retry_wait_s=rc.tts_retry_wait_s,
+            transport=self.speech_transport,
+        )
 
     def speech_of(self, user: str, task_id: int) -> bytes | None:
         row = self.db.one(
@@ -1588,6 +1646,10 @@ class ResearchService:
                 urls.add(block["url"])
             elif block["type"] == "card" and block.get("image"):
                 urls.add(block["image"])
+        document = answer.get(DOCUMENT_KEY) or {}
+        urls.update(url for _caption, url in MD_IMAGE_RE.findall(document.get("markdown") or ""))
+        if document.get("hero_image") and document["hero_image"] != HERO_FRAME:
+            urls.add(document["hero_image"])
         for url in urls:
             self.db.execute(
                 "INSERT OR REPLACE INTO research_urls(user,url,task_id) VALUES(?,?,?)",

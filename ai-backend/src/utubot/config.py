@@ -614,18 +614,19 @@ class ResearchConfig(BaseModel):
     # earlier questions of a follow-up's thread given to the writer: how many answers back, and the characters
     followup_depth: int = Field(4, ge=1)
     followup_context_chars: int = Field(3000, ge=200)
-    # the spoken answer is made here, by an OpenAI-compatible text-to-speech service (English only, answers 429 when busy)
-    tts_url: str = "http://100.66.7.13:8789/v1"
+    # the spoken answer is made here, by an OpenAI-compatible text-to-speech service (English only, answers 429 when busy);
+    # off until `tts_enabled` and `tts_url` are set, and the page then uses the phone's own voice
+    tts_url: str = ""
     tts_model: str = "kitten-tts-nano-0.8-int8"
     tts_voice: str = "Jasper"
-    tts_key_file: str = "/etc/utubot/kitten-tts.key"
+    tts_key_file: str = ""
     tts_speed: float = Field(1.0, gt=0)
     tts_timeout_s: float = Field(30.0, gt=0)
     tts_retry_wait_s: float = Field(2.0, ge=0)
     # one request carries one sentence of at most this many characters (the service takes 5000)
     tts_sentence_max_chars: int = Field(400, ge=20, le=5000)
     tts_max_chars: int = Field(2000, ge=20)
-    tts_enabled: bool = True
+    tts_enabled: bool = False
 
 
 class StremioConfig(BaseModel):

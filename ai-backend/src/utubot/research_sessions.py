@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from .db import Database
@@ -23,8 +23,10 @@ SESSIONS_LIMIT_MAX = 100
 BACKFILL_BATCH = 500
 
 
-def subject_of(state: dict[str, Any], now: float) -> tuple[str, str | None, str]:
-    """`(kind, subject id, key)` of what a screen snapshot is about."""
+def subject_of(
+    state: dict[str, Any], now: float, utc_offset_min: int = 0
+) -> tuple[str, str | None, str]:
+    """`(kind, subject id, key)` of what a screen snapshot is about; the day of `other` is the user's (UTC by default)."""
     film = state.get("film") if isinstance(state.get("film"), dict) else {}
     if state.get("screen") == "film" or (film and film.get("id")):
         if film.get("id"):
@@ -32,7 +34,8 @@ def subject_of(state: dict[str, Any], now: float) -> tuple[str, str | None, str]
     video = state.get("video_id") if state.get("screen") == "player" else None
     if isinstance(video, str) and video:
         return KIND_VIDEO, video, f"{KIND_VIDEO}:{video}"
-    day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+    zone = timezone(timedelta(minutes=utc_offset_min)) if utc_offset_min else UTC
+    day = datetime.fromtimestamp(now, zone).strftime("%Y-%m-%d")
     return KIND_OTHER, None, f"{KIND_OTHER}:{day}"
 
 
@@ -48,10 +51,12 @@ class SessionStore:
     def __init__(self, db: Database, clock=time.time):
         self.db, self.clock = db, clock
 
-    def join(self, user: str, state: dict[str, Any], now: float | None = None) -> int:
+    def join(
+        self, user: str, state: dict[str, Any], now: float | None = None, utc_offset_min: int = 0
+    ) -> int:
         """The id of the user's session for the screen's subject, created when there is none."""
         now = self.clock() if now is None else now
-        kind, subject, key = subject_of(state, now)
+        kind, subject, key = subject_of(state, now, utc_offset_min)
         row = self.db.one(
             "SELECT id, title FROM research_sessions WHERE user=? AND subject_key=?", [user, key]
         )
@@ -102,13 +107,28 @@ class SessionStore:
                 )
                 done += 1
 
-    def listing(self, user: str, limit: int, before: int | None) -> list[dict[str, Any]]:
+    def page(self, user: str, limit: int, before: str | None) -> dict[str, Any]:
+        """Newest-updated sessions first; `next` is the `before` value of the following page (None at the end)."""
+        items = self.listing(user, limit, before)
+        last = items[-1] if len(items) >= limit else None
+        return {
+            "items": items,
+            "next": f"{last['updated_at']!r}_{last['id']}" if last else None,
+        }
+
+    def listing(self, user: str, limit: int, before: str | None = None) -> list[dict[str, Any]]:
+        stamp: float | None = None
+        last_id = 0
+        if before:
+            raw_stamp, _, raw_id = before.rpartition("_")
+            stamp, last_id = float(raw_stamp), int(raw_id)
         rows = self.db.all(
             "SELECT s.id,s.subject_kind,s.subject_id,s.title,s.thumbnail,s.created_at,s.updated_at,"
             " (SELECT COUNT(*) FROM research_tasks t WHERE t.session_id=s.id) AS n,"
             " (SELECT question FROM research_tasks t WHERE t.session_id=s.id ORDER BY t.id DESC LIMIT 1) AS last_q"
-            " FROM research_sessions s WHERE s.user=? AND (? IS NULL OR s.id<?) ORDER BY s.id DESC LIMIT ?",
-            [user, before, before or 0, min(limit, SESSIONS_LIMIT_MAX)],
+            " FROM research_sessions s WHERE s.user=? AND (? IS NULL OR s.updated_at<? OR (s.updated_at=? AND s.id<?))"
+            " ORDER BY s.updated_at DESC, s.id DESC LIMIT ?",
+            [user, stamp, stamp, stamp, last_id, min(limit, SESSIONS_LIMIT_MAX)],
         )
         return [_session_view(r, with_count=True) for r in rows]
 

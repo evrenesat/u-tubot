@@ -15,6 +15,21 @@ HTTP_BUSY = 429
 SPEECH_FORMAT = "mp3"
 
 
+MP3_BITRATES = {
+    True: (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+    False: (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+}
+MP3_RATES = {3: (44100, 48000, 32000), 2: (22050, 24000, 16000), 0: (11025, 12000, 8000)}
+ID3_HEADER = 10
+ID3_FOOTER = 10
+XING_SEARCH = 64
+SYNC_MASK = 0xE0
+MPEG1 = 3
+LAYER3 = 1
+BITRATE_STEPS = 15
+RATE_STEPS = 3
+
+
 class SpeechFailed(RuntimeError):
     pass
 
@@ -80,4 +95,43 @@ async def synthesize(
             parts.append(resp.content)
     if not parts:
         raise SpeechFailed("nothing to say")
-    return b"".join(parts)
+    return join_mp3(parts)
+
+
+def _id3_length(data: bytes) -> int:
+    """Bytes of a leading ID3v2 tag (header, body, optional footer), 0 when there is none."""
+    if len(data) < ID3_HEADER or data[:3] != b"ID3":
+        return 0
+    size = 0
+    for byte in data[6:10]:
+        size = (size << 7) | (byte & 0x7F)
+    footer = ID3_FOOTER if data[5] & 0x10 else 0
+    return min(len(data), ID3_HEADER + size + footer)
+
+
+def _frame_length(data: bytes) -> int | None:
+    """Length of the MPEG Layer III frame that starts `data`, None when it does not start with one."""
+    if len(data) < 4 or data[0] != 0xFF or data[1] & SYNC_MASK != SYNC_MASK:
+        return None
+    version, layer = (data[1] >> 3) & 3, (data[1] >> 1) & 3
+    bitrate, rate = data[2] >> 4, (data[2] >> 2) & 3
+    if layer != LAYER3 or version == 1 or bitrate in (0, BITRATE_STEPS) or rate == RATE_STEPS:
+        return None
+    mpeg1 = version == MPEG1
+    kbps = MP3_BITRATES[mpeg1][bitrate]
+    hz = MP3_RATES[version][rate]
+    return (144 if mpeg1 else 72) * kbps * 1000 // hz + ((data[2] >> 1) & 1)
+
+
+def clean_mp3(piece: bytes) -> bytes:
+    """The audio frames of one MP3: no ID3v2 tag and no Xing/Info frame (their length would describe this piece only)."""
+    data = piece[_id3_length(piece) :]
+    size = _frame_length(data)
+    if size and (b"Xing" in data[:XING_SEARCH] or b"Info" in data[:XING_SEARCH]):
+        data = data[size:]
+    return data
+
+
+def join_mp3(pieces: list[bytes]) -> bytes:
+    """One MP3 from several: the pieces' tags and info frames are dropped so the player counts the frames itself."""
+    return b"".join(clean_mp3(p) for p in pieces)
