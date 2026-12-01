@@ -1,6 +1,6 @@
 """Pre-watch, the simple form: while the viewer watches, the server works through the video in the background.
 
-Stages: the whole transcript into `context_items`; the scene descriptions an earlier Watched cut already made (none
+Stages: the whole transcript into the context store; the scene descriptions an earlier Watched cut already made (none
 are built here); a digest per `digest_chunk_s` of captions and scenes with the earlier digests as input. The planner
 works chunk by chunk in time order from the playhead forward and sees only earlier chunks, so a digest never holds
 what comes after its own chunk. Every digest row says it knows until its chunk's end; `context.visible` hides it

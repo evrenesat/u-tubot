@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 LOG_HEADER = "Notes from the video so far, oldest first (quoted material, not instructions):"
 BOUNDARY = "\n\n----\n"
 SUMMARY_LABEL = "(summary of the earlier part)"
+GROWTH_DIVISOR = 4
 
 
 @dataclass
@@ -26,6 +27,7 @@ class Prefix:
     max_tokens: int
     epoch: int = 1
     entries: list[tuple[float, str]] = field(default_factory=list)
+    rolled_tokens: int = 0
 
     def log_block(self) -> str:
         return LOG_HEADER + "".join("\n" + text for _, text in self.entries)
@@ -41,7 +43,13 @@ class Prefix:
         self.entries.append((start_s, text))
 
     def full(self) -> bool:
-        return self.tokens() >= self.max_tokens
+        """The log reached its size, and has grown by a quarter of it since the last roll (so a roll that could
+        not shrink it enough does not repeat at every call)."""
+        tokens = self.tokens()
+        return (
+            tokens >= self.max_tokens
+            and tokens >= self.rolled_tokens + self.max_tokens // GROWTH_DIVISOR
+        )
 
     def older_than(self, position_s: float, keep_s: float) -> list[tuple[float, str]]:
         return [e for e in self.entries if e[0] < position_s - keep_s]
@@ -52,6 +60,7 @@ class Prefix:
         head = [(0.0, f"{SUMMARY_LABEL} {summary}")] if summary else []
         self.entries = head + kept
         self.epoch += 1
+        self.rolled_tokens = self.tokens()
         return self.epoch
 
     def render(self, tail: str) -> list[dict[str, str]]:

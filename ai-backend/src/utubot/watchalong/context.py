@@ -78,7 +78,7 @@ class ContextStore:
         return (
             self.db.execute_rc(
                 "INSERT OR IGNORE INTO context_items(subject_key,kind,start_s,end_s,knows_until_s,text,source,"
-                "settings_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                "settings_key,slot,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 [
                     subject_key,
                     kind,
@@ -88,6 +88,7 @@ class ContextStore:
                     text,
                     source,
                     settings_key,
+                    slot,
                     self.clock(),
                 ],
             )
