@@ -171,15 +171,13 @@ def transition(state: TaskState, event: Event, spec: RunSpec, now: float) -> tup
         return state.with_waiting_owner(payload["question_id"], at), [emission]
 
     if name == m.EventName.QUESTION_ANSWERED:
-        return _advance(state, spec, now, payload["step"]), [
-            Emission(m.TASK_STATE_EVENT, {"phase": m.PHASE_THINKING, "message": "Thanks"})
-        ]
+        new_state, emissions = _advance(state, spec, now, payload["step"])
+        emissions[-1] = Emission(m.TASK_STATE_EVENT, {"phase": m.PHASE_THINKING, "message": "Thanks"})
+        return new_state, emissions
 
     if name == m.EventName.QUESTION_DEFAULTED:
         if payload.get("continue"):
-            return _advance(state, spec, now, payload["step"]), [
-                Emission(m.TASK_STATE_EVENT, {"phase": m.PHASE_THINKING})
-            ]
+            return _advance(state, spec, now, payload["step"])
         return state.cancelled(now), [Emission(m.TASK_STATE_EVENT, {"phase": m.PHASE_CANCELLED, "message": "No answer"})]
 
     if name == m.EventName.CANCEL:

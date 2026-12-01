@@ -204,7 +204,7 @@ def test_cancel_ends_the_task_cancelled():
         (EventName.STEP_FAILED, {"step": "answer", "klass": "device_offline"}),
         (EventName.DEVICE_TIMEOUT, {}),
         (EventName.DEADLINE, {}),
-        (EventName.QUESTION_CREATED, {"question_id": "q1", "text": "which?", "default_option": ""}),
+        (EventName.QUESTION_CREATED, {"question_id": "q1", "text": "which?", "default_option": "", "deadline_at": NOW + 30_000}),
         (EventName.QUESTION_ANSWERED, {"step": "answer"}),
         (EventName.QUESTION_DEFAULTED, {"continue": True, "step": "answer"}),
         (EventName.CANCEL, {}),

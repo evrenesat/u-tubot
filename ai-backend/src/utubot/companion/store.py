@@ -195,11 +195,7 @@ class CompanionStore:
 
     def _record_receipt(self, conn, device_key, user, envelope: Any, now: float) -> dict[str, Any]:
         # A receipt confirms a card or question left a screen. It is idempotent like every other
-        # message (companion_seen keyed by (device_key, msg_id)); recording it is all this does.
-        conn.execute(
-            "INSERT INTO companion_seen(device_key,msg_id,answer_json,at) VALUES(?,?,?,?)",
-            [device_key, envelope.msg_id, json.dumps({"state": envelope.receipt.state, "task_id": envelope.task_id}), now],
-        )
+        # message: ``ingest`` records the (device_key, msg_id) answer, so this only answers.
         return {"status": "accepted"}
 
     def _cancel_task(self, conn, device_key, user, envelope: Any, now: float) -> dict[str, Any]:
