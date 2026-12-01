@@ -52,7 +52,6 @@ public class BrowsePresenterFilmsEntryTest {
         Assume.assumeTrue(UtubotSettings.isBuiltIn());
         BrowsePresenter.unhold();
         mView = Robolectric.buildActivity(FakeBrowseView.class).setup().get();
-        UtubotSettings.instance(mView).setFilmsDeveloperEnabled(true);
         UtubotSettings.instance(mView).setUrl("");
         mView.getSharedPreferences("utubot_films_watchlist", 0).edit().clear().commit();
         AppPrefs.instance(mView).setSidebarData("");
@@ -65,7 +64,6 @@ public class BrowsePresenterFilmsEntryTest {
 
     @After
     public void tearDown() {
-        UtubotSettings.instance(mView).setFilmsDeveloperEnabled(false);
         BrowsePresenter.unhold();
     }
 

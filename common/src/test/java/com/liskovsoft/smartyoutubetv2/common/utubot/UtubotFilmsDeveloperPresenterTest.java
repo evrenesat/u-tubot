@@ -14,9 +14,11 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 /**
- * The Real-Debrid films developer entry: off by default, and the film screen opens only with the entry on and an address and an IMDb id set.
+ * The Real-Debrid films developer entry: the Films feature is on for the built-in flavor (issue 373), and the film screen opens only with an
+ * address and an IMDb id set.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
@@ -31,18 +33,21 @@ public class UtubotFilmsDeveloperPresenterTest {
     }
 
     @Test
-    public void theEntryIsOffByDefault() {
-        assertFalse(mSettings.isFilmsDeveloperEnabled());
-        assertNull(UtubotFilmsDeveloperPresenter.instance(mContext).filmsIntent());
-    }
-
-    @Test
-    public void theIntentNeedsTheEntryAnAddressAndAnId() {
+    public void theFeatureIsOnForTheBuiltInFlavor() {
         if (!UtubotSettings.isBuiltIn()) {
             return;
         }
 
-        mSettings.setFilmsDeveloperEnabled(true);
+        assertTrue(mSettings.isFilmsDeveloperEnabled());
+        assertNull(UtubotFilmsDeveloperPresenter.instance(mContext).filmsIntent());
+    }
+
+    @Test
+    public void theIntentNeedsAnAddressAndAnId() {
+        if (!UtubotSettings.isBuiltIn()) {
+            return;
+        }
+
         assertNull(UtubotFilmsDeveloperPresenter.instance(mContext).filmsIntent());
 
         mSettings.setFilmsAddonUrl("https://addon.example/realdebrid={token}");
@@ -55,7 +60,7 @@ public class UtubotFilmsDeveloperPresenterTest {
         assertEquals("movie", intent.getStringExtra(UtubotFilmsDeveloperPresenter.EXTRA_TYPE));
         assertFalse("the token never rides the intent", intent.getExtras().toString().contains("token"));
 
-        mSettings.setFilmsDeveloperEnabled(false);
+        mSettings.setFilmsImdbId("");
         assertNull(UtubotFilmsDeveloperPresenter.instance(mContext).filmsIntent());
     }
 }
