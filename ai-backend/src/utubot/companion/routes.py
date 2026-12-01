@@ -16,7 +16,6 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..config import UserConfig
-from ..db import Database
 from .models import Envelope
 from .service import CompanionService
 from .store import CompanionError
@@ -38,7 +37,6 @@ class ContextPatch(BaseModel):
 def install_companion_routes(app: FastAPI, deps: Any) -> None:
     svc: CompanionService = deps.svc.companion
     cfg = svc.cfg
-    db: Database = svc.db
     current_user = deps.current_user
     limiter = deps.svc.limiter
 
@@ -54,7 +52,9 @@ def install_companion_routes(app: FastAPI, deps: Any) -> None:
         return f"sess:{getattr(principal, 'token_id', 'unknown')}"
 
     @app.post("/v1/companion/messages")
-    async def post_messages(body: MessagesBody, request: Request, user: UserConfig = Depends(current_user)):
+    async def post_messages(
+        body: MessagesBody, request: Request, user: UserConfig = Depends(current_user)
+    ):
         on()
         if not body.messages:
             raise HTTPException(400, "no messages")
@@ -84,7 +84,7 @@ def install_companion_routes(app: FastAPI, deps: Any) -> None:
             if wake is not None:
                 try:
                     await asyncio.wait_for(wake.wait(), timeout=wait_ms / 1000.0)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
                 wake.clear()
             events = svc.store.read_events(user.name, after, role_set, key)
@@ -133,7 +133,9 @@ def install_companion_routes(app: FastAPI, deps: Any) -> None:
         return svc.store.device_context(device_id)
 
     @app.put("/v1/me/devices/{device_id}/context")
-    async def put_context(device_id: str, patch: ContextPatch, user: UserConfig = Depends(current_user)):
+    async def put_context(
+        device_id: str, patch: ContextPatch, user: UserConfig = Depends(current_user)
+    ):
         on()
         try:
             return svc.store.set_device_context(
