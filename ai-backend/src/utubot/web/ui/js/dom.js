@@ -58,6 +58,8 @@ const ICONS = {
   back: "M15 6l-6 6 6 6",
   reset: "M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5",
   play: "M8 5v14l11-7z",
+  pause: "M8 5v14M16 5v14",
+  branch: "M6 4v10a4 4 0 0 0 4 4h8M6 9h6a4 4 0 0 1 4 4",
   mic: "M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6",
 };
 

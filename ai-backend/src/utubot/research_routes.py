@@ -13,6 +13,15 @@ from .research import ResearchRefused, is_web_url
 NO_IMAGE = "that picture is not available"
 
 
+def _id_field(body: dict[str, Any], name: str) -> int | None:
+    value = body.get(name)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, str)) or not str(value).isdigit():
+        raise HTTPException(400, f"{name} must be a task or session id")
+    return int(value)
+
+
 def install_research_routes(app: FastAPI, d: Any) -> None:
     svc = d.svc
     current_user = d.current_user
@@ -40,8 +49,13 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
         if not isinstance(question, str) or not isinstance(mode, str):
             raise HTTPException(400, "question and mode must be strings")
         device = chosen_device(user, body.get("device"))
+        parent = _id_field(body, "parent_id")
+        session = _id_field(body, "session_id")
+        offset = body.get("utc_offset_min", 0)
+        if isinstance(offset, bool) or not isinstance(offset, int):
+            raise HTTPException(400, "utc_offset_min must be a whole number of minutes")
         try:
-            return svc.research.submit(user.name, question, mode, device)
+            return svc.research.submit(user.name, question, mode, device, parent, session, offset)
         except ResearchRefused as exc:
             raise HTTPException(exc.status, exc.message) from None
 
@@ -52,6 +66,24 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
         user: UserConfig = Depends(current_user),
     ):
         return {"items": svc.research.history(user.name, limit, before)}
+
+    @app.get("/v1/me/research/sessions")
+    async def research_sessions(
+        limit: int = Query(20, ge=1, le=cfg.research.history_max),
+        before: str | None = Query(None, max_length=64),
+        user: UserConfig = Depends(current_user),
+    ):
+        try:
+            return svc.research.sessions.page(user.name, limit, before)
+        except ValueError:
+            raise HTTPException(400, "before must be the next value of an earlier page") from None
+
+    @app.get("/v1/me/research/sessions/{session_id}")
+    async def research_session(session_id: int, user: UserConfig = Depends(current_user)):
+        found = svc.research.sessions.detail(user.name, session_id)
+        if found is None:
+            raise HTTPException(404, "no such session")
+        return JSONResponse(found, headers={"Cache-Control": "no-store"})
 
     @app.get("/v1/me/research/image")
     async def research_image(
@@ -76,6 +108,15 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
             raise HTTPException(404, "no frame")
         return Response(
             jpeg, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"}
+        )
+
+    @app.get("/v1/me/research/{task_id}/speech")
+    async def research_speech(task_id: int, user: UserConfig = Depends(current_user)):
+        audio = svc.research.speech_of(user.name, task_id)
+        if audio is None:
+            raise HTTPException(404, "no speech yet")
+        return Response(
+            audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=3600"}
         )
 
     @app.get("/v1/me/research/{task_id}")

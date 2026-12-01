@@ -810,7 +810,14 @@ client (public addresses only, redirects checked, byte caps, timeouts); the sear
 Models: quick mode uses `[research] quick_model` (empty: the `[llm.summary]` model), accurate mode `accurate_model` (empty: `[llm.answer]`), the
 queries `plan_model` (empty: `[llm.summary]`) and the frame `vision_model` (empty: `[llm.cuts_vision]` when set, else `[llm.summary]`). Set them to
 modelgate aliases. Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video or film and 30 s position bucket, and the mode match.
-Tables `research_tasks`, `research_steps` and `research_urls` are `CREATE IF NOT EXISTS`: a rollback needs no database step.
+Tables `research_tasks`, `research_steps`, `research_urls` and `research_sessions` are `CREATE IF NOT EXISTS`, and the new task columns (`session_id`,
+`parent_id`, `mode_reason`, `raw_question`, `speech_state`) are additive: a rollback needs no database step.
+
+Answers also carry a long-form `document` (shown at `/phone/#/r/<id>`), tasks are grouped in sessions (one per video or film, one `other` per day;
+follow-ups form a tree), and the spoken answer is made on the server: `[research] tts_url` (an OpenAI-compatible
+`/audio/speech` service such as KittenTTS; English only; off until `tts_enabled = true` and the url are set in the server's own config, then the page uses the phone's voice), `tts_model`, `tts_voice` (Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo), `tts_speed`, `tts_key_file` (the bearer key, read
+at each use), `tts_timeout_s`, `tts_retry_wait_s`, `tts_sentence_max_chars`, `tts_max_chars`, `tts_enabled`. The MP3 is kept in `<data_dir>/research-speech/`
+and goes with the task after `keep_days`. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
 
 ## Reverse proxy and TLS
 

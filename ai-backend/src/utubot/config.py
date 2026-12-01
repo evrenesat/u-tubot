@@ -587,7 +587,7 @@ class ResearchConfig(BaseModel):
     vision_model: str = ""
     plan_max_tokens: int = Field(400, ge=50)
     vision_max_tokens: int = Field(500, ge=50)
-    write_max_tokens: int = Field(2500, ge=200)
+    write_max_tokens: int = Field(6000, ge=200)
     # transcript lines this far either side of the position go into the context
     transcript_window_s: int = Field(90, ge=1)
     transcript_max_chars: int = Field(3000, ge=100)
@@ -608,6 +608,25 @@ class ResearchConfig(BaseModel):
     blocks_max: int = Field(14, ge=1)
     items_max: int = Field(10, ge=1)
     table_rows_max: int = Field(20, ge=1)
+    # the long-form document of an answer: Markdown length and the subtitle
+    document_max_chars: int = Field(12000, ge=500)
+    document_subtitle_max_chars: int = Field(300, ge=20)
+    # earlier questions of a follow-up's thread given to the writer: how many answers back, and the characters
+    followup_depth: int = Field(4, ge=1)
+    followup_context_chars: int = Field(3000, ge=200)
+    # the spoken answer is made here, by an OpenAI-compatible text-to-speech service (English only, answers 429 when busy);
+    # off until `tts_enabled` and `tts_url` are set, and the page then uses the phone's own voice
+    tts_url: str = ""
+    tts_model: str = "kitten-tts-nano-0.8-int8"
+    tts_voice: str = "Jasper"
+    tts_key_file: str = ""
+    tts_speed: float = Field(1.0, gt=0)
+    tts_timeout_s: float = Field(30.0, gt=0)
+    tts_retry_wait_s: float = Field(2.0, ge=0)
+    # one request carries one sentence of at most this many characters (the service takes 5000)
+    tts_sentence_max_chars: int = Field(400, ge=20, le=5000)
+    tts_max_chars: int = Field(2000, ge=20)
+    tts_enabled: bool = False
 
 
 class StremioConfig(BaseModel):

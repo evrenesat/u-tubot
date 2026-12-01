@@ -1,10 +1,11 @@
 import { ApiError, api, loadSession } from "../api.js";
 import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
-import { applyTheme } from "../theme.js";
 import { currentVoiceState, hasVoice, install, speak, startVoice, stopSpeaking } from "./bridge.js";
+import { galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
 import { linksOf, renderBlocks } from "./blocks.js";
-import { ACCURATE, QUICK, clock, mayReload, modeToSend, onScreenTitle, progress, stateLine, stepLabel, suggestions } from "./logic.js";
+import { applyPhoneTheme } from "./theme.js";
+import { ACCURATE, DEFAULT_QUESTION, QUICK, docHash, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
 
 const LONG_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
@@ -15,18 +16,32 @@ const VOICE_TEXT = { listening: "Listening", recording: "Listening", transcribin
 const strip = document.getElementById("strip");
 const stage = document.getElementById("stage");
 const askbar = document.getElementById("askbar");
+const shell = document.getElementById("phone");
 
 const app = {
   tv: null,
   toggle: ACCURATE,
   current: null,
-  history: [],
+  sessions: [],
+  sessionsNext: null,
+  session: null,
+  collapsed: new Set(),
+  speech: {},
+  audioId: null,
+  speechToken: 0,
   voice: "idle",
   signedOut: false,
   token: 0,
   frameKey: "",
+  route: parseRoute(""),
+  inApp: false,
 };
 
+const SPEECH_POLL_MS = 1_000;
+const SPEECH_POLLS = 45;
+const SESSION_REFRESH_MS = 3_000;
+const audio = new Audio();
+const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ---- session -------------------------------------------------------------------------------------
@@ -58,6 +73,12 @@ function frameSrc(tv) {
   return { key, url: "/v1/me/screen/frame?device=" + encodeURIComponent(tv.device) + "&r=" + encodeURIComponent(key) };
 }
 
+// The video's own picture shows until the live frame arrives (YouTube's thumbnail host is allowed by the page's policy).
+function videoThumb(state) {
+  const id = state && (state.video_id || (state.focused && state.focused.video_id));
+  return /^[A-Za-z0-9_-]{11}$/.test(id || "") ? "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg" : null;
+}
+
 function renderStrip() {
   const state = app.tv && app.tv.state;
   const frame = frameSrc(app.tv);
@@ -67,11 +88,16 @@ function renderStrip() {
     const img = h("img", { class: "frame", alt: "", decoding: "async", referrerpolicy: "no-referrer" });
     img.addEventListener("error", () => thumb.classList.add("nopic"));
     img.addEventListener("load", () => thumb.classList.remove("nopic"));
-    thumb = h("div", { class: "thumb nopic" }, img, h("span", { class: "bar" }, h("span", { class: "fill" })));
+    const poster = h("img", { class: "poster", alt: "", decoding: "async", referrerpolicy: "no-referrer" });
+    thumb = h("div", { class: "thumb nopic" }, poster, img, h("span", { class: "bar" }, h("span", { class: "fill" })));
     strip.appendChild(thumb);
     strip.appendChild(h("div", { class: "now" }, h("span", { class: "eyebrow", text: "Now on TV" }), h("strong", { class: "now-title" }), h("span", { class: "now-line" })));
   }
-  const img = thumb.querySelector("img");
+  const img = thumb.querySelector(".frame");
+  const poster = thumb.querySelector(".poster");
+  const posterUrl = videoThumb(state);
+  if (posterUrl && poster.getAttribute("src") !== posterUrl) poster.setAttribute("src", posterUrl);
+  if (!posterUrl) poster.removeAttribute("src");
   if (frame && hasPicture && frame.key !== app.frameKey) {
     app.frameKey = frame.key;
     img.setAttribute("src", frame.url);
@@ -99,7 +125,7 @@ async function screenLoop() {
       have = reply.rev;
       renderStrip();
       renderChips();
-      if (!app.current) renderStage();
+      if (!app.current && app.route.view === "home") renderStage();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
       await sleep(RETRY_MS);
@@ -109,12 +135,18 @@ async function screenLoop() {
 
 // ---- asking --------------------------------------------------------------------------------------
 
-async function ask(question, mode = "auto", fromVoice = false) {
+async function ask(question, mode = "auto", fromVoice = false, parentId = null) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
+  stopAudio();
+  if (app.route.view !== "home") {
+    app.route = parseRoute("");
+    shell.dataset.view = "home";
+    location.hash = "";
+  }
   let accepted;
   try {
-    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined } });
+    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset() } });
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
     app.current = { id: null, question: text || "What am I seeing?", mode: "accurate", status: "failed", error: err.message, steps: [], answer: null, speak: false };
@@ -123,12 +155,12 @@ async function ask(question, mode = "auto", fromVoice = false) {
   }
   app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice };
   renderStage();
-  watch(accepted.id, true);
+  watch(accepted.id, true, true);
 }
 
-async function watch(id, speakWhenDone) {
+async function watch(id, speakWhenDone, openWhenDone = false, startAfter = 0) {
   const mine = ++app.token;
-  let after = 0;
+  let after = startAfter;
   while (mine === app.token && !app.signedOut) {
     let view;
     try {
@@ -152,42 +184,203 @@ async function watch(id, speakWhenDone) {
       cur.steps.push(s);
       after = Math.max(after, s.seq);
     }
-    Object.assign(cur, { status: view.status, mode: view.mode, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached });
+    Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, created_at: view.created_at, speech: view.speech, session_id: view.session_id, parent_id: view.parent_id });
     renderStage();
     if (view.status === "done" || view.status === "failed") {
-      if (view.status === "done" && speakWhenDone && view.answer) speak(view.answer.spoken);
+      if (view.status === "done" && speakWhenDone && view.answer) speakAnswer(id, view.answer.spoken, view.speech);
       loadHistory();
+      if (view.status === "done" && openWhenDone && app.route.view === "home") openDocument(id);
       return;
     }
   }
 }
 
-async function open(id) {
+function openDocument(id) {
+  app.inApp = true;
+  location.hash = docHash(id);
+}
+
+async function showDocument(id) {
+  if (app.current && app.current.id === id) {
+    renderStage();
+    return;
+  }
+  app.token += 1;
+  app.current = { id, loading: true, question: "", mode: ACCURATE, status: "working", steps: [], answer: null, error: null };
+  renderStage();
+  window.scrollTo(0, 0);
   try {
     const view = await api("/v1/me/research/" + encodeURIComponent(id));
+    if (!app.current || app.current.id !== id) return;
     app.current = { ...view, speak: false };
     renderStage();
-    if (view.status !== "done" && view.status !== "failed") watch(id, false);
-    stage.scrollTop = 0;
+    if (view.status !== "done" && view.status !== "failed") watch(id, false, false, Math.max(0, ...view.steps.map((s) => s.seq)));
   } catch (err) {
-    if (!(err instanceof ApiError && err.status === 401)) renderStage();
+    if (err instanceof ApiError && err.status === 401) return;
+    const gone = err instanceof ApiError && err.status === 404;
+    Object.assign(app.current, { loading: false, status: "failed", error: gone ? "This research was not found. It may have expired." : "The research could not be loaded." });
+    renderStage();
   }
 }
 
-function home() {
+async function showSession(id) {
+  app.token += 1;
+  if (!app.session || app.session.id !== id) {
+    app.session = null;
+    renderStage();
+  }
+  try {
+    app.session = await api("/v1/me/research/sessions/" + encodeURIComponent(id));
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) return;
+    app.session = { id, missing: true, title: "Conversation", tasks: [], count: 0 };
+  }
+  if (app.route.view !== "session" || app.route.id !== id) return;
+  renderStage();
+  if (JSON.stringify(app.session.tasks).includes('"status":"working"') || JSON.stringify(app.session.tasks).includes('"status":"queued"')) {
+    setTimeout(() => app.route.view === "session" && app.route.id === id && showSession(id), SESSION_REFRESH_MS);
+  }
+}
+
+function applyRoute() {
+  app.route = parseRoute(location.hash);
+  shell.dataset.view = app.route.view;
+  if (app.route.view === "doc") {
+    showDocument(app.route.id);
+    return;
+  }
+  if (app.route.view === "session") {
+    showSession(app.route.id);
+    return;
+  }
+  app.inApp = false;
+  if (app.current && app.current.status === "done") {
+    app.token += 1;
+    app.current = null;
+  }
+  renderStage();
+  window.scrollTo(0, 0);
+}
+
+function dismissAnswer() {
   app.token += 1;
   app.current = null;
   renderStage();
-  stage.scrollTop = 0;
+  window.scrollTo(0, 0);
 }
 
-async function loadHistory() {
+function home() {
+  if (app.inApp) {
+    app.inApp = false;
+    history.back();
+    return;
+  }
+  history.replaceState(null, "", location.pathname + location.search);
+  applyRoute();
+}
+
+async function loadHistory(more = false) {
   try {
-    app.history = (await api("/v1/me/research", { query: { limit: HISTORY_LIMIT } })).items;
+    const query = { limit: HISTORY_LIMIT };
+    if (more && app.sessionsNext) query.before = app.sessionsNext;
+    const page = await api("/v1/me/research/sessions", { query });
+    app.sessions = more ? [...app.sessions, ...page.items] : page.items;
+    app.sessionsNext = page.next;
   } catch {
     return;
   }
-  if (!app.current) renderStage();
+  if (!app.current && app.route.view === "home") renderStage();
+}
+
+// ---- the spoken answer -----------------------------------------------------------------------------
+
+const speechUrl = (id) => "/v1/me/research/" + encodeURIComponent(id) + "/speech";
+
+function stopAudio() {
+  app.speechToken += 1;
+  audio.pause();
+  app.audioId = null;
+  stopSpeaking();
+  updatePlayers();
+}
+
+function playSpeech(id) {
+  if (app.audioId !== id) {
+    audio.src = speechUrl(id);
+    app.audioId = id;
+  }
+  return audio.play();
+}
+
+// The server makes the voice a moment after the answer; play it when it is ready, the phone's own voice only if not.
+async function speakAnswer(id, spoken, state) {
+  const mine = ++app.speechToken;
+  app.speech[id] = state || "none";
+  for (let i = 0; i < SPEECH_POLLS && mine === app.speechToken; i += 1) {
+    if (app.speech[id] === "ready") {
+      updatePlayers();
+      try {
+        await playSpeech(id);
+      } catch {
+        if (mine === app.speechToken) speak(spoken);
+      }
+      return;
+    }
+    if (app.speech[id] !== "pending") break;
+    updatePlayers();
+    await sleep(SPEECH_POLL_MS);
+    try {
+      app.speech[id] = (await api("/v1/me/research/" + encodeURIComponent(id))).speech;
+    } catch {
+      break;
+    }
+  }
+  if (mine === app.speechToken) {
+    updatePlayers();
+    speak(spoken);
+  }
+}
+
+audio.addEventListener("play", () => updatePlayers());
+audio.addEventListener("pause", () => updatePlayers());
+audio.addEventListener("ended", () => updatePlayers());
+audio.addEventListener("timeupdate", () => updatePlayers());
+audio.addEventListener("error", () => {
+  const id = app.audioId;
+  if (id) {
+    app.speech[id] = "failed";
+    app.audioId = null;
+    updatePlayers();
+  }
+});
+
+function updatePlayers() {
+  for (const node of document.querySelectorAll(".player")) {
+    const id = node.dataset.id;
+    const state = app.speech[id] || "none";
+    const active = app.audioId === id;
+    const playing = active && !audio.paused && !audio.ended;
+    node.classList.toggle("pending", state === "pending");
+    node.hidden = !(state === "pending" || state === "ready");
+    const button = node.querySelector("button");
+    button.disabled = state !== "ready";
+    button.setAttribute("aria-label", playing ? "Pause" : "Play the answer");
+    button.replaceChildren(icon(playing ? "pause" : "play"));
+    node.querySelector(".player-text").textContent = state === "pending" ? "Preparing the voice" : playing ? "Playing" : "Listen to the answer";
+    const fraction = active && audio.duration ? audio.currentTime / audio.duration : 0;
+    node.querySelector(".fill").style.setProperty("--p", String(Math.max(0, Math.min(1, fraction))));
+  }
+}
+
+function renderPlayer(cur) {
+  const node = h(
+    "div",
+    { class: "player", dataset: { id: cur.id } },
+    h("button", { type: "button", class: "play-btn", onclick: () => (app.audioId === cur.id && !audio.paused ? audio.pause() : playSpeech(cur.id).catch(() => {})) }),
+    h("div", { class: "player-body" }, h("span", { class: "player-text" }), h("span", { class: "bar" }, h("span", { class: "fill" }))),
+  );
+  if (cur.speech && !(cur.id in app.speech)) app.speech[cur.id] = cur.speech;
+  return node;
 }
 
 // ---- stage ---------------------------------------------------------------------------------------
@@ -196,34 +389,40 @@ function modePill(mode) {
   return h("span", { class: "pill " + mode, text: mode === QUICK ? "Quick" : "Accurate" });
 }
 
+function openSession(id) {
+  app.inApp = true;
+  location.hash = sessionHash(id);
+}
+
 function renderHistory() {
-  if (!app.history.length) return null;
+  if (!app.sessions.length) return null;
   return h(
     "section",
     { class: "history" },
-    h("h2", { class: "eyebrow", text: "Earlier" }),
+    h("h2", { class: "eyebrow", text: "Conversations" }),
     h(
       "ul",
       null,
-      app.history.map((item) =>
+      app.sessions.map((item) =>
         h(
           "li",
           null,
           h(
             "button",
-            { class: "hist", type: "button", onclick: () => open(item.id) },
-            item.image ? h("img", { src: item.image, alt: "", loading: "lazy", decoding: "async" }) : h("span", { class: "hist-ph" }, icon("tv")),
+            { class: "hist", type: "button", onclick: () => openSession(item.id) },
+            item.thumbnail ? h("img", { src: item.thumbnail, alt: "", loading: "lazy", decoding: "async" }) : h("span", { class: "hist-ph" }, icon("tv")),
             h(
               "span",
               { class: "hist-text" },
-              h("strong", { text: item.question }),
-              h("span", { class: "muted clamp", text: item.status === "failed" ? "Failed" : item.spoken || "Working" }),
-              h("span", { class: "meta" }, modePill(item.mode), h("span", { class: "muted", text: fmtAgo(item.created_at) })),
+              h("strong", { text: item.title || asked(item.last_question) }),
+              h("span", { class: "muted clamp", text: asked(item.last_question) }),
+              h("span", { class: "meta" }, h("span", { class: "pill", text: plural(item.count, "question", "questions") }), h("span", { class: "muted", text: fmtAgo(item.updated_at) })),
             ),
           ),
         ),
       ),
     ),
+    app.sessionsNext ? h("button", { class: "linklike more", type: "button", onclick: () => loadHistory(true) }, "Show more") : null,
   );
 }
 
@@ -259,14 +458,171 @@ function renderAnswer(cur) {
   return h(
     "article",
     { class: "answer" },
-    h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: home }, icon("back")), h("div", null, h("h1", { class: "q", text: cur.question }), h("div", { class: "meta" }, meta))),
+    h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: dismissAnswer }, icon("back")), h("div", { class: "answer-title" }, h("h1", { class: "q", text: asked(cur.question) }), h("div", { class: "meta" }, meta))),
     failed ? h("div", { class: "fail rise" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode) }, icon("refresh"), "Try again")) : null,
     !done && !failed ? renderSteps(cur) : null,
     done ? h("div", { class: "blocks" }, renderBlocks(cur.answer && cur.answer.blocks, ctx)) : null,
   );
 }
 
+// ---- the document --------------------------------------------------------------------------------
+
+const FLASH_MS = 1600;
+const TOAST_MS = 2400;
+
+function scrollToSource(n) {
+  const el = document.getElementById(sourceId(n));
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.classList.add("flash");
+  setTimeout(() => el.classList.remove("flash"), FLASH_MS);
+}
+
+function citeChip(n) {
+  const go = (event) => {
+    event.preventDefault();
+    scrollToSource(n);
+  };
+  return h("sup", { class: "cite-sup" }, h("a", { class: "cite", role: "button", tabindex: "0", "aria-label": "Source " + n, text: String(n), onclick: go, onkeydown: (e) => (e.key === "Enter" || e.key === " " ? go(e) : null) }));
+}
+
+function shareUrl(id) {
+  return location.origin + location.pathname + docHash(id);
+}
+
+function toast(message) {
+  let el = document.getElementById("toast");
+  if (!el) {
+    el = h("div", { id: "toast", class: "toast", role: "status" });
+    document.body.appendChild(el);
+  }
+  el.textContent = message;
+  el.classList.add("show");
+  setTimeout(() => el.classList.remove("show"), TOAST_MS);
+}
+
+async function share(cur, title) {
+  const url = shareUrl(cur.id);
+  try {
+    if (navigator.share) {
+      await navigator.share({ title, url });
+      return;
+    }
+    await navigator.clipboard.writeText(url);
+    toast("Link copied");
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    toast(url);
+  }
+}
+
+function timeText(createdAt) {
+  if (!createdAt) return "";
+  return new Date(createdAt * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function docMeta(cur) {
+  const done = cur.status === "done";
+  const parts = [modePill(cur.mode), h("span", { class: "reason", text: modeReasonText(cur.mode, cur.mode_reason) })];
+  if (done) parts.push(h("span", { class: "muted", text: cur.cached ? "From cache" : Math.round(cur.seconds || 0) + " s" }));
+  const when = timeText(cur.created_at);
+  if (when) parts.push(h("time", { class: "muted", text: when }));
+  return h("div", { class: "doc-meta" }, parts);
+}
+
+function renderDocument(cur) {
+  const answer = cur.answer || {};
+  const doc = answer.document;
+  const links = linksOf(answer.blocks);
+  const title = (doc && doc.title) || asked(cur.question);
+  const hero = doc && doc.hero_image;
+  const bar = h(
+    "div",
+    { class: "doc-bar" },
+    h("button", { class: "back", type: "button", "aria-label": "Back", onclick: home }, icon("back"), h("span", { text: "Back" })),
+    cur.status === "done" ? h("button", { class: "share", type: "button", onclick: () => share(cur, title) }, icon("external"), h("span", { text: "Share link" })) : null,
+  );
+  const heroBox = h(
+    "header",
+    { class: "doc-hero" + (hero ? "" : " plain") },
+    hero ? h("img", { src: hero, alt: "", decoding: "async", referrerpolicy: "no-referrer" }) : null,
+    h("div", { class: "doc-hero-text" }, h("h1", { text: title }), doc && doc.subtitle ? h("p", { class: "subtitle", text: doc.subtitle }) : null, asked(cur.question) !== title ? h("p", { class: "doc-q", text: asked(cur.question) }) : null),
+  );
+  heroBox.querySelector("img") && heroBox.querySelector("img").addEventListener("error", () => heroBox.classList.add("plain"));
+  const body = [];
+  if (cur.status === "failed") {
+    body.push(h("div", { class: "fail" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode) }, icon("refresh"), "Try again")));
+  } else if (cur.status !== "done") {
+    body.push(renderSteps(cur));
+  } else if (doc) {
+    const shown = [hero, ...inlineImages(doc.markdown)];
+    body.push(h("div", { class: "doc-body" }, renderArticle(doc.markdown, { links, cite: citeChip })), renderGallery(galleryImages(answer, shown)), renderSources(links));
+  } else {
+    body.push(h("div", { class: "blocks" }, renderBlocks(answer.blocks, { links })));
+  }
+  const player = cur.status === "done" && cur.speech && cur.speech !== "none" ? renderPlayer(cur) : null;
+  const out = h("article", { class: "doc" }, bar, heroBox, docMeta(cur), player, body, cur.status === "done" ? renderFollowUp(cur) : null);
+  if (player) setTimeout(updatePlayers, 0);
+  return out;
+}
+
+function renderNode(node, depth) {
+  const kids = node.children || [];
+  const folded = app.collapsed.has(node.id);
+  const final = node.status === "done" || node.status === "failed";
+  const line = node.status === "failed" ? node.error || "Failed" : final ? node.spoken || "" : "Working";
+  const row = h(
+    "div",
+    { class: "node-row" },
+    kids.length
+      ? h("button", { class: "fold", type: "button", "aria-label": folded ? "Show follow-ups" : "Hide follow-ups", "aria-expanded": String(!folded), onclick: () => { if (folded) app.collapsed.delete(node.id); else app.collapsed.add(node.id); renderStage(); } }, icon(folded ? "chevron" : "branch"))
+      : h("span", { class: "fold none" }),
+    h(
+      "button",
+      { class: "node" + (node.status === "failed" ? " failed" : ""), type: "button", onclick: () => openDocument(node.id) },
+      h("strong", { text: node.document_title || asked(node.question) }),
+      node.document_title && node.document_title !== node.question ? h("span", { class: "muted clamp", text: asked(node.question) }) : null,
+      h("span", { class: "muted clamp", text: line }),
+      h("span", { class: "meta" }, modePill(node.mode), final ? null : h("span", { class: "muted busy", text: "Working" }), h("span", { class: "muted", text: fmtAgo(node.created_at) }), kids.length ? h("span", { class: "muted", text: plural(kids.length, "follow-up", "follow-ups") }) : null),
+    ),
+  );
+  return h("li", { class: "tree-item", dataset: { depth: String(Math.min(depth, 4)) } }, row, kids.length && !folded ? h("ul", { class: "tree" }, kids.map((k) => renderNode(k, depth + 1))) : null);
+}
+
+function renderSession(session) {
+  const bar = h("div", { class: "doc-bar" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: home }, icon("back"), h("span", { text: "Back" })));
+  const body = !session
+    ? h("div", { class: "skeleton pad" }, h("span", { class: "sk w90" }), h("span", { class: "sk w70" }))
+    : session.missing
+      ? h("div", { class: "fail" }, h("strong", { text: "This conversation was not found" }), h("p", { class: "muted", text: "It may have expired." }))
+      : h("section", { class: "thread" }, h("h1", { class: "q", text: session.title }), h("p", { class: "muted", text: plural(session.count, "question", "questions") }), h("ul", { class: "tree root" }, session.tasks.map((t) => renderNode(t, 0))));
+  return h("article", { class: "session" }, bar, body);
+}
+
+function renderFollowUp(cur) {
+  const field = h("textarea", { class: "field", rows: 1, placeholder: "Ask a follow-up", "aria-label": "Ask a follow-up" });
+  const send = () => {
+    const value = field.value.trim();
+    if (value) ask(value, modeToSend(app.toggle, value), false, cur.id);
+  };
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      send();
+    }
+  });
+  return h("section", { class: "followup" }, h("h2", { text: "Ask a follow-up" }), h("div", { class: "compose" }, field, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
+}
+
 function renderStage() {
+  if (app.route.view === "session" && !app.signedOut) {
+    mount(stage, renderSession(app.session));
+    return;
+  }
+  if (app.route.view === "doc" && app.current && !app.signedOut) {
+    mount(stage, app.current.loading ? h("article", { class: "doc" }, h("div", { class: "doc-bar" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: home }, icon("back"), h("span", { text: "Back" }))), h("div", { class: "skeleton pad" }, h("span", { class: "sk w90" }), h("span", { class: "sk w70" }), h("span", { class: "sk w80" }))) : renderDocument(app.current));
+    return;
+  }
   if (app.signedOut) {
     mount(stage, h("div", { class: "idle-view" }, h("h1", { text: "Signed out" }), h("p", { class: "muted", text: "Sign in again to ask." }), h("a", { class: "btn", href: "/" }, "Sign in")));
     return;
@@ -314,6 +670,8 @@ function setVoice(state) {
   app.voice = state;
   if (!micButton) return;
   micButton.className = "mic " + state;
+  askbar.dataset.voice = state;
+  micButton.setAttribute("aria-label", VOICE_TEXT[state] || "Speak");
   voiceLabel.textContent = VOICE_TEXT[state] || "";
   voiceLabel.hidden = !VOICE_TEXT[state];
 }
@@ -344,7 +702,7 @@ function buildAskbar() {
 // ---- start ---------------------------------------------------------------------------------------
 
 async function start() {
-  applyTheme();
+  applyPhoneTheme();
   clear(strip);
   buildAskbar();
   renderStrip();
@@ -362,6 +720,8 @@ async function start() {
     return;
   }
   bridge.ready();
+  window.addEventListener("hashchange", applyRoute);
+  applyRoute();
   loadHistory();
   screenLoop();
 }

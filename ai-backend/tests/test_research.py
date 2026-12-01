@@ -14,7 +14,15 @@ from tests.conftest import OTHER_TOKEN, anon_client
 from tests.test_screens import JPEG, PLAYER, tv
 from utubot import research
 from utubot.config import ResearchConfig
-from utubot.research import Found, Source, detect_mode, extract_page, validate_answer
+from utubot.research import (
+    Found,
+    Source,
+    detect_mode,
+    extract_page,
+    resolve_mode,
+    validate_answer,
+    validate_document,
+)
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 PAGE_URL = "https://news.example/story"
@@ -29,7 +37,15 @@ PAGE_HTML = (
     "<script>alert(1)</script></body></html>"
 )
 
+DOC = {
+    "title": "The harbour bridge",
+    "subtitle": "A short history",
+    "hero_image": IMG_URL,
+    "markdown": "The bridge opened in 1932 [1].\n\n## Key facts\n\n| Fact | Value |\n| --- | --- |\n"
+    f"| Opened | 1932 |\n\n![The bridge]({IMG_URL})\n\n## Why it matters\n\nIt links two shores [1].",
+}
 GOOD = {
+    "document": DOC,
     "spoken": "It is the harbour bridge, opened in 1932.",
     "blocks": [
         {"type": "text", "markdown": "The bridge opened in **1932** [1]."},
@@ -62,6 +78,14 @@ class World:
         self.headers: dict[str, httpx.Headers] = {}
         self.search_results = None
         self.no_image_search = False
+        self.speech: list[dict] = []
+        self.speech_codes: list[int] = []
+        env.svc.research.speech_transport = httpx.MockTransport(self.handle_speech)
+        env.svc.cfg.research.tts_enabled = True
+        env.svc.cfg.research.tts_url = "http://tts.example:8789/v1"
+        env.svc.cfg.research.tts_retry_wait_s = 0
+        env.svc.cfg.research.tts_key_file = str(env.svc.cfg.data_dir / "tts.key")
+        (env.svc.cfg.data_dir / "tts.key").write_text("secret-key\n")
         env.svc.research.transport = httpx.MockTransport(self.handle)
         env.svc.research.resolver = _resolve
         monkeypatch.setattr(env.svc.research.llm, "chat", self.chat)
@@ -70,6 +94,14 @@ class World:
             return JPEG
 
         monkeypatch.setattr(env.svc.research.frames, "frame", frame)
+
+    def handle_speech(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        self.speech.append(
+            {**body, "auth": request.headers.get("authorization"), "path": request.url.path}
+        )
+        code = self.speech_codes.pop(0) if self.speech_codes else 200
+        return httpx.Response(code, content=b"MP3[" + body["input"].encode() + b"]")
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         host = request.headers.get("host", request.url.host)
@@ -220,7 +252,7 @@ async def test_a_quick_question_searches_without_reading_pages_and_skips_vision(
     assert not any(r.startswith(PAGE_URL) for r in world.requests)
     assert [s["kind"] for s in view["steps"]] == ["context", "search", "search", "write"]
     assert (
-        view["steps"][0]["text"] == "On screen: A video"
+        view["steps"][0]["text"] == 'Asked: "be quick, how long is it?". On screen: A video'
         and view["screen"]["video_id"] == "abcdefghijk"
     )
     assert view["answer"]["spoken"].startswith("It is the harbour bridge")
@@ -285,7 +317,7 @@ async def test_each_mode_uses_its_configured_model(env, world):
 async def test_no_tv_report_still_answers_from_the_question(env, world):
     view = await finished(env, (await ask(env, "be quick, capital of France?"))["id"])
     assert view["status"] == "done" and view["screen"] == {}
-    assert view["steps"][0]["text"].startswith("The TV has reported nothing")
+    assert "The TV has reported nothing" in view["steps"][0]["text"]
 
 
 async def test_a_search_outage_still_gives_an_answer_from_the_context(env, world):
@@ -362,7 +394,11 @@ def _found():
 
 
 def _check(blocks, found=None):
-    return validate_answer({"spoken": "s", "blocks": blocks}, ResearchConfig(), found or _found())
+    return validate_answer(
+        {"spoken": "s", "blocks": blocks, "document": {"title": "T", "markdown": "Lead."}},
+        ResearchConfig(),
+        found or _found(),
+    )
 
 
 def test_block_validation_enforces_the_schema_and_the_sources():
@@ -418,7 +454,10 @@ def test_block_validation_enforces_the_schema_and_the_sources():
 
 def test_answers_without_sources_need_no_links_and_spoken_is_derived():
     ok, problems = validate_answer(
-        {"blocks": [{"type": "text", "markdown": "It is **blue**. And big. And old."}]},
+        {
+            "blocks": [{"type": "text", "markdown": "It is **blue**. And big. And old."}],
+            "document": {"title": "Blue", "markdown": "It is blue."},
+        },
         ResearchConfig(),
         Found(),
     )
@@ -787,6 +826,7 @@ async def test_the_task_view_does_not_read_the_frame_blob_and_a_cache_error_fail
 
 
 BARE_CARD = {
+    "document": {"title": "Bridge", "markdown": "A bridge [1]."},
     "spoken": "A bridge.",
     "blocks": [
         {"type": "card", "title": "Bridge", "subtitle": "", "facts": []},
@@ -897,3 +937,546 @@ async def test_guarded_get_sends_the_headers_on_every_hop_and_keeps_the_guard():
             headers={"User-Agent": "ua"},
         ):
             pass
+
+
+# ---- long-form documents -------------------------------------------------------------------------
+
+
+def _doc_check(document, found=None, strict=True, question="Why?"):
+    return validate_answer(
+        {"spoken": "s", "blocks": GOOD["blocks"], "document": document},
+        ResearchConfig(),
+        found or _found(),
+        question,
+        strict,
+    )
+
+
+def test_a_valid_document_is_kept_and_checked_like_the_blocks():
+    ok, problems = _doc_check(DOC)
+    assert problems == [] and ok["document"]["title"] == "The harbour bridge"
+    assert ok["document"]["hero_image"] == IMG_URL
+    for name, bad in {
+        "html": {**DOC, "markdown": "Hi <script>x</script> [1]"},
+        "citation": {**DOC, "markdown": "Lead [7]."},
+        "foreign picture": {**DOC, "markdown": "![x](https://evil.example/a.png) [1]"},
+        "hero": {**DOC, "hero_image": "https://evil.example/a.png"},
+        "empty": {**DOC, "markdown": "  "},
+        "no title": {**DOC, "title": ""},
+        "not an object": "text",
+    }.items():
+        assert _doc_check(bad)[0] is None, name
+
+
+def test_the_frame_is_a_valid_hero_and_a_missing_document_builds_one_from_the_blocks():
+    ok, _ = _doc_check({**DOC, "hero_image": "frame"})
+    assert ok["document"]["hero_image"] == "frame"
+    built, problems = _doc_check(None, strict=False, question="Who built it?")
+    assert problems == []
+    doc = built["document"]
+    assert doc["title"] == "Harbour Bridge" and doc["hero_image"] == IMG_URL
+    assert "## Harbour Bridge" in doc["markdown"] and "[1]" in doc["markdown"]
+    assert f"![The bridge]({IMG_URL})" in doc["markdown"] and "| Opened | 1932 |" in doc["markdown"]
+    assert _doc_check(None)[0] is None
+
+
+async def test_the_document_is_stored_returned_and_served_through_the_proxy(env, world):
+    view = await finished(env, (await ask(env, "accurate: q"))["id"])
+    doc = view["answer"]["document"]
+    assert doc["title"] == DOC["title"] and doc["subtitle"] == DOC["subtitle"]
+    assert doc["hero_image"] == research.proxied(IMG_URL)
+    assert f"![The bridge]({research.proxied(IMG_URL)})" in doc["markdown"]
+    assert IMG_URL not in doc["markdown"].replace(research.proxied(IMG_URL), "")
+    assert "document" in world.last_messages[0]["content"]
+    assert "400 to 900 words" in world.last_messages[0]["content"]
+
+
+async def test_a_quick_document_asks_for_a_short_article_and_the_frame_hero_resolves(env, world):
+    await with_tv(env)
+    world.replies = [json.dumps({**GOOD, "document": {**DOC, "hero_image": "frame"}})]
+    view = await finished(env, (await ask(env, "be quick, who is this?"))["id"])
+    assert "120 to 300 words" in world.last_messages[0]["content"]
+    assert view["frame_url"]
+    assert view["answer"]["document"]["hero_image"] == view["frame_url"]
+
+
+async def test_a_bad_document_is_repaired_once_then_built_from_the_blocks(env, world):
+    bad = {**GOOD, "document": {**DOC, "markdown": "<b>html</b> [1]"}}
+    world.replies = [json.dumps(bad), json.dumps(GOOD)]
+    view = await finished(env, (await ask(env, "quick: doc one"))["id"])
+    assert world.kinds().count("write") == 2 and "document" in world.last_messages[-1]["content"]
+    assert view["answer"]["document"]["title"] == DOC["title"]
+    world.calls.clear()
+    world.replies = [json.dumps(bad)]
+    view = await finished(env, (await ask(env, "quick: doc two"))["id"])
+    assert world.kinds().count("write") == 2 and view["status"] == "done"
+    doc = view["answer"]["document"]
+    assert "<b>" not in doc["markdown"] and "## Harbour Bridge" in doc["markdown"]
+    assert not view["answer"].get("fallback")
+
+
+async def test_a_plain_text_fallback_still_has_a_document(env, world):
+    world.replies = ["Plain prose, no JSON."]
+    view = await finished(env, (await ask(env, "quick: fb"))["id"])
+    assert "Plain prose" in view["answer"]["document"]["markdown"]
+
+
+def test_the_mode_reason_says_how_the_mode_was_chosen():
+    assert resolve_mode("who is this", "quick") == ("quick", "who is this", "toggle")
+    assert resolve_mode("who is this", "auto") == ("accurate", "who is this", "default")
+    assert resolve_mode("be quick, who is this", "auto") == ("quick", "who is this", "cue:be quick")
+    assert resolve_mode("who is this fast", "auto")[2] == "cue:fast"
+
+
+async def test_the_mode_reason_and_the_raw_question_are_kept_and_logged(env, world):
+    accepted = await ask(env, "Be Quick: Who built this?")
+    assert accepted["mode_reason"] == "cue:be quick"
+    view = await finished(env, accepted["id"])
+    assert view["mode_reason"] == "cue:be quick" and view["question"] == "Who built this?"
+    assert view["steps"][0]["text"].startswith('Asked: "Be Quick: Who built this?"')
+    toggled = await finished(env, (await ask(env, "who", mode="quick"))["id"])
+    assert toggled["mode_reason"] == "toggle"
+    plain = await finished(env, (await ask(env, "a plain one"))["id"])
+    assert plain["mode_reason"] == "default"
+
+
+def test_wikipedia_titles_with_a_slash_are_encoded_for_the_summary_url():
+    assert (
+        research.wikipedia_summary_url("https://en.wikipedia.org/wiki/AC/DC")
+        == "https://en.wikipedia.org/api/rest_v1/page/summary/AC%2FDC"
+    )
+
+
+async def test_guarded_get_drops_a_callers_host_header_whatever_its_case():
+    from utubot.urlguard import guarded_get
+
+    seen = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get_list("host"))
+        return httpx.Response(200, text="ok")
+
+    async with guarded_get(
+        "https://a.example/",
+        allow_hosts=[],
+        max_redirects=0,
+        timeout_s=5,
+        transport=httpx.MockTransport(handle),
+        resolver=_resolve,
+        headers={"host": "evil.example", "User-Agent": "ua"},
+    ):
+        pass
+    assert seen == [["a.example"]]
+
+
+# ---- the spoken answer ---------------------------------------------------------------------------
+
+
+async def speech_ready(env, task_id, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        view = (await env.client.get(f"/v1/me/research/{task_id}")).json()
+        if view["speech"] in ("ready", "failed"):
+            return view
+        await asyncio.sleep(0.03)
+    raise AssertionError(view)
+
+
+async def test_the_spoken_answer_is_made_on_the_server_and_served_as_mp3(env, world):
+    task = (await ask(env, "quick: q"))["id"]
+    view = await finished(env, task)
+    assert view["status"] == "done"
+    view = await speech_ready(env, task)
+    assert view["speech"] == "ready"
+    sent = world.speech[0]
+    cfg = env.svc.cfg.research
+    assert sent["path"] == "/v1/audio/speech" and sent["auth"] == "Bearer secret-key"
+    assert (sent["model"], sent["voice"], sent["response_format"], sent["speed"]) == (
+        cfg.tts_model,
+        cfg.tts_voice,
+        "mp3",
+        cfg.tts_speed,
+    )
+    got = await env.client.get(f"/v1/me/research/{task}/speech")
+    assert got.status_code == 200 and got.headers["content-type"] == "audio/mpeg"
+    assert got.content.startswith(b"MP3[It is the harbour bridge")
+
+
+async def test_speech_is_sentence_by_sentence_and_retries_a_busy_service(env, world):
+    world.replies = [json.dumps({**GOOD, "spoken": "First one. Second one! Third?"})]
+    world.speech_codes = [429]
+    task = (await ask(env, "quick: speech"))["id"]
+    view = await speech_ready(env, task)
+    assert view["speech"] == "ready"
+    assert [r["input"] for r in world.speech] == [
+        "First one.",
+        "First one.",
+        "Second one!",
+        "Third?",
+    ]
+    got = await env.client.get(f"/v1/me/research/{task}/speech")
+    assert got.content == b"MP3[First one.]MP3[Second one!]MP3[Third?]"
+
+
+async def test_a_failing_speech_service_leaves_the_answer_and_marks_the_speech_failed(env, world):
+    world.speech_codes = [500]
+    task = (await ask(env, "quick: broken tts"))["id"]
+    view = await speech_ready(env, task)
+    assert view["speech"] == "failed" and view["status"] == "done" and view["answer"]["spoken"]
+    assert (await env.client.get(f"/v1/me/research/{task}/speech")).status_code == 404
+
+
+async def test_speech_is_private_to_its_user_and_the_writer_is_told_how_to_sound(env, world):
+    task = (await ask(env, "quick: private"))["id"]
+    await speech_ready(env, task)
+    assert "friendly, knowledgeable person" in world.last_messages[0]["content"]
+    other = anon_client(env)
+    assert (await other.get(f"/v1/me/research/{task}/speech")).status_code in (401, 403)
+
+
+# ---- sessions and follow-ups ---------------------------------------------------------------------
+
+VIDEO_A = {"screen": "player", "video_id": "aaaaaaaaaaa", "title": "Video A", "position_s": 5}
+VIDEO_B = {"screen": "player", "video_id": "bbbbbbbbbbb", "title": "Video B", "position_s": 5}
+BROWSE = {"screen": "browse", "title": "Home"}
+
+
+async def test_questions_about_one_video_share_a_session_and_other_subjects_get_their_own(
+    env, world
+):
+    ids = []
+    for state, q in ((VIDEO_A, "one"), (VIDEO_A, "two"), (VIDEO_B, "three"), (BROWSE, "four")):
+        await with_tv(env, state)
+        accepted = await ask(env, q)
+        ids.append(accepted["session_id"])
+    assert ids[0] == ids[1] and len({ids[0], ids[2], ids[3]}) == 3
+    listing = (await env.client.get("/v1/me/research/sessions")).json()["items"]
+    assert [s["id"] for s in listing] == [ids[3], ids[2], ids[0]]
+    first = listing[2]
+    assert first["subject_kind"] == "video" and first["subject_id"] == "aaaaaaaaaaa"
+    assert first["count"] == 2 and first["last_question"] == "two" and first["title"] == "Video A"
+    assert first["thumbnail"].endswith("/aaaaaaaaaaa/mqdefault.jpg")
+    assert listing[0]["subject_kind"] == "other" and listing[0]["thumbnail"] is None
+
+
+def test_the_other_session_is_one_per_day(env):
+    store = env.svc.research.sessions
+    day = 1_700_000_000.0
+    a = store.join("owner", {"screen": "browse"}, day)
+    b = store.join("owner", {"screen": "search"}, day + 60)
+    c = store.join("owner", {"screen": "browse"}, day + 86400 * 2)
+    assert a == b != c
+    assert store.join("someone", {"screen": "browse"}, day) not in (a, c)
+
+
+async def test_a_film_has_its_own_session(env, world):
+    await with_tv(env, {"screen": "film", "film": {"id": "f1", "name": "A Film"}})
+    first = await ask(env, "who directed it?")
+    second = await ask(env, "and the music?")
+    assert first["session_id"] == second["session_id"]
+    got = (await env.client.get(f"/v1/me/research/sessions/{first['session_id']}")).json()
+    assert got["subject_kind"] == "film" and got["subject_id"] == "f1" and got["title"] == "A Film"
+
+
+async def test_a_follow_up_joins_the_session_of_its_parent_and_is_validated(env, world):
+    await with_tv(env, VIDEO_A)
+    root = await ask(env, "who is in it?")
+    await finished(env, root["id"])
+    await with_tv(env, VIDEO_B)
+    child = await ask(env, "who else?", parent_id=int(root["id"]))
+    assert child["session_id"] == root["session_id"]
+    view = await finished(env, child["id"])
+    assert view["parent_id"] == root["id"] and view["session_id"] == root["session_id"]
+    for bad, status in (
+        ({"parent_id": 99999}, 404),
+        ({"parent_id": "x"}, 400),
+        ({"parent_id": int(root["id"]), "session_id": 99999}, 400),
+    ):
+        res = await env.client.post("/v1/me/research", json={"question": "q", **bad})
+        assert res.status_code == status, bad
+
+
+async def test_another_users_task_cannot_be_followed(env, world):
+    root = await ask(env, "mine")
+    env.svc.db.execute("UPDATE research_tasks SET user='intruder' WHERE id=?", [int(root["id"])])
+    res = await env.client.post(
+        "/v1/me/research", json={"question": "q", "parent_id": int(root["id"])}
+    )
+    assert res.status_code == 404
+
+
+async def test_the_writer_of_a_follow_up_gets_the_thread_so_far(env, world):
+    await with_tv(env, VIDEO_A)
+    root = await ask(env, "who built this bridge?")
+    await finished(env, root["id"])
+    child = await ask(env, "who else was involved?", parent_id=int(root["id"]))
+    await finished(env, child["id"])
+    prompt = world.last_messages[1]["content"]
+    assert "Earlier in this conversation" in prompt
+    assert "Q: who built this bridge?" in prompt and GOOD["spoken"] in prompt
+    assert "Article: The bridge opened in 1932" in prompt
+    grandchild = await ask(env, "and then?", parent_id=int(child["id"]))
+    await finished(env, grandchild["id"])
+    prompt = world.last_messages[1]["content"]
+    assert "Q: who built this bridge?" in prompt and "Q: who else was involved?" in prompt
+
+
+async def test_a_follow_up_is_not_answered_from_the_cache_of_the_same_words(env, world):
+    await with_tv(env, VIDEO_A)
+    root = await ask(env, "who is this?")
+    await finished(env, root["id"])
+    world.calls.clear()
+    child = await ask(env, "who is this?", parent_id=int(root["id"]))
+    view = await finished(env, child["id"])
+    assert not view["cached"] and "write" in world.kinds()
+
+
+async def test_the_session_is_a_tree_with_failed_and_working_tasks_too(env, world):
+    await with_tv(env, VIDEO_A)
+    root = await ask(env, "root question")
+    await finished(env, root["id"])
+    a = await ask(env, "branch a", parent_id=int(root["id"]))
+    b = await ask(env, "branch b", parent_id=int(root["id"]))
+    await finished(env, a["id"])
+    await finished(env, b["id"])
+    leaf = await ask(env, "leaf", parent_id=int(a["id"]))
+    await finished(env, leaf["id"])
+    env.svc.db.execute(
+        "UPDATE research_tasks SET status='failed', error='boom' WHERE id=?", [int(b["id"])]
+    )
+    session = (await env.client.get(f"/v1/me/research/sessions/{root['session_id']}")).json()
+    assert session["count"] == 4 and len(session["tasks"]) == 1
+    top = session["tasks"][0]
+    assert top["question"] == "root question" and top["parent_id"] is None
+    assert top["document_title"] == DOC["title"] and top["spoken"]
+    kids = {k["question"]: k for k in top["children"]}
+    assert set(kids) == {"branch a", "branch b"}
+    assert kids["branch a"]["children"][0]["question"] == "leaf"
+    assert kids["branch b"]["status"] == "failed" and kids["branch b"]["error"] == "boom"
+    assert (await env.client.get("/v1/me/research/sessions/99999")).status_code == 404
+    assert len((await env.client.get("/v1/me/research")).json()["items"]) == 4
+
+
+async def test_tasks_made_before_sessions_are_backfilled_by_their_screen(env, world):
+    db = env.svc.db
+    for question, state, created in (
+        ("old one", VIDEO_A, 1_700_000_000.0),
+        ("old two", VIDEO_A, 1_700_000_100.0),
+        ("old three", BROWSE, 1_700_000_200.0),
+        ("broken", None, 1_700_000_300.0),
+    ):
+        db.execute_id(
+            "INSERT INTO research_tasks(user,question,mode,status,screen,cache_key,created_at,updated_at)"
+            " VALUES('owner',?,?,?,?,?,?,?)",
+            [
+                question,
+                "quick",
+                "done",
+                "not json" if state is None else json.dumps(state),
+                "k",
+                created,
+                created,
+            ],
+        )
+    db.execute_id(
+        "INSERT INTO research_tasks(user,question,mode,status,screen,cache_key,created_at,updated_at)"
+        " VALUES('owner','  ','quick','done','{}','k',1700000400.0,1700000400.0)"
+    )
+    assert env.svc.research.sessions.backfill() == 5
+    assert (
+        db.one("SELECT question FROM research_tasks WHERE id=5")["question"] == "What am I seeing?"
+    )
+    assert env.svc.research.sessions.backfill() == 0
+    listing = (await env.client.get("/v1/me/research/sessions")).json()["items"]
+    by_title = {s["title"]: s for s in listing}
+    assert by_title["Video A"]["count"] == 2 and by_title["Video A"]["last_question"] == "old two"
+    other = [s for s in listing if s["subject_kind"] == "other"]
+    assert len(other) == 1 and other[0]["count"] == 3
+
+
+def test_the_additive_migration_adds_the_session_columns_to_an_old_table(tmp_path):
+    import sqlite3
+
+    from utubot.db import Database
+
+    path = tmp_path / "old.sqlite"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE research_tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, device_id TEXT,"
+        " question TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL, screen TEXT NOT NULL, answer TEXT,"
+        " error TEXT, frame BLOB, cache_key TEXT NOT NULL, cached INTEGER NOT NULL DEFAULT 0,"
+        " created_at REAL NOT NULL, updated_at REAL NOT NULL, finished_at REAL)"
+    )
+    conn.commit()
+    conn.close()
+    db = Database(str(path))
+    cols = {r["name"] for r in db.all("PRAGMA table_info(research_tasks)")}
+    assert {"session_id", "parent_id", "mode_reason", "raw_question", "speech_state"} <= cols
+    assert db.all("SELECT * FROM research_sessions") == []
+
+
+# ---- review fixes --------------------------------------------------------------------------------
+
+
+def test_no_personal_host_is_a_default_and_speech_is_off_until_configured():
+    rc = ResearchConfig()
+    assert (rc.tts_url, rc.tts_key_file, rc.tts_enabled) == ("", "", False)
+
+
+async def test_speech_is_skipped_when_disabled_or_the_url_is_empty(env, world):
+    for enabled, url in ((False, "http://tts.example/v1"), (True, "")):
+        env.svc.cfg.research.tts_enabled, env.svc.cfg.research.tts_url = enabled, url
+        task = (await ask(env, f"quick: off {enabled}{url}"))["id"]
+        view = await finished(env, task)
+        await asyncio.sleep(0.1)
+        view = (await env.client.get(f"/v1/me/research/{task}")).json()
+        assert view["speech"] == "none" and view["status"] == "done"
+    assert world.speech == []
+
+
+async def test_a_voice_interrupted_by_a_restart_is_made_again_or_marked_failed(env, world):
+    done = await finished(env, (await ask(env, "quick: restart one"))["id"])
+    await speech_ready(env, done["id"])
+    db = env.svc.db
+    db.execute("UPDATE research_tasks SET speech_state='pending' WHERE id=?", [int(done["id"])])
+    other = await finished(env, (await ask(env, "quick: restart two"))["id"])
+    await speech_ready(env, other["id"])
+    db.execute(
+        "UPDATE research_tasks SET speech_state='pending', answer=NULL WHERE id=?",
+        [int(other["id"])],
+    )
+    world.speech.clear()
+    env.svc.research.resume_speech()
+    again = await speech_ready(env, done["id"])
+    assert again["speech"] == "ready" and world.speech
+    broken = (await env.client.get(f"/v1/me/research/{other['id']}")).json()
+    assert broken["speech"] == "failed"
+    env.svc.cfg.research.tts_enabled = False
+    db.execute("UPDATE research_tasks SET speech_state='pending' WHERE id=?", [int(done["id"])])
+    env.svc.research.resume_speech()
+    assert (await env.client.get(f"/v1/me/research/{done['id']}")).json()["speech"] == "failed"
+
+
+async def test_sessions_are_ordered_by_last_activity_and_paged_with_a_cursor(env, world):
+    ids = []
+    for state in (VIDEO_A, VIDEO_B, BROWSE):
+        await with_tv(env, state)
+        ids.append((await ask(env, "q"))["session_id"])
+    await with_tv(env, VIDEO_A)
+    await ask(env, "again")
+    first = (await env.client.get("/v1/me/research/sessions", params={"limit": 2})).json()
+    assert [s["id"] for s in first["items"]] == [ids[0], ids[2]] and first["next"]
+    rest = (
+        await env.client.get(
+            "/v1/me/research/sessions", params={"limit": 2, "before": first["next"]}
+        )
+    ).json()
+    assert [s["id"] for s in rest["items"]] == [ids[1]] and rest["next"] is None
+    bad = await env.client.get("/v1/me/research/sessions", params={"before": "x"})
+    assert bad.status_code == 400
+
+
+def test_document_pictures_become_the_canonical_listed_address():
+    found = Found([Source("S", PAGE_URL)], {"https://img.example/a.png": ("c", PAGE_URL)})
+    doc = {"title": "T", "markdown": "Lead [1].\n\n![x](https://IMG.example/a.png/)"}
+    ok, problems = validate_document(doc, ResearchConfig(), found, 1)
+    assert problems == [] and "![x](https://img.example/a.png)" in ok["markdown"]
+
+
+def test_plain_text_with_a_less_than_sign_is_not_html():
+    found = Found()
+    for text in ("a < b and c > d", "5 <3", "x<-y"):
+        assert validate_document({"title": "T", "markdown": text}, ResearchConfig(), found, 0)[0]
+    for text in ("<b>x</b>", "<script src=a>", "a <br/> b", "<!-- c -->", "<img src=x>"):
+        assert (
+            validate_document({"title": "T", "markdown": text}, ResearchConfig(), found, 0)[0]
+            is None
+        )
+
+
+async def test_every_document_picture_is_in_the_proxy_allow_list(env, world):
+    task = (await ask(env, "quick: pictures"))["id"]
+    await finished(env, task)
+    got = await env.client.get("/v1/me/research/image", params={"u": IMG_URL})
+    assert got.status_code == 200
+
+
+async def test_the_tts_service_gets_one_request_at_a_time_and_a_cached_voice_is_copied(env, world):
+    live = peak = 0
+
+    class Slow(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            nonlocal live, peak
+            live += 1
+            peak = max(peak, live)
+            await asyncio.sleep(0.05)
+            live -= 1
+            return httpx.Response(200, content=b"MP3[x]")
+
+    env.svc.research.speech_transport = Slow()
+    tasks = [(await ask(env, f"quick: gate {n}"))["id"] for n in range(3)]
+    for task in tasks:
+        await speech_ready(env, task, 10)
+    assert peak == 1
+    env.svc.research.speech_transport = httpx.MockTransport(world.handle_speech)
+    first = (await ask(env, "who built this?", mode="quick"))["id"]
+    await speech_ready(env, first)
+    seen = len(world.speech)
+    second = (await ask(env, "who built this?", mode="quick"))["id"]
+    view = await finished(env, second)
+    assert view["cached"] and view["speech"] == "ready" and len(world.speech) == seen
+    a = await env.client.get(f"/v1/me/research/{first}/speech")
+    b = await env.client.get(f"/v1/me/research/{second}/speech")
+    assert a.content == b.content
+
+
+def _frame(fill=b"\x00", size=417):
+    return b"\xff\xfb\x90\x64" + fill * (size - 4)
+
+
+def test_mp3_pieces_are_joined_without_tags_or_info_frames():
+    from utubot.research_speech import clean_mp3, join_mp3
+
+    tag = b"ID3\x04\x00\x00\x00\x00\x00\x0a" + b"T" * 10
+    info = b"\xff\xfb\x90\x64" + b"\x00" * 32 + b"Xing" + b"\x00" * (417 - 40)
+    one = tag + info + _frame(b"\x01") + _frame(b"\x02")
+    two = tag + _frame(b"\x03")
+    three = b"\xff\xfb\x90\x64" + b"\x00" * 32 + b"Info" + b"\x00" * (417 - 40) + _frame(b"\x04")
+    joined = join_mp3([one, two, three])
+    assert joined == _frame(b"\x01") + _frame(b"\x02") + _frame(b"\x03") + _frame(b"\x04")
+    assert b"ID3" not in joined and b"Xing" not in joined and b"Info" not in joined
+    assert clean_mp3(_frame(b"\x05")) == _frame(b"\x05")
+    assert clean_mp3(b"not mp3 at all") == b"not mp3 at all"
+
+
+async def test_the_speech_file_has_no_tags_between_the_sentences(env, world):
+    tag = b"ID3\x04\x00\x00\x00\x00\x00\x04abcd"
+
+    def handle(request):
+        return httpx.Response(200, content=tag + _frame(b"\x07"))
+
+    env.svc.research.speech_transport = httpx.MockTransport(handle)
+    world.replies = [json.dumps({**GOOD, "spoken": "One. Two."})]
+    task = (await ask(env, "quick: tags"))["id"]
+    await speech_ready(env, task)
+    got = await env.client.get(f"/v1/me/research/{task}/speech")
+    assert got.content == _frame(b"\x07") * 2
+
+
+def test_the_other_session_follows_the_users_time_zone():
+    from utubot.research_sessions import subject_of
+
+    late = 1_700_000_000.0 + 3600 * 3
+    assert subject_of({}, late)[2] == subject_of({}, late, 0)[2]
+    assert subject_of({}, late, 14 * 60)[2] != subject_of({}, late, -14 * 60)[2]
+
+
+async def test_an_offset_is_validated_and_a_session_id_alone_is_refused(env, world):
+    for body in (
+        {"question": "q", "session_id": 1},
+        {"question": "q", "utc_offset_min": 5000},
+        {"question": "q", "utc_offset_min": "x"},
+    ):
+        assert (await env.client.post("/v1/me/research", json=body)).status_code == 400, body
+    ok = await env.client.post("/v1/me/research", json={"question": "q", "utc_offset_min": 120})
+    assert ok.status_code == 202

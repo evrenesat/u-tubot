@@ -302,6 +302,11 @@ CREATE TABLE IF NOT EXISTS research_tasks(
   finished_at REAL);
 CREATE INDEX IF NOT EXISTS research_tasks_user ON research_tasks(user, id DESC);
 CREATE INDEX IF NOT EXISTS research_tasks_cache ON research_tasks(user, cache_key, status, finished_at);
+CREATE TABLE IF NOT EXISTS research_sessions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, subject_kind TEXT NOT NULL, subject_id TEXT,
+  subject_key TEXT NOT NULL, title TEXT NOT NULL, thumbnail TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS research_sessions_user ON research_sessions(user, id DESC);
+CREATE INDEX IF NOT EXISTS research_sessions_subject ON research_sessions(user, subject_key);
 CREATE TABLE IF NOT EXISTS research_steps(
   task_id INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
   PRIMARY KEY(task_id, seq));
@@ -332,6 +337,13 @@ TRANSCRIPT_COLUMNS = {
 }
 CAPTION_COLUMNS = {"job_id": "TEXT", "timing_version": "INTEGER", "timing": "TEXT"}
 ARCHIVE_COLUMNS = {"last_used_at": "REAL"}
+RESEARCH_COLUMNS = {
+    "mode_reason": "TEXT",
+    "raw_question": "TEXT",
+    "session_id": "INTEGER",
+    "parent_id": "INTEGER",
+    "speech_state": "TEXT",
+}
 CUT_REQUEST_COLUMNS = {
     "mode": "TEXT NOT NULL DEFAULT 'quick'",
     "progress": "REAL",
@@ -407,6 +419,10 @@ class Database:
         self._add_missing_columns("transcripts", TRANSCRIPT_COLUMNS)
         self._add_missing_columns("captions", CAPTION_COLUMNS)
         self._add_missing_columns("media_archive", ARCHIVE_COLUMNS)
+        self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS research_tasks_session ON research_tasks(session_id, id)"
+        )
         self._add_missing_columns("cut_requests", CUT_REQUEST_COLUMNS)
         self._add_missing_columns("cuts", CUTS_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_CLASS_COLUMNS)

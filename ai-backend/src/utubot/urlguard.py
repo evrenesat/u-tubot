@@ -145,7 +145,7 @@ class _GuardedGet:
         self, url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers=None
     ):
         self.url = httpx.URL(url)
-        self.headers = dict(headers or {})
+        self.headers = {k: v for k, v in (headers or {}).items() if k.lower() != "host"}
         self.allow_hosts = list(allow_hosts)
         self.max_redirects = max_redirects
         self.resolver = resolver

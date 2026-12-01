@@ -1,3 +1,17 @@
+## 2026-12-02 (phone research: documents, themes, sessions, server speech)
+
+- Write step returns a long-form `document` (validated, one repair, else built from the blocks); document view at `#/r/<id>` with hero, article
+  typography, citation chips to a Sources list (site initials: the backend offers no favicons), gallery, share link, follow-up input, audio player.
+- `?theme=auto|light|dark` on the page address; every colour is a CSS variable in both themes. Layout: the page scrolls, the ask bar is sticky at the
+  bottom (`min-height:100dvh`), checked at 412x915 and 412x400.
+- Mode transparency: `mode_reason` stored per task (`toggle`, `cue:<words>`, `default`), the raw question is logged in the context step.
+- Sessions (`research_sessions`, `session_id`/`parent_id` on tasks, `research_sessions.py`): one per video/film, an `other` one per day, follow-ups as a
+  tree, backfill of old tasks; list and thread views on the page; the writer of a follow-up sees the thread.
+- Server speech (`research_speech.py`): KittenTTS through an OpenAI-compatible `audio/speech`, sentences joined as MP3, stored on disk, `GET .../speech`.
+- Review fixes: `guarded_get` drops a caller's `Host` header in any case; `/` in Wikipedia titles is `%2F`. Now-on-TV shows the YouTube thumbnail until the
+  frame arrives; blank questions never render as a blank title.
+- Tests: `tests/test_research.py`, `tests/js/phone.test.mjs`.
+
 ## 2026-12-01 (phone research live fixes)
 
 - `guarded_get` takes `headers`, sent on every hop (the pinned `Host` still wins). Research page reads, the Wikipedia summary call and the image proxy

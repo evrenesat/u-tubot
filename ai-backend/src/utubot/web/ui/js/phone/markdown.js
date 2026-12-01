@@ -15,7 +15,8 @@ function listedHref(url, links) {
   return links.some((item) => item && externalHref(item.url) && trimmed(externalHref(item.url)) === trimmed(href)) ? href : null;
 }
 
-export function inline(text, links = []) {
+// `cite(number, item)` may build the node of a [n] citation (the document view makes superscript chips).
+export function inline(text, links = [], cite = null) {
   const out = [];
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
@@ -30,7 +31,9 @@ export function inline(text, links = []) {
       const item = links[Number(m[6]) - 1];
       const href = item ? externalHref(item.url) : null;
       out.push(
-        href
+        cite && item
+          ? cite(Number(m[6]), item)
+          : href
           ? h("a", { class: "cite", href, target: "_blank", rel: "noopener noreferrer", "aria-label": "Source " + m[6], text: m[6] })
           : h("span", { class: "cite dead", text: m[6] }),
       );

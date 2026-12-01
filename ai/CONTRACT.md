@@ -1588,6 +1588,39 @@ All routes take a user token or browser session (a state-changing call from a se
   calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
   The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
 
+### Phone research: documents, sessions, server speech (addendum, 2026-12-02)
+
+- Write step output: `{"spoken","blocks","document":{"title","subtitle","hero_image","markdown"}}`. `spoken` is 2-4 lively sentences as a friendly
+  person would say them (no lists, citations or URLs). `document` is the long-form article (accurate 400-900 words, quick 120-300): a lead paragraph,
+  `##` sections, `[n]` citations into the links block, pictures only as `![caption](<listed image url>)`, no raw HTML. `hero_image` is a listed image
+  url or the word `frame`. Validation like the blocks (citations must exist, pictures only from the task, at most `document_max_chars` 12000); one
+  repair call, and when the second reply still has a bad document the document is built from the validated blocks (`document_from_blocks`).
+  The fallback answer has one too. Stored inside the answer JSON (no new column).
+- `GET /v1/me/research/{id}` adds `answer.document` (hero and Markdown pictures as `/v1/me/research/image?u=` addresses; `frame` becomes
+  `frame_url`), `mode_reason` (`toggle`, `cue:<words said>` or `default`), `session_id`, `parent_id` and `speech` (`none|pending|ready|failed`).
+  The raw question is logged in the first (context) step: `Asked: "..." . On screen: ...`.
+- Sessions: `research_sessions(id,user,subject_kind video|film|other,subject_id,subject_key,title,thumbnail,created_at,updated_at)`; a task has
+  `session_id` and `parent_id` (the task it follows up). A task joins the user's session of its subject (YouTube video id, film id); screens with no
+  subject join one `other` session per day. Tasks made before sessions existed are placed by their stored screen snapshot at start (`backfill`);
+  an empty stored question becomes "What am I seeing?".
+- `POST /v1/me/research` also takes `parent_id` (the user's own task; 404 otherwise) and `session_id` (400 when it is not the parent's session);
+  a follow-up joins its parent's session whatever the TV shows, is never answered from the cache of the same words, and its planner and writer
+  get the thread so far (`followup_depth` 4 answers: question, spoken, start of the article; at most `followup_context_chars`).
+  `202` also returns `mode_reason` and `session_id`. `session_id` without `parent_id` is 400. `utc_offset_min` (minutes east of UTC, default 0) sets the day of the `other` session.
+- `GET /v1/me/research/sessions?limit=&before=` (newest `updated_at` first; `before` is the `next` of the previous page) -> `{"next","items":[{"id","subject_kind","subject_id","title","thumbnail","count","last_question",
+  "created_at","updated_at"}]}` newest first; `GET /v1/me/research/sessions/{id}` -> the session with `tasks` as a tree (`id`, `parent_id`, `question`,
+  `mode`, `status`, `error`, `created_at`, `spoken`, `document_title`, `children`); failed and working tasks are in it. `GET /v1/me/research` still works
+  (items add `session_id`).
+- Server speech: after the answer is stored, a background job sends `spoken` sentence by sentence to `[research] tts_url` (OpenAI-compatible
+  `POST {tts_url}/audio/speech` with `{model,input,voice,response_format:"mp3",speed}`, bearer key from `tts_key_file`, one retry after
+  `tts_retry_wait_s` on 429; one request at a time) and joins the MP3 pieces without their ID3 tags and Xing/Info frames; a cached answer copies the file; a voice interrupted by a restart is made again at start; the file is kept under `<data_dir>/research-speech/<id>.mp3` and deleted with the task.
+  `GET /v1/me/research/{id}/speech` -> `audio/mpeg`, 404 until `speech` is `ready`. The service is English only. Off by default (`tts_enabled`, `tts_url` empty): the server's own config turns it on; the page then uses `UtubotNative.speak`.
+- Page: `/phone/?theme=auto|light|dark` (default auto; auto follows `prefers-color-scheme` live); routes `#/r/<id>` (document view, opened
+  automatically when a research the page started finishes) and `#/s/<id>` (session thread). The page plays the server speech with an `<audio>` element
+  (CSP `media-src 'self'`) and falls back to `UtubotNative.speak(spoken)` only when the server speech fails; a new question calls `stopSpeaking()`.
+  The document view has a follow-up input that posts with `parent_id`. Clients: phone page only; the TV app has no UI for it; extension row
+  `phone-research` in the parity matrix covers documents, sessions and speech with it.
+
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
 
 - `GET /v1/films/subtitles?source_key=imdb:tt..[:S1E2]&file_name=<stream file>&size=<bytes>&lang=<viewer language>` -> `{"subtitles":[{"id",
