@@ -348,6 +348,31 @@ public final class UtubotParser {
             list.presets = parsed;
         }
 
+        JSONArray models = json.optJSONArray("models");
+
+        if (models != null) {
+            List<CutModel> parsedModels = new ArrayList<>();
+
+            for (int i = 0; i < models.length(); i++) {
+                JSONObject modelJson = models.optJSONObject(i);
+
+                if (modelJson == null) {
+                    continue;
+                }
+
+                CutModel model = new CutModel();
+                model.id = modelJson.optString("id", null);
+                model.label = modelJson.optString("label", model.id);
+                model.local = modelJson.optBoolean("local");
+                model.isDefault = modelJson.optBoolean("default");
+                if (model.id != null) {
+                    parsedModels.add(model);
+                }
+            }
+
+            list.models = parsedModels;
+        }
+
         JSONObject selectionJson = json.optJSONObject("selection");
 
         if (selectionJson != null) {
@@ -513,6 +538,7 @@ public final class UtubotParser {
         request.modeRule = optString(json, "mode_rule");
         request.durationSec = optSeconds(json, "duration_s") == UtubotModels.UNKNOWN ? UtubotModels.UNKNOWN : json.optLong("duration_s", UtubotModels.UNKNOWN);
         request.mode = json.optString("mode", CutMode.QUICK);
+        request.model = optString(json, "model");
         request.etaSec = optSeconds(json, "eta_s");
         request.stage = optString(json, "stage");
         request.ahead = json.optInt("ahead", (int) UtubotModels.UNKNOWN);

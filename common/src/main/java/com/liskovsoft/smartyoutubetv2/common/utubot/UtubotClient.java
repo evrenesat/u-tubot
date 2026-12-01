@@ -649,7 +649,7 @@ public class UtubotClient {
      */
     public CutRequest requestCut(String videoId, @Nullable String presetId, @Nullable String prompt, boolean awaitPrompt,
                                  @Nullable VideoMeta meta, @Nullable String mode, boolean force, boolean rebuild,
-                                 @Nullable String adjustFrom) throws IOException {
+                                 @Nullable String adjustFrom, @Nullable String model, @Nullable String sessionId) throws IOException {
         return parse(() -> {
             JSONObject body = new JSONObject();
 
@@ -679,13 +679,23 @@ public class UtubotClient {
                 body.put("mode", mode);
             }
 
+            // A model the owner picked in the picker: build this request with it instead of the server default
+            if (model != null) {
+                body.put("model", model);
+            }
+
             // Watch it on a film: the server downloads the release itself, so it needs the stream address for this job
             if (UtubotModels.CutMode.WATCHED.equals(mode) && meta != null && meta.film != null && meta.film.streamUrl != null
                     && !meta.film.streamUrl.isEmpty()) {
                 body.put("stream_url", meta.film.streamUrl);
             }
 
-            return UtubotParser.parseCutRequest(send(authorized(cutUrl(videoId, meta)).post(json(body)), 0));
+            // One id per video: every model call of this cut's build shares it (modelgate session affinity, prompt cache)
+            Request.Builder request = authorized(cutUrl(videoId, meta));
+            if (sessionId != null) {
+                request.header("x-session-id", sessionId);
+            }
+            return UtubotParser.parseCutRequest(send(request.post(json(body)), 0));
         });
     }
 

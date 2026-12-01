@@ -19,6 +19,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Cut;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutModel;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutMode;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutPart;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutPreset;
@@ -41,6 +42,8 @@ public final class UtubotMenu {
     private static Disposable sAction;
     /** The mode picked in this picker session; null follows the cut list's default */
     @Nullable private static String sCutMode;
+    /** The model picked in this picker session; null follows the server's default (the viewer's default cut model) */
+    @Nullable private static String sCutModel;
     /** The video the cut picker is currently showing, so a ready cut refreshes the open menu instead of starting the video over */
     @Nullable private static String sOpenVideoId;
     private static boolean sNoteShown;
@@ -199,6 +202,7 @@ public final class UtubotMenu {
         }
 
         sCutMode = null;
+        sCutModel = null;
         sCutsVideo = video;
         rebuildCuts(context, video, true);
     }
@@ -336,6 +340,12 @@ public final class UtubotMenu {
 
         dialog.appendSingleButton(UiOptionItem.from(modeTitle(context, cuts, mode),
                 option -> pickTheOtherMode(context, video, cuts, force)));
+
+        // The models a cut may build with, local first then the choosable cloud ones; tap cycles the session's choice
+        if (!cuts.models.isEmpty()) {
+            dialog.appendSingleButton(UiOptionItem.from(modelTitle(context, cuts, selectedModel(cuts)),
+                    option -> pickModel(context, video, cuts)));
+        }
 
         for (CutPreset preset : cuts.presets) {
             CutPreset shown = preset.forMode(mode);
@@ -565,6 +575,64 @@ public final class UtubotMenu {
     }
 
     /**
+     * The model this session builds with: the one picked above, else the server's default (the viewer's default cut model,
+     * the entry marked default; the first when the list has no default). Null model follows the server.
+     */
+    @Nullable
+    static String selectedModel(CutList cuts) {
+        if (sCutModel != null) {
+            return sCutModel;
+        }
+        for (CutModel model : cuts.models) {
+            if (model.isDefault && model.id != null) {
+                return model.id;
+            }
+        }
+        return cuts.models.isEmpty() ? null : cuts.models.get(0).id;
+    }
+
+    /**
+     * "Model: <label>", with a plain "cloud, uses credits" note on the ones that run on the owner's own engine:
+     */
+    static String modelTitle(Context context, CutList cuts, @Nullable String modelId) {
+        CutModel model = null;
+        for (CutModel candidate : cuts.models) {
+            if (candidate.id != null && candidate.id.equals(modelId)) {
+                model = candidate;
+                break;
+            }
+        }
+
+        String name = model != null && model.label != null ? model.label : (modelId != null ? modelId : context.getString(R.string.utubot_cut_model_default));
+        String text = model != null && !model.local
+                ? name + " " + context.getString(R.string.utubot_cut_model_cloud)
+                : name;
+        return context.getString(R.string.utubot_cut_model, text);
+    }
+
+    /**
+     * Cycles the session's model to the next one and reopens the picker on it; the choice holds for this picker session
+     */
+    private static void pickModel(Context context, Video video, CutList cuts) {
+        if (cuts.models.isEmpty()) {
+            return;
+        }
+
+        int index = 0;
+        for (int i = 0; i < cuts.models.size(); i++) {
+            if (java.util.Objects.equals(selectedModel(cuts), cuts.models.get(i).id)) {
+                index = i;
+                break;
+            }
+        }
+
+        CutModel next = cuts.models.get((index + 1) % cuts.models.size());
+        sCutModel = next.id;
+        AppDialogPresenter.instance(context).closeDialog();
+        showCutsDialog(context, video, cuts, false);
+    }
+
+    /**
      * The row of the cut that is on: a check mark and a bold title
      */
     static CharSequence playingTitle(Context context, String title) {
@@ -685,7 +753,7 @@ public final class UtubotMenu {
         video.film.setSubtitleLanguage(PlayerData.instance(context).getSubtitleLanguage());
         RxHelper.disposeActions(sAction);
         sAction = UtubotManager.instance(context).requestCutObserve(video.videoId, preset.id, null, false, UtubotMeta.from(video),
-                        CutMode.QUICK, false, false, preset.adjustFromVideoId)
+                        CutMode.QUICK, false, false, preset.adjustFromVideoId, null, UtubotCutSession.idFor(video.videoId))
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(request -> {
                     AppDialogPresenter.instance(context).closeDialog();
@@ -710,7 +778,7 @@ public final class UtubotMenu {
 
         RxHelper.disposeActions(sAction);
         sAction = UtubotManager.instance(context).requestCutObserve(video.videoId, presetId, null, false, UtubotMeta.from(video),
-                        CutMode.QUICK, false, true)
+                        CutMode.QUICK, false, true, null, sCutModel, UtubotCutSession.idFor(video.videoId))
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(request -> {
                     AppDialogPresenter.instance(context).closeDialog();
@@ -803,7 +871,7 @@ public final class UtubotMenu {
     private static void startPresetRequest(Context context, Video video, String presetId, String mode, CutList cuts,
                                            boolean force) {
         // Saved on the device at once and sent in the background (retried, kept over a restart): the menu never waits for the server
-        UtubotCutOutbox.instance(context).enqueue(new UtubotCutOutbox.Item(video.videoId, presetId, null, mode, force, video.getTitle(),
+        UtubotCutOutbox.instance(context).enqueue(new UtubotCutOutbox.Item(video.videoId, presetId, null, mode, sCutModel, force, video.getTitle(),
                 UtubotMeta.from(video), System.currentTimeMillis()), System.currentTimeMillis());
         MessageHelpers.showMessage(context, context.getString(R.string.utubot_cut_requested_sending));
 
