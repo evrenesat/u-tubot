@@ -211,6 +211,21 @@ public class UtubotSummaryOverlay extends FrameLayout {
         restoreFocus();
     }
 
+    /**
+     * The shown result is an Inbox result with a neighbour: the next/previous keys move between the results, so the hint says so
+     * instead of the view's usual hint. The same hint is shown for the answer; otherwise the view's usual hint (set by open) stays
+     */
+    void showInboxHint(boolean hasNeighbour) {
+        if (hasNeighbour) {
+            mHint.setText(R.string.utubot_inbox_nav_hint);
+            mHint.setVisibility(VISIBLE);
+        }
+    }
+
+    String hintText() {
+        return mHint.getText().toString();
+    }
+
     void close() {
         setVisibility(GONE);
         mIndicator.setActive(false);

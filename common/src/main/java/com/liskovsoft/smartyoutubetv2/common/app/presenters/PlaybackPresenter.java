@@ -33,6 +33,7 @@ import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils.ChainProcessor;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils.Processor;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCutController;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxNavigationController;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.googlecommon.common.helpers.ServiceHelper;
 
@@ -72,6 +73,8 @@ public class PlaybackPresenter extends BasePresenter<PlaybackView> implements Pl
             // After the sponsor watcher: its onVideoLoaded starts the segment refresh the cut's skipper merges with, and the cut's double
             // press is guarded so it never takes a key from the player's controls or from a quick-skip direction
             mEventListeners.add(new UtubotCutController());
+            // The Inbox's next/previous from a playing result: it runs after the cut's, so a cut's jump gesture keeps its press first
+            mEventListeners.add(new UtubotInboxNavigationController());
             mEventListeners.add(new com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStreamsController());
             mEventListeners.add(new com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClockController());
             mEventListeners.add(new com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCacheController());

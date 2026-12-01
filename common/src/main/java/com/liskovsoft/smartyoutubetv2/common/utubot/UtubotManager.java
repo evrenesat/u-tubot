@@ -1244,6 +1244,52 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     }
 
     /**
+     * The position the viewer is navigating the Inbox from (u-tubot #270): the tiles in their order and the result the player's
+     * next/previous steps from. Recorded when a cut or a caption result of the Inbox opens, so the position is the one that plays.
+     */
+    private List<Video> mInboxTiles;
+    private Video mInboxCurrent;
+
+    /**
+     * Remember the position the viewer is navigating from: the tiles of the result's group in their order, the result itself
+     */
+    public void rememberInboxOpen(Video video) {
+        VideoGroup group = video != null ? video.getGroup() : null;
+        mInboxTiles = group != null && group.getVideos() != null ? new ArrayList<>(group.getVideos()) : null;
+        mInboxCurrent = video;
+    }
+
+    /**
+     * The position the viewer is navigating from is gone: the next/previous keys must not move a stale one
+     */
+    public void clearInboxNavigation() {
+        mInboxTiles = null;
+        mInboxCurrent = null;
+    }
+
+    /**
+     * The result one step away from the position the viewer is navigating from, null at the ends. The landed result is marked read
+     * and becomes the new position, so a next after a next keeps moving through the Inbox
+     */
+    @Nullable
+    public Video stepInboxNavigation(int step) {
+        Video landed = UtubotInboxNavigation.neighbour(mInboxTiles, mInboxCurrent, step);
+
+        if (landed == null) {
+            return null;
+        }
+
+        List<Long> ids = UtubotInboxNavigation.idsToMarkRead(landed);
+
+        if (!ids.isEmpty()) {
+            readInbox(ids).subscribe();
+        }
+
+        mInboxCurrent = landed;
+        return landed;
+    }
+
+    /**
      * Marks every item of the caller read (`POST /v1/inbox/read-all`): best-effort
      */
     public Observable<Boolean> readAllInbox() {

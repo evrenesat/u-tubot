@@ -373,6 +373,25 @@ public class UtubotPanelControllerTest {
     }
 
     @Test
+    public void theHintSaysToMoveBetweenResultsWhileAnInboxResultWithANeighbourIsOpen() {
+        resume();
+        List<Video> tiles = inboxTiles();
+
+        openInboxResult(tiles.get(0));
+
+        assertEquals(mActivity.getString(R.string.utubot_inbox_nav_hint), overlay().hintText());
+    }
+
+    @Test
+    public void theHintStaysTheViewsOwnForAnInboxResultWithoutANeighbour() {
+        resume();
+
+        openInboxResult(inboxTile(1, "aaaaaaaaaaa"));
+
+        assertEquals(mActivity.getString(R.string.utubot_view_hint), overlay().hintText());
+    }
+
+    @Test
     public void theMoveStopsAtTheEndsAndTheKeyGoesOn() {
         resume();
         List<Video> tiles = inboxTiles();

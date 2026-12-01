@@ -11,14 +11,18 @@ import android.view.MotionEvent;
 import androidx.fragment.app.Fragment;
 
 import com.liskovsoft.sharedutils.helpers.Helpers;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.manager.PlayerEngine;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxNavigation;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxNavigationController;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.LeanbackActivity;
@@ -112,6 +116,20 @@ public class PlaybackActivity extends LeanbackActivity {
         } else if (keyCode == KeyEvent.KEYCODE_BUTTON_R2) {
             mPlaybackFragment.fastForward();
             return true;
+        }
+
+        // The Inbox's next/previous from a playing result (u-tubot #270): the media and channel keys may not reach the player's
+        // own key chain, so take them here and hand them to the controller; at the ends the key goes on
+        if (UtubotSettings.isBuiltIn()) {
+            int step = UtubotInboxNavigation.stepOf(keyCode);
+
+            if (step != UtubotInboxNavigation.NONE) {
+                UtubotInboxNavigationController nav = PlaybackPresenter.instance(this).getController(UtubotInboxNavigationController.class);
+
+                if (nav != null && nav.onKeyDown(keyCode)) {
+                    return true;
+                }
+            }
         }
 
         return super.onKeyDown(keyCode, event);

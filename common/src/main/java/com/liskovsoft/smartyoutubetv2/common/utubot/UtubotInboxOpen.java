@@ -76,6 +76,7 @@ public final class UtubotInboxOpen {
             return;
         }
 
+        rememberInboxOpen(context, video, null);
         open(video, PlaybackPresenter.instance(context)::openVideo);
     }
 
@@ -84,7 +85,28 @@ public final class UtubotInboxOpen {
             return;
         }
 
+        rememberInboxOpen(context, video, item);
         open(video, PlaybackPresenter.instance(context)::openVideo, item);
+    }
+
+    /**
+     * A cut or a caption result of the Inbox remembers the position the viewer is navigating from (u-tubot #270): the player's
+     * next/previous step between the results. A summary or a research result shows over the screen, not a playing video, so it
+     * records nothing. The film's cut or caption names a release and plays in the film player, not the Inbox, so it is already
+     * gone by here.
+     */
+    private static void rememberInboxOpen(Context context, @Nullable Video video, @Nullable InboxItem item) {
+        String kind = item != null ? item.kind : video != null ? video.inboxKind : null;
+
+        if (video == null || video.videoId == null) {
+            return;
+        }
+
+        if (!InboxKind.CUT.equals(kind) && !InboxKind.CAPTIONS.equals(kind)) {
+            return;
+        }
+
+        UtubotManager.instance(context).rememberInboxOpen(video);
     }
 
     /**
