@@ -1,12 +1,14 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -65,7 +67,44 @@ public class UtubotScreenShareTest {
 
         UtubotScreenReporter.Snapshot snapshot = UtubotScreenShare.snapshot();
         assertTrue(snapshot.visible.isEmpty());
+        assertNull(snapshot.focused);
         assertEquals(UtubotScreenState.CHANNEL, snapshot.screen);
+    }
+
+    @Test
+    public void theLivePositionIsReadFromThePlayerBeforeEachSend() {
+        final long[] position = {1_000};
+        PlaybackView player = (PlaybackView) Proxy.newProxyInstance(PlaybackView.class.getClassLoader(),
+                new Class<?>[]{PlaybackView.class}, (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "getPositionMs":
+                            return position[0];
+                        case "getDurationMs":
+                            return 1_200_000L;
+                        case "isPlaying":
+                            return true;
+                        default:
+                            return null;
+                    }
+                });
+
+        UtubotScreenShare.setPlayback(new UtubotScreenState.Playback("abcdefghijk", "T", 1, 1200, false, null), player);
+        position[0] = 615_000;
+        UtubotScreenShare.refreshPlayback();
+
+        UtubotScreenState.Playback playback = UtubotScreenShare.snapshot().playback;
+        assertEquals(615, playback.positionS, 0.001);
+        assertEquals(1200, playback.durationS, 0.001);
+        assertFalse(playback.paused);
+        assertEquals("abcdefghijk", playback.videoId);
+    }
+
+    @Test
+    public void theRefreshWithoutAPlayerKeepsThePlayback() {
+        UtubotScreenShare.setPlayback(new UtubotScreenState.Playback("abcdefghijk", "T", 5, 100, true, null), null);
+        UtubotScreenShare.refreshPlayback();
+
+        assertEquals(5, UtubotScreenShare.snapshot().playback.positionS, 0.001);
     }
 
     @Test
@@ -74,10 +113,10 @@ public class UtubotScreenShareTest {
 
         UtubotFilmPlay film = new UtubotFilmPlay("tt0111161", "movie", "tt0111161", "The Film", null, 0, 0,
                 "https://stream.example/a.mkv", "a.mkv", 0, 0);
-        UtubotScreenShare.setPlayback(new UtubotScreenState.Playback(null, null, 0, 100, false, film));
+        UtubotScreenShare.setPlayback(new UtubotScreenState.Playback(null, null, 0, 100, false, film), null);
         assertTrue(UtubotScreenShare.isFilmPlaying());
 
-        UtubotScreenShare.setPlayback(null);
+        UtubotScreenShare.setPlayback(null, null);
         assertFalse(UtubotScreenShare.isFilmPlaying());
     }
 }

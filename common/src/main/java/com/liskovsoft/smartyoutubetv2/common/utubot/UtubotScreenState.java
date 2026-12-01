@@ -57,6 +57,10 @@ public final class UtubotScreenState {
             this.paused = paused;
             this.film = film;
         }
+
+        public Playback at(double positionS, double durationS, boolean paused) {
+            return new Playback(videoId, title, positionS, durationS, paused, film);
+        }
     }
 
     private UtubotScreenState() {

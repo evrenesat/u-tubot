@@ -23,11 +23,15 @@ public final class UtubotScreenReporter {
     public static final long HEARTBEAT_MS = 30_000;
     private static final long MS_PER_S = 1_000;
 
-    /** The facts of the screen, read on the network thread when a send runs */
+    /** The facts of the screen, read when a send runs */
     public interface Source {
         /** The screen the app shows and its facts, or null when nothing is known yet */
         @Nullable
         Snapshot snapshot();
+
+        /** Runs on the scheduler thread before each send, so a live player can be read where its API allows it */
+        default void refresh() {
+        }
     }
 
     /** What is on screen, as the reporter needs it */
@@ -127,6 +131,7 @@ public final class UtubotScreenReporter {
      * Hands a send to the network thread; the sends that wait behind it are dropped, so the newest state goes out
      */
     private void sendNow() {
+        mSource.refresh();
         mWaiting.incrementAndGet();
         mNetwork.execute(this::send);
     }

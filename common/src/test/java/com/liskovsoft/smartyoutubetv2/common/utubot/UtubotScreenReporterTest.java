@@ -131,6 +131,33 @@ public class UtubotScreenReporterTest {
     }
 
     @Test
+    public void theHeartbeatCarriesThePositionOfTheMoment() throws Exception {
+        final double[] position = {1};
+        UtubotScreenReporter reporter = new UtubotScreenReporter(mClock, new UtubotScreenReporter.Source() {
+            @Override
+            public UtubotScreenReporter.Snapshot snapshot() {
+                return new UtubotScreenReporter.Snapshot(UtubotScreenState.PLAYER, null, null, Collections.emptyList(),
+                        new UtubotScreenState.Playback("abcdefghijk", "T", position[0], 1200, false, null));
+            }
+
+            @Override
+            public void refresh() {
+                position[0] += 30;
+            }
+        }, mPoster, mSettings, mNetwork);
+
+        reporter.setPlaying(true);
+        settle();
+        mClock.advance(UtubotScreenReporter.HEARTBEAT_MS);
+        drain();
+
+        double first = json(mPoster.bodies.get(0)).getDouble("position_s");
+        double second = json(mPoster.bodies.get(mPoster.bodies.size() - 1)).getDouble("position_s");
+        assertTrue(second > first);
+        assertEquals(first + 30, second, 0.001);
+    }
+
+    @Test
     public void noHeartbeatAfterThePlayerStops() throws Exception {
         mReporter.setPlaying(true);
         mReporter.setPlaying(false);

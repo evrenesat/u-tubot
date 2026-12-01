@@ -6,6 +6,7 @@ import android.content.Context;
 import androidx.annotation.Nullable;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -17,6 +18,7 @@ import java.util.List;
  * touches the network.
  */
 public final class UtubotScreenShare {
+    private static final double MS_PER_S = 1_000.0;
     @SuppressLint("StaticFieldLeak")
     private static UtubotScreenReporter sReporter;
     private static volatile String sScreen = UtubotScreenState.OTHER;
@@ -24,6 +26,7 @@ public final class UtubotScreenShare {
     @Nullable private static volatile UtubotScreenState.Card sFocused;
     private static volatile List<UtubotScreenState.Card> sVisible = Collections.emptyList();
     @Nullable private static volatile UtubotScreenState.Playback sPlayback;
+    @Nullable private static volatile PlaybackView sPlayer;
 
     private UtubotScreenShare() {
     }
@@ -34,9 +37,17 @@ public final class UtubotScreenShare {
     public static synchronized UtubotScreenReporter reporter(Context context) {
         if (sReporter == null) {
             UtubotSettings settings = UtubotSettings.instance(context);
-            sReporter = new UtubotScreenReporter(UtubotScheduler.mainThread(), UtubotScreenShare::snapshot,
-                    body -> new UtubotClient(settings.getUrl(), settings.getToken()).quiet().postDeviceScreen(body),
-                    settings);
+            sReporter = new UtubotScreenReporter(UtubotScheduler.mainThread(), new UtubotScreenReporter.Source() {
+                @Override
+                public UtubotScreenReporter.Snapshot snapshot() {
+                    return UtubotScreenShare.snapshot();
+                }
+
+                @Override
+                public void refresh() {
+                    refreshPlayback();
+                }
+            }, body -> new UtubotClient(settings.getUrl(), settings.getToken()).quiet().postDeviceScreen(body), settings);
         }
 
         return sReporter;
@@ -60,6 +71,7 @@ public final class UtubotScreenShare {
             sQuery = null;
         }
 
+        sFocused = null;
         sVisible = Collections.emptyList();
         changed();
     }
@@ -104,11 +116,27 @@ public final class UtubotScreenShare {
     }
 
     /**
-     * The player's facts changed (a video or film loaded, play, pause, seek); null when nothing plays
+     * The player's facts changed (a video or film loaded, play, pause, seek); null when nothing plays. The player is read again before
+     * each send, so the position is live while it runs
      */
-    public static void setPlayback(@Nullable UtubotScreenState.Playback playback) {
+    public static void setPlayback(@Nullable UtubotScreenState.Playback playback, @Nullable PlaybackView player) {
         sPlayback = playback;
+        sPlayer = playback == null ? null : player;
         changed();
+    }
+
+    /**
+     * Re-reads the live position, duration and paused state of the player; runs on the main thread before a send
+     */
+    static void refreshPlayback() {
+        PlaybackView player = sPlayer;
+        UtubotScreenState.Playback playback = sPlayback;
+
+        if (player == null || playback == null) {
+            return;
+        }
+
+        sPlayback = playback.at(player.getPositionMs() / MS_PER_S, player.getDurationMs() / MS_PER_S, !player.isPlaying());
     }
 
     static void changed() {

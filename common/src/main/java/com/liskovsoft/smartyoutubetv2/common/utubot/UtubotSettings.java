@@ -898,6 +898,7 @@ public class UtubotSettings {
     public void setScreenShareEnabled(boolean enabled) {
         mPrefs.edit().putBoolean(KEY_SCREEN_SHARE, enabled).apply();
         changed(KEY_SCREEN_SHARE);
+        UtubotScreenShare.changed();
     }
 
     public int getBrowseRefreshMinutes() {

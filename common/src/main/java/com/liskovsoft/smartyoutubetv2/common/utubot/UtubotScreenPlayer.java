@@ -40,7 +40,7 @@ public class UtubotScreenPlayer extends BasePlayerController {
     @Override
     public void onFinish() {
         playing(false);
-        UtubotScreenShare.setPlayback(null);
+        UtubotScreenShare.setPlayback(null, null);
     }
 
     private void playing(boolean playing) {
@@ -62,6 +62,6 @@ public class UtubotScreenPlayer extends BasePlayerController {
                 !player.isPlaying(),
                 video.isFilm() ? video.film : null);
 
-        UtubotScreenShare.setPlayback(playback);
+        UtubotScreenShare.setPlayback(playback, player);
     }
 }
