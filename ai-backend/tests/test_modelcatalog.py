@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from tests.conftest import OTHER_TOKEN
 
 
@@ -138,3 +140,42 @@ async def test_providers_are_listed_default_first(env):
     alpha = body["providers"][1]
     assert alpha["models"][0]["value"] == "alpha:fast"
     assert body["providers"][0]["models"][0]["value"] == "fast"
+
+
+async def test_default_summary_model_is_used_when_configured(env):
+    env.cfg.models.default_summary_model = "ornith:local"
+    task = env.cfg.llm.summary.model_copy(update={"model": ""})
+    assert env.svc.llm.effective_model(task, None, "summary") == "ornith:local"
+
+
+async def test_default_summary_model_falls_back_to_configured_model(env):
+    env.cfg.models.default_summary_model = ""
+    task = env.cfg.llm.summary.model_copy(update={"model": "worker"})
+    assert env.svc.llm.effective_model(task, None, "summary") == "worker"
+
+
+async def test_explicit_model_overrides_default_summary_model(env):
+    env.cfg.models.default_summary_model = "ornith:local"
+    task = env.cfg.llm.summary.model_copy(update={"model": "explicit-model"})
+    assert env.svc.llm.effective_model(task, None, "summary") == "explicit-model"
+
+
+async def test_periodic_refresh_is_scheduled(env):
+    assert env.svc.catalog._refresh_task is not None
+    assert not env.svc.catalog._refresh_task.done()
+    # Cancel the startup task (default 3600 s) and start one that fires quickly; a forced refresh
+    # inside the loop must hit the mock even though the cache is fresh.
+    env.svc.catalog._refresh_task.cancel()
+    await asyncio.gather(env.svc.catalog._refresh_task, return_exceptions=True)
+
+    async def _loop() -> None:
+        while True:
+            await asyncio.sleep(0)
+            await env.svc.catalog.refresh(force=True, admin=False)
+
+    env.svc.catalog._refresh_task = asyncio.create_task(_loop())
+    for _ in range(50):
+        if len(env.llm.model_requests) > 1:
+            break
+        await asyncio.sleep(0.02)
+    assert len(env.llm.model_requests) > 1

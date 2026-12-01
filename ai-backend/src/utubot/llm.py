@@ -271,7 +271,11 @@ class LLMClient:
             override = self.features.override_for(feature)
             if override:
                 return override
-        return task.model
+        if task.model or task.feature != "summary":
+            return task.model
+        # No model named for this summary and none configured on the task: the owner's default
+        # summary model (a bare model or `provider:model`), else the task's configured model.
+        return self.cfg.models.default_summary_model or task.model
 
     def chain(
         self, task: LLMTask, model: str | None, feature: str | None = None
