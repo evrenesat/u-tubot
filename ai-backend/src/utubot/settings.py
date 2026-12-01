@@ -244,6 +244,7 @@ class SettingsService:
             return self.document(name)
         await self._check_models(models, allow_unlisted)
         await self._check_speech_alias(fields.get("speech_alias"))
+        self._check_cuts_model(fields.get("cuts_model"))
         current, _ = self.auth.settings_version(name)
         if supplied is not None and supplied != current:
             raise SettingsError(
@@ -311,6 +312,14 @@ class SettingsService:
         listed = await self.speech.backends()
         if listed is not None and alias not in {b["id"] for b in listed}:
             raise SettingsError(400, f"{alias!r} is not a speech alias on this server")
+
+    def _check_cuts_model(self, model: Any) -> None:
+        """The default cut model is the local one or a choosable alias; nothing else is accepted."""
+        if not model:
+            return
+        allowed = self._cut_model_choices()
+        if model not in allowed:
+            raise SettingsError(400, f"{model!r} is not a model cuts run on here")
 
     def _apply_prompts(self, name: str, prompts: dict[str, str | None]) -> None:
         for key, value in prompts.items():

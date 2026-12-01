@@ -646,8 +646,12 @@ unavailable still reports its rule but runs `quick`.
 
 - `GET /v1/videos/{id}/cuts` -> `{"configured":bool,"suggested_preset":str|null,
   "presets":[{"id","label","suggested":bool,"state","request_id"?,"error"?,"cut"?}],
-  "selection":{...}|null}`. State is `none` | `waiting` | `building` |
+  "models":[{"id","label","local":bool,"default":bool}],"selection":{...}|null}`. State is `none` | `waiting` | `building` |
   `needs_transcript` | `ready` | `failed` for this video; `ready` carries the cut document.
+  `models` lists the models a cut may build with, the local one (`[llm.cuts].model`, `local:true`,
+  `default:true`) first, then the owner's `[cuts] choosable_models` (cloud, `local:false`); a server
+  with no local model lists none. The picker offers these and a request names one with `model`;
+  the `default` entry is what a request without a model runs on.
   `suggested` is present on every preset; `suggested_preset` names the one a client should
   offer first (today `cut-no-filler-tight`, on videos longer than `[cuts] tight_suggest_after_s`,
   30 min by default) or is `null`. A suggestion only changes order and marking; it never builds
@@ -666,7 +670,8 @@ unavailable still reports its rule but runs `quick`.
   preset also becomes the preset used last for the user); filling a waiting request remembers it too.
   The caller's known video facts ride as query params (`title`, `channel`, `duration_s`,
   `is_live`) so the phone queue can show them before the backend learns them itself.
-  Optional `"model":"<alias>"` builds this one request with that alias instead of the server's `[llm.cuts]` model (no fallback; `400` unless the server's `[cuts] choosable_models` lists it); the cut document's `model` says which one built it, and a request with its own model never joins another one. Optional `"force":true` rebuilds the cut even when one is stored; it reuses the stored transcript
+  Optional `"model":"<alias>"` builds this one request with that alias instead of the server's `[llm.cuts]` model (no fallback; `400` unless the server's `[cuts] choosable_models` lists it); the cut document's `model` says which one built it, and a request with its own model never joins another one.
+  The request carries an `x-session-id` header (any stable id the client picks for the video; one per video) so every model call for the cut shares it; the backend stores it on the request and echoes nothing extra. Optional `"force":true` rebuilds the cut even when one is stored; it reuses the stored transcript
   (captions the server fetched, the TV uploaded, or speech-to-text). Optional `"adjust_from":"<video id>"` (a film release) names another release of the same title with a ready cut of the same preset: its kept ranges are carried to this release by subtitle alignment (no model call; a bad fit builds the cut as usual), and the cut document says `adjusted_from`. A preset with no cut here but one on another release lists `adjust_from: {video_id, release}`. Optional `"rebuild":true` (a film release only) ignores the stored cut of the release and builds it again for the length the request states; the new cut replaces it and cuts of other releases stay. Optional `"refetch":true` also drops the stored
   captions and builds the transcript from the audio, as `force` does for transcribe and captions. Neither is echoed in the
   request document, and a forced or refetching request never joins a request of another kind. Transcripts the TV uploaded
@@ -692,7 +697,9 @@ unavailable still reports its rule but runs `quick`.
 
 Request document (both the queue cards and the single request):
 `{"id","video_id","state","source","mode_rule","preset_id","prompt","error","created_at","updated_at",
-"title"?,"channel"?,"channel_id"?,"duration_s"?,"stage"?,"ahead"?,"progress"?,"cut"?,"job_id"?,"instruction"?,"raw_answer"?}`.
+"title"?,"channel"?,"channel_id"?,"duration_s"?,"stage"?,"ahead"?,"progress"?,"cut"?,"job_id"?,"instruction"?,"raw_answer"?,"model"?}`.
+`model` is the model the request builds with (the resolved default or the chosen alias); it rides so a
+client can show which model a waiting or building cut uses.
 `stage` (`transcript`|`model`|`checking`, `in_line` while a normal build waits for prime work, and for a video too long for one request `map`|`reduce`;
 clients show an unknown stage as its name) rides while building; `progress` (`{"done","of"}`,
 additive) rides during `map` and counts the excerpts answered; `cut` once ready; `job_id`
@@ -822,6 +829,12 @@ The per-user setting `cut_mode` (`"quick"` default or `"watched"`) is the viewer
 `["quick","watched"]`; the server-wide default is `[cuts] default_mode`. Changing it does not
 start a build. Watched is still chosen per request on the TV and phone, and the choice holds for
 that picker session.
+
+The per-user setting `cuts_model` (a model alias, `null` = follow the server) is the model a cut
+builds with when the phone does not name one, in the `cuts` section of `GET/PUT /v1/me/settings`.
+Its choices are the server's `models` list (see `GET /v1/videos/{id}/cuts`): the local model first
+then the choosable cloud ones; an unknown alias is refused (`400`). When unset the request runs on
+the server's `[llm.cuts].model`. Changing it does not start a build.
 
 Build rules for Watched: a failure never turns into a dead Quick job. If more than 20 % of
 scenes stay unseen (`max_unseen_frac`), the vision model stays busy/unavailable, the stored

@@ -1645,10 +1645,10 @@ class TestModelChoice:
 
     async def test_default_model_follows_the_user_setting(self, cuts_env):
         set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
         await cuts_env.client.put(
             "/v1/me/settings", json={"settings": {"cuts": {"cuts_model": "cloudmodel"}}}
         )
-        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
         r = await post_cut(cuts_env, preset="cut-demo")
         doc = await wait_ready(cuts_env, r.json()["request_id"])
         assert doc["cut"]["model"] == "cloudmodel"
