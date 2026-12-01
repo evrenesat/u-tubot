@@ -1758,9 +1758,7 @@ class CutService:
         for alias in self.cfg.cuts.choosable_models or []:
             if not alias or alias == default:
                 continue
-            entries.append(
-                {"id": alias, "label": alias, "local": False, "default": False}
-            )
+            entries.append({"id": alias, "label": alias, "local": False, "default": False})
         return entries
 
     def resolve_model(self, user: str, model: str | None) -> str | None:
