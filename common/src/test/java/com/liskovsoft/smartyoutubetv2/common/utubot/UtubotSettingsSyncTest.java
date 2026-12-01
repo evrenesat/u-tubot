@@ -338,6 +338,20 @@ public class UtubotSettingsSyncTest {
     }
 
     @Test
+    public void aSettingsVersionMoveTellsThePolicyListenerOnceAndAnUnchangedVersionDoesNot() {
+        syncFirst();
+        AtomicInteger heard = new AtomicInteger();
+        mSync.setPolicyListener(heard::incrementAndGet);
+
+        mServer.version += 10;
+        assertEquals(UtubotSettingsSync.Status.SYNCED, mSync.syncOnce());
+        assertEquals(1, heard.get());
+
+        mSync.syncOnce();
+        assertEquals(1, heard.get());
+    }
+
+    @Test
     public void anUnchangedServerCostsOneSmallGet() {
         syncFirst();
         int posts = mServer.posts.size();

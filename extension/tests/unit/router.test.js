@@ -69,11 +69,14 @@ function memory() {
   };
 }
 
-function fakeFetch(answer = {}) {
+function fakeFetch(answer = {}, settingsVersion = 1) {
   const calls = [];
-  const fetchImpl = async (url, options) => {
+  const fake = { calls, settingsVersion };
+  fake.fetchImpl = async (url, options) => {
     calls.push({ url: new URL(url), options });
-    const payload = typeof answer === "string" ? answer : JSON.stringify(answer);
+    const isMe = new URL(url).pathname.endsWith("/v1/me");
+    const body = isMe ? { user: "emu", features: {}, settings_version: fake.settingsVersion } : answer;
+    const payload = typeof body === "string" ? body : JSON.stringify(body);
     return {
       ok: true,
       status: 200,
@@ -81,7 +84,11 @@ function fakeFetch(answer = {}) {
       arrayBuffer: async () => new TextEncoder().encode(payload),
     };
   };
-  return { calls, fetchImpl };
+  return fake;
+}
+
+function summaryCalls(fake) {
+  return fake.calls.filter((call) => call.url.pathname.endsWith("/summary")).length;
 }
 
 function prepared(storage) {
@@ -126,6 +133,189 @@ test("a content script may read settings and list prompts", async () => {
   assert.equal(fake.calls[0].url.pathname, "/v1/prompts");
 });
 
+test("a second summary request for the same video and prompt makes no backend call", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const message = { type: "summary", payload: { video_id: VIDEO, prompt: "panel" } };
+
+  const first = await router.handleMessage(message, CONTENT);
+  const second = await router.handleMessage(message, CONTENT);
+
+  assert.deepEqual(second, first);
+  assert.equal(summaryCalls(fake), 1);
+});
+
+test("a Retry asks the backend again and drops the summaries of its video only", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "builtin/tldr" } }, CONTENT);
+  await router.handleMessage({ type: "summary", payload: { video_id: "bbbbbbbbbbb", prompt: "panel" } }, CONTENT);
+  assert.equal(summaryCalls(fake), 3);
+
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel", retry: true } }, CONTENT);
+  assert.equal(summaryCalls(fake), 4);
+
+  await router.handleMessage({ type: "summary", payload: { video_id: "bbbbbbbbbbb", prompt: "panel" } }, CONTENT);
+  assert.equal(summaryCalls(fake), 4);
+});
+
+test("a settings version change on the server asks the summaries again", async (t) => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" }, 3);
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const start = Date.now();
+  t.mock.method(Date, "now", () => start);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  assert.equal(summaryCalls(fake), 1);
+
+  fake.settingsVersion = 4;
+  t.mock.method(Date, "now", () => start + 61000);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "builtin/tldr" } }, CONTENT);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  assert.equal(summaryCalls(fake), 3);
+});
+
+test("a re-focus of a cached summary after the settings window makes no summary request", async (t) => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" }, 3);
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const start = Date.now();
+  t.mock.method(Date, "now", () => start);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  assert.equal(summaryCalls(fake), 1);
+
+  t.mock.method(Date, "now", () => start + 61000);
+  const answer = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  // The cached answer is drawn at once. Past the throttle the settings version is re-read (a /v1/me, not a summary), but the
+  // version did not move, so the cache is kept and no summary request is made.
+  assert.equal(answer.status, "ready");
+  assert.equal(summaryCalls(fake), 1);
+});
+
+test("a re-focus after a settings version move asks the summary again", async (t) => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" }, 3);
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const start = Date.now();
+  t.mock.method(Date, "now", () => start);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  assert.equal(summaryCalls(fake), 1);
+
+  fake.settingsVersion = 4;
+  t.mock.method(Date, "now", () => start + 61000);
+  const answer = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  // A version move clears the cache on the re-focus, so the cached (old-language) answer is not served: the backend is asked again.
+  assert.equal(answer.status, "ready");
+  assert.equal(summaryCalls(fake), 2);
+});
+
+test("a failed settings read keeps the cached summary", async (t) => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" }, 3);
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const start = Date.now();
+  t.mock.method(Date, "now", () => start);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  t.mock.method(Date, "now", () => start + 61000);
+  const failing = fakeFetch("down");
+  failing.fetchImpl = async (url) => {
+    if (new URL(url).pathname.endsWith("/v1/me")) {
+      throw new TypeError("network down");
+    }
+    return fake.fetchImpl(url);
+  };
+  const failingRouter = createRouter({ storage, fetchImpl: failing.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const answer = await failingRouter.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  assert.equal(answer.status, "ready");
+  assert.equal(summaryCalls(fake), 1);
+});
+
+test("a settings version change is seen on the next miss after the settings window", async (t) => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" }, 3);
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const start = Date.now();
+  t.mock.method(Date, "now", () => start);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  assert.equal(summaryCalls(fake), 1);
+
+  fake.settingsVersion = 4;
+  t.mock.method(Date, "now", () => start + 61000);
+  await router.handleMessage({ type: "summary", payload: { video_id: "bbbbbbbbbbb", prompt: "panel" } }, CONTENT);
+  const answer = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  assert.equal(answer.status, "ready");
+  assert.equal(summaryCalls(fake), 3);
+});
+
+test("a settings version that did not move keeps the summaries", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" }, 3);
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  await router.handleMessage({ type: "summary", payload: { video_id: "bbbbbbbbbbb", prompt: "panel" } }, CONTENT);
+
+  assert.equal(summaryCalls(fake), 2);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  assert.equal(summaryCalls(fake), 2);
+});
+
+test("a ready summary that is a transcript state is not cached", async (t) => {
+  const storage = memory();
+  prepared(storage);
+  let phase = 0;
+  const fake = { calls: [], settingsVersion: 1 };
+  fake.fetchImpl = async (url) => {
+    fake.calls.push(url);
+    const isSummary = new URL(url).pathname.endsWith("/summary");
+    const body = isSummary
+      ? (phase++ === 0 ? { status: "ready", text: "T", transcript_status: "delayed" } : { status: "ready", text: "T" })
+      : { user: "emu", features: {}, settings_version: 1 };
+    const payload = JSON.stringify(body);
+    return { ok: true, status: 200, text: async () => payload, arrayBuffer: async () => new TextEncoder().encode(payload) };
+  };
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+
+  const first = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  const second = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  // The first answer is ready but a transcript state, so it is not kept (the TV's SummaryCache rejects it too): the re-focus
+  // is a miss and the backend is asked again.
+  assert.equal(first.status, "ready");
+  assert.equal(second.status, "ready");
+  assert.equal(fake.calls.filter((call) => new URL(call).pathname.endsWith("/summary")).length, 2);
+});
+
+test("a prompt default change clears the summaries", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  await router.handleMessage({ type: "prompts.default", payload: { key: "builtin/tldr" } }, PAGE);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  assert.equal(fake.calls.filter((call) => call.url.pathname.endsWith("/summary")).length, 2);
+});
+
 test("the test variant accepts the loopback content page", async () => {
   const storage = memory();
   prepared(storage);
@@ -146,7 +336,7 @@ test("the router answers from storage after the module is loaded afresh", async 
   const second = fresh.createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase, isTest: false });
   const secondAnswer = await second.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
   assert.deepEqual(secondAnswer, firstAnswer);
-  assert.equal(fake.calls.length, 1);
+  assert.equal(summaryCalls(fake), 1);
   assert.equal(typeof firstAnswer.isReady, "undefined");
   assert.equal(revive("summary", structuredClone(secondAnswer)).isReady(), true);
 });

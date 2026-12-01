@@ -74,6 +74,25 @@ function readAnswer(json, answer) {
   return answer;
 }
 
+/**
+ * A summary that is a transcript state, not an answer to keep: no captions to summarize, or the transcript is absent,
+ * delayed or being built. The answer of the moment, shown and asked for again; never cached.
+ */
+export function isTransientSummary(answer) {
+  return answer?.status === "needs_transcript"
+    || answer?.transcriptStatus === "none"
+    || answer?.transcriptStatus === "delayed"
+    || answer?.transcriptStatus === "transcribing";
+}
+
+/**
+ * A ready summary that is not a transcript state: the only kind the TV's SummaryCache keeps (isReady && !isTransient).
+ * The extension caches the same set, so a re-focus serves the same answer on both clients.
+ */
+export function isReadySummary(answer) {
+  return answer?.status === "ready" && !isTransientSummary(answer);
+}
+
 export function reviveAnswer(answer) {
   return attachHelpers(answer, {
     isReady: () => answer.status === "ready",
@@ -82,8 +101,7 @@ export function reviveAnswer(answer) {
     needsTranscript: () => answer.status === "needs_transcript" || answer.transcriptStatus === "none",
     isDelayed: () => answer.transcriptStatus === "delayed",
     isTranscribing: () => answer.transcriptStatus === "transcribing",
-    isTransient: () => answer.status === "needs_transcript" || answer.transcriptStatus === "none"
-      || answer.transcriptStatus === "delayed" || answer.transcriptStatus === "transcribing",
+    isTransient: () => isTransientSummary(answer),
   });
 }
 
