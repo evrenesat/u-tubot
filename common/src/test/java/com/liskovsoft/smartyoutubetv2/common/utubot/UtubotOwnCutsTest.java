@@ -90,6 +90,17 @@ public class UtubotOwnCutsTest {
     }
 
     @Test
+    public void readyRowSaysOnePartInTheSingular() throws Exception {
+        OwnCut one = UtubotParser.parseOwnCuts("{\"cuts\":[{\"key\":\"k\",\"name\":\"n\",\"state\":\"ready\",\"parts\":1,"
+                + "\"cut\":{\"video_id\":\"v\",\"duration_ms\":60000,\"kept_ms\":30000,\"parts\":[]}}]}").cuts.get(0);
+        OwnCut two = UtubotParser.parseOwnCuts("{\"cuts\":[{\"key\":\"k\",\"name\":\"n\",\"state\":\"ready\",\"parts\":2,"
+                + "\"cut\":{\"video_id\":\"v\",\"duration_ms\":60000,\"kept_ms\":30000,\"parts\":[]}}]}").cuts.get(0);
+
+        assertTrue(UtubotOwnCutsMenu.rowState(RuntimeEnvironment.application, null, one).endsWith(", 1 part"));
+        assertTrue(UtubotOwnCutsMenu.rowState(RuntimeEnvironment.application, null, two).endsWith(", 2 parts"));
+    }
+
+    @Test
     public void emptyAnswerIsAnEmptyList() throws Exception {
         assertTrue(UtubotParser.parseOwnCuts("{\"cuts\":[],\"elsewhere\":[]}").isEmpty());
     }

@@ -356,7 +356,12 @@
     <string name="utubot_own_cuts_select_first">Tick at least one cut first.</string>
     <string name="utubot_own_cuts_queued">%1$d cuts queued</string>
     <string name="utubot_own_cuts_partly">%1$d queued, %2$d refused: %3$s</string>
-    <string name="utubot_own_cuts_ready">%1$s of %2$s, %3$d parts</string>
+    <string name="utubot_own_cuts_ready">%1$s of %2$s, %3$s</string>
+    <plurals name="utubot_own_cuts_parts">
+        <item quantity="one">%d part</item>
+        <item quantity="other">%d parts</item>
+    </plurals>
+    <string name="utubot_own_cuts_rename">Rename this cut</string>
     <string name="utubot_own_cuts_try_again">Failed, press to build it again</string>
     <string name="utubot_own_cuts_other_title">From %1$s, not built here yet</string>
     <string name="utubot_own_cuts_other">From another title, not built here yet</string>
