@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
+import subprocess
 import time
 
 import pytest
@@ -56,6 +58,13 @@ class Grabs:
     def stream(self, cfg, video_id):
         self.streams.append(video_id)
         return "https://stream.example/video.mp4"
+
+
+@pytest.fixture(autouse=True)
+def film_scratch(monkeypatch, tmp_path):
+    scratch = tmp_path / "films"
+    monkeypatch.setattr(screens, "film_scratch_dir", lambda: scratch)
+    return scratch
 
 
 @pytest.fixture
@@ -231,7 +240,7 @@ async def test_a_film_frame_is_grabbed_from_a_local_copy_fetched_by_the_guarded_
     assert calls[0][0] == "http://127.0.0.1/a.mp4"
     assert calls[0][1]["allow_hosts"] == ["127.0.0.1"]
     source, position = grabs.frames[0]
-    assert source != "http://127.0.0.1/a.mp4" and "screen-film-" in source
+    assert source != "http://127.0.0.1/a.mp4" and "films" in source
     assert position == 10.0 and grabs.local == [True] and grabs.streams == []
 
 
@@ -307,6 +316,140 @@ def test_ffmpeg_gets_a_protocol_whitelist(monkeypatch):
         args = seen[-1]
         assert args[args.index("-protocol_whitelist") + 1] == expected
         assert args.index("-protocol_whitelist") < args.index("-i")
+        assert ("-format_whitelist" in args) is local
+        if local:
+            assert args[args.index("-format_whitelist") + 1] == "mov,matroska,mpegts,avi"
+            assert args.index("-format_whitelist") < args.index("-i")
+    assert "file" not in screens.REMOTE_PROTOCOLS.split(",")
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+def test_a_dash_manifest_naming_a_local_file_is_refused_by_ffmpeg(tmp_path):
+    media = tmp_path / "a.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=d=2:s=160x90:r=10",
+            "-pix_fmt",
+            "yuv420p",
+            str(media),
+        ],
+        check=True,
+    )
+    manifest = tmp_path / "m.mpd"
+    manifest.write_text(
+        f"<!-- x --><MPD><Period><AdaptationSet><Representation><BaseURL>file://{media}"
+        "</BaseURL></Representation></AdaptationSet></Period></MPD>"
+    )
+    assert screens.grab_frame(str(media), 0.0, 160, 30.0, local=True)
+    with pytest.raises(screens.FrameUnavailable):
+        screens.grab_frame(str(manifest), 0.0, 160, 30.0, local=True)
+
+
+async def test_positions_of_one_film_share_one_downloaded_file(env, grabs, monkeypatch):
+    _, client = await tv(env)
+    env.cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
+    calls = []
+    fake_guarded(monkeypatch, FakeStream(), calls)
+    for position in (12, 40, 90):
+        await client.post("/v1/device/screen", json={**FILM, "position_s": position})
+        assert (await env.client.get("/v1/me/screen/frame")).status_code == 200
+    assert len(calls) == 1 and len(grabs.frames) == 3
+    assert len({source for source, _ in grabs.frames}) == 1
+
+
+async def test_film_files_are_evicted_by_count_and_bytes_and_deleted(tmp_path):
+    files = screens.FilmFiles(tmp_path / "d", max_files=2, max_bytes=10)
+
+    def writer(size):
+        async def download(target):
+            target.write_bytes(b"x" * size)
+
+        return download
+
+    for key in ("a", "b"):
+        await files.fetch(key, writer(4))
+        files.release(key)
+    await files.fetch("c", writer(4))
+    files.release("c")
+    assert sorted(p.name for p in files.directory.iterdir()) == ["b.bin", "c.bin"]
+    await files.fetch("d", writer(8))
+    files.release("d")
+    assert sorted(p.name for p in files.directory.iterdir()) == ["d.bin"]
+
+
+async def test_a_film_file_in_use_is_not_evicted(tmp_path):
+    files = screens.FilmFiles(tmp_path / "d", max_files=1, max_bytes=100)
+
+    async def download(target):
+        target.write_bytes(b"x")
+
+    held = await files.fetch("a", download)
+    await files.fetch("b", download)
+    assert held.exists()
+    files.release("a")
+    files.release("b")
+    assert len(list(files.directory.iterdir())) == 1
+
+
+async def test_a_failed_download_leaves_no_file(tmp_path):
+    files = screens.FilmFiles(tmp_path / "d", max_files=2, max_bytes=100)
+
+    async def download(target):
+        target.write_bytes(b"half")
+        raise screens.FrameUnavailable("no")
+
+    with pytest.raises(screens.FrameUnavailable):
+        await files.fetch("a", download)
+    assert list(files.directory.iterdir()) == []
+
+
+def test_the_scratch_dir_is_swept_at_start(tmp_path):
+    directory = tmp_path / "d"
+    directory.mkdir()
+    (directory / "old.bin").write_bytes(b"x")
+    (directory / "old.bin.part").write_bytes(b"x")
+    screens.FilmFiles(directory, 2, 100)
+    assert list(directory.iterdir()) == []
+
+
+async def test_the_download_holds_a_grab_slot(env, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=FILM)
+    env.cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
+    frames = env.svc.screen_frames
+    seen = {}
+
+    async def download(source, target):
+        seen["held"] = (
+            frames._grabs.locked() or frames._grabs._value < env.cfg.screens.frame_max_concurrent
+        )
+        target.write_bytes(b"x")
+
+    monkeypatch.setattr(frames, "_download_film", download)
+    monkeypatch.setattr(screens, "grab_frame", lambda *a, **k: JPEG)
+    assert (await env.client.get("/v1/me/screen/frame")).status_code == 200
+    assert seen == {"held": True}
+
+
+async def test_a_slow_film_download_is_given_up_at_the_total_deadline(env, grabs, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=FILM)
+    env.cfg.screens.frame_total_timeout_s = 0.2
+    frames = env.svc.screen_frames
+
+    async def drip(source, target):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(frames, "_download_film", drip)
+    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
+    assert grabs.frames == [] and frames._inflight == {}
+    assert list(frames.film_files.directory.iterdir()) == []
 
 
 async def test_concurrent_misses_share_one_grab_and_grabs_are_capped(env, monkeypatch):

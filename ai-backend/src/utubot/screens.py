@@ -54,9 +54,12 @@ PLAYLIST_SUFFIXES = (".m3u8", ".mpd")
 PLAYLIST_TYPE_MARKERS = ("mpegurl", "dash+xml")
 PLAYLIST_SIGNATURES = (b"#EXTM3U", b"<MPD", b"<?xml")
 SNIFF_BYTES = 512
-FILM_SOURCE_NAME = "film-source"
 LOCAL_PROTOCOLS = "file"
-REMOTE_PROTOCOLS = "file,http,https,tcp,tls,crypto"
+REMOTE_PROTOCOLS = "http,https,tcp,tls,crypto"
+LOCAL_FORMATS = "mov,matroska,mpegts,avi"
+FILM_SCRATCH_NAME = "utubot-screen-films"
+FILM_FILE_SUFFIX = ".bin"
+FILM_PART_SUFFIX = ".part"
 LONG_POLL_STEP_S = 0.2
 SECONDS_PER_DAY = 86400
 THUMBNAIL_URL = "https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
@@ -288,7 +291,8 @@ def grab_frame(
 ) -> bytes:
     """One JPEG of `source` at `position_s`, scaled to `width`. Blocking; ffmpeg's stderr never leaves here.
 
-    A `local` source is a file this module wrote: ffmpeg may open nothing but files then.
+    A `local` source is a file this module wrote: ffmpeg may open nothing but files then, and only plain media
+    containers (never a manifest that names other inputs).
     """
     with tempfile.TemporaryDirectory(prefix="screen-frame-") as scratch:
         target = Path(scratch) / "frame.jpg"
@@ -301,6 +305,7 @@ def grab_frame(
             f"{position_s:.3f}",
             "-protocol_whitelist",
             LOCAL_PROTOCOLS if local else REMOTE_PROTOCOLS,
+            *(["-format_whitelist", LOCAL_FORMATS] if local else []),
             "-i",
             source,
             "-frames:v",
@@ -344,6 +349,89 @@ def youtube_stream(cfg: Config, video_id: str) -> str:
     return url
 
 
+def film_scratch_dir() -> Path:
+    return Path(tempfile.gettempdir()) / FILM_SCRATCH_NAME
+
+
+class FilmFiles:
+    """Downloaded heads of films on disk, one file per stream address, least recently used first.
+
+    Held to `max_files` and `max_bytes`; an evicted file is deleted, a file in use is never evicted, and the
+    directory is emptied at start so a killed run leaves nothing behind.
+    """
+
+    def __init__(self, directory: Path, max_files: int, max_bytes: int):
+        self.directory, self.max_files, self.max_bytes = directory, max_files, max_bytes
+        self._items: OrderedDict[str, list] = OrderedDict()
+        self._downloads: dict[str, asyncio.Future[Path]] = {}
+        self.sweep()
+
+    def sweep(self) -> None:
+        self.directory.mkdir(parents=True, exist_ok=True)
+        for leftover in self.directory.iterdir():
+            leftover.unlink(missing_ok=True)
+
+    def _path(self, key: str) -> Path:
+        return self.directory / (key + FILM_FILE_SUFFIX)
+
+    def acquire(self, key: str) -> Path | None:
+        item = self._items.get(key)
+        if item is None:
+            return None
+        self._items.move_to_end(key)
+        item[1] += 1
+        return item[0]
+
+    def release(self, key: str) -> None:
+        item = self._items.get(key)
+        if item is not None:
+            item[1] -= 1
+        self._evict()
+
+    async def fetch(self, key: str, download) -> Path:
+        """The file of `key` (marked in use: `release` it), downloaded by `download(path)` once for concurrent callers."""
+        while True:
+            have = self.acquire(key)
+            if have is not None:
+                return have
+            future = self._downloads.get(key)
+            if future is None:
+                future = asyncio.ensure_future(self._download(key, download))
+                self._downloads[key] = future
+                future.add_done_callback(lambda done, k=key: self._downloaded(k, done))
+            await asyncio.shield(future)
+
+    async def _download(self, key: str, download) -> Path:
+        path = self._path(key)
+        part = path.with_suffix(FILM_FILE_SUFFIX + FILM_PART_SUFFIX)
+        try:
+            await download(part)
+            part.replace(path)
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
+        self._items[key] = [path, 0, path.stat().st_size]
+        self._evict(keep=key)
+        return path
+
+    def _downloaded(self, key: str, done: asyncio.Future[Path]) -> None:
+        self._downloads.pop(key, None)
+        if not done.cancelled():
+            done.exception()
+
+    def _evict(self, keep: str | None = None) -> None:
+        def total() -> int:
+            return sum(item[2] for item in self._items.values())
+
+        for key in list(self._items):
+            if len(self._items) <= self.max_files and total() <= self.max_bytes:
+                return
+            path, users, _ = self._items[key]
+            if users == 0 and key != keep:
+                del self._items[key]
+                path.unlink(missing_ok=True)
+
+
 def _refuse_playlist(head: bytes, *, final: bool) -> None:
     """A playlist's entries would be opened by ffmpeg; judged on the first bytes once enough have arrived."""
     if (final or len(head) >= SNIFF_BYTES) and head.lstrip().startswith(PLAYLIST_SIGNATURES):
@@ -360,6 +448,11 @@ class ScreenFrames:
         self.cache = FrameCache(cfg.screens.frame_cache_mb * 1024 * 1024)
         self._inflight: dict[str, asyncio.Future[bytes]] = {}
         self._grabs = asyncio.Semaphore(cfg.screens.frame_max_concurrent)
+        self.film_files = FilmFiles(
+            film_scratch_dir(),
+            cfg.screens.frame_film_cache_files,
+            cfg.screens.frame_film_cache_bytes,
+        )
 
     async def frame(self, state: dict[str, Any]) -> bytes:
         screens = self.cfg.screens
@@ -390,7 +483,11 @@ class ScreenFrames:
         return await asyncio.shield(future)
 
     async def _produce(self, key: str, make) -> bytes:
-        data = await make()
+        try:
+            async with asyncio.timeout(self.cfg.screens.frame_total_timeout_s):
+                data = await make()
+        except TimeoutError:
+            raise FrameUnavailable(FRAME_FAILED) from None
         self.cache.put(key, data)
         return data
 
@@ -400,16 +497,19 @@ class ScreenFrames:
             done.exception()
 
     async def _grab(self, source: str, position: float, *, local: bool = False) -> bytes:
-        screens = self.cfg.screens
         async with self._grabs:
-            return await asyncio.to_thread(
-                grab_frame,
-                source,
-                position,
-                screens.frame_width,
-                screens.frame_timeout_s,
-                **({"local": True} if local else {}),
-            )
+            return await self._run_grab(source, position, local=local)
+
+    async def _run_grab(self, source: str, position: float, *, local: bool = False) -> bytes:
+        screens = self.cfg.screens
+        return await asyncio.to_thread(
+            grab_frame,
+            source,
+            position,
+            screens.frame_width,
+            screens.frame_timeout_s,
+            **({"local": True} if local else {}),
+        )
 
     async def _video(self, video_id: str, position: float) -> bytes:
         step = self.cfg.screens.frame_position_step_s
@@ -445,10 +545,15 @@ class ScreenFrames:
             raise FrameUnavailable(NO_PICTURE)
 
         async def make() -> bytes:
-            with tempfile.TemporaryDirectory(prefix="screen-film-") as scratch:
-                local = Path(scratch) / FILM_SOURCE_NAME
-                await self._download_film(source, local)
-                return await self._grab(str(local), bucket, local=True)
+            async with self._grabs:
+                path = await self.film_files.fetch(
+                    source_key.removeprefix("film:"),
+                    lambda target: self._download_film(source, target),
+                )
+                try:
+                    return await self._run_grab(str(path), bucket, local=True)
+                finally:
+                    self.film_files.release(source_key.removeprefix("film:"))
 
         return await self._shared(key, make)
 
