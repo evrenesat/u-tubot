@@ -151,12 +151,19 @@ jobs:
           cache: 'gradle'
           cache-dependency-path: phone/**/*.gradle.kts
 
+      - name: Use a Maven Central mirror
+        # Same as the TV jobs: Maven Central answers 429 to the shared runner addresses.
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp "$GITHUB_WORKSPACE/.github/actions/android-env/maven-central-mirror.init.gradle" "$HOME/.gradle/init.d/"
+
       - name: Set up the Android SDK
         shell: bash
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;30.0.3" >/dev/null
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0" >/dev/null
 
       - name: Unit tests and debug APK
         run: |
