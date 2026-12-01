@@ -1840,6 +1840,7 @@ def create_app(
             channel_id=meta.channel_id,
             model=body.model,
             stream_url=body.stream_url,
+            session_id=request.headers.get("x-session-id"),
         )
         return {"request_id": row["id"], "state": row["state"]}
 
@@ -1913,6 +1914,7 @@ def create_app(
 
     @app.put("/v1/cut-requests/{request_id}")
     async def cuts_fill(
+        request: Request,
         request_id: str,
         body: CutPromptBody,
         meta: QueryMeta = Depends(qmeta),
@@ -1924,7 +1926,14 @@ def create_app(
             if row is not None:
                 check_film_meta(row["video_id"], meta, cfg)
                 svc.transcripts.store_meta(row["video_id"], meta.as_dict())
-        return svc.cuts.fill(request_id, user.name, body.prompt, body.mode, meta.channel_id)
+        return svc.cuts.fill(
+            request_id,
+            user.name,
+            body.prompt,
+            body.mode,
+            meta.channel_id,
+            session_id=request.headers.get("x-session-id"),
+        )
 
     @app.delete("/v1/cut-requests/{request_id}")
     async def cuts_dismiss(request_id: str, user: UserConfig = Depends(current_user)):

@@ -101,7 +101,11 @@ class MockOpenAI:
             body = await request.json()
             self.calls.append(body)
             self.requests.append(
-                {"host": request.headers.get("host"), "auth": request.headers.get("authorization")}
+                {
+                    "host": request.headers.get("host"),
+                    "auth": request.headers.get("authorization"),
+                    "session_id": request.headers.get("x-session-id"),
+                }
             )
             from fastapi.responses import JSONResponse
 

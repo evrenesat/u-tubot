@@ -71,6 +71,10 @@ log = logging.getLogger("utubot.cuts")
 STAGE_TRANSCRIPT = "transcript"
 # The alias one request names on purpose (a cloud model, say), set while its build runs.
 CUT_MODEL: ContextVar[str | None] = ContextVar("cut_model", default=None)
+# The viewer's session id for one video's cuts, set while its build runs so every model call of
+# that video (map/reduce excerpts, repair rounds, several presets) carries `x-session-id` and the
+# model's session affinity and prompt cache stay with the video. Unset when the client sent none.
+CUT_SESSION_ID: ContextVar[str | None] = ContextVar("cut_session_id", default=None)
 # Set while an automatic (background) cut builds: the coroutine it awaits before each model call,
 # which hands the model slot to a viewer's own cut that is waiting. Unset for every other build.
 CUT_YIELD: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar("cut_yield", default=None)
@@ -1736,6 +1740,43 @@ class CutService:
         model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else ""
         return [model, *self.cfg.cuts.reuse_models]
 
+    def cut_models(self) -> list[dict[str, Any]]:
+        """The models the picker offers for this video's cuts, local ones first.
+
+        The configured `[llm.cuts].model` is the local default; the `choosable_models` are the
+        cloud ones the owner may pick on purpose for one request. Each entry is
+        `{id, label, local, default}`: `id` is what a request sends in `model`, `label` the
+        picker shows, `local` whether it runs on the owner's own engine (no credits) so the
+        client can mark the cloud ones, and `default` the one a request without a model runs on.
+        """
+        default = self.cfg.llm.cuts.model if self.cfg.llm.cuts else None
+        if not default:
+            return []
+        entries: list[dict[str, Any]] = [
+            {"id": default, "label": default, "local": True, "default": True}
+        ]
+        for alias in self.cfg.cuts.choosable_models or []:
+            if not alias or alias == default:
+                continue
+            entries.append(
+                {"id": alias, "label": alias, "local": False, "default": False}
+            )
+        return entries
+
+    def resolve_model(self, user: str, model: str | None) -> str | None:
+        """The model a request runs on: the viewer's own choice, else the server's.
+
+        An explicit model is validated against the choosable ones (see `_validate_model`); unset
+        it follows the user's `cuts_model` setting, else the server's `[llm.cuts].model`.
+        """
+        if model:
+            return self._validate_model(model)
+        policy = None
+        if self.auth is not None:
+            user_cfg = self.auth.user_config(user)
+            policy = user_cfg.policy.cuts_model if user_cfg is not None else None
+        return policy or (self.cfg.llm.cuts.model if self.cfg.llm.cuts else None)
+
     def _validate_model(self, model: str | None) -> str | None:
         """The alias a request names, kept only when it differs from the server's and is allowed."""
         model = (model or "").strip() or None
@@ -1939,6 +1980,7 @@ class CutService:
         model: str | None = None,
         stream_url: str | None = None,
         background: bool = False,
+        session_id: str | None = None,
     ) -> dict[str, Any]:
         """Queue a cut. Exactly one of `preset` / `prompt`; `await_prompt` creates an empty
         request the phone fills later. An identical active request is returned as-is.
@@ -2008,6 +2050,7 @@ class CutService:
             adjust_from=adjust_from,
             model=model,
             background=background,
+            session_id=session_id,
         )
         if stream_url and chosen_mode == "watched":
             self._film_streams[request_id] = stream_url
@@ -2036,6 +2079,7 @@ class CutService:
         adjust_from: str | None = None,
         model: str | None = None,
         background: bool = False,
+        session_id: str | None = None,
     ) -> str:
         """Insert a request and its job row; the caller decides whether to start the build."""
         klass = klass or NORMAL
@@ -2055,8 +2099,8 @@ class CutService:
         self.db.execute(
             "INSERT INTO cut_requests(id,user,video_id,source,preset_id,prompt,state,job_id,"
             "created_at,updated_at,mode,source_kind,source_key,release_key,release_duration_ms,"
-            "force,klass,mode_rule,channel_id,refetch,adjust_from,model,background)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "force,klass,mode_rule,channel_id,refetch,adjust_from,model,background,session_id)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 request_id,
                 user,
@@ -2081,6 +2125,7 @@ class CutService:
                 adjust_from,
                 model,
                 1 if background else 0,
+                session_id,
             ],
         )
         origin = events.current_origin()
@@ -2176,6 +2221,7 @@ class CutService:
         prompt: str,
         mode: str | None = None,
         channel_id: str | None = None,
+        session_id: str | None = None,
     ) -> dict[str, Any]:
         """A waiting request gets its description from the phone; the build starts."""
         if not self.configured:
@@ -2196,9 +2242,9 @@ class CutService:
             raise CutRefused("The description of the cut is empty.")
         self._check_cap(user)
         self.db.execute(
-            "UPDATE cut_requests SET prompt=?, mode=?, mode_rule=?, channel_id=?,"
+            "UPDATE cut_requests SET prompt=?, mode=?, mode_rule=?, channel_id=?, session_id=?,"
             " state='building', updated_at=? WHERE id=?",
-            [prompt, chosen_mode, mode_rule, stored_channel, time.time(), request_id],
+            [prompt, chosen_mode, mode_rule, stored_channel, session_id, time.time(), request_id],
         )
         self.jobs.events.record(
             row["job_id"],
@@ -2385,6 +2431,9 @@ class CutService:
                 if k in ("title", "channel", "duration_s", "thumbnail", "source_kind")
             },
         }
+        model = self.resolve_model(row["user"], row.get("model"))
+        if model:
+            out["model"] = model
         if row["channel_id"]:
             out["channel_id"] = row["channel_id"]
         if row["state"] in BUILDING_STATES and row["job_id"]:
@@ -2620,6 +2669,7 @@ class CutService:
             "channel_name": channel_name,
             "channel_mode": self._channel_mode_value(user, channel_id),
             "modes": modes,
+            "models": self.cut_models(),
             "suggested_preset": suggested_preset,
             "presets": out,
             "selection": self._selection(user, video_id, by_id),
@@ -3222,7 +3272,8 @@ class CutService:
         trace = events.JobTrace(row["job_id"], self.jobs.events)
         token = events.bind(trace)
         class_token = bind_class(row.get("klass"))
-        model_token = CUT_MODEL.set(row.get("model") or None)
+        model_token = CUT_MODEL.set(self.resolve_model(row["user"], row.get("model")) or None)
+        session_token = CUT_SESSION_ID.set(row.get("session_id") or None)
         recorder = self.studio.begin(request_id, row["user"], row["video_id"])
         recorder_token = STUDIO_RECORDER.set(recorder)
         klass = normalize_class(row.get("klass"))
@@ -3268,6 +3319,7 @@ class CutService:
                 self._fail(request_id, row["job_id"], "The cut could not be built; try again.")
             finally:
                 CUT_MODEL.reset(model_token)
+                CUT_SESSION_ID.reset(session_token)
                 STUDIO_RECORDER.reset(recorder_token)
                 if yield_token is not None:
                     CUT_YIELD.reset(yield_token)
@@ -4413,6 +4465,7 @@ class CutEngine:
                         task,
                         messages,
                         model=CUT_MODEL.get(),
+                        session_id=CUT_SESSION_ID.get(),
                         priority=BACKGROUND if pause is not None else INTERACTIVE,
                         deadline_s=cfg.model_deadline_s,
                         read_timeout_s=cfg.model_read_timeout_s,

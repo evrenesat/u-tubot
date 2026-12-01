@@ -149,9 +149,10 @@ CREATE TABLE IF NOT EXISTS cut_requests(
   updated_at REAL NOT NULL, finished_at REAL,
   mode TEXT NOT NULL DEFAULT 'quick', progress REAL,
   source_kind TEXT NOT NULL DEFAULT 'youtube', source_key TEXT, release_key TEXT,
-  release_duration_ms INTEGER, force INTEGER NOT NULL DEFAULT 0,
-  klass TEXT NOT NULL DEFAULT 'normal',
-  mode_rule TEXT NOT NULL DEFAULT 'request', channel_id TEXT);
+   release_duration_ms INTEGER, force INTEGER NOT NULL DEFAULT 0,
+   klass TEXT NOT NULL DEFAULT 'normal',
+   mode_rule TEXT NOT NULL DEFAULT 'request', channel_id TEXT,
+   session_id TEXT);
 CREATE TABLE IF NOT EXISTS cut_channel_modes(
   user TEXT NOT NULL, channel_id TEXT NOT NULL, channel_name TEXT, mode TEXT NOT NULL,
   updated_at REAL NOT NULL, PRIMARY KEY(user, channel_id));
@@ -332,6 +333,10 @@ CUT_REQUEST_MODE_COLUMNS = {
 }
 # An automatic cut (a film's Trailer, a channel rule) waits behind every cut a viewer asked for.
 CUT_REQUEST_BACKGROUND_COLUMNS = {"background": "INTEGER NOT NULL DEFAULT 0"}
+# A viewer's session id for one video's cuts: sent by the client as `x-session-id` so the model's
+# session affinity and prompt cache stay with the video across its repeated calls (map/reduce,
+# repair rounds, several presets). Added read-only for the client, written on the create/fill calls.
+CUT_REQUEST_SESSION_COLUMNS = {"session_id": "TEXT"}
 MODE_RULE_REQUEST = "request"
 MODE_RULE_CHANNEL = "channel"
 MODE_RULE_USER = "user"
@@ -381,6 +386,7 @@ class Database:
         self._add_missing_columns("cut_requests", CUT_REQUEST_CLASS_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_MODE_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_BACKGROUND_COLUMNS)
+        self._add_missing_columns("cut_requests", CUT_REQUEST_SESSION_COLUMNS)
         # Subscription state used to be written into the shared per-video row, where one user's
         # answer leaked into every other user's verdict. It is per user now.
         self._conn.execute(

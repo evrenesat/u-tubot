@@ -37,7 +37,7 @@ SECTION_FIELDS: dict[str, tuple[str, ...]] = {
     "summaries": ("language", "auto_long"),
     "transcripts": ("auto_transcribe", "auto_transcribe_max_minutes", "captions_translate_to"),
     "tv": ("summary_delay_ms", "summary_panel", "auto_captions", "update_checks"),
-    "cuts": ("cut_mode",),
+    "cuts": ("cut_mode", "cuts_model"),
     "voice": ("speech_alias",),
 }
 PROMPT_KEYS = ("default", "panel_default")
@@ -82,6 +82,8 @@ def resolved_fields(cfg: Config, policy: UserPolicy) -> dict[str, Any]:
         values["captions_translate_to"] = cfg.captions.translate_to or TRANSLATE_OFF
     if values["cut_mode"] is None:
         values["cut_mode"] = cfg.cuts.default_mode
+    if values["cuts_model"] is None:
+        values["cuts_model"] = cfg.llm.cuts.model if cfg.llm.cuts else None
     if values["speech_alias"] is None:
         values["speech_alias"] = cfg.speech.alias
     return values
@@ -113,6 +115,13 @@ class SettingsService:
         out = self._sections(values)
         defaults = configured_models(self.cfg)
         out["models"] = {t: policy.models.get(t) or defaults[t] for t in MODEL_TASKS}
+        return out
+
+    def _cut_model_choices(self) -> list[str]:
+        """The models the default-model picker offers, local first."""
+        model = self.cfg.llm.cuts.model if self.cfg.llm.cuts else None
+        out = [model] if model else []
+        out.extend(alias for alias in self.cfg.cuts.choosable_models or [] if alias != model)
         return out
 
     def effective(self, name: str) -> dict[str, Any]:
@@ -165,6 +174,7 @@ class SettingsService:
                 "tasks": list(MODEL_TASKS),
                 "auto_transcribe": ["off", "on_dwell", "on_open"],
                 "cut_mode": ["quick", "watched"],
+                "cuts_model": self._cut_model_choices(),
             },
             **({"values": self.sync.document_values(name)} if self.sync is not None else {}),
         }

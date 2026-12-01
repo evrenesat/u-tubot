@@ -1626,3 +1626,85 @@ class TestModelChoice:
         listing = (await cuts_env.client.get(f"/v1/videos/{VID}/cuts")).json()
         demo = next(p for p in listing["presets"] if p["id"] == "cut-demo")
         assert demo["state"] == "ready"
+
+    async def test_models_list_lists_local_first_then_cloud(self, cuts_env):
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel", "biggercloud"]
+        listing = (await cuts_env.client.get(f"/v1/videos/{VID}/cuts")).json()
+        models = listing["models"]
+        assert models == [
+            {"id": "cutmodel", "label": "cutmodel", "local": True, "default": True},
+            {"id": "cloudmodel", "label": "cloudmodel", "local": False, "default": False},
+            {"id": "biggercloud", "label": "biggercloud", "local": False, "default": False},
+        ]
+
+    async def test_models_list_is_empty_without_a_local_model(self, cuts_env):
+        cuts_env.cfg.llm.cuts = None
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        listing = (await cuts_env.client.get(f"/v1/videos/{VID}/cuts")).json()
+        assert listing["models"] == []
+
+    async def test_default_model_follows_the_user_setting(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        await cuts_env.client.put(
+            "/v1/me/settings", json={"settings": {"cuts": {"cuts_model": "cloudmodel"}}}
+        )
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        r = await post_cut(cuts_env, preset="cut-demo")
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["cut"]["model"] == "cloudmodel"
+        assert {c["model"] for c in cuts_env.llm.calls} == {"cloudmodel"}
+
+    async def test_an_explicit_model_beats_the_user_setting(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        await cuts_env.client.put(
+            "/v1/me/settings", json={"settings": {"cuts": {"cuts_model": "cloudmodel"}}}
+        )
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel", "othercloud"]
+        r = await post_cut(cuts_env, preset="cut-demo", model="othercloud")
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["cut"]["model"] == "othercloud"
+
+    async def test_card_shows_the_model(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        r = await post_cut(cuts_env, preset="cut-demo", model="cloudmodel")
+        card = (await cuts_env.client.get(f"/v1/cuts/{r.json()['request_id']}")).json()
+        assert card["model"] == "cloudmodel"
+        r = await post_cut(cuts_env, preset="cut-answer")
+        card = (await cuts_env.client.get(f"/v1/cuts/{r.json()['request_id']}")).json()
+        assert card["model"] == "cutmodel"
+
+    async def test_session_id_is_sent_to_model_calls(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=cuts_env.app),
+            base_url="http://utubot",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+        r = await client.post(
+            f"/v1/videos/{VID}/cuts",
+            json={"preset": "cut-demo"},
+            headers={"x-session-id": "abc123"},
+        )
+        assert r.status_code == 200, r.text
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["state"] == "ready"
+        assert all(req["session_id"] == "abc123" for req in cuts_env.llm.requests)
+        await client.aclose()
+
+    async def test_session_id_is_stored_per_request(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=cuts_env.app),
+            base_url="http://utubot",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+        r = await client.post(
+            f"/v1/videos/{VID}/cuts",
+            json={"preset": "cut-demo"},
+            headers={"x-session-id": "sess-7"},
+        )
+        card = r.json()
+        row = cuts_env.svc.cuts._row(card["request_id"])
+        assert row["session_id"] == "sess-7"
+        await client.aclose()
