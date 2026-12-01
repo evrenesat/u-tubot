@@ -1,0 +1,150 @@
+package com.liskovsoft.smartyoutubetv2.common.utubot;
+
+import android.content.Context;
+
+import com.liskovsoft.sharedutils.helpers.MessageHelpers;
+import com.liskovsoft.sharedutils.rx.RxHelper;
+import com.liskovsoft.smartyoutubetv2.common.R;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionCategory;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.base.BasePresenter;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+import io.reactivex.Single;
+import io.reactivex.android.schedulers.AndroidSchedulers;
+import io.reactivex.disposables.Disposable;
+import io.reactivex.schedulers.Schedulers;
+
+/**
+ * Settings -> Films: the films options, no longer behind the "Films developer entry" switch that used to gate them in Updates (issue 373).
+ * Show disliked titles, the clock over a film, the few-streams fallback threshold, the stream add-on note and the Stremio sync status.
+ */
+public class UtubotFilmsSettingsPresenter extends BasePresenter<Void> {
+    /** The few-streams fallback threshold the list offers, smallest first */
+    static final int[] FEW_STREAMS_CHOICES_MINUTES = {1, 2, 3, 5, 10};
+
+    private final UtubotSettings mSettings;
+    private Disposable mAction;
+
+    private UtubotFilmsSettingsPresenter(Context context) {
+        super(context);
+        mSettings = UtubotSettings.instance(context);
+    }
+
+    public static UtubotFilmsSettingsPresenter instance(Context context) {
+        return new UtubotFilmsSettingsPresenter(context);
+    }
+
+    public void show() {
+        Context context = getContext();
+        AppDialogPresenter dialog = AppDialogPresenter.instance(context);
+
+        for (OptionCategory category : buildCategories()) {
+            dialog.appendCategory(category);
+        }
+
+        dialog.showDialog(context.getString(R.string.utubot_films));
+    }
+
+    /**
+     * The Films options, always in this order: show disliked titles, clock on films, few-streams fallback, stream add-on, Stremio sync
+     */
+    List<OptionCategory> buildCategories() {
+        Context context = getContext();
+        List<OptionCategory> categories = new ArrayList<>();
+
+        categories.add(OptionCategory.singleSwitch(UiOptionItem.from(context.getString(R.string.utubot_films_show_disliked),
+                context.getString(R.string.utubot_films_show_disliked_desc),
+                option -> mSettings.setFilmsShowDisliked(option.isSelected()), mSettings.isFilmsShowDisliked())));
+        categories.add(OptionCategory.singleSwitch(UiOptionItem.from(context.getString(R.string.utubot_films_clock),
+                context.getString(R.string.utubot_films_clock_desc),
+                option -> mSettings.setFilmClockEnabled(option.isSelected()), mSettings.isFilmClockEnabled())));
+        categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_films_few_streams),
+                context.getString(R.string.utubot_films_few_streams_value, mSettings.getFilmsFewStreams()),
+                option -> showFewStreams())));
+        categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_films_addon), addonNote(context),
+                option -> UtubotFilmsDeveloperPresenter.instance(context).show())));
+        categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_films_stremio_sync),
+                stremioStatus(context), option -> syncStremio())));
+
+        return categories;
+    }
+
+    private String addonNote(Context context) {
+        return mSettings.getFilmsAddonUrl().isEmpty() ? context.getString(R.string.utubot_token_unset) : context.getString(R.string.utubot_token_set);
+    }
+
+    private void showFewStreams() {
+        Context context = getContext();
+        AppDialogPresenter dialog = AppDialogPresenter.instance(context);
+        List<OptionItem> options = new ArrayList<>();
+
+        for (int value : FEW_STREAMS_CHOICES_MINUTES) {
+            options.add(UiOptionItem.from(context.getString(R.string.utubot_films_few_streams_value, value),
+                    option -> mSettings.setFilmsFewStreams(value), value == mSettings.getFilmsFewStreams()));
+        }
+
+        dialog.appendRadioCategory(context.getString(R.string.utubot_films_few_streams), options);
+        dialog.showDialog(context.getString(R.string.utubot_films_few_streams));
+    }
+
+    /**
+     * "Synced 4 min ago", "Not synced yet", or that the TV is not signed in. Offline: no request, just what the store remembers.
+     */
+    private String stremioStatus(Context context) {
+        if (!mSettings.isConfigured()) {
+            return context.getString(R.string.utubot_films_stremio_sync_off);
+        }
+
+        long synced = new UtubotFilmsWatchlist(context).syncedAtMs();
+
+        if (synced == 0) {
+            return context.getString(R.string.utubot_films_stremio_sync_none);
+        }
+
+        return context.getString(R.string.utubot_films_stremio_sync_ok, formatAgo(context, System.currentTimeMillis() - synced));
+    }
+
+    private void syncStremio() {
+        Context context = getContext();
+
+        if (!mSettings.isConfigured()) {
+            MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_not_configured));
+            return;
+        }
+
+        MessageHelpers.showMessage(context, context.getString(R.string.utubot_films_stremio_syncing));
+        RxHelper.disposeActions(mAction);
+        mAction = Single.fromCallable(() -> UtubotFilmsLibrarySync.outcomeInApp(context.getApplicationContext(), 0))
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(outcome -> {
+                    show();
+
+                    if (outcome.isFailed()) {
+                        MessageHelpers.showLongMessage(context, outcome.notice);
+                    } else {
+                        MessageHelpers.showMessage(context, context.getString(R.string.utubot_films_stremio_synced));
+                    }
+                }, error -> {
+                    show();
+                    MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_films_stremio_sync_failed, error.getMessage()));
+                });
+    }
+
+    static String formatAgo(Context context, long ageMs) {
+        long minutes = ageMs / TimeUnit.MINUTES.toMillis(1);
+
+        if (minutes < 1) {
+            return context.getString(R.string.utubot_sync_just_now);
+        }
+
+        return minutes < 60 ? context.getString(R.string.utubot_sync_minutes_ago, (int) minutes)
+                : context.getString(R.string.utubot_sync_hours_ago, (int) (minutes / 60));
+    }
+}

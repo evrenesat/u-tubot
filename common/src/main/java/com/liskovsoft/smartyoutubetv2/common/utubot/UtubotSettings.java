@@ -58,7 +58,6 @@ public class UtubotSettings {
     private static final String KEY_UPDATE_INTERVAL_MINUTES = "update_interval_minutes";
     private static final String KEY_DEVELOPMENT_MODE = "development_mode";
     private static final String KEY_UPDATE_CHECKS = "update_checks";
-    private static final String KEY_FILMS_DEV = "films_developer";
     private static final String KEY_FILMS_SHOW_DISLIKED = "films_show_disliked";
     private static final String KEY_FILMS_CLOCK = "films_clock";
     private static final String KEY_FILMS_ADDON = "films_addon_url";
@@ -750,10 +749,11 @@ public class UtubotSettings {
     }
 
     /**
-     * The hidden Real-Debrid films developer entry (issue 211). Off by default, built-in flavor only.
+     * The Films feature (issue 373): released, on for the u·tubot flavor, off for the credits-only ones. The "Films developer entry" switch
+     * that used to gate it in Settings, Updates is gone; this is now just the flavor gate every films path checks.
      */
     public boolean isFilmsDeveloperEnabled() {
-        return isBuiltIn() && mPrefs.getBoolean(KEY_FILMS_DEV, false);
+        return isBuiltIn();
     }
 
     /**
@@ -775,10 +775,6 @@ public class UtubotSettings {
 
     public void setFilmsShowDisliked(boolean show) {
         mPrefs.edit().putBoolean(KEY_FILMS_SHOW_DISLIKED, show).apply();
-    }
-
-    public void setFilmsDeveloperEnabled(boolean enabled) {
-        mPrefs.edit().putBoolean(KEY_FILMS_DEV, enabled).apply();
     }
 
     /** The Stremio catalogue (titles, posters, details) the films screens browse; empty means the public Cinemeta address. */

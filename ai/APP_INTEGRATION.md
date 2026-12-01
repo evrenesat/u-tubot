@@ -47,6 +47,9 @@ so the other flavors behave as before.
 | `app/presenters/settings/AboutSimpleSettingsPresenter.java` | addresses from the resources above, no row without an address, Server row (built-in flavor), credit row | per-flavor About |
 | `app/presenters/settings/UpdatesSettingsPresenter.java` | update check interval and development mode (moved from the u·tubot panel); a built-in switch "Check for u·tubot updates" (`update_checks`, synced as `updates.checks`; off stops the automatic check, the manual one stays); the release list marks the installed version; the update channel as fallback | release notes of the flavor only |
 | `misc/AppDataSourceManager.java` | Settings, Debugging only with a Submit data server (`DataSubmitter.isConfigured`) | diagnostics must not go to Electric Eel's server |
+| `misc/AppDataSourceManager.java` | Settings, Films with its own tile icon `R.drawable.settings_utubot` | the Films settings section (issue 373) |
+| `app/presenters/settings/UpdatesSettingsPresenter.java` | the "Films developer entry" switch and the "Films (developer)" button (moved to Settings, Films; `UtubotFilmsSettingsPresenter`) | Films is a released feature (issue 373) |
+| `common/.../utubot/UtubotSettings.java` | `isFilmsDeveloperEnabled()` returns `isBuiltIn()`; the `setFilmsDeveloperEnabled` setter and `KEY_FILMS_DEV` are gone | Films is on for the built-in flavor, off in the credits-only flavors (issue 373) |
 | `app/presenters/settings/UtubotSettingsPresenter.java` | the "u·tubot web admin" entry, after "Pair with code", only in the built-in flavor: it asks the backend for a one-time sign-in link and opens it (`UtubotWebAdmin`); a QR sheet opens only when no browser is installed | open the web admin on the TV, signed in (issue #203) |
 | `diagnostics/DataSubmitter.java` | `isConfigured`, `autoSubmit` does nothing without it | same |
 | `.gitignore` | `utubot.properties`, `temp/` | local secrets and scratch |
@@ -130,7 +133,10 @@ so the other flavors behave as before.
   also sets `<backend>/app/update.json` when no update URL is stored). "AI features" (`UtubotSettingsPresenter.buildCategories`), in this order: assess switch,
   mark only, answer in menu, Summary panel, Summary delay, Reading pace (the self-scroll of the long answer and Summary text, 30, 45 or 60 px/s),
   auto-select HQ captions, apply ready cuts automatically, Cut jump, Prompts (list, choose default, Import from URL, Refresh all), Caption storage
-  (size, videos and tracks; a warning past 200 MiB; delete older than 30, 90 or 365 days, or all, after a confirmation). Browse refresh is in System,
+   (size, videos and tracks; a warning past 200 MiB; delete older than 30, 90 or 365 days, or all, after a confirmation). "Films"
+   (`UtubotFilmsSettingsPresenter.buildCategories`, built-in flavor only), in this order: show disliked titles, clock on films (the corner
+   clock and the remaining-time line over a film; a YouTube video keeps its own clock), few-streams fallback (1, 2, 3, 5 or 10 cached
+   streams), stream add-on note (opens the developer entry), Stremio sync status. Browse refresh is in System,
   General; update check interval and development mode are in Updates.
 - Web admin on the TV (issue #203). In the "Backend" section the built-in flavor's "u·tubot web admin" (`UtubotWebAdmin`, only when
   `isBuiltIn()`): it asks the backend for a short-lived, single-use sign-in link (`POST /v1/web-login`, `UtubotClient.webLogin`, bearer
