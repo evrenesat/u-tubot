@@ -1840,7 +1840,6 @@ def create_app(
             channel_id=meta.channel_id,
             model=body.model,
             stream_url=body.stream_url,
-            session_id=request.headers.get("x-session-id"),
         )
         return {"request_id": row["id"], "state": row["state"]}
 
@@ -1914,7 +1913,6 @@ def create_app(
 
     @app.put("/v1/cut-requests/{request_id}")
     async def cuts_fill(
-        request: Request,
         request_id: str,
         body: CutPromptBody,
         meta: QueryMeta = Depends(qmeta),
@@ -1932,7 +1930,7 @@ def create_app(
             body.prompt,
             body.mode,
             meta.channel_id,
-            session_id=request.headers.get("x-session-id"),
+            model=body.model,
         )
 
     @app.delete("/v1/cut-requests/{request_id}")

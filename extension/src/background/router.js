@@ -240,7 +240,7 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       case "cuts.request": {
         const settings = await readSettings(storage);
         // The viewer's own default (cuts_model) names the model unless the page picked one for this request;
-        // null lets the server use its [llm.cuts].model. One `x-session-id` is made per video for its calls.
+        // null lets the server use its [llm.cuts].model. The server derives the session id itself and ignores the one sent here.
         const model = payload.model ?? settings.cuts_model ?? null;
         const sessionId = await cutSessionId(storage, payload.video_id);
         return (await clientFor(await connection())).requestCut(

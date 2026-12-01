@@ -842,9 +842,18 @@ public final class UtubotMenu {
         return OptionCategory.stringList(context.getString(R.string.utubot_cut_parts, cut.label), parts);
     }
 
+    /**
+     * A model picked on purpose that is not the one the ready cut was built with: the cut is built again with the pick
+     */
+    static boolean asksOtherModel(@Nullable String pickedModel, @Nullable String cutModel) {
+        return pickedModel != null && cutModel != null && !pickedModel.equals(cutModel);
+    }
+
     private static void onPresetPicked(Context context, Video video, CutPreset preset, @Nullable UtubotCutController controller,
                                        String mode, CutList cuts, boolean force) {
-        if (!force && UtubotModels.CutState.READY.equals(preset.state) && preset.cut != null) {
+        boolean otherModel = preset.cut != null && asksOtherModel(sCutModel, preset.cut.model);
+
+        if (!force && !otherModel && UtubotModels.CutState.READY.equals(preset.state) && preset.cut != null) {
             applyReadyCut(context, video, preset.cut, controller);
             return;
         }
@@ -855,7 +864,7 @@ public final class UtubotMenu {
             return; // saved and on its way: the state is the information
         }
 
-        if (!force && !preset.canRequest()) {
+        if (!force && !otherModel && !preset.canRequest()) {
             return; // waiting or building without force: the state is the information; nothing to do
         }
 

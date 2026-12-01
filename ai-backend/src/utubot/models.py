@@ -166,6 +166,7 @@ class CutPromptBody(BaseModel):
 
     prompt: str = Field(max_length=2000)
     mode: str | None = Field(None, max_length=16)
+    model: str | None = Field(None, max_length=80, pattern=r"^[A-Za-z0-9._:/@+-]+$")
 
 
 class CutChoiceRequest(BaseModel):

@@ -1,3 +1,12 @@
+## 2026-12-01 (cut-model review fixes)
+
+- The effective model is resolved once at enqueue (explicit `model`, else the user's `cuts_model` while it is still choosable, else
+  `[llm.cuts].model`) and stored in `cut_requests.model`; dedupe, reads and the build use the stored value. Picking the local model
+  no longer runs the user's cloud default, and the list's `default` follows the user's effective default.
+- `cuts_task` keeps the `[llm.cuts].fallback` chain unless the model differs from `[llm.cuts].model`.
+- `PUT /v1/cut-requests/{id}` accepts and validates `model`. The `x-session-id` is derived on the server (hash of user, video,
+  model); the client header is ignored. The `session_id` column is no longer written.
+
 ## 2026-12-01 (cut-model: a model a cut builds with)
 
 - A cut can now build on a model the viewer picks. `GET /v1/videos/{id}/cuts` lists the choosable `models` (`{id,label,local,default}`

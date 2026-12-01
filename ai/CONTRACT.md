@@ -521,6 +521,9 @@ contract is built for both. Exceptions, each with its reason:
 - The sponsor-segment merge of a cut jump and turning SponsorBlock fully off while a cut is applied: TV only. The browser has
   no built-in sponsor skip, so neither the merge of the cut's jump past the sponsor segments nor the suppression of the sponsor
   skip over the cut's ranges applies; it comes back when the cut is off or the video has no active cut.
+- The cut model choice (`models`, `model` on `POST /v1/videos/{id}/cuts` and `PUT /v1/cut-requests/{id}`): TV and phone sheet now. The extension
+  has the background plumbing (`cuts.request` takes `model`, the list is parsed) but no cut request UI yet, so its Model select is a
+  follow-up row in the plan's parity matrix (`cut-model`) that lands with the "Cut" tab in checkpoint 18.
 - The browse cache: TV only. YouTube's site owns its own loading.
 - The 3-day disk cache of ready verdicts and summaries: TV only. It is scoped to the backend version; the extension
   keeps its caches in `storage.session`, which ends with the browser session, and does not keep failures either.
@@ -651,7 +654,7 @@ unavailable still reports its rule but runs `quick`.
   `models` lists the models a cut may build with, the local one (`[llm.cuts].model`, `local:true`,
   `default:true`) first, then the owner's `[cuts] choosable_models` (cloud, `local:false`); a server
   with no local model lists none. The picker offers these and a request names one with `model`;
-  the `default` entry is what a request without a model runs on.
+  the `default` entry is what a request without a model runs on for this user (their `cuts_model` while it is still allowed, else the local one).
   `suggested` is present on every preset; `suggested_preset` names the one a client should
   offer first (today `cut-no-filler-tight`, on videos longer than `[cuts] tight_suggest_after_s`,
   30 min by default) or is `null`. A suggestion only changes order and marking; it never builds
@@ -670,8 +673,8 @@ unavailable still reports its rule but runs `quick`.
   preset also becomes the preset used last for the user); filling a waiting request remembers it too.
   The caller's known video facts ride as query params (`title`, `channel`, `duration_s`,
   `is_live`) so the phone queue can show them before the backend learns them itself.
-  Optional `"model":"<alias>"` builds this one request with that alias instead of the server's `[llm.cuts]` model (no fallback; `400` unless the server's `[cuts] choosable_models` lists it); the cut document's `model` says which one built it, and a request with its own model never joins another one.
-  The request carries an `x-session-id` header (any stable id the client picks for the video; one per video) so every model call for the cut shares it; the backend stores it on the request and echoes nothing extra. Optional `"force":true` rebuilds the cut even when one is stored; it reuses the stored transcript
+  Optional `"model":"<alias>"` builds this one request with that alias instead of the server's `[llm.cuts]` model (no fallback; `400` unless it is the server's own model or the server's `[cuts] choosable_models` lists it). The model is resolved once when the request is queued (the request's `model`, else the user's `cuts_model` while it is still allowed, else `[llm.cuts].model`) and stored; the cut document's `model` says which one built it, and a request only joins another one on the same resolved model. `PUT /v1/cut-requests/{id}` accepts the same optional `model`.
+  The server derives the `x-session-id` of the model calls itself (a short hash of the user, the video and the resolved model) so every call for one video and model shares it; a client `x-session-id` header is ignored. Optional `"force":true` rebuilds the cut even when one is stored; it reuses the stored transcript
   (captions the server fetched, the TV uploaded, or speech-to-text). Optional `"adjust_from":"<video id>"` (a film release) names another release of the same title with a ready cut of the same preset: its kept ranges are carried to this release by subtitle alignment (no model call; a bad fit builds the cut as usual), and the cut document says `adjusted_from`. A preset with no cut here but one on another release lists `adjust_from: {video_id, release}`. Optional `"rebuild":true` (a film release only) ignores the stored cut of the release and builds it again for the length the request states; the new cut replaces it and cuts of other releases stay. Optional `"refetch":true` also drops the stored
   captions and builds the transcript from the audio, as `force` does for transcribe and captions. Neither is echoed in the
   request document, and a forced or refetching request never joins a request of another kind. Transcripts the TV uploaded
