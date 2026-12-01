@@ -27,6 +27,7 @@ BACKEND_HEALTH_URL = "https://svc.tail0fad23.ts.net/v1/health"
 TV = os.environ.get("TV", "192.168.1.195:5555")
 TV_PACKAGE = "dev.utubot.tv"
 PASS_DIR = "/root/code/temp/happy-path"
+ANDROID_LOCK = "/tmp/utubot-android.lock"
 TV_INSTALL_LOG = "/root/code/temp/tv-install/log.txt"
 TV_INSTALL_LOG_TAIL_LINES = 6
 RELEASES_SHOWN = 3
@@ -142,8 +143,14 @@ def gate_facts():
     if os.path.exists(TV_INSTALL_LOG):
         with open(TV_INSTALL_LOG, errors="replace") as f:
             tail = [l.rstrip() for l in f.readlines()[-TV_INSTALL_LOG_TAIL_LINES:]]
-    procs = subprocess.run(["pgrep", "-af", r"happy_path|tv-install|utubot-gate"], capture_output=True, text=True).stdout
-    running = [l for l in procs.splitlines() if "pgrep" not in l and "probe.py" not in l]
+    running = []
+    if subprocess.run(["flock", "-n", ANDROID_LOCK, "true"], capture_output=True).returncode != 0:
+        running.append(f"android lock {ANDROID_LOCK} held (happy-path suite or another emulator job)")
+    units = subprocess.run(["systemctl", "list-units", "--state=active,activating", "--no-legend", "--plain",
+                            "utubot-gate-*", "utubot-tv-install-*"], capture_output=True, text=True).stdout
+    running += [l.split()[0] for l in units.splitlines() if l.strip()]
+    if subprocess.run(["pgrep", "-x", "tv-install"], capture_output=True).returncode == 0:
+        running.append("tv-install process")
     return {"pass_versions": passes, "tv_install_log_tail": tail, "gate_or_install_running": running}
 
 

@@ -28,7 +28,7 @@ ESCALATIONS = f"{STATE_DIR}/escalations.jsonl"
 MODELGATE_URL = os.environ.get("MODELGATE_URL", "http://modelgate.tail0fad23.ts.net:8787/v1")
 MODEL_ALIAS = os.environ.get("WATCHDOG_MODEL", "utubot-watchdog")
 MODEL_TIMEOUT_S = 120
-MODEL_MAX_TOKENS = 1200
+MODEL_MAX_TOKENS = 4000
 UTUBOT_REPO_DIR = "/root/code/u-tubot/u-tubot"
 TV_INSTALL = "/root/.local/bin/tv-install"
 GATE_LOG = "/root/code/temp/tv-install/log.txt"
@@ -177,8 +177,10 @@ def ask_model(facts, found, state):
                                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=MODEL_TIMEOUT_S) as r:
         resp = json.load(r)
-    text = resp["choices"][0]["message"]["content"].strip()
+    text = (resp["choices"][0]["message"].get("content") or "").strip()
     start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError(f"no JSON in model answer (finish {resp['choices'][0].get('finish_reason')}): {text[:200]!r}")
     decision = json.loads(text[start:end + 1])
     decision["usage"] = resp.get("usage")
     return decision

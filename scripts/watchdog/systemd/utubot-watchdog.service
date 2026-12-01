@@ -6,5 +6,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/root/.local/lib/utubot-watchdog/run.sh
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Nice=10
 TimeoutStartSec=25min
