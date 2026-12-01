@@ -1,3 +1,9 @@
+## 2026-11-30 (upstream sync check and the move-off-Electric-Eel plan, UTB-545)
+
+- `.github/workflows/utubot-upstream-sync.yml` runs every Monday and on demand: it merges `electriceel/master` into a scratch `master`, cuts `sync/electriceel-trial` from `origin/main`, merges `master` into it, then runs `:common:testStutubotDebugUnitTest` and `:smarttubetv:assembleStutubotDebug`. It never pushes, tags or releases, so a red run is the signal to do the sync by hand.
+- `scripts/upstream_sync_check.py` does the trial merge and refuses a dirty tracked worktree; a conflict aborts the merge, lists the files and points at the hooks in `ai/APP_INTEGRATION.md`. Tests: `ai-backend/tests/test_upstream_sync.py` (clean move, conflict only when `master` meets `main`, missing ref, dirty worktree; temp git repos, no network), plus the workflow is classified as a pipeline file in `test_ci_changes.py`.
+- `docs/development.md`, "Merging upstream": the weekly check plus the manual routine (mirror `master`, branch from `main`, re-apply hooks, sibling pins, both flavors, DEVLOG). The job uses the hosted runner; the repository variable `UTUBOT_UPSTREAM_SYNC_RUNNER` moves it to a private label. `ai/APP_INTEGRATION.md` gains the fallback plan: when Electric Eel stops merging upstream releases, move the layer and its hooks onto `yuliskov/SmartTube` with the wire contract unchanged.
+
 ## 2026-11-30 (the Later shelf, issue 16)
 
 - The rail has a `Later` section (id 29) between Inbox and Films in the built-in flavor: one grid of every video the viewer's backend is still working on, from `GET /v1/shelf`. The three server groups are flattened waiting, processing, ready; a tile carries its state and ready results in `Video.shelf*`, so opening it goes to the video, the Summary panel, an answer or the captions, in that order. Waiting/processing tiles just open the video.

@@ -1,0 +1,62 @@
+name: u-tubot upstream sync
+
+# Weekly trial merge of the Electric Eel base (cygnusx-1-org/electriceel) onto main: electriceel/master is merged
+# into the local master, sync/electriceel-trial is cut from origin/main and master is merged into it, then the
+# stutubot flavor is built and its unit tests run. It never pushes, tags or releases. A red run is the signal to do
+# the sync by hand (docs/development.md, "Merging upstream"); a conflict names the files to re-apply from
+# ai/APP_INTEGRATION.md.
+#
+# Hosted by default. A private installation can point the job at its own runner with the repository variable
+# UTUBOT_UPSTREAM_SYNC_RUNNER (for example a prx-ci label); the build still needs the JDK and SDK of android-env.
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: utubot-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  trial-merge:
+    runs-on: ${{ vars.UTUBOT_UPSTREAM_SYNC_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout u-tubot
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: main
+          path: u-tubot
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up the Android build
+        uses: ./u-tubot/.github/actions/android-env
+
+      - name: Trial-merge Electric Eel into a branch cut from main
+        working-directory: u-tubot
+        run: |
+          git remote add electriceel https://github.com/cygnusx-1-org/electriceel.git
+          git fetch --no-tags electriceel master
+          git fetch --no-tags origin main master
+          python3 scripts/upstream_sync_check.py \
+            --upstream-ref electriceel/master \
+            --mirror-ref origin/master \
+            --base-ref origin/main
+
+      - name: Cache the Robolectric Android jars
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            u-tubot/common/build/robolectric-deps
+            u-tubot/smarttubetv/build/robolectric-deps
+          key: robolectric-deps-${{ hashFiles('u-tubot/gradle/robolectric-offline.gradle') }}
+
+      - name: Unit tests and TV build
+        working-directory: u-tubot
+        run: |
+          chmod +x gradlew
+          ./gradlew :common:testStutubotDebugUnitTest :smarttubetv:assembleStutubotDebug

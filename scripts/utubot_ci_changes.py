@@ -28,7 +28,7 @@ BACKEND = re.compile(
     r"^(ai-backend/|ai/|docs/|scripts/utubot_release\.py$|scripts/emulator_mock_backend\.py$|scripts/utubot_ci_changes\.py$|scripts/dev_install\.py$)"
 )
 PIPELINE = re.compile(
-    r"^\.github/(workflows/utubot-ci\.yml$|workflows/utubot-parity\.yml$|workflows/utubot-extension-release\.yml$|actions/)"
+    r"^\.github/(workflows/utubot-ci\.yml$|workflows/utubot-parity\.yml$|workflows/utubot-extension-release\.yml$|workflows/utubot-upstream-sync\.yml$|actions/)"
 )
 EXTENSION = re.compile(r"^(extension/|ai/CONTRACT\.md$|scripts/emulator_mock_backend\.py$)")
 REALTIME = re.compile(r"^realtime/")
