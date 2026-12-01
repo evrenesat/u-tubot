@@ -34,13 +34,13 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotOpenRequests;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPanelModel;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScheduler;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotUiHost;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -412,6 +412,8 @@ public class UtubotPanelController implements UtubotUiHost.Host {
     }
 
     private void resumeContent() {
+        reportScreen(currentFocus());
+
         if (!openRequested()) {
             applyMode();
         }
@@ -590,21 +592,53 @@ public class UtubotPanelController implements UtubotUiHost.Host {
         }
 
         unwatchCard();
+        reportScreen(newFocus);
         Video video = newFocus != null ? findVideo(newFocus) : null;
 
         if (video == null || video.videoId == null) {
             mFocusedVideo = null;
             UtubotCutFocus.set(null);
-            UtubotScreenShare.setFocus(null, Collections.emptyList());
             mCoordinator.onNothingFocused();
             return;
         }
 
         mFocusedVideo = video;
         UtubotCutFocus.set(video.videoId);
-        UtubotScreenShare.setFocus(video, Collections.singletonList(video));
         watchCard(newFocus);
         mCoordinator.onCardFocused(video.videoId);
+    }
+
+    /**
+     * Tells the screen share the focused card and the cards on screen (see UtubotScreenShare)
+     */
+    private void reportScreen(@Nullable View newFocus) {
+        Video focused = newFocus != null ? findVideo(newFocus) : null;
+        UtubotScreenShare.setFocus(focused != null && focused.videoId != null ? focused : null, visibleVideos());
+    }
+
+    private List<Video> visibleVideos() {
+        List<Video> videos = new ArrayList<>();
+        View root = mActivity.getWindow().getDecorView();
+        collectVisible(root, videos);
+        return videos;
+    }
+
+    private static void collectVisible(View view, List<Video> videos) {
+        if (videos.size() >= UtubotScreenState.VISIBLE_MAX || !view.isShown()) {
+            return;
+        }
+
+        if (view.getTag(R.id.utubot_card_video) instanceof Video) {
+            videos.add((Video) view.getTag(R.id.utubot_card_video));
+        }
+
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+
+            for (int i = 0; i < group.getChildCount() && videos.size() < UtubotScreenState.VISIBLE_MAX; i++) {
+                collectVisible(group.getChildAt(i), videos);
+            }
+        }
     }
 
     private void watchCard(View focus) {

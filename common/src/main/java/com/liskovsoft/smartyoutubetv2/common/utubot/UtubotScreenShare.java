@@ -42,6 +42,7 @@ public final class UtubotScreenShare {
         return sReporter;
     }
 
+
     /**
      * The player started or stopped: the heartbeat runs only while it plays
      */
@@ -50,13 +51,33 @@ public final class UtubotScreenShare {
     }
 
     /**
-     * A screen came up: the browse, search, channel, player, film or settings kind, with its search text
+     * A screen came up: the browse, search, channel, player, film or settings kind. The search text is kept only on a search screen
      */
-    public static void setScreen(String screen, @Nullable String query) {
+    public static void setScreen(String screen) {
         sScreen = screen;
-        sQuery = query;
+
+        if (!UtubotScreenState.SEARCH.equals(screen)) {
+            sQuery = null;
+        }
+
         sVisible = Collections.emptyList();
         changed();
+    }
+
+    /**
+     * The search text changed (null or empty when it is cleared)
+     */
+    public static void setQuery(@Nullable String query) {
+        sQuery = query == null || query.isEmpty() ? null : query;
+        changed();
+    }
+
+    /**
+     * True while a film plays: the player's screen is then the film screen
+     */
+    public static boolean isFilmPlaying() {
+        UtubotScreenState.Playback playback = sPlayback;
+        return playback != null && playback.film != null;
     }
 
     /**
@@ -98,7 +119,7 @@ public final class UtubotScreenShare {
         }
     }
 
-    static UtubotScreenReporter.Snapshot snapshot() {
+    public static UtubotScreenReporter.Snapshot snapshot() {
         return new UtubotScreenReporter.Snapshot(sScreen, sQuery, sFocused, sVisible, sPlayback);
     }
 }

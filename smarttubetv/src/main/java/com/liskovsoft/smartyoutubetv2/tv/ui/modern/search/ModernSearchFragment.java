@@ -39,6 +39,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotGlobalSearch;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchFocus;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
 import com.liskovsoft.smartyoutubetv2.common.misc.CrashRestorer;
@@ -435,6 +436,7 @@ public class ModernSearchFragment extends Fragment implements SearchView {
 
     private void setQuery(String query) {
         mQuery = query != null ? query : "";
+        UtubotScreenShare.setQuery(mQuery);
 
         if (!TextUtils.equals(mField.getText(), mQuery)) {
             mField.setText(mQuery);

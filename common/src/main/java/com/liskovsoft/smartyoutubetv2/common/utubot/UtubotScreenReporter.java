@@ -9,20 +9,21 @@ import org.json.JSONObject;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Tells the owner's backend what this TV shows (ai/CONTRACT.md, "Screen state, frame and asks"). Every change of the screen, the focus,
  * the playback (play, pause, seek) arms one send after {@link #DEBOUNCE_MS}; while the player runs a heartbeat resends every
- * {@link #HEARTBEAT_MS}. The scheduler is the app's main thread; the building and the post run on one background thread, and a
- * send that waits is replaced by the newer one (latest wins). A failed post is silent: the next change sends again.
+ * {@link #HEARTBEAT_MS}. The scheduler is the app's main thread; the building and the post run on one background thread, which reads
+ * the state when it runs, so a send that waits behind a newer one is dropped (latest wins). A failed post is silent: the next change
+ * sends again.
  */
 public final class UtubotScreenReporter {
     public static final long DEBOUNCE_MS = 1_000;
     public static final long HEARTBEAT_MS = 30_000;
     private static final long MS_PER_S = 1_000;
 
-    /** The facts of the screen, read on the main thread when a send is due */
+    /** The facts of the screen, read on the network thread when a send runs */
     public interface Source {
         /** The screen the app shows and its facts, or null when nothing is known yet */
         @Nullable
@@ -60,7 +61,7 @@ public final class UtubotScreenReporter {
     private final Poster mPoster;
     private final UtubotSettings mSettings;
     private final ExecutorService mNetwork;
-    private final AtomicReference<String> mPending = new AtomicReference<>();
+    private final AtomicInteger mWaiting = new AtomicInteger();
     private final Runnable mSend = this::sendNow;
     private final Runnable mHeartbeat = this::beat;
     private boolean mIsPlaying;
@@ -111,7 +112,6 @@ public final class UtubotScreenReporter {
         mScheduler.remove(mSend);
         mScheduler.remove(mHeartbeat);
         mIsPlaying = false;
-        mPending.set(null);
     }
 
     private void beat() {
@@ -124,22 +124,19 @@ public final class UtubotScreenReporter {
     }
 
     /**
-     * Builds the document on the main thread (the facts are read there) and hands it to the network thread, replacing a send that
-     * has not gone yet
+     * Hands a send to the network thread; the sends that wait behind it are dropped, so the newest state goes out
      */
     private void sendNow() {
-        String body = build();
+        mWaiting.incrementAndGet();
+        mNetwork.execute(this::send);
+    }
 
-        if (body == null) {
+    private void send() {
+        if (mWaiting.decrementAndGet() > 0) {
             return;
         }
 
-        mPending.set(body);
-        mNetwork.execute(this::post);
-    }
-
-    private void post() {
-        String body = mPending.getAndSet(null);
+        String body = build();
 
         if (body == null) {
             return;

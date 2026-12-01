@@ -89,7 +89,7 @@ public class UtubotScreenReporterTest {
     }
 
     @Test
-    public void achangesInsideTheDebounceCollapseIntoOneSend() throws Exception {
+    public void changesInsideTheDebounceCollapseIntoOneSend() throws Exception {
         mReporter.changed();
         mClock.advance(400);
         mReporter.changed();
@@ -105,7 +105,7 @@ public class UtubotScreenReporterTest {
     }
 
     @Test
-    public void theFacts_areReadWhenTheSendIsDue() throws Exception {
+    public void theFactsAreReadWhenTheSendIsDue() throws Exception {
         mReporter.changed();
         mSnapshot = new UtubotScreenReporter.Snapshot(UtubotScreenState.CHANNEL, null, null, Collections.emptyList(), null);
         settle();
@@ -228,6 +228,22 @@ public class UtubotScreenReporterTest {
         settle();
 
         assertTrue(mPoster.bodies.isEmpty());
+    }
+
+    @Test
+    public void theFactsAndThePostAreRunOnTheNetworkThreadNotTheScheduler() throws Exception {
+        List<String> threads = new ArrayList<>();
+        UtubotScreenReporter reporter = new UtubotScreenReporter(mClock, () -> {
+            threads.add(Thread.currentThread().getName());
+            return mSnapshot;
+        }, mPoster, mSettings, mNetwork);
+
+        reporter.changed();
+        settle();
+
+        assertEquals(1, threads.size());
+        assertFalse(Thread.currentThread().getName().equals(threads.get(0)));
+        assertEquals(1, mPoster.bodies.size());
     }
 
     @Test

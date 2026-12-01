@@ -34,7 +34,7 @@ public final class UtubotAppHooks {
      */
     static String screenKindOf(Activity activity) {
         if (activity instanceof PlaybackActivity) {
-            return UtubotScreenState.PLAYER;
+            return UtubotScreenShare.isFilmPlaying() ? UtubotScreenState.FILM : UtubotScreenState.PLAYER;
         }
 
         String name = activity.getClass().getSimpleName();
@@ -59,10 +59,11 @@ public final class UtubotAppHooks {
     }
 
     public static void install(Application application) {
-        UtubotScreenShare.reporter(application);
         if (!UtubotSettings.isBuiltIn()) {
             return;
         }
+
+        UtubotScreenShare.reporter(application);
 
         UtubotCutNotices.instance(application).install();
         // Crash reports and the player's event log, sent to the backend while nothing plays (see ReportUploader)
@@ -83,7 +84,7 @@ public final class UtubotAppHooks {
 
                 if (!isDialog) {
                     UtubotUiHost.setPlayerScreen(activity instanceof PlaybackActivity);
-                    UtubotScreenShare.setScreen(screenKindOf(activity), null);
+                    UtubotScreenShare.setScreen(screenKindOf(activity));
 
                     if (!(activity instanceof PlaybackActivity)) {
                         // The player closed or the app came back: an update that was found meanwhile is offered now

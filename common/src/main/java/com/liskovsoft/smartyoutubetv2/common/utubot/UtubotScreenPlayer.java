@@ -16,8 +16,8 @@ public class UtubotScreenPlayer extends BasePlayerController {
     @Override
     public void onVideoLoaded(Video item) {
         playing(true);
+        UtubotScreenShare.setScreen(item.isFilm() ? UtubotScreenState.FILM : UtubotScreenState.PLAYER);
         report(item);
-        UtubotScreenShare.setScreen(UtubotScreenState.PLAYER, null);
     }
 
     @Override
