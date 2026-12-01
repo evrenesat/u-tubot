@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
 from .config import UserConfig
-from .research import ResearchRefused
+from .research import ResearchRefused, is_web_url
 
 NO_IMAGE = "that picture is not available"
 
@@ -57,6 +57,8 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
     async def research_image(
         u: str = Query(..., max_length=2000), user: UserConfig = Depends(current_user)
     ):
+        if not is_web_url(u):
+            raise HTTPException(400, "the address is not a web address")
         got = await svc.research.image(user.name, u)
         if got is None:
             raise HTTPException(404, NO_IMAGE)

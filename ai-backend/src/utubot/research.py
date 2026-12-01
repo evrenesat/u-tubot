@@ -78,14 +78,26 @@ IMAGE_MAGIC = (
 MAX_ACTIVE_ERROR = "too many research questions are running; wait for one to finish"
 FAILED_TEXT = "the research could not be completed"
 TOO_LONG_TEXT = "the research took too long"
+MODEL_DOWN_TEXT = "the answer model did not respond"
+FALLBACK_KEY = "fallback"
+CACHE_LOOKBACK = 5
+RESTARTED_TEXT = "Restarted after a server restart"
 FALLBACK_NOTE = "The answer could not be structured, so this is the plain text of it."
 
-# A cue may sit anywhere in the question; it is removed and the rest is the question.
-SPEED_CUE_RE = re.compile(
-    r"(?<!\w)(?:be\s+quick|quickly|quick|fast|short\s+answer|briefly|in\s+one\s+line"
-    r"|h[ıiIİ]zl[ıiIİ]|k[ıiIİ]saca)(?!\w)[\s,.;:!?-]*",
+# Cues of several words count anywhere. A bare word ("quick", "fast", ...) counts only at the start or end of the
+# question or set off by punctuation, and not before a conjunction at the start, so titles such as "Fast and Furious"
+# or "The Quick and the Dead" are left alone.
+MULTI_CUE_RE = re.compile(
+    r"(?<!\w)(?:be\s+quick|short\s+answer|in\s+one\s+line|k[ıiIİ]saca\s+anlat)(?!\w)[\s,.;:!?-]*",
     re.IGNORECASE,
 )
+SINGLE_CUE_RE = re.compile(
+    r"(?<!\w)(?:quickly|quick|fast|briefly|h[ıiIİ]zl[ıiIİ]|k[ıiIİ]saca)(?!\w)[\s,.;:!?-]*",
+    re.IGNORECASE,
+)
+CUE_BEFORE = ",;:!?.-("
+CUE_AFTER = ",;:!?.-)"
+TITLE_JOINERS = frozenset({"and", "ve", "the", "&", "or", "of", "a", "an", "ile"})
 VISUAL_RE = re.compile(
     r"\b(?:who(?:'s|\s+is|\s+are)?\s+(?:this|that|he|she|they|the)|what(?:'s|\s+is|\s+are)\s+(?:this|that|these|those|it)"
     r"|where(?:'s|\s+is|\s+was)\s+(?:this|that|it)|which\s+(?:one|film|movie|show|place|car|brand)"
@@ -130,11 +142,30 @@ ACCURATE_STYLE = "Be thorough but compact: lead with the answer, then the useful
 REPAIR_NOTE = "Your reply broke the schema. Problems:\n{problems}\nReply again with the corrected JSON only, same content."
 
 
+class ResearchFailed(RuntimeError):
+    """A failure whose message is safe to show to the viewer."""
+
+
 class ResearchRefused(ValueError):
     def __init__(self, status: int, message: str):
         super().__init__(message)
         self.status = status
         self.message = message
+
+
+def _single_cue_spans(text: str) -> list[tuple[int, int]]:
+    spans = []
+    for found in SINGLE_CUE_RE.finditer(text):
+        word_end = found.start() + len(found.group().rstrip(CUE_AFTER + " "))
+        before = text[: found.start()].rstrip()
+        after = text[word_end:].lstrip()
+        first_after = after.split(" ", 1)[0].lower().strip(CUE_AFTER) if after else ""
+        set_off = before.endswith(tuple(CUE_BEFORE)) or after.startswith(tuple(CUE_AFTER))
+        at_end = not after.strip(" .!?")
+        at_start = not before and first_after not in TITLE_JOINERS
+        if set_off or at_end or at_start:
+            spans.append((found.start(), found.end()))
+    return spans
 
 
 def detect_mode(question: str, mode: str) -> tuple[str, str]:
@@ -143,11 +174,17 @@ def detect_mode(question: str, mode: str) -> tuple[str, str]:
     text = " ".join(question.split())
     if mode != AUTO:
         return mode, text
-    found = SPEED_CUE_RE.search(text)
-    if not found:
+    spans = [(m.start(), m.end()) for m in MULTI_CUE_RE.finditer(text)]
+    spans += [
+        single
+        for single in _single_cue_spans(text)
+        if not any(single[0] < end and start < single[1] for start, end in spans)
+    ]
+    if not spans:
         return ACCURATE, text
-    cleaned = " ".join(SPEED_CUE_RE.sub(" ", text).split()).strip(" ,.;:-")
-    return QUICK, cleaned
+    for start, end in sorted(set(spans), reverse=True):
+        text = text[:start] + " " + text[end:]
+    return QUICK, " ".join(text.split()).strip(" ,.;:-")
 
 
 def is_visual(question: str) -> bool:
@@ -187,7 +224,10 @@ def public_state(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def norm_url(url: str) -> str:
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return url.strip().lower()
     path = parts.path.rstrip("/")
     return f"{parts.scheme.lower()}://{parts.netloc.lower()}{path}" + (
         f"?{parts.query}" if parts.query else ""
@@ -197,12 +237,19 @@ def norm_url(url: str) -> str:
 def is_web_url(value: Any) -> bool:
     if not isinstance(value, str) or not value or len(value) > URL_MAX_CHARS:
         return False
-    parts = urlsplit(value)
-    return parts.scheme in ("http", "https") and bool(parts.hostname)
+    try:
+        parts = urlsplit(value)
+        parts.port  # noqa: B018 - a bad port raises ValueError
+        return parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        return False
 
 
 def site_of(url: str) -> str:
-    host = urlsplit(url).hostname or ""
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:
+        host = ""
     return host.removeprefix("www.")
 
 
@@ -432,6 +479,15 @@ def _validate_block(
         return None
     kind = raw["type"]
 
+    def listed_items(field_name: str, limit: int) -> list[Any]:
+        value = raw.get(field_name)
+        if value in (None, ""):
+            return []
+        if not isinstance(value, list):
+            problems.append(f"{where}: {field_name} must be a list")
+            return []
+        return value[:limit]
+
     def need(field_name: str, limit: int) -> str | None:
         value = _text(raw.get(field_name), limit)
         if value is None:
@@ -469,12 +525,12 @@ def _validate_block(
             "type": kind,
             "url": url,
             "caption": _text(raw.get("caption"), CAPTION_MAX_CHARS) or "",
-            "source_url": web_ok(raw.get("source_url"), "source_url") or "",
+            "source_url": web_ok(raw.get("source_url"), "source_url", listed=True) or "",
         }
     if kind == "card":
         title = need("title", SHORT_MAX_CHARS)
         facts = []
-        for pair in (raw.get("facts") or [])[: cfg.items_max]:
+        for pair in listed_items("facts", cfg.items_max):
             if isinstance(pair, list | tuple) and len(pair) == 2:
                 label, value = _text(pair[0], SHORT_MAX_CHARS), _text(str(pair[1]), FACT_MAX_CHARS)
                 if label and value:
@@ -486,12 +542,12 @@ def _validate_block(
             "title": title,
             "subtitle": _text(raw.get("subtitle"), TITLE_MAX_CHARS) or "",
             "image": image_ok(raw.get("image"), "image") or "",
-            "url": web_ok(raw.get("url"), "url") or "",
+            "url": web_ok(raw.get("url"), "url", listed=True) or "",
             "facts": facts,
         }
     if kind == "links":
         items = []
-        for item in (raw.get("items") or [])[: cfg.items_max]:
+        for item in listed_items("items", cfg.items_max):
             url = item.get("url") if isinstance(item, dict) else None
             if not is_web_url(url) or norm_url(url) not in links:
                 problems.append(f"{where}: a links item url is not one of the listed source urls")
@@ -529,7 +585,7 @@ def _validate_block(
         }
     if kind == "timeline":
         items = []
-        for item in (raw.get("items") or [])[: cfg.items_max * 2]:
+        for item in listed_items("items", cfg.items_max * 2):
             if isinstance(item, dict):
                 label, stamp = (
                     _text(item.get("label"), FACT_MAX_CHARS),
@@ -556,6 +612,7 @@ def _validate_block(
         problems.append(f"{where}: table needs columns and rows")
         return None
     cols = [_text(str(c), SHORT_MAX_CHARS) or "" for c in columns[:TABLE_COLUMNS_MAX]]
+    rows = [row for row in rows if isinstance(row, list)]
     body = [
         [(_text(str(cell), FACT_MAX_CHARS) or "") for cell in row[: len(cols)]]
         for row in rows[: cfg.table_rows_max]
@@ -596,7 +653,11 @@ def fallback_answer(raw: str | None, found: Found, cfg: ResearchConfig) -> dict[
                 ],
             }
         )
-    return {"spoken": speakable(text, cfg.spoken_max_chars), "blocks": blocks}
+    return {
+        "spoken": speakable(text, cfg.spoken_max_chars),
+        "blocks": blocks,
+        FALLBACK_KEY: True,
+    }
 
 
 def first_image(answer: dict[str, Any] | None) -> str | None:
@@ -715,7 +776,7 @@ class ResearchService:
         rows = self.db.all("SELECT id FROM research_tasks WHERE status=?", [WORKING])
         for row in rows:
             task_id = int(row["id"])
-            self.db.execute("DELETE FROM research_steps WHERE task_id=?", [task_id])
+            self.step(task_id, STEP_CONTEXT, RESTARTED_TEXT)
             self._set(task_id, QUEUED, error=None, answer=None)
         return len(rows)
 
@@ -770,7 +831,12 @@ class ResearchService:
         if row is None or row["status"] != QUEUED:
             return
         self._set(task_id, WORKING)
-        if self._reuse(row):
+        try:
+            if self._reuse(row):
+                return
+        except Exception as exc:
+            log.warning("a research cache lookup failed: %s", type(exc).__name__)
+            self._set(task_id, FAILED, error=FAILED_TEXT, finished_at=self.clock())
             return
         user = self.auth.user_config(row["user"])
         if user is None:
@@ -788,7 +854,8 @@ class ResearchService:
             return
         except Exception as exc:
             log.warning("a research task failed: %s", type(exc).__name__)
-            self._set(task_id, FAILED, error=FAILED_TEXT, finished_at=self.clock())
+            public = str(exc) if isinstance(exc, ResearchFailed) else FAILED_TEXT
+            self._set(task_id, FAILED, error=public, finished_at=self.clock())
             return
         finally:
             unbind_call(tokens)
@@ -809,12 +876,16 @@ class ResearchService:
     def _reuse(self, row) -> bool:
         """Answer from a finished task with the same question, screen bucket and mode, when it is fresh enough."""
         ttl = self.cfg.research.cache_ttl_s
-        earlier = self.db.one(
+        earlier = None
+        for candidate in self.db.all(
             "SELECT id, answer, frame FROM research_tasks WHERE user=? AND cache_key=? AND status=? AND id<?"
-            " AND finished_at>=? ORDER BY id DESC LIMIT 1",
-            [row["user"], row["cache_key"], DONE, row["id"], self.clock() - ttl],
-        )
-        if earlier is None or not earlier["answer"]:
+            " AND finished_at>=? ORDER BY id DESC LIMIT ?",
+            [row["user"], row["cache_key"], DONE, row["id"], self.clock() - ttl, CACHE_LOOKBACK],
+        ):
+            if candidate["answer"] and not json.loads(candidate["answer"]).get(FALLBACK_KEY):
+                earlier = candidate
+                break
+        if earlier is None:
             return False
         task_id = int(row["id"])
         self.step(task_id, STEP_CONTEXT, "Answered from a recent identical question")
@@ -1072,7 +1143,7 @@ class ResearchService:
             source.text = page["text"]
             image = page["image"]
             if image:
-                image = str(httpx.URL(source.url).join(image)) if not is_web_url(image) else image
+                image = _absolute(source.url, image)
                 if is_web_url(image):
                     found.images.setdefault(image, (source.title, source.url))
             self.step(task_id, STEP_READ, f"Read {source.site}")
@@ -1104,11 +1175,15 @@ class ResearchService:
             try:
                 raw = await ask(messages)
             except LLMError:
+                if raw is None:
+                    raise ResearchFailed(MODEL_DOWN_TEXT) from None
                 break
             try:
                 answer, problems = validate_answer(extract_json(raw), rc, found)
             except ValueError:
                 answer, problems = None, ["the reply was not valid JSON"]
+            except (TypeError, AttributeError, KeyError):
+                answer, problems = None, ["the reply had the wrong shape"]
             if answer is not None:
                 return answer
             if attempt == 0:
@@ -1160,14 +1235,18 @@ class ResearchService:
             ],
             "answer": client_answer(answer),
             "screen": public_state(json.loads(row["screen"])),
-            "frame_url": FRAME_ROUTE.format(id=row["id"]) if row["frame"] is not None else None,
+            "frame_url": FRAME_ROUTE.format(id=row["id"]) if row["has_frame"] else None,
             "created_at": float(row["created_at"]),
             "seconds": round(max(0.0, float(end) - float(row["created_at"])), 1),
             "cached": bool(row["cached"]),
         }
 
     def one(self, user: str, task_id: int):
-        return self.db.one("SELECT * FROM research_tasks WHERE id=? AND user=?", [task_id, user])
+        return self.db.one(
+            "SELECT id,question,mode,status,screen,answer,error,cached,created_at,finished_at,"
+            "frame IS NOT NULL AS has_frame FROM research_tasks WHERE id=? AND user=?",
+            [task_id, user],
+        )
 
     def history(self, user: str, limit: int, before: int | None) -> list[dict[str, Any]]:
         rows = self.db.all(
@@ -1238,6 +1317,16 @@ class ResearchService:
             self.images.put(key, data)
         kind = sniff_image(data)
         return (data, kind) if kind else None
+
+
+def _absolute(page: str, image: str) -> str:
+    if is_web_url(image):
+        return image
+    try:
+        joined = str(httpx.URL(page).join(image))
+    except (httpx.InvalidURL, ValueError):
+        return ""
+    return joined if is_web_url(joined) else ""
 
 
 def _categories(rc: ResearchConfig) -> tuple[str, ...]:

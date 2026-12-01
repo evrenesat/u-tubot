@@ -22,6 +22,10 @@ test("speed cues in English and Turkish win over the toggle", () => {
     assert.equal(modeToSend("accurate", q), "auto");
   }
   assert.ok(!hasSpeedCue("a breakfast question") && !hasSpeedCue("fasten the belt"));
+  for (const title of ["Is Fast and Furious real?", "The Quick and the Dead", "hızlı ve öfkeli", "Fast and Furious cast"]) {
+    assert.ok(!hasSpeedCue(title), title);
+  }
+  for (const q of ["who is this, quickly", "quick: where is this", "who is this fast", "kısaca anlat"]) assert.ok(hasSpeedCue(q), q);
   assert.equal(modeToSend("accurate", "who is this"), "auto");
   assert.equal(modeToSend("quick", "who is this"), "quick");
 });
@@ -62,7 +66,11 @@ test("markdown renders emphasis, lists and citations and never markup", () => {
   assert.equal(cites[0].attributes.rel, "noopener noreferrer");
   assert.equal(tags(nodes, "SPAN").filter((s) => s.className.includes("dead")).length, 2);
 
-  const hostile = renderMarkdown('<img src=x onerror=alert(1)> <script>alert(1)</script> [click](javascript:alert(1)) [ok](https://ok.example/)');
+  const mixed = renderMarkdown("[listed](https://a.example/1/) and [injected](https://evil.example/x)", links);
+  assert.deepEqual(tags(mixed, "A").map((a) => a.attributes.href), ["https://a.example/1/"]);
+  assert.ok(text(mixed).includes("injected"));
+
+  const hostile = renderMarkdown('<img src=x onerror=alert(1)> <script>alert(1)</script> [click](javascript:alert(1)) [ok](https://ok.example/)', [{ url: "https://ok.example/" }]);
   assert.equal(tags(hostile, "IMG").length + tags(hostile, "SCRIPT").length, 0);
   assert.ok(text(hostile).includes("<img src=x onerror=alert(1)>"));
   assert.deepEqual(tags(hostile, "A").map((a) => a.attributes.href), ["https://ok.example/"]);

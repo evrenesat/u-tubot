@@ -4,12 +4,27 @@ export const QUICK = "quick";
 export const ACCURATE = "accurate";
 export const AUTO = "auto";
 
-// The same cues as the backend (`research.SPEED_CUE_RE`); the backend is the judge, this only decides which
-// toggle value to send so a typed cue wins over the toggle.
-const SPEED_CUE = /(^|[^\p{L}\p{N}_])(be\s+quick|quickly|quick|fast|short\s+answer|briefly|in\s+one\s+line|h[ıiIİ]zl[ıiIİ]|k[ıiIİ]saca)(?![\p{L}\p{N}_])/iu;
+// The same cues as the backend (`research.detect_mode`); the backend is the judge, this only decides which toggle
+// value to send so a typed cue wins over the toggle. Several-word cues count anywhere; a bare word only at the start
+// or end of the question or set off by punctuation, and not before a conjunction ("Fast and Furious").
+const MULTI_CUE = /(^|[^\p{L}\p{N}_])(be\s+quick|short\s+answer|in\s+one\s+line|k[ıiIİ]saca\s+anlat)(?![\p{L}\p{N}_])/iu;
+const SINGLE_CUE = /(^|[^\p{L}\p{N}_])(quickly|quick|fast|briefly|h[ıiIİ]zl[ıiIİ]|k[ıiIİ]saca)(?![\p{L}\p{N}_])/giu;
+const TITLE_JOINERS = new Set(["and", "ve", "the", "&", "or", "of", "a", "an", "ile"]);
 
 export function hasSpeedCue(text) {
-  return SPEED_CUE.test(text || "");
+  const value = String(text || "").replace(/\s+/g, " ").trim();
+  if (MULTI_CUE.test(value)) return true;
+  for (const m of value.matchAll(SINGLE_CUE)) {
+    const start = m.index + m[1].length;
+    const before = value.slice(0, start).trimEnd();
+    const after = value.slice(start + m[2].length).trimStart();
+    const next = (after.split(" ")[0] || "").toLowerCase().replace(/[,;:!?.)-]+$/, "");
+    const setOff = /[,;:!?.(-]$/.test(before) || /^[,;:!?.)-]/.test(after);
+    const atEnd = after.replace(/[ .!?]+/g, "") === "";
+    const atStart = before === "" && !TITLE_JOINERS.has(next);
+    if (setOff || atEnd || atStart) return true;
+  }
+  return false;
 }
 
 // What to send as `mode`: a typed cue or a quick toggle is quick; the accurate toggle is "auto" so a cue still counts.

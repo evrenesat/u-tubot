@@ -134,7 +134,14 @@ async function watch(id, speakWhenDone) {
     try {
       view = await api("/v1/me/research/" + encodeURIComponent(id), { query: { after, wait_ms: LONG_POLL_MS } });
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 404)) return;
+      if (err instanceof ApiError && err.status === 401) return;
+      if (err instanceof ApiError && err.status === 404) {
+        if (app.current && app.current.id === id) {
+          Object.assign(app.current, { status: "failed", error: "This research was not found. It may have expired." });
+          renderStage();
+        }
+        return;
+      }
       await sleep(RETRY_MS);
       continue;
     }

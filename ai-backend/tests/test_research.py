@@ -156,6 +156,14 @@ async def with_tv(env, state=PLAYER):
         ("be quick, who is this?", "accurate", ("accurate", "be quick, who is this?")),
         ("who is this", "quick", ("quick", "who is this")),
         ("a breakfast question", "auto", ("accurate", "a breakfast question")),
+        ("Is Fast and Furious real?", "auto", ("accurate", "Is Fast and Furious real?")),
+        ("The Quick and the Dead", "auto", ("accurate", "The Quick and the Dead")),
+        ("Fast and Furious cast", "auto", ("accurate", "Fast and Furious cast")),
+        ("hızlı ve öfkeli kim oynuyor", "auto", ("accurate", "hızlı ve öfkeli kim oynuyor")),
+        ("who is this, quickly", "auto", ("quick", "who is this")),
+        ("kısaca anlat bu ne", "auto", ("quick", "bu ne")),
+        ("quick: where is this", "auto", ("quick", "where is this")),
+        ("Is Fast and Furious real? be quick", "auto", ("quick", "Is Fast and Furious real?")),
     ],
 )
 def test_the_mode_comes_from_the_toggle_or_a_speed_cue(question, mode, expected):
@@ -421,7 +429,10 @@ async def test_the_task_is_stored_before_work_and_requeued_after_a_restart(env, 
     await svc.research.stop()
     svc.research.start()
     view = await finished(env, accepted["id"])
-    assert view["status"] == "done" and "half done" not in json.dumps(view["steps"])
+    seqs = [x["seq"] for x in view["steps"]]
+    texts = [x["text"] for x in view["steps"]]
+    assert view["status"] == "done" and seqs == sorted(set(seqs)) and seqs[0] == 1
+    assert texts[0] == "half done" and research.RESTARTED_TEXT in texts
 
 
 async def test_the_long_poll_wakes_on_a_new_step_and_on_the_answer(env, world, monkeypatch):
@@ -544,13 +555,10 @@ async def test_the_proxy_serves_only_pictures_that_appeared_in_this_users_result
     before = len(world.requests)
     assert (await env.client.get(proxy, params={"u": IMG_URL})).content == PNG
     assert len(world.requests) == before
-    for url in (
-        "https://img.example/other.png",
-        "http://169.254.169.254/latest",
-        "file:///etc/passwd",
-        "ftp://x/y.png",
-    ):
+    for url in ("https://img.example/other.png", "http://169.254.169.254/latest"):
         assert (await env.client.get(proxy, params={"u": url})).status_code == 404, url
+    for url in ("file:///etc/passwd", "ftp://x/y.png"):
+        assert (await env.client.get(proxy, params={"u": url})).status_code == 400, url
     other = anon_client(env)
     other.headers["Authorization"] = f"Bearer {OTHER_TOKEN}"
     assert (await other.get(proxy, params={"u": IMG_URL})).status_code == 404
@@ -632,3 +640,122 @@ async def test_the_phone_page_is_static_with_csp_and_every_asset_and_module_reso
         and "/ui/js/phone/blocks.js" in seen
         and "/ui/phone.css" in seen
     )
+
+
+# ---- review fixes -----------------------------------------------------------------------------------
+
+
+async def test_a_model_outage_fails_the_task_and_is_never_cached(env, world, monkeypatch):
+    async def down(task, messages, **kwargs):
+        if messages[0]["content"].startswith("You answer a viewer"):
+            raise research.LLMError("model down")
+        return await World.chat(world, task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.research.llm, "chat", down)
+    view = await finished(env, (await ask(env, "quick: q"))["id"])
+    assert view["status"] == "failed" and view["error"] == research.MODEL_DOWN_TEXT
+    monkeypatch.setattr(env.svc.research.llm, "chat", world.chat)
+    again = await finished(env, (await ask(env, "quick: q"))["id"])
+    assert again["status"] == "done" and again["cached"] is False
+
+
+async def test_a_fallback_answer_is_not_served_from_the_cache(env, world):
+    world.replies = ["Plain prose, no JSON."]
+    first = await finished(env, (await ask(env, "quick: q"))["id"])
+    assert first["status"] == "done" and first["answer"]["blocks"][0]["type"] == "text"
+    world.replies = [json.dumps(GOOD)]
+    second = await finished(env, (await ask(env, "quick: q"))["id"])
+    assert second["cached"] is False and second["answer"]["blocks"][-1]["type"] == "links"
+    third = await finished(env, (await ask(env, "quick: q"))["id"])
+    assert third["cached"] is True and third["answer"] == second["answer"]
+
+
+def test_malformed_urls_are_not_web_urls_and_do_not_raise():
+    for bad in ("http://[bad", "http://host:99999999/x", "https://", "http://exa mple[.com:xx"):
+        assert research.is_web_url(bad) is False
+        research.norm_url(bad)
+    research._absolute("https://a.example/p", "http://[bad")
+
+
+async def test_a_malformed_result_url_does_not_fail_the_task_and_the_image_route_answers_400(
+    env, world
+):
+    base = world.handle
+
+    def handle(request):
+        if request.url.path == "/search" and request.url.params.get("categories") != "images":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {"url": "http://[bad", "title": "x"},
+                        {"url": PAGE_URL, "title": "Story", "content": "c"},
+                    ]
+                },
+            )
+        return base(request)
+
+    env.svc.research.transport = httpx.MockTransport(handle)
+    view = await finished(env, (await ask(env, "quick: q"))["id"])
+    assert view["status"] == "done"
+    assert (
+        await env.client.get("/v1/me/research/image", params={"u": "http://[bad"})
+    ).status_code == 400
+
+
+async def test_wrongly_shaped_replies_are_repaired_not_crashed(env, world):
+    shape = 0
+    for bad in (
+        {"blocks": [{"type": "links", "items": 5}]},
+        {"blocks": [{"type": "card", "title": "T", "facts": 7}]},
+        {"blocks": [{"type": "timeline", "items": "x"}]},
+        {"blocks": "text"},
+        {
+            "blocks": [
+                {"type": "table", "columns": ["a"], "rows": [5]},
+                {"type": "text", "markdown": "a"},
+            ]
+        },
+    ):
+        world.calls.clear()
+        shape += 1
+        world.replies = [json.dumps(bad), json.dumps(GOOD)]
+        view = await finished(env, (await ask(env, f"quick: shape number {shape}"))["id"])
+        assert view["status"] == "done" and world.kinds().count("write") == 2, bad
+        assert view["answer"]["blocks"][-1]["type"] == "links"
+
+
+def test_list_fields_of_the_wrong_type_become_problems():
+    for blocks in (
+        [{"type": "links", "items": 5}],
+        [{"type": "card", "title": "T", "facts": 7}],
+        [{"type": "timeline", "items": {"a": 1}}],
+    ):
+        assert _check(blocks)[0] is None
+
+
+def test_card_urls_and_image_sources_must_be_listed_sources():
+    links = {"type": "links", "items": [{"url": PAGE_URL}]}
+    text = {"type": "text", "markdown": "a [1]"}
+    evil = "https://evil.example/x"
+    assert _check([text, {"type": "card", "title": "T", "url": evil}, links])[0] is None
+    assert _check([text, {"type": "image", "url": IMG_URL, "source_url": evil}, links])[0] is None
+    ok, problems = _check([text, {"type": "card", "title": "T", "url": PAGE_URL}, links])
+    assert problems == [] and ok["blocks"][1]["url"] == PAGE_URL
+
+
+async def test_the_task_view_does_not_read_the_frame_blob_and_a_cache_error_fails_the_task(
+    env, world, monkeypatch
+):
+    await with_tv(env)
+    view = await finished(env, (await ask(env))["id"])
+    assert (
+        view["frame_url"] and "frame" not in env.svc.research.one("owner", int(view["id"])).keys()
+    )
+
+    def broken(row):
+        raise RuntimeError("db hiccup")
+
+    monkeypatch.setattr(env.svc.research, "_reuse", broken)
+    failed = await finished(env, (await ask(env, "quick: other"))["id"])
+    assert failed["status"] == "failed" and failed["error"] == research.FAILED_TEXT

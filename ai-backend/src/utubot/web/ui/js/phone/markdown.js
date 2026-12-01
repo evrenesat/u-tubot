@@ -6,6 +6,15 @@ import { externalHref } from "./logic.js";
 
 const INLINE = /\*\*([^*]+)\*\*|(?<![\w*])\*([^*\n]+)\*(?![\w*])|`([^`]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|\[(\d{1,3})\]/g;
 
+const trimmed = (url) => String(url).replace(/\/+$/, "");
+
+// A Markdown link is a link only when its address is one of the answer's sources; anything else stays plain text.
+function listedHref(url, links) {
+  const href = externalHref(url);
+  if (!href) return null;
+  return links.some((item) => item && externalHref(item.url) && trimmed(externalHref(item.url)) === trimmed(href)) ? href : null;
+}
+
 export function inline(text, links = []) {
   const out = [];
   let last = 0;
@@ -15,7 +24,7 @@ export function inline(text, links = []) {
     else if (m[2] !== undefined) out.push(h("em", { text: m[2] }));
     else if (m[3] !== undefined) out.push(h("code", { text: m[3] }));
     else if (m[4] !== undefined) {
-      const href = externalHref(m[5]);
+      const href = listedHref(m[5], links);
       out.push(href ? h("a", { href, target: "_blank", rel: "noopener noreferrer", text: m[4] }) : m[4]);
     } else {
       const item = links[Number(m[6]) - 1];
