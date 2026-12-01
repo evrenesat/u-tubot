@@ -649,6 +649,15 @@ public class UtubotClient {
      */
     public CutRequest requestCut(String videoId, @Nullable String presetId, @Nullable String prompt, boolean awaitPrompt,
                                  @Nullable VideoMeta meta, @Nullable String mode, boolean force, boolean rebuild,
+                                 @Nullable String adjustFrom) throws IOException {
+        return requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, adjustFrom, null, null);
+    }
+
+    /**
+     * As above; `model` names the cut model (null: the server's default) and `sessionId` is the video's model session.
+     */
+    public CutRequest requestCut(String videoId, @Nullable String presetId, @Nullable String prompt, boolean awaitPrompt,
+                                 @Nullable VideoMeta meta, @Nullable String mode, boolean force, boolean rebuild,
                                  @Nullable String adjustFrom, @Nullable String model, @Nullable String sessionId) throws IOException {
         return parse(() -> {
             JSONObject body = new JSONObject();

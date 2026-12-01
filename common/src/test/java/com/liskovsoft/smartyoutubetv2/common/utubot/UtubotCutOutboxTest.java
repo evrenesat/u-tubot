@@ -68,7 +68,7 @@ public class UtubotCutOutboxTest {
     }
 
     private static Item item(String video, String preset) {
-        return new Item(video, preset, null, "quick", false, "A film", null, 1);
+        return new Item(video, preset, null, "quick", null, false, "A film", null, 1);
     }
 
     @Test
@@ -131,7 +131,7 @@ public class UtubotCutOutboxTest {
         meta.film.releaseKey = "[RD+] Torrentio 1080p|1883000000";
         meta.film.releaseDurationMs = 6_000_000;
         UtubotCutOutbox first = outbox();
-        first.enqueue(new Item("f1", "cut-skim-film", null, "quick", false, "Eternal", meta, 5), 0);
+        first.enqueue(new Item("f1", "cut-skim-film", null, "quick", null, false, "Eternal", meta, 5), 0);
         first.process(0);
 
         UtubotCutOutbox second = outbox(); // a new process reads the same file
@@ -187,9 +187,9 @@ public class UtubotCutOutboxTest {
         box.enqueue(item("f1", "cut-skim-film"), 0);
         box.process(0);
 
-        assertNotNull(box.find("f1", "cut-skim-film", "quick"));
-        assertNull(box.find("f1", "cut-highlights-5", "quick"));
-        assertNull(box.find("f2", "cut-skim-film", "quick"));
+        assertNotNull(box.find("f1", "cut-skim-film", "quick", null));
+        assertNull(box.find("f1", "cut-highlights-5", "quick", null));
+        assertNull(box.find("f2", "cut-skim-film", "quick", null));
     }
 
     @Test
