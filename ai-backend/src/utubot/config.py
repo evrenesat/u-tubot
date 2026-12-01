@@ -1007,6 +1007,7 @@ class UserPolicy(BaseModel):
     captions_translate_to: str | None = Field(None, max_length=MAX_LANGUAGE_CHARS)
     update_checks: bool = True
     cut_mode: Literal["quick", "watched"] | None = None
+    cuts_model: str | None = Field(None, max_length=MAX_SPEECH_ALIAS_CHARS)
     speech_alias: str | None = Field(None, max_length=MAX_SPEECH_ALIAS_CHARS)
 
     @field_validator("speech_alias")

@@ -115,6 +115,7 @@ def test_every_key_brought_by_a_version_says_so(schema):
         assert 1 <= s["since"] <= schema.version, s["key"]
     assert {s["key"] for s in schema.doc["settings"] if s["since"] == 2} == {
         "cuts.auto_trailer",
+        "cuts.cuts_model",
         "updates.checks",
         "ai.auto_scroll_speed",
         "ai.cut_jump",

@@ -398,7 +398,11 @@ async def test_providers_and_model_override(env, monkeypatch):
     )
     assert r.json()["status"] == "ready"
     assert env.llm.calls[-1]["model"] == "opus-x"
-    assert env.llm.requests[-1] == {"host": "claudehost", "auth": "Bearer claude-secret"}
+    assert env.llm.requests[-1] == {
+        "host": "claudehost",
+        "auth": "Bearer claude-secret",
+        "session_id": None,
+    }
     env.cfg.llm.summary.provider = "claude"
     r = await env.client.get(f"/v1/videos/{VID}/summary", params={"wait_ms": 5000})
     assert env.llm.requests[-1]["host"] == "claudehost" and env.llm.calls[-1]["model"] == "worker"

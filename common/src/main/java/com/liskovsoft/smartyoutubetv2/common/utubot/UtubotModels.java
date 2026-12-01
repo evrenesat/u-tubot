@@ -454,6 +454,16 @@ public final class UtubotModels {
         public long etaSec = UNKNOWN;
     }
 
+    /** One model a cut may build with (`GET /v1/videos/{id}/cuts` `models`): the local one first, then the choosable cloud ones */
+    public static final class CutModel {
+        public String id;
+        public String label;
+        /** Runs on the owner's own engine (no credits): the client marks the cloud ones */
+        public boolean local;
+        /** The model a request without one runs on */
+        public boolean isDefault;
+    }
+
     /** What a Watched cut looked at: its grid count, vision model, and the partial/coarse flags */
     public static final class CutWatched {
         public int grids = UNKNOWN;
@@ -550,6 +560,11 @@ public final class UtubotModels {
         @Nullable public String suggestedPreset;
         public List<CutPreset> presets = Collections.emptyList();
         /**
+         * The models a cut may build with, the local one first (`local`, `default`), then the owner's choosable cloud ones.
+         * Empty when the server has no local cut model.
+         */
+        public List<CutModel> models = Collections.emptyList();
+        /**
          * What the video opens with: the viewer's choice for it, else the preset used last. Null when there is none, so
          * the ready cuts are offered instead of one being picked for the viewer.
          */
@@ -596,6 +611,8 @@ public final class UtubotModels {
         @Nullable public String modeRule;
         public long durationSec = UNKNOWN;
         public String mode = CutMode.QUICK;
+        /** The model this request builds with (the resolved default or the chosen alias); the card shows it while building */
+        @Nullable public String model;
         /** The remaining estimate of a Watched build, in seconds */
         public long etaSec = UNKNOWN;
         /** Where a building request stands: transcript, video, grids, describing, model or checking */

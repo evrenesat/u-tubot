@@ -83,6 +83,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
      * re-validate with If-None-Match. Guarded by this field.
      */
     /** The meta of the films that played this session, by backend id: their cut fetches carry the release */
+    @Nullable private volatile String mCutsModel;
     private final Map<String, VideoMeta> mFilmMetas = new ConcurrentHashMap<>();
     private final Map<String, CutEntry> mCuts = new LinkedHashMap<String, CutEntry>() {
         @Override
@@ -875,7 +876,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
             mCutsFollower = new UtubotCutFollower(UtubotScheduler.mainThread(), new UtubotCutFollower.Fetcher() {
                 @Override
                 public void fetchCuts(String videoId, UtubotCutFollower.CutsCallback callback) {
-                    UtubotClient client = newClient().background();
+                    UtubotClient client = newClient().background().cutModel(mCutsModel);
 
                     VideoMeta filmMeta = mFilmMetas.get(videoId);
 
@@ -1000,8 +1001,15 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
         }
     }
 
+    /**
+     * The model the cut lists are fetched for (the picker's choice); null follows the viewer's default
+     */
+    public void setCutsModel(@Nullable String model) {
+        mCutsModel = model;
+    }
+
     private void refreshCuts(String videoId, @Nullable VideoMeta meta, ObservableEmitter<CutUpdate> emitter) {
-        UtubotClient client = newClient().background();
+        UtubotClient client = newClient().background().cutModel(mCutsModel);
         emitter.setCancellable(client::cancel);
         String ifNoneMatch;
         boolean hadCache;
@@ -1138,8 +1146,8 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
      */
     public Observable<CutRequest> requestCutObserve(String videoId, @Nullable String presetId, @Nullable String prompt,
                                                     boolean awaitPrompt, @Nullable VideoMeta meta, @Nullable String mode,
-                                                    boolean force, boolean rebuild) {
-        return requestCutObserve(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, null);
+                                                     boolean force, boolean rebuild) {
+        return requestCutObserve(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, null, null, null);
     }
 
     /**
@@ -1147,8 +1155,9 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
      */
     public Observable<CutRequest> requestCutObserve(String videoId, @Nullable String presetId, @Nullable String prompt,
                                                     boolean awaitPrompt, @Nullable VideoMeta meta, @Nullable String mode,
-                                                    boolean force, boolean rebuild, @Nullable String adjustFrom) {
-        return cancellable(client -> client.requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, adjustFrom));
+                                                    boolean force, boolean rebuild, @Nullable String adjustFrom,
+                                                    @Nullable String model, @Nullable String sessionId) {
+        return cancellable(client -> client.requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, adjustFrom, model, sessionId));
     }
 
     /**

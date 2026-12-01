@@ -13,13 +13,14 @@ export const session = { user: null, admin: false, klass: "normal", csrf: null, 
 
 const SAFE = new Set(["GET", "HEAD"]);
 
-export async function api(path, { method = "GET", body, query } = {}) {
+export async function api(path, { method = "GET", body, query, headers: headersOption } = {}) {
   let url = path;
   if (query) {
     const qs = new URLSearchParams(query).toString();
     if (qs) url += (path.includes("?") ? "&" : "?") + qs;
   }
   const headers = { Accept: "application/json" };
+  if (headersOption) Object.assign(headers, headersOption);
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (!SAFE.has(method) && session.csrf) headers["X-CSRF-Token"] = session.csrf;
   let res;

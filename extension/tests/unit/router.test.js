@@ -170,11 +170,46 @@ test("settings.read returns the TV's defaults and settings.write keeps the switc
   assert.equal(defaults.summary_panel, false);
   assert.equal(defaults.auto_captions, true);
   assert.equal(defaults.auto_cuts, false);
+  assert.equal(defaults.cuts_model, null);
   assert.equal(defaults.panel_delay_ms, 1800);
   const written = await router.handleMessage({ type: "settings.write", payload: { settings: { summary_panel: true, panel_delay_ms: 3000 } } }, PAGE);
   assert.equal(written.summary_panel, true);
   assert.equal(written.panel_delay_ms, 3000);
   assert.equal(written.assess, true);
+
+  // cuts_model takes a model alias or null; a wrong type is dropped, keeping the previous value.
+  const withModel = await router.handleMessage({ type: "settings.write", payload: { settings: { cuts_model: "qwen3:14b" } } }, PAGE);
+  assert.equal(withModel.cuts_model, "qwen3:14b");
+  const badModel = await router.handleMessage({ type: "settings.write", payload: { settings: { cuts_model: 5 } } }, PAGE);
+  assert.equal(badModel.cuts_model, "qwen3:14b");
+});
+
+test("a cut request carries the viewer's cuts_model default and one x-session-id per video", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ request_id: "cut-1", state: "waiting" });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const bodyOf = (call) => call.options.body ? JSON.parse(call.options.body) : null;
+
+  // Every request carries one x-session-id for the video; with no cuts_model set the body carries
+  // no model and the server uses its [llm.cuts].model.
+  await router.handleMessage({ type: "cuts.request", payload: { video_id: VIDEO, prompt: "keep the good bits" } }, CONTENT);
+  assert.deepEqual(bodyOf(fake.calls[0]), { prompt: "keep the good bits" });
+  const firstId = fake.calls[0].options.headers["x-session-id"];
+  assert.equal(typeof firstId, "string");
+
+  // The viewer's cuts_model names the model; the id is stable for the video across calls.
+  await router.handleMessage({ type: "settings.write", payload: { settings: { cuts_model: "qwen3:14b" } } }, PAGE);
+  await router.handleMessage({ type: "cuts.request", payload: { video_id: VIDEO, preset: "cut-demo" } }, CONTENT);
+  assert.deepEqual(bodyOf(fake.calls[1]), { preset: "cut-demo", model: "qwen3:14b" });
+  assert.equal(fake.calls[1].options.headers["x-session-id"], firstId);
+
+  await router.handleMessage({ type: "cuts.request", payload: { video_id: VIDEO, preset: "cut-demo" } }, CONTENT);
+  assert.equal(fake.calls[2].options.headers["x-session-id"], firstId);
+
+  // An explicit model in the payload overrides the viewer's default for this request only.
+  await router.handleMessage({ type: "cuts.request", payload: { video_id: VIDEO, prompt: "again", model: "llama3:8b" } }, CONTENT);
+  assert.deepEqual(bodyOf(fake.calls[3]), { prompt: "again", model: "llama3:8b" });
 });
 
 test("a backend change drops the token when the origin changes and clears the session caches", async () => {

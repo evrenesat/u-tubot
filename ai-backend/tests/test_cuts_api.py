@@ -16,7 +16,14 @@ from tests.test_job_report import event, wait_state
 from utubot.app import create_app
 from utubot.captions.asr import make_asr
 from utubot.config import LLMTask
-from utubot.cuts import FORBIDDEN_CAPTIONS_MESSAGE, CutService, transcript_hash
+from utubot.cuts import (
+    CUT_MODEL,
+    FORBIDDEN_CAPTIONS_MESSAGE,
+    SESSION_ID_HEX_CHARS,
+    CutService,
+    cuts_task,
+    transcript_hash,
+)
 from utubot.prompts import CUT_PRESET_INSTRUCTIONS
 from utubot.usage import METRIC_YOUTUBE_FORBIDDEN
 from utubot.youtube import REASON_FORBIDDEN_MEDIA, YoutubeVideoError
@@ -1626,3 +1633,217 @@ class TestModelChoice:
         listing = (await cuts_env.client.get(f"/v1/videos/{VID}/cuts")).json()
         demo = next(p for p in listing["presets"] if p["id"] == "cut-demo")
         assert demo["state"] == "ready"
+
+    async def test_models_list_lists_local_first_then_cloud(self, cuts_env):
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel", "biggercloud"]
+        listing = (await cuts_env.client.get(f"/v1/videos/{VID}/cuts")).json()
+        models = listing["models"]
+        assert models == [
+            {"id": "cutmodel", "label": "cutmodel", "local": True, "default": True},
+            {"id": "cloudmodel", "label": "cloudmodel", "local": False, "default": False},
+            {"id": "biggercloud", "label": "biggercloud", "local": False, "default": False},
+        ]
+
+    async def test_models_list_is_empty_without_a_local_model(self, cuts_env):
+        cuts_env.cfg.llm.cuts = None
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        listing = (await cuts_env.client.get(f"/v1/videos/{VID}/cuts")).json()
+        assert listing["models"] == []
+
+    async def test_default_model_follows_the_user_setting(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        await cuts_env.client.put(
+            "/v1/me/settings", json={"settings": {"cuts": {"cuts_model": "cloudmodel"}}}
+        )
+        r = await post_cut(cuts_env, preset="cut-demo")
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["cut"]["model"] == "cloudmodel"
+        assert {c["model"] for c in cuts_env.llm.calls} == {"cloudmodel"}
+
+    async def test_an_explicit_model_beats_the_user_setting(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        await cuts_env.client.put(
+            "/v1/me/settings", json={"settings": {"cuts": {"cuts_model": "cloudmodel"}}}
+        )
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel", "othercloud"]
+        r = await post_cut(cuts_env, preset="cut-demo", model="othercloud")
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["cut"]["model"] == "othercloud"
+
+    async def test_card_shows_the_model(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        r = await post_cut(cuts_env, preset="cut-demo", model="cloudmodel")
+        card = (await cuts_env.client.get(f"/v1/cuts/{r.json()['request_id']}")).json()
+        assert card["model"] == "cloudmodel"
+        r = await post_cut(cuts_env, preset="cut-answer")
+        card = (await cuts_env.client.get(f"/v1/cuts/{r.json()['request_id']}")).json()
+        assert card["model"] == "cutmodel"
+
+    async def test_session_id_is_derived_on_the_server(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        r = await cuts_env.client.post(
+            f"/v1/videos/{VID}/cuts",
+            json={"preset": "cut-demo"},
+            headers={"x-session-id": "x" * 6000},
+        )
+        assert r.status_code == 200, r.text
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["state"] == "ready"
+        ids = {req["session_id"] for req in cuts_env.llm.requests}
+        assert len(ids) == 1
+        (sid,) = ids
+        assert len(sid) == SESSION_ID_HEX_CHARS and sid.isascii()
+        row = cuts_env.svc.cuts._row(r.json()["request_id"])
+        assert sid == cuts_env.svc.cuts._session_id(row)
+
+    async def test_session_id_differs_per_user_and_model(self, cuts_env):
+        cuts = cuts_env.svc.cuts
+        base = {"user": "a", "video_id": VID, "model": "m1"}
+        assert cuts._session_id(base) == cuts._session_id(dict(base))
+        assert cuts._session_id(base) != cuts._session_id({**base, "user": "b"})
+        assert cuts._session_id(base) != cuts._session_id({**base, "model": "m2"})
+
+    async def test_local_model_pick_beats_a_cloud_user_default(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        await cuts_env.client.put(
+            "/v1/me/settings", json={"settings": {"cuts": {"cuts_model": "cloudmodel"}}}
+        )
+        r = await post_cut(cuts_env, preset="cut-demo", model="cutmodel")
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["cut"]["model"] == "cutmodel"
+        assert {c["model"] for c in cuts_env.llm.calls} == {"cutmodel"}
+        assert cuts_env.svc.cuts._row(r.json()["request_id"])["model"] == "cutmodel"
+
+    async def test_models_list_default_follows_the_user_setting(self, cuts_env):
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        await cuts_env.client.put(
+            "/v1/me/settings", json={"settings": {"cuts": {"cuts_model": "cloudmodel"}}}
+        )
+        listing = (await cuts_env.client.get(f"/v1/videos/{VID}/cuts")).json()
+        assert {m["id"]: m["default"] for m in listing["models"]} == {
+            "cutmodel": False,
+            "cloudmodel": True,
+        }
+
+    async def test_default_build_keeps_the_fallback_chain(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.llm.cuts = LLMTask(model="cutmodel", fallback=["backup"])
+        r = await post_cut(cuts_env, preset="cut-demo")
+        await wait_ready(cuts_env, r.json()["request_id"])
+        assert cuts_task(cuts_env.cfg).fallback == ["backup"]
+        token = CUT_MODEL.set("cutmodel")
+        try:
+            assert cuts_task(cuts_env.cfg).fallback == ["backup"]
+        finally:
+            CUT_MODEL.reset(token)
+        token = CUT_MODEL.set("cloudmodel")
+        try:
+            assert cuts_task(cuts_env.cfg).fallback == []
+        finally:
+            CUT_MODEL.reset(token)
+
+    async def test_removed_user_model_falls_back_to_the_local_one(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        await cuts_env.client.put(
+            "/v1/me/settings", json={"settings": {"cuts": {"cuts_model": "cloudmodel"}}}
+        )
+        cuts_env.cfg.cuts.choosable_models = []
+        r = await post_cut(cuts_env, preset="cut-demo")
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["cut"]["model"] == "cutmodel"
+        assert {c["model"] for c in cuts_env.llm.calls} == {"cutmodel"}
+
+    async def test_setting_change_does_not_move_a_stored_request(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        r = await post_cut(cuts_env, await_prompt=True)
+        rid = r.json()["request_id"]
+        await cuts_env.client.put(
+            "/v1/me/settings", json={"settings": {"cuts": {"cuts_model": "cloudmodel"}}}
+        )
+        card = (await cuts_env.client.get(f"/v1/cuts/{rid}")).json()
+        assert card["model"] == "cutmodel"
+        joined = await post_cut(cuts_env, await_prompt=True)
+        assert joined.json()["request_id"] != rid
+
+    async def _demo_state(self, env, **params):
+        listing = (await env.client.get(f"/v1/videos/{VID}/cuts", params=params)).json()
+        return next(p for p in listing["presets"] if p["id"] == "cut-demo")
+
+    async def _build(self, env, **body):
+        r = await post_cut(env, preset="cut-demo", **body)
+        await wait_ready(env, r.json()["request_id"])
+
+    async def test_cloud_only_build_shows_ready_for_that_model(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        await self._build(cuts_env, model="cloudmodel")
+        assert (await self._demo_state(cuts_env))["state"] == "none"
+        shown = await self._demo_state(cuts_env, model="cloudmodel")
+        assert shown["state"] == "ready" and shown["cut"]["model"] == "cloudmodel"
+
+    async def test_listing_prefers_the_users_default_model(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        await self._build(cuts_env)
+        await self._build(cuts_env, model="cloudmodel")
+        assert (await self._demo_state(cuts_env))["cut"]["model"] == "cutmodel"
+        await cuts_env.client.put(
+            "/v1/me/settings", json={"settings": {"cuts": {"cuts_model": "cloudmodel"}}}
+        )
+        assert (await self._demo_state(cuts_env))["cut"]["model"] == "cloudmodel"
+
+    async def test_listing_model_parameter_wins_and_is_validated(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        await self._build(cuts_env)
+        await self._build(cuts_env, model="cloudmodel")
+        assert (await self._demo_state(cuts_env, model="cloudmodel"))["cut"]["model"] == (
+            "cloudmodel"
+        )
+        r = await cuts_env.client.get(f"/v1/videos/{VID}/cuts", params={"model": "nope"})
+        assert r.status_code == 400
+
+    async def test_fill_of_a_waiting_row_keeps_the_local_model(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        r = await post_cut(cuts_env, await_prompt=True)
+        rid = r.json()["request_id"]
+        await cuts_env.client.put(
+            "/v1/me/settings", json={"settings": {"cuts": {"cuts_model": "cloudmodel"}}}
+        )
+        cuts_env.svc.db.execute("UPDATE cut_requests SET model=NULL WHERE id=?", [rid])
+        cuts_env.llm.cut_answer = {
+            "parts": [{"from": 2, "to": 4, "label": "Part"}],
+            "summary": "s",
+            "kept_s": 15,
+        }
+        ok = await cuts_env.client.put(f"/v1/cut-requests/{rid}", json={"prompt": "short"})
+        assert ok.status_code == 200, ok.text
+        doc = await wait_ready(cuts_env, rid)
+        assert doc["cut"]["model"] == "cutmodel"
+
+    async def test_fill_accepts_and_validates_the_model(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.cfg.cuts.choosable_models = ["cloudmodel"]
+        r = await post_cut(cuts_env, await_prompt=True)
+        cuts_env.llm.cut_answer = {
+            "parts": [{"from": 2, "to": 4, "label": "Part"}],
+            "summary": "s",
+            "kept_s": 15,
+        }
+        rid = r.json()["request_id"]
+        bad = await cuts_env.client.put(
+            f"/v1/cut-requests/{rid}", json={"prompt": "short", "model": "nope"}
+        )
+        assert bad.status_code == 400
+        ok = await cuts_env.client.put(
+            f"/v1/cut-requests/{rid}", json={"prompt": "short", "model": "cloudmodel"}
+        )
+        assert ok.status_code == 200, ok.text
+        doc = await wait_ready(cuts_env, rid)
+        assert doc["cut"]["model"] == "cloudmodel"

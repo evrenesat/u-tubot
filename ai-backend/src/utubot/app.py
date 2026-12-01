@@ -1715,6 +1715,7 @@ def create_app(
         video_id: str,
         meta: QueryMeta = Depends(qmeta),
         if_none_match: str | None = Header(None),
+        model: str | None = Query(None, max_length=80, pattern=r"^[A-Za-z0-9._:/@+-]+$"),
         user: UserConfig = Depends(current_user),
     ):
         """The cut presets and their state for this video: what the picker on the TV shows.
@@ -1738,7 +1739,7 @@ def create_app(
                 log.warning("automatic cuts for an opened video failed", exc_info=True)
         if meta.as_dict():
             svc.transcripts.store_meta(video_id, meta.as_dict())
-        state = svc.cuts.presets_state(user.name, video_id, meta.channel_id)
+        state = svc.cuts.presets_state(user.name, video_id, meta.channel_id, model)
         etag = state["etag"]
 
         if if_none_match is not None and etag_matches(if_none_match, etag):
@@ -1924,7 +1925,14 @@ def create_app(
             if row is not None:
                 check_film_meta(row["video_id"], meta, cfg)
                 svc.transcripts.store_meta(row["video_id"], meta.as_dict())
-        return svc.cuts.fill(request_id, user.name, body.prompt, body.mode, meta.channel_id)
+        return svc.cuts.fill(
+            request_id,
+            user.name,
+            body.prompt,
+            body.mode,
+            meta.channel_id,
+            model=body.model,
+        )
 
     @app.delete("/v1/cut-requests/{request_id}")
     async def cuts_dismiss(request_id: str, user: UserConfig = Depends(current_user)):

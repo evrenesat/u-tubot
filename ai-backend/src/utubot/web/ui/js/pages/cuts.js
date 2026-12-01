@@ -61,6 +61,42 @@ function modeName(cut) {
 function etaText(req) {
   return req.eta_s ? `about ${fmtDuration(req.eta_s)} left` : "";
 }
+
+// One session id per video: the phone sends it as `x-session-id` on every cut model call so the
+// model's session and prompt cache stay with the video across its repeated calls (map/reduce
+// excerpts, repair rounds, several presets). Held in session storage so a reload of the same sheet
+// keeps the same id for the video.
+function cutSessionId(videoId) {
+  if (!videoId) return null;
+  try {
+    const key = "utubot-cut:" + videoId;
+    let id = sessionStorage.getItem(key);
+    if (!id) {
+      id = (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()) + Math.random().toString(16).slice(2);
+      sessionStorage.setItem(key, id);
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+// The headers every cut model call carries: one `x-session-id` per video.
+function cutHeaders(videoId) {
+  const id = cutSessionId(videoId);
+  return id ? { "x-session-id": id } : {};
+}
+
+// A model row's label: its name, with a plain note on the cloud ones that use credits.
+function modelLabel(m) {
+  const name = m.label || m.id;
+  return m.local ? name : name + " (cloud, uses credits)";
+}
+
+// Which model built a request or a cut, as a small pill; null when the server did not name one.
+function modelPill(model) {
+  return model ? h("small", { class: "muted", text: "model: " + model }) : null;
+}
 const GROUP = { waiting: 0, building: 1, needs_transcript: 1, ready: 2, failed: 3 };
 const DEFAULT_SPEECH_S = 50;
 let speech = null;
@@ -160,8 +196,8 @@ function cardActions(req, reload) {
       button(
         req.mode === "watched" ? "Use Quick" : "Retry",
         async () => {
-          const body = { ...(req.preset_id ? { preset: req.preset_id } : { prompt: req.prompt }), mode };
-          const r = await api("/v1/videos/" + req.video_id + "/cuts", { method: "POST", body });
+          const body = { ...(req.preset_id ? { preset: req.preset_id } : { prompt: req.prompt }), mode, model: req.model };
+          const r = await api("/v1/videos/" + req.video_id + "/cuts", { method: "POST", body, headers: cutHeaders(req.video_id) });
           toast(req.mode === "watched" ? "Building Quick" : "Building again");
           location.hash = "#/cuts/" + r.request_id;
           await reload();
@@ -199,6 +235,7 @@ function cutCard(req, reload) {
       { class: "row between nowrap" },
       pill(STATE_LABEL[req.state] || req.state, STATE_KIND[req.state] || ""),
       req.state === "ready" && req.cut ? pill(modeName(req.cut), "") : null,
+      modelPill(req.model),
       h("small", { class: "muted", text: fmtAgo(req.created_at) + doing }),
     ),
     req.state === "building" && req.mode === "watched" ? progressBar(req.progress) : null,
@@ -265,7 +302,7 @@ function newCutCard(onCreated) {
       return;
     }
     try {
-      const r = await api("/v1/videos/" + id + "/cuts", { method: "POST", body: { await_prompt: true, mode } });
+      const r = await api("/v1/videos/" + id + "/cuts", { method: "POST", body: { await_prompt: true, mode }, headers: cutHeaders(id) });
       ref.value = "";
       onCreated(r.request_id);
     } catch (err) {
@@ -331,7 +368,7 @@ async function startSharedCut(value) {
     return;
   }
   try {
-    const r = await api("/v1/videos/" + id + "/cuts", { method: "POST", body: { await_prompt: true } });
+    const r = await api("/v1/videos/" + id + "/cuts", { method: "POST", body: { await_prompt: true }, headers: cutHeaders(id) });
     location.hash = "#/cuts/" + r.request_id;
   } catch (err) {
     toast(errorText(err), "bad");
@@ -669,6 +706,8 @@ async function sheet(view, requestId) {
   let lengthBox = null;
   // The mode picked on this sheet; null follows the request's own mode.
   let sheetMode = null;
+  // The model picked on this sheet; null follows the request's own (server-resolved) model.
+  let sheetModel = null;
 
   function stopMic() {
     if (mic) {
@@ -708,11 +747,25 @@ async function sheet(view, requestId) {
     return segmented(choices, choices.some((c) => c[0] === chosen) ? chosen : choices[0][0], (v) => (sheetMode = v));
   }
 
+  function selectedModel(req) {
+    // The model to send: the owner's pick on this sheet, else the request's own (server-resolved)
+    // model, else nothing (the server uses the viewer's cuts_model setting / its [llm.cuts].model).
+    return sheetModel || req.model || null;
+  }
+
+  function modelControl(req) {
+    const list = (presets && presets.models) || [];
+    if (!list.length) return null;
+    const choices = list.map((m) => [m.id, modelLabel(m)]);
+    const chosen = sheetModel || (req.model && list.some((m) => m.id === req.model) ? req.model : (list.find((m) => m.default) || list[0]).id);
+    return segmented(choices, choices.some((c) => c[0] === chosen) ? chosen : choices[0][0], (v) => (sheetModel = v));
+  }
+
   async function buildWithPreset(req, presetId) {
     // Start the preset build first; the waiting request is dismissed only once that worked,
     // so a failed POST (a full per-user cap, say) cannot leave the QR code pointing at nothing.
-    const body = { preset: presetId, mode: selectedMode(req) };
-    const r = await api("/v1/videos/" + req.video_id + "/cuts", { method: "POST", body });
+    const body = { preset: presetId, mode: selectedMode(req), model: selectedModel(req) };
+    const r = await api("/v1/videos/" + req.video_id + "/cuts", { method: "POST", body, headers: cutHeaders(req.video_id) });
     await api("/v1/cut-requests/" + req.id, { method: "DELETE" }).catch(() => {});
     location.hash = "#/cuts/" + r.request_id;
   }
@@ -720,7 +773,7 @@ async function sheet(view, requestId) {
   async function fill(req, box) {
     cancelMic();
     try {
-      await api("/v1/cut-requests/" + req.id, { method: "PUT", body: { prompt: box.value, mode: selectedMode(req) } });
+      await api("/v1/cut-requests/" + req.id, { method: "PUT", body: { prompt: box.value, mode: selectedMode(req), model: selectedModel(req) }, headers: cutHeaders(req.video_id) });
       toast("Building the cut");
       await draw();
     } catch (err) {
@@ -799,6 +852,13 @@ async function sheet(view, requestId) {
       return;
     }
     await loadPresets(req.video_id);
+    // Pick the model once: the request's own (server-resolved) model, else the server default,
+    // else nothing (the server uses the viewer's cuts_model setting / its [llm.cuts].model).
+    if (sheetModel === null) {
+      const list = (presets && presets.models) || [];
+      const def = list.find((m) => m.default) || list[0];
+      sheetModel = (req.model && list.some((m) => m.id === req.model)) ? req.model : def ? def.id : null;
+    }
     await loadSpeech();
     const kids = [
       h("a", { class: "back back-icon", href: "#/cuts" }, icon("back"), h("span", { text: "Cuts" })),
@@ -840,15 +900,22 @@ async function sheet(view, requestId) {
           null,
           head,
           note("Describe the cut, or pick a preset."),
-          field(
-            "Mode",
-            modeControl(req),
-            ((presets && presets.modes) || []).some((m) => m.id === "watched" && m.available === false)
-              ? "Watched is not available: " +
-                (((presets && presets.modes) || []).find((m) => m.id === "watched") || {}).reason
-              : "Quick reads the transcript; Watched also looks at the picture.",
-          ),
-          chips,
+           field(
+             "Mode",
+             modeControl(req),
+             ((presets && presets.modes) || []).some((m) => m.id === "watched" && m.available === false)
+               ? "Watched is not available: " +
+                 (((presets && presets.modes) || []).find((m) => m.id === "watched") || {}).reason
+               : "Quick reads the transcript; Watched also looks at the picture.",
+           ),
+           modelControl(req)
+             ? field(
+                 "Model",
+                 modelControl(req),
+                 "The local model is free; the cloud ones use credits and may be slower.",
+               )
+             : null,
+           chips,
           field(
             "Your description",
             box,
@@ -906,7 +973,7 @@ async function sheet(view, requestId) {
         card(
           null,
           head,
-          h("div", { class: "row between nowrap" }, h("strong", { text: cut.label || "Cut" }), pill("ready", "ok"), pill(modeName(cut), "")),
+          h("div", { class: "row between nowrap" }, h("strong", { text: cut.label || "Cut" }), pill("ready", "ok"), pill(modeName(cut), ""), modelPill(cut.model || req.model)),
           cut.summary ? note(cut.summary) : null,
           keptLine(cut),
           partsList(cut),
@@ -928,20 +995,20 @@ async function sheet(view, requestId) {
             req.mode === "watched"
               ? button(
                   "Use Quick",
-                  async () => {
-                    const body = { ...(req.preset_id ? { preset: req.preset_id } : { prompt: req.prompt }), mode: "quick" };
-                    const r = await api("/v1/videos/" + req.video_id + "/cuts", { method: "POST", body });
-                    location.hash = "#/cuts/" + r.request_id;
-                  },
+                   async () => {
+                     const body = { ...(req.preset_id ? { preset: req.preset_id } : { prompt: req.prompt }), mode: "quick", model: selectedModel(req) };
+                     const r = await api("/v1/videos/" + req.video_id + "/cuts", { method: "POST", body, headers: cutHeaders(req.video_id) });
+                     location.hash = "#/cuts/" + r.request_id;
+                   },
                   { kind: "primary" },
                 )
               : button(
                   "Try again",
-                  async () => {
-                    const body = req.preset_id ? { preset: req.preset_id } : { prompt: req.prompt };
-                    const r = await api("/v1/videos/" + req.video_id + "/cuts", { method: "POST", body });
-                    location.hash = "#/cuts/" + r.request_id;
-                  },
+                   async () => {
+                     const body = { ...(req.preset_id ? { preset: req.preset_id } : { prompt: req.prompt }), model: selectedModel(req) };
+                     const r = await api("/v1/videos/" + req.video_id + "/cuts", { method: "POST", body, headers: cutHeaders(req.video_id) });
+                     location.hash = "#/cuts/" + r.request_id;
+                   },
                   { kind: "primary" },
                 ),
           ),

@@ -137,6 +137,10 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
       headers.Authorization = authorization;
     }
 
+    if (options.sessionId) {
+      headers["x-session-id"] = options.sessionId;
+    }
+
     if (options.body !== undefined) {
       headers["Content-Type"] = "application/json; charset=utf-8";
     }
@@ -314,7 +318,7 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
       return parseCuts(await json(backendUrl(base, `/videos/${videoId}/cuts`)));
     },
 
-    async requestCut(videoId, presetId, prompt, awaitPrompt, meta) {
+    async requestCut(videoId, presetId, prompt, awaitPrompt, meta, model = null, sessionId = null) {
       const url = backendUrl(base, `/videos/${videoId}/cuts`);
       addMeta(url.searchParams, meta);
       addLiveFlag(url.searchParams, meta);
@@ -330,7 +334,13 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
         throw new Error("A cut needs a preset, a prompt or a waiting request");
       }
 
-      return parseCutRequest(await json(url, { method: "POST", body }));
+      // The model names one choosable alias for this request only (400 unless the server lists it);
+      // null lets the server use the viewer's cuts_model setting or its [llm.cuts].model.
+      if (model) {
+        body.model = model;
+      }
+
+      return parseCutRequest(await json(url, { method: "POST", body, sessionId }));
     },
 
     async cut(requestId, waitMs = 0) {

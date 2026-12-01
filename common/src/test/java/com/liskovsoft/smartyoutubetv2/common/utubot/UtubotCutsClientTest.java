@@ -124,6 +124,17 @@ public class UtubotCutsClientTest {
     }
 
     @Test
+    public void cutsSendsThePickedModelOnTheListing() throws IOException {
+        new UtubotClient(base(), TOKEN).cutModel("cloudmodel").cuts("abcdefghijk");
+
+        assertTrue(mQuery.get().contains("model=cloudmodel"));
+
+        new UtubotClient(base(), TOKEN).cuts("abcdefghijk");
+
+        assertFalse(mQuery.get().contains("model="));
+    }
+
+    @Test
     public void cutsSendsTheChannelId() throws IOException {
         UtubotClient client = new UtubotClient(base(), TOKEN);
         VideoMeta meta = new VideoMeta();

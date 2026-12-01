@@ -317,6 +317,9 @@
     <string name="utubot_cut_channel_saved">Channel default saved</string>
     <string name="utubot_cut_mode_quick">quick cuts</string>
     <string name="utubot_cut_mode_watched">watched cuts</string>
+    <string name="utubot_cut_model">Model: %1$s</string>
+    <string name="utubot_cut_model_cloud">cloud, uses credits</string>
+    <string name="utubot_cut_model_default">the default</string>
     <string name="utubot_cut_state_none">Build this cut</string>
     <string name="utubot_cut_state_waiting">Waiting for your description on the phone</string>
     <string name="utubot_cut_state_building">Building…</string>
@@ -346,6 +349,7 @@
     <string name="utubot_cut_mode">Mode: %1$s</string>
     <string name="utubot_cut_mode_default">(default)</string>
     <string name="utubot_cut_watched_suffix"> · Watched</string>
+    <string name="utubot_cut_with_model"> · %1$s</string>
     <string name="utubot_cut_use_quick">Use Quick</string>
     <string name="utubot_cut_watched_started">Watched cut is being prepared, about %s. Keep watching.</string>
     <string name="utubot_cut_watched_started_plain">Watched cut is being prepared. Keep watching.</string>

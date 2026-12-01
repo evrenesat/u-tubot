@@ -144,6 +144,16 @@ test("every endpoint has its method, path and query", async () => {
   assert.equal(call.url.searchParams.get("duration_s"), "240");
   assert.equal(call.url.searchParams.get("is_live"), "true");
 
+  // A named model rides in the body; a session id rides as the x-session-id header; without a model
+  // the body carries none and the server uses the viewer's cuts_model setting or its [llm.cuts].model.
+  call = await one((client) => client.requestCut(VIDEO, null, "keep the good bits", false, null, "qwen3:14b", "session-abc"), {});
+  assert.deepEqual(bodyOf(call), { prompt: "keep the good bits", model: "qwen3:14b" });
+  assert.equal(call.options.headers["x-session-id"], "session-abc");
+
+  call = await one((client) => client.requestCut(VIDEO, null, null, true, null, null, "session-abc"), {});
+  assert.deepEqual(bodyOf(call), { await_prompt: true });
+  assert.equal(call.options.headers["x-session-id"], "session-abc");
+
   call = await one((client) => client.cut("cut1", 10000));
   assert.equal(call.url.pathname, "/v1/cuts/cut1");
   assert.equal(call.url.searchParams.get("wait_ms"), "10000");

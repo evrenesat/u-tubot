@@ -53,7 +53,7 @@ async def test_document_shape_defaults_and_overrides(env):
     assert s["filtering"]["mark_only"] is False and s["tv"]["summary_panel"] is False
     assert s["tv"]["summary_delay_ms"] == 1800 and s["tv"]["update_checks"] is True
     assert s["summaries"] == {"language": "en", "auto_long": False}
-    assert s["cuts"] == {"cut_mode": "quick"}
+    assert s["cuts"] == {"cut_mode": "quick", "cuts_model": None}
     assert doc["defaults"]["filtering"]["hide_topics"] == ["reaction videos"]
     assert doc["choices"]["auto_transcribe"] == ["off", "on_dwell", "on_open"]
     assert doc["choices"]["cut_mode"] == ["quick", "watched"]

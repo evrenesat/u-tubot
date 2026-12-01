@@ -51,6 +51,41 @@ test("a processed item carries its duration in seconds, or UNKNOWN when unknown"
   assert.equal(processed.videos[1].durationSec, UNKNOWN);
 });
 
+test("the cut list carries the models a cut may build with, the local one first", () => {
+  const cuts = parseCuts({
+    configured: true,
+    models: [
+      { id: "local-1", label: "Local", local: true, default: true },
+      { id: "qwen3:14b", label: "Qwen", local: false },
+      { label: "no id", local: false },
+    ],
+    presets: [],
+  });
+  assert.equal(cuts.models.length, 2);
+  assert.deepEqual(cuts.models[0], { id: "local-1", label: "Local", local: true, isDefault: true });
+  assert.deepEqual(cuts.models[1], { id: "qwen3:14b", label: "Qwen", local: false, isDefault: false });
+
+  // Without a models list the field is empty; a model with no id is dropped.
+  assert.deepEqual(parseCuts({ configured: false }).models, []);
+});
+
+test("a cut request and a cut carry the model that built them, or null", () => {
+  const request = parseCutRequest({ request_id: "r", state: "building", model: "qwen3:14b" });
+  assert.equal(request.model, "qwen3:14b");
+  assert.equal(parseCutRequest({ request_id: "r", state: "building" }).model, null);
+});
+
+test("a processed item carries its duration in seconds, or UNKNOWN when unknown", () => {
+  const processed = parseProcessed({
+    videos: [
+      { video_id: "v", duration_s: 633.0, captions: [], cuts: [] },
+      { video_id: "w", captions: [], cuts: [] },
+    ],
+  });
+  assert.equal(processed.videos[0].durationSec, 633);
+  assert.equal(processed.videos[1].durationSec, UNKNOWN);
+});
+
 test("revive re-attaches the helpers on the receiving side", () => {
   const summary = revive("summary", parseSummary({ status: "ready" }));
   assert.equal(summary.isReady(), true);

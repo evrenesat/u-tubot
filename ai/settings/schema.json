@@ -558,6 +558,24 @@
    "store": "policy:cut_mode"
   },
   {
+    "scope": "user",
+    "device_override": false,
+    "remote": "rw",
+    "confirm": false,
+    "clients": [
+     "web"
+    ],
+    "since": 2,
+    "phase": 1,
+    "key": "cuts.cuts_model",
+    "group": "cuts",
+    "title": "Default cut model",
+    "description": "The model a cut builds with when the phone does not name one: the local one first, then the choosable cloud ones.",
+    "type": "string",
+    "default": "",
+    "store": "policy:cuts_model"
+  },
+  {
    "scope": "user",
    "device_override": false,
    "remote": "rw",

@@ -312,11 +312,13 @@ class LLMClient:
         pc = self.cfg.llm.providers[provider]
         return pc.base_url, self.cfg.api_key(provider)
 
-    def _headers(self, provider: str) -> dict[str, str]:
+    def _headers(self, provider: str, session_id: str | None = None) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
         key = self._endpoint(provider)[1]
         if key:
             headers["Authorization"] = f"Bearer {key}"
+        if session_id:
+            headers["x-session-id"] = session_id
         return headers
 
     def _backoff(self, attempt: int, retry_after: float | None) -> float:
@@ -332,6 +334,7 @@ class LLMClient:
         priority: int,
         deadline_at: float,
         klass: str | None = None,
+        session_id: str | None = None,
         read_timeout_s: float | None = None,
     ) -> httpx.Response:
         klass = normalize_class(klass if klass is not None else current_class())
@@ -352,7 +355,7 @@ class LLMClient:
                 resp = await self._http.post(
                     url,
                     json=body,
-                    headers=self._headers(provider),
+                    headers=self._headers(provider, session_id),
                     timeout=max(
                         MIN_HTTP_TIMEOUT_S,
                         min(read_timeout_s or llm.timeout_s, deadline_at - loop.time()),
@@ -396,6 +399,7 @@ class LLMClient:
         klass: str | None = None,
         feature: str | None = None,
         read_timeout_s: float | None = None,
+        session_id: str | None = None,
     ) -> Completion:
         klass = normalize_class(klass if klass is not None else current_class())
         loop = asyncio.get_running_loop()
@@ -427,7 +431,7 @@ class LLMClient:
             try:
                 extra = {"read_timeout_s": read_timeout_s} if read_timeout_s else {}
                 resp = await self._call(
-                    provider, body, priority, loop.time() + share, klass, **extra
+                    provider, body, priority, loop.time() + share, klass, session_id, **extra
                 )
             except LLMError as exc:
                 self.usage.add(METRIC_LLM_ERRORS)
@@ -547,6 +551,7 @@ class LLMClient:
         deadline_s: float | None = None,
         klass: str | None = None,
         feature: str | None = None,
+        session_id: str | None = None,
     ) -> ChatResult:
         klass = normalize_class(klass if klass is not None else current_class())
         answer_budget = max_tokens or task.max_tokens
@@ -560,6 +565,7 @@ class LLMClient:
             deadline_at=deadline_at,
             klass=klass,
             feature=feature,
+            session_id=session_id,
         )
         if done.finish_reason == "length":
             log.warning("llm output kind=truncated retry=1 reasoning=%s", done.reasoning)
@@ -573,6 +579,7 @@ class LLMClient:
                     deadline_at=deadline_at,
                     klass=klass,
                     feature=feature,
+                    session_id=session_id,
                 )
             except LLMError as exc:
                 if not done.text:
@@ -598,6 +605,7 @@ class LLMClient:
         deadline_s: float | None = None,
         klass: str | None = None,
         feature: str | None = None,
+        session_id: str | None = None,
     ) -> str:
         result = await self.chat_result(
             task,
@@ -608,6 +616,7 @@ class LLMClient:
             deadline_s=deadline_s,
             klass=klass,
             feature=feature,
+            session_id=session_id,
         )
         return result.text + CUT_MARK if result.truncated else result.text
 
@@ -622,6 +631,7 @@ class LLMClient:
         klass: str | None = None,
         feature: str | None = None,
         read_timeout_s: float | None = None,
+        session_id: str | None = None,
     ) -> Any:
         klass = normalize_class(klass if klass is not None else current_class())
         llm = self.cfg.llm
@@ -642,6 +652,7 @@ class LLMClient:
                 klass=klass,
                 feature=feature,
                 read_timeout_s=read_timeout_s,
+                session_id=session_id,
             )
             try:
                 return extract_json(done.text)

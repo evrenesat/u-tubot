@@ -165,6 +165,7 @@ public class UtubotClient {
     private volatile boolean mIsCancelled;
     private volatile boolean mIsQuiet;
     private volatile boolean mIsBackground;
+    @Nullable private String mCutModel;
 
     /**
      * @param baseUrl the backend address, with or without a trailing slash
@@ -216,6 +217,14 @@ public class UtubotClient {
      */
     public UtubotClient background() {
         mIsBackground = true;
+        return this;
+    }
+
+    /**
+     * The model whose cuts the list shows (`GET /v1/videos/{id}/cuts?model=`); null shows the viewer's default
+     */
+    public UtubotClient cutModel(@Nullable String model) {
+        mCutModel = model;
         return this;
     }
 
@@ -640,8 +649,8 @@ public class UtubotClient {
      * As above; `rebuild` (a film's cut) builds it again for this release: the stored cut is ignored and the new one replaces it.
      */
     public CutRequest requestCut(String videoId, @Nullable String presetId, @Nullable String prompt, boolean awaitPrompt,
-                                 @Nullable VideoMeta meta, @Nullable String mode, boolean force, boolean rebuild) throws IOException {
-        return requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, null);
+                                  @Nullable VideoMeta meta, @Nullable String mode, boolean force, boolean rebuild) throws IOException {
+        return requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, null, null, null);
     }
 
     /**
@@ -650,6 +659,15 @@ public class UtubotClient {
     public CutRequest requestCut(String videoId, @Nullable String presetId, @Nullable String prompt, boolean awaitPrompt,
                                  @Nullable VideoMeta meta, @Nullable String mode, boolean force, boolean rebuild,
                                  @Nullable String adjustFrom) throws IOException {
+        return requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, adjustFrom, null, null);
+    }
+
+    /**
+     * As above; `model` names the cut model (null: the server's default) and `sessionId` is the video's model session.
+     */
+    public CutRequest requestCut(String videoId, @Nullable String presetId, @Nullable String prompt, boolean awaitPrompt,
+                                 @Nullable VideoMeta meta, @Nullable String mode, boolean force, boolean rebuild,
+                                 @Nullable String adjustFrom, @Nullable String model, @Nullable String sessionId) throws IOException {
         return parse(() -> {
             JSONObject body = new JSONObject();
 
@@ -679,13 +697,23 @@ public class UtubotClient {
                 body.put("mode", mode);
             }
 
+            // A model the owner picked in the picker: build this request with it instead of the server default
+            if (model != null) {
+                body.put("model", model);
+            }
+
             // Watch it on a film: the server downloads the release itself, so it needs the stream address for this job
             if (UtubotModels.CutMode.WATCHED.equals(mode) && meta != null && meta.film != null && meta.film.streamUrl != null
                     && !meta.film.streamUrl.isEmpty()) {
                 body.put("stream_url", meta.film.streamUrl);
             }
 
-            return UtubotParser.parseCutRequest(send(authorized(cutUrl(videoId, meta)).post(json(body)), 0));
+            // One id per video: every model call of this cut's build shares it (modelgate session affinity, prompt cache)
+            Request.Builder request = authorized(cutUrl(videoId, meta));
+            if (sessionId != null) {
+                request.header("x-session-id", sessionId);
+            }
+            return UtubotParser.parseCutRequest(send(request.post(json(body)), 0));
         });
     }
 
@@ -834,7 +862,13 @@ public class UtubotClient {
     }
 
     private HttpUrl.Builder cutUrl(String videoId, @Nullable VideoMeta meta) throws IOException {
-        return cutBaseUrl(videoId, "/cuts", meta);
+        HttpUrl.Builder url = cutBaseUrl(videoId, "/cuts", meta);
+
+        if (mCutModel != null) {
+            url.addQueryParameter("model", mCutModel);
+        }
+
+        return url;
     }
 
     /** A video route with the video facts the cut routes take (`/videos/{id}{suffix}?title=...`) */

@@ -53,6 +53,8 @@ public final class UtubotCutOutbox {
         @Nullable public final String presetId;
         @Nullable public final String prompt;
         @Nullable public final String mode;
+        /** The model the owner picked in the picker for this request (null follows the server default) */
+        @Nullable public final String model;
         public final boolean force;
         @Nullable public final String title;
         @Nullable public final VideoMeta meta;
@@ -62,22 +64,23 @@ public final class UtubotCutOutbox {
         /** Set when the backend refused the request for good; null while it is still to be sent */
         @Nullable String error;
 
-        public Item(String videoId, @Nullable String presetId, @Nullable String prompt, @Nullable String mode, boolean force,
+        public Item(String videoId, @Nullable String presetId, @Nullable String prompt, @Nullable String mode, @Nullable String model, boolean force,
                     @Nullable String title, @Nullable VideoMeta meta, long createdMs) {
             this.videoId = videoId;
             this.presetId = presetId;
             this.prompt = prompt;
             this.mode = mode;
+            this.model = model;
             this.force = force;
             this.title = title;
             this.meta = meta;
             this.createdMs = createdMs;
         }
 
-        /** Two presses of one preset in one mode are one request */
+        /** Two presses of one preset in one mode and with one model are one request */
         public String key() {
             return videoId + "|" + (presetId != null ? presetId : "prompt:" + (prompt == null ? "" : prompt)) + "|" + (mode == null ? "" : mode)
-                    + "|" + force;
+                    + "|" + (model == null ? "" : model) + "|" + force;
         }
 
         public boolean isFailed() {
@@ -141,7 +144,8 @@ public final class UtubotCutOutbox {
                     item -> {
                         UtubotClient client = UtubotManager.instance(app).newClient().background();
 
-                        return client.requestCut(item.videoId, item.presetId, item.prompt, false, item.meta, item.mode, item.force);
+                        return client.requestCut(item.videoId, item.presetId, item.prompt, false, item.meta, item.mode, item.force, false, null,
+                                item.model, UtubotCutSession.idFor(item.videoId));
                     },
                     new Listener() {
                         @Override
@@ -188,15 +192,16 @@ public final class UtubotCutOutbox {
         return kept;
     }
 
-    /** The request kept for a preset of a video, in any mode, or null */
+    /** The request kept for a preset of a video, in any mode and with the picked model, or null */
     @Nullable
-    public Item find(String videoId, @Nullable String presetId, @Nullable String mode) {
+    public Item find(String videoId, @Nullable String presetId, @Nullable String mode, @Nullable String model) {
         synchronized (mLock) {
             load();
 
             for (Item item : mItems) {
                 if (item.videoId.equals(videoId) && java.util.Objects.equals(item.presetId, presetId)
-                        && (mode == null || mode.equals(item.mode) || item.mode == null)) {
+                        && (mode == null || mode.equals(item.mode) || item.mode == null)
+                        && java.util.Objects.equals(item.model, model)) {
                     return item;
                 }
             }
@@ -426,6 +431,7 @@ public final class UtubotCutOutbox {
         json.put("presetId", item.presetId == null ? JSONObject.NULL : item.presetId);
         json.put("prompt", item.prompt == null ? JSONObject.NULL : item.prompt);
         json.put("mode", item.mode == null ? JSONObject.NULL : item.mode);
+        json.put("model", item.model == null ? JSONObject.NULL : item.model);
         json.put("force", item.force);
         json.put("title", item.title == null ? JSONObject.NULL : item.title);
         json.put("createdMs", item.createdMs);
@@ -443,7 +449,7 @@ public final class UtubotCutOutbox {
     static Item fromJson(JSONObject json) throws JSONException {
         VideoMeta meta = json.has("meta") ? metaFromJson(json.getJSONObject("meta")) : null;
         Item item = new Item(json.getString("videoId"), optString(json, "presetId"), optString(json, "prompt"), optString(json, "mode"),
-                json.optBoolean("force"), optString(json, "title"), meta, json.optLong("createdMs"));
+                optString(json, "model"), json.optBoolean("force"), optString(json, "title"), meta, json.optLong("createdMs"));
         item.attempts = json.optInt("attempts");
         item.nextAttemptMs = json.optLong("nextAttemptMs");
         item.error = optString(json, "error");

@@ -612,9 +612,11 @@ async def test_the_llm_defaults_to_the_class_bound_for_the_call(env, monkeypatch
     seen: list[str | None] = []
     original = env.svc.llm._call
 
-    async def recording(provider, body, priority, deadline_at, klass=None):
+    async def recording(provider, body, priority, deadline_at, klass=None, session_id=None):
         seen.append(klass)
-        return await original(provider, body, priority, deadline_at, klass=klass)
+        return await original(
+            provider, body, priority, deadline_at, klass=klass, session_id=session_id
+        )
 
     monkeypatch.setattr(env.svc.llm, "_call", recording)
     task = env.cfg.llm.summary
@@ -633,9 +635,11 @@ async def test_a_direct_request_binds_the_authenticated_users_class(env, monkeyp
     seen: list[str | None] = []
     original = env.svc.llm._call
 
-    async def recording(provider, body, priority, deadline_at, klass=None):
+    async def recording(provider, body, priority, deadline_at, klass=None, session_id=None):
         seen.append(klass)
-        return await original(provider, body, priority, deadline_at, klass=klass)
+        return await original(
+            provider, body, priority, deadline_at, klass=klass, session_id=session_id
+        )
 
     monkeypatch.setattr(env.svc.llm, "_call", recording)
     cache_transcript(env, [[0.0, 2.0, "Cached."]])
@@ -652,9 +656,11 @@ async def test_no_route_takes_a_class_from_headers_query_or_body(env, monkeypatc
     seen: list[str | None] = []
     original = env.svc.llm._call
 
-    async def recording(provider, body, priority, deadline_at, klass=None):
+    async def recording(provider, body, priority, deadline_at, klass=None, session_id=None):
         seen.append(klass)
-        return await original(provider, body, priority, deadline_at, klass=klass)
+        return await original(
+            provider, body, priority, deadline_at, klass=klass, session_id=session_id
+        )
 
     monkeypatch.setattr(env.svc.llm, "_call", recording)
     spoof = {"prime": "true", "class": "prime", "klass": "prime"}
