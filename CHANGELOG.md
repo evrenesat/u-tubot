@@ -23,6 +23,11 @@ release key; the certificate SHA-256 is in each release's notes on GitHub. User-
 - Retry really tries again: besides asking the backend again, it now makes the backend forget its short-lived memory of a failed fetch or
   answer of that video (a busy model is never remembered; other failures for 2 minutes). The backend can also list what it keeps per
   video and clear chosen artifacts, and the media archive can free its least recently used files at its quota when the owner turns that on.
+- Media archive: nothing downloaded from YouTube is thrown away and nothing is fetched twice. Every audio and video file a pipeline keeps is
+  stored once, content-addressed by its sha256, on a disk the server points at with a size limit (`[archive] path` and `[archive] quota_bytes`);
+  the next time the same video and format is needed the stored file is reused instead of downloading it again. When the limit is reached the job
+  stops with a clear message and nothing is deleted on its own — the admin lists the archive and frees a video's files from the web Settings (Server,
+  admin), or turns on least-recently-used eviction at the limit.
 - Update notifications in the main menu: when the backend's `/app/update.json` offers a higher `versionCode` than the installed app and
   "Notify about updates" is on, the app shows the update dialog shortly after it starts and again on its schedule, without opening
   Settings, Updates. Choosing "Not now" (or Back) dismisses that build until a newer one arrives, even when the name is reused;
