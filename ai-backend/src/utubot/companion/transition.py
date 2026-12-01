@@ -62,9 +62,9 @@ class TaskState:
     def with_scheduled(self, step: str, at: float, attempts: int) -> TaskState:
         return self._copy(status=m.STATUS_OPEN, next_kind=m.NEXT_SCHEDULED, next_ref=step, next_at=at, attempts=attempts)
 
-    def done(self) -> TaskState:
+    def done(self, now: float) -> TaskState:
         return self._copy(status=m.STATUS_DONE, next_kind=None, next_ref=None, next_at=None,
-                          finished_at=self.finished_at)
+                          finished_at=now)
 
     def failed(self, klass: str, text: str, now: float) -> TaskState:
         return self._copy(status=m.STATUS_FAILED, next_kind=None, next_ref=None, next_at=None,
@@ -120,7 +120,7 @@ def _failure_text(klass: str) -> str:
 
 def _advance(state: TaskState, spec: RunSpec, now: float, next_step: str | None) -> tuple[TaskState, list[Emission]]:
     if next_step is None:
-        return state.done(), []
+        return state.done(now), []
     return state.with_run(next_step), [Emission(m.TASK_STATE_EVENT, {"phase": _phase_for_step(next_step)})]
 
 

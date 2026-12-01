@@ -185,7 +185,7 @@ class CompanionRunner:
     def _result_title(self, skill: Any, task: dict[str, Any], answer: str) -> str:
         if isinstance(task["input"], dict):
             snap_dict = self.store.latest_context(task["task_id"]) or {}
-            title = snap_dict.get("playback_title") or snap_dict.get("focused_title")
+            title = (snap_dict.get("playback") or {}).get("title") or (snap_dict.get("focused") or {}).get("title")
             if title:
                 return title
         return skill.title if skill else "Answer"

@@ -721,6 +721,30 @@ user_requests_per_min = 0   # requests per user per minute; 0 = follow the globa
 # owner keeps the global key and issues a user a lower cap. See [users] below for the per-user shape.
 # price_usd_per_million = { "worker" = 0.5 }
 
+# The task lane (ai/COMPANION_PLAN.md, checkpoints 1 and 2): a durable bus between the phone, the TV
+# and this backend. The phone starts a task and reads its own events from its cursor; the TV owns the
+# screen and sends snapshots; a background runner moves each task forward. Off by default: with
+# `enabled = false` the `/v1/companion/*` routes answer 404 and `GET /v1/me` reports `companion = false`.
+[companion]
+enabled = false
+retention_days = 30            # how long a task's context and events are kept (0 keeps nothing; reuse the voice value)
+context_request_ttl_s = 15.0   # how long a context.request waits for the screen before the task continues without the picture
+show_ttl_s = 300.0             # how long a shown result or question stays on a screen before it is dropped (a task is never lost)
+question_ttl_s = 30.0          # how long a shown question waits for the owner's answer before the default is applied or the task is cancelled
+max_open_tasks_per_user = 25   # a new task.create is rejected once this many are still open
+max_tasks_per_min = 30         # per-user request rate limit on POST /v1/companion/messages
+max_input_chars = 4000         # longest question a task.create may carry
+max_snapshot_bytes = 65536     # largest context.snapshot accepted
+max_visible_items = 24         # context cap for the visible row
+max_recent_items = 12          # context cap for recent history
+max_recent_searches = 12       # context cap for recent searches
+max_attempts = 3               # transient (engine busy/error) step failures retried before the task fails
+poll_interval_s = 0.5          # how often the background runner scans for tasks to move
+default_deadline_s = 60.0      # how many seconds after start the task may run before it ends with a sentence
+text_model = "coder"           # the model alias used for answers
+vision_model = "watched_vision" # the model alias used for a frame (step 3)
+# long_poll_max_ms = 20000      # unset: follows the code default; how long GET /v1/companion/events is held open
+
 # The landing page "/" shows a public Download section from `utubot app publish`.
 # Downloader (AFTVnews) short codes, shown when non-empty; keys are ABIs.
 [app]

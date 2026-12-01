@@ -145,7 +145,7 @@ class CompanionStore:
         if snapshot_bytes(snap) > self.cfg.max_snapshot_bytes:
             return self._reject("the snapshot is too large")
         context_id = ulid(now / 1000.0 + 2e-6)
-        retention = self._retention_days(user)
+        retention = self._retention_days(conn, user)
         expires = now + retention * SECONDS_PER_DAY * 1000.0 if retention else 0.0
         conn.execute(
             "INSERT INTO companion_contexts(id,user,device_id,task_id,taken_at,body_json,expires_at) VALUES(?,?,?,?,?,?,?)",
@@ -468,8 +468,8 @@ class CompanionStore:
             return steps[steps.index(step) + 1]
         return None
 
-    def _retention_days(self, user: str) -> int:
-        row = self.db.one("SELECT retention_days FROM user_voice WHERE user=?", [user])
+    def _retention_days(self, conn, user: str) -> int:
+        row = conn.execute("SELECT retention_days FROM user_voice WHERE user=?", [user]).fetchone()
         if row is not None and row["retention_days"] is not None:
             return int(row["retention_days"])
         return self.cfg.retention_days
@@ -477,11 +477,11 @@ class CompanionStore:
     def _load_task_conn(self, conn, user: str, task_id: str) -> Any | None:
         return conn.execute("SELECT * FROM companion_tasks WHERE id=? AND user=?", [task_id, user]).fetchone()
 
-    def _insert_event(self, conn, user: str, task_id: str, type_: str, body: dict, audience: str, needs_receipt: bool, expires_at_ms: float) -> None:
+    def _insert_event(self, conn, user: str, task_id: str, type: str, body: dict, audience: str, needs_receipt: bool, expires_at_ms: float) -> None:
         conn.execute(
             "INSERT INTO companion_events(user,task_id,type,audience,body_json,created_at,expires_at,needs_receipt) "
             "SELECT?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM companion_tasks WHERE id=?)",
-            [user, task_id, type_, audience, json.dumps(body), _now_ms(), expires_at_ms, int(bool(needs_receipt)), task_id],
+            [user, task_id, type, audience, json.dumps(body), _now_ms(), expires_at_ms, int(bool(needs_receipt)), task_id],
         )
 
     def _emission_dict(self, emission: Any) -> dict:

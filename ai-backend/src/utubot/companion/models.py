@@ -121,33 +121,67 @@ class TaskCreate(BaseModel):
     presentation: str | None = None  # override style for this one request
 
 
+class Screen(BaseModel):
+    kind: str = Field("", max_length=32)
+    section: str = Field("", max_length=120)
+
+
+class Item(BaseModel):
+    kind: str = Field("", max_length=32)
+    id: str = Field("", max_length=120)
+    title: str = Field("", max_length=500)
+    channel_or_year: str = Field("", max_length=200)
+    row_title: str = Field("", max_length=200)
+    index: int = 0
+
+
+class Search(BaseModel):
+    text: str = Field("", max_length=300)
+    mode: str = Field("", max_length=24)
+    chips: list[str] = Field(default_factory=list)
+    result_count: int = 0
+
+
+class Cut(BaseModel):
+    active: bool = False
+    label: str = Field("", max_length=200)
+    part: int = 0
+    parts: list[str] = Field(default_factory=list)
+
+
+class Playback(BaseModel):
+    source: str = Field("", max_length=24)
+    id: str = Field("", max_length=120)
+    title: str = Field("", max_length=500)
+    channel: str = Field("", max_length=200)
+    duration_s: int = 0
+    position_s: int = 0
+    playing: bool = False
+    rate: float = 1.0
+    cut: Cut = Field(default_factory=Cut)
+    captions_track: str = Field("", max_length=64)
+    audio_track: str = Field("", max_length=64)
+
+
+class Recent(BaseModel):
+    id: str = Field("", max_length=120)
+    kind: str = Field("", max_length=32)
+    title: str = Field("", max_length=500)
+    at_ms: float = 0.0
+    position_s: int = 0
+    finished: bool = False
+
+
 class ContextSnapshot(BaseModel):
     device_id: str = Field("", max_length=64)
     taken_at_ms: float = 0.0
     app_version: str = Field("", max_length=32)
-    screen: str = Field("", max_length=32)
-    section: str = Field("", max_length=120)
-    focused_kind: str = Field("", max_length=32)
-    focused_id: str = Field("", max_length=120)
-    focused_title: str = Field("", max_length=500)
-    focused_row: str = Field("", max_length=200)
-    focused_index: int = 0
-    visible: list[dict[str, Any]] = Field(default_factory=list)
-    search_text: str = Field("", max_length=300)
-    search_mode: str = Field("", max_length=24)
-    search_result_count: int = 0
-    playback_source: str = Field("", max_length=24)
-    playback_id: str = Field("", max_length=120)
-    playback_title: str = Field("", max_length=500)
-    playback_channel: str = Field("", max_length=200)
-    playback_duration_s: int = 0
-    playback_position_s: int = 0
-    playback_playing: bool = False
-    playback_rate: float = 1.0
-    playback_cut_active: bool = False
-    playback_cut_label: str = Field("", max_length=200)
-    playback_captions_track: str = Field("", max_length=64)
-    recent: list[dict[str, Any]] = Field(default_factory=list)
+    screen: Screen = Field(default_factory=Screen)
+    focused: Item = Field(default_factory=Item)
+    visible: list[Item] = Field(default_factory=list)
+    search: Search = Field(default_factory=Search)
+    playback: Playback = Field(default_factory=Playback)
+    recent: list[Recent] = Field(default_factory=list)
     recent_searches: list[str] = Field(default_factory=list)
     omitted: list[str] = Field(default_factory=list)
 

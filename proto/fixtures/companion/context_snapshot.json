@@ -1,0 +1,79 @@
+{
+  "device_id": "tv-living-room",
+  "taken_at_ms": 1733000000000,
+  "app_version": "1.2.3",
+  "screen": {
+    "kind": "player",
+    "section": ""
+  },
+  "focused": {
+    "kind": "video",
+    "id": "dQw4w9WgXcQ",
+    "title": "Big Buck Bunny",
+    "channel_or_year": "Blender Foundation",
+    "row_title": "Because you watched it",
+    "index": 1
+  },
+  "visible": [
+    {
+      "kind": "video",
+      "id": "aBc123",
+      "title": "Sunny Meadows",
+      "channel_or_year": "Nature HD",
+      "row_title": "Subscriptions",
+      "index": 0
+    },
+    {
+      "kind": "film",
+      "id": "xYz789",
+      "title": "Waltz of the Bakers",
+      "channel_or_year": "1994",
+      "row_title": "Films",
+      "index": 2
+    }
+  ],
+  "search": {
+    "text": "neflix",
+    "mode": "youtube",
+    "chips": ["music", "live", "films"],
+    "result_count": 42
+  },
+  "playback": {
+    "source": "youtube",
+    "id": "dQw4w9WgXcQ",
+    "title": "Big Buck Bunny",
+    "channel": "Blender Foundation",
+    "duration_s": 664,
+    "position_s": 128,
+    "playing": true,
+    "rate": 1.0,
+    "cut": {
+      "active": true,
+      "label": "Director's Cut",
+      "part": 2,
+      "parts": ["Intro", "Chapter One", "Chapter Two", "Outro"]
+    },
+    "captions_track": "en",
+    "audio_track": "stereo"
+  },
+  "recent": [
+    {
+      "id": "dQw4w9WgXcQ",
+      "kind": "video",
+      "title": "Big Buck Bunny",
+      "at_ms": 1732999000000,
+      "position_s": 664,
+      "finished": true
+    },
+    {
+      "id": "xYz789",
+      "kind": "film",
+      "title": "Waltz of the Bakers",
+      "at_ms": 1732900000000,
+      "position_s": 40,
+      "finished": false
+    }
+  ],
+  "recent_searches": ["neflix", "rainy jazz"],
+  "omitted": ["frame:not_allowed"]
+}

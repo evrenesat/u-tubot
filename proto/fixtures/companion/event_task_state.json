@@ -1,0 +1,15 @@
+{
+  "seq": 3,
+  "type": "task.state",
+  "task_id": "01HZCQ0T9ABCDFGHJKLMNPQ0",
+  "audience": "all",
+  "created_at_ms": 1733000001500,
+  "expires_at_ms": 0,
+  "needs_receipt": false,
+  "task_state": {
+    "phase": "thinking",
+    "message": "",
+    "error_class": "",
+    "error_text": ""
+  }
+}

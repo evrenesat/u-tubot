@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import models as m
-from .models import ContextSnapshot
+from .models import ContextSnapshot, Cut, Item, Playback, Recent, Screen, Search
 
 
 def build_snapshot(
@@ -45,33 +45,56 @@ def build_snapshot(
 
     searches = (list(dict.fromkeys(recent_searches or [])))[:max_recent_searches]
 
+    def item(row: dict[str, Any]) -> Item:
+        return Item(
+            kind=(row.get("kind") or "")[:32],
+            id=(row.get("id") or "")[:120],
+            title=(row.get("title") or "")[:500],
+            channel_or_year=(row.get("channel") or row.get("year") or "")[:200],
+            row_title=(row.get("row") or "")[:200],
+            index=int((row.get("index") or 0) or 0),
+        )
+
+    cut = (playback or {}).get("cut") or {}
     snap = ContextSnapshot(
         device_id=device_id[:64],
         taken_at_ms=taken_at_ms,
         app_version=app_version[:32],
-        screen=screen[:32],
-        section=section[:120],
-        focused_kind=(focused or {}).get("kind", "")[:32],
-        focused_id=(focused or {}).get("id", "")[:120],
-        focused_title=(focused or {}).get("title", "")[:500],
-        focused_row=(focused or {}).get("row", "")[:200],
-        focused_index=int((focused or {}).get("index", 0) or 0),
-        visible=vis,
-        search_text=((search or {}).get("text") or "")[:300],
-        search_mode=((search or {}).get("mode") or "")[:24],
-        search_result_count=int((search or {}).get("result_count", 0) or 0),
-        playback_source=((playback or {}).get("source") or "")[:24],
-        playback_id=((playback or {}).get("id") or "")[:120],
-        playback_title=((playback or {}).get("title") or "")[:500],
-        playback_channel=((playback or {}).get("channel") or "")[:200],
-        playback_duration_s=int((playback or {}).get("duration_s", 0) or 0),
-        playback_position_s=int((playback or {}).get("position_s", 0) or 0),
-        playback_playing=bool((playback or {}).get("playing", False)),
-        playback_rate=float((playback or {}).get("rate", 1.0) or 1.0),
-        playback_cut_active=bool((playback or {}).get("cut_active", False)),
-        playback_cut_label=((playback or {}).get("cut_label") or "")[:200],
-        playback_captions_track=((playback or {}).get("captions_track") or "")[:64],
-        recent=rec,
+        screen=Screen(kind=screen[:32], section=section[:120]),
+        focused=item(focused or {}),
+        visible=[item(r) for r in vis],
+        search=Search(
+            text=((search or {}).get("text") or "")[:300],
+            mode=((search or {}).get("mode") or "")[:24],
+            result_count=int((search or {}).get("result_count", 0) or 0),
+        ),
+        playback=Playback(
+            source=((playback or {}).get("source") or "")[:24],
+            id=((playback or {}).get("id") or "")[:120],
+            title=((playback or {}).get("title") or "")[:500],
+            channel=((playback or {}).get("channel") or "")[:200],
+            duration_s=int((playback or {}).get("duration_s", 0) or 0),
+            position_s=int((playback or {}).get("position_s", 0) or 0),
+            playing=bool((playback or {}).get("playing", False)),
+            rate=float((playback or {}).get("rate", 1.0) or 1.0),
+            cut=Cut(
+                active=bool(cut.get("active", False)),
+                label=(cut.get("label") or "")[:200],
+                part=int(cut.get("part", 0) or 0),
+                parts=list(cut.get("parts", [])),
+            ),
+            captions_track=((playback or {}).get("captions_track") or "")[:64],
+        ),
+        recent=[
+            Recent(
+                id=(r.get("id") or "")[:120],
+                kind=(r.get("kind") or "")[:32],
+                title=(r.get("title") or "")[:500],
+                position_s=int(r.get("position_s", 0) or 0),
+                finished=bool(r.get("finished", False)),
+            )
+            for r in rec
+        ],
         recent_searches=searches,
         omitted=omitted,
     )

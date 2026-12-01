@@ -19,27 +19,27 @@ def answer_messages(skill_id: str, snapshot: ContextSnapshot, hint: str, *, syst
 
 def _describe_seen(snap: ContextSnapshot, hint: str) -> str:
     lines: list[str] = []
-    if snap.screen:
-        lines.append(f"Screen: {snap.screen}" + (f" section {snap.section}" if snap.section else ""))
-    if snap.playback_id or snap.playback_title:
-        where = snap.playback_title or snap.playback_id
-        channel = f" by {snap.playback_channel}" if snap.playback_channel else ""
+    if snap.screen.kind:
+        lines.append(f"Screen: {snap.screen.kind}" + (f" {snap.screen.section}" if snap.screen.section else ""))
+    if snap.playback.id or snap.playback.title:
+        where = snap.playback.title or snap.playback.id
+        channel = f" by {snap.playback.channel}" if snap.playback.channel else ""
         lines.append(f"Now playing: {where}{channel}")
-        if snap.playback_duration_s:
-            lines.append(f"Duration: {snap.playback_duration_s} seconds")
-        if snap.playback_position_s:
-            minutes, seconds = divmod(snap.playback_position_s, 60)
-            lines.append(f"Position: {minutes}m{seconds:02d}" + (" (playing)" if snap.playback_playing else " (paused)"))
-        if snap.playback_cut_active:
-            lines.append(f"Cut: {snap.playback_cut_label}")
-    if snap.focused_title or snap.focused_id:
-        lines.append(f"Focused: {snap.focused_title or snap.focused_id}" + (f" ({snap.focused_kind})" if snap.focused_kind else ""))
-    if snap.search_text:
-        lines.append(f"Search: {snap.search_text}" + (f" ({snap.search_mode})" if snap.search_mode else ""))
-        if snap.search_result_count:
-            lines.append(f"Results on screen: {snap.search_result_count}")
+        if snap.playback.duration_s:
+            lines.append(f"Duration: {snap.playback.duration_s} seconds")
+        if snap.playback.position_s:
+            minutes, seconds = divmod(snap.playback.position_s, 60)
+            lines.append(f"Position: {minutes}m{seconds:02d}" + (" (playing)" if snap.playback.playing else " (paused)"))
+        if snap.playback.cut.active:
+            lines.append(f"Cut: {snap.playback.cut.label}")
+    if snap.focused.title or snap.focused.id:
+        lines.append(f"Focused: {snap.focused.title or snap.focused.id}" + (f" ({snap.focused.kind})" if snap.focused.kind else ""))
+    if snap.search.text:
+        lines.append(f"Search: {snap.search.text}" + (f" ({snap.search.mode})" if snap.search.mode else ""))
+        if snap.search.result_count:
+            lines.append(f"Results on screen: {snap.search.result_count}")
     if snap.recent:
-        watched = [f"{r.get('title', r.get('id', ''))}" for r in snap.recent if r.get("title") or r.get("id")]
+        watched = [f"{r.title or r.id}" for r in snap.recent if r.title or r.id]
         if watched:
             lines.append("Recently watched: " + ", ".join(watched[:8]))
     if snap.recent_searches:
