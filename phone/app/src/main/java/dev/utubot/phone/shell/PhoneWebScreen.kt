@@ -63,10 +63,12 @@ import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceState
 import dev.utubot.phone.voice.VoiceStatus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val HTTP_UNAUTHORIZED = 401
 private const val HTTP_FORBIDDEN = 403
+private const val ERROR_AUTO_HIDE_MS = 6_000L
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -165,26 +167,29 @@ fun PhoneWebScreen(
                 modifier = Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onSettings),
             ) { Box(contentAlignment = Alignment.Center) { Text("⚙") } }
         }
-        Row(
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val line = if (permissionDenied) "Microphone permission is needed." else voiceError
-            if (voice.state != VoiceState.Idle || line != null) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
-                ) {
-                    Text(
-                        line ?: stateText(voice, wakeConfigured),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (line != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+        val errorLine = if (permissionDenied) "Microphone permission is needed." else voiceError
+        var dismissed by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(errorLine) {
+            if (errorLine != null) {
+                delay(ERROR_AUTO_HIDE_MS)
+                dismissed = errorLine
             }
-            MicButton(voice.state) { withMic(onMic) }
+        }
+        val shownError = errorLine?.takeIf { it != dismissed }
+        if (shownError != null || voice.state != VoiceState.Idle) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (shownError != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 8.dp, end = 56.dp)
+                    .clip(RoundedCornerShape(16.dp)).clickable { dismissed = errorLine },
+            ) {
+                Text(
+                    shownError ?: stateText(voice, wakeConfigured),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (shownError != null) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         error?.let { message ->
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -197,6 +202,7 @@ fun PhoneWebScreen(
                     Text(message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 12.dp))
                     Button(onClick = { signIn() }) { Text("Retry") }
                     Button(onClick = onSettings, modifier = Modifier.padding(top = 8.dp)) { Text("Settings") }
+                    MicButton(voice.state) { withMic(onMic) }
                 }
             }
         }

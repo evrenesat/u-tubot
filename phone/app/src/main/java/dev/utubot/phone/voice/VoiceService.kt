@@ -1,5 +1,6 @@
 package dev.utubot.phone.voice
 
+import android.util.Log
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -75,7 +76,10 @@ class VoiceService : Service() {
         scope.launch { store.settings.collect { settings = it } }
         detector = if (settings.wakeWordConfigured) {
             runCatching { WakeWordDetector.create(this, settings.porcupineAccessKey) }
-                .onFailure { VoiceHub.fail("Wake word off: ${errorLine(it)}. Push to talk still works.") }
+                .onFailure {
+                    Log.w(LOG_TAG, "Wake word start failed", it)
+                    VoiceHub.fail("Wake word off: ${wakeWordErrorText(it)} Push to talk still works.")
+                }
                 .getOrNull()
         } else {
             null
