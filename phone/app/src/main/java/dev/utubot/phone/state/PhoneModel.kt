@@ -45,6 +45,7 @@ class PhoneModel(
     private var askJob: Job? = null
     private var lastFrameAt: Long? = null
     private var lastShown: ScreenState? = null
+    private var lastRev: Int? = null
 
     fun setAsks(saved: List<Ask>) {
         state.value = state.value.copy(asks = mergeAsks(state.value.asks, saved))
@@ -109,13 +110,19 @@ class PhoneModel(
             val client = api ?: return
             val started = now()
             try {
-                val screen = client.screen(waitMs = SCREEN_WAIT_MS)
+                val view = client.screen(waitMs = SCREEN_WAIT_MS, have = lastRev)
+                lastRev = view.rev
                 failures = 0
-                val changed = screen.withoutPosition() != lastShown?.withoutPosition()
-                lastShown = screen
-                state.value = state.value.copy(screen = screen, error = null)
-                val since = lastFrameAt?.let { now() - it } ?: Long.MAX_VALUE
-                if (shouldRefreshFrame(changed, screen.playing, since)) refreshFrame(client)
+                val screen = view.state
+                if (screen != null) {
+                    val changed = screen.withoutPosition() != lastShown?.withoutPosition()
+                    lastShown = screen
+                    state.value = state.value.copy(screen = screen, error = null)
+                    val since = lastFrameAt?.let { now() - it } ?: Long.MAX_VALUE
+                    if (shouldRefreshFrame(changed, screen.playing, since)) refreshFrame(client)
+                } else {
+                    state.value = state.value.copy(screen = null, error = null)
+                }
                 val elapsed = now() - started
                 if (elapsed < MIN_SCREEN_POLL_MS) delay(MIN_SCREEN_POLL_MS - elapsed)
             } catch (e: CancellationException) {
@@ -175,8 +182,9 @@ class PhoneModel(
 
     private suspend fun fetchAskFrames(client: PhoneApi, asks: List<Ask>) {
         for (ask in asks.take(ASK_FRAMES_KEPT)) {
-            if (!ask.frame || state.value.askFrames.containsKey(ask.id)) continue
-            val bytes = client.askFrame(ask.id) ?: continue
+            val url = ask.frameUrl ?: continue
+            if (state.value.askFrames.containsKey(ask.id)) continue
+            val bytes = client.frameUrl(url) ?: continue
             val frames = state.value.askFrames + (ask.id to bytes)
             state.value = state.value.copy(askFrames = keptFrames(state.value.asks, frames))
         }

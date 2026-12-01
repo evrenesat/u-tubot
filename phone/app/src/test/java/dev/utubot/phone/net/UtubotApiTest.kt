@@ -46,11 +46,13 @@ class UtubotApiTest {
     fun screenSendsBearerTokenAndParsesState() = runBlocking {
         server.enqueue(
             MockResponse().setBody(
-                """{"title":"Film","kind":"player","position_s":62.5,"duration_s":5400,"playing":true,"extra":1}""",
+                """{"rev":7,"device":"tv","age_s":3,"state":{"title":"Film","screen":"player","position_s":62.5,"duration_s":5400,"paused":false,"extra":1}}""",
             ),
         )
-        val state = api().screen(waitMs = 25_000)
+        val view = api().screen(waitMs = 25_000)
 
+        assertEquals(7, view.rev)
+        val state = view.state!!
         assertEquals("Film", state.title)
         assertEquals("player", state.kind)
         assertEquals(62.5, state.positionS!!, 0.0)
@@ -59,6 +61,14 @@ class UtubotApiTest {
         val request = server.takeRequest()
         assertEquals("/v1/me/screen?wait_ms=25000", request.path)
         assertEquals("Bearer utb_phone", request.headers["Authorization"])
+    }
+
+    @Test
+    fun theScreenPollSendsHaveWhenGivenIt() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"rev":3,"state":{"title":"Film","screen":"player","paused":true}}"""))
+        api().screen(waitMs = 25_000, have = 3)
+
+        assertEquals("/v1/me/screen?wait_ms=25000&have=3", server.takeRequest().path)
     }
 
     @Test
@@ -91,7 +101,7 @@ class UtubotApiTest {
     fun asksListsAnswersWithStatus() = runBlocking {
         server.enqueue(
             MockResponse().setBody(
-                """{"asks":[{"id":"a1","question":"","status":"done","answer":"**Film**","frame":true}]}""",
+                """{"asks":[{"id":"a1","question":"","status":"done","answer":"**Film**","frame_url":"/v1/me/screen/frame?device=tv","created_at":1700000000.0,"updated_at":1700000001.0}]}""",
             ),
         )
         val asks = api().asks()
@@ -99,7 +109,8 @@ class UtubotApiTest {
         assertEquals(1, asks.size)
         assertEquals("done", asks[0].status)
         assertEquals("**Film**", asks[0].answer)
-        assertTrue(asks[0].frame)
+        assertEquals("/v1/me/screen/frame?device=tv", asks[0].frameUrl)
+        assertEquals(1700000000.0, asks[0].createdAt!!, 0.0)
     }
 
     @Test
@@ -139,7 +150,7 @@ class UtubotApiTest {
     @Test
     fun aPrefixedServerKeepsThePrefixOnEveryRequest() = runBlocking {
         val api = UtubotApi(server.url("/u"), "utb_phone")
-        server.enqueue(MockResponse().setBody("""{"title":"Film","kind":"player","playing":false}"""))
+        server.enqueue(MockResponse().setBody("""{"rev":1,"state":{"title":"Film","screen":"player","paused":true}}"""))
         server.enqueue(MockResponse().setResponseCode(202).setBody("""{"id":"a1","status":"queued"}"""))
         server.enqueue(MockResponse().setBody(Buffer().write(byteArrayOf(1))))
 

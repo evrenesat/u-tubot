@@ -7,7 +7,7 @@ import dev.utubot.phone.model.AskRequest
 import dev.utubot.phone.model.EnrollResponse
 import dev.utubot.phone.model.PairRequest
 import dev.utubot.phone.model.PairResponse
-import dev.utubot.phone.model.ScreenState
+import dev.utubot.phone.model.ScreenView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
@@ -48,12 +48,16 @@ class UtubotApi(
         call(Request.Builder().url(link).build()) { json.decodeFromString(it) }
     }
 
-    override suspend fun screen(waitMs: Int?): ScreenState = withContext(Dispatchers.IO) {
-        val path = if (waitMs == null) "v1/me/screen" else "v1/me/screen?wait_ms=$waitMs"
+    override suspend fun screen(waitMs: Int?, have: Int?): ScreenView = withContext(Dispatchers.IO) {
+        val query = buildList {
+            if (waitMs != null) add("wait_ms=$waitMs")
+            if (have != null) add("have=$have")
+        }
+        val path = if (query.isEmpty()) "v1/me/screen" else "v1/me/screen?${query.joinToString("&")}"
         val timeoutHttp = http.newBuilder()
             .readTimeout(((waitMs ?: 0) / 1000L + 15L), TimeUnit.SECONDS)
             .build()
-        call(request(path).build(), timeoutHttp) { json.decodeFromString(it) }
+        call(request(path).build(), timeoutHttp) { json.decodeFromString<ScreenView>(it) }
     }
 
     override suspend fun frame(): ByteArray? = withContext(Dispatchers.IO) {
@@ -69,8 +73,8 @@ class UtubotApi(
         call(request("v1/me/screen/asks").build()) { json.decodeFromString<AskList>(it).asks }
     }
 
-    override suspend fun askFrame(id: String): ByteArray? = withContext(Dispatchers.IO) {
-        bytes(request("v1/me/screen/asks/$id/frame").build())
+    override suspend fun frameUrl(path: String): ByteArray? = withContext(Dispatchers.IO) {
+        bytes(request(path).build())
     }
 
     private fun request(path: String): Request.Builder {

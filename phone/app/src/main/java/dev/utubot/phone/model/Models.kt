@@ -15,10 +15,18 @@ data class EnrollResponse(val token: String)
 @Serializable
 data class ScreenState(
     val title: String? = null,
-    val kind: String? = null,
+    @SerialName("screen") val kind: String? = null,
     @SerialName("position_s") val positionS: Double? = null,
     @SerialName("duration_s") val durationS: Double? = null,
-    val playing: Boolean = false,
+    @SerialName("paused") val paused: Boolean? = null,
+) {
+    val playing: Boolean get() = paused == false
+}
+
+@Serializable
+data class ScreenView(
+    val rev: Int = 0,
+    val state: ScreenState? = null,
 )
 
 @Serializable
@@ -37,6 +45,6 @@ data class Ask(
     val status: String = "queued",
     val answer: String? = null,
     val error: String? = null,
-    @SerialName("created_at") val createdAt: String? = null,
-    val frame: Boolean = false,
+    @SerialName("created_at") val createdAt: Double? = null,
+    @SerialName("frame_url") val frameUrl: String? = null,
 )

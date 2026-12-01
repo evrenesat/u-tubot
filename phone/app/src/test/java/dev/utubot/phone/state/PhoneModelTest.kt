@@ -4,6 +4,7 @@ import dev.utubot.phone.data.Pairing
 import dev.utubot.phone.model.Ask
 import dev.utubot.phone.model.AskCreated
 import dev.utubot.phone.model.ScreenState
+import dev.utubot.phone.model.ScreenView
 import dev.utubot.phone.net.ApiException
 import dev.utubot.phone.net.PhoneApi
 import kotlinx.coroutines.channels.Channel
@@ -17,16 +18,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private class FakeApi : PhoneApi {
-    val screens = Channel<Result<ScreenState>>(Channel.UNLIMITED)
+    val screens = Channel<Result<ScreenView>>(Channel.UNLIMITED)
     val frames = ArrayDeque<ByteArray?>()
     val asksLists = ArrayDeque<List<Ask>>()
     val askFrames = mutableMapOf<String, ByteArray>()
     val screenWaits = mutableListOf<Int?>()
+    val screenHaves = mutableListOf<Int?>()
     var frameCalls = 0
     var askCalls = 0
 
-    override suspend fun screen(waitMs: Int?): ScreenState {
+    override suspend fun screen(waitMs: Int?, have: Int?): ScreenView {
         screenWaits += waitMs
+        screenHaves += have
         return screens.receive().getOrThrow()
     }
 
@@ -42,7 +45,7 @@ private class FakeApi : PhoneApi {
         return asksLists.removeFirstOrNull() ?: emptyList()
     }
 
-    override suspend fun askFrame(id: String): ByteArray? = askFrames[id]
+    override suspend fun frameUrl(path: String): ByteArray? = askFrames[path]
 }
 
 class PhoneModelTest {
@@ -51,8 +54,8 @@ class PhoneModelTest {
     private fun TestScope.model(api: FakeApi, now: () -> Long = { 0L }) =
         PhoneModel(backgroundScope, { api }, now)
 
-    private fun playing(title: String, playing: Boolean = false) =
-        Result.success(ScreenState(title = title, kind = "player", positionS = 5.0, durationS = 100.0, playing = playing))
+    private fun playing(title: String, paused: Boolean? = null) =
+        Result.success(ScreenView(rev = 1, state = ScreenState(title = title, kind = "player", positionS = 5.0, durationS = 100.0, paused = paused)))
 
     @Test
     fun screenAndFrameShowUpWhenTheStateChanges() = runTest {
@@ -73,6 +76,24 @@ class PhoneModelTest {
     }
 
     @Test
+    fun theScreenLongPollSendsTheLastRevAsHave() = runTest {
+        val api = FakeApi()
+        val model = model(api)
+
+        model.connect(pairing)
+        model.resume()
+        api.screens.send(Result.success(ScreenView(rev = 5, state = ScreenState(title = "Film", kind = "player", paused = false))))
+        runCurrent()
+        assertEquals(listOf<Int?>(null), api.screenHaves)
+
+        api.screens.send(Result.success(ScreenView(rev = 6, state = ScreenState(title = "Film", kind = "player", paused = false))))
+        advanceTimeBy(MIN_SCREEN_POLL_MS)
+        runCurrent()
+        assertEquals(listOf<Int?>(null, 5), api.screenHaves)
+        model.pause()
+    }
+
+    @Test
     fun whilePlayingTheFrameIsRefreshedAtMostEveryFiveSeconds() = runTest {
         val api = FakeApi()
         var now = 0L
@@ -81,19 +102,19 @@ class PhoneModelTest {
 
         model.connect(pairing)
         model.resume()
-        api.screens.send(playing("Film", playing = true))
+        api.screens.send(playing("Film", paused = false))
         runCurrent()
         assertEquals(1, api.frameCalls)
 
         now = 4_999
         advanceTimeBy(MIN_SCREEN_POLL_MS)
-        api.screens.send(playing("Film", playing = true))
+        api.screens.send(playing("Film", paused = false))
         runCurrent()
         assertEquals(1, api.frameCalls)
 
         now = 5_000
         advanceTimeBy(MIN_SCREEN_POLL_MS)
-        api.screens.send(playing("Film", playing = true))
+        api.screens.send(playing("Film", paused = false))
         runCurrent()
         assertEquals(2, api.frameCalls)
         model.pause()
@@ -108,21 +129,21 @@ class PhoneModelTest {
 
         model.connect(pairing)
         model.resume()
-        api.screens.send(Result.success(ScreenState(title = "Film", kind = "player", positionS = 5.0, playing = true)))
+        api.screens.send(Result.success(ScreenView(rev = 1, state = ScreenState(title = "Film", kind = "player", positionS = 5.0, paused = false))))
         runCurrent()
         assertEquals(1, api.frameCalls)
 
         for (tick in 1..4) {
             now = tick * 1_000L
             advanceTimeBy(MIN_SCREEN_POLL_MS)
-            api.screens.send(Result.success(ScreenState(title = "Film", kind = "player", positionS = 5.0 + tick, playing = true)))
+            api.screens.send(Result.success(ScreenView(rev = 1, state = ScreenState(title = "Film", kind = "player", positionS = 5.0 + tick, paused = false))))
             runCurrent()
         }
         assertEquals(1, api.frameCalls)
 
         now = 5_000
         advanceTimeBy(MIN_SCREEN_POLL_MS)
-        api.screens.send(Result.success(ScreenState(title = "Film", kind = "player", positionS = 10.0, playing = true)))
+        api.screens.send(Result.success(ScreenView(rev = 1, state = ScreenState(title = "Film", kind = "player", positionS = 10.0, paused = false))))
         runCurrent()
         assertEquals(2, api.frameCalls)
         model.pause()
@@ -135,12 +156,12 @@ class PhoneModelTest {
 
         model.connect(pairing)
         model.resume()
-        api.screens.send(Result.success(ScreenState(title = "Film", kind = "player", positionS = 5.0, playing = false)))
+        api.screens.send(Result.success(ScreenView(rev = 1, state = ScreenState(title = "Film", kind = "player", positionS = 5.0, paused = true))))
         runCurrent()
         assertEquals(1, api.frameCalls)
 
         advanceTimeBy(MIN_SCREEN_POLL_MS)
-        api.screens.send(Result.success(ScreenState(title = "Film", kind = "player", positionS = 9.0, playing = false)))
+        api.screens.send(Result.success(ScreenView(rev = 1, state = ScreenState(title = "Film", kind = "player", positionS = 9.0, paused = true))))
         runCurrent()
         assertEquals(1, api.frameCalls)
         model.pause()
@@ -175,8 +196,8 @@ class PhoneModelTest {
         val api = FakeApi()
         api.asksLists += listOf(Ask("a1", status = "queued"))
         api.asksLists += listOf(Ask("a1", status = "working"))
-        api.asksLists += listOf(Ask("a1", status = "done", answer = "**Film**", frame = true))
-        api.askFrames["a1"] = byteArrayOf(7)
+        api.asksLists += listOf(Ask("a1", status = "done", answer = "**Film**", frameUrl = "/v1/me/screen/frame?device=tv"))
+        api.askFrames["/v1/me/screen/frame?device=tv"] = byteArrayOf(7)
         val model = model(api)
 
         model.connect(pairing)

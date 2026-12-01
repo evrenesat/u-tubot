@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
 private class ScriptedServer : Dispatcher() {
     private val scripts = ConcurrentHashMap<String, ArrayDeque<MockResponse>>()
     val seen = mutableListOf<String>()
+    val screenQueries = mutableListOf<String>()
 
     fun on(route: String, vararg responses: MockResponse) {
         scripts.getOrPut(route) { ArrayDeque() }.addAll(responses)
@@ -31,6 +32,7 @@ private class ScriptedServer : Dispatcher() {
     override fun dispatch(request: RecordedRequest): MockResponse {
         val route = "${request.method} ${request.requestUrl!!.encodedPath}"
         synchronized(seen) { seen += route }
+        if (route == "GET /v1/me/screen") screenQueries += (request.requestUrl?.query.orEmpty())
         return scripts[route]?.removeFirstOrNull() ?: MockResponse().setResponseCode(404).setBody("""{"error":"no route"}""")
     }
 }
@@ -67,16 +69,15 @@ class PhoneFlowTest {
         script.on("POST /v1/pair", MockResponse().setBody("""{"token":"utb_phone","user":"owner"}"""))
         script.on(
             "GET /v1/me/screen",
-            MockResponse().setBody("""{"title":"Film","kind":"player","position_s":62.5,"duration_s":5400,"playing":true}"""),
+            MockResponse().setBody("""{"rev":1,"device":"tv","age_s":1,"state":{"title":"Film","screen":"player","position_s":62.5,"duration_s":5400,"paused":false}}"""),
         )
-        script.on("GET /v1/me/screen/frame", png(1, 2, 3))
+        script.on("GET /v1/me/screen/frame", png(1, 2, 3), png(7))
         script.on("POST /v1/me/screen/ask", MockResponse().setResponseCode(202).setBody("""{"id":"a1","status":"queued"}"""))
         script.on(
             "GET /v1/me/screen/asks",
-            MockResponse().setBody("""{"asks":[{"id":"a1","question":"","status":"queued"}]}"""),
-            MockResponse().setBody("""{"asks":[{"id":"a1","question":"","status":"done","answer":"**Film**","frame":true}]}"""),
+            MockResponse().setBody("""{"asks":[{"id":"a1","question":"","status":"queued","created_at":1700000000.0,"updated_at":1700000000.0}]}"""),
+            MockResponse().setBody("""{"asks":[{"id":"a1","question":"","status":"done","answer":"**Film**","frame_url":"/v1/me/screen/frame?device=tv","created_at":1700000000.0,"updated_at":1700000005.0}]}"""),
         )
-        script.on("GET /v1/me/screen/asks/a1/frame", png(7))
 
         val answer = UtubotApi(base, null).pair("123456", "Phone")
         val pairing = Pairing(base.toString().trimEnd('/'), answer.token, answer.user)
@@ -107,6 +108,6 @@ class PhoneFlowTest {
         assertTrue(script.seen.contains("GET /v1/me/screen"))
         assertTrue(script.seen.contains("GET /v1/me/screen/frame"))
         assertTrue(script.seen.contains("POST /v1/me/screen/ask"))
-        assertTrue(script.seen.contains("GET /v1/me/screen/asks/a1/frame"))
+        assertTrue(script.screenQueries.any { it.contains("have=") })
     }
 }

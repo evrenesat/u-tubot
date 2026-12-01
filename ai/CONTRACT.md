@@ -546,7 +546,8 @@ contract is built for both. Exceptions, each with its reason:
 - The phone app (`phone/`, the second screen; epic #189, part C): a client of the pairing and screen routes below, not of
   the TV's features. It pairs with a 6-digit code (`POST /v1/pair`) or from the QR of the web admin's "Link a TV" (`GET /enroll/<token>`,
   the device token in the reply), shows "Now on TV" (`GET /v1/me/screen?wait_ms=25000`, `GET /v1/me/screen/frame`) and asks
-  (`POST /v1/me/screen/ask`, `GET /v1/me/screen/asks`, `GET /v1/me/screen/asks/{id}/frame`). The extension has no second-screen
+  (`POST /v1/me/screen/ask`, `GET /v1/me/screen/asks`); an ask's frame is its `frame_url`, fetched on the same
+  `GET /v1/me/screen/frame` route. The extension has no second-screen
   view yet; its side is the parity matrix row `phone-screen` in `ai/BROWSER_EXTENSION_PLAN.md`.
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
 - Update interval and development mode (offering the install at once when idle): TV only, the extension is updated by Firefox.
