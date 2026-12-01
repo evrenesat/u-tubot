@@ -18,8 +18,6 @@ context** per session; (b) **personas** with versions; (c) **engine roles** with
 Naming: the package `ai-backend/src/utubot/watch/` already exists (the Watched cut). New code goes to
 `ai-backend/src/utubot/watchalong/`, config table `[watchalong]`, feature flag `features.watchalong`.
 
----
-
 ## 1. Facts checked (repository state at `4d0a1f53`, and the named branches)
 
 - **Screen state.** `POST /v1/device/screen` stores one row per device and the last 50 (`screens.py`: `validate_state`,
@@ -59,16 +57,12 @@ Naming: the package `ai-backend/src/utubot/watch/` already exists (the Watched c
   loaded per `docs/engines-observed.md`) and the Mac Studio (oMLX).
 - **Server speech engine.** KittenTTS Nano on the XTX machine, CPU, English only, eight voices, no cloning, one
   synthesis at a time (evreniops `infra/services/kitten-tts/README.md`).
-- **Accounts.** Everything is keyed by `user` (`auth.py`, `users.toml`); a device token belongs to one user. No
-  profile, room or guest concept. Settings have scopes `user` and `device` (`settingsschema.py`).
-- **Voice.** `device_voice`, `user_voice`, `voice_commands` (`voice.py`). The live server `realtime/` is not deployed.
-- **Phone app (branch `phone-mic`).** `phone/app/src/main/java/dev/utubot/phone/`: `shell/Shell.kt` (WebView around
-  `/phone/`, bridge `UtubotNative`), `voice/VoiceLoop.kt` (the transcript goes to the page), `voice/WakeWordDetector.kt`
-  (Porcupine), `voice/AndroidSpeaker.kt`, `voice/VoiceService.kt`.
-- **MCP.** No MCP code or dependency in `ai-backend/`.
-- **Tests.** `scripts/happy_path.sh`, `scripts/emulator_mock_backend.py`; tests never contact a real service.
-
----
+- **Accounts.** Everything is keyed by `user` (`auth.py`); a device token belongs to one user. No profile, room or
+  guest concept. Settings have scopes `user` and `device` (`settingsschema.py`).
+- **Voice and phone.** `device_voice`, `user_voice`, `voice_commands` (`voice.py`); the live server `realtime/` is not
+  deployed. Branch `phone-mic`, `phone/app/src/main/java/dev/utubot/phone/`: `shell/Shell.kt` (WebView around `/phone/`,
+  bridge `UtubotNative`), `voice/VoiceLoop.kt` (the transcript goes to the page), `voice/WakeWordDetector.kt`.
+- **MCP.** No MCP code or dependency in `ai-backend/`. **Tests** never contact a real service (`AGENTS.md`).
 
 ## 2. Shape
 
@@ -85,9 +79,7 @@ phone page ◄─ GET /v1/me/watch/events ◄── utterances ◄── schedul
 phone page ── POST /v1/me/assistant ──► ToolRegistry ◄── MCP server                        │
 ```
 
-One process, the existing backend. No new service in version 1. Flag `[watchalong] enabled` (default `false`).
-
----
+One process, the existing backend; no new service in version 1; flag `[watchalong] enabled` (default `false`).
 
 ## 3. Data model (all additive; `user` stays the account key)
 
@@ -148,10 +140,8 @@ Rules:
   `attribution_method = 'guest_mode'`; guest rows never feed interests or a profile's research sessions.
 - `profile_id` (nullable) and `guest` on `research_tasks`, `research_sessions`, `screen_asks`, `voice_commands` come
   with profiles (checkpoint 7). `NULL` means the default profile.
-- Files under `<data_dir>/voices/` and `<data_dir>/watchalong-speech/`, mode `0700`, deleted with their row.
-- Every limit is a named `[watchalong]`, `[voices]`, `[mcp]` or `[profiles]` setting.
-
----
+- Files under `<data_dir>/voices/` and `<data_dir>/watchalong-speech/`, mode `0700`, deleted with their row. Every
+  limit is a named `[watchalong]`, `[voices]`, `[mcp]` or `[profiles]` setting.
 
 ## 4. API contract sketch (behind `current_user`; a state-changing browser call needs the CSRF header)
 
@@ -170,8 +160,6 @@ Rules:
 | `POST /v1/me/assistant`, `POST /v1/me/assistant/confirm`, `GET/PUT/DELETE /v1/me/interests...`, `POST /mcp` | sections 9, 10, 12 |
 
 `GET /v1/me` gains `features.watchalong`, later `profile` and `room`.
-
----
 
 ## 5. Watching: depth, strategies, warm context
 
@@ -236,8 +224,8 @@ No work ahead of the playhead. The talker prompt is one **append-only prefix**:
   the log is replaced once by the digests so far plus the last minutes verbatim. That is one planned cache miss,
   counted in `role_calls.prefix_epoch`. Nothing else may rewrite the prefix; a test builds 50 ticks and asserts each
   prefix is a strict extension of the last within an epoch.
-- **Known limit:** an engine with one slot loses the cached prefix when another client's request runs in between.
-  The hit rate is therefore measured per alias in real use, not assumed.
+- **Known limit:** an engine with one slot may lose the cached prefix when another client's request runs in
+  between (not verified per engine). The hit rate is therefore measured per alias in real use, not assumed.
 - Frames in live: version 1 one `ScreenFrames` frame per `glance_frame_s`, described by the watcher role with a short
   single-frame variant of the Watched prompt, appended as a scene line; version 2 uses the grid pipeline just behind
   the playhead on the stored copy.
@@ -275,12 +263,8 @@ second utterance. The session keeps the prefix warm while it is open: after a pa
 call runs when the viewer returns to the page, if the alias is cache-capable. Target: question text to first audio
 3 s on a warm local alias (to be measured, section 7.4).
 
-### 5.7 Where it speaks
-
-Version 1: the phone page plays the MP3 (`<audio>`, CSP from #436) and falls back to `UtubotNative.speak`. Later: the
-TV with lowered video volume, the extension in the tab. Until then the TV shows only a "persona is watching" mark.
-
----
+Where it speaks: version 1, the phone page plays the MP3 (`<audio>`, CSP from #436) and falls back to
+`UtubotNative.speak`. Later: the TV with lowered video volume, the extension in the tab.
 
 ## 6. Voices
 
@@ -297,8 +281,6 @@ model; Kokoro is Apache-2.0, no cloning, no Turkish.
 Cloning flow (owner decision 3, option A): sample (10 to 60 s, checked) → consent (own voice: the active profile
 confirms; another person: a recorded consent sentence stored as `consent_path`) → `clone` → `preview` → usable. A
 cloned voice is visible to its account only, never exported, never sent to a cloud engine; delete removes everything.
-
----
 
 ## 7. Engine roles, routing, cost and the development flow
 
@@ -355,10 +337,7 @@ Studio as the alias routes. Speech: the XTX machine CPU today. Speaker embedding
 | `follow` | 1.3 to 3 grids | as above | version 2 |
 | `next_to_me` | about 3.5 grids (`eta_grids_per_minute`), about 14 s each today (`eta_s_per_grid`) | as above | about 49 s of vision per video minute at today's planning numbers: slower than real time on one slot, so live `next_to_me` needs a faster vision alias or pre-watch |
 
-Latency targets: a live remark from caption line to audio ready 8 s; a question to first audio 3 s on a warm prefix;
-a remark that misses its gap is dropped, never spoken late.
-
----
+Latency targets: a live remark from caption line to audio ready 8 s; a question to first audio 3 s on a warm prefix.
 
 ## 8. Assistant: voice first, text as the failsafe
 
@@ -422,8 +401,6 @@ planner call proposes topics of fixed kinds (`topic`, `person`, `genre`, `channe
 Weight decays. Nothing about health, politics, religion or sexuality (filter list, prompt rule, test). Guests and
 `profiling = 0` are skipped. The page shows each interest with its evidence; hide and delete work per row and for all.
 
----
-
 ## 12. Trajectory and checkpoints
 
 One pull request each, tested before review, flags default off. Without a TV: a scripted screen (fixture posts to
@@ -446,8 +423,6 @@ fixture `scene_descriptions` rows, the phone page's node tests, `scripts/emulato
 
 Order: 0 beside 1. Version 1 = checkpoints 1 and 2. In version 2, checkpoints 3 to 7 are independent of each other
 except 4 after 3; 5 waits for 0. One heavy build at a time on the build host.
-
----
 
 ## 13. Risks, and what is not verified
 
