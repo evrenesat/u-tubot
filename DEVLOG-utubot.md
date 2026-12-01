@@ -1,3 +1,11 @@
+## 2026-12-01 (film cut refused for subtitles uses the film's own track, issue 298 / UTB-569)
+
+- When the add-on subtitles do not fit the stream's timing the backend refuses the film's cut ("No subtitle file fits this stream."). The TV now reads the stream file's own subtitle track as it plays and uploads it as WebVTT to `POST /v1/videos/{id}/captions/client`, so the backend builds the cut from the film itself before asking the add-on again.
+- The fork of ExoPlayer hands the app only the cues it renders, and its `Cue` carries no timing of its own, so a film's reader (`UtubotFilmCaptions`, new) is a second text output added to the player: each cue is timed from the player position when its batch arrives, the batch end is the next cue's start (or a default when the next is too far), the cues are deduped by start, `-->` becomes `->`, and once enough of the track is read it uploads and requests the cut again.
+- A cut is often refused on the details screen, before playback, so the refusal is kept as a pending flag (video id -> preset) and handed to the reader when it starts. The mark fires on every refusal: the cut-list observer and the rebuild/adjust error paths in `UtubotMenu`, and the reader is added for each film from `PlaybackFragment.setVideo` (and `showSubtitles`), so it switches when the film changes.
+- The WebVTT the backend reads uses `HH:MM:SS.mmm` (never `M:SS.mmm`); the format constant `ClientCaptionTrack.FORMAT_VTT = "vtt"` is new.
+- Tests: `UtubotFilmCaptionsTest` (WebVTT formatting and the `-->` rewrite, the refusal detection, dedup and the empty-cue skip, one cue per batch, enough cues, the pending flag carried to the reader); the full `:common:testStutubotDebugUnitTest` passes. The pre-existing lint errors in `AudioCapture`, `ReportUploader` and `UtubotFilmSubtitlesController` are unrelated (untouched this session). Every touched upstream file: `ai/APP_INTEGRATION.md`.
+
 ## 2026-12-01 (Inbox next/previous from the player and the on-screen hint, issue #270)
 
 - The Summary view now shows a hint that the next/previous keys move between the Inbox results, when the result it shows is one of several on its group; the panel controller passes it in (`UtubotSummaryOverlay.showInboxHint`, `UtubotPanelController`).
