@@ -44,11 +44,13 @@ class Grabs:
     def __init__(self, monkeypatch):
         self.frames: list[tuple[str, float]] = []
         self.streams: list[str] = []
+        self.local: list[bool] = []
         monkeypatch.setattr(screens, "grab_frame", self.grab)
         monkeypatch.setattr(screens, "youtube_stream", self.stream)
 
-    def grab(self, source, position_s, width, timeout_s):
+    def grab(self, source, position_s, width, timeout_s, *, local=False):
         self.frames.append((source, position_s))
+        self.local.append(local)
         return JPEG
 
     def stream(self, cfg, video_id):
@@ -184,50 +186,191 @@ async def test_the_frame_cache_is_least_recently_used_within_its_size(env, grabs
     assert store.get("b") is None and store.get("a") == JPEG and store.get("c") == JPEG
 
 
-async def test_a_film_frame_uses_its_stream_only_on_an_allowed_host(env, grabs, monkeypatch):
+class FakeStream:
+    def __init__(self, body=b"film-bytes", status=200, kind="video/mp4"):
+        self.status_code = status
+        self.headers = {"content-type": kind}
+        self.body = body
+
+    async def aiter_bytes(self, size=None):
+        for i in range(0, len(self.body), 4):
+            yield self.body[i : i + 4]
+
+
+def fake_guarded(monkeypatch, stream, calls):
+    class Ctx:
+        def __init__(self, url, **kwargs):
+            calls.append((url, kwargs))
+
+        async def __aenter__(self):
+            return stream
+
+        async def __aexit__(self, *exc):
+            return None
+
+    monkeypatch.setattr(screens, "guarded_get", Ctx)
+
+
+FILM = {
+    "screen": "film",
+    "film": {"id": "f1", "name": "A film", "stream_url": "http://127.0.0.1/a.mp4"},
+    "position_s": 12,
+}
+
+
+async def test_a_film_frame_is_grabbed_from_a_local_copy_fetched_by_the_guarded_client(
+    env, grabs, monkeypatch
+):
     _, client = await tv(env)
-    film = {
-        "screen": "film",
-        "film": {"id": "f1", "name": "A film", "stream_url": "http://127.0.0.1/a.mp4"},
-    }
-    await client.post("/v1/device/screen", json={**film, "position_s": 12})
-    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
-    assert grabs.frames == []
+    await client.post("/v1/device/screen", json=FILM)
     env.cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
-    heads = []
-
-    class Head:
-        is_redirect = False
-        status_code = 200
-
-    async def fake_head(self, url, **kwargs):
-        heads.append(str(url))
-        return Head()
-
-    monkeypatch.setattr(screens.httpx.AsyncClient, "head", fake_head)
+    calls = []
+    fake_guarded(monkeypatch, FakeStream(), calls)
     resp = await env.client.get("/v1/me/screen/frame")
     assert resp.status_code == 200 and resp.content == JPEG
-    assert heads == ["http://127.0.0.1/a.mp4"]
-    assert grabs.frames == [("http://127.0.0.1/a.mp4", 10.0)]
-    assert grabs.streams == []
+    assert calls[0][0] == "http://127.0.0.1/a.mp4"
+    assert calls[0][1]["allow_hosts"] == ["127.0.0.1"]
+    source, position = grabs.frames[0]
+    assert source != "http://127.0.0.1/a.mp4" and "screen-film-" in source
+    assert position == 10.0 and grabs.local == [True] and grabs.streams == []
 
 
-async def test_a_film_that_redirects_is_refused_and_never_read(env, grabs, monkeypatch):
+async def test_a_film_download_is_bounded(env, monkeypatch):
     _, client = await tv(env)
-    env.cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
-    film = {"screen": "film", "film": {"id": "f2", "stream_url": "http://127.0.0.1/b.mp4"}}
-    await client.post("/v1/device/screen", json=film)
+    await client.post("/v1/device/screen", json=FILM)
+    env.cfg.screens.frame_film_max_bytes = 6
+    fake_guarded(monkeypatch, FakeStream(b"0123456789"), [])
+    sizes = []
 
-    class Redirect:
-        is_redirect = True
-        status_code = 302
+    def grab(source, position_s, width, timeout_s, *, local=False):
+        sizes.append(len(open(source, "rb").read()))
+        return JPEG
 
-    async def fake_head(self, url, **kwargs):
-        return Redirect()
+    monkeypatch.setattr(screens, "grab_frame", grab)
+    assert (await env.client.get("/v1/me/screen/frame")).status_code == 200
+    assert sizes == [6]
 
-    monkeypatch.setattr(screens.httpx.AsyncClient, "head", fake_head)
+
+@pytest.mark.parametrize(
+    "stream",
+    [
+        FakeStream(b"#EXTM3U\n#EXT-X-VERSION:3\n", kind="video/mp4"),
+        FakeStream(b"<MPD></MPD>", kind="video/mp4"),
+        FakeStream(b"x", kind="application/vnd.apple.mpegurl"),
+        FakeStream(b"x", kind="application/dash+xml"),
+        FakeStream(b"x", status=404),
+    ],
+)
+async def test_a_playlist_or_failed_film_is_refused(env, grabs, monkeypatch, stream):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=FILM)
+    fake_guarded(monkeypatch, stream, [])
     assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
     assert grabs.frames == []
+
+
+async def test_a_playlist_address_is_refused_before_any_fetch(env, grabs, monkeypatch):
+    _, client = await tv(env)
+    film = {"screen": "film", "film": {"id": "f", "stream_url": "http://127.0.0.1/a.M3U8?x=1"}}
+    await client.post("/v1/device/screen", json=film)
+    calls = []
+    fake_guarded(monkeypatch, FakeStream(), calls)
+    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
+    assert calls == [] and grabs.frames == []
+
+
+async def test_a_film_whose_guarded_fetch_is_rejected_is_refused(env, grabs, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=FILM)
+
+    class Reject:
+        def __init__(self, url, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            raise screens.UrlRejected("redirect to a private address")
+
+        async def __aexit__(self, *exc):
+            return None
+
+    monkeypatch.setattr(screens, "guarded_get", Reject)
+    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
+    assert grabs.frames == []
+
+
+def test_ffmpeg_gets_a_protocol_whitelist(monkeypatch):
+    seen = []
+    monkeypatch.setattr(screens.ffmpeg, "run", lambda args, **kw: seen.append(args))
+    for local, expected in ((True, "file"), (False, screens.REMOTE_PROTOCOLS)):
+        with pytest.raises(screens.FrameUnavailable):
+            screens.grab_frame("src", 1.0, 320, 5.0, local=local)
+        args = seen[-1]
+        assert args[args.index("-protocol_whitelist") + 1] == expected
+        assert args.index("-protocol_whitelist") < args.index("-i")
+
+
+async def test_concurrent_misses_share_one_grab_and_grabs_are_capped(env, monkeypatch):
+    import threading
+
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+    monkeypatch.setattr(screens, "youtube_stream", lambda cfg, vid: "https://s.example/v.mp4")
+    lock = threading.Lock()
+    state = {"runs": 0, "now": 0, "peak": 0}
+
+    def grab(source, position_s, width, timeout_s, *, local=False):
+        with lock:
+            state["runs"] += 1
+            state["now"] += 1
+            state["peak"] = max(state["peak"], state["now"])
+        time.sleep(0.2)
+        with lock:
+            state["now"] -= 1
+        return JPEG
+
+    monkeypatch.setattr(screens, "grab_frame", grab)
+    replies = await asyncio.gather(*(env.client.get("/v1/me/screen/frame") for _ in range(4)))
+    assert all(r.status_code == 200 for r in replies)
+    assert state["runs"] == 1
+    frames = env.svc.screen_frames
+    state.update(runs=0, peak=0)
+    keys = [f"k{i}" for i in range(5)]
+
+    async def make():
+        return await frames._grab("src", 0.0)
+
+    await asyncio.gather(*(frames._shared(k, make) for k in keys))
+    assert state["runs"] == 5 and state["peak"] <= env.cfg.screens.frame_max_concurrent
+
+
+async def test_the_youtube_gate_is_held_only_for_the_stream_lookup(env, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+    gate = env.svc.screen_frames.gate
+    inside = {"gate": False}
+    seen = {}
+    real_run = gate.run
+
+    async def run(fn, *args, **kwargs):
+        inside["gate"] = True
+        try:
+            return await real_run(fn, *args, **kwargs)
+        finally:
+            inside["gate"] = False
+
+    def stream(cfg, video_id):
+        seen["lookup_in_gate"] = inside["gate"]
+        return "https://s.example/v.mp4"
+
+    def grab(source, position_s, width, timeout_s, *, local=False):
+        seen["grab_in_gate"] = inside["gate"]
+        return JPEG
+
+    monkeypatch.setattr(gate, "run", run)
+    monkeypatch.setattr(screens, "youtube_stream", stream)
+    monkeypatch.setattr(screens, "grab_frame", grab)
+    assert (await env.client.get("/v1/me/screen/frame")).status_code == 200
+    assert seen == {"lookup_in_gate": True, "grab_in_gate": False}
 
 
 async def test_a_film_on_a_private_host_is_refused_without_the_allow_list(env, grabs):
@@ -422,11 +565,9 @@ async def test_asks_still_working_at_a_restart_are_queued_again(env, monkeypatch
         " VALUES('owner','d','fresh','working','{}',?,?)",
         [time.time(), time.time()],
     )
-    assert svc.screen_asks.requeue_stale() == 1
+    assert svc.screen_asks.requeue_stale() == 2
     assert svc.db.one("SELECT status FROM screen_asks WHERE id=?", [ask_id])["status"] == "queued"
-    assert (
-        svc.db.one("SELECT status FROM screen_asks WHERE question='fresh'")["status"] == "working"
-    )
+    assert svc.db.one("SELECT status FROM screen_asks WHERE question='fresh'")["status"] == "queued"
 
     monkeypatch.undo()
     monkeypatch.setattr(svc.screen_asks.llm, "chat", _chat("Answered after restart."))
@@ -458,3 +599,55 @@ async def test_the_one_done_when_path(env, grabs, monkeypatch):
     assert queued["status"] == "queued"
     done = await wait_for_status(env, queued["id"], "done")
     assert done["answer"].startswith("Done.")
+
+
+# ---- review fixes ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("field", ["position_s", "duration_s", "at"])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf"), 1e30, 10**400, -1])
+def test_state_refuses_non_finite_or_absurd_seconds(field, bad):
+    with pytest.raises(ScreenRefused) as err:
+        validate_state({"screen": "player", field: bad})
+    assert err.value.status == 400
+
+
+async def test_a_tv_posting_nan_or_infinity_gets_400(env):
+    _, client = await tv(env)
+    for raw in (
+        b'{"screen":"player","position_s":NaN}',
+        b'{"screen":"player","duration_s":Infinity}',
+    ):
+        resp = await client.post(
+            "/v1/device/screen", content=raw, headers={"content-type": "application/json"}
+        )
+        assert resp.status_code == 400 and "seconds" in resp.json()["error"]
+
+
+async def test_a_refusal_keeps_its_own_status_and_message(env):
+    _, client = await tv(env)
+    resp = await client.post("/v1/device/screen", json={"screen": "nowhere"})
+    assert resp.status_code == 400 and resp.json()["error"].startswith("screen must be one of")
+    env.cfg.screens.max_state_bytes = 1024
+    big = {
+        "screen": "other",
+        "title": "x" * 300,
+        "query": "y" * 300,
+        "visible": [{"video_id": "abcdefghijk", "title": "z" * 290} for _ in range(5)],
+    }
+    resp = await client.post("/v1/device/screen", json=big)
+    assert resp.status_code == 413 and resp.json()["error"] == "the screen state is too large"
+    resp = await client.post(
+        "/v1/device/screen", content=b"not json", headers={"content-type": "application/json"}
+    )
+    assert resp.status_code == 400 and resp.json()["error"] == "body must be JSON"
+
+
+async def test_a_non_string_device_is_a_400(env):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={"screen": "browse"})
+    for device in (5, ["a"], {"id": "a"}, True):
+        resp = await env.client.post("/v1/me/screen/ask", json={"question": "q", "device": device})
+        assert resp.status_code == 400
+    resp = await env.client.get("/v1/me/screen", params={"device": ""})
+    assert resp.status_code in (200, 404)

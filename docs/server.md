@@ -790,8 +790,8 @@ and nothing reads them while voice is off, so no database step is needed either 
 Plan: `ai/CONTRACT.md` ("Screen state, frame and asks"). A paired TV reports its screen (`POST /v1/device/screen`), the owner reads
 it with a long poll, gets a JPEG of what is on screen (`GET /v1/me/screen/frame`: a player or film frame, else the focused card's
 thumbnail) and asks about it as a durable task (`POST /v1/me/screen/ask`). A frame of a YouTube video goes through the same paced
-yt-dlp path as every YouTube request; a film frame reads only the film address that passes the film stream rule, and a redirect is
-refused. Config: `[screens]` (`max_state_bytes`, `history_keep`, `frame_width`, `frame_cache_mb`, `ask_timeout_s`, `ask_stale_s`,
+yt-dlp path as every YouTube request; a film frame downloads the first `frame_film_max_bytes` of the stream through the guarded client (pinned
+address, every redirect checked; playlists refused) and ffmpeg reads only that local file. Config: `[screens]` (`max_state_bytes`, `history_keep`, `frame_width`, `frame_cache_mb`, `frame_max_concurrent`, `frame_film_max_bytes`, `ask_timeout_s`,
 `ask_workers`, `ask_keep_days`; see `config.example.toml`). Tables `screen_state`, `screen_history` and `screen_asks` are
 `CREATE IF NOT EXISTS`: a rollback to the previous revision needs no database step. Asks still `working` at a restart are queued again.
 

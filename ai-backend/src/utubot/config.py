@@ -536,9 +536,12 @@ class ScreensConfig(BaseModel):
     # the position of a frame is rounded to this many seconds for the cache key
     frame_position_step_s: int = Field(5, ge=1)
     frame_timeout_s: float = Field(120.0, gt=0)
-    # an ask left `working` longer than this is queued again when the server starts
+    # at most this many frame grabs (ffmpeg runs) at once
+    frame_max_concurrent: int = Field(2, ge=1)
+    # a film frame is grabbed from the first this many bytes of the stream, downloaded to a scratch file
+    frame_film_max_bytes: int = Field(256 * 1024**2, ge=1024)
+    # an ask fails past this; every ask left `working` is queued again when the server starts
     ask_timeout_s: float = Field(300.0, gt=0)
-    ask_stale_s: float = Field(900.0, gt=0)
     ask_workers: int = Field(1, ge=1)
     ask_keep_days: int = Field(7, ge=1)
     ask_max_chars: int = Field(4000, ge=200)
