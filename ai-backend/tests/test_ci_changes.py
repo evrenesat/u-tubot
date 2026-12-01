@@ -50,6 +50,7 @@ def test_pipeline_file_runs_backend_app_and_extension_and_never_releases():
         extension=True,
         extension_release=False,
         realtime=True,
+        phone=True,
     )
 
 
@@ -61,6 +62,7 @@ def test_the_upstream_sync_workflow_is_a_pipeline_file():
         extension=True,
         extension_release=False,
         realtime=True,
+        phone=True,
     )
 
 
@@ -123,6 +125,7 @@ def test_a_zero_before_on_a_push_runs_everything(monkeypatch):
         extension=True,
         extension_release=False,
         realtime=True,
+        phone=True,
     )
 
 
@@ -155,6 +158,7 @@ def test_classifier_command_prints_the_outputs(tmp_path):
         "extension=true",
         "extension_release=false",
         "realtime=false",
+        "phone=false",
     ]
 
 
@@ -307,6 +311,7 @@ def test_an_unknown_file_list_runs_every_job_and_never_releases():
         extension=True,
         extension_release=False,
         realtime=True,
+        phone=True,
     )
     assert classify_or_everything(["extension/src/content/main.js"]) == classify_files(
         ["extension/src/content/main.js"]
@@ -362,6 +367,7 @@ def test_a_failed_listing_on_a_pull_request_runs_everything(tmp_path):
         "extension=true",
         "extension_release=false",
         "realtime=true",
+        "phone=true",
     ]
 
 
@@ -374,6 +380,7 @@ def test_a_failed_listing_on_a_push_still_decides_the_release(tmp_path):
         "extension=true",
         "extension_release=true",
         "realtime=true",
+        "phone=true",
     ]
 
 
@@ -394,6 +401,7 @@ def test_a_failed_listing_after_a_tag_still_releases(tmp_path):
         "extension=true",
         "extension_release=true",
         "realtime=true",
+        "phone=true",
     ]
 
 
@@ -430,3 +438,25 @@ def test_parity_matrix_rows_have_unique_stable_ids():
     assert ids
     assert len(ids) == len(set(ids))
     assert not [row_id for row_id in ids if row_id.isdigit()]
+
+
+def test_phone_app_files_run_only_the_phone_job_and_never_the_tv_app_or_a_release():
+    assert classify_files(
+        ["phone/app/src/main/java/dev/utubot/phone/MainActivity.kt"]
+    ) == Classification(
+        backend=False,
+        app=False,
+        release=False,
+        extension=False,
+        extension_release=False,
+        phone=True,
+    )
+
+
+def test_a_tv_app_file_does_not_run_the_phone_job():
+    assert (
+        classify_files(
+            ["common/src/main/java/com/liskovsoft/smartyoutubetv2/common/utubot/UtubotClient.java"]
+        ).phone
+        is False
+    )

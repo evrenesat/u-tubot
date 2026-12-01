@@ -1,0 +1,147 @@
+package dev.utubot.phone.net
+
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import okio.Buffer
+
+class UtubotApiTest {
+    private lateinit var server: MockWebServer
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    private fun api(token: String? = "utb_phone") = UtubotApi(server.url("/"), token)
+
+    @Test
+    fun pairPostsCodeAndDeviceNameAndReadsToken() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"token":"utb_abc","user":"owner"}"""))
+        val answer = api(token = null).pair("123456", "Phone")
+
+        assertEquals("utb_abc", answer.token)
+        assertEquals("owner", answer.user)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/v1/pair", request.requestUrl!!.encodedPath)
+        assertEquals("""{"code":"123456","device":"Phone"}""", request.body.readUtf8())
+        assertNull(request.headers["Authorization"])
+    }
+
+    @Test
+    fun screenSendsBearerTokenAndParsesState() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"title":"Film","kind":"player","position_s":62.5,"duration_s":5400,"playing":true,"extra":1}""",
+            ),
+        )
+        val state = api().screen(waitMs = 25_000)
+
+        assertEquals("Film", state.title)
+        assertEquals("player", state.kind)
+        assertEquals(62.5, state.positionS!!, 0.0)
+        assertEquals(5400.0, state.durationS!!, 0.0)
+        assertTrue(state.playing)
+        val request = server.takeRequest()
+        assertEquals("/v1/me/screen?wait_ms=25000", request.path)
+        assertEquals("Bearer utb_phone", request.headers["Authorization"])
+    }
+
+    @Test
+    fun frameIsNullWhenTheTvHasNoneYet() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"no frame"}"""))
+        assertNull(api().frame())
+    }
+
+    @Test
+    fun frameBytesAreReturnedAsIs() = runBlocking {
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+        server.enqueue(MockResponse().setBody(Buffer().write(png)))
+        assertEquals(png.toList(), api().frame()!!.toList())
+        assertEquals("/v1/me/screen/frame", server.takeRequest().requestUrl!!.encodedPath)
+    }
+
+    @Test
+    fun askPostsTheQuestionAndReadsTheId() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(202).setBody("""{"id":"a1","status":"queued"}"""))
+        val created = api().ask("")
+
+        assertEquals("a1", created.id)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/v1/me/screen/ask", request.requestUrl!!.encodedPath)
+        assertEquals("""{"question":""}""", request.body.readUtf8())
+    }
+
+    @Test
+    fun asksListsAnswersWithStatus() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"asks":[{"id":"a1","question":"","status":"done","answer":"**Film**","frame":true}]}""",
+            ),
+        )
+        val asks = api().asks()
+
+        assertEquals(1, asks.size)
+        assertEquals("done", asks[0].status)
+        assertEquals("**Film**", asks[0].answer)
+        assertTrue(asks[0].frame)
+    }
+
+    @Test
+    fun unauthorizedSaysToPairAgain() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}"""))
+        try {
+            api().screen()
+            fail("expected ApiException")
+        } catch (e: ApiException) {
+            assertEquals(401, e.status)
+            assertEquals("Not paired any more. Pair this phone again.", e.message)
+        }
+    }
+
+    @Test
+    fun serverErrorIsOneLine() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(500).setBody("{\"error\":\"boom\\nsecond line\"}"))
+        try {
+            api().asks()
+            fail("expected ApiException")
+        } catch (e: ApiException) {
+            assertEquals("boom", e.message)
+        }
+    }
+
+    @Test
+    fun badAnswerIsAnApiErrorNotACrash() = runBlocking {
+        server.enqueue(MockResponse().setBody("<html>"))
+        try {
+            api().asks()
+            fail("expected ApiException")
+        } catch (e: ApiException) {
+            assertEquals("Unexpected answer from the server", e.message)
+        }
+    }
+
+    @Test
+    fun parseBaseUrlAcceptsBareHostsAndRejectsEmpty() {
+        assertEquals("http://utubot.example.com/", UtubotApi.parseBaseUrl("utubot.example.com")!!.toString())
+        assertEquals("https://utubot.example.com/x", UtubotApi.parseBaseUrl(" https://utubot.example.com/x/ ")!!.toString())
+        assertEquals("http://127.0.0.1:8790/", UtubotApi.parseBaseUrl("127.0.0.1:8790")!!.toString())
+        assertNull(UtubotApi.parseBaseUrl("   "))
+        assertNull(UtubotApi.parseBaseUrl("http://"))
+    }
+}

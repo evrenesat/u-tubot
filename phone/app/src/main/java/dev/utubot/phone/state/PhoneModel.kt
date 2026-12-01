@@ -1,0 +1,160 @@
+package dev.utubot.phone.state
+
+import dev.utubot.phone.data.Pairing
+import dev.utubot.phone.model.Ask
+import dev.utubot.phone.model.ScreenState
+import dev.utubot.phone.net.ApiException
+import dev.utubot.phone.net.PhoneApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+data class PhoneUi(
+    val screen: ScreenState? = null,
+    val frame: ByteArray? = null,
+    val frameSerial: Int = 0,
+    val asks: List<Ask> = emptyList(),
+    val askFrames: Map<String, ByteArray> = emptyMap(),
+    val asking: Boolean = false,
+    val error: String? = null,
+)
+
+const val SCREEN_WAIT_MS = 25_000
+private const val ASK_POLL_MS = 3_000L
+
+class PhoneModel(
+    private val scope: CoroutineScope,
+    private val apiFor: (Pairing) -> PhoneApi,
+    private val now: () -> Long = { System.currentTimeMillis() },
+) {
+    private val state = MutableStateFlow(PhoneUi())
+    val ui: StateFlow<PhoneUi> = state.asStateFlow()
+
+    private var pairing: Pairing? = null
+    private var api: PhoneApi? = null
+    private var screenJob: Job? = null
+    private var askJob: Job? = null
+    private var lastFrameAt = 0L
+    private var lastScreen: ScreenState? = null
+
+    fun setAsks(saved: List<Ask>) {
+        state.value = state.value.copy(asks = mergeAsks(state.value.asks, saved))
+    }
+
+    fun connect(value: Pairing) {
+        pairing = value
+        api = apiFor(value)
+        state.value = PhoneUi(asks = state.value.asks)
+        lastScreen = null
+        lastFrameAt = 0L
+    }
+
+    fun disconnect() {
+        stop()
+        pairing = null
+        api = null
+        state.value = PhoneUi()
+    }
+
+        fun resume() {
+        if (api == null) return
+        if (screenJob?.isActive != true) screenJob = scope.launch { pollScreen() }
+        if (askJob?.isActive != true) askJob = scope.launch { pollAsks() }
+    }
+
+    fun pause() {
+        stop()
+    }
+
+    private fun stop() {
+        screenJob?.cancel()
+        askJob?.cancel()
+        screenJob = null
+        askJob = null
+    }
+
+    fun ask(question: String) {
+        val client = api ?: return
+        val text = question.trim()
+        scope.launch {
+            state.value = state.value.copy(asking = true, error = null)
+            try {
+                val created = client.ask(text)
+                val queued = Ask(id = created.id, question = text, status = created.status ?: "queued")
+                state.value = state.value.copy(asks = mergeAsks(state.value.asks, listOf(queued)))
+                if (askJob?.isActive != true) askJob = scope.launch { pollAsks() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                state.value = state.value.copy(error = errorLine(e))
+            } finally {
+                state.value = state.value.copy(asking = false)
+            }
+        }
+    }
+
+    private suspend fun pollScreen() {
+        var failures = 0
+        while (true) {
+            val client = api ?: return
+            try {
+                val screen = client.screen(waitMs = SCREEN_WAIT_MS)
+                failures = 0
+                val changed = screen != lastScreen
+                lastScreen = screen
+                state.value = state.value.copy(screen = screen, error = null)
+                if (shouldRefreshFrame(changed, screen.playing, now() - lastFrameAt)) refreshFrame(client)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failures++
+                state.value = state.value.copy(error = errorLine(e))
+                if (e is ApiException && e.status == 401) return
+                delay(backoffMs(failures))
+            }
+        }
+    }
+
+    private suspend fun refreshFrame(client: PhoneApi) {
+        lastFrameAt = now()
+        try {
+            val bytes = client.frame() ?: return
+            state.value = state.value.copy(frame = bytes, frameSerial = state.value.frameSerial + 1)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            state.value = state.value.copy(error = errorLine(e))
+        }
+    }
+
+    private suspend fun pollAsks() {
+        val client = api ?: return
+        while (true) {
+            try {
+                val fresh = client.asks()
+                val merged = mergeAsks(state.value.asks, fresh)
+                state.value = state.value.copy(asks = merged)
+                fetchAskFrames(client, fresh)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                state.value = state.value.copy(error = errorLine(e))
+            }
+            if (!hasOpenAsk(state.value.asks)) return
+            delay(ASK_POLL_MS)
+        }
+    }
+
+    private suspend fun fetchAskFrames(client: PhoneApi, asks: List<Ask>) {
+        for (ask in asks) {
+            if (!ask.frame || state.value.askFrames.containsKey(ask.id)) continue
+            val bytes = client.askFrame(ask.id) ?: continue
+            state.value = state.value.copy(askFrames = state.value.askFrames + (ask.id to bytes))
+        }
+    }
+}
