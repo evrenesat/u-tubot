@@ -6,6 +6,7 @@ import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
 
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
 import org.junit.Assume;
@@ -60,6 +61,30 @@ public class UtubotAppHooksTest {
 
         controller.pause().stop().destroy();
         assertEquals(0, badgesIn(activity));
+    }
+
+    public static final class ChannelsLauncherActivity extends Activity {
+    }
+
+    public static final class SearchResultsActivity extends Activity {
+    }
+
+    public static final class BrowseSectionActivity extends Activity {
+    }
+
+    public static final class SettingsDialogActivity extends Activity {
+    }
+
+    public static final class OtherActivity extends Activity {
+    }
+
+    @Test
+    public void screenKindOfNamesTheScreenByItsActivity() {
+        assertEquals(UtubotScreenState.CHANNEL, UtubotAppHooks.screenKindOf(new ChannelsLauncherActivity()));
+        assertEquals(UtubotScreenState.SEARCH, UtubotAppHooks.screenKindOf(new SearchResultsActivity()));
+        assertEquals(UtubotScreenState.BROWSE, UtubotAppHooks.screenKindOf(new BrowseSectionActivity()));
+        assertEquals(UtubotScreenState.SETTINGS, UtubotAppHooks.screenKindOf(new SettingsDialogActivity()));
+        assertEquals(UtubotScreenState.OTHER, UtubotAppHooks.screenKindOf(new OtherActivity()));
     }
 
     /**

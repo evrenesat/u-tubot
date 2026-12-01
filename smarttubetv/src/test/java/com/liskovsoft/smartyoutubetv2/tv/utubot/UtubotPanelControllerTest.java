@@ -12,6 +12,9 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxKind;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotOpenRequests;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenReporter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotUiHost;
 import com.liskovsoft.smartyoutubetv2.tv.R;
@@ -171,6 +174,22 @@ public class UtubotPanelControllerTest {
 
         assertEquals(View.VISIBLE, panel().getVisibility());
         assertSame(mFirstCard, focus());
+    }
+
+    @Test
+    public void theScreenShareGetsTheFocusedCardAndEveryCardOnScreen() {
+        resume();
+        mFirstCard.requestFocus();
+        idle(0);
+
+        UtubotScreenReporter.Snapshot snapshot = UtubotScreenShare.snapshot();
+        assertEquals("aaaaaaaaaaa", snapshot.focused.videoId);
+        List<String> ids = new ArrayList<>();
+        for (UtubotScreenState.Card card : snapshot.visible) {
+            ids.add(card.videoId);
+        }
+        assertTrue(ids.contains("aaaaaaaaaaa"));
+        assertTrue(ids.contains("bbbbbbbbbbb"));
     }
 
     @Test

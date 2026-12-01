@@ -107,12 +107,14 @@ def test_a_schema_two_client_also_gets_the_per_tv_keys(schema):
         "update_interval_minutes",
         "development_mode",
         "browse_refresh_minutes",
+        "screen_share",
     ]
 
 
 def test_every_key_brought_by_a_version_says_so(schema):
     for s in schema.doc["settings"]:
         assert 1 <= s["since"] <= schema.version, s["key"]
+    assert {s["key"] for s in schema.doc["settings"] if s["since"] == 3} == {"screen.share"}
     assert {s["key"] for s in schema.doc["settings"] if s["since"] == 2} == {
         "cuts.auto_trailer",
         "cuts.cuts_model",
