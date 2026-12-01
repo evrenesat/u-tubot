@@ -148,6 +148,13 @@ class _GuardedGet:
         self.resp: httpx.Response | None = None
 
     async def __aenter__(self) -> httpx.Response:
+        try:
+            return await self._open()
+        except BaseException:
+            await self.client.aclose()
+            raise
+
+    async def _open(self) -> httpx.Response:
         url = self.url
         for _ in range(self.max_redirects + 1):
             ip = await validate_url(url, self.allow_hosts, self.resolver)
