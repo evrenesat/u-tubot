@@ -26,6 +26,8 @@ import httpx
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
 from .llm import INTERACTIVE, LLMError, extract_json
+from .research_sessions import SessionStore
+from .research_speech import SpeechFailed, read_key, synthesize
 from .screens import (
     FrameCache,
     FrameUnavailable,
@@ -93,6 +95,17 @@ FAILED_TEXT = "the research could not be completed"
 TOO_LONG_TEXT = "the research took too long"
 MODEL_DOWN_TEXT = "the answer model did not respond"
 FALLBACK_KEY = "fallback"
+SPEECH_DIR = "research-speech"
+SPEECH_PENDING = "pending"
+SPEECH_READY = "ready"
+SPEECH_FAILED = "failed"
+SUMMARY_CHARS = 500
+DOCUMENT_KEY = "document"
+HERO_FRAME = "frame"
+HTML_RE = re.compile(r"<\s*[A-Za-z/!?]")
+MD_IMAGE_RE = re.compile(r"!\[([^\]\n]*)\]\(([^)\s]*)\)")
+HEADING_RE = re.compile(r"^#{1,6}\s")
+SECTION_HEADING = "## "
 CACHE_LOOKBACK = 5
 RESTARTED_TEXT = "Restarted after a server restart"
 FALLBACK_NOTE = "The answer could not be structured, so this is the plain text of it."
@@ -108,6 +121,10 @@ SINGLE_CUE_RE = re.compile(
     r"(?<!\w)(?:quickly|quick|fast|briefly|h[ıiIİ]zl[ıiIİ]|k[ıiIİ]saca)(?!\w)[\s,.;:!?-]*",
     re.IGNORECASE,
 )
+REASON_TOGGLE = "toggle"
+REASON_DEFAULT = "default"
+REASON_CUE = "cue:"
+CUE_STRIP = " ,;:!?.-"
 CUE_BEFORE = ",;:!?.-("
 CUE_AFTER = ",;:!?.-)"
 TITLE_JOINERS = frozenset({"and", "ve", "the", "&", "or", "of", "a", "an", "ile"})
@@ -133,7 +150,10 @@ VISION_SYSTEM = (
 WRITE_SYSTEM = (
     "You answer a viewer's question about what is on their TV, for a phone screen. Use only the context, the frame"
     " description and the numbered sources; say so when they do not tell. Reply with JSON only, no prose:\n"
-    '{"spoken":"1-3 plain sentences to read aloud, no markdown, no links","blocks":[...]}\n'
+    '{"spoken":"...","blocks":[...],"document":{...}}\n'
+    "spoken is what a friendly, knowledgeable person would say out loud to a friend who asked: 2 to 4 natural"
+    " sentences with a varied rhythm, warm and lively, in the language of the question. No lists, no markdown, no"
+    " citation markers, no URLs, no spelled-out symbols; write numbers and years the way they are spoken.\n"
     "Block types, in the order they should be shown (all optional):\n"
     '{"type":"text","markdown":"short paragraphs; **bold**, lists and [1] citations allowed"}\n'
     '{"type":"heading","text":"..."}\n'
@@ -146,12 +166,19 @@ WRITE_SYSTEM = (
     '{"type":"timeline","items":[{"t":"1:13","label":"..."}]}\n'
     '{"type":"quote","text":"...","source_url":"<source url>"}\n'
     '{"type":"table","columns":["..."],"rows":[["..."]]}\n'
+    'document: {"title":"...","subtitle":"one line","hero_image":"<one of the listed image urls, or the word frame>",'
+    '"markdown":"..."} is the long-form article the viewer reads on a page. {document_style} Markdown only: a short lead'
+    " paragraph, then sections with ## headings (for example What you're seeing, Background, Key facts as a table or"
+    " list, People or places involved, Why it matters, Related to watch next; use the ones that fit), [n] citations,"
+    " pictures only as ![caption](<listed image url>), never HTML.\n"
     "Rules: every fact from outside the screen context cites its source in the text as [n], where n is the position of"
     " the source in your links block, and there is one links block with the sources you cited. Use only urls from the"
     " list below, copied exactly. Never put HTML in any field. Answer in the language of the question. {style}"
 )
 QUICK_STYLE = "Be brief: one short text block, at most one card or image."
 ACCURATE_STYLE = "Be thorough but compact: lead with the answer, then the useful detail."
+QUICK_DOCUMENT_STYLE = "Write 120 to 300 words."
+ACCURATE_DOCUMENT_STYLE = "Write 400 to 900 words."
 REPAIR_NOTE = "Your reply broke the schema. Problems:\n{problems}\nReply again with the corrected JSON only, same content."
 
 
@@ -184,9 +211,16 @@ def _single_cue_spans(text: str) -> list[tuple[int, int]]:
 def detect_mode(question: str, mode: str) -> tuple[str, str]:
     """The mode and the question to research. `auto` is quick when the question asks for speed (the cue is
     removed from the text), else accurate; a named mode is kept as asked."""
+    resolved, text, _reason = resolve_mode(question, mode)
+    return resolved, text
+
+
+def resolve_mode(question: str, mode: str) -> tuple[str, str, str]:
+    """`(mode, question, reason)`; the reason is `toggle` (the mode was named), `cue:<words>` (a speed cue in
+    the question) or `default`."""
     text = " ".join(question.split())
     if mode != AUTO:
-        return mode, text
+        return mode, text, REASON_TOGGLE
     spans = [(m.start(), m.end()) for m in MULTI_CUE_RE.finditer(text)]
     spans += [
         single
@@ -194,10 +228,11 @@ def detect_mode(question: str, mode: str) -> tuple[str, str]:
         if not any(single[0] < end and start < single[1] for start, end in spans)
     ]
     if not spans:
-        return ACCURATE, text
+        return ACCURATE, text, REASON_DEFAULT
+    cues = [text[start:end].strip(CUE_STRIP).lower() for start, end in sorted(set(spans))]
     for start, end in sorted(set(spans), reverse=True):
         text = text[:start] + " " + text[end:]
-    return QUICK, " ".join(text.split()).strip(" ,.;:-")
+    return QUICK, " ".join(text.split()).strip(" ,.;:-"), REASON_CUE + ", ".join(cues)
 
 
 def is_visual(question: str) -> bool:
@@ -281,7 +316,9 @@ def wikipedia_summary_url(url: str) -> str | None:
         return None
     if not path.startswith(WIKI_PATH_PREFIX) or len(path) == len(WIKI_PATH_PREFIX):
         return None
-    return WIKI_SUMMARY_URL.format(host=host, title=path[len(WIKI_PATH_PREFIX) :])
+    return WIKI_SUMMARY_URL.format(
+        host=host, title=path[len(WIKI_PATH_PREFIX) :].replace("/", "%2F")
+    )
 
 
 def site_of(url: str) -> str:
@@ -447,7 +484,7 @@ def _text(value: Any, limit: int) -> str | None:
 
 
 def validate_answer(
-    doc: Any, cfg: ResearchConfig, found: Found
+    doc: Any, cfg: ResearchConfig, found: Found, question: str = "", strict_document: bool = True
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """`(answer, [])` for a valid reply, else `(None, problems)`. Only known keys are kept; urls must come from
     the sources and images the writer was given; citations must point at a links item."""
@@ -492,7 +529,107 @@ def validate_answer(
     if spoken is None:
         first = next((b["markdown"] for b in blocks if b["type"] == "text"), "")
         spoken = speakable(first, cfg.spoken_max_chars)
-    return {"spoken": spoken[: cfg.spoken_max_chars], "blocks": blocks}, []
+    answer = {"spoken": spoken[: cfg.spoken_max_chars], "blocks": blocks}
+    document, doc_problems = validate_document(doc.get(DOCUMENT_KEY), cfg, found, link_count)
+    if document is None:
+        if strict_document:
+            return None, doc_problems
+        document = document_from_blocks(answer, found, question)
+    answer[DOCUMENT_KEY] = document
+    return answer, []
+
+
+def validate_document(
+    raw: Any, cfg: ResearchConfig, found: Found, link_count: int
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """`(document, [])` for a valid article, else `(None, problems)`: no raw HTML, citations that have a links
+    item, pictures only from the task's images, a hero picture from the same set or the frame."""
+    if not isinstance(raw, dict):
+        return None, ["document must be an object with title, subtitle, hero_image and markdown"]
+    problems: list[str] = []
+    markdown = raw.get("markdown")
+    if not isinstance(markdown, str) or not markdown.strip():
+        return None, ["document.markdown must be a non-empty string"]
+    markdown = markdown.strip()
+    if len(markdown) > cfg.document_max_chars:
+        problems.append(f"document.markdown must be at most {cfg.document_max_chars} characters")
+    if HTML_RE.search(markdown):
+        problems.append("document.markdown must not contain HTML")
+    for number in sorted({int(n) for n in CITATION_RE.findall(MD_IMAGE_RE.sub("", markdown))}):
+        if not 1 <= number <= link_count:
+            problems.append(f"document citation [{number}] has no links item")
+    allowed = found.image_urls()
+    for _caption, url in MD_IMAGE_RE.findall(markdown):
+        if norm_url(url) not in allowed:
+            problems.append("document pictures must be one of the listed image urls")
+            break
+    title = _text(raw.get("title"), TITLE_MAX_CHARS)
+    if title is None:
+        problems.append("document.title must be a non-empty string")
+    subtitle = _text(raw.get("subtitle"), cfg.document_subtitle_max_chars) or ""
+    hero = raw.get("hero_image")
+    if isinstance(hero, str) and hero.strip() and hero.strip() != HERO_FRAME:
+        hero = hero.strip()
+        match = next((u for u in found.images if norm_url(u) == norm_url(hero)), None)
+        if match is None:
+            problems.append("document.hero_image must be a listed image url or the word frame")
+        hero = match
+    elif hero in (None, "", HERO_FRAME):
+        hero = hero or None
+    else:
+        problems.append("document.hero_image must be a listed image url or the word frame")
+        hero = None
+    if problems:
+        return None, problems
+    return {
+        "title": title,
+        "subtitle": subtitle,
+        "hero_image": hero,
+        "markdown": markdown,
+    }, []
+
+
+def _table_markdown(columns: list[str], rows: list[list[str]]) -> str:
+    cell = lambda v: str(v).replace("|", "/").replace("\n", " ")  # noqa: E731
+    lines = ["| " + " | ".join(cell(c) for c in columns) + " |", "|" + " --- |" * len(columns)]
+    lines += ["| " + " | ".join(cell(c) for c in row) + " |" for row in rows]
+    return "\n".join(lines)
+
+
+def document_from_blocks(answer: dict[str, Any], found: Found, question: str) -> dict[str, Any]:
+    """An article assembled from validated blocks (the sources stay in the links block)."""
+    parts: list[str] = []
+    title = question
+    for block in answer["blocks"]:
+        kind = block["type"]
+        if kind == "text":
+            parts.append(block["markdown"])
+        elif kind == "heading":
+            parts.append(SECTION_HEADING + block["text"])
+        elif kind == "card":
+            title = block["title"] if title == question and block.get("title") else title
+            lines = [SECTION_HEADING + block["title"]]
+            if block.get("subtitle"):
+                lines.append(block["subtitle"])
+            if block.get("facts"):
+                lines.append(_table_markdown(["Fact", "Value"], [list(f) for f in block["facts"]]))
+            parts.append("\n\n".join(lines))
+        elif kind == "image":
+            parts.append(f"![{block.get('caption') or ''}]({block['url']})")
+        elif kind == "table":
+            parts.append(_table_markdown(block["columns"], block["rows"]))
+        elif kind == "timeline":
+            parts.append("\n".join(f"- **{i['t']}** {i['label']}" for i in block["items"]))
+        elif kind == "quote":
+            parts.append("> " + block["text"].replace("\n", "\n> "))
+    markdown = "\n\n".join(parts)
+    hero = first_image(answer) or (HERO_FRAME if not found.images else next(iter(found.images)))
+    return {
+        "title": (title or DEFAULT_QUESTION)[:TITLE_MAX_CHARS],
+        "subtitle": "",
+        "hero_image": hero,
+        "markdown": markdown,
+    }
 
 
 def speakable(markdown: str, limit: int) -> str:
@@ -660,7 +797,9 @@ def _validate_block(
     return {"type": "table", "columns": cols, "rows": body}
 
 
-def fallback_answer(raw: str | None, found: Found, cfg: ResearchConfig) -> dict[str, Any]:
+def fallback_answer(
+    raw: str | None, found: Found, cfg: ResearchConfig, question: str = ""
+) -> dict[str, Any]:
     """One text block from whatever the model wrote, with the sources that were read listed under it."""
     text = (raw or "").strip()
     try:
@@ -692,11 +831,10 @@ def fallback_answer(raw: str | None, found: Found, cfg: ResearchConfig) -> dict[
                 ],
             }
         )
-    return {
-        "spoken": speakable(text, cfg.spoken_max_chars),
-        "blocks": blocks,
-        FALLBACK_KEY: True,
-    }
+    answer = {"spoken": speakable(text, cfg.spoken_max_chars), "blocks": blocks}
+    answer[DOCUMENT_KEY] = document_from_blocks(answer, found, question)
+    answer[FALLBACK_KEY] = True
+    return answer
 
 
 def first_image(answer: dict[str, Any] | None) -> str | None:
@@ -722,7 +860,19 @@ def proxied(url: str | None) -> str:
     return IMAGE_ROUTE + quote(url, safe="") if url else ""
 
 
-def client_answer(answer: dict[str, Any] | None) -> dict[str, Any] | None:
+def client_document(document: dict[str, Any], frame_url: str | None) -> dict[str, Any]:
+    """The document as clients get it: the hero and every picture in the Markdown go through the proxy route."""
+    hero = document.get("hero_image")
+    hero_url = (frame_url if hero == HERO_FRAME else proxied(hero)) if hero else None
+    markdown = MD_IMAGE_RE.sub(
+        lambda m: f"![{m.group(1)}]({proxied(m.group(2))})", document["markdown"]
+    )
+    return {**document, "hero_image": hero_url or None, "markdown": markdown}
+
+
+def client_answer(
+    answer: dict[str, Any] | None, frame_url: str | None = None
+) -> dict[str, Any] | None:
     """The answer as clients get it: every image address is the backend's own proxy route."""
     if answer is None:
         return None
@@ -734,7 +884,10 @@ def client_answer(answer: dict[str, Any] | None) -> dict[str, Any] | None:
         elif block["type"] == "card":
             block["image"] = proxied(block.get("image"))
         blocks.append(block)
-    return {"spoken": answer["spoken"], "blocks": blocks}
+    out: dict[str, Any] = {"spoken": answer["spoken"], "blocks": blocks}
+    if answer.get(DOCUMENT_KEY):
+        out[DOCUMENT_KEY] = client_document(answer[DOCUMENT_KEY], frame_url)
+    return out
 
 
 # ---- the service ---------------------------------------------------------------------------------------
@@ -759,15 +912,35 @@ class ResearchService:
         self.user_providers, self.llm = user_providers, llm
         self.screens, self.frames, self.transcripts = screens, frames, transcripts
         self.clock, self.transport, self.resolver = clock, transport, resolver
+        self.speech_transport: httpx.AsyncBaseTransport | None = None
         self.images = FrameCache(cfg.research.image_cache_mb * 1024 * 1024)
+        self.sessions = SessionStore(db, clock)
         self._tasks: list[asyncio.Task] = []
+        self._speech_jobs: set[asyncio.Task] = set()
         self._queue: asyncio.Queue[int] | None = None
         self._changed = asyncio.Event()
 
     # -- tasks
 
-    def submit(self, user: str, question: str, mode: str, device: str | None) -> dict[str, str]:
+    def submit(
+        self,
+        user: str,
+        question: str,
+        mode: str,
+        device: str | None,
+        parent_id: int | None = None,
+        session_id: int | None = None,
+    ) -> dict[str, str]:
         rc = self.cfg.research
+        parent = None
+        if parent_id is not None:
+            parent = self.db.one(
+                "SELECT id, session_id FROM research_tasks WHERE id=? AND user=?", [parent_id, user]
+            )
+            if parent is None or parent["session_id"] is None:
+                raise ResearchRefused(404, "no such research to follow up")
+            if session_id is not None and session_id != int(parent["session_id"]):
+                raise ResearchRefused(400, "the follow-up belongs to another session")
         if mode not in MODES:
             raise ResearchRefused(400, "mode must be auto, quick or accurate")
         if len(question) > rc.question_max_chars:
@@ -778,14 +951,16 @@ class ResearchService:
         )
         if active and int(active["n"]) >= rc.max_active:
             raise ResearchRefused(429, MAX_ACTIVE_ERROR)
-        resolved, text = detect_mode(question, mode)
+        resolved, text, reason = resolve_mode(question, mode)
         text = text or DEFAULT_QUESTION
         latest = self.screens.latest(user, device)
         state = (latest or {}).get("state") or {}
         now = self.clock()
+        session = int(parent["session_id"]) if parent else self.sessions.join(user, state, now)
+        key = cache_key(text, state, resolved, rc.position_bucket_s)
         task_id = self.db.execute_id(
-            "INSERT INTO research_tasks(user,device_id,question,mode,status,screen,cache_key,created_at,updated_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO research_tasks(user,device_id,question,mode,status,screen,cache_key,created_at,updated_at,"
+            "mode_reason,raw_question,session_id,parent_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 user,
                 (latest or {}).get("device"),
@@ -793,15 +968,26 @@ class ResearchService:
                 resolved,
                 QUEUED,
                 json.dumps(state, separators=(",", ":"), ensure_ascii=False),
-                cache_key(text, state, resolved, rc.position_bucket_s),
+                key + (f":p{parent_id}" if parent_id is not None else ""),
                 now,
                 now,
+                reason,
+                question[: rc.question_max_chars],
+                session,
+                parent_id,
             ],
         )
+        self.sessions.touch(session, now)
         if self._queue is not None:
             self._queue.put_nowait(task_id)
         self._notify()
-        return {"id": str(task_id), "mode": resolved, "status": QUEUED}
+        return {
+            "id": str(task_id),
+            "mode": resolved,
+            "status": QUEUED,
+            "mode_reason": reason,
+            "session_id": str(session),
+        }
 
     def _notify(self) -> None:
         event, self._changed = self._changed, asyncio.Event()
@@ -842,11 +1028,17 @@ class ResearchService:
             for table in ("research_steps", "research_urls"):
                 self.db.execute(f"DELETE FROM {table} WHERE task_id=?", [task_id])
             self.db.execute("DELETE FROM research_tasks WHERE id=?", [task_id])
+            self._speech_path(task_id).unlink(missing_ok=True)
+        self.db.execute(
+            "DELETE FROM research_sessions WHERE id NOT IN"
+            " (SELECT session_id FROM research_tasks WHERE session_id IS NOT NULL)"
+        )
 
     def start(self) -> None:
         if self._queue is not None:
             return
         self.prune()
+        self.sessions.backfill()
         self.requeue_stale()
         self._queue = asyncio.Queue()
         for row in self.db.all(
@@ -860,7 +1052,10 @@ class ResearchService:
     async def stop(self) -> None:
         for task in self._tasks:
             task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        jobs = list(self._speech_jobs)
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*self._tasks, *jobs, return_exceptions=True)
         self._tasks.clear()
         self._queue = None
 
@@ -914,6 +1109,7 @@ class ResearchService:
             answer=json.dumps(answer, ensure_ascii=False),
             finished_at=self.clock(),
         )
+        self._start_speech(task_id, answer["spoken"])
 
     def _bind(self, user: UserConfig):
         try:
@@ -950,7 +1146,89 @@ class ResearchService:
             cached=1,
             finished_at=self.clock(),
         )
+        self._start_speech(task_id, json.loads(earlier["answer"])["spoken"])
         return True
+
+    # -- the spoken answer
+
+    def _speech_path(self, task_id: int):
+        return self.cfg.data_dir / SPEECH_DIR / f"{task_id}.mp3"
+
+    def _start_speech(self, task_id: int, spoken: str) -> None:
+        """Make the audio of the answer in the background; the answer is already readable."""
+        rc = self.cfg.research
+        if not rc.tts_enabled or not spoken.strip() or self._queue is None:
+            return
+        self._set(task_id, DONE, speech_state=SPEECH_PENDING)
+        job = asyncio.create_task(self._speak(task_id, spoken[: rc.tts_max_chars]))
+        self._speech_jobs.add(job)
+        job.add_done_callback(self._speech_jobs.discard)
+
+    async def _speak(self, task_id: int, spoken: str) -> None:
+        rc = self.cfg.research
+        try:
+            audio = await synthesize(
+                spoken,
+                url=rc.tts_url,
+                model=rc.tts_model,
+                voice=rc.tts_voice,
+                speed=rc.tts_speed,
+                key=read_key(rc.tts_key_file),
+                timeout_s=rc.tts_timeout_s,
+                sentence_max=rc.tts_sentence_max_chars,
+                retry_wait_s=rc.tts_retry_wait_s,
+                transport=self.speech_transport,
+            )
+            path = self._speech_path(task_id)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(audio)
+            self._set(task_id, DONE, speech_state=SPEECH_READY)
+        except asyncio.CancelledError:
+            raise
+        except SpeechFailed as exc:
+            log.warning("the spoken answer could not be made: %s", exc)
+            self._set(task_id, DONE, speech_state=SPEECH_FAILED)
+        except Exception as exc:
+            log.warning("the spoken answer could not be stored: %s", type(exc).__name__)
+            self._set(task_id, DONE, speech_state=SPEECH_FAILED)
+
+    def speech_of(self, user: str, task_id: int) -> bytes | None:
+        row = self.db.one(
+            "SELECT speech_state FROM research_tasks WHERE id=? AND user=?", [task_id, user]
+        )
+        if row is None or row["speech_state"] != SPEECH_READY:
+            return None
+        try:
+            return self._speech_path(task_id).read_bytes()
+        except OSError:
+            return None
+
+    # -- conversation
+
+    def conversation(self, row) -> str:
+        """The questions and answers this one follows (oldest first), for the writer and the planner."""
+        rc = self.cfg.research
+        chain: list[str] = []
+        parent, seen = row["parent_id"], set()
+        while parent is not None and parent not in seen and len(chain) < rc.followup_depth:
+            seen.add(parent)
+            earlier = self.db.one(
+                "SELECT id,parent_id,question,answer FROM research_tasks WHERE id=? AND user=?",
+                [parent, row["user"]],
+            )
+            if earlier is None:
+                break
+            answer = json.loads(earlier["answer"]) if earlier["answer"] else {}
+            document = (answer.get("document") or {}).get("markdown") or ""
+            chain.append(
+                f"Q: {earlier['question']}\nA: {answer.get('spoken') or '(no answer)'}"
+                + (f"\nArticle: {' '.join(document.split())[:SUMMARY_CHARS]}" if document else "")
+            )
+            parent = earlier["parent_id"]
+        if not chain:
+            return ""
+        text = "\n\n".join(reversed(chain))
+        return "Earlier in this conversation:\n" + text[-rc.followup_context_chars :]
 
     # -- the pipeline
 
@@ -958,7 +1236,10 @@ class ResearchService:
         rc = self.cfg.research
         state = json.loads(row["screen"])
         question, quick = row["question"], row["mode"] == QUICK
-        context = self._context(task_id, state)
+        context = self._context(task_id, state, row["raw_question"])
+        earlier = self.conversation(row)
+        if earlier:
+            context = f"{context}\n\n{earlier}"
         description = None
         if _has_picture(state) and (not quick or is_visual(question)):
             description = await self._vision(task_id, state, question)
@@ -971,7 +1252,7 @@ class ResearchService:
         self._remember_urls(user.name, task_id, found, answer)
         return answer
 
-    def _context(self, task_id: int, state: dict[str, Any]) -> str:
+    def _context(self, task_id: int, state: dict[str, Any], raw: str | None = None) -> str:
         rc = self.cfg.research
         lines: list[str] = []
         if state:
@@ -999,7 +1280,7 @@ class ResearchService:
             if around:
                 lines.append("Transcript near the position:\n" + around)
         text = "\n".join(lines)[: rc.context_max_chars] or "The TV has reported nothing."
-        self.step(task_id, STEP_CONTEXT, _context_step(state))
+        self.step(task_id, STEP_CONTEXT, _context_step(state, raw))
         return text
 
     def _transcript_near(self, state: dict[str, Any]) -> str:
@@ -1254,7 +1535,9 @@ class ResearchService:
         )
         model = (rc.quick_model if quick else rc.accurate_model) or None
         self.step(task_id, STEP_WRITE, "Writing the answer")
-        system = WRITE_SYSTEM.replace("{style}", QUICK_STYLE if quick else ACCURATE_STYLE)
+        system = WRITE_SYSTEM.replace("{style}", QUICK_STYLE if quick else ACCURATE_STYLE).replace(
+            "{document_style}", QUICK_DOCUMENT_STYLE if quick else ACCURATE_DOCUMENT_STYLE
+        )
         messages = [
             {"role": "system", "content": system},
             {"role": "user", "content": _write_prompt(question, context, description, found)},
@@ -1274,7 +1557,9 @@ class ResearchService:
                     raise ResearchFailed(MODEL_DOWN_TEXT) from None
                 break
             try:
-                answer, problems = validate_answer(extract_json(raw), rc, found)
+                answer, problems = validate_answer(
+                    extract_json(raw), rc, found, question, strict_document=attempt == 0
+                )
             except ValueError:
                 answer, problems = None, ["the reply was not valid JSON"]
             except (TypeError, AttributeError, KeyError):
@@ -1293,7 +1578,7 @@ class ResearchService:
                         ),
                     },
                 ]
-        return fallback_answer(raw, found, rc)
+        return fallback_answer(raw, found, rc, question)
 
     def _remember_urls(self, user: str, task_id: int, found: Found, answer: dict[str, Any]) -> None:
         """The image addresses the proxy may fetch for this user: those the writer saw, and those in the answer."""
@@ -1328,7 +1613,13 @@ class ResearchService:
                 {"seq": s["seq"], "kind": s["kind"], "text": s["text"], "at": float(s["at"])}
                 for s in steps
             ],
-            "answer": client_answer(answer),
+            "answer": client_answer(
+                answer, FRAME_ROUTE.format(id=row["id"]) if row["has_frame"] else None
+            ),
+            "mode_reason": row["mode_reason"] or REASON_DEFAULT,
+            "session_id": str(row["session_id"]) if row["session_id"] is not None else None,
+            "parent_id": str(row["parent_id"]) if row["parent_id"] is not None else None,
+            "speech": row["speech_state"] or "none",
             "screen": public_state(json.loads(row["screen"])),
             "frame_url": FRAME_ROUTE.format(id=row["id"]) if row["has_frame"] else None,
             "created_at": float(row["created_at"]),
@@ -1338,14 +1629,15 @@ class ResearchService:
 
     def one(self, user: str, task_id: int):
         return self.db.one(
-            "SELECT id,question,mode,status,screen,answer,error,cached,created_at,finished_at,"
+            "SELECT id,user,question,mode,mode_reason,session_id,parent_id,speech_state,status,screen,answer,error,cached,"
+            "created_at,finished_at,"
             "frame IS NOT NULL AS has_frame FROM research_tasks WHERE id=? AND user=?",
             [task_id, user],
         )
 
     def history(self, user: str, limit: int, before: int | None) -> list[dict[str, Any]]:
         rows = self.db.all(
-            "SELECT id,question,mode,status,answer,created_at FROM research_tasks"
+            "SELECT id,question,mode,status,answer,created_at,session_id FROM research_tasks"
             " WHERE user=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",
             [user, before, before or 0, limit],
         )
@@ -1358,6 +1650,7 @@ class ResearchService:
                     "question": row["question"],
                     "mode": row["mode"],
                     "status": row["status"],
+                    "session_id": str(row["session_id"]) if row["session_id"] is not None else None,
                     "image": proxied(first_image(answer)) or None,
                     "spoken": (answer or {}).get("spoken"),
                     "created_at": float(row["created_at"]),
@@ -1440,11 +1733,12 @@ def _has_picture(state: dict[str, Any]) -> bool:
     )
 
 
-def _context_step(state: dict[str, Any]) -> str:
+def _context_step(state: dict[str, Any], raw: str | None = None) -> str:
+    asked = f'Asked: "{raw[: SHORT_MAX_CHARS * 2]}". ' if raw else ""
     if not state:
-        return "The TV has reported nothing; answering from the question alone"
+        return asked + "The TV has reported nothing; answering from the question alone"
     title = state.get("title") or (state.get("film") or {}).get("name") or state.get("screen")
-    return f"On screen: {title}"
+    return f"{asked}On screen: {title}"
 
 
 def _write_prompt(question: str, context: str, description: str | None, found: Found) -> str:

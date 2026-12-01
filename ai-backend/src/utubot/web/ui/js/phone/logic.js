@@ -3,6 +3,7 @@
 export const QUICK = "quick";
 export const ACCURATE = "accurate";
 export const AUTO = "auto";
+export const DEFAULT_QUESTION = "What am I seeing?";
 
 // The same cues as the backend (`research.detect_mode`); the backend is the judge, this only decides which toggle
 // value to send so a typed cue wins over the toggle. Several-word cues count anywhere; a bare word only at the start
@@ -111,4 +112,59 @@ export function mayReload(storage, now) {
   } catch {
     return false;
   }
+}
+
+// ---- routes, theme, document meta -------------------------------------------------------------------
+
+export const THEMES = ["auto", "light", "dark"];
+
+// `?theme=auto|light|dark` of the page address; anything else is auto.
+export function themeFromSearch(search) {
+  try {
+    const value = new URLSearchParams(search || "").get("theme");
+    return THEMES.includes(value) ? value : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+// The scheme the page shows for a theme choice and the device's current preference.
+export function effectiveTheme(theme, prefersDark) {
+  if (theme === "light" || theme === "dark") return theme;
+  return prefersDark ? "dark" : "light";
+}
+
+export const THEME_COLOR = { dark: "#090b10", light: "#f4f6fb" };
+
+// `#/r/<id>` is a research document, `#/s/<id>` a session (the thread of one video); anything else is home.
+export function parseRoute(hash) {
+  const m = /^#\/([rs])\/(\d{1,12})\/?$/.exec(String(hash || ""));
+  if (!m) return { view: "home", id: null };
+  return { view: m[1] === "r" ? "doc" : "session", id: m[2] };
+}
+
+export function sessionHash(id) {
+  return "#/s/" + encodeURIComponent(id);
+}
+
+export function plural(n, one, many) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+export function docHash(id) {
+  return "#/r/" + encodeURIComponent(id);
+}
+
+// "Quick, because you said 'be quick'" from the mode and the backend's `mode_reason`.
+export function modeReasonText(mode, reason) {
+  const name = mode === QUICK ? "Quick" : "Accurate";
+  const value = String(reason || "default");
+  if (value.startsWith("cue:")) return `${name}, because you said '${value.slice(4)}'`;
+  if (value === "toggle") return `${name}, because you chose ${name}`;
+  return `${name} by default`;
+}
+
+export function initials(site) {
+  const word = String(site || "").replace(/^www\./, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return (word.slice(0, 1) || "?").toUpperCase();
 }

@@ -197,7 +197,7 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 CSRF_HEADER = "x-csrf-token"
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; manifest-src 'self';"
-    " img-src 'self' data: https://i.ytimg.com; "
+    " img-src 'self' data: https://i.ytimg.com; media-src 'self'; "
     "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; "
     "frame-ancestors 'none'"
 )

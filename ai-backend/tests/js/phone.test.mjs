@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import "./dom-stub.mjs";
 import { renderBlocks, linksOf } from "../../src/utubot/web/ui/js/phone/blocks.js";
 import { install, speak, hasVoice, currentVoiceState } from "../../src/utubot/web/ui/js/phone/bridge.js";
-import { clock, externalHref, hasSpeedCue, mayReload, modeToSend, progress, stateLine, suggestions, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { galleryImages, inlineImages, renderArticle, renderSources } from "../../src/utubot/web/ui/js/phone/article.js";
 import { renderMarkdown } from "../../src/utubot/web/ui/js/phone/markdown.js";
 
 function* walk(node) {
@@ -134,4 +135,86 @@ test("a 401 reloads the page at most once a minute", () => {
   assert.equal(mayReload(storage, 1_030_000), false);
   assert.equal(mayReload(storage, 1_061_000), true);
   assert.equal(mayReload({ getItem() { throw new Error("blocked"); } }, 5), false);
+});
+
+test("the theme comes from the page address: auto by default, light or dark forced, anything else auto", () => {
+  assert.equal(themeFromSearch(""), "auto");
+  assert.equal(themeFromSearch("?theme=dark"), "dark");
+  assert.equal(themeFromSearch("?x=1&theme=light"), "light");
+  assert.equal(themeFromSearch("?theme=auto"), "auto");
+  for (const bad of ["?theme=purple", "?theme=", "?THEME=dark", undefined, null]) assert.equal(themeFromSearch(bad), "auto");
+  assert.equal(effectiveTheme("auto", true), "dark");
+  assert.equal(effectiveTheme("auto", false), "light");
+  assert.equal(effectiveTheme("light", true), "light");
+  assert.equal(effectiveTheme("dark", false), "dark");
+});
+
+test("hash routes: documents, sessions, anything else is home", () => {
+  assert.deepEqual(parseRoute("#/r/42"), { view: "doc", id: "42" });
+  assert.deepEqual(parseRoute("#/r/42/"), { view: "doc", id: "42" });
+  assert.deepEqual(parseRoute("#/s/7"), { view: "session", id: "7" });
+  for (const bad of ["", "#", "#/r/", "#/r/abc", "#/r/1/2", "#/x/1", undefined]) assert.equal(parseRoute(bad).view, "home");
+  assert.equal(docHash("42"), "#/r/42");
+  assert.equal(sessionHash("7"), "#/s/7");
+  assert.equal(plural(1, "question", "questions"), "1 question");
+  assert.equal(plural(3, "question", "questions"), "3 questions");
+});
+
+test("the mode reason says how the mode was chosen", () => {
+  assert.equal(modeReasonText("quick", "cue:be quick"), "Quick, because you said 'be quick'");
+  assert.equal(modeReasonText("quick", "toggle"), "Quick, because you chose Quick");
+  assert.equal(modeReasonText("accurate", "default"), "Accurate by default");
+  assert.equal(modeReasonText("accurate", undefined), "Accurate by default");
+  assert.equal(initials("www.bbc.co.uk"), "B");
+  assert.equal(initials(""), "?");
+});
+
+test("the article renders headings, tables, quotes, lists and citation chips from text nodes only", () => {
+  const links = [{ title: "A", url: "https://a.example/x", site: "a.example" }];
+  const cited = [];
+  const md = [
+    "Lead with <b>raw</b> html [1].",
+    "",
+    "## Key facts",
+    "",
+    "| Fact | Value |",
+    "| --- | --- |",
+    "| Opened | 1932 |",
+    "",
+    "> A quote [1]",
+    "",
+    "- one",
+    "- two [9]",
+    "",
+    "### Small",
+    "",
+    "![cap](/v1/me/research/image?u=https%3A%2F%2Fi.example%2Fa.png)",
+    "![evil](https://evil.example/a.png)",
+  ].join("\n");
+  const nodes = renderArticle(md, { links, cite: (n) => { cited.push(n); return { tagName: "SUP", children: [], textContent: String(n) }; } });
+  const flat = all(nodes);
+  assert.deepEqual(tags(nodes, "H2").map((n) => n.textContent), ["Key facts"]);
+  assert.equal(tags(nodes, "H3").length, 1);
+  assert.equal(tags(nodes, "TABLE").length, 1);
+  assert.deepEqual(tags(nodes, "TH").map((n) => n.textContent), ["Fact", "Value"]);
+  assert.equal(tags(nodes, "BLOCKQUOTE").length, 1);
+  assert.equal(tags(nodes, "LI").length, 2);
+  assert.deepEqual(cited, [1, 1]);
+  const imgs = tags(nodes, "IMG");
+  assert.equal(imgs.length, 1);
+  assert.ok(imgs[0].attributes.src.startsWith("/v1/me/research/image?u="));
+  assert.ok(flat.every((n) => n.tagName !== "B"));
+  assert.ok(text(nodes).includes("<b>raw</b>"));
+});
+
+test("sources are a numbered list with initials, and the gallery skips what the article already shows", () => {
+  const src = renderSources([{ title: "Story", url: "https://news.example/s", site: "news.example" }, { title: "Bad", url: "javascript:alert(1)", site: "x" }]);
+  assert.equal(tags(src, "LI").length, 2);
+  assert.deepEqual(tags(src, "LI").map((n) => n.attributes.id), ["src-1", "src-2"]);
+  assert.equal(tags(src, "A").length, 1);
+  assert.equal(renderSources([]), null);
+  const p = (n) => "/v1/me/research/image?u=" + n;
+  const answer = { blocks: [{ type: "image", url: p("a"), caption: "A" }, { type: "card", title: "C", image: p("b") }, { type: "image", url: p("a") }, { type: "image", url: "https://evil/x.png" }] };
+  assert.deepEqual(galleryImages(answer, [p("b")]).map((g) => g.url), [p("a")]);
+  assert.deepEqual(inlineImages("x ![c](" + p("z") + ") y"), [p("z")]);
 });
