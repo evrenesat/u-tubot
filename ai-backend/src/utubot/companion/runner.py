@@ -213,7 +213,7 @@ class CompanionRunner:
         )
 
     async def due_questions(self, now: float) -> None:
-        tasks = self.db_waiting_owner_due(now)
+        tasks = self.store.waiting_owner_due(now)
         for task in tasks:
             user = task["user"]
             task_id = task["task_id"]
@@ -225,24 +225,18 @@ class CompanionRunner:
             continue_after = question["default_option"] is not None
             step_after = self._step_after(task["skill"])
             if not step_after:
-                self.store.set_question_defaulted(question["id"], question["answer"])
+                self.store.set_question_defaulted(question["id"], question["default_option"])
                 self.store.apply_trigger(
                     user, task_id, TriggerEvent(m.EventName.QUESTION_DEFAULTED, {"continue": False}),
                     self.store.spec_for(task_id), now,
                 )
                 continue
-            self.store.set_question_defaulted(question["id"], question["answer"])
+            self.store.set_question_defaulted(question["id"], question["default_option"])
             self.store.apply_trigger(
                 user, task_id,
                 TriggerEvent(m.EventName.QUESTION_DEFAULTED, {"continue": continue_after, "step": step_after}),
                 self.store.spec_for(task_id), now,
             )
-
-    def db_waiting_owner_due(self, now: float) -> list[dict[str, Any]]:
-        return self.store.db.all(
-            "SELECT * FROM companion_tasks WHERE status='open' AND next_kind='waiting_owner' AND next_at<=? ORDER BY next_at",
-            [now],
-        )
 
     def _step_after(self, skill_id: str) -> str | None:
         skill = self.registry.get(skill_id)

@@ -262,14 +262,28 @@ class CompanionStore:
 
     def list_runnable(self, now: float) -> list[dict[str, Any]]:
         """Tasks the runner should act on now: a step to run, or a wait whose deadline has passed."""
-        return self.db.all(
-            "SELECT * FROM companion_tasks WHERE status='open' AND ("
-            "  next_kind='run' OR "
-            "  (next_kind='scheduled' AND next_at<=?) OR "
-            "  (next_kind='waiting_device' AND next_at<=?)) "
-            "ORDER BY created_at LIMIT 100",
-            [now, now],
-        )
+        return [
+            self._task_row(r)
+            for r in self.db.all(
+                "SELECT * FROM companion_tasks WHERE status='open' AND ("
+                "  next_kind='run' OR "
+                "  (next_kind='scheduled' AND next_at<=?) OR "
+                "  (next_kind='waiting_device' AND next_at<=?)) "
+                "ORDER BY created_at LIMIT 100",
+                [now, now],
+            )
+        ]
+
+    def waiting_owner_due(self, now: float) -> list[dict[str, Any]]:
+        """Open tasks waiting on an owner answer whose deadline has passed, in due order."""
+        return [
+            self._task_row(r)
+            for r in self.db.all(
+                "SELECT * FROM companion_tasks WHERE status='open' AND next_kind='waiting_owner' AND next_at<=? "
+                "ORDER BY next_at",
+                [now],
+            )
+        ]
 
     def list_tasks(self, user: str, open_only: bool, limit: int) -> list[dict[str, Any]]:
         where = "user=? AND status='open'" if open_only else "user=?"
@@ -504,6 +518,7 @@ class CompanionStore:
     def _task_row(self, row: Any) -> dict[str, Any]:
         return {
             "task_id": row["id"],
+            "user": row["user"],
             "skill": row["skill"],
             "status": row["status"],
             "next_kind": row["next_kind"],
