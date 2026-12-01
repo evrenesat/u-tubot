@@ -119,6 +119,40 @@ public class UtubotScreenStateTest {
     }
 
     @Test
+    public void aQueryLongerThanTheBackendLimitIsClipped() throws Exception {
+        StringBuilder query = new StringBuilder();
+
+        for (int i = 0; i < 301; i++) {
+            query.append('a');
+        }
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.SEARCH, query.toString(), null, new ArrayList<>(), null, 1);
+
+        assertEquals(300, doc.getString("query").length());
+    }
+
+    @Test
+    public void aVisibleCardWithoutAYouTubeIdIsDropped() throws Exception {
+        List<UtubotScreenState.Card> visible = new ArrayList<>();
+        visible.add(new UtubotScreenState.Card("tt0111161", "a film", null));
+        visible.add(card(0));
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, visible, null, 1);
+
+        JSONArray cards = doc.getJSONArray("visible");
+        assertEquals(1, cards.length());
+        assertEquals("vid00000000", cards.getJSONObject(0).getString("video_id"));
+    }
+
+    @Test
+    public void aFocusedCardWithoutAYouTubeIdIsDropped() throws Exception {
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, new UtubotScreenState.Card("tt0111161", "a film", null),
+                new ArrayList<>(), null, 1);
+
+        assertFalse(doc.has("focused"));
+    }
+
+    @Test
     public void theShareOffDocumentIsOnlyTheOtherScreen() throws Exception {
         JSONObject off = UtubotScreenState.off();
 

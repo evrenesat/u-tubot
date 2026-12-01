@@ -62,7 +62,19 @@ public final class UtubotScreenShare {
     }
 
     /**
-     * A screen came up: the browse, search, channel, player, film or settings kind. The search text is kept only on a search screen
+     * The player started or stopped through the reporter this process already has (no call to create one: the screen facts have no
+     * context here). A no-op until the reporter exists.
+     */
+    static void setPlaying(boolean playing) {
+        UtubotScreenReporter reporter = sReporter;
+        if (reporter != null) {
+            reporter.setPlaying(playing);
+        }
+    }
+
+    /**
+     * A screen came up: the browse, search, channel, player, film or settings kind. The search text is kept only on a search screen;
+     * leaving a player or a film clears its playback and stops its heartbeat, since those belong to the player, not the screen
      */
     public static void setScreen(String screen) {
         sScreen = screen;
@@ -73,6 +85,13 @@ public final class UtubotScreenShare {
 
         sFocused = null;
         sVisible = Collections.emptyList();
+
+        // Leaving a player or a film: its facts and the heartbeat belong to it, not to the screen that replaces it
+        if (!UtubotScreenState.PLAYER.equals(screen) && !UtubotScreenState.FILM.equals(screen)) {
+            setPlayback(null, null);
+            setPlaying(false);
+        }
+
         changed();
     }
 
@@ -148,6 +167,8 @@ public final class UtubotScreenShare {
     }
 
     public static UtubotScreenReporter.Snapshot snapshot() {
-        return new UtubotScreenReporter.Snapshot(sScreen, sQuery, sFocused, sVisible, sPlayback);
+        // The query is for a search screen: keep it, but send it only while one is up (it may be set before the screen is)
+        String query = UtubotScreenState.SEARCH.equals(sScreen) ? sQuery : null;
+        return new UtubotScreenReporter.Snapshot(sScreen, query, sFocused, sVisible, sPlayback);
     }
 }

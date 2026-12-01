@@ -109,15 +109,6 @@ public final class UtubotScreenReporter {
         changed();
     }
 
-    /**
-     * Stops every send that is scheduled (the app goes away or the reporter is no longer used)
-     */
-    public void stop() {
-        mScheduler.remove(mSend);
-        mScheduler.remove(mHeartbeat);
-        mIsPlaying = false;
-    }
-
     private void beat() {
         if (!mIsPlaying) {
             return;

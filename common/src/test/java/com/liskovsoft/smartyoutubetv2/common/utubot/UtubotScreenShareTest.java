@@ -15,6 +15,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -118,5 +119,36 @@ public class UtubotScreenShareTest {
 
         UtubotScreenShare.setPlayback(null, null);
         assertFalse(UtubotScreenShare.isFilmPlaying());
+    }
+
+    @Test
+    public void leavingThePlayerClearsThePlayback() {
+        UtubotScreenShare.setScreen(UtubotScreenState.PLAYER);
+        UtubotScreenShare.setPlayback(new UtubotScreenState.Playback("abcdefghijk", "T", 5, 100, false, null), null);
+        assertNotNull(UtubotScreenShare.snapshot().playback);
+
+        UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
+
+        assertNull(UtubotScreenShare.snapshot().playback);
+    }
+
+    @Test
+    public void aFilmStaysUntilTheFilmScreenLeaves() {
+        UtubotFilmPlay film = new UtubotFilmPlay("tt0111161", "movie", "tt0111161", "The Film", null, 0, 0,
+                "https://stream.example/a.mkv", "a.mkv", 0, 0);
+        UtubotScreenShare.setScreen(UtubotScreenState.FILM);
+        UtubotScreenShare.setPlayback(new UtubotScreenState.Playback(null, null, 5, 100, false, film), null);
+
+        UtubotScreenShare.setScreen(UtubotScreenState.FILM);
+        assertNotNull(UtubotScreenShare.snapshot().playback);
+    }
+
+    @Test
+    public void aQueryTypedBeforeTheSearchScreenIsKeptOnIt() {
+        UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
+        UtubotScreenShare.setQuery("lo-fi");
+
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+        assertEquals("lo-fi", UtubotScreenShare.snapshot().query);
     }
 }

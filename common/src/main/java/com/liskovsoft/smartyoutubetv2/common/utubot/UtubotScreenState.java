@@ -7,6 +7,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * The document this TV reports as {@code POST /v1/device/screen} (ai/CONTRACT.md, "Screen state, frame and asks"): what is on screen,
@@ -21,6 +22,12 @@ public final class UtubotScreenState {
     public static final String SETTINGS = "settings";
     public static final String OTHER = "other";
     public static final int VISIBLE_MAX = 30;
+
+    /** The longest a query, a title or a film name may be: the backend refuses the whole state over a longer text field */
+    public static final int TEXT_MAX = 300;
+
+    /** The youtube video id form the backend accepts; a card whose id is not this is not reported on the screen list */
+    private static final Pattern YOUTUBE_ID = Pattern.compile("^[A-Za-z0-9_-]{11}$");
 
     /** A card on screen: its video id and title, the thumbnail when it is known */
     public static final class Card {
@@ -93,10 +100,10 @@ public final class UtubotScreenState {
 
         try {
             doc.put("screen", screen);
-            putText(doc, "query", query);
+            putLimitedText(doc, "query", query);
             doc.put("at", atS);
 
-            if (focused != null && !focused.videoId.isEmpty()) {
+            if (focused != null && isYouTubeId(focused.videoId)) {
                 doc.put("focused", card(focused, true));
             }
 
@@ -107,7 +114,7 @@ public final class UtubotScreenState {
                     break;
                 }
 
-                if (!card.videoId.isEmpty()) {
+                if (isYouTubeId(card.videoId)) {
                     cards.put(card(card, false));
                 }
             }
@@ -128,12 +135,12 @@ public final class UtubotScreenState {
         if (playback.film != null) {
             JSONObject film = new JSONObject();
             film.put("id", playback.film.videoId());
-            putText(film, "name", playback.film.displayTitle());
+            putLimitedText(film, "name", playback.film.displayTitle());
             putText(film, "stream_url", playback.film.streamUrl);
             doc.put("film", film);
         } else {
             putText(doc, "video_id", playback.videoId);
-            putText(doc, "title", playback.title);
+            putLimitedText(doc, "title", playback.title);
         }
 
         doc.put("position_s", playback.positionS);
@@ -157,5 +164,19 @@ public final class UtubotScreenState {
         if (value != null && !value.isEmpty()) {
             doc.put(key, value);
         }
+    }
+
+    /** A text the backend bounds to {@link #TEXT_MAX}: clip it so one long field does not refuse the whole state */
+    private static void putLimitedText(JSONObject doc, String key, @Nullable String value) throws JSONException {
+        if (value == null || value.isEmpty()) {
+            return;
+        }
+
+        doc.put(key, value.length() > TEXT_MAX ? value.substring(0, TEXT_MAX) : value);
+    }
+
+    /** The youtube id form the backend accepts; a card without it is not a video on screen, so it is left off the list */
+    private static boolean isYouTubeId(String id) {
+        return id != null && YOUTUBE_ID.matcher(id).matches();
     }
 }
