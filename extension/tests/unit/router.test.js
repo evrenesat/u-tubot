@@ -183,7 +183,7 @@ test("a settings version change on the server asks the summaries again", async (
   assert.equal(summaryCalls(fake), 3);
 });
 
-test("a re-focus of a cached summary after the settings window sends no backend request at all", async (t) => {
+test("a re-focus of a cached summary after the settings window makes no summary request", async (t) => {
   const storage = memory();
   prepared(storage);
   const fake = fakeFetch({ status: "ready", text: "T" }, 3);
@@ -191,13 +191,34 @@ test("a re-focus of a cached summary after the settings window sends no backend 
   const start = Date.now();
   t.mock.method(Date, "now", () => start);
   await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
-  assert.equal(fake.calls.length, 2);
+  assert.equal(summaryCalls(fake), 1);
 
   t.mock.method(Date, "now", () => start + 61000);
   const answer = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
 
+  // The cached answer is drawn at once. Past the throttle the settings version is re-read (a /v1/me, not a summary), but the
+  // version did not move, so the cache is kept and no summary request is made.
   assert.equal(answer.status, "ready");
-  assert.equal(fake.calls.length, 2);
+  assert.equal(summaryCalls(fake), 1);
+});
+
+test("a re-focus after a settings version move asks the summary again", async (t) => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" }, 3);
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const start = Date.now();
+  t.mock.method(Date, "now", () => start);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  assert.equal(summaryCalls(fake), 1);
+
+  fake.settingsVersion = 4;
+  t.mock.method(Date, "now", () => start + 61000);
+  const answer = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  // A version move clears the cache on the re-focus, so the cached (old-language) answer is not served: the backend is asked again.
+  assert.equal(answer.status, "ready");
+  assert.equal(summaryCalls(fake), 2);
 });
 
 test("a failed settings read keeps the cached summary", async (t) => {
@@ -254,6 +275,32 @@ test("a settings version that did not move keeps the summaries", async () => {
   assert.equal(summaryCalls(fake), 2);
   await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
   assert.equal(summaryCalls(fake), 2);
+});
+
+test("a ready summary that is a transcript state is not cached", async (t) => {
+  const storage = memory();
+  prepared(storage);
+  let phase = 0;
+  const fake = { calls: [], settingsVersion: 1 };
+  fake.fetchImpl = async (url) => {
+    fake.calls.push(url);
+    const isSummary = new URL(url).pathname.endsWith("/summary");
+    const body = isSummary
+      ? (phase++ === 0 ? { status: "ready", text: "T", transcript_status: "delayed" } : { status: "ready", text: "T" })
+      : { user: "emu", features: {}, settings_version: 1 };
+    const payload = JSON.stringify(body);
+    return { ok: true, status: 200, text: async () => payload, arrayBuffer: async () => new TextEncoder().encode(payload) };
+  };
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+
+  const first = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  const second = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  // The first answer is ready but a transcript state, so it is not kept (the TV's SummaryCache rejects it too): the re-focus
+  // is a miss and the backend is asked again.
+  assert.equal(first.status, "ready");
+  assert.equal(second.status, "ready");
+  assert.equal(fake.calls.filter((call) => new URL(call).pathname.endsWith("/summary")).length, 2);
 });
 
 test("a prompt default change clears the summaries", async () => {

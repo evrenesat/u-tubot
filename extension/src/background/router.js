@@ -8,6 +8,7 @@ import { clearSessionCaches, createCache, MAX_CAPTIONS, MAX_SUMMARIES, setOpenRe
 import { readSettings, writeSettings, applySetupDefaults, NETWORK_SLACK_MS, MAX_WAIT_MS } from "./settings.js";
 import { SetupError, MAX_SETUP_BYTES, parseSetup, requireUrl, originOf } from "./setup.js";
 import { checkMessage } from "../shared/messages.js";
+import { isReadySummary } from "../shared/models.js";
 
 const KEYS = {
   backend: "utubot.backend",
@@ -37,8 +38,8 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
   /**
    * The user's settings changed on the server (the summary model or language, or a prompt): a summary kept under the old
-   * settings is asked again. The settings version is read at most once per SETTINGS_CHECK_MS, and only on a summary miss,
-   * so a cached answer is drawn with no backend call at all. A failed read keeps the cache: the miss goes on to the backend.
+   * settings is asked again. The settings version is read at most once per SETTINGS_CHECK_MS, on a summary request (a hit
+   * or a miss), so a re-focus within that window makes no backend call. A failed read keeps the cache: the miss goes on to the backend.
    */
   async function forgetSummariesOnSettingsChange(client) {
     const policy = createCache(storage, "summaryPolicy", 1);
@@ -226,16 +227,22 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
           await cache.deleteWhere((entryKey) => entryKey.startsWith(`${payload.video_id}|`));
         }
 
+        // The user's settings changed on the server (the summary model, language or a prompt): a summary kept under the old
+        // settings is asked again. Consult the throttled settings version before drawing a cached answer, so a re-focus after a
+        // change does not serve stale text. The read is at most once per SETTINGS_CHECK_MS (a re-focus inside that window makes no
+        // backend call); a version move clears the cache, so the entry below is re-read.
+        await forgetSummariesOnSettingsChange(client);
         const cached = payload.retry === true ? null : await cache.get(key);
 
         if (cached?.status === "ready") {
           return cached;
         }
 
-        await forgetSummariesOnSettingsChange(client);
         const answer = await client.summary(payload.video_id, payload.prompt, payload.meta, payload.wait_ms ?? SUMMARY_WAIT_MS);
 
-        if (answer.status === "ready") {
+        // Store only what the TV keeps: a ready answer that is not a transcript state. The TV's SummaryCache rejects a ready
+        // answer that carries a transient transcript_status, so both clients cache the same set.
+        if (isReadySummary(answer)) {
           await cache.set(key, answer);
         }
 
