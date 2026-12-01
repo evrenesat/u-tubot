@@ -1,0 +1,1136 @@
+"""One watch-along session: the persona, the viewer's playhead and what the persona has been told so far.
+
+`tick` is the loop body: read the playhead, move `seen_until_s`, release scheduled remarks, feed captions and a frame
+into the context, and, when the gate allows, decide whether to say something. Everything the persona says comes from
+`ContextStore.visible` (the spoiler rule) or from the append-only prefix built from the same rows."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+from dataclasses import dataclass
+from typing import Any
+
+from ..llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
+from ..research import ResearchRefused
+from ..screens import FrameUnavailable
+from ..youtube import YoutubeError
+from .budget import ROLE_TALKER, ROLE_WATCHER
+from .commands import LESS, MORE, QUIET, session_command
+from .context import (
+    KIND_CAPTION,
+    KIND_DIGEST,
+    KIND_FACT,
+    KIND_KEY_MOMENT,
+    KIND_SCENE,
+    SOURCE_CAPTIONS,
+    SOURCE_FRAME,
+    clock,
+    line_of,
+    skipped_note,
+)
+from .deps import Deps
+from .engine import BudgetExceeded, EngineBusy
+from .gate import decide_gate, threshold
+from .prefix import BOUNDARY, LOG_HEADER, Prefix
+from .probe import choose_strategy
+from .prompts import (
+    ANSWER_TAIL,
+    DECISION_TAIL,
+    FRAME_SYSTEM,
+    REPAIR_TAIL,
+    REWRITE_TAIL,
+    RULES,
+    render_traits,
+)
+from .schedule import find_gap, speech_duration_s
+from .store import (
+    DROP_BELOW,
+    DROP_LATE,
+    KIND_ANSWER,
+    KIND_NOTE,
+    KIND_QUESTION,
+    KIND_REMARK,
+    KIND_RESEARCH,
+    ROLE_PERSONA,
+    ROLE_VIEWER,
+    SPEECH_FAILED,
+    SPEECH_NONE,
+    SPEECH_PENDING,
+    SPEECH_READY,
+    STATE_DROPPED,
+    STATE_RELEASED,
+    STATE_SCHEDULED,
+    STATE_SHOWN,
+    STATE_TEXT,
+)
+
+log = logging.getLogger("utubot.watchalong")
+
+WATCHING, QUIET_STATE, OFF = "watching", "quiet", "off"
+DEPTH_LISTEN, DEPTH_GLANCE = "listen", "glance"
+LIVE, PREWATCH = "live", "prewatch"
+FRAME_STATE_SCREEN = "player"
+INTEREST_MAX = 1.0
+NOTE_MAX = 120
+RECENT_REMARKS = 3
+TALK_DELTA_LIMIT = 100
+FRAME_PROMPT = "Describe this picture."
+NO_NOTES = "(nothing has happened yet)"
+SPOKEN_FORMS = {
+    QUIET: "Okay, I will keep quiet.",
+    MORE: "Okay, I will say more.",
+    LESS: "Okay, I will say less.",
+}
+PURPOSE_DECISION, PURPOSE_ANSWER, PURPOSE_FRAME, PURPOSE_PRIME, PURPOSE_REWRITE = (
+    "decision",
+    "answer",
+    "frame",
+    "prime",
+    "rewrite",
+)
+PRIME_TAIL = "Reply with one word: ok"
+
+
+@dataclass(frozen=True)
+class Playhead:
+    video_id: str
+    position_s: float
+    reported_s: float
+    paused: bool
+    rev: int
+    received_at: float
+    duration_s: float | None
+    title: str
+
+
+def parse_json_object(text: str) -> dict[str, Any] | None:
+    try:
+        doc = extract_json(text)
+    except ValueError:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def clean_say(value: Any, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())[:limit]
+
+
+def optional_text(value: Any, limit: int) -> str | None:
+    text = clean_say(value, limit)
+    return text or None
+
+
+class WatchSession:
+    def __init__(self, deps: Deps, row: Any, persona: dict[str, Any]):
+        self.d = deps
+        self.id: str = row["id"]
+        self.user: str = row["user"]
+        self.device_id: str | None = row["device_id"]
+        self.persona = persona
+        self.persona_version: int = int(row["persona_version"])
+        self.state: str = row["state"]
+        self.depth_setting: str = row["depth"]
+        self.strategy_setting: str = row["strategy"]
+        self.strategy_used: str = row["strategy_used"] or LIVE
+        self.strategy_reason: str = row["strategy_reason"]
+        self.frame_s: int = int(row["frame_s"])
+        self.talk_delta: int = int(row["talk_delta"])
+        self.bias: float = float(row["threshold_bias"])
+        self.quiet_until: float | None = row["quiet_until"]
+        self.subject_key: str = row["subject_key"]
+        self.video_id: str = row["video_id"]
+        self.seen_until_s: float = float(row["seen_until_s"])
+        self.skipped: list[list[float]] = json.loads(row["skipped_json"])
+        self.roles: dict[str, str] = json.loads(row["roles_json"])
+        self.started_at: float = float(row["started_at"])
+        self.alive = True
+        # runtime
+        self.title = ""
+        self.duration_s: float | None = None
+        self.prefix: Prefix | None = None
+        self.position_s = self.seen_until_s
+        self.paused = False
+        self.have_tv = False
+        self.last_rev: int | None = None
+        self.last_reported: tuple[float, float] | None = None
+        self.fed_until_s = self.seen_until_s
+        self.new_chars = 0
+        self.last_frame_s: float | None = None
+        self.last_decision_s: float | None = None
+        self.last_remark_s: float | None = None
+        self.last_prime_chars = 0
+        self.last_seen_tv_at = self.d.now()
+        self.decision_running = False
+        self.vision_failures = 0
+        self.vision_off = False
+        self.depth_note = ""
+        self.gate_reason: str | None = None
+        self._segments: list[tuple[float, float, str]] | None = None
+        self._segments_checked: float = -math.inf
+        self._fed_index: int | None = None
+        self._tasks: set[asyncio.Task] = set()
+        self._talker = asyncio.Lock()
+        self._probe_task: asyncio.Task | None = None
+        self._prewatch_task: asyncio.Task | None = None
+        self._ask_tasks: set[asyncio.Task] = set()
+        self.prewatch: Any = None
+
+    # -- persistence
+
+    def save(self) -> None:
+        self.d.db.execute(
+            "UPDATE room_sessions SET persona_version=?,state=?,depth=?,strategy=?,strategy_used=?,"
+            "strategy_reason=?,frame_s=?,talk_delta=?,threshold_bias=?,quiet_until=?,subject_key=?,video_id=?,"
+            "seen_until_s=?,skipped_json=?,roles_json=?,ended_at=? WHERE id=?",
+            [
+                self.persona_version,
+                self.state,
+                self.depth_setting,
+                self.strategy_setting,
+                self.strategy_used,
+                self.strategy_reason,
+                self.frame_s,
+                self.talk_delta,
+                self.bias,
+                self.quiet_until,
+                self.subject_key,
+                self.video_id,
+                self.seen_until_s,
+                json.dumps(self.skipped),
+                json.dumps(self.roles),
+                None if self.alive else self.d.now(),
+                self.id,
+            ],
+        )
+
+    # -- the pieces of a session
+
+    @property
+    def wa(self):
+        return self.d.cfg.watchalong
+
+    def effective_depth(self) -> str:
+        """What the session looks at now: the chosen depth, one level lower while the engine is busy or the
+        hour's picture time is used, and `listen` when no picture model answers."""
+        settings = self.d.settings.get(self.user)
+        wanted = self.depth_setting or self.persona["depth"] or settings["depth"]
+        if wanted == DEPTH_LISTEN:
+            return DEPTH_LISTEN
+        if self.vision_off:
+            self.depth_note = "pictures are off: no picture model answered"
+            return DEPTH_LISTEN
+        if self.d.engine.busy(self.user):
+            self.depth_note = "pictures paused: the engine is busy"
+            return DEPTH_LISTEN
+        if not self.d.budget.allows(self.user, ROLE_WATCHER):
+            self.depth_note = "pictures paused: this hour's picture time is used"
+            return DEPTH_LISTEN
+        self.depth_note = ""
+        return DEPTH_GLANCE
+
+    def frame_interval_s(self) -> int:
+        settings = self.d.settings.get(self.user)
+        return self.frame_s or self.persona["frame_s"] or int(settings["frame_s"])
+
+    def system_text(self) -> str:
+        p = self.persona
+        parts = [p["system_prompt"], render_traits(p["traits"]), RULES]
+        if p["language"] != "en":
+            parts.append(f"Speak in the language with code {p['language']}.")
+        title = self.title or "(unknown)"
+        length = f", {clock(self.duration_s)} long" if self.duration_s else ""
+        parts.append(f"The video is titled: {json.dumps(title, ensure_ascii=False)}{length}.")
+        return "\n\n".join(x for x in parts if x)
+
+    def new_prefix(self) -> Prefix:
+        return Prefix(self.system_text(), self.wa.chars_per_token, self.wa.prefix_max_tokens)
+
+    def segments(self) -> list[tuple[float, float, str]]:
+        """Timed transcript lines of the video, from the cache only (looked at again after `caption_retry_s`)."""
+        now = self.d.now()
+        if self._segments is None and now - self._segments_checked >= self.wa.caption_retry_s:
+            self._segments_checked = now
+            found = self.d.transcripts.cached(self.video_id) if self.video_id else None
+            if found is not None and found.segments:
+                self._segments = sorted(
+                    ((float(s), max(float(e), float(s)), str(t)) for s, e, t in found.segments),
+                    key=lambda seg: seg[0],
+                )
+        return self._segments or []
+
+    def timings(self) -> list[tuple[float, float]]:
+        return [(s, e) for s, e, _ in self.segments()]
+
+    # -- playhead
+
+    def playhead(self) -> Playhead | None:
+        latest = self.d.screens.latest(self.user, self.device_id)
+        if latest is None:
+            return None
+        state = latest["state"]
+        video = state.get("video_id")
+        if state.get("screen") != FRAME_STATE_SCREEN or not video:
+            return None
+        paused = bool(state.get("paused"))
+        reported = float(state.get("position_s") or 0.0)
+        age = min(float(latest["age_s"]), self.wa.extrapolate_max_s)
+        position = reported if paused else reported + age
+        duration = state.get("duration_s")
+        if duration:
+            position = min(position, float(duration))
+        received = self.d.screens.clock() - float(latest["age_s"])
+        return Playhead(
+            video,
+            position,
+            reported,
+            paused,
+            int(latest["rev"]),
+            received,
+            float(duration) if duration else None,
+            str(state.get("title") or ""),
+        )
+
+    def _new_subject(self, ph: Playhead) -> None:
+        self.video_id = ph.video_id
+        self.subject_key = f"video:{ph.video_id}"
+        self.title = ph.title
+        self.duration_s = ph.duration_s
+        self.skipped = []
+        self._segments = None
+        self._segments_checked = -math.inf
+        self._fed_index = None
+        self.last_reported = None
+        self.last_rev = None
+        self.seen_until_s = ph.position_s
+        self.fed_until_s = max(0.0, ph.position_s - self.wa.epoch_keep_s)
+        self.last_frame_s = None
+        self.last_decision_s = None
+        self.last_remark_s = None
+        self.new_chars = 0
+        self.prefix = self.new_prefix()
+        if ph.position_s > self.wa.epoch_keep_s:
+            self.prefix.append(0.0, "(you joined while the video was already playing)")
+        self._cancel(self._prewatch_task)
+        self._prewatch_task = None
+        self.strategy_used, self.strategy_reason = LIVE, ""
+        self.save()
+
+    def _restore_prefix(self) -> None:
+        """After a restart: the log is rebuilt from the stored notes (a new epoch, one planned cache miss)."""
+        self.prefix = self.new_prefix()
+        keep_from = max(0.0, self.seen_until_s - self.wa.epoch_keep_s)
+        for item in self.visible(kinds=[KIND_CAPTION, KIND_SCENE], since_s=keep_from):
+            self.prefix.append(item.start_s, line_of(item))
+        self.fed_until_s = self.seen_until_s
+        self._fed_index = None
+
+    def _advance(self, ph: Playhead) -> None:
+        """Move what the viewer has seen. A forward seek marks the skipped part: the persona did not watch it."""
+        wa = self.wa
+        if ph.rev != self.last_rev:
+            if self.last_reported is not None:
+                prev_pos, prev_at = self.last_reported
+                expected = (
+                    prev_pos if self.paused else prev_pos + max(0.0, ph.received_at - prev_at)
+                )
+                if ph.reported_s - expected > wa.seek_jump_s:
+                    self.skipped.append([self.seen_until_s, ph.reported_s])
+                    self.seen_until_s = ph.reported_s
+                    self.fed_until_s = ph.reported_s
+                    self._fed_index = None
+            self.last_rev = ph.rev
+            self.last_reported = (ph.reported_s, ph.received_at)
+        self.paused = ph.paused
+        self.position_s = ph.position_s
+        if ph.position_s > self.seen_until_s:
+            self.seen_until_s = ph.position_s
+
+    # -- the loop body
+
+    async def tick(self) -> None:
+        if not self.alive or self.state == OFF:
+            return
+        now = self.d.now()
+        if self.state == QUIET_STATE and self.quiet_until is not None and now >= self.quiet_until:
+            self.state, self.quiet_until = WATCHING, None
+        ph = self.playhead()
+        if ph is None:
+            self.have_tv = False
+            if now - self.last_seen_tv_at > self.wa.session_idle_end_s:
+                self.stop()
+            return
+        self.have_tv = True
+        self.last_seen_tv_at = now
+        self.title = self.title or ph.title
+        self.duration_s = ph.duration_s or self.duration_s
+        if ph.video_id != self.video_id:
+            self._new_subject(ph)
+        if self.prefix is None:
+            self._restore_prefix()
+        before = self.seen_until_s
+        self._advance(ph)
+        self._check_persona()
+        self._resolve_strategy()
+        self._feed_captions()
+        self._release_scheduled(ph)
+        self._maybe_frame()
+        self._maybe_prewatch()
+        self._maybe_decide()
+        self._maybe_prime()
+        if self.seen_until_s != before:
+            self.save()
+
+    # -- persona edits: a new version starts a new epoch
+
+    def _check_persona(self) -> None:
+        current = self.d.personas.get(self.user, self.persona["id"])
+        if current is None or current["version"] == self.persona_version:
+            return
+        self.persona, self.persona_version = current, current["version"]
+        if self.prefix is not None:
+            self.prefix.system = self.system_text()
+            self.prefix.epoch += 1
+        self.save()
+
+    # -- strategy
+
+    def setting_strategy(self) -> str:
+        return (
+            self.strategy_setting
+            or self.persona["strategy"]
+            or self.d.settings.get(self.user)["strategy"]
+        )
+
+    def _resolve_strategy(self) -> None:
+        wanted = self.setting_strategy()
+        if wanted in (LIVE, PREWATCH):
+            used, why = wanted, "chosen by you"
+        else:
+            alias = self.d.roles.resolve("talker", self.roles, self.persona["roles"]).alias
+            result = self.d.prober.fresh(alias)
+            used, why = choose_strategy(result, self.wa.live_ttft_ms)
+            if result is None:
+                self._start_probe()
+        if (used, why) != (self.strategy_used, self.strategy_reason):
+            self.strategy_used, self.strategy_reason = used, why
+            self.save()
+            self.d.changed()
+
+    def _start_probe(self) -> None:
+        if self._probe_task is not None and not self._probe_task.done():
+            return
+        resolved = self.d.roles.resolve("talker", self.roles, self.persona["roles"])
+
+        async def probe() -> None:
+            try:
+                await self.d.prober.run(resolved, self.user, self.id)
+            except (EngineBusy, BudgetExceeded, LLMError):
+                return
+            finally:
+                self.d.changed()
+
+        self._probe_task = self._spawn(probe())
+
+    def _maybe_prewatch(self) -> None:
+        if self.strategy_used != PREWATCH or self.prewatch is None or not self.subject_key:
+            return
+        if self._prewatch_task is None or self._prewatch_task.done():
+            job = self.prewatch.view(self.subject_key, self.depth_setting or DEPTH_GLANCE)
+            if job is not None and job["state"] in ("done", "failed"):
+                return
+            self._prewatch_task = self._spawn(self.prewatch.run(self), kind="prewatch")
+
+    # -- feeding the context
+
+    def _log(self, start_s: float, text: str) -> None:
+        if self.prefix is not None:
+            self.prefix.append(start_s, text)
+            self.new_chars += len(text)
+
+    def _feed_captions(self) -> None:
+        segments = self.segments()
+        if self._fed_index is None:
+            self._fed_index = next(
+                (i for i, seg in enumerate(segments) if seg[0] >= self.fed_until_s), len(segments)
+            )
+        while self._fed_index < len(segments):
+            start, end, text = segments[self._fed_index]
+            if end > self.seen_until_s:
+                break
+            self._fed_index += 1
+            if any(a <= start < b for a, b in self.skipped):
+                continue
+            self.d.ctx.add(self.subject_key, KIND_CAPTION, start, end, text, source=SOURCE_CAPTIONS)
+            self._log(start, f"[{clock(start)}] {' '.join(text.split())}")
+
+    def _maybe_frame(self) -> None:
+        if not self.video_id or self.have_tv is False or self.paused:
+            return
+        if self.effective_depth() != DEPTH_GLANCE:
+            return
+        step = self.d.cfg.screens.frame_position_step_s
+        position = math.floor(self.seen_until_s / step) * step
+        every = self.frame_interval_s()
+        if self.last_frame_s is not None and position - self.last_frame_s < every:
+            return
+        if any(t for t in self._tasks if getattr(t, "kind", "") == PURPOSE_FRAME and not t.done()):
+            return
+        self.last_frame_s = position
+        self._spawn(self._describe_frame(position, self.subject_key), kind=PURPOSE_FRAME)
+
+    async def _describe_frame(self, position: float, subject: str) -> None:
+        state = {"screen": FRAME_STATE_SCREEN, "video_id": self.video_id, "position_s": position}
+        try:
+            jpeg = await self.d.frames.frame(state)
+        except (FrameUnavailable, YoutubeError):
+            self._vision_failed()
+            return
+        import base64
+
+        image = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
+        resolved = self.d.roles.resolve("watcher", self.roles, self.persona["roles"])
+        messages = [
+            {"role": "system", "content": FRAME_SYSTEM},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": FRAME_PROMPT},
+                    {"type": "image_url", "image_url": {"url": image}},
+                ],
+            },
+        ]
+        try:
+            got = await self.d.engine.call(
+                resolved,
+                messages,
+                user=self.user,
+                room_session_id=self.id,
+                purpose=PURPOSE_FRAME,
+                max_tokens=self.wa.vision_max_tokens,
+                session_id=f"wa-frame-{self.id}",
+            )
+        except (EngineBusy, BudgetExceeded):
+            self.last_frame_s = None
+            return
+        except LLMError:
+            self._vision_failed()
+            return
+        text = clean_say(got.text, self.wa.frame_max_chars)
+        if not text or subject != self.subject_key:
+            return
+        self.vision_failures = 0
+        self.d.ctx.add(subject, KIND_SCENE, position, position, text, source=SOURCE_FRAME)
+        if not any(a <= position < b for a, b in self.skipped):
+            self._log(position, f"[{clock(position)}] (on screen) {text}")
+
+    def _vision_failed(self) -> None:
+        self.vision_failures += 1
+        if self.vision_failures >= self.wa.vision_failures_max:
+            self.vision_off = True
+
+    # -- what the persona has to go on
+
+    def visible(self, **kw):
+        """The notes the viewer has lived through. The one reader (see `context.py`)."""
+        return self.d.ctx.visible(self.subject_key, self.seen_until_s, skipped=self.skipped, **kw)
+
+    def assembled_context(self) -> str:
+        """Pre-watch prompts: the digests and facts so far, then the last minutes word for word."""
+        wa = self.wa
+        notes = self.visible(kinds=[KIND_DIGEST, KIND_FACT, KIND_KEY_MOMENT])
+        recent = self.visible(
+            kinds=[KIND_CAPTION, KIND_SCENE], since_s=max(0.0, self.seen_until_s - wa.epoch_keep_s)
+        )
+        lines = [line_of(i) for i in notes]
+        body = "Summary of what has happened so far:\n" + ("\n".join(lines) if lines else NO_NOTES)
+        body += "\n\nThe last minutes:\n" + (
+            "\n".join(line_of(i) for i in recent) if recent else NO_NOTES
+        )
+        for a, b in self.skipped:
+            body += "\n" + skipped_note(a, b)
+        return LOG_HEADER + "\n" + body
+
+    def messages(self, tail: str) -> tuple[list[dict[str, str]], int | None]:
+        """The prompt of a call and the epoch it belongs to (live) or None (pre-watch)."""
+        if self.strategy_used == LIVE and self.prefix is not None:
+            return self.prefix.render(tail), self.prefix.epoch
+        system = self.prefix.system if self.prefix else self.system_text()
+        return [
+            {"role": "system", "content": system},
+            {"role": "user", "content": self.assembled_context() + BOUNDARY + tail},
+        ], None
+
+    # -- deciding
+
+    def _maybe_decide(self) -> None:
+        wa = self.wa
+        persona = self.persona
+        self.gate_reason = decide_gate(
+            state=self.state,
+            position_s=self.position_s,
+            last_remark_position_s=self.last_remark_s,
+            cooldown_s=persona["cooldown_s"],
+            last_decision_position_s=self.last_decision_s,
+            decision_interval_s=wa.decision_interval_s,
+            new_chars=self.new_chars,
+            min_new_chars=wa.decision_min_new_chars,
+            decision_running=self.decision_running,
+            remarks_ok=self.d.budget.state(self.user).remarks_ok,
+            engine_busy=self.d.engine.busy(self.user),
+            video_paused=self.paused,
+        )
+        if self.gate_reason is None and self.prefix is not None:
+            self.decision_running = True
+            self._spawn(self._decide(), kind=PURPOSE_DECISION)
+
+    async def _decide(self) -> None:
+        wa = self.wa
+        try:
+            assert self.prefix is not None
+            position = self.position_s
+            if self.strategy_used == LIVE and self.prefix.full():
+                await self._roll_epoch()
+            recent = self.d.utter.recent_remarks(self.id, RECENT_REMARKS)
+            tail = DECISION_TAIL.format(
+                position=clock(position),
+                recent=" | ".join(recent) if recent else "none yet",
+                max_chars=wa.remark_max_chars,
+            )
+            resolved = self.d.roles.resolve("talker", self.roles, self.persona["roles"])
+            doc = None
+            async with self._talker:
+                for attempt in range(2):
+                    messages, epoch = self.messages(
+                        tail if attempt == 0 else tail + "\n\n" + REPAIR_TAIL
+                    )
+                    got = await self.d.engine.call(
+                        resolved,
+                        messages,
+                        user=self.user,
+                        room_session_id=self.id,
+                        purpose=PURPOSE_DECISION,
+                        max_tokens=wa.decision_max_tokens,
+                        session_id=f"wa-{self.id}",
+                        prefix_epoch=epoch,
+                        json_mode=True,
+                    )
+                    doc = parse_json_object(got.text)
+                    if doc is not None:
+                        break
+            self.last_decision_s = position
+            self.new_chars = 0
+            if doc is not None:
+                self._handle_decision(doc, position)
+        except (EngineBusy, BudgetExceeded):
+            pass
+        except LLMError as exc:
+            log.warning("a watch-along decision failed: %s", type(exc).__name__)
+        finally:
+            self.decision_running = False
+            self.d.changed()
+
+    async def _roll_epoch(self) -> None:
+        """The log is full: the older lines become one summary (one planned cache miss), the last minutes stay."""
+        assert self.prefix is not None
+        older = self.prefix.older_than(self.position_s, self.wa.epoch_keep_s)
+        summary = None
+        digests = self.visible(kinds=[KIND_DIGEST])
+        if digests:
+            summary = " ".join(i.text for i in digests)
+        elif older and self.prewatch is not None:
+            summary = await self.prewatch.compact(self, [text for _, text in older])
+        self.prefix.roll(summary, self.position_s, self.wa.epoch_keep_s)
+
+    def _handle_decision(self, doc: dict[str, Any], position: float) -> None:
+        wa = self.wa
+        say = clean_say(doc.get("say"), wa.remark_max_chars)
+        interest = doc.get("interest")
+        interest = (
+            max(0.0, min(INTEREST_MAX, float(interest)))
+            if isinstance(interest, int | float) and not isinstance(interest, bool)
+            else 0.0
+        )
+        note = optional_text(doc.get("note"), NOTE_MAX)
+        research = optional_text(doc.get("research"), wa.remark_max_chars)
+        fact = optional_text(doc.get("fact_check"), wa.remark_max_chars)
+        bar = threshold(
+            self.persona["talkativeness"],
+            self.talk_delta,
+            self.bias,
+            wa.threshold_high,
+            wa.threshold_low,
+        )
+        if say and interest >= bar:
+            self._schedule(
+                say, KIND_REMARK, position, interest=interest, note=note, source=self.strategy_used
+            )
+            self.last_remark_s = position
+        elif say:
+            self.d.utter.add(
+                self.user,
+                self.id,
+                ROLE_PERSONA,
+                KIND_REMARK,
+                say,
+                STATE_DROPPED,
+                source=self.strategy_used,
+                persona_id=self.persona["id"],
+                persona_version=self.persona_version,
+                video_id=self.video_id,
+                position_s=position,
+                interest=interest,
+                note=note,
+                drop_reason=DROP_BELOW,
+            )
+        query = fact if fact and self.persona["research"]["fact_check"] else research
+        if query and say and interest >= bar:
+            self._start_research(query, position, reply_to=None, background=True)
+
+    # -- scheduling and speech
+
+    def _schedule(
+        self,
+        text: str,
+        kind: str,
+        position: float,
+        *,
+        interest: float | None = None,
+        note: str | None = None,
+        source: str = "",
+        research_task_id: int | None = None,
+        reply_to: int | None = None,
+        immediate: bool = False,
+    ) -> int:
+        """Put a remark where it does not talk over the video: in a gap between spoken lines (only their timings
+        are looked at), at once when the video is paused, as text when there is no gap in time."""
+        wa = self.wa
+        duration = speech_duration_s(text, wa.chars_per_s)
+        speak_at: float | None
+        if immediate or self.paused:
+            speak_at = position
+        elif not self.timings():
+            speak_at = None
+        else:
+            speak_at = find_gap(self.timings(), position, duration, wa.gap_margin_s, wa.late_max_s)
+        speech_on = self.d.voice.available()
+        if speak_at is None:
+            state = STATE_TEXT
+        elif immediate:
+            state = STATE_RELEASED
+        else:
+            state = STATE_SCHEDULED
+        uid = self.d.utter.add(
+            self.user,
+            self.id,
+            ROLE_PERSONA,
+            kind,
+            text,
+            state,
+            source=source,
+            persona_id=self.persona["id"],
+            persona_version=self.persona_version,
+            video_id=self.video_id,
+            position_s=position,
+            interest=interest,
+            note=note,
+            speak_at=speak_at,
+            expires=position + wa.late_max_s,
+            speech_state=SPEECH_PENDING if speech_on and state != STATE_TEXT else SPEECH_NONE,
+            research_task_id=research_task_id,
+            reply_to=reply_to,
+        )
+        if speech_on and state != STATE_TEXT:
+            self._spawn(self._speak(uid, text), kind="speech")
+        return uid
+
+    async def _speak(self, uid: int, text: str) -> None:
+        try:
+            audio = await self.d.voice.speak(
+                text, self.persona["voice_id"], self.persona["language"]
+            )
+            self.d.speech_files.write(uid, audio)
+            self.d.utter.set_speech(uid, SPEECH_READY)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("watch-along speech failed: %s", type(exc).__name__)
+            self.d.utter.set_speech(uid, SPEECH_FAILED)
+
+    def _release_scheduled(self, ph: Playhead) -> None:
+        wa = self.wa
+        for row in self.d.utter.scheduled(self.id):
+            position = ph.position_s
+            if position > float(row["expires_position"]):
+                self.d.utter.release(
+                    self.user, int(row["id"]), STATE_DROPPED, drop_reason=DROP_LATE
+                )
+                continue
+            if position + wa.release_lead_s < float(row["speak_at_position"]):
+                continue
+            waiting = (
+                row["speech_state"] == SPEECH_PENDING
+                and self.d.now() - float(row["at"]) < wa.speech_wait_s
+            )
+            if waiting:
+                continue
+            ready = row["speech_state"] in (SPEECH_READY, SPEECH_NONE)
+            self.d.utter.release(self.user, int(row["id"]), STATE_RELEASED if ready else STATE_TEXT)
+
+    # -- prime
+
+    def _maybe_prime(self) -> None:
+        wa = self.wa
+        if self.strategy_used != LIVE or self.prefix is None or wa.prime_min_new_chars <= 0:
+            return
+        if self.decision_running or self._talker.locked() or self.d.engine.busy(self.user):
+            return
+        logged = sum(len(t) for _, t in self.prefix.entries)
+        if logged - self.last_prime_chars < wa.prime_min_new_chars:
+            return
+        resolved = self.d.roles.resolve("talker", self.roles, self.persona["roles"])
+        result = self.d.prober.fresh(resolved.alias)
+        if (
+            result is None
+            or not result.cache_capable
+            or not self.d.budget.allows(self.user, ROLE_TALKER)
+        ):
+            return
+        self.last_prime_chars = logged
+        self._spawn(self._prime(resolved), kind=PURPOSE_PRIME)
+
+    async def _prime(self, resolved) -> None:
+        """Send the prefix with a one-word reply so the engine has already read the new lines when a question arrives."""
+        assert self.prefix is not None
+        try:
+            async with self._talker:
+                await self.d.engine.call(
+                    resolved,
+                    self.prefix.render(PRIME_TAIL),
+                    user=self.user,
+                    room_session_id=self.id,
+                    purpose=PURPOSE_PRIME,
+                    max_tokens=1,
+                    session_id=f"wa-{self.id}",
+                    prefix_epoch=self.prefix.epoch,
+                )
+        except (EngineBusy, BudgetExceeded, LLMError):
+            return
+
+    # -- research and fact-check remarks
+
+    def _start_research(
+        self, query: str, position: float, *, reply_to: int | None, background: bool
+    ) -> None:
+        allowance = self.persona["research"]["per_hour"]
+        used = self.d.utter.count_since(self.id, KIND_RESEARCH, self.d.now() - 3600)
+        pending = self.d.db.one(
+            "SELECT COUNT(*) AS n FROM research_tasks WHERE user=? AND background=1 AND status IN ('queued','working')",
+            [self.user],
+        )
+        if allowance <= 0 or used + (int(pending["n"]) if pending else 0) >= allowance:
+            return
+        try:
+            accepted = self.d.research.submit(
+                self.user,
+                query,
+                "quick",
+                self.device_id,
+                None,
+                None,
+                0,
+                no_future=True,
+                background=background,
+            )
+        except ResearchRefused:
+            return
+        self._spawn(
+            self._await_research(int(accepted["id"]), query, position, reply_to), kind="research"
+        )
+
+    async def _await_research(
+        self, task_id: int, query: str, position: float, reply_to: int | None
+    ) -> None:
+        wa = self.wa
+        deadline = self.d.now() + self.d.cfg.research.timeout_s
+        began = self.d.now()
+        row = None
+        while self.alive and self.d.now() < deadline:
+            row = self.d.db.one("SELECT status, answer FROM research_tasks WHERE id=?", [task_id])
+            if row is None or row["status"] in ("done", "failed"):
+                break
+            await asyncio.sleep(wa.research_poll_s)
+        if row is None or row["status"] != "done" or not row["answer"]:
+            return
+        self.d.engine.record_research(self.user, self.id, self.d.now() - began)
+        try:
+            spoken = json.loads(row["answer"]).get("spoken") or ""
+        except ValueError:
+            return
+        say = await self._rewrite(spoken, position, urgent=reply_to is not None)
+        if say:
+            self._schedule(
+                say,
+                KIND_RESEARCH,
+                self.position_s,
+                source="research",
+                research_task_id=task_id,
+                reply_to=reply_to,
+                immediate=reply_to is not None,
+            )
+
+    async def _rewrite(self, spoken: str, position: float, *, urgent: bool) -> str:
+        """The persona says what the web check found, in its own voice, in a sentence or two."""
+        resolved = self.d.roles.resolve("talker", self.roles, self.persona["roles"])
+        tail = REWRITE_TAIL.format(
+            position=clock(position), facts=spoken[: self.wa.answer_max_chars]
+        )
+        messages, epoch = self.messages(tail)
+        try:
+            got = await self.d.engine.call(
+                resolved,
+                messages,
+                user=self.user,
+                room_session_id=self.id,
+                purpose=PURPOSE_REWRITE,
+                max_tokens=self.wa.decision_max_tokens,
+                priority=INTERACTIVE if urgent else BACKGROUND,
+                session_id=f"wa-{self.id}",
+                prefix_epoch=epoch,
+                json_mode=True,
+            )
+        except (EngineBusy, BudgetExceeded, LLMError):
+            return clean_say(spoken, self.wa.remark_max_chars)
+        doc = parse_json_object(got.text)
+        return clean_say(doc.get("say") if doc else got.text, self.wa.remark_max_chars)
+
+    # -- questions
+
+    def ask(self, text: str, source: str) -> dict[str, Any]:
+        """Take a question. A short control phrase ("quiet", "more") is applied at once; anything else is answered
+        from what the persona already knows, with one model call and no fetch first."""
+        text = " ".join(text.split())
+        command = session_command(text)
+        if command:
+            return self.control(command, from_text=text)
+        qid = self.d.utter.add(
+            self.user,
+            self.id,
+            ROLE_VIEWER,
+            KIND_QUESTION,
+            text,
+            STATE_SHOWN,
+            source=source,
+            video_id=self.video_id,
+            position_s=self.position_s,
+        )
+        task = self._spawn(self._answer(qid, text), kind="ask")
+        self._ask_tasks.add(task)
+        return {"id": qid, "command": None}
+
+    def control(self, command: str, *, from_text: str = "") -> dict[str, Any]:
+        wa = self.wa
+        if command == QUIET:
+            self.state = QUIET_STATE
+            self.quiet_until = self.d.now() + wa.quiet_default_s
+        elif command == MORE:
+            self.state, self.quiet_until = WATCHING, None
+            self.talk_delta = min(TALK_DELTA_LIMIT, self.talk_delta + wa.talk_step)
+        elif command == LESS:
+            self.talk_delta = max(-TALK_DELTA_LIMIT, self.talk_delta - wa.talk_step)
+        self.save()
+        qid = None
+        if from_text:
+            qid = self.d.utter.add(
+                self.user,
+                self.id,
+                ROLE_VIEWER,
+                KIND_QUESTION,
+                from_text,
+                STATE_SHOWN,
+                source="text",
+                video_id=self.video_id,
+                position_s=self.position_s,
+            )
+            self.d.utter.add(
+                self.user,
+                self.id,
+                ROLE_PERSONA,
+                KIND_NOTE,
+                SPOKEN_FORMS[command],
+                STATE_SHOWN,
+                persona_id=self.persona["id"],
+                persona_version=self.persona_version,
+                reply_to=qid,
+                video_id=self.video_id,
+                position_s=self.position_s,
+            )
+        self.d.changed()
+        return {"id": qid, "command": command}
+
+    async def _answer(self, qid: int, question: str) -> None:
+        wa = self.wa
+        resolved = self.d.roles.resolve("talker", self.roles, self.persona["roles"])
+        tail = ANSWER_TAIL.format(
+            position=clock(self.position_s),
+            question=json.dumps(question, ensure_ascii=False),
+            max_chars=wa.answer_max_chars,
+        )
+        say, query = "", None
+        try:
+            messages, epoch = self.messages(tail)
+            got = await self.d.engine.call(
+                resolved,
+                messages,
+                user=self.user,
+                room_session_id=self.id,
+                purpose=PURPOSE_ANSWER,
+                max_tokens=wa.answer_max_tokens,
+                priority=INTERACTIVE,
+                session_id=f"wa-{self.id}",
+                prefix_epoch=epoch,
+                json_mode=True,
+            )
+            doc = parse_json_object(got.text)
+            say = clean_say(doc.get("say") if doc else got.text, wa.answer_max_chars)
+            query = optional_text(doc.get("research"), wa.remark_max_chars) if doc else None
+        except (EngineBusy, BudgetExceeded, LLMError) as exc:
+            log.warning("a watch-along answer failed: %s", type(exc).__name__)
+        if not say:
+            say = "Sorry, I could not answer that just now."
+            query = None
+        speech_on = self.d.voice.available()
+        uid = self.d.utter.add(
+            self.user,
+            self.id,
+            ROLE_PERSONA,
+            KIND_ANSWER,
+            say,
+            STATE_RELEASED,
+            source=self.strategy_used,
+            persona_id=self.persona["id"],
+            persona_version=self.persona_version,
+            video_id=self.video_id,
+            position_s=self.position_s,
+            speech_state=SPEECH_PENDING if speech_on else SPEECH_NONE,
+            reply_to=qid,
+        )
+        if speech_on:
+            self._spawn(self._speak(uid, say), kind="speech")
+        if query:
+            self._start_research(query, self.position_s, reply_to=qid, background=False)
+
+    # -- controls of the page
+
+    def update(self, patch: dict[str, Any]) -> None:
+        wa = self.wa
+        if "state" in patch:
+            if patch["state"] == QUIET_STATE:
+                seconds = patch.get("quiet_s") or wa.quiet_default_s
+                self.state = QUIET_STATE
+                self.quiet_until = self.d.now() + min(int(seconds), wa.quiet_max_s)
+            elif patch["state"] == WATCHING:
+                self.state, self.quiet_until = WATCHING, None
+        talk = patch.get("talk")
+        if talk in (MORE, LESS):
+            self.control(talk)
+        if "depth" in patch:
+            self.depth_setting = patch["depth"]
+        if "strategy" in patch:
+            self.strategy_setting = patch["strategy"]
+        if "frame_s" in patch:
+            self.frame_s = patch["frame_s"]
+        self.save()
+        self.d.changed()
+
+    def stop(self) -> None:
+        self.alive = False
+        self.state = OFF
+        for task in list(self._tasks):
+            self._cancel(task)
+        self.save()
+        self.d.changed()
+
+    # -- tasks
+
+    def _spawn(self, coro, kind: str = ""):
+        task = asyncio.create_task(self._guard(coro))
+        task.kind = kind  # type: ignore[attr-defined]
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    @staticmethod
+    async def _guard(coro) -> None:
+        try:
+            await coro
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("a watch-along task failed")
+
+    @staticmethod
+    def _cancel(task: asyncio.Task | None) -> None:
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def settle(self) -> None:
+        """Wait for the model calls and speech jobs now running (not the pre-watch loop, which waits for the video)."""
+        while True:
+            running = [t for t in self._tasks if t is not self._prewatch_task and not t.done()]
+            if not running:
+                return
+            await asyncio.gather(*running, return_exceptions=True)
+
+    # -- the view of a session
+
+    def view(self) -> dict[str, Any]:
+        budget = self.d.budget.state(self.user)
+        job = (
+            self.prewatch.view(self.subject_key, self.depth_setting or DEPTH_GLANCE)
+            if self.prewatch is not None and self.subject_key
+            else None
+        )
+        return {
+            "id": self.id,
+            "state": self.state,
+            "quiet_until": self.quiet_until,
+            "persona": {
+                "id": self.persona["id"],
+                "name": self.persona["name"],
+                "version": self.persona_version,
+            },
+            "video": {
+                "id": self.video_id,
+                "title": self.title,
+                "position_s": round(self.position_s, 1),
+            },
+            "tv": self.have_tv,
+            "seen_until_s": round(self.seen_until_s, 1),
+            "skipped": self.skipped,
+            "depth": {
+                "setting": self.depth_setting
+                or self.persona["depth"]
+                or self.d.settings.get(self.user)["depth"],
+                "effective": self.effective_depth(),
+                "note": self.depth_note,
+                "frame_s": self.frame_interval_s(),
+            },
+            "strategy": {
+                "setting": self.setting_strategy(),
+                "used": self.strategy_used,
+                "why": self.strategy_reason,
+            },
+            "talk_delta": self.talk_delta,
+            "gate": self.gate_reason,
+            "budget": budget.view(),
+            "busy_s": round(self.d.engine.busy_for_s(self.user), 1),
+            "prewatch": job,
+            "captions": bool(self._segments),
+            "speech": self.d.voice.available(),
+            "started_at": self.started_at,
+        }

@@ -17,6 +17,7 @@ import logging
 import re
 import shutil
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Any
@@ -26,7 +27,7 @@ import httpx
 
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
-from .llm import INTERACTIVE, LLMError, extract_json
+from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
 from .research_sessions import SessionStore
 from .research_speech import SpeechFailed, read_key, synthesize
 from .screens import (
@@ -97,6 +98,9 @@ TOO_LONG_TEXT = "the research took too long"
 MODEL_DOWN_TEXT = "the answer model did not respond"
 FALLBACK_KEY = "fallback"
 MAX_UTC_OFFSET_MIN = 14 * 60
+# the class of a task's model calls: a question of the viewer runs interactive; a remark of watch along runs in the background
+CALL_PRIORITY: ContextVar[int] = ContextVar("research_call_priority", default=INTERACTIVE)
+NO_FUTURE_KEY_SUFFIX = ":wa"
 SPEECH_DIR = "research-speech"
 SPEECH_PENDING = "pending"
 SPEECH_READY = "ready"
@@ -899,6 +903,13 @@ def client_answer(
 # ---- the service ---------------------------------------------------------------------------------------
 
 
+def _in_window(start: float, end: float, position: float, window: float, no_future: bool) -> bool:
+    """A transcript line near the position; with `no_future` only lines that ended before it."""
+    if no_future:
+        return position - window <= start and end <= position
+    return abs(start - position) <= window
+
+
 class ResearchService:
     def __init__(
         self,
@@ -938,7 +949,12 @@ class ResearchService:
         parent_id: int | None = None,
         session_id: int | None = None,
         utc_offset_min: int = 0,
+        *,
+        no_future: bool = False,
+        background: bool = False,
     ) -> dict[str, str]:
+        """`no_future` marks research for watch along: it reads no transcript after the position and never shares
+        an answer with other tasks. `background` also runs its model calls in the background class."""
         rc = self.cfg.research
         parent = None
         if session_id is not None and parent_id is None:
@@ -976,7 +992,7 @@ class ResearchService:
         key = cache_key(text, state, resolved, rc.position_bucket_s)
         task_id = self.db.execute_id(
             "INSERT INTO research_tasks(user,device_id,question,mode,status,screen,cache_key,created_at,updated_at,"
-            "mode_reason,raw_question,session_id,parent_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "mode_reason,raw_question,session_id,parent_id,no_future,background) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 user,
                 (latest or {}).get("device"),
@@ -984,13 +1000,17 @@ class ResearchService:
                 resolved,
                 QUEUED,
                 json.dumps(state, separators=(",", ":"), ensure_ascii=False),
-                key + (f":p{parent_id}" if parent_id is not None else ""),
+                key
+                + (f":p{parent_id}" if parent_id is not None else "")
+                + (NO_FUTURE_KEY_SUFFIX if no_future else ""),
                 now,
                 now,
                 reason,
                 question[: rc.question_max_chars],
                 session,
                 parent_id,
+                int(no_future),
+                int(background),
             ],
         )
         self.sessions.touch(session, now)
@@ -1250,6 +1270,11 @@ class ResearchService:
             transport=self.speech_transport,
         )
 
+    @property
+    def tts_gate(self) -> asyncio.Semaphore:
+        """The one-at-a-time lock of the speech service, shared with watch along."""
+        return self._tts_gate
+
     def speech_of(self, user: str, task_id: int) -> bytes | None:
         row = self.db.one(
             "SELECT speech_state FROM research_tasks WHERE id=? AND user=?", [task_id, user]
@@ -1294,7 +1319,10 @@ class ResearchService:
         rc = self.cfg.research
         state = json.loads(row["screen"])
         question, quick = row["question"], row["mode"] == QUICK
-        context = self._context(task_id, state, row["raw_question"])
+        CALL_PRIORITY.set(BACKGROUND if row["background"] else INTERACTIVE)
+        context = self._context(
+            task_id, state, row["raw_question"], no_future=bool(row["no_future"])
+        )
         earlier = self.conversation(row)
         if earlier:
             context = f"{context}\n\n{earlier}"
@@ -1310,7 +1338,14 @@ class ResearchService:
         self._remember_urls(user.name, task_id, found, answer)
         return answer
 
-    def _context(self, task_id: int, state: dict[str, Any], raw: str | None = None) -> str:
+    def _context(
+        self,
+        task_id: int,
+        state: dict[str, Any],
+        raw: str | None = None,
+        *,
+        no_future: bool = False,
+    ) -> str:
         rc = self.cfg.research
         lines: list[str] = []
         if state:
@@ -1334,14 +1369,14 @@ class ResearchService:
             titles = [c.get("title") for c in state.get("visible") or [] if c.get("title")]
             if titles:
                 lines.append("Visible cards: " + "; ".join(titles))
-            around = self._transcript_near(state)
+            around = self._transcript_near(state, no_future=no_future)
             if around:
                 lines.append("Transcript near the position:\n" + around)
         text = "\n".join(lines)[: rc.context_max_chars] or "The TV has reported nothing."
         self.step(task_id, STEP_CONTEXT, _context_step(state, raw))
         return text
 
-    def _transcript_near(self, state: dict[str, Any]) -> str:
+    def _transcript_near(self, state: dict[str, Any], *, no_future: bool = False) -> str:
         rc = self.cfg.research
         video = state.get("video_id") if state.get("screen") == "player" else None
         found = self.transcripts.cached(video) if video else None
@@ -1349,14 +1384,15 @@ class ResearchService:
             return ""
         position = float(state.get("position_s") or 0.0)
         if found.segments:
+            window = rc.transcript_window_s
             near = [
                 f"[{clock_text(start)}] {text}"
-                for start, _end, text in found.segments
-                if abs(start - position) <= rc.transcript_window_s
+                for start, end, text in found.segments
+                if _in_window(start, end, position, window, no_future)
             ]
             if near:
                 return "\n".join(near)[: rc.transcript_max_chars]
-        return found.text[: rc.transcript_max_chars]
+        return "" if no_future else found.text[: rc.transcript_max_chars]
 
     async def _vision(self, task_id: int, state: dict[str, Any], question: str) -> str | None:
         rc = self.cfg.research
@@ -1385,7 +1421,7 @@ class ResearchService:
                 messages,
                 model=rc.vision_model or None,
                 max_tokens=rc.vision_max_tokens,
-                priority=INTERACTIVE,
+                priority=CALL_PRIORITY.get(),
                 feature=task.feature,
             )
         except LLMError:
@@ -1409,7 +1445,7 @@ class ResearchService:
                 messages,
                 model=rc.plan_model or None,
                 max_tokens=rc.plan_max_tokens,
-                priority=INTERACTIVE,
+                priority=CALL_PRIORITY.get(),
                 feature=self.cfg.llm.summary.feature,
             )
             doc = extract_json(raw)
@@ -1603,7 +1639,7 @@ class ResearchService:
 
         async def ask(convo: list[dict[str, Any]]) -> str:
             return await self.llm.chat(
-                task, convo, model=model, priority=INTERACTIVE, feature=task.feature
+                task, convo, model=model, priority=CALL_PRIORITY.get(), feature=task.feature
             )
 
         raw: str | None = None
