@@ -1542,6 +1542,52 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
   for longer than `ask_keep_days` (7) are deleted at start.
 - Tables `screen_state`, `screen_history`, `screen_asks` (additive; see `db.py`). Clients: TV and phone; see "Clients".
 
+### Phone research (addendum, 2026-12-01, UTB-646)
+
+A question about what the TV shows, answered with sources and rich blocks, for the phone page `/phone/` (and the native shell that wraps it).
+Built in `src/utubot/research.py` (pipeline, validation, queue) and `research_routes.py`. Settings in `[research]` (`docs/server.md`, "Phone research").
+All routes take a user token or browser session (a state-changing call from a session needs the CSRF header); a task of another user is 404.
+
+- `POST /v1/me/research` `{"question","mode":"auto|quick|accurate","device"?}` -> `202 {"id","mode","status":"queued"}`. `mode` defaults to `auto`:
+  quick when the question asks for speed (`be quick`, `quick`, `quickly`, `fast`, `short answer`, `briefly`, `in one line`, Turkish `hızlı`, `kısaca`;
+  any case), else accurate; the cue is removed from the question. `quick` and `accurate` are kept as asked. The returned `mode` is the one used. An
+  empty question is "What am I seeing?". The screen state of the user's latest TV (or the named `device`) is stored with the task before any work
+  (a task without a reported screen is allowed). 400 for a bad mode or a question over `question_max_chars` (1000); 404 for a device that is not
+  theirs; 429 past `max_active` (4) queued or working tasks of one user.
+- `GET /v1/me/research/{id}?after=<seq>&wait_ms=<=25000` (long poll) -> `{"id","question","mode","status":"queued|working|done|failed","error",
+  "steps":[{"seq","kind":"context|vision|search|read|write","text","at"}],"answer":{"spoken","blocks"}|null,"screen","frame_url","created_at",
+  "seconds","cached"}`. `steps` holds only the rows after `after` (seq counts from 1 per task). Held until a step after `after` exists, the task
+  finishes, or the wait ends; a finished task answers at once. `screen` is the stored snapshot (a film's stream address is removed). `frame_url`
+  is `/v1/me/research/{id}/frame` (the JPEG the vision step looked at) or null. `error` is a fixed public message. `no-store`.
+- `GET /v1/me/research?limit=<=100&before=<id>` -> `{"items":[{"id","question","mode","status","image","spoken","created_at"}]}`, newest first;
+  `image` is the first picture of the answer as an image-proxy address, or null.
+- `GET /v1/me/research/image?u=<url>` -> the picture. Served only for an `http(s)` address that appeared in this user's research results (stored
+  with the task: every candidate the writer saw and every picture of the answer); anything else is 404, so it is no open proxy. Fetched with
+  `guarded_get` (public addresses only, redirects checked, `image_timeout_s`, `image_max_bytes`), the type is judged on the first bytes (JPEG, PNG,
+  GIF, WebP; never SVG), cached in memory (`image_cache_mb`, LRU), `Cache-Control: private, max-age=image_max_age_s`.
+- `GET /v1/me/research/{id}/frame` -> the stored JPEG, 404 when there is none.
+- Answer blocks, in display order (all optional; every `url` is `http(s)`; images in `url`/`image` fields are returned as
+  `/v1/me/research/image?u=...` addresses and `source_url`/`url` of links stay the outside address):
+  `{"type":"text","markdown"}` (Markdown subset; `[n]` cites item n of the links block), `{"type":"heading","text"}`,
+  `{"type":"image","url","caption","source_url"}`, `{"type":"card","title","subtitle","image","url","facts":[[label,value]]}`,
+  `{"type":"links","items":[{"title","url","site","snippet"}]}` (the sources, numbered; at most one block), `{"type":"video","youtube_id","start_s","title"}`,
+  `{"type":"timeline","items":[{"t","label"}]}`, `{"type":"quote","text","source_url"}`, `{"type":"table","columns","rows"}`.
+  Clients render text as text (never as markup) and open `video` as a YouTube link.
+- Pipeline: context (screen state, transcript lines within `transcript_window_s` of the position, film name); vision (the frame from
+  `ScreenFrames`, accurate mode or a question like "who is this"); plan (1 query quick, up to `accurate_queries` 4); search (SearXNG
+  `format=json`, categories `general` and `images`); read (accurate: the top `read_pages` 3, main text by stdlib HTML parsing, `page_max_chars`);
+  write (one model call returning `{"spoken","blocks"}`). The answer is validated: known block types and keys only, every links `url` must be a
+  source that was found, every image `url` a listed image, every `[n]` must exist, a links block is required when sources were found. One repair
+  call names the problems; a second failure gives a single text block (tags stripped) plus the sources. Each stage appends a step.
+- Durable: the task row is written before any work, `working` tasks are queued again at start, finished ones are deleted after `keep_days`
+  (7). Cache: a finished task of the same user with the same (normalized question, video or film and `position_bucket_s` (30 s) bucket, mode) answers
+  within `cache_ttl_s` (1 h) without any model call (`cached: true`).
+- Tables `research_tasks`, `research_steps`, `research_urls` (additive, `db.py`). Clients: the phone page `/phone/` (static, sends `Origin`-checked
+  session calls); the TV app has no UI for it (it is a phone feature); the extension row is `phone-research` in the parity matrix.
+- Page bridge for the native shell (all optional): `window.UtubotNative` `speak(text)`, `stopSpeaking()`, `startVoice()`, `voiceState()`; the shell
+  calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
+  The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
+
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
 
 - `GET /v1/films/subtitles?source_key=imdb:tt..[:S1E2]&file_name=<stream file>&size=<bytes>&lang=<viewer language>` -> `{"subtitles":[{"id",

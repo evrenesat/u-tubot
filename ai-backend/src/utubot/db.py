@@ -295,6 +295,19 @@ CREATE TABLE IF NOT EXISTS screen_asks(
   status TEXT NOT NULL, screen TEXT NOT NULL, answer TEXT, error TEXT, frame_url TEXT,
   created_at REAL NOT NULL, updated_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS screen_asks_user ON screen_asks(user, created_at DESC);
+CREATE TABLE IF NOT EXISTS research_tasks(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, device_id TEXT, question TEXT NOT NULL,
+  mode TEXT NOT NULL, status TEXT NOT NULL, screen TEXT NOT NULL, answer TEXT, error TEXT, frame BLOB,
+  cache_key TEXT NOT NULL, cached INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, updated_at REAL NOT NULL,
+  finished_at REAL);
+CREATE INDEX IF NOT EXISTS research_tasks_user ON research_tasks(user, id DESC);
+CREATE INDEX IF NOT EXISTS research_tasks_cache ON research_tasks(user, cache_key, status, finished_at);
+CREATE TABLE IF NOT EXISTS research_steps(
+  task_id INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
+  PRIMARY KEY(task_id, seq));
+CREATE TABLE IF NOT EXISTS research_urls(
+  user TEXT NOT NULL, url TEXT NOT NULL, task_id INTEGER NOT NULL, PRIMARY KEY(user, url));
+CREATE INDEX IF NOT EXISTS research_urls_task ON research_urls(task_id);
 """
 
 JOB_COLUMNS = {

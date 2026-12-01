@@ -109,6 +109,8 @@ from .prompts import (
     PromptStore,
     validate_prompt_set,
 )
+from .research import ResearchService
+from .research_routes import install_research_routes
 from .screens import ScreenAsks, ScreenFrames, ScreenStore, install_screen_routes
 from .secretstore import SecretStore, SecretsUnavailable
 from .security import (
@@ -272,6 +274,7 @@ class Services:
     screens: Any = None
     screen_frames: Any = None
     screen_asks: Any = None
+    research: Any = None
     autocuts: Any = None
     secrets: Any = None
     stremio_transport: Any = None
@@ -479,6 +482,7 @@ def create_app(
         svc.jobs.start()
         svc.cuts.start()
         svc.screen_asks.start()
+        svc.research.start()
         asyncio.create_task(svc.batch.prune())
         library_task = asyncio.create_task(FilmsLibrary(svc).run())
         if cfg.models.refresh_interval_s > 0:
@@ -486,6 +490,7 @@ def create_app(
         yield
         library_task.cancel()
         await asyncio.gather(library_task, return_exceptions=True)
+        await svc.research.stop()
         await svc.screen_asks.stop()
         await svc.cuts.stop()
         await svc.jobs.stop()
@@ -850,6 +855,17 @@ def create_app(
         return HTMLResponse(
             (WEB_DIR / "index.html").read_text(), headers={"Cache-Control": "no-cache"}
         )
+
+    @app.get("/phone/")
+    async def phone_page():
+        """The phone research page (static; every call it makes needs the session)."""
+        return HTMLResponse(
+            (WEB_DIR / "phone.html").read_text(), headers={"Cache-Control": "no-cache"}
+        )
+
+    @app.get("/phone")
+    async def phone_redirect():
+        return RedirectResponse("/phone/", status_code=307)
 
     @app.get("/manifest.webmanifest")
     async def web_manifest():
@@ -2085,6 +2101,16 @@ def create_app(
     svc.autocuts = AutoCuts(svc)
     svc.screen_frames = ScreenFrames(cfg, svc.gate, svc.screens)
     svc.screen_asks = ScreenAsks(cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm)
+    svc.research = ResearchService(
+        cfg,
+        svc.db,
+        svc.auth,
+        svc.user_providers,
+        svc.llm,
+        svc.screens,
+        svc.screen_frames,
+        svc.transcripts,
+    )
     deps = Deps(
         svc=svc,
         current_user=current_user,
@@ -2104,6 +2130,7 @@ def create_app(
     install_settings_routes(app, deps)
     install_report_routes(app, deps)
     install_screen_routes(app, deps)
+    install_research_routes(app, deps)
     install_film_routes(app, deps)
     install_stremio_routes(app, deps)
     install_film_state_routes(app, deps)

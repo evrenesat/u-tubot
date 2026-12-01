@@ -1,0 +1,93 @@
+"""Routes of phone research (`ai/CONTRACT.md`, "Phone research"). The logic is in `research.py`."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
+
+from .config import UserConfig
+from .research import ResearchRefused
+
+NO_IMAGE = "that picture is not available"
+
+
+def install_research_routes(app: FastAPI, d: Any) -> None:
+    svc = d.svc
+    current_user = d.current_user
+    cfg = svc.cfg
+
+    def chosen_device(user: UserConfig, device: Any) -> str | None:
+        if device is None:
+            return None
+        if not isinstance(device, str):
+            raise HTTPException(400, "device must be a string")
+        if device not in {dev["id"] for dev in svc.auth.list_devices(user.name)}:
+            raise HTTPException(404, "no such device")
+        return device
+
+    @app.post("/v1/me/research", status_code=202)
+    async def research_post(request: Request, user: UserConfig = Depends(current_user)):
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "body must be JSON") from None
+        if not isinstance(body, dict):
+            raise HTTPException(400, "body must be JSON")
+        question = body.get("question") or ""
+        mode = body.get("mode") or "auto"
+        if not isinstance(question, str) or not isinstance(mode, str):
+            raise HTTPException(400, "question and mode must be strings")
+        device = chosen_device(user, body.get("device"))
+        try:
+            return svc.research.submit(user.name, question, mode, device)
+        except ResearchRefused as exc:
+            raise HTTPException(exc.status, exc.message) from None
+
+    @app.get("/v1/me/research")
+    async def research_list(
+        limit: int = Query(20, ge=1, le=cfg.research.history_max),
+        before: int | None = Query(None, ge=0),
+        user: UserConfig = Depends(current_user),
+    ):
+        return {"items": svc.research.history(user.name, limit, before)}
+
+    @app.get("/v1/me/research/image")
+    async def research_image(
+        u: str = Query(..., max_length=2000), user: UserConfig = Depends(current_user)
+    ):
+        got = await svc.research.image(user.name, u)
+        if got is None:
+            raise HTTPException(404, NO_IMAGE)
+        data, kind = got
+        return Response(
+            data,
+            media_type=kind,
+            headers={"Cache-Control": f"private, max-age={cfg.research.image_max_age_s}"},
+        )
+
+    @app.get("/v1/me/research/{task_id}/frame")
+    async def research_frame(task_id: int, user: UserConfig = Depends(current_user)):
+        jpeg = svc.research.frame_of(user.name, task_id)
+        if jpeg is None:
+            raise HTTPException(404, "no frame")
+        return Response(
+            jpeg, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"}
+        )
+
+    @app.get("/v1/me/research/{task_id}")
+    async def research_one(
+        request: Request,
+        task_id: int,
+        after: int = Query(0, ge=0),
+        wait_ms: int | None = Query(None, ge=0),
+        user: UserConfig = Depends(current_user),
+    ):
+        wait_s = min(wait_ms or 0, cfg.research.long_poll_max_ms) / 1000.0
+        view = await svc.research.wait(user.name, task_id, after, wait_s, request.is_disconnected)
+        if view is None:
+            raise HTTPException(404, "no such research")
+        resp = JSONResponse(view)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp

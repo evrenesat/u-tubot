@@ -57,6 +57,7 @@ const ICONS = {
   download: "M12 4v11M7 11l5 5 5-5M5 20h14",
   back: "M15 6l-6 6 6 6",
   reset: "M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5",
+  play: "M8 5v14l11-7z",
   mic: "M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6",
 };
 
