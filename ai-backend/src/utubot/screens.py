@@ -376,11 +376,7 @@ class ScreenFrames:
         cached = self.cache.get(key)
         if cached is not None:
             return cached
-        watched = self.cfg.cuts.watched
-        try:
-            await validate_url(httpx.URL(source), watched.film_stream_hosts, self.resolver)
-        except (UrlRejected, httpx.InvalidURL):
-            raise FrameUnavailable(NO_PICTURE) from None
+        await self._check_film_address(source)
         screens = self.cfg.screens
         data = await asyncio.to_thread(
             grab_frame,
@@ -391,6 +387,22 @@ class ScreenFrames:
         )
         self.cache.put(key, data)
         return data
+
+    async def _check_film_address(self, source: str) -> None:
+        """A film's address is read by ffmpeg, which follows redirects itself: only an address whose host passes the
+        film rule, and that does not redirect, is handed over (a redirect is refused, never followed blind)."""
+        watched = self.cfg.cuts.watched
+        try:
+            url = httpx.URL(source)
+            await validate_url(url, watched.film_stream_hosts, self.resolver)
+            async with httpx.AsyncClient(
+                follow_redirects=False, timeout=watched.film_timeout_s
+            ) as client:
+                head = await client.head(source)
+        except (UrlRejected, httpx.HTTPError, httpx.InvalidURL):
+            raise FrameUnavailable(NO_PICTURE) from None
+        if head.is_redirect or head.status_code >= 400:
+            raise FrameUnavailable(NO_PICTURE)
 
     async def _thumbnail(self, video_id: str) -> bytes:
         key = f"thumb:{video_id}"

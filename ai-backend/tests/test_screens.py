@@ -194,10 +194,48 @@ async def test_a_film_frame_uses_its_stream_only_on_an_allowed_host(env, grabs, 
     assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
     assert grabs.frames == []
     env.cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
+    heads = []
+
+    class Head:
+        is_redirect = False
+        status_code = 200
+
+    async def fake_head(self, url, **kwargs):
+        heads.append(str(url))
+        return Head()
+
+    monkeypatch.setattr(screens.httpx.AsyncClient, "head", fake_head)
     resp = await env.client.get("/v1/me/screen/frame")
-    assert resp.status_code == 200
+    assert resp.status_code == 200 and resp.content == JPEG
+    assert heads == ["http://127.0.0.1/a.mp4"]
     assert grabs.frames == [("http://127.0.0.1/a.mp4", 10.0)]
     assert grabs.streams == []
+
+
+async def test_a_film_that_redirects_is_refused_and_never_read(env, grabs, monkeypatch):
+    _, client = await tv(env)
+    env.cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
+    film = {"screen": "film", "film": {"id": "f2", "stream_url": "http://127.0.0.1/b.mp4"}}
+    await client.post("/v1/device/screen", json=film)
+
+    class Redirect:
+        is_redirect = True
+        status_code = 302
+
+    async def fake_head(self, url, **kwargs):
+        return Redirect()
+
+    monkeypatch.setattr(screens.httpx.AsyncClient, "head", fake_head)
+    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
+    assert grabs.frames == []
+
+
+async def test_a_film_on_a_private_host_is_refused_without_the_allow_list(env, grabs):
+    _, client = await tv(env)
+    film = {"screen": "film", "film": {"id": "f3", "stream_url": "http://10.0.0.5/c.mp4"}}
+    await client.post("/v1/device/screen", json=film)
+    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
+    assert grabs.frames == []
 
 
 async def test_a_card_without_a_video_has_no_frame_and_a_card_with_one_has_its_thumbnail(
