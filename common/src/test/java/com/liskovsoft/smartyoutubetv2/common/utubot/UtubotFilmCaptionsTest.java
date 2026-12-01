@@ -2,15 +2,15 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import com.google.android.exoplayer2.text.Cue;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCaptions.CueEntry;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.VideoMeta;
 
 import org.junit.Test;
+import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -77,7 +77,7 @@ public class UtubotFilmCaptionsTest {
 
     @Test
     public void theSessionKeepsOnlyTheCuesThePlayerRendersAndSkipsEmptyOnes() {
-        UtubotFilmCaptions.Session session = new UtubotFilmCaptions.Session(film(), org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta());
+        UtubotFilmCaptions.Session session = new UtubotFilmCaptions.Session(film(), org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta(), null);
 
         session.setPosition(5000);
         session.onCues(Arrays.asList(new Cue("  "), new Cue("First")));
@@ -90,7 +90,7 @@ public class UtubotFilmCaptionsTest {
 
     @Test
     public void theSessionKeepsOneCuePerBatchPosition() {
-        UtubotFilmCaptions.Session session = new UtubotFilmCaptions.Session(film(), org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta());
+        UtubotFilmCaptions.Session session = new UtubotFilmCaptions.Session(film(), org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta(), null);
 
         session.setPosition(5000);
         session.onCues(Collections.singletonList(new Cue("First")));
@@ -102,16 +102,26 @@ public class UtubotFilmCaptionsTest {
 
     @Test
     public void theSessionHasCaptionsOnceEnoughCuesHaveArrived() {
-        UtubotFilmCaptions.Session session = new UtubotFilmCaptions.Session(film(), org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta());
-        List<Cue> cues = new ArrayList<>();
+        UtubotFilmCaptions.Session session = new UtubotFilmCaptions.Session(film(), org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta(), null);
 
         for (int i = 0; i < 5; i++) {
             session.setPosition((long) i * 10000);
-            cues.add(new Cue("Line " + i));
+            session.onCues(Collections.singletonList(new Cue("Line " + i)));
         }
-        session.onCues(cues);
 
         assertTrue(session.hasCaptions());
         assertTrue(session.vtt().startsWith("WEBVTT\n\n"));
+    }
+
+    @Test
+    public void aRefusalBeforePlaybackIsKeptUntilTheReaderIsCreated() {
+        UtubotFilmPlay film = film();
+
+        // The cut is refused on the details screen, before the film plays and the reader exists
+        UtubotFilmCaptions.onFilmCutNeedsCaptions(film, "preset-1");
+        UtubotFilmCaptions.Session session = UtubotFilmCaptions.getOrCreate(film, org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta());
+
+        assertTrue(session.needsCaptions());
+        assertEquals("preset-1", session.presetId());
     }
 }

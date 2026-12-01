@@ -19,6 +19,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Cut;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCaptions;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutMode;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutPart;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutPreset;
@@ -238,6 +239,10 @@ public final class UtubotMenu {
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(update -> {
                     if (update.render) {
+                        // A film cut refused for its subtitles marks the film, so its own track is uploaded once read
+                        for (CutPreset preset : update.cuts.presets) {
+                            filmCutNeedsCaptions(context, video, preset.id, preset.error);
+                        }
                         whenDialogStarted(() -> showCutsDialog(context, video, update.cuts, false, update.stale));
                     }
                 }, error -> {
@@ -645,9 +650,20 @@ public final class UtubotMenu {
                         ? context.getString(R.string.utubot_cut_state_failed, preset.error)
                         : context.getString(R.string.utubot_cut_state_failed_plain);
             default:
-                return context.getString(R.string.utubot_cut_state_none);
-        }
-    }
+                 return context.getString(R.string.utubot_cut_state_none);
+         }
+     }
+
+     /**
+      * A film's cut was refused because the add-on subtitles do not fit the stream: the film's own track,
+      * read as it plays, is uploaded so the cut builds from it (issue 298). Marked here, on every refusal,
+      * so the flag survives the time between the failure and the play that reads the track.
+      */
+     private static void filmCutNeedsCaptions(Context context, Video video, @Nullable String presetId, @Nullable String error) {
+         if (video.isFilm() && presetId != null && UtubotFilmCaptions.subtitlesDoNotFit(error)) {
+             UtubotFilmCaptions.onFilmCutNeedsCaptions(video.film, presetId);
+         }
+     }
 
     /**
      * A film's cut was built for another length than this stream's (when the stream's length is known): it would not be applied
@@ -695,8 +711,11 @@ public final class UtubotMenu {
                     if (UtubotCutWatcher.isPending(request.state)) {
                         UtubotCutNotices.instance(context).ordered(request.id, video.videoId, video.getTitle());
                     }
-                }, error -> MessageHelpers.showLongMessage(context,
-                        context.getString(R.string.utubot_cut_failed, describeError(context, error))));
+                }, error -> {
+                    filmCutNeedsCaptions(context, video, preset.id, describeError(context, error));
+                    MessageHelpers.showLongMessage(context,
+                            context.getString(R.string.utubot_cut_failed, describeError(context, error)));
+                });
     }
 
     /**
@@ -720,8 +739,11 @@ public final class UtubotMenu {
                     if (UtubotCutWatcher.isPending(request.state)) {
                         UtubotCutNotices.instance(context).ordered(request.id, video.videoId, video.getTitle());
                     }
-                }, error -> MessageHelpers.showLongMessage(context,
-                        context.getString(R.string.utubot_cut_failed, describeError(context, error))));
+                }, error -> {
+                    filmCutNeedsCaptions(context, video, presetId, describeError(context, error));
+                    MessageHelpers.showLongMessage(context,
+                            context.getString(R.string.utubot_cut_failed, describeError(context, error)));
+                });
     }
 
     /**
