@@ -1,0 +1,132 @@
+package dev.utubot.phone.net
+
+import dev.utubot.phone.model.Ask
+import dev.utubot.phone.model.AskCreated
+import dev.utubot.phone.model.AskList
+import dev.utubot.phone.model.AskRequest
+import dev.utubot.phone.model.EnrollResponse
+import dev.utubot.phone.model.PairRequest
+import dev.utubot.phone.model.PairResponse
+import dev.utubot.phone.model.ScreenView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+class ApiException(val status: Int?, message: String) : IOException(message)
+
+class UtubotApi(
+    server: HttpUrl,
+    private val token: String?,
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build(),
+) : PhoneApi {
+    private val json = Json { ignoreUnknownKeys = true }
+    private val baseUrl = server.withTrailingSlash()
+
+    suspend fun pair(code: String, device: String): PairResponse = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(PairRequest(code, device)).toRequestBody(JSON)
+        call(request("v1/pair").post(body).build()) { json.decodeFromString(it) }
+    }
+
+    suspend fun enroll(link: HttpUrl): EnrollResponse = withContext(Dispatchers.IO) {
+        call(Request.Builder().url(link).build()) { json.decodeFromString(it) }
+    }
+
+    override suspend fun screen(waitMs: Int?, have: Int?): ScreenView = withContext(Dispatchers.IO) {
+        val query = buildList {
+            if (waitMs != null) add("wait_ms=$waitMs")
+            if (have != null) add("have=$have")
+        }
+        val path = if (query.isEmpty()) "v1/me/screen" else "v1/me/screen?${query.joinToString("&")}"
+        val timeoutHttp = http.newBuilder()
+            .readTimeout(((waitMs ?: 0) / 1000L + 15L), TimeUnit.SECONDS)
+            .build()
+        call(request(path).build(), timeoutHttp) { json.decodeFromString<ScreenView>(it) }
+    }
+
+    override suspend fun frame(): ByteArray? = withContext(Dispatchers.IO) {
+        bytes(request("v1/me/screen/frame").build())
+    }
+
+    override suspend fun ask(question: String): AskCreated = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(AskRequest(question)).toRequestBody(JSON)
+        call(request("v1/me/screen/ask").post(body).build()) { json.decodeFromString(it) }
+    }
+
+    override suspend fun asks(): List<Ask> = withContext(Dispatchers.IO) {
+        call(request("v1/me/screen/asks").build()) { json.decodeFromString<AskList>(it).asks }
+    }
+
+    override suspend fun frameUrl(path: String): ByteArray? = withContext(Dispatchers.IO) {
+        bytes(request(path.removePrefix("/")).build())
+    }
+
+    private fun request(path: String): Request.Builder {
+        val builder = Request.Builder().url(baseUrl.resolve(path) ?: throw ApiException(null, "Bad server address"))
+        if (token != null) builder.header("Authorization", "Bearer $token")
+        return builder
+    }
+
+    private fun <T> call(request: Request, client: OkHttpClient = http, parse: (String) -> T): T {
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw ApiException(response.code, errorText(response.code, text))
+            return try {
+                parse(text)
+            } catch (e: SerializationException) {
+                throw ApiException(response.code, "Unexpected answer from the server")
+            }
+        }
+    }
+
+    private fun bytes(request: Request): ByteArray? {
+        http.newCall(request).execute().use { response ->
+            if (response.code == 404 || response.code == 204) return null
+            if (!response.isSuccessful) {
+                throw ApiException(response.code, errorText(response.code, response.body?.string().orEmpty()))
+            }
+            return response.body?.bytes()?.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    private fun errorText(code: Int, text: String): String {
+        val message = runCatching { json.parseToJsonElement(text).jsonObject.errorField() }.getOrNull()
+        return when {
+            code == 401 -> "Not paired any more. Pair this phone again."
+            !message.isNullOrBlank() -> message.lineSequence().first().take(200)
+            else -> "Server error (HTTP $code)"
+        }
+    }
+
+    private fun JsonObject.errorField(): String? = this["error"]?.jsonPrimitive?.content
+
+    companion object {
+        private val JSON = "application/json; charset=utf-8".toMediaType()
+
+        fun parseBaseUrl(input: String): HttpUrl? {
+            val trimmed = input.trim().trimEnd('/')
+            if (trimmed.isEmpty() || trimmed.endsWith(":")) return null
+            val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+            return withScheme.toHttpUrlOrNull()?.takeIf { it.host.isNotEmpty() }?.withTrailingSlash()
+        }
+
+        fun HttpUrl.withTrailingSlash(): HttpUrl =
+            if (encodedPath.endsWith("/")) this else newBuilder().addPathSegment("").build()
+    }
+}
