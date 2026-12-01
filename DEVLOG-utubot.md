@@ -1,3 +1,9 @@
+## 2026-12-01 (development watchdog, UTB-572)
+
+- `scripts/watchdog/` adds a watchdog for u·tubot development that runs every 30 minutes on p100 (`utubot-watchdog.timer`). `probe.py` collects Conduktor records and flows, forge releases/PRs/main CI (Forgejo first, GitHub read-only fallback until the move), the release gate, the TV version, backend health and p100 disk/load.
+- `watchdog.py` turns the facts into findings with fixed rules and asks Claude Haiku (modelgate alias `utubot-watchdog`, interim local alias until UTB-573) only when findings change. It runs whitelisted actions only: the release gate, a vetted TV install, disk cleanup, a comment on a UTB record. Each sustaining action is logged as a Conduktor automation candidate; problems it cannot fix become a held "Watchdog escalation" record that wakes the Utubot chat through `wait.sh`.
+- The gate runs inside the u-tubot checkout, at most twice per release; then `gate_failing` is escalated. README and prompt are also filed as documents on UTB-572.
+
 ## 2026-12-01 (Inbox next/previous from the player and the on-screen hint, issue #270)
 
 - The Summary view now shows a hint that the next/previous keys move between the Inbox results, when the result it shows is one of several on its group; the panel controller passes it in (`UtubotSummaryOverlay.showInboxHint`, `UtubotPanelController`).
