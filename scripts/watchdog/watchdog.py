@@ -28,13 +28,14 @@ ESCALATIONS = f"{STATE_DIR}/escalations.jsonl"
 MODELGATE_URL = os.environ.get("MODELGATE_URL", "http://modelgate.tail0fad23.ts.net:8787/v1")
 MODEL_ALIAS = os.environ.get("WATCHDOG_MODEL", "utubot-watchdog")
 MODEL_TIMEOUT_S = 120
-MODEL_MAX_TOKENS = 4000
+MODEL_MAX_TOKENS = 8000
 UTUBOT_REPO_DIR = "/root/code/u-tubot/u-tubot"
 TV_INSTALL = "/root/.local/bin/tv-install"
 GATE_LOG = "/root/code/temp/tv-install/log.txt"
 
 MIN_FREE_GIB = 25
 GATE_GRACE_MIN = 25
+GATE_MAX_ATTEMPTS = 2
 FLOW_STALL_MIN = 120
 BACKEND_FAILS_TO_ESCALATE = 2
 SOURCE_FAILS_TO_ESCALATE = 2
@@ -124,8 +125,13 @@ def findings(facts, state):
     ver, published = latest_release(facts)
     if ver and ver not in passes and not running:
         age = minutes_since(published) or 0
-        if age >= GATE_GRACE_MIN:
-            add(f"gate_missing:{ver}", "act", f"release {ver} ({age:.0f} min old) has no happy-path pass and no gate is running")
+        tried = state.get("gate_attempts", {}).get(ver, 0)
+        if tried >= GATE_MAX_ATTEMPTS:
+            add(f"gate_failing:{ver}", "escalate", f"the gate for release {ver} ran {tried} times without a pass; see {GATE_LOG} "
+                                                   f"and /tmp/utubot-happy-path/release-{ver}")
+        elif age >= GATE_GRACE_MIN:
+            add(f"gate_missing:{ver}", "act", f"release {ver} ({age:.0f} min old) has no happy-path pass and no gate is running "
+                                              f"(watchdog attempts so far: {tried})")
     tv_ver = (facts.get("tv") or {}).get("version")
     if tv_ver and passes:
         best_pass = max(passes, key=vkey)
@@ -230,9 +236,12 @@ def act(a, facts, found, state):
             return f"refused: p100 free disk {free} GiB under reserve"
         tag = f"utubot-v{ver}"
         script = f"/tmp/happy_path_release.{ver}.sh"
-        cmd = (f"set -o pipefail; {{ echo \"$(date -Is) watchdog gate {ver}\"; "
-               f"git -C {UTUBOT_REPO_DIR} fetch -q origin tag {tag} && "
-               f"git -C {UTUBOT_REPO_DIR} show {tag}:scripts/happy_path_release.sh > {script} && "
+        attempts = state.setdefault("gate_attempts", {})
+        if attempts.get(ver, 0) >= GATE_MAX_ATTEMPTS:
+            return f"refused: gate for {ver} already tried {attempts[ver]} times"
+        attempts[ver] = attempts.get(ver, 0) + 1
+        cmd = (f"set -o pipefail; cd {UTUBOT_REPO_DIR} && {{ echo \"$(date -Is) watchdog gate {ver}\"; "
+               f"git fetch -q origin tag {tag} && git show {tag}:scripts/happy_path_release.sh > {script} && "
                f"bash {script} {ver} && {TV_INSTALL} --require-pass {ver}; }} >> {GATE_LOG} 2>&1")
         systemd_run(f"utubot-gate-{ver.replace('.', '-')}", cmd)
         automation_candidate(state, "run_release_gate",
@@ -317,6 +326,8 @@ def main():
                         results.append(f"failed {a.get('action')}: {e}")
                         escalate(state, {"key": f"action_failed:{a.get('action')}", "title": f"Watchdog action {a.get('action')} failed",
                                          "why": str(e)[:500], "evidence": json.dumps(a)}, "executor")
+                if any(r.startswith("started") for r in results):
+                    state["last_digest"] = None  # look again next run, so a failed action is noticed in 30 min
                 if decision.get("escalate"):
                     results.append(escalate(state, decision["escalate"], "haiku"))
             except Exception as e:

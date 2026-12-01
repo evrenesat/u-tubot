@@ -32,7 +32,9 @@ anything it cannot fix. Owner request: 1 Dec 2026, Conduktor record UTB-572.
    | `comment` | a short note on an open UTB record | open UTB record, max once per 6 h per record |
 
    Long actions start as transient systemd units (`utubot-gate-*`, `utubot-tv-install-*`), so a
-   run never blocks.
+   run never blocks. After it starts one, the next run calls the model again, so a failed action
+   is seen within 30 minutes. The gate runs at most twice per release; after that the finding
+   becomes `gate_failing:VERSION` and is escalated.
 5. Every executed action other than `comment` adds a comment to the held record
    "Automation candidate (watchdog): ACTION" (created on first use). These records list what the
    pipeline should do by itself; fix the pipeline, then close the record.
@@ -56,8 +58,10 @@ the waiter replays unseen lines from its offset file on the next start.
   which is reserved for u·tubot development (UTB-573).
 - One call is about 5,000 input and 1,000 output tokens, about 1 US cent. With the call rules
   above that is a few cents a day.
-- Until the modelgate alias exists, `/root/.config/utubot-watchdog/env` points the watchdog at a
-  local-only alias (see "Configuration").
+- Until the modelgate alias exists, `/root/.config/utubot-watchdog/env` points the watchdog at the
+  existing `watchdog` client and alias, which today answers from its local fallback (no Anthropic
+  key is set). The alias `conductor-local` was tried first and often spent all its tokens on
+  reasoning without an answer. Switch to `utubot-watchdog` as soon as it exists (UTB-573).
 
 ## Files and state
 
