@@ -285,6 +285,7 @@ public final class UtubotModels {
         public static final String KIND_AUTO = "auto";
         public static final String KIND_MANUAL = "manual";
         public static final String FORMAT_JSON3 = "json3";
+        public static final String FORMAT_VTT = "vtt";
 
         public final String lang;
         public final String kind;

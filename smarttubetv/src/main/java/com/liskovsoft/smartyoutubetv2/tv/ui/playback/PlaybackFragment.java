@@ -1,6 +1,9 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.playback;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClockPolicy;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCaptions;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMeta;
 import android.media.session.PlaybackState;
 import android.os.Build.VERSION;
 import android.content.Context;
@@ -129,6 +132,9 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     private ExoPlayerController mExoPlayerController;
     private ExoPlayerInitializer mPlayerInitializer;
     private SubtitleManager mSubtitleManager;
+    private UtubotFilmCaptions.Session mFilmCaptions;
+    private String mFilmCaptionsVideoId;
+    private boolean mFilmCaptionsAdded;
     private DebugInfoManager mDebugInfoManager;
     private UriBackgroundManager mBackgroundManager;
     private RowsSupportFragment mRowsSupportFragment;
@@ -468,6 +474,12 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
         mExoPlayerController.release();
         mPlayer = null;
         mSubtitleManager = null;
+        if (mFilmCaptionsVideoId != null) {
+            UtubotFilmCaptions.onFilmStopped(mFilmCaptionsVideoId);
+            mFilmCaptions = null;
+            mFilmCaptionsVideoId = null;
+            mFilmCaptionsAdded = false;
+        }
         if (mYouTubeOverlay != null) {
             mYouTubeOverlay
                     .player(null)
@@ -577,6 +589,48 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
             if (mPlayer.getTextComponent() != null) {
                 mPlayer.getTextComponent().addTextOutput(mSubtitleManager);
             }
+        }
+
+        ensureFilmCaptions();
+    }
+
+    /**
+     * A film's own subtitle track is read as it plays and, if its cut is refused because the add-on
+     * subtitles do not fit, uploaded so the cut builds from the film itself (issue 298). The fork's
+     * cues carry no timing, so the reader is another text output timed from the player's position.
+     */
+    private void ensureFilmCaptions() {
+        Video video = getVideo();
+        UtubotFilmPlay film = video != null ? video.film : null;
+
+        if (film == null || mPlayer == null) {
+            return;
+        }
+
+        Player.TextComponent textComponent = mPlayer.getTextComponent();
+
+        // A different film plays: drop the previous reader before the next batch retimes from here
+        if (mFilmCaptionsVideoId != null && !mFilmCaptionsVideoId.equals(film.videoId())) {
+            UtubotFilmCaptions.onFilmStopped(mFilmCaptionsVideoId);
+            if (mFilmCaptions != null && textComponent != null) {
+                textComponent.removeTextOutput(mFilmCaptions);
+            }
+            mFilmCaptions = null;
+            mFilmCaptionsVideoId = null;
+            mFilmCaptionsAdded = false;
+        }
+
+        // Create the reader for this film (once), consuming any cut refusal that came before playback
+        if (mFilmCaptions == null) {
+            mFilmCaptions = UtubotFilmCaptions.getOrCreate(film, getContext(), UtubotMeta.from(video));
+            mFilmCaptionsVideoId = film.videoId();
+        }
+
+        // Add it while the text component is available; it may exist before the component is ready
+        if (mFilmCaptions != null && textComponent != null && !mFilmCaptionsAdded) {
+            textComponent.addTextOutput(mFilmCaptions);
+            mFilmCaptions.setPositionProvider(mPlayer::getCurrentPosition);
+            mFilmCaptionsAdded = true;
         }
     }
 
@@ -970,6 +1024,9 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     @Override
     public void setVideo(Video video) {
         mExoPlayerController.setVideo(video);
+
+        // A film's own track is read as it plays, so its cut can be built from it when the add-on subtitles don't fit
+        ensureFilmCaptions();
 
         if (mPlayerGlue != null && video != null) {
             // Preserve player formatting
