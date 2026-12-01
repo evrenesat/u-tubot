@@ -48,35 +48,46 @@ final class UtubotOwnCutsMenu {
         AppDialogPresenter dialog = AppDialogPresenter.instance(context);
         dialog.closeDialog();
 
+        for (OptionCategory category : listCategories(context, video, controller, mode, cuts)) {
+            dialog.appendCategory(category);
+        }
+
+        dialog.showDialog(context.getString(R.string.utubot_own_cuts_title));
+    }
+
+    /** The list's rows: the primary action first, then one row per described cut and the build of several at once */
+    static List<OptionCategory> listCategories(Context context, Video video, @Nullable UtubotCutController controller, String mode,
+                                               OwnCuts cuts) {
+        List<OptionCategory> categories = new ArrayList<>();
+
         // The primary action first: the dialog opens on it
-        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts_new),
-                option -> UtubotMenu.describeByVoice(context, video, mode)));
+        categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts_new),
+                option -> UtubotMenu.describeByVoice(context, video, mode))));
 
         if (cuts.isEmpty()) {
-            dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts_none)));
+            categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts_none))));
         }
 
         for (OwnCut cut : cuts.cuts) {
-            dialog.appendSingleButton(UiOptionItem.from(cut.name, rowState(context, video, cut),
-                    option -> showCut(context, video, cut, controller, mode)));
+            categories.add(OptionCategory.singleButton(UiOptionItem.from(cut.name, rowState(context, video, cut),
+                    option -> showCut(context, video, cut, controller, mode))));
         }
 
         List<OwnCut> buildable = cuts.buildable();
 
         if (!buildable.isEmpty()) {
             List<OptionItem> items = buildItems(context, buildable);
-            dialog.appendCategory(OptionCategory.checkedList(context.getString(R.string.utubot_own_cuts_pick), items));
-            dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts_build_selected),
-                    option -> buildSelected(context, video, items)));
+            categories.add(OptionCategory.checkedList(context.getString(R.string.utubot_own_cuts_pick), items));
+            categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts_build_selected),
+                    option -> buildSelected(context, video, items))));
         }
 
-        dialog.showDialog(context.getString(R.string.utubot_own_cuts_title));
+        return categories;
     }
 
     /** One described cut: its state, Apply or Build, its kept parts and Rename */
     private static void showCut(Context context, Video video, OwnCut cut, @Nullable UtubotCutController controller, String mode) {
         AppDialogPresenter dialog = AppDialogPresenter.instance(context);
-        dialog.closeDialog();
 
         dialog.appendSingleButton(UiOptionItem.from(rowState(context, video, cut)));
 
@@ -105,11 +116,16 @@ final class UtubotOwnCutsMenu {
     private static void rename(Context context, Video video, OwnCut cut, String name, @Nullable UtubotCutController controller,
                                String mode) {
         RxHelper.disposeActions(sAction);
-        sAction = UtubotManager.instance(context).renameOwnCutObserve(cut.key, name.trim())
+        sAction = UtubotManager.instance(context).renameOwnCutObserve(cut.key, renamedTo(name))
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(renamed -> show(context, video, controller, mode),
                         error -> MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_failed,
                                 UtubotMenu.describeError(context, error))));
+    }
+
+    /** The name sent to the server: trimmed. Empty means the auto name again. */
+    static String renamedTo(String typed) {
+        return typed.trim();
     }
 
     static List<OptionItem> buildItems(Context context, List<OwnCut> buildable) {
