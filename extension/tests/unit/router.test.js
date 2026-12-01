@@ -183,7 +183,48 @@ test("a settings version change on the server asks the summaries again", async (
   assert.equal(summaryCalls(fake), 3);
 });
 
-test("a settings version change is seen on a re-focus of the same video and prompt", async (t) => {
+test("a re-focus of a cached summary after the settings window sends no backend request at all", async (t) => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" }, 3);
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const start = Date.now();
+  t.mock.method(Date, "now", () => start);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  assert.equal(fake.calls.length, 2);
+
+  t.mock.method(Date, "now", () => start + 61000);
+  const answer = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  assert.equal(answer.status, "ready");
+  assert.equal(fake.calls.length, 2);
+});
+
+test("a failed settings read keeps the cached summary", async (t) => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" }, 3);
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const start = Date.now();
+  t.mock.method(Date, "now", () => start);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  t.mock.method(Date, "now", () => start + 61000);
+  const failing = fakeFetch("down");
+  failing.fetchImpl = async (url) => {
+    if (new URL(url).pathname.endsWith("/v1/me")) {
+      throw new TypeError("network down");
+    }
+    return fake.fetchImpl(url);
+  };
+  const failingRouter = createRouter({ storage, fetchImpl: failing.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const answer = await failingRouter.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  assert.equal(answer.status, "ready");
+  assert.equal(summaryCalls(fake), 1);
+});
+
+test("a settings version change is seen on the next miss after the settings window", async (t) => {
   const storage = memory();
   prepared(storage);
   const fake = fakeFetch({ status: "ready", text: "T" }, 3);
@@ -195,10 +236,11 @@ test("a settings version change is seen on a re-focus of the same video and prom
 
   fake.settingsVersion = 4;
   t.mock.method(Date, "now", () => start + 61000);
+  await router.handleMessage({ type: "summary", payload: { video_id: "bbbbbbbbbbb", prompt: "panel" } }, CONTENT);
   const answer = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
 
   assert.equal(answer.status, "ready");
-  assert.equal(summaryCalls(fake), 2);
+  assert.equal(summaryCalls(fake), 3);
 });
 
 test("a settings version that did not move keeps the summaries", async () => {

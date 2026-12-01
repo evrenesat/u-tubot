@@ -37,8 +37,8 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
   /**
    * The user's settings changed on the server (the summary model or language, or a prompt): a summary kept under the old
-   * settings is asked again. The settings version is read at most once per SETTINGS_CHECK_MS, on a summary request (a hit
-   * or a miss), so a re-focus within that window makes no backend call.
+   * settings is asked again. The settings version is read at most once per SETTINGS_CHECK_MS, and only on a summary miss,
+   * so a cached answer is drawn with no backend call at all. A failed read keeps the cache: the miss goes on to the backend.
    */
   async function forgetSummariesOnSettingsChange(client) {
     const policy = createCache(storage, "summaryPolicy", 1);
@@ -48,7 +48,13 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       return;
     }
 
-    const version = (await client.me()).settingsVersion;
+    let version;
+
+    try {
+      version = (await client.me()).settingsVersion;
+    } catch {
+      return;
+    }
 
     if (state.version !== version) {
       await createCache(storage, "summaries", MAX_SUMMARIES).clear();
@@ -220,13 +226,13 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
           await cache.deleteWhere((entryKey) => entryKey.startsWith(`${payload.video_id}|`));
         }
 
-        await forgetSummariesOnSettingsChange(client);
         const cached = payload.retry === true ? null : await cache.get(key);
 
         if (cached?.status === "ready") {
           return cached;
         }
 
+        await forgetSummariesOnSettingsChange(client);
         const answer = await client.summary(payload.video_id, payload.prompt, payload.meta, payload.wait_ms ?? SUMMARY_WAIT_MS);
 
         if (answer.status === "ready") {

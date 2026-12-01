@@ -385,8 +385,8 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     }
 
     /**
-     * The user's settings changed on the server (the summary model or language, or a prompt): a kept summary may be the answer to the
-     * old settings, so the summaries are asked again
+     * The user's settings version moved on the server (any setting: the summary model or language, a prompt, and others): a kept summary
+     * may be the answer to the old settings, so the summaries are asked again. Over-eviction is safe.
      */
     public void onSettingsVersionChanged() {
         forgetSummaries();
