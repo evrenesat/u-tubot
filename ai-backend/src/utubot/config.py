@@ -540,7 +540,7 @@ class ScreensConfig(BaseModel):
     frame_max_concurrent: int = Field(2, ge=1)
     # one frame (download, lookup and grab together) is given up after this long
     frame_total_timeout_s: float = Field(180.0, gt=0)
-    # downloaded film heads kept on disk for later positions: at most this many files and bytes
+    # downloaded film heads kept on disk (under the data dir) for later positions: at most this many files and bytes
     frame_film_cache_files: int = Field(4, ge=1)
     frame_film_cache_bytes: int = Field(1024**3, ge=1024)
     # a film frame is grabbed from the first this many bytes of the stream, downloaded to a scratch file

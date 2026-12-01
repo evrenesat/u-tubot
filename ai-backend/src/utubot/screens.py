@@ -16,6 +16,8 @@ import hashlib
 import json
 import logging
 import math
+import os
+import stat
 import tempfile
 import threading
 import time
@@ -57,7 +59,8 @@ SNIFF_BYTES = 512
 LOCAL_PROTOCOLS = "file"
 REMOTE_PROTOCOLS = "http,https,tcp,tls,crypto"
 LOCAL_FORMATS = "mov,matroska,mpegts,avi"
-FILM_SCRATCH_NAME = "utubot-screen-films"
+FILM_SCRATCH_NAME = "screen-films"
+FILM_SCRATCH_MODE = 0o700
 FILM_FILE_SUFFIX = ".bin"
 FILM_PART_SUFFIX = ".part"
 LONG_POLL_STEP_S = 0.2
@@ -349,8 +352,8 @@ def youtube_stream(cfg: Config, video_id: str) -> str:
     return url
 
 
-def film_scratch_dir() -> Path:
-    return Path(tempfile.gettempdir()) / FILM_SCRATCH_NAME
+def film_scratch_dir(cfg: Config) -> Path:
+    return cfg.data_dir / FILM_SCRATCH_NAME
 
 
 class FilmFiles:
@@ -360,16 +363,30 @@ class FilmFiles:
     directory is emptied at start so a killed run leaves nothing behind.
     """
 
-    def __init__(self, directory: Path, max_files: int, max_bytes: int):
+    def __init__(
+        self, directory: Path, max_files: int, max_bytes: int, download_timeout_s: float = 180.0
+    ):
         self.directory, self.max_files, self.max_bytes = directory, max_files, max_bytes
+        self.download_timeout_s = download_timeout_s
         self._items: OrderedDict[str, list] = OrderedDict()
-        self._downloads: dict[str, asyncio.Future[Path]] = {}
+        self._downloads: dict[str, list] = {}
         self.sweep()
 
     def sweep(self) -> None:
-        self.directory.mkdir(parents=True, exist_ok=True)
-        for leftover in self.directory.iterdir():
-            leftover.unlink(missing_ok=True)
+        """Create the directory private to this user (refusing a symlink or another owner's) and empty it of regular files."""
+        self.directory.mkdir(mode=FILM_SCRATCH_MODE, parents=True, exist_ok=True)
+        info = self.directory.lstat()
+        if (
+            stat.S_ISLNK(info.st_mode)
+            or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.geteuid()
+        ):
+            raise RuntimeError("the film scratch directory is not a private directory of this user")
+        self.directory.chmod(FILM_SCRATCH_MODE)
+        with os.scandir(self.directory) as entries:
+            for entry in entries:
+                if entry.is_file(follow_symlinks=False):
+                    os.unlink(entry.path)
 
     def _path(self, key: str) -> Path:
         return self.directory / (key + FILM_FILE_SUFFIX)
@@ -389,23 +406,35 @@ class FilmFiles:
         self._evict()
 
     async def fetch(self, key: str, download) -> Path:
-        """The file of `key` (marked in use: `release` it), downloaded by `download(path)` once for concurrent callers."""
+        """The file of `key` (marked in use: `release` it), downloaded by `download(path)` once for concurrent callers.
+
+        The download runs while at least one caller waits for it: when the last one leaves, it is cancelled.
+        """
         while True:
             have = self.acquire(key)
             if have is not None:
                 return have
-            future = self._downloads.get(key)
-            if future is None:
-                future = asyncio.ensure_future(self._download(key, download))
-                self._downloads[key] = future
-                future.add_done_callback(lambda done, k=key: self._downloaded(k, done))
-            await asyncio.shield(future)
+            entry = self._downloads.get(key)
+            if entry is None:
+                task = asyncio.ensure_future(self._download(key, download))
+                entry = self._downloads[key] = [task, 0]
+                task.add_done_callback(lambda done, k=key: self._downloaded(k, done))
+            task = entry[0]
+            entry[1] += 1
+            try:
+                await asyncio.wait({task})
+            finally:
+                entry[1] -= 1
+                if entry[1] == 0 and not task.done():
+                    task.cancel()
+            task.result()
 
     async def _download(self, key: str, download) -> Path:
         path = self._path(key)
         part = path.with_suffix(FILM_FILE_SUFFIX + FILM_PART_SUFFIX)
         try:
-            await download(part)
+            async with asyncio.timeout(self.download_timeout_s):
+                await download(part)
             part.replace(path)
         except BaseException:
             part.unlink(missing_ok=True)
@@ -419,9 +448,19 @@ class FilmFiles:
         if not done.cancelled():
             done.exception()
 
+    def _partial_bytes(self) -> int:
+        total = 0
+        for key in self._downloads:
+            part = self._path(key).with_suffix(FILM_FILE_SUFFIX + FILM_PART_SUFFIX)
+            try:
+                total += part.stat().st_size
+            except OSError:
+                continue
+        return total
+
     def _evict(self, keep: str | None = None) -> None:
         def total() -> int:
-            return sum(item[2] for item in self._items.values())
+            return sum(item[2] for item in self._items.values()) + self._partial_bytes()
 
         for key in list(self._items):
             if len(self._items) <= self.max_files and total() <= self.max_bytes:
@@ -449,9 +488,10 @@ class ScreenFrames:
         self._inflight: dict[str, asyncio.Future[bytes]] = {}
         self._grabs = asyncio.Semaphore(cfg.screens.frame_max_concurrent)
         self.film_files = FilmFiles(
-            film_scratch_dir(),
+            film_scratch_dir(cfg),
             cfg.screens.frame_film_cache_files,
             cfg.screens.frame_film_cache_bytes,
+            cfg.screens.frame_total_timeout_s,
         )
 
     async def frame(self, state: dict[str, Any]) -> bytes:

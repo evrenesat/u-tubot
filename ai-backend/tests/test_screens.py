@@ -35,6 +35,9 @@ PLAYER = {
 }
 
 
+REAL_SCRATCH_DIR = screens.film_scratch_dir
+
+
 async def tv(env, name="Den TV"):
     device_id, token = await pair_device(env, name)
     return device_id, as_device(env, token)
@@ -63,7 +66,7 @@ class Grabs:
 @pytest.fixture(autouse=True)
 def film_scratch(monkeypatch, tmp_path):
     scratch = tmp_path / "films"
-    monkeypatch.setattr(screens, "film_scratch_dir", lambda: scratch)
+    monkeypatch.setattr(screens, "film_scratch_dir", lambda cfg: scratch)
     return scratch
 
 
@@ -794,3 +797,121 @@ async def test_a_non_string_device_is_a_400(env):
         assert resp.status_code == 400
     resp = await env.client.get("/v1/me/screen", params={"device": ""})
     assert resp.status_code in (200, 404)
+
+
+# ---- download lifetime and scratch directory ------------------------------------------------
+
+
+async def test_timed_out_waiters_leave_no_running_download_and_no_part_file(tmp_path):
+    files = screens.FilmFiles(tmp_path / "d", max_files=2, max_bytes=100)
+    started = asyncio.Event()
+
+    async def drip(target):
+        target.write_bytes(b"half")
+        started.set()
+        await asyncio.sleep(30)
+
+    waiter = asyncio.ensure_future(files.fetch("a", drip))
+    await started.wait()
+    task = files._downloads["a"][0]
+    waiter.cancel()
+    await asyncio.gather(waiter, return_exceptions=True)
+    await asyncio.gather(task, return_exceptions=True)
+    assert task.cancelled() and files._downloads == {}
+    assert list(files.directory.iterdir()) == []
+
+
+async def test_a_second_waiter_keeps_the_download_alive_until_it_also_leaves(tmp_path):
+    files = screens.FilmFiles(tmp_path / "d", max_files=2, max_bytes=100)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow(target):
+        target.write_bytes(b"x")
+        started.set()
+        await release.wait()
+
+    first = asyncio.ensure_future(files.fetch("a", slow))
+    await started.wait()
+    second = asyncio.ensure_future(files.fetch("a", slow))
+    await asyncio.sleep(0)
+    task = files._downloads["a"][0]
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+    assert not task.done()
+    release.set()
+    path = await second
+    assert path.read_bytes() == b"x"
+    files.release("a")
+
+
+async def test_a_slow_drip_download_ends_at_its_own_deadline(tmp_path):
+    files = screens.FilmFiles(tmp_path / "d", 2, 100, download_timeout_s=0.1)
+
+    async def drip(target):
+        target.write_bytes(b"x")
+        await asyncio.sleep(30)
+
+    with pytest.raises(TimeoutError):
+        await files.fetch("a", drip)
+    assert list(files.directory.iterdir()) == [] and files._downloads == {}
+
+
+async def test_partial_downloads_count_in_the_byte_budget(tmp_path):
+    files = screens.FilmFiles(tmp_path / "d", max_files=5, max_bytes=10)
+
+    async def small(target):
+        target.write_bytes(b"x" * 4)
+
+    await files.fetch("old", small)
+    files.release("old")
+    started = asyncio.Event()
+
+    async def big(target):
+        target.write_bytes(b"y" * 8)
+        started.set()
+        await asyncio.sleep(30)
+
+    waiter = asyncio.ensure_future(files.fetch("new", big))
+    await started.wait()
+    files._evict()
+    assert not (files.directory / "old.bin").exists()
+    waiter.cancel()
+    await asyncio.gather(waiter, return_exceptions=True)
+
+
+def test_the_scratch_dir_is_private_and_a_subdirectory_does_not_abort_the_sweep(tmp_path):
+    directory = tmp_path / "d"
+    directory.mkdir()
+    (directory / "sub").mkdir()
+    (directory / "sub" / "keep").write_bytes(b"x")
+    (directory / "old.bin").write_bytes(b"x")
+    screens.FilmFiles(directory, 2, 100)
+    assert [p.name for p in directory.iterdir()] == ["sub"]
+    assert (directory / "sub" / "keep").exists()
+    assert directory.stat().st_mode & 0o777 == 0o700
+
+
+def test_a_symlinked_scratch_dir_is_refused_and_never_followed(tmp_path):
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "precious.bin").write_bytes(b"x")
+    link = tmp_path / "link"
+    link.symlink_to(victim)
+    with pytest.raises(RuntimeError):
+        screens.FilmFiles(link, 2, 100)
+    assert (victim / "precious.bin").exists()
+
+
+def test_a_symlink_inside_the_scratch_dir_is_left_alone(tmp_path):
+    target = tmp_path / "outside.bin"
+    target.write_bytes(b"x")
+    directory = tmp_path / "d"
+    directory.mkdir()
+    (directory / "x.bin").symlink_to(target)
+    screens.FilmFiles(directory, 2, 100)
+    assert target.exists()
+
+
+def test_the_scratch_dir_lives_under_the_data_dir(env):
+    assert REAL_SCRATCH_DIR(env.cfg) == env.cfg.data_dir / screens.FILM_SCRATCH_NAME
