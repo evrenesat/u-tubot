@@ -1,5 +1,6 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionCategory;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.BuildResult;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.OwnCut;
@@ -87,6 +88,45 @@ public class UtubotOwnCutsTest {
         assertEquals(1, result.refused);
         assertEquals("You already have 4 cuts waiting", result.firstError);
         assertEquals(Arrays.asList("r1", "r2"), result.requestIds);
+    }
+
+    @Test
+    public void readyRowSaysOnePartInTheSingular() throws Exception {
+        OwnCut one = UtubotParser.parseOwnCuts("{\"cuts\":[{\"key\":\"k\",\"name\":\"n\",\"state\":\"ready\",\"parts\":1,"
+                + "\"cut\":{\"video_id\":\"v\",\"duration_ms\":60000,\"kept_ms\":30000,\"parts\":[]}}]}").cuts.get(0);
+        OwnCut two = UtubotParser.parseOwnCuts("{\"cuts\":[{\"key\":\"k\",\"name\":\"n\",\"state\":\"ready\",\"parts\":2,"
+                + "\"cut\":{\"video_id\":\"v\",\"duration_ms\":60000,\"kept_ms\":30000,\"parts\":[]}}]}").cuts.get(0);
+
+        assertTrue(UtubotOwnCutsMenu.rowState(RuntimeEnvironment.application, null, one).endsWith(", 1 part"));
+        assertTrue(UtubotOwnCutsMenu.rowState(RuntimeEnvironment.application, null, two).endsWith(", 2 parts"));
+    }
+
+    @Test
+    public void eachCutHasOneRowAndNoPartsListInTheList() throws Exception {
+        OwnCuts cuts = UtubotParser.parseOwnCuts(BODY);
+
+        List<OptionCategory> categories = UtubotOwnCutsMenu.listCategories(RuntimeEnvironment.application, null, null, "watched", cuts);
+
+        int stringLists = 0;
+        int buttons = 0;
+        for (OptionCategory category : categories) {
+            if (category.type == OptionCategory.TYPE_STRING_LIST) {
+                stringLists++;
+            }
+            if (category.type == OptionCategory.TYPE_SINGLE_BUTTON) {
+                buttons++;
+            }
+        }
+
+        assertEquals(0, stringLists);
+        // "New described cut", three cut rows and "Build selected"
+        assertEquals(5, buttons);
+    }
+
+    @Test
+    public void renameSendsTheTrimmedNameAndEmptyMeansAutoName() throws Exception {
+        assertEquals("Chase", UtubotOwnCutsMenu.renamedTo("  Chase  "));
+        assertEquals("", UtubotOwnCutsMenu.renamedTo("   "));
     }
 
     @Test

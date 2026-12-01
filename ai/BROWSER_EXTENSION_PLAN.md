@@ -469,6 +469,11 @@ The live server's sign-in budget (issue 252: its `/v1/me` checks count in the ba
 that header, and its own sign-in is unchanged, so no `extension/` file and no matrix row change were needed; this note is the extension's side
 of the parity box for that pull request.
 
+The "Your cuts" list on the TV (issue 395) shows one row per described cut with its length and a "1 part" / "N parts" count; its
+kept parts and a Rename action open from that row. No wire change: the rename is the existing `PUT /v1/own-cuts/{key}`, which the web
+Cuts page already calls. The extension has no "Your cuts" list (no matrix row), so no `extension/` file changed; this note is the
+extension's side of the parity box for that pull request.
+
 ## 3b. Parity note for the multi-user round (UTB-299)
 
 This round is a backend-only refinement of the `user-provider` matrix row (per-user AI provider key, daily cost budget and request cap): it

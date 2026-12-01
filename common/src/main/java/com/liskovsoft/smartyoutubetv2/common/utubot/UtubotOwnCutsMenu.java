@@ -12,11 +12,13 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionCatego
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utils.SimpleEditDialog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.BuildResult;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.OwnCut;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.OwnCuts;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import io.reactivex.android.schedulers.AndroidSchedulers;
@@ -46,41 +48,84 @@ final class UtubotOwnCutsMenu {
         AppDialogPresenter dialog = AppDialogPresenter.instance(context);
         dialog.closeDialog();
 
+        for (OptionCategory category : listCategories(context, video, controller, mode, cuts)) {
+            dialog.appendCategory(category);
+        }
+
+        dialog.showDialog(context.getString(R.string.utubot_own_cuts_title));
+    }
+
+    /** The list's rows: the primary action first, then one row per described cut and the build of several at once */
+    static List<OptionCategory> listCategories(Context context, Video video, @Nullable UtubotCutController controller, String mode,
+                                               OwnCuts cuts) {
+        List<OptionCategory> categories = new ArrayList<>();
+
         // The primary action first: the dialog opens on it
-        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts_new),
-                option -> UtubotMenu.describeByVoice(context, video, mode)));
+        categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts_new),
+                option -> UtubotMenu.describeByVoice(context, video, mode))));
 
         if (cuts.isEmpty()) {
-            dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts_none)));
+            categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts_none))));
         }
 
         for (OwnCut cut : cuts.cuts) {
-            dialog.appendSingleButton(UiOptionItem.from(cut.name, rowState(context, video, cut),
-                    option -> onRowPicked(context, video, cut, controller)));
-
-            if (cut.isReady() && !cut.cut.parts.isEmpty()) {
-                dialog.appendCategory(UtubotMenu.partsCategory(context, cut.cut, controller));
-            }
+            categories.add(OptionCategory.singleButton(UiOptionItem.from(cut.name, rowState(context, video, cut),
+                    option -> showCut(context, video, cut, controller, mode))));
         }
 
         List<OwnCut> buildable = cuts.buildable();
 
         if (!buildable.isEmpty()) {
             List<OptionItem> items = buildItems(context, buildable);
-            dialog.appendCategory(OptionCategory.checkedList(context.getString(R.string.utubot_own_cuts_pick), items));
-            dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts_build_selected),
-                    option -> buildSelected(context, video, items)));
+            categories.add(OptionCategory.checkedList(context.getString(R.string.utubot_own_cuts_pick), items));
+            categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts_build_selected),
+                    option -> buildSelected(context, video, items))));
         }
 
-        dialog.showDialog(context.getString(R.string.utubot_own_cuts_title));
+        return categories;
     }
 
-    private static void onRowPicked(Context context, Video video, OwnCut cut, @Nullable UtubotCutController controller) {
+    /** One described cut: its state, Apply or Build, its kept parts and Rename */
+    private static void showCut(Context context, Video video, OwnCut cut, @Nullable UtubotCutController controller, String mode) {
+        AppDialogPresenter dialog = AppDialogPresenter.instance(context);
+
+        dialog.appendSingleButton(UiOptionItem.from(rowState(context, video, cut)));
+
         if (cut.isReady()) {
-            UtubotMenu.applyReadyCut(context, video, cut.cut, controller);
+            dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_cut_apply),
+                    option -> UtubotMenu.applyReadyCut(context, video, cut.cut, controller)));
         } else if (cut.canBuild()) {
-            queue(context, video, java.util.Collections.singletonList(cut.key));
+            dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_cut_describe_build),
+                    option -> queue(context, video, Collections.singletonList(cut.key))));
         }
+
+        if (cut.isReady() && !cut.cut.parts.isEmpty()) {
+            dialog.appendCategory(UtubotMenu.partsCategory(context, cut.cut, controller));
+        }
+
+        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_own_cuts_rename),
+                option -> SimpleEditDialog.showName(context, cut.name, cut.name,
+                        newName -> {
+                            rename(context, video, cut, newName, controller, mode);
+                            return true;
+                        })));
+
+        dialog.showDialog(cut.name);
+    }
+
+    private static void rename(Context context, Video video, OwnCut cut, String name, @Nullable UtubotCutController controller,
+                               String mode) {
+        RxHelper.disposeActions(sAction);
+        sAction = UtubotManager.instance(context).renameOwnCutObserve(cut.key, renamedTo(name))
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(renamed -> show(context, video, controller, mode),
+                        error -> MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_failed,
+                                UtubotMenu.describeError(context, error))));
+    }
+
+    /** The name sent to the server: trimmed. Empty means the auto name again. */
+    static String renamedTo(String typed) {
+        return typed.trim();
     }
 
     static List<OptionItem> buildItems(Context context, List<OwnCut> buildable) {
@@ -138,10 +183,11 @@ final class UtubotOwnCutsMenu {
     }
 
     /** The row of a description tried on this video: ready with its length and parts, or the state it is in */
-    private static String rowState(Context context, Video video, OwnCut cut) {
+    static String rowState(Context context, Video video, OwnCut cut) {
         if (cut.isReady()) {
             return context.getString(R.string.utubot_own_cuts_ready, UtubotCutController.formatLength(cut.cut.keptMs),
-                    UtubotCutController.formatLength(cut.cut.durationMs), cut.parts);
+                    UtubotCutController.formatLength(cut.cut.durationMs),
+                    context.getResources().getQuantityString(R.plurals.utubot_own_cuts_parts, cut.parts, cut.parts));
         }
 
         switch (cut.state) {
