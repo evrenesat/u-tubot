@@ -289,6 +289,49 @@ max_tokens = 2000
 # ask_max_chars = 4000            # an answer is cut to this
 # ask_max_question_chars = 1000
 
+# [research]                      # phone research: questions about what the TV shows, answered with sources and rich blocks
+# search_url = "http://192.168.1.198:8080/search"   # SearXNG JSON endpoint; this host is allowed at a private address
+# search_timeout_s = 15.0
+# search_max_bytes = 1048576
+# search_results = 6              # web results kept per query
+# search_images = 6               # image results kept per query (0 turns images off)
+# quick_queries = 1               # search queries per question, quick and accurate
+# accurate_queries = 4
+# read_pages = 3                  # accurate mode reads this many of the top pages (0 = snippets only)
+# read_concurrency = 3
+# page_timeout_s = 10.0
+# page_max_bytes = 1048576
+# page_max_chars = 4000           # page text given to the writer, per page
+# page_max_redirects = 3
+# image_timeout_s = 10.0
+# image_max_bytes = 5242880
+# image_cache_mb = 64
+# image_max_age_s = 3600
+# quick_model = ""                # alias for the quick write; empty = the [llm.summary] model
+# accurate_model = ""             # alias for the accurate write; empty = the [llm.answer] model
+# plan_model = ""                 # alias that writes the search queries; empty = the [llm.summary] model
+# vision_model = ""               # alias that describes the frame; empty = [llm.cuts_vision] when set, else [llm.summary]
+# plan_max_tokens = 400
+# vision_max_tokens = 500
+# write_max_tokens = 2500
+# transcript_window_s = 90        # transcript lines this far either side of the position go into the context
+# transcript_max_chars = 3000
+# context_max_chars = 6000
+# cache_ttl_s = 3600              # same question + screen position bucket + mode is answered from the cache for this long
+# position_bucket_s = 30
+# timeout_s = 240.0               # one question fails past this; every one left working is queued again at start
+# workers = 2
+# max_active = 4                  # queued and working questions one user may have
+# keep_days = 7
+# question_max_chars = 1000
+# long_poll_max_ms = 25000
+# history_max = 100
+# spoken_max_chars = 400
+# text_max_chars = 3000
+# blocks_max = 14
+# items_max = 10
+# table_rows_max = 20
+
 # [films]
 # subtitles_url = "https://opensubtitles-v3.strem.io"
 # download_hosts = []             # hosts subtitle files may come from even at a private address (an add-on on the LAN)

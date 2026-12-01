@@ -1,0 +1,114 @@
+// Pure helpers of the phone page: the speed cue, the suggestion chips, the clock. No DOM, no network.
+
+export const QUICK = "quick";
+export const ACCURATE = "accurate";
+export const AUTO = "auto";
+
+// The same cues as the backend (`research.detect_mode`); the backend is the judge, this only decides which toggle
+// value to send so a typed cue wins over the toggle. Several-word cues count anywhere; a bare word only at the start
+// or end of the question or set off by punctuation, and not before a conjunction ("Fast and Furious").
+const MULTI_CUE = /(^|[^\p{L}\p{N}_])(be\s+quick|short\s+answer|in\s+one\s+line|k[ıiIİ]saca\s+anlat)(?![\p{L}\p{N}_])/iu;
+const SINGLE_CUE = /(^|[^\p{L}\p{N}_])(quickly|quick|fast|briefly|h[ıiIİ]zl[ıiIİ]|k[ıiIİ]saca)(?![\p{L}\p{N}_])/giu;
+const TITLE_JOINERS = new Set(["and", "ve", "the", "&", "or", "of", "a", "an", "ile"]);
+
+export function hasSpeedCue(text) {
+  const value = String(text || "").replace(/\s+/g, " ").trim();
+  if (MULTI_CUE.test(value)) return true;
+  for (const m of value.matchAll(SINGLE_CUE)) {
+    const start = m.index + m[1].length;
+    const before = value.slice(0, start).trimEnd();
+    const after = value.slice(start + m[2].length).trimStart();
+    const next = (after.split(" ")[0] || "").toLowerCase().replace(/[,;:!?.)-]+$/, "");
+    const setOff = /[,;:!?.(-]$/.test(before) || /^[,;:!?.)-]/.test(after);
+    const atEnd = after.replace(/[ .!?]+/g, "") === "";
+    const atStart = before === "" && !TITLE_JOINERS.has(next);
+    if (setOff || atEnd || atStart) return true;
+  }
+  return false;
+}
+
+// What to send as `mode`: a typed cue or a quick toggle is quick; the accurate toggle is "auto" so a cue still counts.
+export function modeToSend(toggle, text) {
+  if (hasSpeedCue(text)) return AUTO;
+  return toggle === QUICK ? QUICK : AUTO;
+}
+
+export function clock(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export function onScreenTitle(state) {
+  if (!state) return "";
+  return state.title || (state.film && state.film.name) || (state.focused && state.focused.title) || "";
+}
+
+const PLAYING = ["player", "film"];
+
+export function suggestions(state) {
+  if (!state) return ["What can I ask?"];
+  if (PLAYING.includes(state.screen)) {
+    return ["Who is this?", "Where is this?", "What's happening?", "Is this true?", "More like this"];
+  }
+  if (state.focused && state.focused.title) return ["What is this about?", "Is this worth watching?", "More like this"];
+  if (state.screen === "search") return ["What should I watch?", "Which is best?"];
+  return ["What am I seeing?", "What should I watch?"];
+}
+
+export function stateLine(state) {
+  if (!state) return "Nothing on the TV yet";
+  const where = { player: "Watching", film: "Watching", browse: "Browsing", search: "Searching", channel: "Channel", settings: "Settings" }[state.screen] || "On the TV";
+  if (PLAYING.includes(state.screen) && state.position_s != null) {
+    const total = state.duration_s ? " / " + clock(state.duration_s) : "";
+    return `${state.paused ? "Paused" : where} · ${clock(state.position_s)}${total}`;
+  }
+  return where;
+}
+
+export function progress(state) {
+  if (!state || !state.duration_s || state.position_s == null) return 0;
+  return Math.max(0, Math.min(1, state.position_s / state.duration_s));
+}
+
+export function stepLabel(kind) {
+  return { context: "Screen", vision: "Picture", search: "Search", read: "Reading", write: "Writing" }[kind] || kind;
+}
+
+export function youtubeUrl(id, start) {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id || "")) return null;
+  const t = Number(start) > 0 ? "&t=" + Math.floor(Number(start)) + "s" : "";
+  return "https://www.youtube.com/watch?v=" + id + t;
+}
+
+export const IMAGE_PREFIX = "/v1/me/research/image?u=";
+
+export function isProxyImage(url) {
+  return typeof url === "string" && url.startsWith(IMAGE_PREFIX);
+}
+
+export function externalHref(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+const RELOAD_KEY = "utubot_phone_reload";
+export const RELOAD_GAP_MS = 60_000;
+
+// Reload once after a 401, never more than once a minute (the native shell re-signs only on a failed navigation).
+export function mayReload(storage, now) {
+  try {
+    const last = Number(storage.getItem(RELOAD_KEY) || 0);
+    if (now - last < RELOAD_GAP_MS) return false;
+    storage.setItem(RELOAD_KEY, String(now));
+    return true;
+  } catch {
+    return false;
+  }
+}

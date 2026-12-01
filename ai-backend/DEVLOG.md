@@ -1,3 +1,13 @@
+## 2026-12-01 (phone research, UTB-646)
+
+- `research.py` + `research_routes.py`: `POST /v1/me/research`, long-poll `GET /v1/me/research/{id}`, history, image proxy and frame; tables
+  `research_tasks|steps|urls`; `[research]` config. Fixed pipeline context -> vision -> plan -> SearXNG -> read pages -> write JSON; blocks validated,
+  one repair, then a text fallback with the sources. Search, pages and pictures only through `guarded_get`; the proxy serves only addresses that
+  appeared in the user's results. 1 h cache by question, screen bucket and mode.
+- Phone page `/phone/` (`web/phone.html`, `ui/phone.css`, `ui/js/phone/*`): Now-on-TV strip, ask bar with Quick/Accurate toggle and chips, live
+  step timeline, block cards, history, native bridge (`UtubotNative`, `utubotPhone`), one reload on 401.
+- Tests: `tests/test_research.py`, `tests/js/phone.test.mjs`. Screenshots at 412x915 were taken against a local demo backend with mocked results.
+
 ## 2026-12-01 (cut listing follows the shown model)
 
 - `GET /v1/videos/{id}/cuts` takes an optional `model` (validated like POST, else the user's effective default); `_ready_cut` looks that

@@ -553,6 +553,63 @@ class ScreensConfig(BaseModel):
     ask_max_question_chars: int = Field(1000, ge=1)
 
 
+class ResearchConfig(BaseModel):
+    """Phone research (`POST /v1/me/research`): a question about what the TV shows, answered with sources and rich blocks.
+
+    Model fields name an alias; empty means the task default (quick: `[llm.summary]`, accurate: `[llm.answer]`,
+    plan: `[llm.summary]`, vision: `[llm.cuts_vision]` when configured, else `[llm.summary]`).
+    See `ai/CONTRACT.md` ("Phone research").
+    """
+
+    # SearXNG JSON endpoint; the host is allowed even at a private address (the search runs on the LAN)
+    search_url: str = "http://192.168.1.198:8080/search"
+    search_timeout_s: float = Field(15.0, gt=0)
+    search_max_bytes: int = Field(1024 * 1024, ge=1024)
+    # web results and image results kept per query
+    search_results: int = Field(6, ge=1)
+    search_images: int = Field(6, ge=0)
+    quick_queries: int = Field(1, ge=1)
+    accurate_queries: int = Field(4, ge=1)
+    # accurate mode reads this many of the top pages, at most `read_concurrency` at once
+    read_pages: int = Field(3, ge=0)
+    read_concurrency: int = Field(3, ge=1)
+    page_timeout_s: float = Field(10.0, gt=0)
+    page_max_bytes: int = Field(1024 * 1024, ge=1024)
+    page_max_chars: int = Field(4000, ge=200)
+    page_max_redirects: int = Field(3, ge=0)
+    image_timeout_s: float = Field(10.0, gt=0)
+    image_max_bytes: int = Field(5 * 1024 * 1024, ge=1024)
+    image_cache_mb: int = Field(64, ge=1)
+    image_max_age_s: int = Field(3600, ge=0)
+    quick_model: str = ""
+    accurate_model: str = ""
+    plan_model: str = ""
+    vision_model: str = ""
+    plan_max_tokens: int = Field(400, ge=50)
+    vision_max_tokens: int = Field(500, ge=50)
+    write_max_tokens: int = Field(2500, ge=200)
+    # transcript lines this far either side of the position go into the context
+    transcript_window_s: int = Field(90, ge=1)
+    transcript_max_chars: int = Field(3000, ge=100)
+    context_max_chars: int = Field(6000, ge=500)
+    # answers are reused for this long when the question, the screen position bucket and the mode match
+    cache_ttl_s: int = Field(3600, ge=0)
+    position_bucket_s: int = Field(30, ge=1)
+    timeout_s: float = Field(240.0, gt=0)
+    workers: int = Field(2, ge=1)
+    # queued and working questions one user may have at once
+    max_active: int = Field(4, ge=1)
+    keep_days: int = Field(7, ge=1)
+    question_max_chars: int = Field(1000, ge=1)
+    long_poll_max_ms: int = Field(25000, ge=0)
+    history_max: int = Field(100, ge=1)
+    spoken_max_chars: int = Field(400, ge=50)
+    text_max_chars: int = Field(3000, ge=100)
+    blocks_max: int = Field(14, ge=1)
+    items_max: int = Field(10, ge=1)
+    table_rows_max: int = Field(20, ge=1)
+
+
 class StremioConfig(BaseModel):
     """The two Stremio endpoints (one host, `api.strem.io`) the server reaches for a films library import.
 
@@ -1311,6 +1368,7 @@ class Config(BaseModel):
     films: FilmsConfig = Field(default_factory=FilmsConfig)
     reports: ReportsConfig = Field(default_factory=ReportsConfig)
     screens: ScreensConfig = Field(default_factory=ScreensConfig)
+    research: ResearchConfig = Field(default_factory=ResearchConfig)
     classes: ClassesConfig = Field(default_factory=ClassesConfig)
     speech: SpeechConfig = Field(default_factory=SpeechConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
