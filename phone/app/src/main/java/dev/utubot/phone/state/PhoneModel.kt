@@ -163,6 +163,7 @@ class PhoneModel(
                 throw e
             } catch (e: Exception) {
                 state.value = state.value.copy(error = errorLine(e))
+                if (e is ApiException && e.status == 401) return
             }
             if (!hasOpenAsk(state.value.asks)) return
             if (now() - started >= ASK_POLL_LIMIT_MS) {

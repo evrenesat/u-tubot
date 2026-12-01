@@ -22,6 +22,7 @@ private class FakeApi : PhoneApi {
     val frames = ArrayDeque<ByteArray?>()
     val asksLists = ArrayDeque<List<Ask>>()
     val askFrames = mutableMapOf<String, ByteArray>()
+    var askError: Exception? = null
     val screenWaits = mutableListOf<Int?>()
     val screenHaves = mutableListOf<Int?>()
     var frameCalls = 0
@@ -42,6 +43,7 @@ private class FakeApi : PhoneApi {
 
     override suspend fun asks(): List<Ask> {
         askCalls++
+        askError?.let { throw it }
         return asksLists.removeFirstOrNull() ?: emptyList()
     }
 
@@ -281,6 +283,24 @@ class PhoneModelTest {
         runCurrent()
 
         assertEquals(1, api.screenWaits.size)
+        assertEquals("Not paired any more. Pair this phone again.", model.ui.value.error)
+        model.pause()
+    }
+
+    @Test
+    fun aRevokedTokenStopsTheAskPollToo() = runTest {
+        val api = FakeApi()
+        val model = model(api)
+        api.askError = ApiException(401, "Not paired any more. Pair this phone again.")
+
+        model.connect(pairing)
+        model.ask("")
+        runCurrent()
+        val callsAfterFirst = api.askCalls
+        advanceTimeBy(15_000L)
+        runCurrent()
+
+        assertEquals(callsAfterFirst, api.askCalls)
         assertEquals("Not paired any more. Pair this phone again.", model.ui.value.error)
         model.pause()
     }

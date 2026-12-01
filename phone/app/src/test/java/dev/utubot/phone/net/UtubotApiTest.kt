@@ -164,6 +164,16 @@ class UtubotApiTest {
     }
 
     @Test
+    fun askFrameResolvesAgainstTheServerPrefixNotTheRoot() = runBlocking {
+        val api = UtubotApi(server.url("/u"), "utb_phone")
+        server.enqueue(MockResponse().setBody(Buffer().write(byteArrayOf(1, 2, 3))))
+
+        api.frameUrl("/v1/me/screen/frame?device=tv")
+
+        assertEquals("/u/v1/me/screen/frame?device=tv", server.takeRequest().path)
+    }
+
+    @Test
     fun parseBaseUrlAcceptsBareHostsAndRejectsEmpty() {
         assertEquals("https://utubot.example.com/", UtubotApi.parseBaseUrl("utubot.example.com")!!.toString())
         assertEquals("https://utubot.example.com/x/", UtubotApi.parseBaseUrl(" https://utubot.example.com/x/ ")!!.toString())

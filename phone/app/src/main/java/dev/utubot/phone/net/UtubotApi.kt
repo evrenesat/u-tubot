@@ -74,7 +74,7 @@ class UtubotApi(
     }
 
     override suspend fun frameUrl(path: String): ByteArray? = withContext(Dispatchers.IO) {
-        bytes(request(path).build())
+        bytes(request(path.removePrefix("/")).build())
     }
 
     private fun request(path: String): Request.Builder {
