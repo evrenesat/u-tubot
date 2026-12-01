@@ -192,15 +192,16 @@ public final class UtubotCutOutbox {
         return kept;
     }
 
-    /** The request kept for a preset of a video, in any mode, or null */
+    /** The request kept for a preset of a video, in any mode and with the picked model, or null */
     @Nullable
-    public Item find(String videoId, @Nullable String presetId, @Nullable String mode) {
+    public Item find(String videoId, @Nullable String presetId, @Nullable String mode, @Nullable String model) {
         synchronized (mLock) {
             load();
 
             for (Item item : mItems) {
                 if (item.videoId.equals(videoId) && java.util.Objects.equals(item.presetId, presetId)
-                        && (mode == null || mode.equals(item.mode) || item.mode == null)) {
+                        && (mode == null || mode.equals(item.mode) || item.mode == null)
+                        && java.util.Objects.equals(item.model, model)) {
                     return item;
                 }
             }

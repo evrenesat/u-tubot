@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS = {
   summary_panel: false,
   auto_captions: true,
   auto_cuts: false,
+  cuts_model: null,
   wait_ms: DEFAULT_WAIT_MS,
   panel_delay_ms: DEFAULT_PANEL_DELAY_MS,
 };
@@ -41,6 +42,11 @@ export async function writeSettings(storage, values) {
       const wait = Number(value);
       if (Number.isFinite(wait)) {
         next[key] = Math.max(0, Math.min(MAX_WAIT_MS, wait));
+      }
+    } else if (key === "cuts_model") {
+      // A model alias, or null to follow the server. An unknown alias is refused by the server (400).
+      if (value === null || typeof value === "string") {
+        next[key] = value;
       }
     }
   }

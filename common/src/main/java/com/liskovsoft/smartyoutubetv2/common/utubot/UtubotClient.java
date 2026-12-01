@@ -640,8 +640,8 @@ public class UtubotClient {
      * As above; `rebuild` (a film's cut) builds it again for this release: the stored cut is ignored and the new one replaces it.
      */
     public CutRequest requestCut(String videoId, @Nullable String presetId, @Nullable String prompt, boolean awaitPrompt,
-                                 @Nullable VideoMeta meta, @Nullable String mode, boolean force, boolean rebuild) throws IOException {
-        return requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, null);
+                                  @Nullable VideoMeta meta, @Nullable String mode, boolean force, boolean rebuild) throws IOException {
+        return requestCut(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, null, null, null);
     }
 
     /**

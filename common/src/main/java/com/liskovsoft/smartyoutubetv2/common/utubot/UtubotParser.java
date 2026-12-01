@@ -12,6 +12,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Answer;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.BuildResult;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Cut;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutModel;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutMode;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutPart;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutWatched;

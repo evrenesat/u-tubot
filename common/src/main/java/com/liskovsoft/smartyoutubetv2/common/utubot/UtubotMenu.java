@@ -651,9 +651,12 @@ public final class UtubotMenu {
             return label;
         }
         String title = UtubotCutController.presetTitle(label, preset.cut.keptMs);
-        return CutMode.WATCHED.equals(preset.cut.mode)
+        String built = CutMode.WATCHED.equals(preset.cut.mode)
                 ? title + context.getString(R.string.utubot_cut_watched_suffix)
                 : title;
+        return preset.cut.model != null
+                ? built + context.getString(R.string.utubot_cut_with_model, preset.cut.model)
+                : built;
     }
 
     /** "Queued, N ahead" while the server holds the cut for a model slot, else "Building…" */
@@ -668,7 +671,7 @@ public final class UtubotMenu {
      */
     private static String stateText(Context context, CutPreset preset, @Nullable UtubotCutController controller, Video video) {
         boolean film = video.isFilm();
-        UtubotCutOutbox.Item kept = UtubotCutOutbox.instance(context).find(video.videoId, preset.id, selectedModeOrNull());
+        UtubotCutOutbox.Item kept = UtubotCutOutbox.instance(context).find(video.videoId, preset.id, selectedModeOrNull(), sCutModel);
 
         if (kept != null && !preset.isReady()) {
             return kept.isFailed() ? context.getString(R.string.utubot_cut_not_sent, kept.error())
@@ -824,7 +827,7 @@ public final class UtubotMenu {
             return;
         }
 
-        UtubotCutOutbox.Item kept = UtubotCutOutbox.instance(context).find(video.videoId, preset.id, selectedModeOrNull());
+        UtubotCutOutbox.Item kept = UtubotCutOutbox.instance(context).find(video.videoId, preset.id, selectedModeOrNull(), sCutModel);
 
         if (kept != null && !kept.isFailed()) {
             return; // saved and on its way: the state is the information
@@ -885,7 +888,8 @@ public final class UtubotMenu {
      */
     private static void describeOnPhone(Context context, Video video, String mode) {
         RxHelper.disposeActions(sAction);
-        sAction = UtubotManager.instance(context).requestCutObserve(video.videoId, null, null, true, UtubotMeta.from(video), mode)
+        sAction = UtubotManager.instance(context).requestCutObserve(video.videoId, null, null, true, UtubotMeta.from(video), mode, false, false, null,
+                sCutModel, UtubotCutSession.idFor(video.videoId))
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(request -> {
                     showPhoneSheet(context, request);
@@ -913,7 +917,8 @@ public final class UtubotMenu {
 
     private static void requestVoiceCut(Context context, Video video, String mode, String prompt) {
         RxHelper.disposeActions(sAction);
-        sAction = UtubotManager.instance(context).requestCutObserve(video.videoId, null, prompt, false, UtubotMeta.from(video), mode)
+        sAction = UtubotManager.instance(context).requestCutObserve(video.videoId, null, prompt, false, UtubotMeta.from(video), mode, false, false, null,
+                sCutModel, UtubotCutSession.idFor(video.videoId))
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(request -> {
                     UtubotManager.instance(context).cutRequested(video.videoId, request.id, request.state);

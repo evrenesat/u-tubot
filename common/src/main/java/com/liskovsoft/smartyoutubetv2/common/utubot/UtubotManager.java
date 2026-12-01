@@ -1138,8 +1138,8 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
      */
     public Observable<CutRequest> requestCutObserve(String videoId, @Nullable String presetId, @Nullable String prompt,
                                                     boolean awaitPrompt, @Nullable VideoMeta meta, @Nullable String mode,
-                                                    boolean force, boolean rebuild) {
-        return requestCutObserve(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, null);
+                                                     boolean force, boolean rebuild) {
+        return requestCutObserve(videoId, presetId, prompt, awaitPrompt, meta, mode, force, rebuild, null, null, null);
     }
 
     /**

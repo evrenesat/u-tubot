@@ -233,9 +233,27 @@ export function parseCut(json) {
   };
 }
 
+// A model a cut may build with (GET /v1/videos/{id}/cuts `models`): the local one first, then the
+// owner's choosable cloud ones; `isDefault` marks what a request without a model runs on.
+export function parseCutModel(json) {
+  if (!json || typeof json.id !== "string") {
+    return null;
+  }
+
+  return {
+    id: json.id,
+    label: text(json, "label") ?? json.id,
+    local: Boolean(json.local),
+    isDefault: Boolean(json.default),
+  };
+}
+
 export function parseCuts(json) {
   return {
     configured: Boolean(json?.configured),
+    models: (Array.isArray(json?.models) ? json.models : [])
+      .filter((model) => model && typeof model.id === "string")
+      .map(parseCutModel),
     presets: (Array.isArray(json?.presets) ? json.presets : [])
       .filter((preset) => preset?.id)
       .map((preset) => ({
@@ -272,6 +290,7 @@ export function parseCutRequest(json) {
     durationSec: typeof json?.duration_s === "number" ? json.duration_s : UNKNOWN,
     stage: text(json, "stage"),
     cut: parseCut(json?.cut),
+    model: text(json, "model"),
   };
   return request;
 }

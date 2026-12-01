@@ -51,7 +51,7 @@ export function createCache(storage, name, max) {
 
 export async function clearSessionCaches(storage) {
   const all = await storage.session.get(null);
-  const keys = Object.keys(all ?? {}).filter((key) => key.startsWith(PREFIX) || key === "utubot.openRequests");
+  const keys = Object.keys(all ?? {}).filter((key) => key.startsWith(PREFIX) || key === "utubot.openRequests" || key === "utubot.cutSessions");
 
   if (keys.length > 0) {
     await storage.session.remove(keys);
@@ -75,4 +75,16 @@ export async function takeOpenRequest(storage, videoId) {
   }
 
   return request;
+}
+
+// One `x-session-id` per video for its cut model calls (ai/CONTRACT.md, the cut request): any stable
+// id the client picks for the video, generated once and kept in the session storage that a backend or
+// token change clears, so every build, retry and follow for the video shares it.
+export async function cutSessionId(storage, videoId) {
+  const stored = await storage.session.get(["utubot.cutSessions"]);
+  const byVideo = { ...(stored?.["utubot.cutSessions"] ?? {}) };
+  const id = byVideo[videoId] ?? crypto.randomUUID();
+  byVideo[videoId] = id;
+  await storage.session.set({ "utubot.cutSessions": byVideo });
+  return id;
 }

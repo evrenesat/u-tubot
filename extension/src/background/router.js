@@ -4,7 +4,7 @@
  * only a page of this extension may call the page set. A failed call is one answer to one message.
  */
 import { createClient, HttpError } from "./client.js";
-import { clearSessionCaches, createCache, MAX_CAPTIONS, MAX_SUMMARIES, setOpenRequest, takeOpenRequest } from "./cache.js";
+import { clearSessionCaches, createCache, cutSessionId, MAX_CAPTIONS, MAX_SUMMARIES, setOpenRequest, takeOpenRequest } from "./cache.js";
 import { readSettings, writeSettings, applySetupDefaults, NETWORK_SLACK_MS, MAX_WAIT_MS } from "./settings.js";
 import { SetupError, MAX_SETUP_BYTES, parseSetup, requireUrl, originOf } from "./setup.js";
 import { checkMessage } from "../shared/messages.js";
@@ -237,14 +237,22 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       case "cuts.list":
         return (await clientFor(await connection())).cuts(payload.video_id);
 
-      case "cuts.request":
+      case "cuts.request": {
+        const settings = await readSettings(storage);
+        // The viewer's own default (cuts_model) names the model unless the page picked one for this request;
+        // null lets the server use its [llm.cuts].model. One `x-session-id` is made per video for its calls.
+        const model = payload.model ?? settings.cuts_model ?? null;
+        const sessionId = await cutSessionId(storage, payload.video_id);
         return (await clientFor(await connection())).requestCut(
           payload.video_id,
           payload.preset ?? null,
           payload.prompt ?? null,
           Boolean(payload.await_prompt),
           payload.meta ?? null,
+          model,
+          sessionId,
         );
+      }
 
       case "cuts.follow":
         return (await clientFor(await connection())).cut(payload.request_id, payload.wait_ms ?? CUT_WAIT_MS);
