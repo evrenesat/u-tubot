@@ -78,6 +78,23 @@ class PhoneModelTest {
     }
 
     @Test
+    fun connectDoesNotStartThePollUntilResumeRuns() = runTest {
+        val api = FakeApi()
+        val model = model(api)
+
+        model.connect(pairing)
+        api.screens.send(playing("Film"))
+        runCurrent()
+        assertNull(model.ui.value.screen)
+
+        model.resume()
+        api.screens.send(playing("Film"))
+        runCurrent()
+        assertEquals("Film", model.ui.value.screen!!.title)
+        model.pause()
+    }
+
+    @Test
     fun theScreenLongPollSendsTheLastRevAsHave() = runTest {
         val api = FakeApi()
         val model = model(api)

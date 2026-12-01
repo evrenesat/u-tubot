@@ -101,6 +101,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         pairingStore.save(value)
         paired.value = value
         model.connect(value)
+        model.resume()
     }
 
     fun forget() {
