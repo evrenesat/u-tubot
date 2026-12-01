@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,8 +46,9 @@ fun SettingsScreen(
     var wake by remember { mutableStateOf(settings.wakeWordEnabled) }
     var timeout by remember { mutableStateOf(settings.promptTimeoutS.toString()) }
     var aloud by remember { mutableStateOf(settings.readAloud) }
+    var themeMode by remember { mutableStateOf(settings.themeMode) }
     fun save() = onSave(
-        VoiceSettings(key.trim(), wake, clampTimeout(timeout.toIntOrNull() ?: settings.promptTimeoutS), aloud),
+        VoiceSettings(key.trim(), wake, clampTimeout(timeout.toIntOrNull() ?: settings.promptTimeoutS), aloud, themeMode),
     )
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -77,6 +79,13 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
         )
         ToggleRow("Read answers aloud", aloud) { aloud = it }
+        Text("Theme", style = MaterialTheme.typography.titleMedium)
+        ThemeMode.entries.forEach { option ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = themeMode == option, onClick = { themeMode = option })
+                Text(option.label, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
         Text("Wake word and key changes apply when listening is started again.", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(
             onClick = { save(); onBack() },

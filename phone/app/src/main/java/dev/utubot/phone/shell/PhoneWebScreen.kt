@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -51,6 +52,11 @@ import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.state.errorLine
 import dev.utubot.phone.ui.MIC_SIZE
 import dev.utubot.phone.ui.MicButton
+import dev.utubot.phone.ui.ThemeMode
+import dev.utubot.phone.ui.childCanScrollUp
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import dev.utubot.phone.ui.stateText
 import dev.utubot.phone.voice.TtsHolder
 import dev.utubot.phone.voice.VoiceHub
@@ -71,6 +77,8 @@ fun PhoneWebScreen(
     wakeConfigured: Boolean,
     canSpeak: () -> Boolean,
     onMic: () -> Unit,
+    themeMode: ThemeMode,
+    onTranscript: () -> Unit,
     onSettings: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -82,6 +90,7 @@ fun PhoneWebScreen(
     var permissionDenied by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     val holder = remember(pairing) { ShellHolder() }
+    holder.theme = themeMode
     val currentVoice by rememberUpdatedStateOf(voice)
 
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
@@ -107,7 +116,13 @@ fun PhoneWebScreen(
     }
 
     LaunchedEffect(voice.state) { holder.port.voiceState(voice.state) }
-    LaunchedEffect(pairing) { VoiceHub.transcripts.collect { holder.port.transcript(it) } }
+    LaunchedEffect(pairing) {
+        VoiceHub.transcripts.collect {
+            holder.port.transcript(it)
+            onTranscript()
+        }
+    }
+    LaunchedEffect(themeMode) { holder.reloadForTheme() }
 
     BackHandler(enabled = canGoBack) { holder.webView?.goBack() }
 
@@ -117,7 +132,7 @@ fun PhoneWebScreen(
             factory = { ctx ->
                 val web = WebView(ctx)
                 val refresh = SwipeRefreshLayout(ctx)
-                refresh.addView(web)
+                refresh.addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 holder.webView = web
                 holder.port = PagePort { script -> web.post { web.evaluateJavascript(script, null) } }
                 configure(web)
@@ -133,7 +148,7 @@ fun PhoneWebScreen(
                     BRIDGE_NAME,
                 )
                 web.webViewClient = holder.client(scope, api, server, refresh, { canGoBack = it }, { error = it }, ctx)
-                refresh.setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 }
+                refresh.setOnChildScrollUpCallback { _, _ -> childCanScrollUp(web.canScrollVertically(-1)) }
                 refresh.setOnRefreshListener {
                     if (error != null) signIn() else web.reload()
                 }
@@ -196,6 +211,8 @@ internal class ShellHolder {
     var webView: WebView? = null
     var port: PagePort = PagePort { }
     @Volatile var currentUrl: String? = null
+    var theme: ThemeMode = ThemeMode.Auto
+    private var loadedTheme: ThemeMode? = null
     private var reloginTried = false
 
     suspend fun signIn(scope: CoroutineScope, api: UtubotApi, server: okhttp3.HttpUrl, fail: (String) -> Unit) {
@@ -204,10 +221,21 @@ internal class ShellHolder {
             val manager = CookieManager.getInstance()
             cookies.forEach { manager.setCookie(server.toString(), it) }
             manager.flush()
-            webView?.loadUrl(phoneUrl(server).toString())
+            loadedTheme = theme
+            webView?.loadUrl(phoneUrl(server, theme).toString())
         } catch (e: Exception) {
             fail(errorLine(e))
         }
+    }
+
+    /** Reloads with the new ?theme= once the page was loaded with a different one. */
+    fun reloadForTheme() {
+        val loaded = loadedTheme ?: return
+        val web = webView ?: return
+        val url = currentUrl?.toHttpUrlOrNull() ?: return
+        if (loaded == theme) return
+        loadedTheme = theme
+        web.loadUrl(url.newBuilder().setQueryParameter(THEME_QUERY, theme.param).build().toString())
     }
 
     fun client(
@@ -284,6 +312,9 @@ private fun configure(web: WebView) {
         allowFileAccess = false
         allowContentAccess = false
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+    }
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+        WebSettingsCompat.setAlgorithmicDarkeningAllowed(web.settings, false)
     }
     CookieManager.getInstance().apply {
         setAcceptCookie(true)

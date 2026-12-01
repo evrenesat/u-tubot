@@ -75,8 +75,8 @@ class WebLoginTest {
 
     @Test
     fun phoneUrlIsUnderTheServer() {
-        assertEquals("https://u.example.com/phone/", phoneUrl(UtubotApi.parseBaseUrl("u.example.com")!!).toString())
-        assertEquals("http://10.0.0.5:8080/phone/", phoneUrl(UtubotApi.parseBaseUrl("http://10.0.0.5:8080")!!).toString())
+        assertEquals("https://u.example.com/phone/?theme=auto", phoneUrl(UtubotApi.parseBaseUrl("u.example.com")!!).toString())
+        assertEquals("http://10.0.0.5:8080/phone/?theme=auto", phoneUrl(UtubotApi.parseBaseUrl("http://10.0.0.5:8080")!!).toString())
     }
 }
 

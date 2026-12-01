@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.utubot.phone.ui.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -22,6 +23,7 @@ data class VoiceSettings(
     val wakeWordEnabled: Boolean = true,
     val promptTimeoutS: Int = DEFAULT_PROMPT_TIMEOUT_S,
     val readAloud: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.Auto,
 ) {
     val wakeWordConfigured: Boolean get() = wakeWordEnabled && porcupineAccessKey.isNotBlank()
 }
@@ -33,6 +35,7 @@ class VoiceSettingsStore(private val context: Context) {
     private val wake = booleanPreferencesKey("wake_word_enabled")
     private val timeout = intPreferencesKey("prompt_timeout_s")
     private val aloud = booleanPreferencesKey("read_aloud")
+    private val theme = stringPreferencesKey("theme_mode")
 
     val settings: Flow<VoiceSettings> = context.voiceStore.data.map { prefs ->
         val defaults = VoiceSettings()
@@ -41,6 +44,7 @@ class VoiceSettingsStore(private val context: Context) {
             wakeWordEnabled = prefs[wake] ?: defaults.wakeWordEnabled,
             promptTimeoutS = clampTimeout(prefs[timeout] ?: defaults.promptTimeoutS),
             readAloud = prefs[aloud] ?: defaults.readAloud,
+            themeMode = ThemeMode.fromParam(prefs[theme]),
         )
     }
 
@@ -50,6 +54,7 @@ class VoiceSettingsStore(private val context: Context) {
             it[wake] = value.wakeWordEnabled
             it[timeout] = clampTimeout(value.promptTimeoutS)
             it[aloud] = value.readAloud
+            it[theme] = value.themeMode.param
         }
     }
 }

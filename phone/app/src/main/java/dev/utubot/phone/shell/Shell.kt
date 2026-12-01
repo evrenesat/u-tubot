@@ -1,5 +1,6 @@
 package dev.utubot.phone.shell
 
+import dev.utubot.phone.ui.ThemeMode
 import dev.utubot.phone.voice.Speaker
 import dev.utubot.phone.voice.VoiceState
 import kotlinx.coroutines.CoroutineScope
@@ -14,7 +15,10 @@ const val BRIDGE_NAME = "UtubotNative"
 private const val LINE_SEPARATOR = " "
 private const val PARAGRAPH_SEPARATOR = " "
 
-fun phoneUrl(server: HttpUrl): HttpUrl = server.newBuilder().addPathSegments(PHONE_PATH).build()
+const val THEME_QUERY = "theme"
+
+fun phoneUrl(server: HttpUrl, theme: ThemeMode = ThemeMode.Auto): HttpUrl =
+    server.newBuilder().addPathSegments(PHONE_PATH).addQueryParameter(THEME_QUERY, theme.param).build()
 
 /** Same scheme, host and port: the only pages that may see the native bridge or stay inside the shell. */
 fun sameOrigin(url: String?, server: HttpUrl): Boolean {

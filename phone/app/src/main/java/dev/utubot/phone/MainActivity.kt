@@ -1,7 +1,17 @@
 package dev.utubot.phone
 
+import android.graphics.Color
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -24,12 +34,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
+            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+                Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
                     PhoneApp()
                 }
             }
@@ -64,6 +78,9 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
     }
 
     if (!loaded) return
+    LaunchedEffect(voiceSettings.themeMode) {
+        AppCompatDelegate.setDefaultNightMode(voiceSettings.themeMode.nightMode)
+    }
     if (pairing == null) {
         PairScreen(
             error = pairError,
@@ -71,25 +88,30 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
             onQr = vm::pairWithQrImage,
         )
     } else {
-        if (showSettings) {
-            BackHandler { showSettings = false }
-            SettingsScreen(
-                settings = voiceSettings,
-                server = pairing?.server.orEmpty(),
-                onSave = vm::saveVoiceSettings,
-                onForget = { showSettings = false; vm.forget() },
-                onBack = { showSettings = false },
-            )
-        } else {
+        Box(Modifier.fillMaxSize()) {
             PhoneWebScreen(
                 pairing = pairing!!,
                 voice = voice,
                 voiceError = voiceError,
                 wakeConfigured = voiceSettings.wakeWordConfigured,
                 canSpeak = { voiceSettings.readAloud },
+                themeMode = voiceSettings.themeMode,
+                onTranscript = { showSettings = false },
                 onMic = vm::micTap,
                 onSettings = { showSettings = true },
             )
+            if (showSettings) {
+                BackHandler { showSettings = false }
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    SettingsScreen(
+                        settings = voiceSettings,
+                        server = pairing?.server.orEmpty(),
+                        onSave = vm::saveVoiceSettings,
+                        onForget = { showSettings = false; vm.forget() },
+                        onBack = { showSettings = false },
+                    )
+                }
+            }
         }
     }
 }
