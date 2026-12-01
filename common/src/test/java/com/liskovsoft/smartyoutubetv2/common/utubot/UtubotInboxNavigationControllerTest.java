@@ -14,7 +14,6 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -48,7 +47,8 @@ public class UtubotInboxNavigationControllerTest {
 
     @Test
     public void aStepFromThePlayingResultMovesToTheNeighbourAndOpensIt() {
-        remember(cutTile(CUT, 3), researchTile(RESEARCH, 2));
+        Video current = cutTile(CUT, 3);
+        remember(Arrays.asList(current, researchTile(RESEARCH, 2)), current);
 
         assertTrue("the next key moves to the research neighbour", mController.onKeyDown(KeyEvent.KEYCODE_MEDIA_NEXT));
         UtubotOpenRequests.Request request = UtubotUiHost.take();
@@ -60,14 +60,16 @@ public class UtubotInboxNavigationControllerTest {
 
     @Test
     public void thePreviousKeyMovesToThePreviousNeighbour() {
-        remember(researchTile(RESEARCH, 2), cutTile(CUT, 3));
+        Video current = researchTile(RESEARCH, 2);
+        remember(Arrays.asList(cutTile(CUT, 3), current), current);
 
         assertTrue("the previous key moves to the previous cut neighbour", mController.onKeyDown(KeyEvent.KEYCODE_CHANNEL_UP));
     }
 
     @Test
     public void aStepFromANonInboxResultPassesThrough() {
-        remember(plainTile(PLAIN), researchTile(RESEARCH, 2));
+        Video current = plainTile(PLAIN);
+        remember(Arrays.asList(current, researchTile(RESEARCH, 2)), current);
 
         assertFalse(mController.onKeyDown(KeyEvent.KEYCODE_MEDIA_NEXT));
         assertNull(UtubotUiHost.take());
@@ -75,16 +77,14 @@ public class UtubotInboxNavigationControllerTest {
 
     @Test
     public void aNonStepKeyPassesThrough() {
-        remember(cutTile(CUT, 3), researchTile(RESEARCH, 2));
+        Video current = cutTile(CUT, 3);
+        remember(Arrays.asList(current, researchTile(RESEARCH, 2)), current);
 
         assertFalse(mController.onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT));
         assertNull(UtubotUiHost.take());
     }
 
-    private void remember(Video current, Video... others) {
-        List<Video> tiles = new ArrayList<>();
-        tiles.add(current);
-        tiles.addAll(Arrays.asList(others));
+    private void remember(List<Video> tiles, Video current) {
         VideoGroup group = VideoGroup.from(tiles);
 
         for (Video tile : tiles) {
