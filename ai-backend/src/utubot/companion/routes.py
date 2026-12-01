@@ -12,7 +12,7 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..config import UserConfig
@@ -40,6 +40,7 @@ def install_companion_routes(app: FastAPI, deps: Any) -> None:
     cfg = svc.cfg
     db: Database = svc.db
     current_user = deps.current_user
+    limiter = deps.svc.limiter
 
     def on() -> None:
         if not cfg.companion.enabled:
@@ -53,11 +54,11 @@ def install_companion_routes(app: FastAPI, deps: Any) -> None:
         return f"sess:{getattr(principal, 'token_id', 'unknown')}"
 
     @app.post("/v1/companion/messages")
-    async def post_messages(body: MessagesBody, request: Any, user: UserConfig = Depends(current_user)):
+    async def post_messages(body: MessagesBody, request: Request, user: UserConfig = Depends(current_user)):
         on()
         if not body.messages:
             raise HTTPException(400, "no messages")
-        svc.limiter.check(f"companion:{user.name}", cfg.companion.max_tasks_per_min)
+        limiter.check(f"companion:{user.name}", cfg.companion.max_tasks_per_min)
         key = device_key_of(request)
         results = []
         for envelope in body.messages:
@@ -70,7 +71,7 @@ def install_companion_routes(app: FastAPI, deps: Any) -> None:
         after: int = Query(0, ge=0),
         wait_ms: int = Query(0, ge=0, le=20000),
         roles: str | None = None,
-        request: Any = None,
+        request: Request = None,
         user: UserConfig = Depends(current_user),
     ):
         on()

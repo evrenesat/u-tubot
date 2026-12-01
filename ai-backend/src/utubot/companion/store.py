@@ -231,7 +231,7 @@ class CompanionStore:
             new_state, emissions = transition(_state_from_task(task), trigger, spec, now)
             events = [self._emission_dict(e) for e in emissions]
             if extra_events:
-                events.extend(extra_events)
+                events.extend(self._emission_dict(e) for e in extra_events)
             self._write_events(conn, user, task_id, events)
             self._write_state(conn, task_id, new_state, now)
             if result_json is not None:
