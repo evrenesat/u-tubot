@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
 class ApiException(val status: Int?, message: String) : IOException(message)
 
 class UtubotApi(
-    private val baseUrl: HttpUrl,
+    server: HttpUrl,
     private val token: String?,
     private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -37,6 +37,7 @@ class UtubotApi(
         .build(),
 ) : PhoneApi {
     private val json = Json { ignoreUnknownKeys = true }
+    private val baseUrl = server.withTrailingSlash()
 
     suspend fun pair(code: String, device: String): PairResponse = withContext(Dispatchers.IO) {
         val body = json.encodeToString(PairRequest(code, device)).toRequestBody(JSON)
@@ -118,7 +119,10 @@ class UtubotApi(
             val trimmed = input.trim().trimEnd('/')
             if (trimmed.isEmpty() || trimmed.endsWith(":")) return null
             val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
-            return withScheme.toHttpUrlOrNull()?.takeIf { it.host.isNotEmpty() }
+            return withScheme.toHttpUrlOrNull()?.takeIf { it.host.isNotEmpty() }?.withTrailingSlash()
         }
+
+        fun HttpUrl.withTrailingSlash(): HttpUrl =
+            if (encodedPath.endsWith("/")) this else newBuilder().addPathSegment("").build()
     }
 }

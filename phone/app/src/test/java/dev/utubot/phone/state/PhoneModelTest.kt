@@ -86,11 +86,13 @@ class PhoneModelTest {
         assertEquals(1, api.frameCalls)
 
         now = 4_999
+        advanceTimeBy(MIN_SCREEN_POLL_MS)
         api.screens.send(playing("Film", playing = true))
         runCurrent()
         assertEquals(1, api.frameCalls)
 
         now = 5_000
+        advanceTimeBy(MIN_SCREEN_POLL_MS)
         api.screens.send(playing("Film", playing = true))
         runCurrent()
         assertEquals(2, api.frameCalls)
@@ -112,12 +114,14 @@ class PhoneModelTest {
 
         for (tick in 1..4) {
             now = tick * 1_000L
+            advanceTimeBy(MIN_SCREEN_POLL_MS)
             api.screens.send(Result.success(ScreenState(title = "Film", kind = "player", positionS = 5.0 + tick, playing = true)))
             runCurrent()
         }
         assertEquals(1, api.frameCalls)
 
         now = 5_000
+        advanceTimeBy(MIN_SCREEN_POLL_MS)
         api.screens.send(Result.success(ScreenState(title = "Film", kind = "player", positionS = 10.0, playing = true)))
         runCurrent()
         assertEquals(2, api.frameCalls)
@@ -135,6 +139,7 @@ class PhoneModelTest {
         runCurrent()
         assertEquals(1, api.frameCalls)
 
+        advanceTimeBy(MIN_SCREEN_POLL_MS)
         api.screens.send(Result.success(ScreenState(title = "Film", kind = "player", positionS = 9.0, playing = false)))
         runCurrent()
         assertEquals(1, api.frameCalls)
@@ -256,6 +261,27 @@ class PhoneModelTest {
 
         assertEquals(1, api.screenWaits.size)
         assertEquals("Not paired any more. Pair this phone again.", model.ui.value.error)
+        model.pause()
+    }
+
+    @Test
+    fun aServerThatAnswersAtOnceIsNotPolledFasterThanOncePerSecond() = runTest {
+        val api = FakeApi()
+        val model = model(api)
+
+        model.connect(pairing)
+        model.resume()
+        repeat(3) { api.screens.send(playing("Film")) }
+        runCurrent()
+        assertEquals(1, api.screenWaits.size)
+
+        advanceTimeBy(MIN_SCREEN_POLL_MS - 1)
+        runCurrent()
+        assertEquals(1, api.screenWaits.size)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(2, api.screenWaits.size)
         model.pause()
     }
 

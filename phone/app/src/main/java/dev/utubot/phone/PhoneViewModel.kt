@@ -68,7 +68,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val server = serverOf(link)
                 val response = UtubotApi(server, null).enroll(link)
-                finishPairing(Pairing(server.toString().trimEnd('/'), response.token, null))
+                finishPairing(Pairing(server.toString(), response.token, null))
             } catch (e: Exception) {
                 pairingError.value = errorLine(e)
             }
@@ -90,7 +90,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             pairingError.value = null
             try {
                 val response = UtubotApi(address, null).pair(code.trim(), device)
-                finishPairing(Pairing(address.toString().trimEnd('/'), response.token, response.user))
+                finishPairing(Pairing(address.toString(), response.token, response.user))
             } catch (e: Exception) {
                 pairingError.value = errorLine(e)
             }

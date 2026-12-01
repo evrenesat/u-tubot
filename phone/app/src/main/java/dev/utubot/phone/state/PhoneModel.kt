@@ -28,6 +28,8 @@ const val SCREEN_WAIT_MS = 25_000
 private const val ASK_POLL_MS = 3_000L
 private const val ASK_POLL_LIMIT_MS = 10 * 60_000L
 private const val FRAME_EVERY_MS = 5_000L
+const val MIN_SCREEN_POLL_MS = 1_000L
+const val ASK_FRAMES_KEPT = 20
 
 class PhoneModel(
     private val scope: CoroutineScope,
@@ -105,6 +107,7 @@ class PhoneModel(
         var failures = 0
         while (true) {
             val client = api ?: return
+            val started = now()
             try {
                 val screen = client.screen(waitMs = SCREEN_WAIT_MS)
                 failures = 0
@@ -113,6 +116,8 @@ class PhoneModel(
                 state.value = state.value.copy(screen = screen, error = null)
                 val since = lastFrameAt?.let { now() - it } ?: Long.MAX_VALUE
                 if (shouldRefreshFrame(changed, screen.playing, since)) refreshFrame(client)
+                val elapsed = now() - started
+                if (elapsed < MIN_SCREEN_POLL_MS) delay(MIN_SCREEN_POLL_MS - elapsed)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -145,7 +150,7 @@ class PhoneModel(
             try {
                 val fresh = client.asks()
                 val merged = mergeAsks(state.value.asks, fresh)
-                state.value = state.value.copy(asks = merged)
+                state.value = state.value.copy(asks = merged, askFrames = keptFrames(merged, state.value.askFrames))
                 fetchAskFrames(client, fresh)
             } catch (e: CancellationException) {
                 throw e
@@ -169,10 +174,16 @@ class PhoneModel(
     }
 
     private suspend fun fetchAskFrames(client: PhoneApi, asks: List<Ask>) {
-        for (ask in asks) {
+        for (ask in asks.take(ASK_FRAMES_KEPT)) {
             if (!ask.frame || state.value.askFrames.containsKey(ask.id)) continue
             val bytes = client.askFrame(ask.id) ?: continue
-            state.value = state.value.copy(askFrames = state.value.askFrames + (ask.id to bytes))
+            val frames = state.value.askFrames + (ask.id to bytes)
+            state.value = state.value.copy(askFrames = keptFrames(state.value.asks, frames))
         }
+    }
+
+    private fun keptFrames(asks: List<Ask>, frames: Map<String, ByteArray>): Map<String, ByteArray> {
+        val kept = asks.take(ASK_FRAMES_KEPT).map { it.id }.toSet()
+        return frames.filterKeys { it in kept }
     }
 }

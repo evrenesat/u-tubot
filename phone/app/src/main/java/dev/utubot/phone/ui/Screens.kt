@@ -1,6 +1,5 @@
 package dev.utubot.phone.ui
 
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.Image
@@ -33,11 +32,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +48,8 @@ import dev.utubot.phone.model.Ask
 import dev.utubot.phone.model.ScreenState
 import dev.utubot.phone.state.PhoneUi
 import dev.utubot.phone.state.isOpen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun PairScreen(
@@ -190,10 +193,13 @@ private fun clock(seconds: Double): String {
 
 @Composable
 private fun Frame(bytes: ByteArray?, serial: Int, modifier: Modifier) {
-    val bitmap = remember(serial) { bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
+    val bitmap by produceState<ImageBitmap?>(null, bytes, serial) {
+        value = bytes?.let { withContext(Dispatchers.Default) { decodeBitmap(it) } }
+    }
     Box(modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-        if (bitmap != null) {
-            Image(bitmap.asImageBitmap(), contentDescription = "Frame of the TV", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        val shown = bitmap
+        if (shown != null) {
+            Image(shown, contentDescription = "Frame of the TV", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
         } else {
             Text("No frame yet", style = MaterialTheme.typography.bodySmall)
         }
@@ -202,6 +208,9 @@ private fun Frame(bytes: ByteArray?, serial: Int, modifier: Modifier) {
 
 @Composable
 private fun AskCard(ask: Ask, frame: ByteArray?) {
+    val thumbnail by produceState<ImageBitmap?>(null, frame) {
+        value = frame?.let { withContext(Dispatchers.Default) { decodeBitmap(it) } }
+    }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -219,10 +228,7 @@ private fun AskCard(ask: Ask, frame: ByteArray?) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 }
             }
-            if (frame != null) {
-                val bitmap = remember(ask.id) { BitmapFactory.decodeByteArray(frame, 0, frame.size) }
-                if (bitmap != null) Thumbnail(bitmap)
-            }
+            thumbnail?.let { Thumbnail(it) }
             when (ask.status) {
                 "done" -> Markdown(ask.answer.orEmpty())
                 "failed" -> Text(ask.error ?: "The question failed.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -233,11 +239,14 @@ private fun AskCard(ask: Ask, frame: ByteArray?) {
 }
 
 @Composable
-private fun Thumbnail(bitmap: Bitmap) {
+private fun Thumbnail(bitmap: ImageBitmap) {
     Image(
-        bitmap.asImageBitmap(),
+        bitmap,
         contentDescription = "Frame of the TV when asked",
         contentScale = ContentScale.Fit,
         modifier = Modifier.fillMaxWidth().height(120.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp)),
     )
 }
+
+private fun decodeBitmap(bytes: ByteArray): ImageBitmap? =
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()

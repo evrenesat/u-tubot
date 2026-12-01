@@ -137,9 +137,26 @@ class UtubotApiTest {
     }
 
     @Test
+    fun aPrefixedServerKeepsThePrefixOnEveryRequest() = runBlocking {
+        val api = UtubotApi(server.url("/u"), "utb_phone")
+        server.enqueue(MockResponse().setBody("""{"title":"Film","kind":"player","playing":false}"""))
+        server.enqueue(MockResponse().setResponseCode(202).setBody("""{"id":"a1","status":"queued"}"""))
+        server.enqueue(MockResponse().setBody(Buffer().write(byteArrayOf(1))))
+
+        api.screen(waitMs = null)
+        api.ask("")
+        api.frame()
+
+        assertEquals("/u/v1/me/screen", server.takeRequest().path)
+        assertEquals("/u/v1/me/screen/ask", server.takeRequest().path)
+        assertEquals("/u/v1/me/screen/frame", server.takeRequest().path)
+    }
+
+    @Test
     fun parseBaseUrlAcceptsBareHostsAndRejectsEmpty() {
         assertEquals("https://utubot.example.com/", UtubotApi.parseBaseUrl("utubot.example.com")!!.toString())
-        assertEquals("https://utubot.example.com/x", UtubotApi.parseBaseUrl(" https://utubot.example.com/x/ ")!!.toString())
+        assertEquals("https://utubot.example.com/x/", UtubotApi.parseBaseUrl(" https://utubot.example.com/x/ ")!!.toString())
+        assertEquals("https://utubot.example.com/x/", UtubotApi.parseBaseUrl("https://utubot.example.com/x")!!.toString())
         assertEquals("https://127.0.0.1:8790/", UtubotApi.parseBaseUrl("127.0.0.1:8790")!!.toString())
         assertNull(UtubotApi.parseBaseUrl("   "))
         assertNull(UtubotApi.parseBaseUrl("http://"))
