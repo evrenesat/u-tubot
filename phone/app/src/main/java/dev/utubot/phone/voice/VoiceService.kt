@@ -34,7 +34,6 @@ class VoiceService : Service() {
     private var loop: VoiceLoop? = null
     private var capture: FrameCapture? = null
     private var detector: WakeWordDetector? = null
-    private var speaker: AndroidSpeaker? = null
     private var cue: AndroidCue? = null
     private var starting: Job? = null
     @Volatile private var settings = VoiceSettings()
@@ -81,7 +80,7 @@ class VoiceService : Service() {
         } else {
             null
         }
-        val speaker = AndroidSpeaker(this).also { this.speaker = it }
+        val speaker = TtsHolder.get(this)
         val cue = AndroidCue(this).also { this.cue = it }
         val voice = VoiceLoop(
             scope = scope,
@@ -90,9 +89,8 @@ class VoiceService : Service() {
             speaker = speaker,
             cue = cue,
             timeoutS = { settings.promptTimeoutS },
-            readAloud = { settings.readAloud },
             language = Locale.getDefault().language,
-            onAsk = VoiceHub::asked,
+            onTranscript = VoiceHub::transcribed,
             onError = VoiceHub::fail,
         )
         loop = voice
@@ -115,8 +113,6 @@ class VoiceService : Service() {
         capture = null
         detector?.release()
         detector = null
-        speaker?.shutdown()
-        speaker = null
         cue?.release()
         cue = null
         starting = null

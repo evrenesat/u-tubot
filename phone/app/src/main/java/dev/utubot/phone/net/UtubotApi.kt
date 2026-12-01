@@ -49,6 +49,26 @@ class UtubotApi(
         call(Request.Builder().url(link).build()) { json.decodeFromString(it) }
     }
 
+    /**
+     * Web sign-in: `POST /v1/web-login` with the bearer token gives a one-time link token; opening
+     * `/web-login/<token>` sets the session cookie (and redirects, which is not followed). Returns the Set-Cookie lines.
+     */
+    suspend fun webSession(): List<String> = withContext(Dispatchers.IO) {
+        val link = call(request("v1/web-login").post("{}".toRequestBody(JSON)).build()) {
+            json.parseToJsonElement(it).jsonObject["token"]?.jsonPrimitive?.content
+        } ?: throw ApiException(null, "Unexpected answer from the server")
+        val open = Request.Builder()
+            .url(baseUrl.newBuilder().addPathSegment("web-login").addPathSegment(link).build())
+            .build()
+        http.newBuilder().followRedirects(false).build().newCall(open).execute().use { response ->
+            val cookies = response.headers("Set-Cookie")
+            if (response.code !in WEB_LOGIN_OK || cookies.isEmpty()) {
+                throw ApiException(response.code, "Web sign-in failed (HTTP ${response.code})")
+            }
+            cookies
+        }
+    }
+
     override suspend fun screen(waitMs: Int?, have: Int?): ScreenView = withContext(Dispatchers.IO) {
         val query = buildList {
             if (waitMs != null) add("wait_ms=$waitMs")
@@ -144,6 +164,7 @@ class UtubotApi(
 
     companion object {
         private const val SPEECH_TIMEOUT_S = 60L
+        private val WEB_LOGIN_OK = 200..399
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
         fun parseBaseUrl(input: String): HttpUrl? {

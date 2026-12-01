@@ -1,12 +1,10 @@
 package dev.utubot.phone.voice
 
-import dev.utubot.phone.model.Ask
 import dev.utubot.phone.net.PhoneApi
 import dev.utubot.phone.state.errorLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,12 +28,11 @@ interface Cue {
     fun finished()
 }
 
-const val ASK_POLL_MS = 3_000L
-const val ANSWER_WAIT_MS = 10 * 60_000L
 private const val MS_PER_SECOND = 1000
 
 /**
- * The voice loop: idle, listening, recording, transcribing, asking, speaking, listening.
+ * The voice loop: idle, listening, recording, transcribing, listening. The transcript goes to [onTranscript]
+ * (the page runs the question and speaks the answer through the bridge).
  * Audio frames come in through [onFrame]; everything else is injected so the loop runs in unit tests.
  */
 class VoiceLoop(
@@ -45,12 +42,9 @@ class VoiceLoop(
     private val speaker: Speaker,
     private val cue: Cue,
     private val timeoutS: () -> Int,
-    private val readAloud: () -> Boolean,
     private val language: String?,
-    private val onAsk: (Ask) -> Unit,
+    private val onTranscript: (String) -> Unit,
     private val onError: (String) -> Unit,
-    private val pollMs: Long = ASK_POLL_MS,
-    private val answerWaitMs: Long = ANSWER_WAIT_MS,
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null))
     val state: StateFlow<VoiceStatus> = status.asStateFlow()
@@ -130,14 +124,7 @@ class VoiceLoop(
         job = scope.launch {
             try {
                 val text = api.speech(result.wav, language)
-                set(VoiceState.Asking)
-                val created = api.ask(text)
-                onAsk(Ask(id = created.id, question = text, status = created.status ?: "queued"))
-                val answer = awaitAnswer(created.id)
-                if (answer != null && readAloud()) {
-                    set(VoiceState.Speaking)
-                    speaker.speak(answer)
-                }
+                onTranscript(text)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -152,24 +139,6 @@ class VoiceLoop(
     private fun backToListening() {
         val s = status.value.state
         if (s == VoiceState.Transcribing || s == VoiceState.Asking || s == VoiceState.Speaking) set(VoiceState.Listening)
-    }
-
-    private suspend fun awaitAnswer(id: String): String? {
-        var waited = 0L
-        while (waited <= answerWaitMs) {
-            val ask = api.asks().firstOrNull { it.id == id }
-            when (ask?.status) {
-                "done" -> return ask.answer?.takeIf { it.isNotBlank() }
-                "failed" -> {
-                    onError(ask.error ?: "The question failed.")
-                    return null
-                }
-            }
-            delay(pollMs)
-            waited += pollMs
-        }
-        onError("No answer from the server.")
-        return null
     }
 
     private fun set(state: VoiceState) {

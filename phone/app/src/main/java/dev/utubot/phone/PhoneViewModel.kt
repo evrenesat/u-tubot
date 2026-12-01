@@ -54,7 +54,6 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             model.setAsks(askStore.asks.first())
             model.ui.map { it.asks }.distinctUntilChanged().collect { askStore.save(it) }
         }
-        viewModelScope.launch { VoiceHub.asks.collect { model.addAsk(it) } }
         viewModelScope.launch {
             val saved = pairingStore.pairing.first()
             paired.value = saved

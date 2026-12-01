@@ -59,3 +59,11 @@ class AndroidSpeaker(context: Context) : Speaker {
         tts.shutdown()
     }
 }
+
+/** One process-wide TextToSpeech, shared by the voice loop and the page bridge. */
+object TtsHolder {
+    @Volatile private var speaker: AndroidSpeaker? = null
+
+    fun get(context: Context): AndroidSpeaker =
+        speaker ?: synchronized(this) { speaker ?: AndroidSpeaker(context.applicationContext).also { speaker = it } }
+}
