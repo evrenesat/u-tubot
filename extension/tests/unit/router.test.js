@@ -126,6 +126,50 @@ test("a content script may read settings and list prompts", async () => {
   assert.equal(fake.calls[0].url.pathname, "/v1/prompts");
 });
 
+test("a second summary request for the same video and prompt makes no backend call", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const message = { type: "summary", payload: { video_id: VIDEO, prompt: "panel" } };
+
+  const first = await router.handleMessage(message, CONTENT);
+  const second = await router.handleMessage(message, CONTENT);
+
+  assert.deepEqual(second, first);
+  assert.equal(fake.calls.length, 1);
+});
+
+test("a Retry asks the backend again and drops the summaries of its video only", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "builtin/tldr" } }, CONTENT);
+  await router.handleMessage({ type: "summary", payload: { video_id: "bbbbbbbbbbb", prompt: "panel" } }, CONTENT);
+  assert.equal(fake.calls.length, 3);
+
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel", retry: true } }, CONTENT);
+  assert.equal(fake.calls.length, 4);
+
+  await router.handleMessage({ type: "summary", payload: { video_id: "bbbbbbbbbbb", prompt: "panel" } }, CONTENT);
+  assert.equal(fake.calls.length, 4);
+});
+
+test("a prompt default change clears the summaries", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  await router.handleMessage({ type: "prompts.default", payload: { key: "builtin/tldr" } }, PAGE);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  assert.equal(fake.calls.filter((call) => call.url.pathname.endsWith("/summary")).length, 2);
+});
+
 test("the test variant accepts the loopback content page", async () => {
   const storage = memory();
   prepared(storage);

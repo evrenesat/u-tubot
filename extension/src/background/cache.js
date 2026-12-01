@@ -1,11 +1,15 @@
 /**
- * The storage.session caches of the plan's decision 7: verdicts (2000), ready summaries (100) and captions answers
+ * The storage.session caches of the plan's decision 7: verdicts (2000), ready summaries (500) and captions answers
  * (30). Nothing lives in the background's memory. A backend or token change clears these caches; the IndexedDB
  * caption store is never cleared by it.
+ *
+ * Eviction rules, the same as the TV app's SummaryCache: a hit counts as a use and the least recently used entry goes
+ * first beyond the limit; a Retry drops the summaries of its video; a prompt import, refresh or default change clears
+ * the summaries; a backend or token change clears everything. Only ready answers are stored.
  */
 
 export const MAX_VERDICTS = 2000;
-export const MAX_SUMMARIES = 100;
+export const MAX_SUMMARIES = 500;
 export const MAX_CAPTIONS = 30;
 
 const PREFIX = "utubot.cache.";
@@ -21,7 +25,15 @@ export function createCache(storage, name, max) {
   return {
     async get(itemKey) {
       const entries = await readEntries();
-      return entries.find((entry) => entry.key === itemKey)?.value ?? null;
+      const entry = entries.find((candidate) => candidate.key === itemKey);
+
+      if (!entry) {
+        return null;
+      }
+
+      entry.at = Date.now();
+      await storage.session.set({ [key]: entries });
+      return entry.value;
     },
 
     async set(itemKey, value) {
@@ -29,9 +41,7 @@ export function createCache(storage, name, max) {
 
       if (entries.length >= max) {
         entries.sort((a, b) => a.at - b.at);
-        while (entries.length >= max) {
-          entries.shift();
-        }
+        entries.splice(0, entries.length - max + 1);
       }
 
       entries.push({ key: itemKey, value, at: Date.now() });
@@ -40,6 +50,11 @@ export function createCache(storage, name, max) {
 
     async delete(itemKey) {
       const entries = (await readEntries()).filter((entry) => entry.key !== itemKey);
+      await storage.session.set({ [key]: entries });
+    },
+
+    async deleteWhere(predicate) {
+      const entries = (await readEntries()).filter((entry) => !predicate(entry.key));
       await storage.session.set({ [key]: entries });
     },
 

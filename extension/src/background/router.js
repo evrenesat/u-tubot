@@ -34,6 +34,14 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
     return connectionFrom(await storage.local.get([KEYS.backend, KEYS.token, KEYS.user]));
   }
 
+  async function forgetSummariesAfter(answer) {
+    try {
+      return await answer;
+    } finally {
+      await createCache(storage, "summaries", MAX_SUMMARIES).clear();
+    }
+  }
+
   async function clientFor(connectionValues) {
     return createClient(connectionValues.backend, connectionValues.token, fetchImpl, { reportFailures: true });
   }
@@ -140,13 +148,13 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
         return (await clientFor(await connection())).prompts();
 
       case "prompts.import":
-        return (await clientFor(await connection())).importPrompts(payload.url);
+        return forgetSummariesAfter((await clientFor(await connection())).importPrompts(payload.url));
 
       case "prompts.refresh":
-        return (await clientFor(await connection())).refreshPrompts();
+        return forgetSummariesAfter((await clientFor(await connection())).refreshPrompts());
 
       case "prompts.default":
-        return (await clientFor(await connection())).setDefaultPrompt(payload.key);
+        return forgetSummariesAfter((await clientFor(await connection())).setDefaultPrompt(payload.key));
 
       case "settings.read":
         return readSettings(storage);
@@ -183,7 +191,13 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
         const client = await clientFor(await connection());
         const cache = createCache(storage, "summaries", MAX_SUMMARIES);
         const key = `${payload.video_id}|${payload.prompt ?? ""}`;
-        const cached = await cache.get(key);
+
+        // The user's Retry: the summaries of the video are asked again, not answered from the cache
+        if (payload.retry === true) {
+          await cache.deleteWhere((entryKey) => entryKey.startsWith(`${payload.video_id}|`));
+        }
+
+        const cached = payload.retry === true ? null : await cache.get(key);
 
         if (cached?.status === "ready") {
           return cached;

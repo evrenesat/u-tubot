@@ -65,6 +65,21 @@ public class UtubotPanelModelTest {
             return forgetAnswer;
         }
 
+        final java.util.Map<String, Summary> held = new java.util.HashMap<>();
+        PromptList heldPrompts;
+
+        @Nullable
+        @Override
+        public Summary getCachedSummary(String videoId, @Nullable String promptKey) {
+            return held.get(videoId + "|" + promptKey);
+        }
+
+        @Nullable
+        @Override
+        public PromptList getCachedPrompts() {
+            return heldPrompts;
+        }
+
         @Nullable
         @Override
         public String getSessionPrompt() {
@@ -276,6 +291,57 @@ public class UtubotPanelModelTest {
 
         assertEquals("the second summary", lastState().text);
         assertEquals("Second", lastState().video.title);
+    }
+
+    @Test
+    public void aHeldGlanceIsDrawnAtOnceOnEveryLaterFocusWithoutARequest() {
+        mSource.heldPrompts = mSource.prompts;
+        mSource.held.put("aaaaaaaaaaa|panel", ready("→ Yes."));
+
+        mPanel.waitFor(video("aaaaaaaaaaa", "First"));
+
+        assertEquals(Phase.READY, lastState().phase);
+        assertEquals("→ Yes.", lastState().text);
+        assertEquals("Glance", lastState().promptLabel);
+        assertTrue(mSource.calls.isEmpty());
+
+        mPanel.waitFor(video("bbbbbbbbbbb", "Second"));
+        mPanel.waitFor(video("aaaaaaaaaaa", "First"));
+
+        assertEquals("→ Yes.", lastState().text);
+        assertTrue(mSource.calls.isEmpty());
+    }
+
+    @Test
+    public void aGlanceNotHeldYetWaitsWithTheTitle() {
+        mSource.heldPrompts = mSource.prompts;
+
+        mPanel.waitFor(video("aaaaaaaaaaa", "First"));
+
+        assertEquals(Phase.WAITING, lastState().phase);
+        assertTrue(mSource.calls.isEmpty());
+    }
+
+    @Test
+    public void aHeldGlanceOfAnotherPromptIsNotDrawn() {
+        mSource.heldPrompts = mSource.prompts;
+        mSource.held.put("aaaaaaaaaaa|" + SECOND_PROMPT, ready("the tldr"));
+
+        mPanel.waitFor(video("aaaaaaaaaaa", "First"));
+
+        assertEquals(Phase.WAITING, lastState().phase);
+    }
+
+    @Test
+    public void aHeldSummaryIsDrawnInTheViewWithoutARequest() {
+        mSource.heldPrompts = mSource.prompts;
+        mSource.held.put("aaaaaaaaaaa|" + SECOND_PROMPT, ready("the tldr"));
+
+        mView.show(video("aaaaaaaaaaa", "First"));
+
+        assertEquals(Phase.READY, lastState().phase);
+        assertEquals("the tldr", lastState().text);
+        assertTrue(mSource.calls.isEmpty());
     }
 
     @Test

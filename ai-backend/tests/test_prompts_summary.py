@@ -137,6 +137,15 @@ async def test_summary_ready_cached_and_default(env):
     assert again.json()["text"] == body["text"] and len(env.llm.calls) == n
 
 
+async def test_second_summary_for_the_same_video_and_prompt_makes_no_llm_call(env):
+    params = {"prompt": "panel", "wait_ms": 5000}
+    first = (await env.client.get(f"/v1/videos/{VID}/summary", params=params)).json()
+    n = len(env.llm.calls)
+    assert first["status"] == "ready" and n >= 1
+    again = (await env.client.get(f"/v1/videos/{VID}/summary", params=params)).json()
+    assert again["text"] == first["text"] and len(env.llm.calls) == n
+
+
 async def test_summary_cache_invalidates_on_prompt_edit(env):
     await env.client.put("/v1/prompts/sets/mine", json=pset(template="A {transcript}"))
     p = {"prompt": "mine/p1", "wait_ms": 5000}
