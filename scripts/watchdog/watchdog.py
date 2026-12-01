@@ -32,6 +32,8 @@ MODEL_MAX_TOKENS = 8000
 UTUBOT_REPO_DIR = "/root/code/u-tubot/u-tubot"
 TV_INSTALL = "/root/.local/bin/tv-install"
 GATE_LOG = "/root/code/temp/tv-install/log.txt"
+UNIT_HOME = "/root"
+UNIT_PATH = "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 MIN_FREE_GIB = 25
 GATE_GRACE_MIN = 25
@@ -214,6 +216,7 @@ def automation_candidate(state, action, detail):
 
 def systemd_run(unit, command):
     subprocess.run(["systemd-run", f"--unit={unit}", "--collect", "--quiet", "--property=Nice=10",
+                    f"--setenv=HOME={UNIT_HOME}", f"--setenv=PATH={UNIT_PATH}",
                     "/bin/bash", "-c", command], check=True, capture_output=True, text=True)
 
 
