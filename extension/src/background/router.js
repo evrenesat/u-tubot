@@ -20,6 +20,7 @@ const KEYS = {
 
 const SUMMARY_WAIT_MS = 20000;
 const CUT_WAIT_MS = 10000;
+const SETTINGS_CHECK_MS = 60000;
 
 function connectionFrom(values) {
   return {
@@ -36,16 +37,24 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
   /**
    * The user's settings changed on the server (the summary model or language, or a prompt): a summary kept under the old
-   * settings is asked again. A miss already makes a backend request, so the settings version is read there, not on a hit.
+   * settings is asked again. The settings version is read at most once per SETTINGS_CHECK_MS, on a summary request (a hit
+   * or a miss), so a re-focus within that window makes no backend call.
    */
   async function forgetSummariesOnSettingsChange(client) {
-    const version = (await client.me()).settingsVersion;
     const policy = createCache(storage, "summaryPolicy", 1);
+    const state = (await policy.get("settings")) ?? {};
 
-    if ((await policy.get("settings_version")) !== version) {
-      await createCache(storage, "summaries", MAX_SUMMARIES).clear();
-      await policy.set("settings_version", version);
+    if (state.checkedAt !== undefined && Date.now() - state.checkedAt < SETTINGS_CHECK_MS) {
+      return;
     }
+
+    const version = (await client.me()).settingsVersion;
+
+    if (state.version !== version) {
+      await createCache(storage, "summaries", MAX_SUMMARIES).clear();
+    }
+
+    await policy.set("settings", { version, checkedAt: Date.now() });
   }
 
   async function forgetSummariesAfter(answer) {
@@ -211,13 +220,13 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
           await cache.deleteWhere((entryKey) => entryKey.startsWith(`${payload.video_id}|`));
         }
 
+        await forgetSummariesOnSettingsChange(client);
         const cached = payload.retry === true ? null : await cache.get(key);
 
         if (cached?.status === "ready") {
           return cached;
         }
 
-        await forgetSummariesOnSettingsChange(client);
         const answer = await client.summary(payload.video_id, payload.prompt, payload.meta, payload.wait_ms ?? SUMMARY_WAIT_MS);
 
         if (answer.status === "ready") {

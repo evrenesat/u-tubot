@@ -164,20 +164,41 @@ test("a Retry asks the backend again and drops the summaries of its video only",
   assert.equal(summaryCalls(fake), 4);
 });
 
-test("a settings version change on the server asks the summaries again", async () => {
+test("a settings version change on the server asks the summaries again", async (t) => {
   const storage = memory();
   prepared(storage);
   const fake = fakeFetch({ status: "ready", text: "T" }, 3);
   const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const start = Date.now();
+  t.mock.method(Date, "now", () => start);
   await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
   await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
   assert.equal(summaryCalls(fake), 1);
 
   fake.settingsVersion = 4;
+  t.mock.method(Date, "now", () => start + 61000);
   await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "builtin/tldr" } }, CONTENT);
   await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
 
   assert.equal(summaryCalls(fake), 3);
+});
+
+test("a settings version change is seen on a re-focus of the same video and prompt", async (t) => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" }, 3);
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const start = Date.now();
+  t.mock.method(Date, "now", () => start);
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  assert.equal(summaryCalls(fake), 1);
+
+  fake.settingsVersion = 4;
+  t.mock.method(Date, "now", () => start + 61000);
+  const answer = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+
+  assert.equal(answer.status, "ready");
+  assert.equal(summaryCalls(fake), 2);
 });
 
 test("a settings version that did not move keeps the summaries", async () => {
