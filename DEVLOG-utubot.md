@@ -1,3 +1,10 @@
+## 2026-12-01 (Inbox next/previous from the player and the on-screen hint, issue #270)
+
+- The Summary view now shows a hint that the next/previous keys move between the Inbox results, when the result it shows is one of several on its group; the panel controller passes it in (`UtubotSummaryOverlay.showInboxHint`, `UtubotPanelController`).
+- From a playing cut or caption Inbox result, media next/previous or channel down/up open the neighbouring result in the Inbox's newest-first order, stop at the ends, mark it read and open it (`UtubotInboxNavigationController`, a player controller registered in `PlaybackPresenter`). The media keys are not part of the player's key chain, so `PlaybackActivity.onKeyDown` routes them to it.
+- The position the viewer navigates from is remembered when a cut or caption result opens (`UtubotManager.rememberInboxOpen`, recalled from `UtubotInboxOpen`), so a next after a next keeps moving through the Inbox and the player follows.
+- Tests: `UtubotInboxNavigationControllerTest`, the hint in `UtubotPanelControllerTest`, and the remembered position in `UtubotInboxOpenTest`; the extension's `inbox-next-prev` row records the hint and the player move as TV-only.
+
 ## 2026-11-30 (upstream sync check and the move-off-Electric-Eel plan, UTB-545)
 
 - `.github/workflows/utubot-upstream-sync.yml` runs every Monday and on demand: it merges `electriceel/master` into a scratch `master`, cuts `sync/electriceel-trial` from `origin/main`, merges `master` into it, then runs `:common:testStutubotDebugUnitTest` and `:smarttubetv:assembleStutubotDebug`. It never pushes, tags or releases, so a red run is the signal to do the sync by hand.

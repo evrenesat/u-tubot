@@ -226,6 +226,7 @@
     <string name="utubot_view_prompts">Prompts</string>
     <string name="utubot_view_hint">Up, Down: prompt · OK: keep it for this session · Right: read · Back: close</string>
     <string name="utubot_view_answer_hint">Up, Down: scroll · Back: close</string>
+    <string name="utubot_inbox_nav_hint">Next or previous: move between results</string>
     <string name="utubot_view_answer_title">AI answer</string>
     <string name="utubot_view_prompt_kept">Prompt for this session: %s</string>
     <string name="utubot_view_source_line">%1$s · Source: %2$s</string>

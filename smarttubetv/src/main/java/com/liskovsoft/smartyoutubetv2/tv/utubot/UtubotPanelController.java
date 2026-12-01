@@ -443,6 +443,7 @@ public class UtubotPanelController implements UtubotUiHost.Host {
         mOverlayVideo = video;
         mOverlayTiles = tiles;
         mOverlay.open(false);
+        mOverlay.showInboxHint(inboxHasNeighbour(video, tiles));
         mViewModel.show(video);
     }
 
@@ -455,7 +456,16 @@ public class UtubotPanelController implements UtubotUiHost.Host {
         mOverlayVideo = video;
         mOverlayTiles = tiles;
         mOverlay.open(true);
+        mOverlay.showInboxHint(inboxHasNeighbour(video, tiles));
         mAnswerModel.show(video);
+    }
+
+    /**
+     * The shown result is an Inbox result with more than one tile: the next/previous keys move between the results, so the hint
+     * belongs to it
+     */
+    private static boolean inboxHasNeighbour(@Nullable Video video, @Nullable List<Video> tiles) {
+        return UtubotInboxNavigation.isInboxTile(video) && tiles != null && tiles.size() > 1;
     }
 
     /**
