@@ -915,3 +915,53 @@ def test_a_symlink_inside_the_scratch_dir_is_left_alone(tmp_path):
 
 def test_the_scratch_dir_lives_under_the_data_dir(env):
     assert REAL_SCRATCH_DIR(env.cfg) == env.cfg.data_dir / screens.FILM_SCRATCH_NAME
+
+
+async def test_a_caller_arriving_as_the_last_waiter_leaves_gets_a_fresh_download(tmp_path):
+    files = screens.FilmFiles(tmp_path / "d", max_files=2, max_bytes=100)
+    started = asyncio.Event()
+    calls = []
+
+    async def download(target):
+        calls.append(1)
+        if len(calls) == 1:
+            target.write_bytes(b"half")
+            started.set()
+            await asyncio.sleep(30)
+        target.write_bytes(b"whole")
+
+    first = asyncio.ensure_future(files.fetch("a", download))
+    await started.wait()
+    first.cancel()
+    await asyncio.sleep(0)
+    second = asyncio.ensure_future(files.fetch("a", download))
+    path = await asyncio.wait_for(second, 5)
+    assert path.read_bytes() == b"whole" and len(calls) == 2
+    files.release("a")
+    await asyncio.gather(first, return_exceptions=True)
+
+
+async def test_a_frame_waiting_on_the_slot_gets_a_fresh_download_when_the_first_times_out(
+    env, grabs, monkeypatch
+):
+    _, client = await tv(env)
+    env.cfg.screens.frame_max_concurrent = 1
+    env.cfg.screens.frame_total_timeout_s = 0.6
+    frames = env.svc.screen_frames
+    frames._grabs = asyncio.Semaphore(1)
+    calls = []
+
+    async def download(source, target):
+        calls.append(1)
+        if len(calls) == 1:
+            await asyncio.sleep(30)
+        target.write_bytes(b"film")
+
+    monkeypatch.setattr(frames, "_download_film", download)
+    state = {**FILM}
+    first = asyncio.ensure_future(frames.frame({**state, "position_s": 0}))
+    await asyncio.sleep(0.3)
+    second = asyncio.ensure_future(frames.frame({**state, "position_s": 40}))
+    results = await asyncio.gather(first, second, return_exceptions=True)
+    assert isinstance(results[0], screens.FrameUnavailable)
+    assert results[1] == JPEG and len(calls) == 2

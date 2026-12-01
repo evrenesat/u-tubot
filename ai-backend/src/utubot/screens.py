@@ -427,6 +427,10 @@ class FilmFiles:
                 entry[1] -= 1
                 if entry[1] == 0 and not task.done():
                     task.cancel()
+                    if self._downloads.get(key) is entry:
+                        del self._downloads[key]
+            if task.cancelled():
+                continue
             task.result()
 
     async def _download(self, key: str, download) -> Path:
@@ -444,7 +448,9 @@ class FilmFiles:
         return path
 
     def _downloaded(self, key: str, done: asyncio.Future[Path]) -> None:
-        self._downloads.pop(key, None)
+        entry = self._downloads.get(key)
+        if entry is not None and entry[0] is done:
+            del self._downloads[key]
         if not done.cancelled():
             done.exception()
 
