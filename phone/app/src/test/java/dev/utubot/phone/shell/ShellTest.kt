@@ -181,6 +181,13 @@ class PageHandOffTest {
     }
 
     @Test
+    fun stopPlaybackAsksThePageToStop() {
+        val scripts = mutableListOf<String>()
+        PagePort { scripts += it }.stopPlayback()
+        assertEquals(listOf("window.utubotPhone && window.utubotPhone.stopPlayback && window.utubotPhone.stopPlayback()"), scripts)
+    }
+
+    @Test
     fun levelReachesThePageOnlyWhenItChanges() {
         val scripts = mutableListOf<String>()
         val port = PagePort { scripts += it }

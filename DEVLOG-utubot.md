@@ -1,3 +1,9 @@
+## 2026-12-02 (phone 0.3.4: review fixes for the push-to-talk turns)
+
+- `VoiceLoop` keeps an app-audio flag: every rest state is Speaking while it is set (also after a turn that began during playback), a tap in Speaking asks the page to stop (`utubotPhone.stopPlayback`) and records when `playbackEnded` arrives (fallback `STOP_WAIT_MS`), and a watchdog (`MAX_SPEAKING_MS`) ends a Speaking that the page never ended.
+- Page audio ends on page start, WebView dispose and render-process loss; page start no longer clears native TTS. Input level is its own flow, at most 10 updates a second. `NativeBridge` speak/stop are synchronized; `FrameCapture` releases the recorder and effects when starting fails.
+- 81 unit tests pass.
+
 ## 2026-12-02 (phone 0.3.3: clear push-to-talk turns, never record playback)
 
 - Owner report: the mic always said Listening and the phone recorded its own voice. The voice loop did not know the page was playing audio, and went back to Listening with no wake word.

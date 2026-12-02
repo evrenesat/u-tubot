@@ -41,6 +41,8 @@ fun voiceStateScript(state: String): String =
 fun voiceLevelScript(level: Float, elapsedS: Int): String =
     "window.utubotPhone && window.utubotPhone.setVoiceLevel && window.utubotPhone.setVoiceLevel($level, $elapsedS)"
 
+const val STOP_PLAYBACK_SCRIPT = "window.utubotPhone && window.utubotPhone.stopPlayback && window.utubotPhone.stopPlayback()"
+
 fun voiceStateName(state: VoiceState): String = state.name.lowercase()
 
 /** Hands native voice events to the page. [run] must evaluate on the WebView's main thread. */
@@ -66,6 +68,8 @@ class PagePort(private val run: (String) -> Unit) {
         run(voiceLevelScript(step.toFloat() / LEVEL_STEPS, elapsedS))
     }
 
+    fun stopPlayback() = run(STOP_PLAYBACK_SCRIPT)
+
     /** After a page load the page has forgotten the state. */
     fun resend() {
         lastState = null
@@ -84,29 +88,31 @@ class NativeBridge(
     private val gate: PlaybackGate = PlaybackGate { },
     private val onCancelVoice: () -> Unit = { },
 ) {
-    private var speaking: Job? = null
-    private var generation = 0
+    @Volatile private var speaking: Job? = null
+    private val generation = java.util.concurrent.atomic.AtomicInteger()
 
+    @Synchronized
     @android.webkit.JavascriptInterface
     fun speak(text: String?) {
         if (!trusted() || text.isNullOrBlank() || !canSpeak()) return
         speaking?.cancel()
-        val mine = ++generation
+        val mine = generation.incrementAndGet()
         gate.start(PlaybackGate.TTS)
         speaking = scope.launch {
             try {
                 speaker.speak(text)
             } finally {
-                if (mine == generation) gate.end(PlaybackGate.TTS)
+                if (mine == generation.get()) gate.end(PlaybackGate.TTS)
             }
         }
     }
 
+    @Synchronized
     @android.webkit.JavascriptInterface
     fun stopSpeaking() {
         if (!trusted()) return
         speaking?.cancel()
-        generation += 1
+        generation.incrementAndGet()
         speaker.stop()
         gate.end(PlaybackGate.TTS)
     }

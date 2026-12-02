@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.NoiseSuppressor
 import dev.utubot.phone.audio.SAMPLE_RATE
 import java.io.IOException
@@ -36,11 +37,17 @@ class FrameCapture {
             record.release()
             throw IOException("Could not open the microphone")
         }
-        val effects = listOfNotNull(
-            if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(record.audioSessionId) else null,
-            if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(record.audioSessionId) else null,
-        ).onEach { it.enabled = true }
-        record.startRecording()
+        val effects = mutableListOf<AudioEffect>()
+        try {
+            if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(record.audioSessionId)?.let { effects += it }
+            if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(record.audioSessionId)?.let { effects += it }
+            effects.forEach { runCatching { it.enabled = true } }
+            record.startRecording()
+        } catch (e: Exception) {
+            effects.forEach { runCatching { it.release() } }
+            record.release()
+            throw IOException(e.message ?: "Could not start the microphone")
+        }
         running = true
         thread = Thread({
             val frame = ShortArray(FRAME_SAMPLES)

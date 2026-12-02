@@ -96,10 +96,13 @@ class VoiceService : Service() {
             language = Locale.getDefault().language,
             onTranscript = VoiceHub::transcribed,
             onError = VoiceHub::fail,
+            onStopPlayback = { VoiceHub.stopPage?.invoke() },
+            onPlaybackStuck = { VoiceHub.playback.reset() },
         )
         loop = voice
         VoiceHub.loop = voice
         scope.launch { voice.state.collect { VoiceHub.publish(it) } }
+        scope.launch { voice.level.collect { VoiceHub.setLevel(it) } }
         try {
             val mic = FrameCapture().also { capture = it }
             mic.start({ frame -> voice.onFrame(frame) }, { message -> VoiceHub.fail(message); shutdown() })

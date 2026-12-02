@@ -206,7 +206,7 @@ class VoiceLoopTest {
         repeat(100) { loop.onFrame(LOUD) }
         assertEquals("the phone's own voice is not a wake word and not a prompt", VoiceState.Speaking, loop.state.value.state)
         assertTrue(wake.fire)
-        advanceUntilIdle()
+        testScheduler.runCurrent()
         assertEquals(0, api.speechCalls)
         loop.playbackEnded()
         assertEquals(VoiceState.Listening, loop.state.value.state)
@@ -222,36 +222,93 @@ class VoiceLoopTest {
     }
 
     @Test
-    fun tapWhileSpeakingStopsPlaybackAndDoesNotRecordOverIt() = runTest {
+    fun tapWhileSpeakingAsksThePageToStopAndRecordsOnlyAfterPlaybackEnded() = runTest {
         val speaker = FakeSpeaker()
-        val loop = VoiceLoop(this, FakeApi(), null, speaker, FakeCue(), { 15 }, null, {}, { error(it) })
+        var stopAsked = 0
+        val loop = VoiceLoop(this, FakeApi(), null, speaker, FakeCue(), { 15 }, null, {}, { error(it) }, { stopAsked++ })
         loop.start()
         loop.playbackStarted()
         val stops = speaker.stops
         loop.tap()
         assertTrue(speaker.stops > stops)
-        assertEquals(VoiceState.Idle, loop.state.value.state)
-        loop.tap()
-        assertEquals("the next tap, after playback stopped, records", VoiceState.Recording, loop.state.value.state)
+        assertEquals(1, stopAsked)
+        assertEquals("still playing until the page says it stopped", VoiceState.Speaking, loop.state.value.state)
+        loop.onFrame(LOUD)
+        loop.playbackEnded()
+        assertEquals(VoiceState.Recording, loop.state.value.state)
+        testScheduler.runCurrent()
     }
 
     @Test
-    fun playbackDuringATurnLeavesTheTurnAlone() = runTest {
+    fun tapWhileSpeakingRecordsAtOnceWhenThePageStopsInline() = runTest {
+        lateinit var loop: VoiceLoop
+        loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) }, { loop.playbackEnded() })
+        loop.start()
+        loop.playbackStarted()
+        loop.tap()
+        assertEquals(VoiceState.Recording, loop.state.value.state)
+        loop.stop()
+    }
+
+    @Test
+    fun tapWhileSpeakingRecordsAnywayWhenThePageNeverAnswers() = runTest {
+        var stuck = 0
+        val loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) }, {}, { stuck++ })
+        loop.start()
+        loop.playbackStarted()
+        loop.tap()
+        testScheduler.advanceTimeBy(STOP_WAIT_MS + 1)
+        testScheduler.runCurrent()
+        assertEquals(VoiceState.Recording, loop.state.value.state)
+        assertEquals(1, stuck)
+        loop.stop()
+    }
+
+    @Test
+    fun playbackDuringATurnMakesTheTurnRestInSpeaking() = runTest {
         val loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) })
         loop.tap()
         loop.playbackStarted()
         assertEquals(VoiceState.Recording, loop.state.value.state)
+        loop.tap()
+        testScheduler.runCurrent()
+        assertEquals("audio still plays: never rest in Idle or Listening over it", VoiceState.Speaking, loop.state.value.state)
         loop.playbackEnded()
-        assertEquals(VoiceState.Recording, loop.state.value.state)
+        assertEquals(VoiceState.Idle, loop.state.value.state)
+        loop.stop()
     }
 
     @Test
-    fun recordingReportsAnInputLevel() = runTest {
+    fun cancelWhileAudioPlaysRestsInSpeaking() = runTest {
         val loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) })
         loop.tap()
-        loop.onFrame(QUIET)
-        assertEquals(0, loop.state.value.level)
-        loop.onFrame(LOUD)
-        assertTrue(loop.state.value.level in 1..LEVEL_STEPS)
+        loop.playbackStarted()
+        loop.cancelPrompt()
+        assertEquals(VoiceState.Speaking, loop.state.value.state)
+        loop.stop()
+    }
+
+    @Test
+    fun aPageThatNeverEndsItsAudioCannotKeepTheLoopSpeakingForever() = runTest {
+        var stuck = 0
+        val loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) }, {}, { stuck++ })
+        loop.start()
+        loop.playbackStarted()
+        testScheduler.advanceTimeBy(MAX_SPEAKING_MS + 1)
+        testScheduler.runCurrent()
+        assertEquals(VoiceState.Idle, loop.state.value.state)
+        assertEquals(1, stuck)
+    }
+
+    @Test
+    fun recordingReportsAnInputLevelAtMostTenTimesASecond() = runTest {
+        val loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) })
+        val levels = mutableListOf<Int>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { loop.level.collect { levels += it } }
+        loop.tap()
+        repeat(62) { loop.onFrame(if (it % 2 == 0) LOUD else QUIET) }
+        assertTrue(levels.any { it in 1..LEVEL_STEPS })
+        assertTrue("about two seconds of frames gave ${levels.size} updates", levels.size <= 22)
+        loop.stop()
     }
 }

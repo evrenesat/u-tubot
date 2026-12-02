@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import dev.utubot.phone.ui.stateText
+import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.TtsHolder
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceState
@@ -118,8 +120,21 @@ fun PhoneWebScreen(
     }
 
     LaunchedEffect(voice.state) { holder.port.voiceState(voice.state) }
-    LaunchedEffect(voice.level, voice.elapsedS) {
-        if (voice.state == VoiceState.Recording) holder.port.level(voice.level, voice.elapsedS)
+    LaunchedEffect(voice.elapsedS, voice.state) {
+        if (voice.state == VoiceState.Recording) holder.port.level(VoiceHub.level.value, voice.elapsedS)
+    }
+    LaunchedEffect(Unit) {
+        VoiceHub.level.collect { step ->
+            val status = VoiceHub.status.value
+            if (status.state == VoiceState.Recording) holder.port.level(step, status.elapsedS)
+        }
+    }
+    DisposableEffect(holder) {
+        VoiceHub.stopPage = { holder.port.stopPlayback() }
+        onDispose {
+            VoiceHub.stopPage = null
+            VoiceHub.playback.end(PlaybackGate.PAGE)
+        }
     }
     LaunchedEffect(pairing) {
         VoiceHub.transcripts.collect {
@@ -275,7 +290,7 @@ internal class ShellHolder {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             currentUrl = url
-            VoiceHub.playback.reset()
+            VoiceHub.playback.end(PlaybackGate.PAGE)
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -295,6 +310,11 @@ internal class ShellHolder {
             reloginTried = false
             port.resend()
             port.voiceState(dev.utubot.phone.voice.VoiceHub.status.value.state)
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+            VoiceHub.playback.end(PlaybackGate.PAGE)
+            return false
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
