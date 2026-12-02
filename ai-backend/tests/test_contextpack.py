@@ -222,6 +222,30 @@ def test_owner_case_fact_keys_and_sources(db):
     assert "relation" not in by_key
 
 
+def test_view_count_from_extract_meta_is_the_views_fact(db):
+    from utubot.transcripts import extract_meta
+
+    info = {
+        "id": VIDEO_ID,
+        "title": TITLE,
+        "channel": "Sabine Hossenfelder",
+        "duration": 1260,
+        "view_count": 1_234_567,
+        "upload_date": "20261104",
+    }
+    _meta(db, extract_meta(info))
+    pack = _pack(db, OWNER_SNAPSHOT, "Just summarize")
+    by_key = {f.key: f for f in pack.facts}
+    assert by_key["views"].text == "Views: about 1.2 million views"
+
+
+def test_small_view_count_is_written_out(db):
+    _meta(db, {**OWNER_META, "views": None, "view_count": 999})
+    pack = _pack(db, OWNER_SNAPSHOT, "Just summarize")
+    by_key = {f.key: f for f in pack.facts}
+    assert by_key["views"].text == "Views: 999 views"
+
+
 def test_title_and_creator_survive_a_tight_budget(db):
     _meta(db, OWNER_META)
     pack = _pack(db, OWNER_SNAPSHOT, "Just summarize", identity_max_chars=120)

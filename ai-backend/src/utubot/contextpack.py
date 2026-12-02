@@ -289,7 +289,9 @@ def _facts(
     published = meta.get("published") or _upload_text(meta.get("upload_date"))
     if published:
         facts.append(Fact("age", f"Uploaded: {published}", "youtube", 7))
-    if meta.get("views"):
+    if meta.get("view_count") is not None:
+        facts.append(Fact("views", f"Views: {_views_text(meta['view_count'])}", "youtube", 8))
+    elif meta.get("views"):
         facts.append(Fact("views", f"Views: {meta['views']}", "youtube", 8))
     facts += _progress(state, 9)
     chapters = _chapters_text(meta.get("chapters"))
@@ -343,6 +345,15 @@ def _reach_text(count: Any) -> str:
     if n >= 1_000:
         return f"about {_trim(n / 1_000)} thousand subscribers"
     return f"{n} subscribers"
+
+
+def _views_text(count: Any) -> str:
+    n = int(count)
+    if n >= 1_000_000:
+        return f"about {_trim(n / 1_000_000)} million views"
+    if n >= 1_000:
+        return f"about {_trim(n / 1_000)} thousand views"
+    return f"{n} views"
 
 
 def _trim(value: float) -> str:

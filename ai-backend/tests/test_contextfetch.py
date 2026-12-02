@@ -119,7 +119,18 @@ class FakeTranscripts:
             segments=self.get_segments,
         )
         self.rows[video_id] = transcript
+        self.store_meta(video_id, self.meta_for(video_id))
         return transcript
+
+    def meta_for(self, video_id: str) -> dict:
+        return {
+            "video_id": video_id,
+            "title": TITLE,
+            "channel": CHANNEL,
+            "channel_id": "UCabcdefghijklmnopqrstuv",
+            "duration_s": 1260,
+            "subscriber_count": 1_700_000,
+        }
 
     async def _meta_fetch(self, video_id: str) -> Result:
         self.meta_calls.append(video_id)
@@ -127,31 +138,29 @@ class FakeTranscripts:
             await asyncio.Event().wait()
         if self.meta_error is not None:
             raise self.meta_error
-        return Result(
-            {
-                "video_id": video_id,
-                "title": TITLE,
-                "channel": CHANNEL,
-                "channel_id": "UCabcdefghijklmnopqrstuv",
-                "duration_s": 1260,
-                "subscriber_count": 1_700_000,
-            }
-        )
+        return Result(self.meta_for(video_id))
 
 
 class FakeContent:
+    """Stands in for `ContentService.condensed`, which stores its result like the real one does."""
+
     def __init__(self):
         self.calls: list[str] = []
         self.error: Exception | None = None
         self.hang = False
+        self.release = asyncio.Event()
+        self.stored: dict[str, str] = {}
         self.text = "Condensed: the machine has no goals."
 
     async def condensed(self, transcript, priority=0) -> str:
+        if transcript.video_id in self.stored:
+            return self.stored[transcript.video_id]
         self.calls.append(transcript.video_id)
         if self.hang:
-            await asyncio.Event().wait()
+            await self.release.wait()
         if self.error is not None:
             raise self.error
+        self.stored[transcript.video_id] = self.text
         return self.text
 
 
@@ -350,6 +359,21 @@ async def test_slow_condensing_is_a_gap_within_its_bound(fetcher, svc, content, 
     assert out.gaps[0]["what"] == contextfetch.WHAT_CONDENSED
 
 
+async def test_timed_out_condensing_finishes_for_the_next_question(fetcher, svc, content, cfg):
+    cfg.research.pack_body_quick_chars = 500
+    content.hang = True
+    svc.get_text = "word " * 400
+    svc.seed_meta({"video_id": VID, "channel": CHANNEL, "subscriber_count": 5})
+    first = await fetcher.resolve(card(), INTENT_SUMMARIZE)
+    assert first.body is None and gap_reasons(first) == [contextfetch.REASON_CONDENSE]
+    content.release.set()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    second = await fetcher.resolve(card(), INTENT_SUMMARIZE)
+    assert second.body["kind"] == "condensed" and second.body["text"] == content.text
+    assert content.calls == [VID]
+
+
 async def test_failed_condensing_is_a_gap(fetcher, svc, content, cfg):
     cfg.research.pack_body_quick_chars = 500
     content.error = RuntimeError(f"model down {SECRET_URL}")
@@ -372,10 +396,18 @@ async def test_so_far_takes_only_the_lines_before_the_position(fetcher, svc):
     assert out.body["kind"] == "transcript_window" and out.body["covers_s"] == [0.0, 120.0]
 
 
-async def test_so_far_without_segments_reads_the_whole_transcript(fetcher, svc):
+async def test_so_far_without_segments_gives_a_gap_not_the_whole_transcript(fetcher, svc):
     svc.seed_meta({"video_id": VID, "channel": CHANNEL, "subscriber_count": 5})
     out = await fetcher.resolve(playing(position_s=120.0), INTENT_SO_FAR)
-    assert out.body["kind"] == "transcript" and out.body["covers_s"] is None
+    assert out.body is None
+    assert out.gaps == [{"what": "transcript up to now", "reason": "the captions have no timings"}]
+
+
+async def test_so_far_without_a_position_gives_the_timing_gap(fetcher, svc):
+    svc.get_segments = [(0.0, 10.0, "first"), (30.0, 40.0, "second")]
+    svc.seed_meta({"video_id": VID, "channel": CHANNEL, "subscriber_count": 5})
+    out = await fetcher.resolve(playing(position_s=None), INTENT_SO_FAR)
+    assert out.body is None and gap_reasons(out) == [contextfetch.REASON_NO_TIMINGS]
 
 
 # ---- creator: metadata only, no transcript read ----------------------------------------------
@@ -522,9 +554,11 @@ async def test_failed_refresh_keeps_the_stored_row(fetcher, svc):
 
 async def test_refresh_is_not_started_for_a_body_read_that_timed_out(fetcher, svc):
     svc.get_hang = True
-    svc.seed_meta({"video_id": VID, "channel": CHANNEL, "subscriber_count": 5})
+    svc.seed_meta({"video_id": VID, "channel": CHANNEL, "subscriber_count": None})
     out = await fetcher.resolve(card(), INTENT_SUMMARIZE)
+    await asyncio.sleep(0)
     assert out.body is None and gap_reasons(out) == [contextfetch.REASON_TOO_LONG]
+    assert svc.meta_calls == []
 
 
 async def test_metadata_is_fetched_with_the_interactive_priority(fetcher, svc):
@@ -553,9 +587,9 @@ async def test_playing_video_with_cached_text_resolves_without_fetch(fetcher, sv
     assert svc.get_calls == [] and out.body["text"] == TEXT
 
 
-async def test_summary_fetches_missing_metadata_next_to_the_transcript(fetcher, svc):
+async def test_summary_takes_metadata_from_the_transcript_fetch(fetcher, svc):
     out = await fetcher.resolve(card(), INTENT_SUMMARIZE)
-    assert svc.get_calls == [VID] and svc.meta_calls == [VID]
+    assert svc.get_calls == [VID] and svc.meta_calls == []
     assert out.meta["channel"] == CHANNEL and out.body["text"] == TEXT
 
 

@@ -624,7 +624,7 @@ class ResearchConfig(BaseModel):
     pack_others_max_chars: int = Field(800, ge=0)
     # the context fetch: how long a question waits for the transcript and for the metadata, and for a condensed transcript
     resolve_timeout_s: float = Field(12.0, gt=0)
-    condense_timeout_s: float = Field(120.0, gt=0)
+    condense_timeout_s: float = Field(30.0, gt=0)
     # the transcript text a question gets (longer ones are condensed first), quick and accurate
     pack_body_quick_chars: int = Field(12000, ge=500)
     pack_body_accurate_chars: int = Field(48000, ge=500)

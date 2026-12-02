@@ -55,6 +55,8 @@ KIND_WINDOW = "transcript_window"
 KIND_CONDENSED = "condensed"
 WHAT_TRANSCRIPT = "transcript"
 WHAT_CONDENSED = "condensed transcript"
+WHAT_SO_FAR = "transcript up to now"
+REASON_NO_TIMINGS = "the captions have no timings"
 REASON_NO_CAPTIONS = "this video has no captions"
 REASON_LIMITED = "YouTube is limiting captions right now"
 REASON_TOO_LONG = "it took too long"
@@ -84,6 +86,7 @@ class ContextFetcher:
         self.clock = clock
         self._refreshing: dict[str, asyncio.Task[None]] = {}
         self._refresh_tried: dict[str, float] = {}
+        self._condensing: dict[str, asyncio.Task[str]] = {}
 
     async def resolve(self, subject: Subject, intent: str, mode: str = "") -> Resolution:
         out = Resolution()
@@ -95,15 +98,16 @@ class ContextFetcher:
             return out
         video_id = subject.id
         wants_body = intent in BODY_INTENTS
-        missing = self.transcripts.cached_meta(video_id) is None
-        reads = [
-            self._transcript(video_id, out) if wants_body else _nothing(),
-            self._details(video_id, out) if missing else _nothing(),
-        ]
-        transcript, _ = await asyncio.gather(*reads)
-        self._maybe_refresh(video_id)
+        transcript = await self._transcript(video_id, out) if wants_body else None
+        if not self.transcripts.cached_meta(video_id):
+            await self._details(video_id, out)
+        if not _body_timed_out(out):
+            self._maybe_refresh(video_id)
         out.meta = dict(self.transcripts.cached_meta(video_id) or {})
         if transcript is None:
+            return out
+        if intent == INTENT_SO_FAR and (subject.position_s is None or not transcript.segments):
+            out.gaps.append({"what": WHAT_SO_FAR, "reason": REASON_NO_TIMINGS})
             return out
         budget = (
             self.cfg.research.pack_body_accurate_chars
@@ -135,8 +139,8 @@ class ContextFetcher:
             out.gaps.append({"what": WHAT_TRANSCRIPT, "reason": REASON_LIMITED})
         except YoutubeError:
             out.gaps.append({"what": WHAT_TRANSCRIPT, "reason": REASON_UNREADABLE})
-        except Exception:
-            log.warning("transcript fetch failed", exc_info=True)
+        except Exception as exc:
+            log.warning("transcript fetch failed: %s", type(exc).__name__)
             out.gaps.append({"what": WHAT_TRANSCRIPT, "reason": REASON_UNREADABLE})
         return None
 
@@ -155,7 +159,7 @@ class ContextFetcher:
     def _window(
         self, transcript: Transcript, intent: str, position_s: float | None
     ) -> tuple[str, str, list[float] | None]:
-        """The whole transcript; for `so_far` only the lines up to the playhead, when the segments are kept."""
+        """The whole transcript; for `so_far` only the lines up to the playhead (the caller checks the timings)."""
         if intent == INTENT_SO_FAR and position_s is not None and transcript.segments:
             upto = [
                 (start, text) for start, _end, text in transcript.segments if start <= position_s
@@ -176,19 +180,18 @@ class ContextFetcher:
             out.gaps.append({"what": WHAT_TRANSCRIPT, "reason": REASON_NO_CAPTIONS})
             return None
         if len(text) > budget and kind == KIND_TRANSCRIPT:
+            task = self._condense_task(transcript)
+            await asyncio.wait({task}, timeout=self.cfg.research.condense_timeout_s)
+            if not task.done():
+                out.gaps.append({"what": WHAT_CONDENSED, "reason": REASON_CONDENSE})
+                return None
             try:
-                text = await asyncio.wait_for(
-                    self.content.condensed(transcript, INTERACTIVE),
-                    timeout=self.cfg.research.condense_timeout_s,
-                )
-                kind = KIND_CONDENSED
-            except TimeoutError:
+                text = task.result()
+            except Exception as exc:
+                log.warning("condensing failed: %s", type(exc).__name__)
                 out.gaps.append({"what": WHAT_CONDENSED, "reason": REASON_CONDENSE})
                 return None
-            except Exception:
-                log.warning("condensing failed", exc_info=True)
-                out.gaps.append({"what": WHAT_CONDENSED, "reason": REASON_CONDENSE})
-                return None
+            kind = KIND_CONDENSED
         return {
             "kind": kind,
             "text": truncate_smart(text, budget),
@@ -196,6 +199,22 @@ class ContextFetcher:
             "source": transcript.source,
             "covers_s": covers,
         }
+
+    def _condense_task(self, transcript: Transcript) -> asyncio.Task[str]:
+        """The one running condensing per video; a question that stops waiting leaves it running for the next."""
+        video_id = transcript.video_id
+        task = self._condensing.get(video_id)
+        if task is None:
+            task = asyncio.ensure_future(self.content.condensed(transcript, INTERACTIVE))
+            self._condensing[video_id] = task
+
+            def done(finished: asyncio.Task[str]) -> None:
+                self._condensing.pop(video_id, None)
+                if not finished.cancelled():
+                    finished.exception()
+
+            task.add_done_callback(done)
+        return task
 
     def _maybe_refresh(self, video_id: str) -> None:
         """Stale metadata (older than `meta_max_age_s`, or without subscriber count) is refreshed in the background.
@@ -247,12 +266,12 @@ class ContextFetcher:
             self.transcripts.store_meta(video_id, result.meta)
         except YoutubeError as exc:
             log.info("metadata refresh ended: %s", type(exc).__name__)
-        except Exception:
-            log.warning("metadata refresh failed", exc_info=True)
+        except Exception as exc:
+            log.warning("metadata refresh failed: %s", type(exc).__name__)
 
 
-async def _nothing() -> None:
-    return None
+def _body_timed_out(out: Resolution) -> bool:
+    return {"what": WHAT_TRANSCRIPT, "reason": REASON_TOO_LONG} in out.gaps
 
 
 def _step_line(transcript: Transcript) -> str:
