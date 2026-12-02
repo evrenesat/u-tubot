@@ -24,6 +24,16 @@ class WakeWordMetaTest {
     }
 
     @Test
+    fun theSensitivityLevelsMapToTheAgreedThresholds() {
+        assertEquals(0.6f, meta.thresholds.low, 0f)
+        assertEquals(0.4f, meta.thresholds.medium, 0f)
+        assertEquals(0.25f, meta.thresholds.high, 0f)
+        assertEquals(0.6f, meta.thresholds.of(Sensitivity.Low), 0f)
+        assertEquals(0.4f, meta.thresholds.of(Sensitivity.Medium), 0f)
+        assertEquals(0.25f, meta.thresholds.of(Sensitivity.High), 0f)
+    }
+
+    @Test
     fun theMetaHashIsTheLockedHashOfTheModel() {
         val locked = lock["models"]!!.jsonArray.associate { it.jsonObject["file"]!!.jsonPrimitive.content to it.jsonObject["sha256"]!!.jsonPrimitive.content }
         assertEquals(locked[meta.model], meta.sha256)
