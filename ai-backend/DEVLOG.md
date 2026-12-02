@@ -9,8 +9,9 @@
 - Task 3 (wait for the TV first): while a TV plays the video the resolver waits `[watchalong] client_captions_wait_s` (120) for the TV's own
   caption upload (`TranscriptService.wait_for_client_captions`, same arrival event as a running fetch) before it asks YouTube. The caption
   request is skipped while the captions class is open or probing (`interactive_ok`), so no server caption request goes out while blocked.
-- Task 4 (pieces and coverage): speech to text of a video is stored piece by piece in `transcript_parts` (video, start, end, lang, engine,
-  model, segments; one row per `[captions] asr_part_s` (600) of the video, written when the piece finishes). The job orders the pieces from
+- Task 4 (pieces and coverage): speech to text of a video longer than `[captions] asr_part_min_s` (3600) is stored piece by piece in
+  `transcript_parts` (video, start, end, lang, engine, model, segments; one row per `asr_part_s` (600) of the video, written when the piece
+  finishes). Shorter videos keep the one run the HQ captions and cuts reuse (`CONTRACT.md` sharing rule; three reuse tests would fail otherwise). The job orders the pieces from
   the viewer's position forward (`jobs.focus_s`, set by `JobQueue.set_focus` on a seek, read before each piece), then the pieces before it,
   and skips pieces already stored, so a restart repeats only the piece in flight. The full `transcripts` row is assembled from the pieces when
   all are done, so research and cuts read it as before. `session.segments()` reads the parts when the full row has no timed lines.

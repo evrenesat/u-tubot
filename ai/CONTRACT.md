@@ -1867,6 +1867,11 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
   waits `[watchalong] transcript_retry_s` (or the TTL of the refusal); a failed speech job is retried after the same time. Each step is
   recorded in `transcript_requests` (`video_id`, `user`, `source`, `state` `ready|transcribing|failed|unavailable`, `reason`,
   `captions_next_at`, `next_at`); nothing of it is returned to the page yet (task 5 of the watch-along review).
+- **Pieces and coverage** (task 4 of the watch-along review). Speech to text of a video longer than `[captions] asr_part_min_s` (3600) is stored in pieces of `asr_part_s` (600) seconds; a shorter video keeps the one run that HQ captions and cuts reuse (see above)
+  in table `transcript_parts` (`video_id`, `start`, `end`, `lang`, `engine`, `model`, `segments` as `[start, end, text]` on the video's timeline, `job_id`;
+  additive). A piece is stored when it finishes; the pieces are done from the viewer's position forward (a seek sets the running job's `focus_s`),
+  then the pieces before it. The whole transcript (`transcripts`, source `asr`) is written when every piece exists, as before. A watch-along session
+  reads the stored pieces while the whole transcript has no timed lines. Nothing about pieces is returned to the page yet (task 5).
 - Configuration changes are explicit actions (the form's Save, the Switch confirmation, PUTs); no model call changes a setting.
 
 ### Feature models (admin only)
