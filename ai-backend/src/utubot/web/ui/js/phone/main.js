@@ -1,19 +1,20 @@
 import { ApiError, api, loadSession } from "../api.js";
 import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
-import { currentVoiceState, hasVoice, install, speak, startVoice, stopSpeaking } from "./bridge.js";
+import { cancelVoice, currentVoiceState, hasVoice, install, playback, speak, startVoice, stopSpeaking } from "./bridge.js";
 import { galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
 import { linksOf, renderBlocks } from "./blocks.js";
 import { applyPhoneTheme } from "./theme.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, QUICK, docHash, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, VOICE_VIEWS, docHash, meterBars, micAction, recordingText, turnView, userHasTurn, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
 
 const LONG_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
 const FRAME_STEP_S = 5;
 const HISTORY_LIMIT = 20;
-const VOICE_TEXT = { listening: "Listening", recording: "Listening", transcribing: "Transcribing", asking: "Asking", speaking: "Speaking", error: "Voice error" };
+const METER_BARS = 5;
+const HOLD_POLL_MS = 300;
 
 const strip = document.getElementById("strip");
 const stage = document.getElementById("stage");
@@ -32,6 +33,8 @@ const app = {
   audioId: null,
   speechToken: 0,
   voice: "idle",
+  level: 0,
+  elapsed: 0,
   signedOut: false,
   token: 0,
   frameKey: "",
@@ -44,7 +47,9 @@ const SPEECH_POLL_MS = 1_000;
 const SPEECH_POLLS = 45;
 const SESSION_REFRESH_MS = 3_000;
 const audio = new Audio();
-const along = createWatchAlong({ getTv: () => app.tv, toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
+playback.track(audio, "answer");
+playback.listen(() => refreshVoice());
+const along = createWatchAlong({ canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
 const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -324,6 +329,7 @@ const speechUrl = (id) => "/v1/me/research/" + encodeURIComponent(id) + "/speech
 function stopAudio() {
   app.speechToken += 1;
   audio.pause();
+  playback.end("answer");
   app.audioId = null;
   stopSpeaking();
   updatePlayers();
@@ -338,12 +344,23 @@ function playSpeech(id) {
 }
 
 // The server makes the voice a moment after the answer; play it when it is ready, the phone's own voice only if not.
+// Nothing of ours plays while the user has the turn (recording, or waiting for the transcript). True when the voice is still wanted.
+async function untilUserDone(mine) {
+  const since = Date.now();
+  while (mine === app.speechToken && userHasTurn(currentView())) {
+    if (Date.now() - since > HOLD_MAX_MS) return false;
+    await sleep(HOLD_POLL_MS);
+  }
+  return mine === app.speechToken;
+}
+
 async function speakAnswer(id, spoken, state) {
   const mine = ++app.speechToken;
   app.speech[id] = state || "none";
   for (let i = 0; i < SPEECH_POLLS && mine === app.speechToken; i += 1) {
     if (app.speech[id] === "ready") {
       updatePlayers();
+      if (!(await untilUserDone(mine))) return;
       try {
         await playSpeech(id);
       } catch {
@@ -362,7 +379,7 @@ async function speakAnswer(id, spoken, state) {
   }
   if (mine === app.speechToken) {
     updatePlayers();
-    speak(spoken);
+    if (await untilUserDone(mine)) speak(spoken);
   }
 }
 
@@ -643,6 +660,11 @@ function renderFollowUp(cur) {
 }
 
 function renderStage() {
+  drawStage();
+  refreshVoice();
+}
+
+function drawStage() {
   if (app.route.view === "watch" && !app.signedOut) {
     mount(stage, along.root);
     along.render();
@@ -670,6 +692,7 @@ let chipRow;
 let modeButtons;
 let micButton;
 let voiceLabel;
+let cancelButton;
 
 function submit(text, fromVoice = false) {
   const value = String(text || "").trim();
@@ -699,14 +722,53 @@ function setToggle(mode) {
   }
 }
 
+function currentView() {
+  const run = app.current;
+  const thinking = !!(run && run.speak && run.status !== "done" && run.status !== "failed");
+  return turnView({ native: app.voice, playing: playback.active(), thinking });
+}
+
 function setVoice(state) {
   app.voice = state;
+  if (state !== "recording") Object.assign(app, { level: 0, elapsed: 0 });
+  refreshVoice();
+}
+
+function setLevel(level, elapsed) {
+  app.level = level;
+  app.elapsed = elapsed;
+  refreshVoice();
+}
+
+// The mic button and the label always show whose turn it is.
+function refreshVoice() {
   if (!micButton) return;
-  micButton.className = "mic " + state;
-  askbar.dataset.voice = state;
-  micButton.setAttribute("aria-label", VOICE_TEXT[state] || "Speak");
-  voiceLabel.textContent = VOICE_TEXT[state] || "";
-  voiceLabel.hidden = !VOICE_TEXT[state];
+  const view = currentView();
+  const spec = VOICE_VIEWS[view];
+  micButton.className = "mic " + view;
+  micButton.disabled = spec.disabled;
+  askbar.dataset.voice = view;
+  micButton.setAttribute("aria-label", spec.label);
+  micButton.replaceChildren(icon(spec.icon));
+  const kids = [h("span", { class: "voice-text", text: spec.label })];
+  if (view === "recording") {
+    kids.push(h("span", { class: "voice-time", text: recordingText(app.elapsed) }));
+    const lit = meterBars(app.level, METER_BARS);
+    kids.push(h("span", { class: "meter", "aria-hidden": "true" }, Array.from({ length: METER_BARS }, (_, i) => h("i", { class: i < lit ? "on" : "" }))));
+  }
+  voiceLabel.replaceChildren(...kids);
+  cancelButton.hidden = !spec.cancel;
+}
+
+function onMic() {
+  const action = micAction(currentView());
+  if (action === "none") return;
+  if (action === "interrupt") {
+    stopAudio();
+    along.silence();
+    playback.clear();
+  }
+  startVoice();
 }
 
 function buildAskbar() {
@@ -724,12 +786,14 @@ function buildAskbar() {
     [ACCURATE, h("button", { type: "button", class: "seg", onclick: () => setToggle(ACCURATE) }, "Accurate")],
   ];
   const toggle = h("div", { class: "toggle", role: "group", "aria-label": "Mode" }, modeButtons.map(([, b]) => b));
-  voiceLabel = h("span", { class: "voice-label", hidden: true });
-  micButton = hasVoice() ? h("button", { type: "button", class: "mic idle", "aria-label": "Speak", onclick: () => (app.voice === "speaking" ? stopSpeaking() : startVoice()) }, icon("mic")) : null;
+  voiceLabel = h("span", { class: "voice-label", role: "status", "aria-live": "polite" });
+  cancelButton = h("button", { type: "button", class: "cancel-voice", "aria-label": "Cancel recording", hidden: true, onclick: () => cancelVoice() }, icon("close"));
+  micButton = hasVoice() ? h("button", { type: "button", class: "mic idle", "aria-label": "Speak", onclick: onMic }, icon("mic")) : null;
   const send = h("button", { type: "button", class: "send", "aria-label": "Send", onclick: () => submit(input.value) }, icon("chevron"));
-  mount(askbar, chipRow, h("div", { class: "row" }, toggle, voiceLabel), h("div", { class: "compose" }, input, micButton, send));
+  mount(askbar, chipRow, h("div", { class: "row" }, toggle), micButton ? h("div", { class: "voice-row" }, voiceLabel, cancelButton) : null, h("div", { class: "compose" }, input, micButton, send));
   setToggle(ACCURATE);
   renderChips();
+  refreshVoice();
 }
 
 // ---- start ---------------------------------------------------------------------------------------
@@ -740,7 +804,7 @@ async function start() {
   buildAskbar();
   renderStrip();
   renderStage();
-  const bridge = install({ ask: (text, mode) => ask(text, mode, true), voice: setVoice });
+  const bridge = install({ ask: (text, mode) => ask(text, mode, true), voice: setVoice, level: setLevel, stopPlayback: stopAudio });
   if (hasVoice()) setVoice(currentVoiceState());
   let signedIn = false;
   try {

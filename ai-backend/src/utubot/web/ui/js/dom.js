@@ -67,6 +67,8 @@ const ICONS = {
   moon: "M20 14A8 8 0 1 1 10 4a6 6 0 0 0 10 10z",
   trash: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
   up: "M6 15l6-6 6 6",
+  stop: "M7 7h10v10H7z",
+  spinner: "M12 3a9 9 0 1 0 9 9",
   mic: "M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6",
 };
 

@@ -1625,6 +1625,21 @@ All routes take a user token or browser session (a state-changing call from a se
   The document view has a follow-up input that posts with `parent_id`. Clients: phone page only; the TV app has no UI for it; extension row
   `phone-research` in the parity matrix covers documents, sessions and speech with it.
 
+### Phone push to talk: turns and playback (addendum, 2026-12-02)
+
+- The mic is turn-based. Page views (label, mic look): `idle` "Tap the mic to ask"; `wake` (wake word on, the only ambient state) "Say R2T4 or tap the
+  mic"; `recording` "Listening... tap to send" with seconds, a level meter and a cancel control; `transcribing` "Got it, transcribing..." (mic disabled);
+  `thinking` "Thinking..." (page side, while the answer runs); `speaking` "Speaking... tap to stop". Priority: recording, transcribing, speaking, thinking, wake, idle.
+- Shell to page (all optional): `window.utubotPhone.setVoiceState(...)` as above, where `listening` now means only "wake word active" (without one the shell
+  rests in `idle`); `setVoiceLevel(level 0..1, elapsedS)` while recording; `stopPlayback()`.
+- Page to shell (feature-detected, an older shell keeps working): `UtubotNative.playbackStarted()` and `playbackEnded()` bracket every sound the page
+  plays (the answer audio, watch-along audio), once when the first source starts and once when the last stops; `UtubotNative.cancelVoice()` ends a
+  recording without sending it. The shell maps playback (and its own TTS) to `speaking`; in `speaking` it ignores audio frames (no recording, no voice
+  detector, no wake word), and `startVoice()` there only stops playback.
+- Tapping the mic while speaking: the page stops all playback (`<audio>` and `stopSpeaking()`), tells the shell, and only then calls `startVoice()`.
+- The page never starts a sound while the user records or waits for the transcript: an answer's voice or a watch-along remark that becomes ready is held
+  and played after the turn; after 30 s of waiting it stays text only.
+
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
 
 - `GET /v1/films/subtitles?source_key=imdb:tt..[:S1E2]&file_name=<stream file>&size=<bytes>&lang=<viewer language>` -> `{"subtitles":[{"id",
