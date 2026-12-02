@@ -122,7 +122,13 @@ NO_SEARCH_TEXT = (
 RESTARTED_TEXT = "Restarted after a server restart"
 FALLBACK_NOTE = "The answer could not be structured, so this is the plain text of it."
 NO_FRAME_TEXT = "No picture of the screen is available, so the answer uses the transcript and the screen details"
+NO_FRAME_SCREEN_TEXT = (
+    "No picture of the screen is available, so the answer uses the screen details"
+)
+NO_STATE_TEXT = "No picture and no screen state were available"
 NO_SEARCH_NEEDED_TEXT = "No web search is needed for this question"
+SEARCH_PLAN_FAILED_TEXT = "The search plan failed, so no web search"
+PROMPT_VERSION = "UTB-669-r2"
 
 # Cues of several words count anywhere. A bare word ("quick", "fast", ...) counts only at the start or end of the
 # question or set off by punctuation, and not before a conjunction at the start, so titles such as "Fast and Furious"
@@ -143,9 +149,9 @@ CUE_BEFORE = ",;:!?.-("
 CUE_AFTER = ",;:!?.-)"
 TITLE_JOINERS = frozenset({"and", "ve", "the", "&", "or", "of", "a", "an", "ile"})
 VISUAL_RE = re.compile(
-    r"\b(?:who|this|these|those|here|identify|what\s+am\s+i\s+seeing|what(?:'s|\s+is)\s+happening"
-    r"|what\s+(?:is|are|was)\s+(?:he|she|they|this|that)\s+(?:holding|wearing|doing)|where\s+(?:is|was)\s+(?:this|that)"
-    r"|why\s+(?:does|is|do|are)|kim|bu|nerede)\b",
+    r"\b(?:this|these|those|that|he|she|they|identify|what\s+am\s+i\s+seeing|what\s+is\s+happening"
+    r"|what\s+is\s+going\s+on)\b"
+    r"|\bbura\w*|\bneres\w*|\b\u015fu\b|\bo\b|\bbu\s+kim\b|\b(?:ne|neden)\s+\w*yor\b",
     re.IGNORECASE,
 )
 NO_SUBJECT_WORDS = frozenset(
@@ -214,11 +220,11 @@ WORD_RE = re.compile(r"\w+", re.UNICODE)
 PLAN_SYSTEM = (
     "You decide what web search a viewer's question needs. The context says what the TV showed at the moment he started"
     " speaking. Write queries only for facts the answer needs from outside the screen (a person's career, a place's"
-    " history, a product's price). Do not search for the title, season or episode of what is playing, nor for a summary"
-    " of it, unless the question asks for that. Do not search for what the screen itself shows (what someone wears or"
-    " holds, where the camera is). Each query is self-contained: name the subject from the picture or the context, never"
-    ' "this" or "it". Reply with JSON only: {"queries":["..."]} with at most {count} queries; an empty list when no web'
-    " search is needed."
+    " history, a product's price). A query may include the title to pin down a fact (for example who plays a character);"
+    " never search for the title or a summary of the episode itself. Do not search for what the screen itself shows"
+    " (what someone wears or holds, where the camera is). Each query is self-contained: name the subject from the"
+    ' picture or the context, never "this" or "it". Reply with JSON only: {"queries":["..."]} with at most {count}'
+    " queries; an empty list when no web search is needed."
 )
 VISION_SYSTEM = (
     "You look at one frame of what a viewer sees on a TV and describe what matters for their question: who or what is"
@@ -260,9 +266,9 @@ WRITE_SYSTEM = (
     " list below, copied exactly. Never put HTML in any field. Answer in the language of the question. {style}"
 )
 QUICK_STYLE = "Be brief: one short text block, at most one card or image."
-ACCURATE_STYLE = "Be thorough but compact: lead with the answer, then the useful detail."
-QUICK_DOCUMENT_STYLE = "Write 120 to 300 words."
-ACCURATE_DOCUMENT_STYLE = "Write 400 to 900 words."
+ACCURATE_STYLE = "Be compact: lead with the answer, then only the detail that helps it; never pad to reach a length."
+QUICK_DOCUMENT_STYLE = "As short as the answer allows, at most 300 words."
+ACCURATE_DOCUMENT_STYLE = "As short as the answer allows, at most 900 words."
 REPAIR_NOTE = "Your reply broke the schema. Problems:\n{problems}\nReply again with the corrected JSON only, same content."
 
 
@@ -320,10 +326,12 @@ def resolve_mode(question: str, mode: str) -> tuple[str, str, str]:
 
 
 def is_visual(question: str) -> bool:
-    """A question that refers to the screen: a pointing or a who/where/why word, or no subject of its own."""
-    if VISUAL_RE.search(question):
+    """A question that refers to the screen: a pointing word or a pronoun for a person, or no subject of its own.
+    The contraction 's is read as "is" first, so "what's that" is a pointing question."""
+    text = re.sub(r"['\u2019]s\b", " is", question.casefold())
+    if VISUAL_RE.search(text):
         return True
-    subjects = [w for w in WORD_RE.findall(question.casefold()) if w not in NO_SUBJECT_WORDS]
+    subjects = [w for w in WORD_RE.findall(text) if w not in NO_SUBJECT_WORDS]
     return not subjects
 
 
@@ -346,7 +354,7 @@ def screen_key(state: dict[str, Any], bucket_s: int) -> str:
 
 
 def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int) -> str:
-    raw = json.dumps([normal_question(question), screen_key(state, bucket_s), mode])
+    raw = json.dumps([normal_question(question), screen_key(state, bucket_s), mode, PROMPT_VERSION])
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -575,8 +583,30 @@ def _text(value: Any, limit: int) -> str | None:
     return None
 
 
+OPENING_RE = re.compile(
+    r"^(?:you(?:['\u2019]|\s+a)re\s+watching|this\s+is\s+(?:the\s+)?(?:episode|video|film))",
+    re.IGNORECASE,
+)
+MIN_NAME_CHARS = 3
+
+
+def opening_problem(spoken: str, names: tuple[str, ...]) -> str | None:
+    """A spoken answer whose first sentence names what is playing, or opens with a stock "you are watching"."""
+    first = re.split(r"(?<=[.!?])\s", spoken.strip(), maxsplit=1)[0].casefold()
+    if OPENING_RE.match(spoken.strip()) or any(
+        len(name) >= MIN_NAME_CHARS and name.casefold() in first for name in names
+    ):
+        return "spoken must answer the question first and not name what is playing; drop the title and 'you are watching'"
+    return None
+
+
 def validate_answer(
-    doc: Any, cfg: ResearchConfig, found: Found, question: str = "", strict_document: bool = True
+    doc: Any,
+    cfg: ResearchConfig,
+    found: Found,
+    question: str = "",
+    strict_document: bool = True,
+    names: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """`(answer, [])` for a valid reply, else `(None, problems)`. Only known keys are kept; urls must come from
     the sources and images the writer was given; citations must point at a links item."""
@@ -613,14 +643,16 @@ def validate_answer(
                 problems.append(f"citation [{number}] has no links item")
         if not cited and any(b["type"] == "text" for b in blocks):
             problems.append("cite the sources in the text as [n]")
-    elif found.sources:
+    elif found.sources and (cited or _cites(doc.get(DOCUMENT_KEY))):
         problems.append("add a links block with the sources you used and cite them as [n]")
-    if problems:
-        return None, problems
     spoken = _text(doc.get("spoken"), cfg.spoken_max_chars)
     if spoken is None:
         first = next((b["markdown"] for b in blocks if b["type"] == "text"), "")
         spoken = speakable(first, cfg.spoken_max_chars)
+    if spoken_problem := opening_problem(spoken, names):
+        problems.append(spoken_problem)
+    if problems:
+        return None, problems
     answer = {"spoken": spoken[: cfg.spoken_max_chars], "blocks": blocks}
     document, doc_problems = validate_document(doc.get(DOCUMENT_KEY), cfg, found, link_count)
     if document is None:
@@ -629,6 +661,11 @@ def validate_answer(
         document = document_from_blocks(answer, found, question)
     answer[DOCUMENT_KEY] = document
     return answer, []
+
+
+def _cites(raw: Any) -> bool:
+    markdown = raw.get("markdown") if isinstance(raw, dict) else None
+    return isinstance(markdown, str) and bool(CITATION_RE.search(markdown))
 
 
 def validate_document(
@@ -1436,10 +1473,12 @@ class ResearchService:
             context = f"{context}\n\n{earlier}"
         description = None
         visual = is_visual(question)
-        if visual and _has_picture(state):
-            description = await self._vision(task_id, state, question)
+        if _has_picture(state) and (not quick or visual):
+            description = await self._vision_bounded(
+                task_id, state, question, quick, row["no_future"]
+            )
         elif visual:
-            self.step(task_id, STEP_VISION, NO_FRAME_TEXT)
+            self.step(task_id, STEP_VISION, self._no_frame_text(state, bool(row["no_future"])))
         queries = (
             await self._plan(task_id, user, question, context, description, quick)
             if rc.search_url
@@ -1448,7 +1487,9 @@ class ResearchService:
         found = await self._search(task_id, queries)
         if not quick and rc.read_pages:
             await self._read(task_id, found)
-        answer = await self._write(task_id, user, question, context, description, found, quick)
+        answer = await self._write(
+            task_id, user, question, context, description, found, quick, _screen_names(state)
+        )
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
         return answer
@@ -1516,12 +1557,35 @@ class ResearchService:
                 return "\n".join(near)[: rc.transcript_max_chars]
         return "" if no_future else found.text[: rc.transcript_max_chars]
 
-    async def _vision(self, task_id: int, state: dict[str, Any], question: str) -> str | None:
+    def _no_frame_text(self, state: dict[str, Any], no_future: bool) -> str:
+        """The vision step's line without a picture: the transcript is named only when there is one."""
+        if not state:
+            return NO_STATE_TEXT
+        if self._transcript_near(state, no_future=bool(no_future)):
+            return NO_FRAME_TEXT
+        return NO_FRAME_SCREEN_TEXT
+
+    async def _vision_bounded(
+        self, task_id: int, state: dict[str, Any], question: str, quick: bool, no_future: bool
+    ) -> str | None:
+        """Quick mode waits for the picture at most `quick_vision_timeout_s`; accurate mode waits as long as the task."""
+        if not quick:
+            return await self._vision(task_id, state, question, no_future)
+        try:
+            async with asyncio.timeout(self.cfg.research.quick_vision_timeout_s):
+                return await self._vision(task_id, state, question, no_future)
+        except TimeoutError:
+            self.step(task_id, STEP_VISION, self._no_frame_text(state, bool(no_future)))
+            return None
+
+    async def _vision(
+        self, task_id: int, state: dict[str, Any], question: str, no_future: bool = False
+    ) -> str | None:
         rc = self.cfg.research
         try:
             jpeg = await self.frames.frame(state)
         except (FrameUnavailable, YoutubeError):
-            self.step(task_id, STEP_VISION, NO_FRAME_TEXT)
+            self.step(task_id, STEP_VISION, self._no_frame_text(state, no_future))
             return None
         self.db.execute("UPDATE research_tasks SET frame=? WHERE id=?", [jpeg, task_id])
         self.step(task_id, STEP_VISION, "Looking at the picture")
@@ -1571,9 +1635,18 @@ class ResearchService:
             )
             doc = extract_json(raw)
             listed = doc.get("queries") if isinstance(doc, dict) else None
-            queries = [q.strip() for q in listed or [] if isinstance(q, str) and q.strip()]
-        except (LLMError, ValueError):
-            queries = [] if is_visual(question) else [question]
+            queries = (
+                [q.strip() for q in listed if isinstance(q, str) and q.strip()]
+                if isinstance(listed, list)
+                else [question]
+            )
+        except LLMError:
+            if is_visual(question):
+                self.step(task_id, STEP_SEARCH, SEARCH_PLAN_FAILED_TEXT)
+                return []
+            queries = [question]
+        except ValueError:
+            queries = [question]
         queries = queries[:count]
         if queries:
             self.step(task_id, STEP_SEARCH, "Searching: " + "; ".join(queries))
@@ -1750,7 +1823,15 @@ class ResearchService:
         return None
 
     async def _write(
-        self, task_id, user, question, context, description, found: Found, quick: bool
+        self,
+        task_id,
+        user,
+        question,
+        context,
+        description,
+        found: Found,
+        quick: bool,
+        names: tuple[str, ...] = (),
     ):
         rc = self.cfg.research
         task = (self.cfg.llm.summary if quick else self.cfg.llm.answer).model_copy(
@@ -1781,7 +1862,12 @@ class ResearchService:
                 break
             try:
                 answer, problems = validate_answer(
-                    extract_json(raw), rc, found, question, strict_document=attempt == 0
+                    extract_json(raw),
+                    rc,
+                    found,
+                    question,
+                    strict_document=attempt == 0,
+                    names=names,
                 )
             except ValueError:
                 answer, problems = None, ["the reply was not valid JSON"]
@@ -1967,6 +2053,12 @@ def _context_step(state: dict[str, Any], raw: str | None = None) -> str:
         return asked + "The TV has reported nothing; answering from the question alone"
     title = state.get("title") or (state.get("film") or {}).get("name") or state.get("screen")
     return f"{asked}On screen: {title}"
+
+
+def _screen_names(state: dict[str, Any]) -> tuple[str, ...]:
+    """The title and film name on the snapshot: the spoken first sentence must not name them."""
+    names = [state.get("title"), (state.get("film") or {}).get("name")]
+    return tuple(n.strip() for n in names if isinstance(n, str) and n.strip())
 
 
 def _write_prompt(question: str, context: str, description: str | None, found: Found) -> str:

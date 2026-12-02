@@ -1,3 +1,13 @@
+## 2026-12-02 (UTB-679: review fixes for the research answers, take 2)
+
+- Vision: accurate mode looks at any picture; `is_visual` gates quick mode only. The rule is a lenient allowlist (this/that/he/she/they, Turkish bura/neres/şu/o/bu kim/ne ...yor), `'s` reads as "is", and bare who/why/kim do not match. Quick mode waits `quick_vision_timeout_s` (9 s) for the picture, then continues without it.
+- Step lines: the no-frame line names the transcript only when there is one; no TV state says so; a planner LLM failure on a screen question says the search plan failed; a reply with the wrong key searches the question.
+- Writer: the document style has no minimum ("as short as the answer allows, at most 300 / 900 words"); the spoken first sentence may not name the title or film or open with "you are watching" (a problem that triggers the repair).
+- Validator: a links block is required only when the writer cites `[n]` (in the text or the document).
+- Cache key carries `PROMPT_VERSION` (`UTB-669-r2`): answers of an older prompt are not reused.
+- Tests: `is_visual` table, quick vision timeout, planner failure and wrong key, spoken opening, links rule, prompt version, no minimum in the styles.
+- Replaces PR #446 (same branch lineage, UTB-669).
+
 ## 2026-12-02 (UTB-669: research answers the question about the moment)
 
 - Writer prompt: the first sentence answers the question at speech start; no "You are watching", no episode summary or encyclopedia entry unless asked; `spoken` is 1 to 3 sentences.
