@@ -1,3 +1,8 @@
+## 2026-12-02 (research context 1.1: channel and video facts kept)
+
+- `extract_meta` keeps `subscriber_count`, `view_count`, `like_count`, `upload_date`, `channel_verified`, `chapters` (40 at most), `categories` and `tags` (15 at most) from the yt-dlp answer; the cache (`video_meta`) stores them. No caller changes: old keys and their values are as before.
+- Tests: `tests/test_transcript_flow.py` (extraction, caps, cache round trip), `tests/test_youtube_fixtures.py` (offline cassette serves the facts). Contract addendum in `ai/CONTRACT.md`.
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`

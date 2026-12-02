@@ -1893,3 +1893,8 @@ columns nullable: a fresh override has no `from`, a reset has no `to`).
 
 Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
 `Referrer-Policy: no-referrer`; `/v1/*` answers are `Cache-Control: no-store`.
+
+## Video facts in the metadata cache (addendum, UTB-686, research 1.1)
+
+- `video_meta` rows written from yt-dlp (`extract_meta`) keep, beside the older keys, `subscriber_count` (channel followers), `view_count`, `like_count`, `upload_date` (`YYYYMMDD`), `channel_verified`, `chapters` (`[{start_s, title}]`, at most 40), `categories` and `tags` (at most 15 each). A key yt-dlp did not return is null or absent.
+- Server-only: no endpoint returns these keys yet. The research pack (`research-context` plan, phases 1 and 2) reads them; the wire shapes stay as above until then.
