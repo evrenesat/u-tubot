@@ -1,3 +1,19 @@
+## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
+
+- Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).
+- A film question without a picture stores no frame, says "I could not get the picture from the film." in one sentence and names no one; a reply without it gets one repair call.
+- `research_tasks.frame` is cleared after `[research] frame_keep_days` (7) by a daily job (`prune_frames_loop`); the answer stays.
+- Tests: `tests/test_screens_exact_frame.py` (ffmpeg colour-bar clip made in the test, read through a range server: 3.2 s shows second 3, the rounded path shows 0), `tests/test_research_frames.py` (no-picture answer, repair, prune with a fake clock).
+- Contract ("Screen state, frame and asks", "Film frames at the exact onset") and `docs/server.md` updated.
+
+## 2026-12-02 (UTB-676: film frames at the playback position)
+
+- A film frame is seeked, never downloaded: ffmpeg reads the film through `FilmSeekProxy` (a loopback range server) and each range is one
+  guarded GET (`film_stream_hosts`, pinned, redirects checked). The 256 MiB head download and its scratch files (`FilmFiles`) are gone,
+  so a position past 256 MiB no longer returns 404. A seek that fails, a missing ffmpeg or an origin that ignores ranges is the no-picture answer.
+- Cache keyed by film id (address when missing) and 5 s bucket; output capped by `[screens] frame_max_bytes` (8 MiB). `frame_film_*` settings removed (unknown keys are ignored).
+- Tests: `tests/test_screen_film_frames.py` (fake ffmpeg on PATH, real loopback range server); the old head-download tests are replaced.
+- Contract ("Screen state, frame and asks") and `docs/server.md` updated.
 ## 2026-12-02 (watch along: no remarks without understanding, honest status, live persona reload)
 
 - Gate: no decision (and no talker call) while the persona has not heard the speech up to the playhead (`hearing.py`, `heard_state`); `gap_tolerance_s` 20 s.
