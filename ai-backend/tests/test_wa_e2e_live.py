@@ -27,6 +27,10 @@ async def test_a_high_interest_remark_is_spoken_and_a_low_one_is_held_back(env, 
 
     audio = await env.client.get(f"/v1/me/watch/utterances/{released[0]['id']}/speech")
     assert audio.status_code == 200 and audio.content.startswith(b"MP3[That is a bold")
+    # the remark was planned inside a gap, not over a spoken line
+    row = env.svc.db.one("SELECT speak_at_position FROM utterances WHERE id=?", [released[0]["id"]])
+    at = row["speak_at_position"]
+    assert not any(s < at < e for s, e, _ in talk(0, 80, step=6, length=2))
 
 
 async def test_a_high_interest_remark_is_shown_not_spoken_over_a_line_in_text_mode(env, stage):
@@ -53,6 +57,40 @@ async def test_a_remark_with_no_gap_is_shown_as_text_when_the_persona_says_so(en
     assert [i["state"] for i in items if i["kind"] == "remark"] == ["text"]
     assert items[0]["speech"] == "none"
     assert items[0]["drop_reason"] == "no_gap_text"
+    assert stage.voice.spoken == []
+
+
+async def test_speak_mode_says_a_remark_at_the_playhead_once_the_gap_wait_has_passed(env, stage):
+    captions(env, VIDEO, talk(0, 60, step=6, length=6))  # continuous speech
+    stage.script.replies["decision"] = [HIGH]
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(30)
+    remarks = [i for i in (await stage.events())["items"] if i["kind"] == "remark"]
+    assert [i["state"] for i in remarks] == ["released"]
+    assert remarks[0]["drop_reason"] is None
+    row = env.svc.db.one(
+        "SELECT speak_at_position, position_s FROM utterances WHERE id=?", [remarks[0]["id"]]
+    )
+    assert row["speak_at_position"] == row["position_s"]
+    assert stage.voice.spoken and stage.voice.spoken[0][0] == "That is a bold claim about bridges."
+
+
+async def test_no_decision_is_asked_once_the_playhead_is_past_what_was_heard(env, stage):
+    captions(env, VIDEO, talk(0, 80, step=6, length=2))
+    stage.script.replies["decision"] = [HIGH]
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(20)
+    before = len(stage.script.of("decision"))
+    await stage.tv(position=400)
+    stage.current = 400.0
+    await stage.wa.tick_all()
+    await stage.wa.settle()
+    assert len(stage.script.of("decision")) == before
+    assert stage.session().view()["heard"]["state"] == "partial"
+    await stage.play(412)
+    assert len(stage.script.of("decision")) > before
 
 
 async def set_no_gap_mode(env, mode: str) -> None:

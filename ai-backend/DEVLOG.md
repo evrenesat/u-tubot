@@ -1,11 +1,11 @@
 ## 2026-12-02 (watch along: no remarks without understanding, honest status, live persona reload)
 
 - Gate: no decision (and no talker call) while the persona has not heard the speech up to the playhead (`hearing.py`, `heard_state`); `gap_tolerance_s` 20 s.
-- `heard` on the session view with readable texts: `Listening to the video: not yet (waiting for captions)`, `Heard up to 12:30`, `Blocked: ... retrying at 17:20`, `No captions found`.
+- `heard` on the session view with readable texts: `Listening to the video: not yet (waiting for captions)`, `Captions found: waiting for the first spoken line`, `Heard up to 12:30`, `Blocked: ... retrying in 01:40` (a countdown, not a clock time), `No captions found`; no text while no video plays. `gate_text` says why no remark is made.
 - `no_gap_mode` per persona (`speak` default, `text`) with `gap_wait_s` 4 s; `speak` releases at the playing line, `text` keeps the remark as text (`no_gap_text`).
-- Persona versions reload at the next tick; `Updated to vN` shows for five minutes. The phone header reads `Name vN`.
-- Drop texts: `held back: below your talkativeness`, `dropped: late`, `shown as text: no quiet gap in the dialogue`.
-- Tests: `tests/test_wa_hearing.py`, the e2e text-mode case, JS helpers in `tests/js/watchalong.test.mjs`. Full suite 2466 passed.
+- Persona versions reload at the next tick; `Updated to vN` shows for `watchalong.reload_notice_s` (300) and is then cleared on the page. The phone header reads `Name vN`.
+- Drop texts: `held back: below your talkativeness`, `dropped: late`, `dropped: you asked for quiet`, `shown as text: no quiet gap in the dialogue`.
+- Fixes from review of PR 465: the blocked text was an epoch as a clock; `heard` now has its own waiting text when captions exist without a spoken line yet; the placement assertions (speak at the playhead, not over a line) are back; `transcript` rows count as prompt context.
 
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 

@@ -34,8 +34,10 @@ DROP_QUIET = "quiet"
 DROP_NO_GAP_TEXT = "no_gap_text"
 
 GATE_TEXT = {
-    REASON_NO_TRANSCRIPT: "Not commenting: I have not heard this part yet",
+    REASON_NO_TRANSCRIPT: "Not commenting: there is no transcript of this video",
     REASON_NOT_HEARD: "Not commenting: I have not heard this part yet",
+    REASON_NO_CAPTIONS: "Not commenting: this video has no captions",
+    REASON_BLOCKED: "Not commenting: YouTube is limiting this server",
     REASON_QUIET: "Quiet: not commenting",
     REASON_OFF: "Watching along is off",
     REASON_PAUSED: "The video is paused",
@@ -45,13 +47,6 @@ GATE_TEXT = {
     REASON_COOLDOWN: "Waiting: the pause after the last remark",
     REASON_INTERVAL: "Waiting for the next look at the video",
     REASON_NOTHING_NEW: "Nothing new to comment on yet",
-}
-
-DROP_TEXT = {
-    DROP_BELOW: "held back: below your talkativeness",
-    DROP_LATE: "dropped: late",
-    DROP_QUIET: "dropped: you asked for quiet",
-    DROP_NO_GAP_TEXT: "shown as text: no quiet gap in the dialogue",
 }
 
 
@@ -75,14 +70,18 @@ def heard_state(
     position_s: float,
     heard_until_s: float | None,
     tolerance_s: float,
+    have_video: bool,
+    have_segments: bool,
     waiting: bool,
-    blocked_until: float | None,
-    now: float,
+    blocked_for_s: float | None,
     no_captions: bool,
 ) -> Heard:
     """The understanding of the playhead. Ready: heard speech reaches the playhead (within `tolerance_s`). Partial:
-    heard up to a point the playhead is past. Blocked: YouTube limits the server and nothing is heard. Waiting: the
-    captions are being looked for. None: no transcript, and why."""
+    heard up to a point the playhead is past. Blocked: YouTube limits the server for `blocked_for_s` more seconds and
+    nothing is heard. Waiting: captions exist (or are being looked for) and no spoken line is heard yet. None: no
+    transcript, and why. No video playing: no text at all."""
+    if not have_video:
+        return Heard(HEARD_NONE, None, "", "")
     if heard_until_s is not None:
         if position_s <= heard_until_s + tolerance_s:
             return Heard(
@@ -94,15 +93,22 @@ def heard_state(
             REASON_NOT_HEARD,
             f"Heard up to {clock_short(heard_until_s)}, not yet this far",
         )
-    if blocked_until is not None and blocked_until > now:
+    if blocked_for_s is not None and blocked_for_s > 0:
         return Heard(
             HEARD_BLOCKED,
             None,
             REASON_BLOCKED,
-            "Blocked: YouTube is limiting this server, retrying at " + clock_short(blocked_until),
+            "Blocked: YouTube is limiting this server, retrying in " + clock_short(blocked_for_s),
         )
     if no_captions:
         return Heard(HEARD_NONE, None, REASON_NO_CAPTIONS, "No captions found")
+    if have_segments:
+        return Heard(
+            HEARD_WAITING,
+            None,
+            REASON_NOT_HEARD,
+            "Captions found: waiting for the first spoken line",
+        )
     if waiting:
         return Heard(
             HEARD_WAITING,
@@ -117,7 +123,3 @@ def gate_text(reason: str | None) -> str:
     if reason is None:
         return ""
     return GATE_TEXT.get(reason, reason)
-
-
-def drop_text(drop_reason: str | None) -> str:
-    return DROP_TEXT.get(drop_reason or "", "")

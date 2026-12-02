@@ -13,6 +13,7 @@ import {
   depthText,
   dropText,
   heardText,
+  gateText,
   NO_GAP_MODES,
   personaHeader,
   reloadNotice,
@@ -436,6 +437,12 @@ test("the heard line is the server's text, and the no-gap drop reads as shown as
   assert.equal(heardText({ heard: { state: "partial", text: "Heard up to 12:30" } }), "Heard up to 12:30");
   assert.equal(heardText({}), "");
   assert.equal(dropText({ state: "text", drop_reason: "no_gap_text" }), "shown as text: no quiet gap in the dialogue");
+});
+
+test("a quiet drop says the viewer asked for quiet, and the gate reason is shown under the heard line", () => {
+  assert.equal(dropText({ state: "dropped", drop_reason: "quiet" }), "dropped: you asked for quiet");
+  assert.equal(gateText({ heard: { state: "partial", text: "Heard up to 12:30", gate_text: "Not commenting: I have not heard this part yet" } }), "Not commenting: I have not heard this part yet");
+  assert.equal(gateText({}), "");
 });
 
 test("no_gap_mode round-trips through the persona form and defaults to speak", () => {

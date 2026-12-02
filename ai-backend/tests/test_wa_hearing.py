@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
-from tests.wa_helpers import HIGH, VIDEO, captions, cfg, stage, talk  # noqa: F401
-from utubot.watchalong.hearing import REASON_NOT_HEARD, heard_state
+from tests.wa_helpers import HIGH, VIDEO, WaClock, captions, cfg, stage, talk  # noqa: F401
+from utubot.watchalong.context import KIND_TRANSCRIPT
+from utubot.watchalong.hearing import (
+    REASON_BLOCKED,
+    REASON_NO_TRANSCRIPT,
+    REASON_NOT_HEARD,
+    heard_state,
+)
+from utubot.youtube import CLASS_CAPTIONS, REASON_RATE_LIMITED
 
 
 def heard(**kw):
@@ -11,9 +18,10 @@ def heard(**kw):
         position_s=10.0,
         heard_until_s=None,
         tolerance_s=20.0,
+        have_video=True,
+        have_segments=False,
         waiting=False,
-        blocked_until=None,
-        now=0.0,
+        blocked_for_s=None,
         no_captions=False,
     )
     base.update(kw)
@@ -33,10 +41,37 @@ def test_heard_is_partial_when_the_playhead_is_past_the_tolerance():
 
 def test_the_status_texts_for_waiting_blocked_and_no_captions():
     assert heard(waiting=True).text == "Listening to the video: not yet (waiting for captions)"
-    blocked = heard(blocked_until=1100.0, now=1000.0)
-    assert blocked.state == "blocked"
-    assert blocked.text == "Blocked: YouTube is limiting this server, retrying at 18:20"
+    blocked = heard(blocked_for_s=100.0)
+    assert blocked.state == "blocked" and blocked.reason == REASON_BLOCKED
+    assert blocked.text == "Blocked: YouTube is limiting this server, retrying in 01:40"
     assert heard(no_captions=True).text == "No captions found"
+
+
+async def test_a_block_at_real_clock_size_shows_a_countdown_not_a_clock_time(env, stage):
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    env.svc.gate.report_block(REASON_RATE_LIMITED, 100.0, CLASS_CAPTIONS)
+    await stage.wa.tick_all()
+    view = stage.session().view()["heard"]
+    assert view["state"] == "blocked"
+    assert view["text"] == "Blocked: YouTube is limiting this server, retrying in 01:40"
+
+
+def test_captions_found_but_no_spoken_line_heard_yet_is_waiting_not_no_transcript():
+    h = heard(have_segments=True, position_s=4.0)
+    assert (h.state, h.reason) == ("waiting", REASON_NOT_HEARD)
+    assert h.text == "Captions found: waiting for the first spoken line"
+
+
+def test_no_segments_and_not_waiting_is_no_transcript():
+    h = heard(have_segments=False, waiting=False)
+    assert (h.state, h.reason) == ("none", REASON_NO_TRANSCRIPT)
+    assert h.text == "Listening to the video: no transcript"
+
+
+def test_no_video_playing_shows_no_text():
+    h = heard(have_video=False, have_segments=True)
+    assert h.text == "" and h.state == "none"
 
 
 async def test_no_remark_is_asked_for_while_the_captions_are_not_there(env, stage):
@@ -98,3 +133,41 @@ async def test_a_quiet_gap_within_the_wait_is_used_before_no_gap_mode_applies(en
     remarks = [i for i in items if i["kind"] == "remark"]
     assert remarks and all(i["drop_reason"] != "no_gap_text" for i in remarks)
     assert [i["state"] for i in remarks] == ["released"]
+    row = stage.env.svc.db.one(
+        "SELECT speak_at_position FROM utterances WHERE id=?", [remarks[0]["id"]]
+    )
+    speak_at = row["speak_at_position"]
+    assert not any(s < speak_at < e for s, e, _ in talk(0, 80, step=6, length=2))
+
+
+async def test_the_reload_notice_expires_after_the_configured_time_and_the_page_is_told(env, stage):
+    captions(env, VIDEO, talk(0, 80, step=6, length=2))
+    stage.script.replies["decision"] = [HIGH]
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    pid = (await env.client.get("/v1/me/personas")).json()["items"][0]["id"]
+    await env.client.put(f"/v1/me/personas/{pid}", json={"system_prompt": "Mira, edited again."})
+    await stage.play(10)
+    assert stage.session().view()["persona"]["notice"]
+    before = stage.session().d.changed
+    calls = []
+    stage.session().d.changed = lambda: calls.append(1) or before()
+    await stage.play(10 + env.svc.watchalong.cfg.watchalong.reload_notice_s + 10)
+    assert stage.session().view()["persona"]["notice"] is None
+    assert calls
+
+
+async def test_a_transcript_line_the_viewer_has_lived_through_reaches_the_prompt(env, stage):
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    session = stage.session()
+    session.seen_until_s = 30.0
+    session.d.ctx.add(
+        session.subject_key,
+        KIND_TRANSCRIPT,
+        5.0,
+        8.0,
+        "a spoken line from the transcript",
+        source="transcript",
+    )
+    assert "a spoken line from the transcript" in session.assembled_context()

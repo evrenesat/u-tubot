@@ -25,6 +25,7 @@ from .context import (
     KIND_FACT,
     KIND_KEY_MOMENT,
     KIND_SCENE,
+    KIND_TRANSCRIPT,
     SOURCE_CAPTIONS,
     SOURCE_FRAME,
     clock,
@@ -43,6 +44,7 @@ from .hearing import (
     HEARD_READY,
     REASON_NO_TRANSCRIPT,
     Heard,
+    gate_text,
     heard_state,
 )
 from .prefix import BOUNDARY, LOG_HEADER, Prefix
@@ -105,7 +107,6 @@ PURPOSE_DECISION, PURPOSE_ANSWER, PURPOSE_FRAME, PURPOSE_PRIME, PURPOSE_REWRITE 
 PRIME_TAIL = "Reply with one word: ok"
 ANSWER_EXPIRY_S = 3600
 NO_GAP_SPEAK = "speak"
-RELOAD_NOTICE_S = 300
 BUDGET_USED_TEXT = "The budget for model calls is used up, so I cannot answer right now."
 
 
@@ -198,9 +199,7 @@ class WatchSession:
         self._prewatch_task: asyncio.Task | None = None
         self._ask_tasks: set[asyncio.Task] = set()
         self.prewatch: Any = None
-        self.heard: Heard = Heard(
-            HEARD_NONE, None, REASON_NO_TRANSCRIPT, "Listening to the video: no transcript"
-        )
+        self.heard: Heard = Heard(HEARD_NONE, None, REASON_NO_TRANSCRIPT, "")
         self.reloaded_at: float | None = None
         self.reloaded_from: int | None = None
 
@@ -296,34 +295,36 @@ class WatchSession:
         return [(s, e) for s, e, _ in self.segments()]
 
     def caption_block(self) -> tuple[float | None, bool]:
-        """(the time YouTube asks the server again, whether the video is known to have no captions) for the caption
-        class. Read from the gate and the cache: no request is sent from here."""
+        """(the seconds until YouTube asks the server again for the caption class, whether the video is known to have
+        no captions). Read from the gate and the cache: no request is sent from here."""
         if not self.video_id:
             return None, False
         transcripts = self.d.transcripts
         no_captions = bool(transcripts.no_captions(self.video_id))
         gate = getattr(transcripts, "gate", None)
-        blocked_until = None
+        blocked_for_s = None
         if (
             gate is not None
             and gate.state("captions") != "closed"
             and not gate.interactive_ok("captions")
         ):
-            blocked_until = self.d.now() + float(gate.cooldown_remaining("captions"))
-        return blocked_until, no_captions
+            blocked_for_s = float(gate.cooldown_remaining("captions"))
+        return blocked_for_s, no_captions
 
     def hear(self, position_s: float) -> Heard:
         """What the persona has heard up to the playhead (`hearing.py`). Caption and transcript rows only, as numbers."""
         wa = self.wa
         until = self.d.ctx.heard_until(self.subject_key, position_s) if self.subject_key else None
-        blocked_until, no_captions = self.caption_block()
+        blocked_for_s, no_captions = self.caption_block()
+        have_segments = bool(self.segments())
         return heard_state(
             position_s=position_s,
             heard_until_s=until,
             tolerance_s=wa.gap_tolerance_s,
-            waiting=bool(self.video_id) and not self.segments() and not no_captions,
-            blocked_until=blocked_until,
-            now=self.d.now(),
+            have_video=bool(self.video_id),
+            have_segments=have_segments,
+            waiting=bool(self.video_id) and not have_segments and not no_captions,
+            blocked_for_s=blocked_for_s,
             no_captions=no_captions and until is None,
         )
 
@@ -388,7 +389,9 @@ class WatchSession:
         """After a restart: the log is rebuilt from the stored notes (a new epoch, one planned cache miss)."""
         self.prefix = self.new_prefix()
         keep_from = max(0.0, self.seen_until_s - self.wa.epoch_keep_s)
-        for item in self.visible(kinds=[KIND_CAPTION, KIND_SCENE], since_s=keep_from):
+        for item in self.visible(
+            kinds=[KIND_CAPTION, KIND_TRANSCRIPT, KIND_SCENE], since_s=keep_from
+        ):
             self.prefix.append(item.start_s, line_of(item))
         self.log_from_s = keep_from
         self._fed = {
@@ -452,6 +455,9 @@ class WatchSession:
         self._resolve_strategy()
         self._feed_captions()
         self.heard = self.hear(self.position_s)
+        if self.reloaded_at is not None and now - self.reloaded_at > self.wa.reload_notice_s:
+            self.reloaded_at = None
+            self.d.changed()
         self._release_scheduled(ph)
         self._maybe_frame()
         self._maybe_prewatch()
@@ -624,7 +630,8 @@ class WatchSession:
         wa = self.wa
         notes = self.visible(kinds=[KIND_DIGEST, KIND_FACT, KIND_KEY_MOMENT])
         recent = self.visible(
-            kinds=[KIND_CAPTION, KIND_SCENE], since_s=max(0.0, self.seen_until_s - wa.epoch_keep_s)
+            kinds=[KIND_CAPTION, KIND_TRANSCRIPT, KIND_SCENE],
+            since_s=max(0.0, self.seen_until_s - wa.epoch_keep_s),
         )
         lines = [line_of(i) for i in notes]
         body = "Summary of what has happened so far:\n" + ("\n".join(lines) if lines else NO_NOTES)
@@ -1245,7 +1252,7 @@ class WatchSession:
 
     def reload_notice(self) -> str | None:
         """'Updated to v3' for a few minutes after the persona changed mid-watch."""
-        if self.reloaded_at is None or self.d.now() - self.reloaded_at > RELOAD_NOTICE_S:
+        if self.reloaded_at is None or self.d.now() - self.reloaded_at > self.wa.reload_notice_s:
             return None
         return f"Updated to v{self.persona_version}"
 
@@ -1271,6 +1278,7 @@ class WatchSession:
                 "heard_until_s": self.heard.heard_until_s,
                 "reason": self.heard.reason,
                 "text": self.heard.text,
+                "gate_text": gate_text(self.gate_reason),
             },
             "video": {
                 "id": self.video_id,

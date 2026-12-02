@@ -740,6 +740,8 @@ class WatchAlongConfig(BaseModel):
     gap_tolerance_s: float = Field(20.0, ge=0)
     # with a transcript, a quiet gap is looked for this long; none then follows the persona's no_gap_mode
     gap_wait_s: float = Field(4.0, ge=0)
+    # how long the page says "Updated to vN" after a persona changed mid-watch
+    reload_notice_s: float = Field(300.0, ge=0)
     release_lead_s: float = Field(0.5, ge=0)
     # how long a remark waits for its voice before it is shown as text
     speech_wait_s: float = Field(8.0, ge=0)
