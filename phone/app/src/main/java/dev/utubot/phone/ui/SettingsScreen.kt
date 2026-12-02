@@ -31,11 +31,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.unit.dp
 import dev.utubot.phone.voice.DEFAULT_INPUT_GAIN
+import dev.utubot.phone.voice.applySliders
 import dev.utubot.phone.voice.MAX_INPUT_GAIN
 import dev.utubot.phone.voice.MAX_PROMPT_TIMEOUT_S
 import dev.utubot.phone.voice.MIN_INPUT_GAIN
@@ -80,6 +81,7 @@ fun SettingsScreen(
     LaunchedEffect(wake, lifecycle) {
         if (!wake) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            VoiceHub.meter?.tick()
             while (true) {
                 val meter = VoiceHub.meter
                 diagnostics = if (VoiceHub.detector == null || meter == null) {
@@ -121,7 +123,7 @@ fun SettingsScreen(
                 value = sensitivity.ordinal.toFloat(),
                 onValueChange = {
                     sensitivity = Sensitivity.entries[it.roundToInt().coerceIn(0, Sensitivity.entries.lastIndex)]
-                    VoiceHub.detector?.sensitivity = sensitivity
+                    applySliders(VoiceHub.detector, sensitivity, gain)
                 },
                 onValueChangeFinished = { persistSliders() },
                 valueRange = 0f..Sensitivity.entries.lastIndex.toFloat(),
@@ -136,7 +138,7 @@ fun SettingsScreen(
                 value = gain,
                 onValueChange = {
                     gain = clampInputGain(it)
-                    VoiceHub.detector?.gain = gain
+                    applySliders(VoiceHub.detector, sensitivity, gain)
                 },
                 onValueChangeFinished = { persistSliders() },
                 valueRange = MIN_INPUT_GAIN..MAX_INPUT_GAIN,
@@ -174,14 +176,14 @@ fun SettingsScreen(
             }
         }
         Text(
-            "A wake word on or off change and a microphone source change apply when listening is started again.",
+            "A wake word on or off change and a microphone source change apply when listening is started again. (sliders are saved as you move them)",
             style = MaterialTheme.typography.bodySmall,
         )
         OutlinedButton(
             onClick = { save(); onBack() },
             modifier = Modifier.fillMaxWidth().height(52.dp),
         ) { Text("Save") }
-        TextButton(onClick = onBack) { Text("Back without saving") }
+        TextButton(onClick = onBack) { Text("Back") }
     }
 }
 

@@ -63,9 +63,13 @@ fun clampTimeout(seconds: Int): Int = seconds.coerceIn(MIN_PROMPT_TIMEOUT_S, MAX
 fun clampInputGain(gain: Float): Float = gain.coerceIn(MIN_INPUT_GAIN, MAX_INPUT_GAIN)
 
 /** Applies the settings the running detector reads; a null detector (not loaded yet, or wake word off) takes them later. */
-fun applyVoiceSettings(detector: OpenWakeWordDetector?, value: VoiceSettings) {
-    detector?.sensitivity = value.sensitivity
-    detector?.gain = value.inputGain
+fun applyVoiceSettings(detector: OpenWakeWordDetector?, value: VoiceSettings) =
+    applySliders(detector, value.sensitivity, value.inputGain)
+
+/** Live sensitivity and gain of the running detector (the Settings sliders); a null detector takes them when it loads. */
+fun applySliders(detector: OpenWakeWordDetector?, sensitivity: Sensitivity, gain: Float) {
+    detector?.sensitivity = sensitivity
+    detector?.gain = gain
 }
 
 class VoiceSettingsStore internal constructor(private val store: DataStore<Preferences>) {
@@ -76,7 +80,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
     private val timeout = intPreferencesKey("prompt_timeout_s")
     private val aloud = booleanPreferencesKey("read_aloud")
     private val theme = stringPreferencesKey("theme_mode")
-    private val source = stringPreferencesKey("mic_source")
+    private val sourceKey = stringPreferencesKey("mic_source")
     private val gain = floatPreferencesKey("input_gain")
 
     val settings: Flow<VoiceSettings> = store.data.map { prefs ->
@@ -87,7 +91,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             promptTimeoutS = clampTimeout(prefs[timeout] ?: defaults.promptTimeoutS),
             readAloud = prefs[aloud] ?: defaults.readAloud,
             themeMode = ThemeMode.fromParam(prefs[theme]),
-            micSource = MicSource.fromParam(prefs[source]),
+            micSource = MicSource.fromParam(prefs[sourceKey]),
             inputGain = clampInputGain(prefs[gain] ?: defaults.inputGain),
         )
     }
@@ -101,6 +105,10 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
         prefs.asMap().keys.filter { it.name.endsWith(LEGACY_KEY_SUFFIX) }.forEach { prefs.remove(it) }
     }
 
+    suspend fun saveMicSource(source: MicSource) {
+        store.edit { it[sourceKey] = source.name }
+    }
+
     suspend fun save(value: VoiceSettings) {
         store.edit {
             dropLegacyKeys(it)
@@ -109,7 +117,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             it[timeout] = clampTimeout(value.promptTimeoutS)
             it[aloud] = value.readAloud
             it[theme] = value.themeMode.param
-            it[source] = value.micSource.name
+            it[sourceKey] = value.micSource.name
             it[gain] = clampInputGain(value.inputGain)
         }
     }

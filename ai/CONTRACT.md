@@ -1531,7 +1531,10 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
 - Input: the models take the PCM16 values as float32 on the int16 scale (not divided by 32768). A user gain (0.5x to 4x, default
   1x, clamped to the PCM16 range) is applied to those values before the detector. A hidden microphone source (`VoiceRecognition`
   default, `Mic`, `Unprocessed`) is read by the capture on the next start and logged; its picker shows in debug builds only. A source the
-  device refuses falls back to `VoiceRecognition`, logs it, and the stored value is reset to the source that opened.
+  device refuses falls back to `VoiceRecognition`, logs it, and the stored value is reset to the source that opened (the reset is a
+  single write of the source only, so a failed write is logged and does not stop the listening).
+- Settings: "Back" (not "Back without saving"): the sliders are saved as they are moved, the other fields on "Save". The Settings
+  line's first reading starts from the last tick (the window is not the whole session). The log line reads the live gain of the detector.
 - Clients: phone only (the TV has no wake word, the extension has no microphone loop); not an AI feature of either.
 
 ### Screen state, frame and asks (addendum, 2026-12-01, issue 425 part A)

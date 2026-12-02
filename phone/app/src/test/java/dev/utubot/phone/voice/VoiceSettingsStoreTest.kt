@@ -49,4 +49,28 @@ class VoiceSettingsStoreTest {
         assertEquals(3f, detector.gain, 0f)
         detector.close()
     }
+
+    @Test
+    fun theSlidersApplyWithoutADetector() {
+        applySliders(null, Sensitivity.High, 2f)
+    }
+
+    @Test
+    fun theSlidersReachALiveDetector() {
+        val detector = OpenWakeWordDetector(ScriptedScorer(ArrayDeque()), WakeWordFixtures.meta, Sensitivity.Medium)
+        applySliders(detector, Sensitivity.High, 1.5f)
+        assertEquals(Sensitivity.High, detector.sensitivity)
+        assertEquals(1.5f, detector.gain, 0f)
+        detector.close()
+    }
+
+    @Test
+    fun aMicSourceResetIsStoredWithoutTouchingTheSliders() = runTest {
+        val store = store()
+        store.save(VoiceSettings(micSource = MicSource.Unprocessed, inputGain = 2.5f))
+        store.saveMicSource(MicSource.VoiceRecognition)
+        val read = store.settings.first()
+        assertEquals(MicSource.VoiceRecognition, read.micSource)
+        assertEquals(2.5f, read.inputGain, 0f)
+    }
 }

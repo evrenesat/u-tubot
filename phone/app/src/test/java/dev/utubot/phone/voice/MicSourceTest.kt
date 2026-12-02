@@ -1,7 +1,9 @@
 package dev.utubot.phone.voice
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.io.IOException
 
 class MicSourceTest {
     @Test
@@ -14,6 +16,18 @@ class MicSourceTest {
     fun theStoredNameIsRead() {
         assertEquals(MicSource.Mic, MicSource.fromParam("Mic"))
         assertEquals(MicSource.Unprocessed, MicSource.fromParam("Unprocessed"))
+    }
+
+    @Test
+    fun aRefusedSourceFallsBackToVoiceRecognition() {
+        assertEquals(MicSource.VoiceRecognition, honouredSource(MicSource.Unprocessed) { it != MicSource.Unprocessed })
+        assertEquals(MicSource.Mic, honouredSource(MicSource.Mic) { true })
+    }
+
+    @Test
+    fun voiceRecognitionRefusedFailsTheCapture() {
+        assertThrows(IOException::class.java) { honouredSource(MicSource.VoiceRecognition) { false } }
+        assertThrows(IOException::class.java) { honouredSource(MicSource.Unprocessed) { false } }
     }
 
     @Test

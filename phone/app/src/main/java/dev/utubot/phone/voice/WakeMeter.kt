@@ -84,3 +84,7 @@ class WakeMeter(private val nanoClock: () -> Long = System::nanoTime) {
 /** The levels as one short line, for the Settings line and the device log. */
 fun wakeLevelsText(levels: WakeLevels): String =
     String.format(Locale.ROOT, "rms %.0f, peak %d, best score %.3f", levels.rms, levels.peak, levels.bestScore)
+
+/** The device log line for one window: the levels, the live input gain and the source that opened. */
+fun levelsLogLine(levels: WakeLevels, gain: Float, source: MicSource): String =
+    "wake levels (5 s): ${wakeLevelsText(levels)}, gain $gain, source ${source.name}"

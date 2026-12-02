@@ -88,10 +88,11 @@ class WakeInputTest {
         detector.gain = 4f
         val pcm = sine(CHUNK_SAMPLES)
         val frame = pcm.copyOf()
-        detector.feed(frame)
-        assertTrue("the frame the recorder and the upload read stays raw", frame.contentEquals(pcm))
         val recorder = PromptRecorder(timeoutS = 5)
+        detector.feed(frame)
         recorder.processFrame(frame)
+        assertTrue("the gain reaches the scorer, four times larger", scorer.seen.single()[5] == pcm[5] * 4f)
+        assertTrue("the frame the recorder and the upload read stays raw", frame.contentEquals(pcm))
         val wav = recorder.finish(EndReason.USER_DONE).wav
         for (i in 0 until CHUNK_SAMPLES) {
             val at = WAV_HEADER_BYTES + 2 * i

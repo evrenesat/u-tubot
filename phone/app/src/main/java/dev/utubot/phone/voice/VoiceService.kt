@@ -38,8 +38,7 @@ private const val NOTIFICATION_ID = 1
 class VoiceService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loop: VoiceLoop? = null
-    private var capture: FrameCapture? = null
-    @Volatile private var activeSource = MicSource.VoiceRecognition
+    @Volatile private var capture: FrameCapture? = null
     @Volatile private var detector: OpenWakeWordDetector? = null
     private var counts: WakeCountStore? = null
     private var cue: AndroidCue? = null
@@ -130,14 +129,17 @@ class VoiceService : Service() {
         scope.launch { keepCounts(voice, countStore) }
         scope.launch { logLevels(levels) }
         scope.launch { uploadCounts(countStore, UtubotApi(server, pairing.token)) }
+        val mic: FrameCapture
         try {
-            val mic = FrameCapture(settings.micSource).also { capture = it; activeSource = it.requested }
+            mic = FrameCapture(settings.micSource).also { capture = it }
             mic.start({ frame -> levels.frame(frame); voice.onFrame(frame) }, { message -> VoiceHub.fail(message); shutdown() })
-            if (mic.honoured != mic.requested) store.save(settings.copy(micSource = mic.honoured))
         } catch (e: Exception) {
             VoiceHub.fail(errorLine(e))
             shutdown()
             return
+        }
+        if (mic.honoured != mic.requested) {
+            runCatching { store.saveMicSource(mic.honoured) }.onFailure { Log.w(LOG_TAG, "micSource not reset: ${it.message}") }
         }
         voice.start()
         if (VoiceHub.playback.playing()) voice.playbackStarted()
@@ -163,8 +165,8 @@ class VoiceService : Service() {
         while (true) {
             delay(LEVEL_LOG_INTERVAL_MS)
             if (detector == null) continue
-            val source = capture?.honoured ?: activeSource
-            Log.i(LOG_TAG, "wake levels (5 s): ${wakeLevelsText(levels.logWindow())}, gain ${settings.inputGain}, source ${source.name}")
+            val source = capture?.honoured ?: settings.micSource
+            Log.i(LOG_TAG, levelsLogLine(levels.logWindow(), detector?.gain ?: settings.inputGain, source))
         }
     }
 

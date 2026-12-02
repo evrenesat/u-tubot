@@ -1,6 +1,7 @@
 package dev.utubot.phone.voice
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WakeMeterTest {
@@ -59,6 +60,23 @@ class WakeMeterTest {
     @Test
     fun theTextShowsRmsPeakAndBestScore() {
         assertEquals("rms 12, peak 340, best score 0.251", wakeLevelsText(WakeLevels(12.4, 340, 0.2512f, 10)))
+    }
+
+    @Test
+    fun theScreenWindowStartsAtTheLastTickNotTheSessionStart() {
+        val meter = WakeMeter()
+        meter.frame(ShortArray(1) { 20_000 })
+        meter.tick()
+        meter.frame(shortArrayOf(100))
+        assertEquals(100, meter.tick().peak)
+    }
+
+    @Test
+    fun theLogLineNamesTheSourceAndTheLiveGain() {
+        val line = levelsLogLine(WakeLevels(12.0, 340, 0.25f, 10), 2.5f, MicSource.Unprocessed)
+        assertTrue(line, line.contains("source Unprocessed"))
+        assertTrue(line, line.contains("gain 2.5"))
+        assertEquals("wake levels (5 s): rms 12, peak 340, best score 0.250, gain 2.5, source Unprocessed", line)
     }
 
     @Test
