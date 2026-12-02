@@ -186,6 +186,8 @@ class WatchSession:
         self._talker = asyncio.Lock()
         self._probe_task: asyncio.Task | None = None
         self._prewatch_task: asyncio.Task | None = None
+        self._resolve_task: asyncio.Task | None = None
+        self._resolve_at: float = -math.inf
         self._ask_tasks: set[asyncio.Task] = set()
         self.prewatch: Any = None
 
@@ -403,6 +405,7 @@ class WatchSession:
         self._advance(ph)
         self._check_persona()
         self._resolve_strategy()
+        self._resolve_transcript()
         self._feed_captions()
         self._release_scheduled(ph)
         self._maybe_frame()
@@ -478,6 +481,23 @@ class WatchSession:
             if job is not None and job["state"] in ("done", "failed"):
                 return
             self._prewatch_task = self._spawn(self.prewatch.run(self), kind="prewatch")
+
+    def _resolve_transcript(self) -> None:
+        """Ask the transcript resolver for this video once while it has no timed lines (its own retries pace it)."""
+        if not self.video_id or self.segments():
+            return
+        now = self.d.now()
+        if now < self._resolve_at or (
+            self._resolve_task is not None and not self._resolve_task.done()
+        ):
+            return
+        self._resolve_at = now + self.wa.caption_retry_s
+        self._resolve_task = self._spawn(self._resolve(self.video_id), kind="transcript")
+
+    async def _resolve(self, video_id: str) -> None:
+        await self.d.sources.ensure(video_id, self.user)
+        self._segments_checked = -math.inf
+        self.d.changed()
 
     # -- feeding the context
 
