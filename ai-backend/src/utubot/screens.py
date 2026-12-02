@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import os
+import shutil
 import stat
 import tempfile
 import threading
@@ -747,6 +748,7 @@ class ScreenFrames:
         self.cache = FrameCache(cfg.screens.frame_cache_mb * 1024 * 1024)
         self._inflight: dict[str, asyncio.Future[bytes]] = {}
         self._grabs = asyncio.Semaphore(cfg.screens.frame_max_concurrent)
+        shutil.rmtree(cfg.data_dir / "screen-films", ignore_errors=True)
         self.film_files = FilmFiles(
             film_scratch_dir(cfg),
             cfg.screens.frame_film_cache_files,

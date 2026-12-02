@@ -6,10 +6,15 @@ Nothing here reaches YouTube or ffmpeg for real: the stream lookup and the frame
 from __future__ import annotations
 
 import asyncio
+import io
 import json
+import os
 import shutil
 import subprocess
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -1026,3 +1031,148 @@ async def test_the_stream_headers_reach_the_grab(env, monkeypatch):
     await client.post("/v1/device/screen", json=PLAYER)
     assert (await env.client.get("/v1/me/screen/frame")).status_code == 200
     assert got == [{"User-Agent": "ua"}]
+
+
+def test_the_old_film_head_cache_is_removed_once_at_start(env):
+    legacy = env.cfg.data_dir / "screen-films"
+    legacy.mkdir(parents=True)
+    (legacy / "old.bin").write_bytes(b"x" * 1024)
+    screens.ScreenFrames(env.cfg, env.svc.gate, env.svc.screens)
+    assert not legacy.exists()
+
+
+class StallingHandler(BaseHTTPRequestHandler):
+    release: threading.Event
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Length", "100000")
+        self.end_headers()
+        self.wfile.write(b"x" * 64)
+        self.wfile.flush()
+        self.release.wait(30)
+
+
+@pytest.fixture
+def stalling_origin():
+    release = threading.Event()
+    handler = type("Handler", (StallingHandler,), {"release": release})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/a.mp4"
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+
+
+async def test_an_origin_that_stalls_after_its_headers_is_given_up_at_the_deadline(
+    env, grabs, monkeypatch, stalling_origin
+):
+    _, client = await tv(env)
+    await client.post(
+        "/v1/device/screen", json={**FILM, "film": {**FILM["film"], "stream_url": stalling_origin}}
+    )
+    env.cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
+    env.cfg.screens.frame_total_timeout_s = 0.5
+    started = []
+    real_run = screens.ffmpeg.run
+    monkeypatch.setattr(
+        screens.ffmpeg, "run", lambda *a, **k: started.append(a) or real_run(*a, **k)
+    )
+    frames = env.svc.screen_frames
+    began = time.monotonic()
+    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
+    assert time.monotonic() - began < 5
+    assert started == [] and grabs.frames == []
+    assert frames._inflight == {} and frames.film_files._downloads == {}
+    assert list(frames.film_files.directory.iterdir()) == []
+
+
+def _serve_with_ranges(directory: Path):
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(directory), **kwargs)
+
+        def log_message(self, *args):
+            pass
+
+        def send_head(self):
+            range_header = self.headers.get("Range")
+            if not range_header or not range_header.startswith("bytes="):
+                return super().send_head()
+            path = self.translate_path(self.path)
+            size = os.path.getsize(path)
+            start_s, _, end_s = range_header.removeprefix("bytes=").partition("-")
+            start = int(start_s or 0)
+            end = min(int(end_s), size - 1) if end_s else size - 1
+            self.send_response(206)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.end_headers()
+            handle = open(path, "rb")
+            handle.seek(start)
+            return handle
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+async def test_a_real_ffmpeg_frame_is_grabbed_at_its_position_through_the_film_path(env, tmp_path):
+    from PIL import Image
+
+    clip_dir = tmp_path / "origin"
+    clip_dir.mkdir()
+    clip = clip_dir / "clip.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=160x90:r=10:d=5",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=160x90:r=10:d=5",
+            "-filter_complex",
+            "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+            "-map",
+            "[v]",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(clip),
+        ],
+        check=True,
+    )
+    server = _serve_with_ranges(clip_dir)
+    try:
+        _, client = await tv(env)
+        url = f"http://127.0.0.1:{server.server_address[1]}/clip.mp4"
+        await client.post(
+            "/v1/device/screen",
+            json={**FILM, "film": {**FILM["film"], "stream_url": url}, "position_s": 7},
+        )
+        env.cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
+        resp = await env.client.get("/v1/me/screen/frame")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert resp.status_code == 200
+    image = Image.open(io.BytesIO(resp.content)).convert("RGB")
+    red, green, blue = image.resize((1, 1)).getpixel((0, 0))
+    assert blue > 150 and red < 100

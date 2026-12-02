@@ -1562,6 +1562,7 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
     content type or first bytes) is refused (404). Only the first `frame_film_max_bytes` of the stream are read, so a position beyond
     that (or an MP4 with its index at the end) returns 404. The head is kept on disk per address (`frame_film_cache_files` 4,
     `frame_film_cache_bytes` 1 GiB, least recently used evicted) and one frame is given up after `frame_total_timeout_s` (180 s).
+    The directory is emptied at start; the pre-UTB-749 `screen-films` head cache under the data dir is removed once at start too.
     ffmpeg opens it with `-protocol_whitelist file -format_whitelist mov,matroska,mpegts,avi`; a YouTube stream gets no `file` protocol.
   - any other screen with a `focused.video_id`: that card's YouTube thumbnail.
   - anything else, or a frame that cannot be grabbed: 404 with a fixed reason. Offline: 404.
