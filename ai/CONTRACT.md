@@ -1849,7 +1849,8 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
   (`humor`, `skepticism`, `warmth`, `formality` 0-100; `expertise`, `catchphrases` lists), `voice_id` (a built-in voice), `research`
   (`per_hour`, `fact_check`), `talkativeness` 0-100, `cooldown_s`, `language`, `depth` (`""`, `listen`, `glance`; `follow` and
   `next_to_me` are refused until a later version), `strategy` (`""`, `auto`, `prewatch`, `live`), `frame_s`, `roles` (`watcher`, `planner`,
-  `talker` aliases). Every change is a new version; restore appends the earlier body. Three ready personas (mira, gus, pip) exist per user.
+  `talker` aliases), `no_gap_mode` (`speak` default, `text`: used only when a transcript exists and no quiet gap is found within
+  `gap_wait_s`; never speaks without a transcript). Every change is a new version; restore appends the earlier body. Three ready personas (mira, gus, pip) exist per user.
   `GET /v1/me/voices` lists the built-in voices (`[watchalong] voices`) and whether the server speaks.
 - **Session**: `POST /v1/me/watch {"persona","device"?,"depth"?,"strategy"?,"frame_s"?}` starts (one per user; a second ends the first),
   `PUT` `{"state":"watching"|"quiet","quiet_s"?,"talk":"more"|"less","depth","strategy","frame_s"}`, `DELETE` stops, `GET` returns the session
@@ -1857,11 +1858,23 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
   `prewatch` progress, `budget`, `busy_s`, `gate`), the user's settings and the budget. A session follows the TV's video; a restart keeps it. A TV state older than three report intervals (`tv_report_s` x `tv_stale_reports`, not while
   paused) counts as no TV, and a session whose page has not asked for events for `poll_idle_end_s` ends (the page also ends it on `pagehide`). Quiet drops
   waiting remarks and starts no research; only answers still come.
+- **Hearing.** No remark is made without understanding. The session view carries `heard` {`state`: `none`, `waiting`, `partial`, `ready`,
+  `blocked`; `heard_until_s`; `reason`; `text`; `gate_text`}: `ready` while the playhead is within `gap_tolerance_s` (20 s) of the heard point,
+  `partial` beyond it (reason `not_heard`), `waiting` when captions exist but no spoken line has been heard yet (`Captions found: waiting for
+  the first spoken line`, reason `not_heard`), `blocked` while YouTube limits the server (`Blocked: ... retrying in MM:SS`, a countdown from the
+  caption breaker), `none` with `No captions found` or no transcript (`Listening to the video: no transcript`). No video playing: empty text.
+  `gate_text` is the page line for the gate reason. The gate refuses a decision unless `heard` is ready, so no talker call is made without
+  captions; its reasons are `quiet`, `paused`, `heard` (`not_heard`, `no_transcript`, `no_captions`, `blocked`), `cooldown`, `interval`,
+  `nothing_new`, `budget`, `busy`. A text remark has `drop_reason` `no_gap_text`; a waiting remark `late`, a held one `below_threshold`.
+  Persona version changes take effect at the next tick and the view shows `persona.notice` (`Updated to vN`) for `watchalong.reload_notice_s`
+  (300 s), then the page drops it.
 - **Remarks.** Gate (quiet, paused, cooldown, interval, nothing new, budget, busy) then one talker decision `{"interest","say","note",
   "research","fact_check"}` (one repair). It speaks when `interest >= threshold`, linear from 0.95 (talkativeness 0) to 0.35 (100), moved by
   More/Less (15 each) and by `bad`/`late` feedback. A weaker remark is stored `dropped` (shown under "Held back"). A remark is placed in a
-  gap between spoken lines (`state: scheduled`, then `released`), as `text` when there is no gap or no timings, `dropped` (`late`) when its
-  gap passes. Voice: `[research] tts_*` behind a `VoiceEngine`; a remark waits `speech_wait_s` for its audio.
+  gap between spoken lines (`state: scheduled`, then `released`). A remark with no gap within `gap_wait_s` (4 s) is spoken at the playhead in
+  mode `speak` (the persona's `no_gap_mode`, default) or shown as `text` in mode `text` (`no_gap_text`); it never speaks over a line in mode
+  `text`. A remark with no timings at all is shown as text (the gate makes no remark without captions). A scheduled remark whose gap
+  passes is `dropped` (`late`). Voice: `[research] tts_*` behind a `VoiceEngine`; a remark waits `speech_wait_s` for its audio.
 - `GET /v1/me/watch/events?after=<seq>&have=<rev>&wait_ms=` (long poll): `{"rev","items","last","session"}`; an item has `id`, `seq`, `kind`
   (`remark`, `answer`, `research`, `question`, `note`), `role`, `text`, `state`, `drop_reason`, `position_s`, `interest`, `speech`
   (`none|pending|ready|failed`), `research_task_id`, `reply_to`, `feedback`. Audio: `GET /v1/me/watch/utterances/{id}/speech` (MP3).

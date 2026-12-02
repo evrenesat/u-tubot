@@ -14,6 +14,19 @@
 - Cache keyed by film id (address when missing) and 5 s bucket; output capped by `[screens] frame_max_bytes` (8 MiB). `frame_film_*` settings removed (unknown keys are ignored).
 - Tests: `tests/test_screen_film_frames.py` (fake ffmpeg on PATH, real loopback range server); the old head-download tests are replaced.
 - Contract ("Screen state, frame and asks") and `docs/server.md` updated.
+## 2026-12-02 (watch along: no remarks without understanding, honest status, live persona reload)
+
+- Gate: no decision (and no talker call) while the persona has not heard the speech up to the playhead (`hearing.py`, `heard_state`); `gap_tolerance_s` 20 s.
+- `heard` on the session view with readable texts: `Listening to the video: not yet (waiting for captions)`, `Captions found: waiting for the first spoken line`, `Heard up to 12:30`, `Blocked: ... retrying in 01:40` (a countdown, not a clock time), `No captions found`; no text while no video plays. `gate_text` says why no remark is made.
+- `no_gap_mode` per persona (`speak` default, `text`) with `gap_wait_s` 4 s; `speak` releases at the playing line, `text` keeps the remark as text (`no_gap_text`).
+- Persona versions reload at the next tick; `Updated to vN` shows for `watchalong.reload_notice_s` (300) and is then cleared on the page. The phone header reads `Name vN`.
+- Drop texts: `held back: below your talkativeness`, `dropped: late`, `dropped: you asked for quiet`, `shown as text: no quiet gap in the dialogue`.
+- Fixes from review of PR 465: the blocked text was an epoch as a clock; `heard` now has its own waiting text when captions exist without a spoken line yet; the placement assertions (speak at the playhead, not over a line) are back; `transcript` rows count as prompt context.
+
+## 2026-12-02 (UTB-725: test fixes on PR 476)
+
+- Tests only: the quiet-gap placement test asserts the remark is placed after the playhead (`speak_at > position_s`); it fails when `find_gap` is stubbed to None.
+- The reload notice test runs without captions and asserts one `changed()` call at the expiry tick and none before; it fails when the expiry call is removed.
 
 ## 2026-12-02 (UTB-723: review fixes on PR 464, phone wake word diagnostics)
 

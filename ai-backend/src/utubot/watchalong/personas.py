@@ -17,6 +17,7 @@ ROLES = ("watcher", "planner", "talker")
 DEPTHS = ("listen", "glance")
 FUTURE_DEPTHS = ("follow", "next_to_me")
 STRATEGIES = ("auto", "prewatch", "live")
+NO_GAP_MODES = ("speak", "text")
 TRAIT_NUMBERS = ("humor", "skepticism", "warmth", "formality")
 TRAIT_LISTS = ("expertise", "catchphrases")
 TRAIT_LIST_MAX = 5
@@ -47,6 +48,7 @@ EDITABLE = (
     "strategy",
     "frame_s",
     "roles",
+    "no_gap_mode",
 )
 
 
@@ -135,6 +137,14 @@ def clean_strategy(value: Any) -> str:
     return value
 
 
+def clean_no_gap_mode(value: Any) -> str:
+    if value in ("", None):
+        return "speak"
+    if value not in NO_GAP_MODES:
+        raise PersonaInvalid("no_gap_mode is speak or text")
+    return value
+
+
 def clean_frame_s(cfg: Config, value: Any) -> int:
     wa = cfg.watchalong
     if value in (0, None):
@@ -188,6 +198,8 @@ def clean_body(
         out["frame_s"] = clean_frame_s(cfg, body["frame_s"])
     if "roles" in body:
         out["roles"] = clean_roles(body["roles"])
+    if "no_gap_mode" in body:
+        out["no_gap_mode"] = clean_no_gap_mode(body["no_gap_mode"])
     defaults: dict[str, Any] = {
         "category": "",
         "description": "",
@@ -201,6 +213,7 @@ def clean_body(
         "strategy": "",
         "frame_s": 0,
         "roles": {},
+        "no_gap_mode": "speak",
     }
     for key, value in defaults.items():
         out.setdefault(key, value)
@@ -229,6 +242,7 @@ def view(row) -> dict[str, Any]:
         "strategy": row["strategy"],
         "frame_s": int(row["frame_s"]),
         "roles": json.loads(row["roles_json"]),
+        "no_gap_mode": row["no_gap_mode"] or "speak",
         "builtin": bool(row["builtin"]),
         "version": int(row["version"]),
         "updated_at": float(row["updated_at"]),
@@ -277,7 +291,7 @@ class PersonaStore:
         self.db.execute(
             "INSERT INTO personas(id,user,slug,name,category,description,system_prompt,traits_json,voice_id,"
             "research_json,talkativeness,cooldown_s,language,depth,strategy,frame_s,roles_json,builtin,version,"
-            "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "created_at,updated_at,no_gap_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 persona_id,
                 user,
@@ -300,6 +314,7 @@ class PersonaStore:
                 1,
                 now,
                 now,
+                body["no_gap_mode"],
             ],
         )
         self._version(persona_id, 1, body, user, source, summary)
@@ -393,7 +408,7 @@ class PersonaStore:
         self.db.execute(
             "UPDATE personas SET name=?,category=?,description=?,system_prompt=?,traits_json=?,voice_id=?,"
             "research_json=?,talkativeness=?,cooldown_s=?,language=?,depth=?,strategy=?,frame_s=?,roles_json=?,"
-            "version=?,updated_at=?,archived_at=NULL WHERE id=?",
+            "no_gap_mode=?,version=?,updated_at=?,archived_at=NULL WHERE id=?",
             [
                 body["name"],
                 body["category"],
@@ -409,6 +424,7 @@ class PersonaStore:
                 body["strategy"],
                 body["frame_s"],
                 json.dumps(body["roles"]),
+                body["no_gap_mode"],
                 version,
                 self.clock(),
                 current["id"],
