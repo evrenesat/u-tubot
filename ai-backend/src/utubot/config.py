@@ -529,6 +529,94 @@ SCREEN_SAME_CHANGE_S = 0.5
 SCREEN_PRUNE_INTERVAL_S = 600.0
 
 
+class IntentConfig(BaseModel):
+    """The intent gate (`intentgate.py`): a voice question that is accidental or partial is held, not answered.
+
+    Rules first; then one small fast-tier judgement for texts up to `judge_max_words`. A failed judgement counts as clear.
+    Typed text is never gated.
+    """
+
+    enabled: bool = True
+    min_words: int = Field(3, ge=1)
+    judge_max_words: int = Field(12, ge=1)
+    judge_timeout_s: float = Field(3.0, gt=0)
+    judge_tier: str = "fast"
+    question_words: list[str] = Field(
+        default_factory=lambda: [
+            "who",
+            "what",
+            "where",
+            "when",
+            "why",
+            "how",
+            "which",
+            "is",
+            "are",
+            "was",
+            "were",
+            "does",
+            "do",
+            "did",
+            "can",
+            "could",
+            "should",
+            "would",
+            "will",
+            "has",
+            "have",
+            "kim",
+            "bu",
+            "bunu",
+            "ne",
+            "nerede",
+            "nasıl",
+            "neden",
+            "hangi",
+            "mi",
+            "mı",
+            "mu",
+            "mü",
+        ]
+    )
+    command_verbs: list[str] = Field(
+        default_factory=lambda: [
+            "play",
+            "pause",
+            "stop",
+            "summarize",
+            "summarise",
+            "explain",
+            "tell",
+            "show",
+            "find",
+            "search",
+            "open",
+            "skip",
+            "rewind",
+            "repeat",
+            "translate",
+            "define",
+            "describe",
+            "remind",
+            "list",
+            "name",
+            "give",
+            "read",
+            "turn",
+            "set",
+            "go",
+            "oynat",
+            "durdur",
+            "özetle",
+            "anlat",
+            "göster",
+            "bul",
+            "aç",
+            "söyle",
+        ]
+    )
+
+
 class ScreensConfig(BaseModel):
     """What the TV shows (`POST /v1/device/screen`, `GET /v1/me/screen`), its frame and the asks about it.
 
@@ -1540,6 +1628,7 @@ class Config(BaseModel):
     reports: ReportsConfig = Field(default_factory=ReportsConfig)
     screens: ScreensConfig = Field(default_factory=ScreensConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
+    intent: IntentConfig = Field(default_factory=IntentConfig)
     watchalong: WatchAlongConfig = Field(default_factory=WatchAlongConfig)
     classes: ClassesConfig = Field(default_factory=ClassesConfig)
     speech: SpeechConfig = Field(default_factory=SpeechConfig)

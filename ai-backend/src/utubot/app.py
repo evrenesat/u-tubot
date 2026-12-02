@@ -63,6 +63,7 @@ from .inbox import (
     InboxService,
     thumbnail_for,
 )
+from .intentgate import IntentGate
 from .ledger import LedgerService
 from .llm import LLMClient
 from .media_archive import ENTRY_LIMIT, MediaArchive
@@ -277,6 +278,7 @@ class Services:
     screen_frames: Any = None
     screen_asks: Any = None
     research: Any = None
+    intent: Any = None
     watchalong: Any = None
     autocuts: Any = None
     secrets: Any = None
@@ -1142,6 +1144,7 @@ def create_app(
             "youtube": svc.gate.snapshot(),
             "asr": {"engines": svc.transcription.engines.status()},
             "archive": svc.archive.status(),
+            "intent": svc.intent.counts(),
         }
 
     @app.get("/v1/admin/archive")
@@ -2111,6 +2114,7 @@ def create_app(
     svc.autocuts = AutoCuts(svc)
     svc.screen_frames = ScreenFrames(cfg, svc.gate, svc.screens)
     svc.screen_asks = ScreenAsks(cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm)
+    svc.intent = IntentGate(cfg, svc.db, svc.llm)
     svc.research = ResearchService(
         cfg,
         svc.db,
