@@ -1,3 +1,7 @@
+## 2026-12-02 (UTB-710: remote keys review fixes)
+
+- TV only: `context_menu_keys` now stores learned custom key codes too (validated on the TV; the backend still does not see them). Still a device preference, no server change.
+
 ## 2026-12-02 (UTB-685: context menu key preference)
 
 - TV only: `context_menu_keys` (the TV's remote keys that open a card's menu) is a device preference, listed in `DEVICE_ONLY` in `tests/test_settings_schema.py`. No server change.

@@ -6,6 +6,14 @@
 - Tests: `ContextKeysTest`, `RemoteKeyLogTest`, `UtubotContextKeySettingsTest`, `UtubotRemoteTesterTest`, schema and setup-flow tests updated for the Remote category. The common and TV debug build pass.
 - Not verified on a device in this change: the onn. box run (coordinator).
 
+## 2026-12-02 (UTB-710: remote keys review fixes)
+
+- Review of #458: the menu keys MENU, LIST, TV menu and INFO already open the card menu through the old key listener, so they are always on now (not in the multi-select). Only yellow and green are toggled; a key learned in the remote key tester ("Use this key for the menu") is stored in `context_menu_keys` and listed in Settings → Remote with Remove. Validation: `ContextKeys.isValidContextKey` refuses D-pad, BACK, HOME, ENTER, text and digit keys, volume, power, media keys, red and blue.
+- The OK long press setting no longer kills the menu keys: the key is used only when `performLongClick()` opened the card (`ContextKeys.isUsed`), and the card's key listener uses the same `ContextKeys.resolve`. A text field and the open Summary view are skipped; the screensaver is woken.
+- Remote key tester: the held time is measured on the event clock (`getEventTime`, `getDownTime`), so a quick tap queued behind a redraw is not a long press; closes on three BACK presses within 2 s, a hold of 1 s, or 15 s without a key; the D-pad and OK go on to its dialog.
+- Not verified: the in-place text update of the tester (it still re-renders the dialog per key, which may flicker on the box); the tester's dispatch on a device.
+- Tests: `ContextKeysTest`, `UtubotContextKeySettingsTest`, `UtubotRemoteTesterTest`, `RemoteKeyLogTest`. TV compile and utubot tests pass.
+
 ## 2026-12-02 (plan: research answers from the video's own context)
 
 - Plan only, no code: `ai/RESEARCH_CONTEXT_PLAN.md` (owner part, then the agent plan). Cause of the owner's report (a focused card and "Just summarize" gave a thumbnail description and a news article): the TV sends only a card's id, title and thumbnail, and research has no step that opens the video; a focused card always triggered vision in Accurate mode and the planner could only search the title.
