@@ -1,3 +1,8 @@
+## 2026-12-02 (plan: speech-start screen context and long listening)
+
+- Plan only, no code. `ai/LONG_LISTEN_OWNER.md` (owner version) and `ai/LONG_LISTEN_PLAN.md` (agent plan): F1 marks when the owner started talking and answers about the TV state at that moment (server history ring with time lookup, elapsed-time clocks instead of wall clocks, TV menus report every visible item); F2 is long listening with a start and a stop keyword, local VAD, spooled segment upload, a model split into items and research started per item.
+- Phone phases wait for `phone/` on `main` and for the wake-word plan (PR 440).
+
 ## 2026-12-01 (Films options move to their own Settings section, issue 373 / UTB-585)
 
 - Films was a master-gated "developer" feature. Issue 373 makes it a released feature and asks for its own section in the TV settings (moved out of Settings -> Updates). The Films section is now Settings -> Films (`UtubotFilmsSettingsPresenter`, new), five items in order: show disliked titles (switch), clock on films (switch; the corner clock and the remaining-time line over a film, a YouTube video keeps its own clock), few-streams fallback (button -> radio, 1/2/3/5/10 cached streams), stream add-on note (button, opens the developer entry) and Stremio sync status (button, background sync: synced N min ago / not synced yet / not signed in).
