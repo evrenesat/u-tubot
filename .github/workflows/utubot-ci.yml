@@ -165,17 +165,18 @@ jobs:
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0" >/dev/null
 
+      - name: Cache the wake word models
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/wakeword-cache
+          key: wakeword-models-${{ hashFiles('phone/wakeword/models.lock.json') }}
+
+      # The debug APK holds the CC BY-NC-SA wake word models this public repository must not redistribute, so it is built
+      # (to prove the build) but never uploaded as an artifact.
       - name: Unit tests and debug APK
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon testDebugUnitTest assembleDebug
-
-      - name: Upload the debug APK
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: utubot-phone-debug
-          path: phone/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          ./gradlew --no-daemon -PwakewordCache="$RUNNER_TEMP/wakeword-cache" testDebugUnitTest assembleDebug
 
   extension:
     needs: changes

@@ -41,6 +41,10 @@ fun voiceStateScript(state: String): String =
 fun voiceLevelScript(level: Float, elapsedS: Int): String =
     "window.utubotPhone && window.utubotPhone.setVoiceLevel && window.utubotPhone.setVoiceLevel($level, $elapsedS)"
 
+/** Asks the page to lower (true) or restore (false) the volume of its own audio; a page without the call ignores it. */
+fun duckScript(on: Boolean): String =
+    "window.utubotPhone && window.utubotPhone.setDuck && window.utubotPhone.setDuck($on)"
+
 const val STOP_PLAYBACK_SCRIPT = "window.utubotPhone && window.utubotPhone.stopPlayback && window.utubotPhone.stopPlayback()"
 
 fun voiceStateName(state: VoiceState): String = state.name.lowercase()
@@ -70,6 +74,8 @@ class PagePort(private val run: (String) -> Unit) {
 
     fun stopPlayback() = run(STOP_PLAYBACK_SCRIPT)
 
+    fun duck(on: Boolean) = run(duckScript(on))
+
     /** After a page load the page has forgotten the state. */
     fun resend() {
         lastState = null
@@ -86,6 +92,8 @@ class NativeBridge(
     private val onStartVoice: () -> Unit,
     private val state: () -> VoiceState,
     private val gate: PlaybackGate = PlaybackGate { },
+    private val phrase: () -> String = { "" },
+    private val onSpoke: (String) -> Unit = { },
     private val onCancelVoice: () -> Unit = { },
 ) {
     @Volatile private var speaking: Job? = null
@@ -95,6 +103,7 @@ class NativeBridge(
     @android.webkit.JavascriptInterface
     fun speak(text: String?) {
         if (!trusted() || text.isNullOrBlank() || !canSpeak()) return
+        onSpoke(text)
         speaking?.cancel()
         val mine = generation.incrementAndGet()
         gate.start(PlaybackGate.TTS)
@@ -128,6 +137,12 @@ class NativeBridge(
         if (trusted()) gate.end(PlaybackGate.PAGE)
     }
 
+    /** The text of the page's own audio (the server's voice), so the loop can drop a transcript that repeats it. */
+    @android.webkit.JavascriptInterface
+    fun spoke(text: String?) {
+        if (trusted() && !text.isNullOrBlank()) onSpoke(text)
+    }
+
     /** The cancel control next to the recording label. */
     @android.webkit.JavascriptInterface
     fun cancelVoice() {
@@ -138,6 +153,10 @@ class NativeBridge(
     fun startVoice() {
         if (trusted()) onStartVoice()
     }
+
+    /** The phrase that wakes the phone ("hey jarvis"), or an empty text when no wake word is active. */
+    @android.webkit.JavascriptInterface
+    fun wakePhrase(): String = if (trusted()) phrase() else ""
 
     @android.webkit.JavascriptInterface
     fun voiceState(): String = if (trusted()) voiceStateName(state()) else ""
