@@ -11,6 +11,7 @@ import androidx.fragment.app.Fragment;
 import com.liskovsoft.sharedutils.helpers.KeyHelpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRemoteTester;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.AppDialogView;
 import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
@@ -72,6 +73,10 @@ public class AppDialogActivity extends MotherActivity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (UtubotRemoteTester.onKeyEvent(event)) {
+            return true;
+        }
+
         //if (KeyHelpers.isConfirmKey(event.getKeyCode()) && !event.isLongPress()) {
         //    return true;
         //}

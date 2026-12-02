@@ -3,13 +3,17 @@ package com.liskovsoft.smartyoutubetv2.tv.ui.common;
 import android.annotation.SuppressLint;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.view.View;
 import android.widget.EditText;
 import android.view.WindowManager;
 
 import com.liskovsoft.smartyoutubetv2.tv.utubot.UtubotPanelController;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.ContextKeys;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRemoteTester;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.autoframerate.ModeSyncManager;
 import com.liskovsoft.smartyoutubetv2.common.misc.GlobalKeyTranslator;
 import com.liskovsoft.smartyoutubetv2.common.misc.MotherActivity;
@@ -70,6 +74,33 @@ public abstract class LeanbackActivity extends MotherActivity {
         return false;
     }
 
+    /** The screens where a remote key opens the context menu of the focused card: not the player */
+    protected boolean isContextKeyScreen() {
+        return !(this instanceof PlaybackActivity);
+    }
+
+    /**
+     * An enabled context menu key opens the menu of the focused card, as a long OK press does: once per press, repeats used
+     */
+    private boolean openContextMenuOfFocus(KeyEvent event) {
+        ContextKeys.Result result = ContextKeys.resolve(event.getKeyCode(), event.getAction(), event.getRepeatCount(),
+                UtubotSettings.instance(this).getContextMenuKeys());
+
+        if (result == ContextKeys.Result.NONE) {
+            return false;
+        }
+
+        if (result == ContextKeys.Result.OPEN) {
+            View focus = getCurrentFocus();
+
+            if (focus != null) {
+                focus.performLongClick();
+            }
+        }
+
+        return true;
+    }
+
     private static boolean isPlainLetterDown(KeyEvent event) {
         int code = event.getKeyCode();
 
@@ -83,12 +114,20 @@ public abstract class LeanbackActivity extends MotherActivity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         Log.d(TAG, event);
 
+        if (UtubotRemoteTester.onKeyEvent(event)) {
+            return true;
+        }
+
         if (mUtubotPanel != null && mUtubotPanel.dispatchKeyEvent(event)) {
             return true;
         }
 
         if (isBrowseScreen() && isPlainLetterDown(event) && !(getCurrentFocus() instanceof EditText)
                 && BrowsePresenter.instance(this).onLetterKey()) {
+            return true;
+        }
+
+        if (isContextKeyScreen() && openContextMenuOfFocus(event)) {
             return true;
         }
 

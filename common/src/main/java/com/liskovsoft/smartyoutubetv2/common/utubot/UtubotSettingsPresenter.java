@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.content.Context;
+import android.view.KeyEvent;
 
 import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.sharedutils.rx.RxHelper;
@@ -23,6 +24,7 @@ import com.liskovsoft.smartyoutubetv2.common.utils.SimpleEditDialog;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntSupplier;
 
@@ -147,6 +149,9 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
                 option -> showPrompts())));
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_caption_storage),
                 formatCaptionStorage(context, UtubotCaptionStore.instance(context).usage()), option -> showCaptionStorage())));
+
+        categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_remote),
+                formatContextKeys(context, mSettings.getContextMenuKeys()), option -> showRemote())));
 
         if (UtubotSettings.isBuiltIn()) {
             categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_film_cache),
@@ -278,6 +283,54 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
         }
 
         return String.format(Locale.ROOT, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0));
+    }
+
+    /** Settings → AI features → Remote: the keys that open the context menu, and the remote key tester */
+    private void showRemote() {
+        Context context = getContext();
+        AppDialogPresenter dialog = AppDialogPresenter.instance(context);
+        List<OptionItem> keys = new ArrayList<>();
+        Set<Integer> enabled = mSettings.getContextMenuKeys();
+
+        for (int keyCode : ContextKeys.CHOICES) {
+            keys.add(UiOptionItem.from(contextKeyName(context, keyCode), option -> updateContextKey(keyCode, option.isSelected()),
+                    enabled.contains(keyCode)));
+        }
+
+        dialog.appendCategory(OptionCategory.checkedList(context.getString(R.string.utubot_context_keys), keys));
+        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_remote_test_title), option -> UtubotRemoteTester.start(context)));
+        dialog.showDialog(context.getString(R.string.utubot_remote));
+    }
+
+    private void updateContextKey(int keyCode, boolean isEnabled) {
+        Set<Integer> keys = mSettings.getContextMenuKeys();
+
+        if (isEnabled) {
+            keys.add(keyCode);
+        } else {
+            keys.remove(keyCode);
+        }
+
+        mSettings.setContextMenuKeys(keys);
+    }
+
+    static String contextKeyName(Context context, int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_TV_CONTENTS_MENU:
+                return context.getString(R.string.utubot_context_key_list);
+            case KeyEvent.KEYCODE_MENU:
+                return context.getString(R.string.utubot_context_key_menu);
+            case KeyEvent.KEYCODE_PROG_YELLOW:
+                return context.getString(R.string.utubot_context_key_yellow);
+            case KeyEvent.KEYCODE_PROG_GREEN:
+                return context.getString(R.string.utubot_context_key_green);
+            default:
+                return context.getString(R.string.utubot_context_key_tv_menu);
+        }
+    }
+
+    static String formatContextKeys(Context context, Set<Integer> enabled) {
+        return ContextKeys.ordered(enabled).size() + " / " + ContextKeys.CHOICES.size();
     }
 
     private void showPanelDelays() {

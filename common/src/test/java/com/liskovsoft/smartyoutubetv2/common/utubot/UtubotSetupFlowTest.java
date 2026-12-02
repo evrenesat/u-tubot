@@ -140,6 +140,7 @@ public class UtubotSetupFlowTest {
                 mActivity.getString(R.string.utubot_cut_jump),
                 mActivity.getString(R.string.utubot_prompts),
                 mActivity.getString(R.string.utubot_caption_storage),
+                mActivity.getString(R.string.utubot_remote),
                 mActivity.getString(R.string.utubot_film_cache)), titles);
         assertEquals(OptionCategory.TYPE_SINGLE_SWITCH, (int) types.get(0));
         assertEquals(OptionCategory.TYPE_SINGLE_SWITCH, (int) types.get(1));
@@ -154,7 +155,7 @@ public class UtubotSetupFlowTest {
 
         List<OptionCategory> categories = UtubotSettingsPresenter.instance(mActivity).buildCategories();
 
-        assertEquals(15, categories.size());
+        assertEquals(16, categories.size());
         assertEquals(mActivity.getString(R.string.utubot_assess), categories.get(0).options.get(0).getTitle().toString());
         assertEquals(mActivity.getString(R.string.utubot_mark_only), categories.get(1).options.get(0).getTitle().toString());
     }

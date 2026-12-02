@@ -443,4 +443,16 @@
     <string name="utubot_later_processing">Processing</string>
     <string name="utubot_later_progress">%1$d%%</string>
     <string name="utubot_later_ready">Ready</string>
+    <string name="utubot_remote">Remote</string>
+    <string name="utubot_context_keys">Context menu keys</string>
+    <string name="utubot_context_keys_desc">Keys that open the context menu of the focused card, as a long OK press does</string>
+    <string name="utubot_context_key_list">LIST (three lines)</string>
+    <string name="utubot_context_key_menu">Menu</string>
+    <string name="utubot_context_key_yellow">Yellow</string>
+    <string name="utubot_context_key_green">Green</string>
+    <string name="utubot_context_key_tv_menu">TV menu</string>
+    <string name="utubot_remote_test">Remote keys</string>
+    <string name="utubot_remote_test_hint">Press keys on your remote. BACK held for 1 second closes this.</string>
+    <string name="utubot_remote_test_waiting">No key yet</string>
+    <string name="utubot_remote_test_title">Test remote keys</string>
 </resources>
