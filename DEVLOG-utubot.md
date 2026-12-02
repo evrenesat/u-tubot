@@ -1,3 +1,23 @@
+## 2026-12-02 (TV: friendly message for no_speech)
+
+- TV: `UtubotClient.speech` maps the `422 {"error":"no_speech"}` answer to the empty-recording message (`UtubotSpeechInput.ERROR_EMPTY`), so the toast and the cut sheet no longer show the raw code. 4xx is not retried; the cut sheet's error state keeps its "Record again" action.
+- Tests: `UtubotSpeechClientTest` (mapping, single call), `UtubotSpeechInputTest` (listener gets the friendly text). No backend code changed here.
+
+## 2026-12-02 (review: watch along, do the options do what they say)
+
+- Review only, no code: `ai/WATCH_ALONG_REVIEW.md` (owner part, findings, option audit of 40 controls, plan of 22 small tasks in four waves, test plan). Cause of the owner's report (a Turkish film, gauge at 100%, every remark "shown, not spoken", empty remarks):
+  a remark is spoken only in a gap between caption timings (`watchalong/session.py:748`), watch along never asks for captions or a transcription (it only reads the cache, `session.py:272`), YouTube rate-limits the server's caption requests, and no TV caption upload arrived.
+- Owner rule built into the plan: no transcript, no remark. One transcript resolver with ordered sources (cache, TV upload, server captions, film subtitles, speech to text from archived, downloaded or TV-relayed audio), stored in pieces from the playhead, shared with research and cuts, with a status line on the page.
+- When YouTube blocks the server: the TV reports "no caption tracks" and relays the audio in 10 minute pieces (a 90 minute film: about 34 MB, about 155 engine-seconds on the Mac Whisper engine; estimates).
+- Remarks were poor because the talker had the title and the picture notes of the last 3 minutes only, the prompt asks for questions, traits are one word each and the language is fixed to `en`. The persona edit was live within one tick; talkativeness only sets the interest threshold.
+
+## 2026-12-02 (plan: research answers from the video's own context)
+
+- Plan only, no code: `ai/RESEARCH_CONTEXT_PLAN.md` (owner part, then the agent plan). Cause of the owner's report (a focused card and "Just summarize" gave a thumbnail description and a news article): the TV sends only a card's id, title and thumbnail, and research has no step that opens the video; a focused card always triggered vision in Accurate mode and the planner could only search the title.
+- Design: subject and intent first, then a context pack (ranked, budgeted facts with their source: TV card, `video_meta`, YouTube metadata, transcript, subscribed flag, web) for the planner and the writer; "summarize" reads the video's transcript; vision only for visual questions; creator statements only from retrieved facts; a style guide for speech; an evaluation set of 11 cases with a runner for the local models.
+- Phases: 1 server reads the focused video (fixes the report without a TV release), 2 TV card fields, 3 evaluation, 4 creator facts, 5 `spoken_detail` (UTB-682), 6 other subjects, 7 YouTube-limited fallbacks, 8 one pack for screen asks, watch-along and UTB-683.
+- Dependencies: `ai/MCP_CONFIG_PLAN.md` is not on `origin`; the plan uses `ai/settings/schema.json`. Four owner decisions are listed at the end of the plan.
+
 ## 2026-12-02 (F1a: the TV reports timing; answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
@@ -13,6 +33,44 @@
 
 - Plan only, no code. `ai/LONG_LISTEN_OWNER.md` (owner version) and `ai/LONG_LISTEN_PLAN.md` (agent plan): F1 marks when the owner started talking and answers about the TV state at that moment (server history ring with time lookup, elapsed-time clocks instead of wall clocks, TV menus report every visible item); F2 is long listening with a start and a stop keyword, local VAD, spooled segment upload, a model split into items and research started per item.
 - Phone phases wait for `phone/` on `main` and for the wake-word plan (PR 440).
+
+## 2026-12-02 (phone 0.3.6: review fixes for the wake word, UTB-650)
+
+- Barge-in and ducking now follow the state on every transition (a prompt that interrupts playback used to leave the raised threshold and the lowered volume behind). The duck is 0.7 for the whole playback.
+- The detector keeps its feature buffers across Listening entry: the loop feeds frames to it while recording, transcribing and in the hold-off, `reset()` only forgets the patience history and ignores 5 chunks, and the full refill (25 chunks) happens only on a cold start. A follow-up "hey jarvis" 0.6 s after an answer and a barge-in early in playback both work (tests on the real models).
+- Echo filter only for wake-started prompts and at least 4 words; a dropped transcript shows "Sounded like my own voice, ignored". Barge-ins are counted apart (`barge_in_triggers`, `barge_in_false_triggers`).
+- CI no longer uploads the phone debug APK (it holds the NC models). Model fetch: cache in the Gradle user home, 3 tries with backoff, atomic move; CI caches it keyed on `models.lock.json`.
+- Hot path allocates 4.7 KB per chunk (was 31.7 KB): direct buffers and input tensors made once, rings for mel and embeddings, reused chunk arrays. Lock order fixed: the playback gate's reset runs outside the loop's lock. Native library stored compressed (`useLegacyPackaging`). A reduced-operator ONNX Runtime build is later work.
+
+## 2026-12-02 (phone 0.3.5: open-source wake word, Picovoice removed, UTB-650 phase 1)
+
+- Plan: `ai/WAKEWORD_PLAN.md` phase 1 (PR 440), owner decision: no Picovoice code, open source instead. The phone listens with openWakeWord ("hey jarvis", pretrained) on onnxruntime, offline. Pins, licences and sha256: `phone/THIRD_PARTY.md`, `phone/wakeword/models.lock.json`. The three models are CC BY-NC-SA or of unconfirmed licence, so they are not committed: `fetchWakewordModels` downloads them by pinned URL, checks the hash and adds them to the generated assets.
+- `OpenWakeWordDetector` / `OpenWakeWordPipeline` / `AudioChunker`: 1280-sample chunks with 480 samples of left context, mel `x/10+2`, 76-frame embedding windows, classifier window read from the model input shape, first 5 predictions zero, 2 of 3 patience, 2 s refractory, scores suppressed until the buffers refill (25 chunks) after every reset, synchronous inference with an overrun counter, one ONNX thread. The mel and embedding features are computed once and shared; classifiers are a list (one keyword each, own phrase, threshold, patience) and `detect()` returns the keyword id (`ask`) or null; one classifier ("hey jarvis") ships. Parity with the upstream Python package: worst difference 0.0 on 5 clips (tolerance 1e-3). 133 unit tests pass.
+- Removed: Porcupine dependency, `.ppn`, access key setting and field, Picovoice wording. Settings: wake word switch and a Sensitivity slider (Low/Medium/High, thresholds from the model's meta). `wakePhrase()` on the bridge; the page label change belongs to `fix/phone-turns` (page code is not on `phone-mic`).
+- Voice loop: `reset()` on every entry to Listening, 400 ms hold-off after playback, barge-in while the app speaks (wake detector only, threshold 0.85, app volume ducked to 0.4, page duck call `utubotPhone.setDuck`), transcript filter against the app's own speech of the last 30 s (token Jaccard 0.6), VAD seam (`Vad`, always on by default; one interface for the wake gate and a later long recorder). `FrameCapture` no longer attaches echo canceller or noise suppressor, reads 80 ms chunks into a 4x buffer.
+- In-home counting (1.5): listening seconds, triggers and false triggers go to the device report (`wake` object, `ai/CONTRACT.md`); debug builds keep the 3 s before each trigger as a WAV (max 50) under `files/trigger-clips`.
+- Pending on the real phone: 1.3 (suppressor on/off comparison: the suppressors are now off by decision, measure recall with the TV on/off), 1.4 (battery, voice-capture CPU), 1.2 phone checks, 1.5 judged after 20 listening hours.
+
+## 2026-12-02 (phone 0.3.4: review fixes for the push-to-talk turns)
+
+- `VoiceLoop` keeps an app-audio flag: every rest state is Speaking while it is set (also after a turn that began during playback), a tap in Speaking asks the page to stop (`utubotPhone.stopPlayback`) and records when `playbackEnded` arrives (fallback `STOP_WAIT_MS`), and a watchdog (`MAX_SPEAKING_MS`) ends a Speaking that the page never ended.
+- Page audio ends on page start, WebView dispose and render-process loss; page start no longer clears native TTS. Input level is its own flow, at most 10 updates a second. `NativeBridge` speak/stop are synchronized; `FrameCapture` releases the recorder and effects when starting fails.
+- 81 unit tests pass.
+
+## 2026-12-02 (phone 0.3.3: clear push-to-talk turns, never record playback)
+
+- Owner report: the mic always said Listening and the phone recorded its own voice. The voice loop did not know the page was playing audio, and went back to Listening with no wake word.
+- `VoiceLoop`: rest state is Listening only with a wake word, Idle otherwise; `playbackStarted()/playbackEnded()` map app audio to Speaking, where frames are ignored (no recording, no VAD, no wake word); a tap there only stops playback; live input level in `VoiceStatus`.
+- `PlaybackGate` joins the page's audio (`UtubotNative.playbackStarted/playbackEnded`, new) and the phone's own TTS; reset on every page load. `UtubotNative.cancelVoice()` and `utubotPhone.setVoiceLevel(level, s)` added; the native status pill now only shows errors (the page shows the turn).
+- `FrameCapture` records from `VOICE_RECOGNITION` and attaches `AcousticEchoCanceler` and `NoiseSuppressor` when the phone has them.
+- Tests: 76 unit tests pass (loop turns, playback gate, bridge calls, level hand-off). Page side: branch `fix/phone-turns`.
+
+## 2026-12-01 (phone 0.3.0: web-view shell around the research page, UTB-646)
+
+- The phone's main screen is now a full-screen WebView of `${server}/phone/`. Sign-in: `UtubotApi.webSession()` posts the paired bearer token to `/v1/web-login`, opens `/web-login/<token>` without following the redirect and copies its Set-Cookie lines into the WebView CookieManager, then loads `/phone/`. A 401/403 or a page outside `/phone` redoes the sign-in once; other failures show a native error view with Retry. Back walks WebView history, pull-to-refresh reloads, links to other origins open in the browser.
+- JS bridge `UtubotNative` (`speak`, `stopSpeaking`, `startVoice`, `voiceState`) answers only while the current page is on the server origin. The voice loop stays native but no longer asks or polls: a transcript goes to `window.utubotPhone.ask(text, "auto")` and each state to `setVoiceState`; the page calls `speak` when an answer is done (the read-aloud setting still gates it). One shared TextToSpeech (`TtsHolder`).
+- The native mic button, a status pill and a gear for Settings float over the page. The old native Home screen and ask list are no longer shown (`PhoneModel` stays in the tree, unused by the UI). Known limit: the origin check uses the last committed URL, so an iframe from another origin inside a server page would share the bridge.
+- Tests: web-login (mock server), bridge origin check, JS escaping, voice-to-page hand-off, updated voice loop; 59 unit tests pass.
 
 ## 2026-12-01 (Films options move to their own Settings section, issue 373 / UTB-585)
 

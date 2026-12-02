@@ -32,6 +32,7 @@ jobs:
       extension: ${{ steps.scan.outputs.extension }}
       extension_release: ${{ steps.scan.outputs.extension_release }}
       realtime: ${{ steps.scan.outputs.realtime }}
+      phone: ${{ steps.scan.outputs.phone }}
     steps:
       - name: Checkout u-tubot
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -126,6 +127,56 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :common:testStutubotDebugUnitTest :smarttubetv:compileStutubotDebugJavaWithJavac :smarttubetv:testStutubotDebugUnitTest --tests '*UtubotPageScrollViewTest'
+
+  phone:
+    # The second screen (phone/): its own Gradle project, its own tests and debug APK. Never part of the TV build or a release.
+    needs: changes
+    if: needs.changes.outputs.phone == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: phone
+    steps:
+      - name: Checkout u-tubot
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'gradle'
+          cache-dependency-path: phone/**/*.gradle.kts
+
+      - name: Use a Maven Central mirror
+        # Same as the TV jobs: Maven Central answers 429 to the shared runner addresses.
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp "$GITHUB_WORKSPACE/.github/actions/android-env/maven-central-mirror.init.gradle" "$HOME/.gradle/init.d/"
+
+      - name: Set up the Android SDK
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0" >/dev/null
+
+      - name: Cache the wake word models
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/wakeword-cache
+          key: wakeword-models-${{ hashFiles('phone/wakeword/models.lock.json') }}
+
+      # The debug APK holds the CC BY-NC-SA wake word models this public repository must not redistribute, so it is built
+      # (to prove the build) but never uploaded as an artifact.
+      - name: Unit tests and debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon -PwakewordCache="$RUNNER_TEMP/wakeword-cache" testDebugUnitTest assembleDebug
 
   extension:
     needs: changes

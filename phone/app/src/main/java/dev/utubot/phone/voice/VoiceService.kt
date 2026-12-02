@@ -1,0 +1,251 @@
+package dev.utubot.phone.voice
+
+import android.util.Log
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.content.pm.PackageInfoCompat
+import androidx.core.content.ContextCompat
+import dev.utubot.phone.MainActivity
+import dev.utubot.phone.data.PairingStore
+import dev.utubot.phone.net.UtubotApi
+import dev.utubot.phone.state.errorLine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
+
+private const val CHANNEL_ID = "voice"
+private const val NOTIFICATION_ID = 1
+
+/** Foreground service that keeps the microphone open for the wake word and runs the voice loop. */
+class VoiceService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var loop: VoiceLoop? = null
+    @Volatile private var capture: FrameCapture? = null
+    @Volatile private var detector: OpenWakeWordDetector? = null
+    private var counts: WakeCountStore? = null
+    private var cue: AndroidCue? = null
+    private var starting: Job? = null
+    @Volatile private var settings = VoiceSettings()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> shutdown()
+            ACTION_TAP -> {
+                begin()
+                scope.launch {
+                    starting?.join()
+                    loop?.tap()
+                }
+            }
+            else -> begin()
+        }
+        return START_STICKY
+    }
+
+    private fun begin() {
+        if (starting != null) return
+        startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        starting = scope.launch { open() }
+    }
+
+    private suspend fun open() {
+        VoiceHub.fail(null)
+        val pairing = PairingStore(this).pairing.first()
+        val server = pairing?.let { UtubotApi.parseBaseUrl(it.server) }
+        if (pairing == null || server == null) {
+            VoiceHub.fail("Pair this phone first.")
+            shutdown()
+            return
+        }
+        val store = VoiceSettingsStore(this)
+        settings = store.settings.first()
+        store.dropLegacyKey()
+        scope.launch {
+            store.settings.collect {
+                settings = it
+                applyVoiceSettings(detector, it)
+            }
+        }
+        val levels = WakeMeter()
+        VoiceHub.meter = levels
+        detector = if (settings.wakeWordConfigured) {
+            runCatching { loadWakeDetector(this, settings.sensitivity) }
+                .onSuccess { Log.i(LOG_TAG, "Wake word \"${it.meta.phrase}\" ${it.meta.version} loaded, window ${it.meta.inputShape}") }
+                .onFailure {
+                    Log.w(LOG_TAG, "Wake word start failed", it)
+                    VoiceHub.fail("Wake word off: ${wakeWordErrorText(it)}")
+                }
+                .getOrNull()
+                ?.also { it.meter = levels }
+        } else {
+            null
+        }
+        VoiceHub.detector = detector
+        applyVoiceSettings(detector, settings)
+        val speaker = TtsHolder.get(this)
+        val cue = AndroidCue(this).also { this.cue = it }
+        val voice = VoiceLoop(
+            scope = scope,
+            api = UtubotApi(server, pairing.token),
+            wake = detector,
+            speaker = speaker,
+            cue = cue,
+            timeoutS = { settings.promptTimeoutS },
+            language = Locale.getDefault().language,
+            onTranscript = VoiceHub::transcribed,
+            onError = VoiceHub::fail,
+            onStopPlayback = { VoiceHub.stopPage?.invoke() },
+            onPlaybackStuck = { VoiceHub.playback.reset() },
+            wakePhrase = detector?.meta?.phrase.orEmpty(),
+            onTriggerAudio = triggerClipSink(),
+            onDuck = { VoiceHub.duckPage?.invoke(it) },
+        )
+        loop = voice
+        VoiceHub.loop = voice
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+        scope.launch { voice.state.collect { VoiceHub.publish(it) } }
+        scope.launch { voice.level.collect { VoiceHub.setLevel(it) } }
+        val countStore = PrefsWakeCountStore(this).also { counts = it }
+        scope.launch { keepCounts(voice, countStore) }
+        scope.launch { logLevels(levels) }
+        scope.launch { uploadCounts(countStore, UtubotApi(server, pairing.token)) }
+        val mic: FrameCapture
+        try {
+            mic = FrameCapture(settings.micSource).also { capture = it }
+            mic.start({ frame -> levels.frame(frame); voice.onFrame(frame) }, { message -> VoiceHub.fail(message); shutdown() })
+        } catch (e: Exception) {
+            VoiceHub.fail(errorLine(e))
+            shutdown()
+            return
+        }
+        if (mic.honoured != mic.requested) {
+            runCatching { store.saveMicSource(mic.honoured) }.onFailure { Log.w(LOG_TAG, "micSource not reset: ${it.message}") }
+        }
+        voice.start()
+        if (VoiceHub.playback.playing()) voice.playbackStarted()
+    }
+
+    /** Debug builds keep the audio before each trigger on the phone; release builds keep none. */
+    private fun triggerClipSink(): ((ShortArray) -> Unit)? {
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return null
+        val clips = TriggerClipStore(File(filesDir, "trigger-clips"))
+        return { samples -> scope.launch(Dispatchers.IO) { runCatching { clips.save(samples, System.currentTimeMillis()) } } }
+    }
+
+    private suspend fun keepCounts(voice: VoiceLoop, store: WakeCountStore) {
+        while (true) {
+            delay(COUNT_INTERVAL_MS)
+            val d = detector
+            store.add(voice.stats.drain(d?.overruns ?: 0))
+            if (d != null) Log.i(LOG_TAG, "wake: ${d.chunks} chunks, slowest ${d.slowestChunkMs} ms, ${d.overruns} over ${CHUNK_BUDGET_MS} ms")
+        }
+    }
+
+    private suspend fun logLevels(levels: WakeMeter) {
+        while (true) {
+            delay(LEVEL_LOG_INTERVAL_MS)
+            if (detector == null) continue
+            val source = capture?.honoured ?: settings.micSource
+            Log.i(LOG_TAG, levelsLogLine(levels.logWindow(), detector?.gain ?: settings.inputGain, source))
+        }
+    }
+
+    private suspend fun uploadCounts(store: WakeCountStore, api: UtubotApi) {
+        val reporter = WakeReporter(store, api, ::reportContext)
+        while (true) {
+            runCatching { reporter.flush() }.onFailure { Log.w(LOG_TAG, "Wake report not sent: ${it.message}") }
+            delay(REPORT_INTERVAL_MS)
+        }
+    }
+
+    private fun reportContext(): ReportContext {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        val meta = detector?.meta
+        return ReportContext(
+            appVersion = info.versionName.orEmpty(),
+            appCode = PackageInfoCompat.getLongVersionCode(info).toInt(),
+            deviceModel = Build.MODEL,
+            sdk = Build.VERSION.SDK_INT,
+            phrase = meta?.phrase.orEmpty(),
+            modelVersion = meta?.version.orEmpty(),
+            sensitivity = settings.sensitivity.name,
+        )
+    }
+
+    private fun shutdown() {
+        loop?.let { voice -> counts?.add(voice.stats.drain(detector?.overruns ?: 0)) }
+        counts = null
+        loop?.stop()
+        loop = null
+        VoiceHub.loop = null
+        VoiceHub.meter = null
+        capture?.stop()
+        capture = null
+        VoiceHub.detector = null
+        detector?.close()
+        detector = null
+        cue?.release()
+        cue = null
+        starting = null
+        VoiceHub.publish(VoiceStatus())
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        if (loop != null) shutdown()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun notification(): Notification {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Voice", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 1, intent(this, ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("u·tubot voice is ready")
+            .setContentText(detector?.meta?.phrase?.let { "Say $it or tap the mic" } ?: "Tap the mic to ask")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentIntent(open)
+            .addAction(0, "Stop", stop)
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        private const val COUNT_INTERVAL_MS = 60_000L
+        private const val LEVEL_LOG_INTERVAL_MS = 5_000L
+        private const val REPORT_INTERVAL_MS = 6 * 60 * 60 * 1000L
+        private const val ACTION_START = "dev.utubot.phone.voice.START"
+        private const val ACTION_STOP = "dev.utubot.phone.voice.STOP"
+        private const val ACTION_TAP = "dev.utubot.phone.voice.TAP"
+
+        private fun intent(context: Context, action: String) =
+            Intent(context, VoiceService::class.java).setAction(action)
+
+        fun start(context: Context) = ContextCompat.startForegroundService(context, intent(context, ACTION_START))
+        fun stop(context: Context) = context.startService(intent(context, ACTION_STOP))
+        fun tap(context: Context) = ContextCompat.startForegroundService(context, intent(context, ACTION_TAP))
+    }
+}

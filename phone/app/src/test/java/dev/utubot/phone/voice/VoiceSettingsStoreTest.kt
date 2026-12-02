@@ -1,0 +1,76 @@
+package dev.utubot.phone.voice
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import dev.utubot.phone.ui.ThemeMode
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class VoiceSettingsStoreTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private fun store() = VoiceSettingsStore(
+        PreferenceDataStoreFactory.create { folder.newFile("utubot_voice_${System.nanoTime()}.preferences_pb") },
+    )
+
+    @Test
+    fun micSourceAndGainSurviveASaveAndARead() = runTest {
+        val store = store()
+        val saved = VoiceSettings(micSource = MicSource.Unprocessed, inputGain = 2.5f, sensitivity = Sensitivity.High)
+        store.save(saved)
+        val read = store.settings.first()
+        assertEquals(MicSource.Unprocessed, read.micSource)
+        assertEquals(2.5f, read.inputGain, 0f)
+        assertEquals(Sensitivity.High, read.sensitivity)
+    }
+
+    @Test
+    fun gainOutsideTheRangeIsClampedOnTheWayIn() = runTest {
+        val store = store()
+        store.save(VoiceSettings(inputGain = 9f, micSource = MicSource.Mic, themeMode = ThemeMode.Auto))
+        val read = store.settings.first()
+        assertEquals(MAX_INPUT_GAIN, read.inputGain, 0f)
+        assertEquals(MicSource.Mic, read.micSource)
+    }
+
+    @Test
+    fun aStoredSliderValueReachesTheDetector() = runTest {
+        val store = store()
+        val scorer = ScriptedScorer(ArrayDeque())
+        val detector = OpenWakeWordDetector(scorer, WakeWordFixtures.meta, Sensitivity.Medium)
+        store.save(VoiceSettings(sensitivity = Sensitivity.Low, inputGain = 3f))
+        applyVoiceSettings(detector, store.settings.first())
+        assertEquals(Sensitivity.Low, detector.sensitivity)
+        assertEquals(3f, detector.gain, 0f)
+        detector.close()
+    }
+
+    @Test
+    fun theSlidersApplyWithoutADetector() {
+        applySliders(null, Sensitivity.High, 2f)
+    }
+
+    @Test
+    fun theSlidersReachALiveDetector() {
+        val detector = OpenWakeWordDetector(ScriptedScorer(ArrayDeque()), WakeWordFixtures.meta, Sensitivity.Medium)
+        applySliders(detector, Sensitivity.High, 1.5f)
+        assertEquals(Sensitivity.High, detector.sensitivity)
+        assertEquals(1.5f, detector.gain, 0f)
+        detector.close()
+    }
+
+    @Test
+    fun aMicSourceResetIsStoredWithoutTouchingTheSliders() = runTest {
+        val store = store()
+        store.save(VoiceSettings(micSource = MicSource.Unprocessed, inputGain = 2.5f))
+        store.saveMicSource(MicSource.VoiceRecognition)
+        val read = store.settings.first()
+        assertEquals(MicSource.VoiceRecognition, read.micSource)
+        assertEquals(2.5f, read.inputGain, 0f)
+    }
+}
