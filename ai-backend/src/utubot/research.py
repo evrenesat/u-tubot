@@ -26,6 +26,24 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from .config import Config, ResearchConfig, UserConfig
+from .content import ContentService
+from .contextfetch import KIND_WINDOW, WHAT_TRANSCRIPT, ContextFetcher, Resolution
+from .contextpack import (
+    AUDIENCE_PLANNER,
+    AUDIENCE_WRITER,
+    INTENT_FACT,
+    INTENT_SO_FAR,
+    INTENT_SUMMARIZE,
+    INTENT_VISUAL,
+    PACK_VERSION,
+    SUBJECT_FILM,
+    SUBJECT_VIDEO,
+    Subject,
+    build,
+    intent_of,
+    render,
+    subject_of,
+)
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
 from .research_sessions import SessionStore
@@ -52,8 +70,9 @@ log = logging.getLogger("utubot.research")
 QUICK, ACCURATE, AUTO = "quick", "accurate", "auto"
 MODES = (AUTO, QUICK, ACCURATE)
 QUEUED, WORKING, DONE, FAILED = "queued", "working", "done", "failed"
-STEP_CONTEXT, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
+STEP_CONTEXT, STEP_RESOLVE, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
     "context",
+    "resolve",
     "vision",
     "search",
     "read",
@@ -128,7 +147,13 @@ NO_FRAME_SCREEN_TEXT = (
 NO_STATE_TEXT = "No picture and no screen state were available"
 NO_SEARCH_NEEDED_TEXT = "No web search is needed for this question"
 SEARCH_PLAN_FAILED_TEXT = "The search plan failed, so no web search"
-PROMPT_VERSION = "UTB-669-r2"
+PROMPT_VERSION = "UTB-689-r1"
+NO_SEARCH_INTENTS = frozenset({INTENT_SUMMARIZE, INTENT_SO_FAR})
+INTENT_NOTES = {
+    INTENT_SUMMARIZE: "The viewer asked for a summary of the video: say what the video itself says, from its transcript"
+    " or description, and name its creator when the context names one.",
+    INTENT_SO_FAR: "The viewer asked what happened so far: tell only what the transcript up to the position says.",
+}
 
 # Cues of several words count anywhere. A bare word ("quick", "fast", ...) counts only at the start or end of the
 # question or set off by punctuation, and not before a conjunction at the start, so titles such as "Fast and Furious"
@@ -353,8 +378,10 @@ def screen_key(state: dict[str, Any], bucket_s: int) -> str:
     return f"{state.get('screen')}:{state.get('title') or ''}:{state.get('query') or ''}:{focused}"
 
 
-def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int) -> str:
-    raw = json.dumps([normal_question(question), screen_key(state, bucket_s), mode, PROMPT_VERSION])
+def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int, intent: str) -> str:
+    raw = json.dumps(
+        [normal_question(question), screen_key(state, bucket_s), mode, intent, PROMPT_VERSION, PACK_VERSION]
+    )
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -1044,6 +1071,7 @@ class ResearchService:
         screens: ScreenStore,
         frames: ScreenFrames,
         transcripts,
+        content: ContentService,
         clock=time.time,
         transport: httpx.AsyncBaseTransport | None = None,
         resolver=system_resolver,
@@ -1051,6 +1079,7 @@ class ResearchService:
         self.cfg, self.db, self.auth = cfg, db, auth
         self.user_providers, self.llm = user_providers, llm
         self.screens, self.frames, self.transcripts = screens, frames, transcripts
+        self.context = ContextFetcher(cfg, transcripts, content, clock=clock)
         self.clock, self.transport, self.resolver = clock, transport, resolver
         self.speech_transport: httpx.AsyncBaseTransport | None = None
         self.images = FrameCache(cfg.research.image_cache_mb * 1024 * 1024)
@@ -1131,11 +1160,12 @@ class ResearchService:
             if parent
             else self.sessions.join(user, state, now, utc_offset_min)
         )
-        key = cache_key(text, state, resolved, rc.position_bucket_s)
+        intent = intent_of(text, subject_of(state))
+        key = cache_key(text, state, resolved, rc.position_bucket_s, intent)
         task_id = self.db.execute_id(
             "INSERT INTO research_tasks(user,device_id,question,mode,status,screen,cache_key,created_at,updated_at,"
-            "mode_reason,raw_question,session_id,parent_id,no_future,background,onset_at,onset_source)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "mode_reason,raw_question,session_id,parent_id,no_future,background,onset_at,onset_source,intent)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 user,
                 task_device,
@@ -1156,6 +1186,7 @@ class ResearchService:
                 int(background),
                 onset_at,
                 (onset_source or "page") if onset_at is not None else None,
+                intent,
             ],
         )
         self.sessions.touch(session, now)
