@@ -358,6 +358,7 @@ max_tokens = 2000
 # long_poll_max_ms = 25000
 # history_max = 100
 # spoken_max_chars = 400
+# spoken_words_normal = 60        # words a spoken answer may have; longer ones are repaired once, then cut at a sentence
 # text_max_chars = 3000
 # blocks_max = 14
 # items_max = 10

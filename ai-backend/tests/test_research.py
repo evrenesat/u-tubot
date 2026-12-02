@@ -159,7 +159,7 @@ class World:
             kind = "plan"
             self.plan_prompts.append(messages)
             reply = self.plan_reply or json.dumps({"queries": self.queries})
-        elif system.startswith("You look at one frame"):
+        elif system.startswith("Answer the viewer's question about this picture"):
             kind = "vision"
             reply = "A suspension bridge at dusk."
         else:
@@ -1627,7 +1627,7 @@ async def test_the_planner_searches_only_what_the_question_needs(
     world.queries = queries
     await finished(env, (await ask(env, question))["id"])
     plan = world.plan_prompts[-1]
-    assert "never search for the title or a summary of the episode itself" in plan[0]["content"]
+    assert "never search for the title or a summary of the video itself" in plan[0]["content"]
     assert ("/search" in " ".join(world.requests)) is searched
     assert not any("wikipedia" in r.lower() for r in world.requests)
 
@@ -1838,7 +1838,6 @@ async def test_just_summarize_on_a_card_answers_from_its_own_transcript(env, wor
     assert set(world.kinds()) == {"write"}
     assert not any("/search" in r for r in world.requests)
     write = world.last_messages[1]["content"]
-    print("DBGW", write[:900])
     assert CARD_CHANNEL in write and CARD_TEXT[:40] in write
     assert "Focused card:" not in write
     row = env.svc.db.one("SELECT intent, pack FROM research_tasks WHERE id=?", [view["id"]])
@@ -1905,3 +1904,104 @@ def test_the_cache_key_differs_by_intent_and_by_pack_version():
     base = research.cache_key("Just summarize", state, "quick", 30, "summarize")
     assert base != research.cache_key("Just summarize", state, "quick", 30, "fact")
     assert base == research.cache_key("Just summarize", state, "quick", 30, "summarize")
+
+
+# ---- prompts and style rules (UTB-690, plan 1.5) ---------------------------------------------------
+
+STYLE_NAMES = ("Some Scientists Say AI Will Never Outsmart Us",)
+
+
+@pytest.mark.parametrize(
+    "spoken,expected",
+    [
+        ("Sabine argues the machine has no goals of its own.", None),
+        ("You are watching a video about machines.", "opening"),
+        ("This is a video about machines.", None),
+        ("The card on screen shows machines.", "can see"),
+        ("The thumbnail shows a man with a cup.", "can see"),
+        ("It is titled Some Scientists Say AI Will Never Outsmart Us.", "title"),
+        ("Sabine says " + " ".join(["word"] * 61), "at most 60 words"),
+    ],
+)
+def test_style_problems_name_each_rule_the_writer_broke(spoken, expected):
+    problems = research.style_problems(spoken, STYLE_NAMES, 60)
+    if expected is None:
+        assert problems == []
+    elif expected == "opening":
+        assert any("answer the question first" in p for p in problems)
+    elif expected == "can see":
+        assert any("can see" in p for p in problems)
+    elif expected == "title":
+        assert any("title" in p for p in problems)
+    else:
+        assert any(expected in p for p in problems)
+
+
+def test_mend_speech_drops_the_forbidden_sentence_and_keeps_the_answer():
+    spoken = "The thumbnail shows a man. Sabine argues the machine has no goals of its own."
+    mended = research.mend_spoken(spoken, STYLE_NAMES, 60)
+    assert mended == "Sabine argues the machine has no goals of its own."
+
+
+def test_mend_speech_cuts_at_a_sentence_inside_the_word_limit():
+    spoken = " ".join(["Alpha beta gamma delta."] * 8)
+    mended = research.mend_spoken(spoken, STYLE_NAMES, 10)
+    assert mended == "Alpha beta gamma delta. Alpha beta gamma delta."
+    assert len(mended.split()) <= 10
+
+
+def test_the_prompts_carry_the_style_rules_and_the_vision_limit():
+    assert "you are watching" in research.SPEECH_STYLE.lower()
+    assert "never summarise it from the title" in research.SPEECH_STYLE
+    assert "at most 3 sentences" in research.VISION_SYSTEM
+    assert "the picture does not tell" in research.VISION_SYSTEM
+    assert "Do not describe clothing" in research.VISION_SYSTEM
+    assert "never a summary of this video" in research.WRITE_SYSTEM
+    assert '{"intent":"...","queries":[...]}' in research.PLAN_SYSTEM
+    assert "Use only the context" not in research.WRITE_SYSTEM
+
+
+SEEN_SPOKEN = "The thumbnail shows a man. Sabine argues the machine has no goals."
+CLEAN_SPOKEN = "Sabine argues the machine has no goals."
+TEXT_ONLY = {"document": PLAIN_DOC, "blocks": [{"type": "text", "markdown": CLEAN_SPOKEN}]}
+
+
+async def test_a_spoken_answer_that_names_the_video_as_seen_is_repaired_once(env, world):
+    seed_video(env)
+    await with_tv(env, CARD)
+    bad = {**TEXT_ONLY, "spoken": SEEN_SPOKEN}
+    world.replies = [json.dumps(bad), json.dumps({**TEXT_ONLY, "spoken": CLEAN_SPOKEN})]
+    view = await finished(env, (await ask(env, "Just summarize"))["id"])
+    assert world.kinds().count("write") == 2
+    assert "spoken must not say what the viewer can see" in world.last_messages[-1]["content"]
+    assert view["answer"]["spoken"] == CLEAN_SPOKEN
+
+
+async def test_a_second_bad_spoken_answer_is_mended_not_failed(env, world):
+    seed_video(env)
+    await with_tv(env, CARD)
+    bad = {**TEXT_ONLY, "spoken": SEEN_SPOKEN}
+    world.replies = [json.dumps(bad), json.dumps(bad)]
+    view = await finished(env, (await ask(env, "Just summarize"))["id"])
+    assert view["status"] == "done"
+    assert view["answer"]["spoken"] == CLEAN_SPOKEN
+
+
+async def test_the_planner_gets_the_subject_without_the_transcript(env, world):
+    seed_video(env)
+    await with_tv(env, CARD)
+    world.queries = ["machines goals"]
+    await finished(env, (await ask(env, "Who built this machine?"))["id"])
+    plan_user = world.plan_prompts[-1][1]["content"]
+    assert CARD_CHANNEL in plan_user
+    assert CARD_TEXT[:40] not in plan_user
+
+
+async def test_a_long_identity_does_not_cut_the_transcript_out_of_the_writer(env, world):
+    env.cfg.research.context_max_chars = 500
+    env.cfg.research.pack_identity_max_chars = 1200
+    seed_video(env, meta={"title": CARD_TITLE, "channel": CARD_CHANNEL, "description": "d" * 600})
+    await with_tv(env, CARD)
+    await finished(env, (await ask(env, "Just summarize"))["id"])
+    write = world.last_messages[1]["content"]
+    assert CARD_CHANNEL in write and CARD_TEXT[:40] in write

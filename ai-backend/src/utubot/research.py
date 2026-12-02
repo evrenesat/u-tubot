@@ -29,6 +29,7 @@ from .config import Config, ResearchConfig, UserConfig
 from .content import ContentService
 from .contextfetch import ContextFetcher, Resolution
 from .contextpack import (
+    AUDIENCE_PLANNER,
     AUDIENCE_WRITER,
     INTENT_FACT,
     INTENT_SO_FAR,
@@ -39,6 +40,7 @@ from .contextpack import (
     build,
     intent_of,
     render,
+    render_body,
     subject_of,
 )
 from .db import Database
@@ -144,7 +146,7 @@ NO_FRAME_SCREEN_TEXT = (
 NO_STATE_TEXT = "No picture and no screen state were available"
 NO_SEARCH_NEEDED_TEXT = "No web search is needed for this question"
 SEARCH_PLAN_FAILED_TEXT = "The search plan failed, so no web search"
-PROMPT_VERSION = "UTB-689-r1"
+PROMPT_VERSION = "UTB-690-r1"
 NO_SEARCH_INTENTS = frozenset({INTENT_SUMMARIZE, INTENT_SO_FAR})
 SUMMARY_QUESTION = "Summarize this video."
 INTENT_NOTES = {
@@ -247,24 +249,27 @@ CITATION_RE = re.compile(r"\[(\d{1,3})\]")
 WORD_RE = re.compile(r"\w+", re.UNICODE)
 
 PLAN_SYSTEM = (
-    "You decide what web search a viewer's question needs. The context says what the TV showed at the moment he started"
-    " speaking. Write queries only for facts the answer needs from outside the screen (a person's career, a place's"
-    " history, a product's price). A query may include the title to pin down a fact (for example who plays a character);"
-    " never search for the title or a summary of the episode itself. Do not search for what the screen itself shows"
-    " (what someone wears or holds, where the camera is). Each query is self-contained: name the subject from the"
-    ' picture or the context, never "this" or "it". Reply with JSON only: {"queries":["..."]} with at most {count}'
-    " queries; an empty list when no web search is needed."
+    "You decide what web search a viewer's question needs. The context is the subject the question is about: the video"
+    " or film on the TV, its creator and what the screen showed. Write queries only for facts the answer needs from"
+    " outside the video (a person's career, a place's history, a product's price). Name the creator and the real subject"
+    " in each query when the context names them; never search for the title or a summary of the video itself. Do not"
+    " search for what a picture shows (what someone wears or holds, where the camera is). Each query is self-contained:"
+    ' name the subject from the context, never "this" or "it". Reply with JSON only: {"queries":["..."]} with at most'
+    " {count} queries; an empty list is valid and means no web search is needed. You may add the intent as"
+    ' {"intent":"...","queries":[...]}.'
 )
 VISION_SYSTEM = (
-    "You look at one frame of what a viewer sees on a TV and describe what matters for their question: who or what is"
-    " shown, readable text, the setting, anything that names it. Be factual and short (at most 6 sentences). Say"
-    " 'unknown' for what the picture does not show."
+    "Answer the viewer's question about this picture in at most 3 sentences. Name who or what it is when the picture"
+    " shows it (readable text, logos, a face you can tie to the context). Do not describe clothing, colours, poses or"
+    " the layout unless the question asks for them. Say 'the picture does not tell' when it does not."
 )
 WRITE_SYSTEM = (
     "You answer a viewer's question about what is on their TV, for a phone screen, the way a knowledgeable friend sitting"
     " beside him would. The context is the moment he started speaking: what the TV showed, its position and the"
-    " transcript around it. The picture description, when there is one, shows that same moment. Use only the context,"
-    " the picture description and the numbered sources; say so when they do not tell. Reply with JSON only, no prose:\n"
+    " context is the subject the question is about: the video's facts and its transcript (the whole video, or up to the"
+    " position) are the truth about it. The picture description, when there is one, shows that same moment. The numbered"
+    " sources are about the wider topic only, never a summary of this video. Say so when the context does not tell."
+    " Reply with JSON only, no prose:\n"
     '{"spoken":"...","blocks":[...],"document":{...}}\n'
     "Answer the question he asked, about that moment, in the first sentence. Never open with what he is watching and never"
     " restate the title, season, episode or position unless the question asks for them. Do not summarise the episode or"
@@ -290,14 +295,31 @@ WRITE_SYSTEM = (
     "{document_style} Markdown only: a short lead paragraph with the answer, then ## sections only where the question"
     " needs them (for example Key facts as a table or list, People or places involved); no episode summary and no"
     " background unless asked. [n] citations, pictures only as ![caption](<listed image url>), never HTML.\n"
+    "Speech: {speech}\n"
     "Rules: every fact from outside the screen context cites its source in the text as [n], where n is the position of"
     " the source in your links block, and there is one links block with the sources you cited. Use only urls from the"
     " list below, copied exactly. Never put HTML in any field. Answer in the language of the question. {style}"
+)
+SPEECH_STYLE = (
+    "The first sentence of spoken answers the question. Never say what the viewer can see: no 'you are watching', no"
+    " 'on your screen', no 'the thumbnail' or 'the card', no 'titled', and do not restate the title. Do not describe"
+    " people, clothes, colours or layout unless he asks. Speak about the content: what is argued, shown, claimed or"
+    " concluded. Name the creator only from a Creator line in the context; say the channel name and nothing about who"
+    " they are unless the context gives a fact about them. Say 'a channel you follow' only when the context says he is"
+    " subscribed. When the video could not be read, say so once in one short clause and offer to transcribe it; never"
+    " summarise it from the title, the channel or the description. spoken is at most {spoken_words} words."
 )
 QUICK_STYLE = "Be brief: one short text block, at most one card or image."
 ACCURATE_STYLE = "Be compact: lead with the answer, then only the detail that helps it; never pad to reach a length."
 QUICK_DOCUMENT_STYLE = "As short as the answer allows, at most 300 words."
 ACCURATE_DOCUMENT_STYLE = "As short as the answer allows, at most 900 words."
+STYLE_TITLE_MIN_CHARS = 12
+STYLE_BANNED_RE = re.compile(
+    r"\byou(?:'|\u2019)?re\s+watching\b|\byou\s+are\s+(?:watching|looking\s+at)\b|\bon\s+your\s+screen\b"
+    r"|\bthe\s+(?:thumbnail|card)\b|\btitled\b|\bizliyorsun\b|\bizlediğin\b|\bekranında\b|\bekranda\s+gördüğün\b",
+    re.IGNORECASE,
+)
+SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 REPAIR_NOTE = "Your reply broke the schema. Problems:\n{problems}\nReply again with the corrected JSON only, same content."
 
 
@@ -638,6 +660,43 @@ def opening_problem(spoken: str, names: tuple[str, ...]) -> str | None:
     return None
 
 
+def style_problems(spoken: str, names: tuple[str, ...], words_max: int) -> list[str]:
+    """Speech rules the writer must follow: the opening, the title quoted, what the viewer can see, the word limit."""
+    problems: list[str] = []
+    if opening := opening_problem(spoken, names):
+        problems.append(opening)
+    elif any(
+        len(name) >= STYLE_TITLE_MIN_CHARS and name.casefold() in spoken.casefold()
+        for name in names
+    ):
+        problems.append("spoken must not quote the title; say what the video is about instead")
+    if STYLE_BANNED_RE.search(spoken):
+        problems.append(
+            "spoken must not say what the viewer can see ('you are watching', 'on your screen', the thumbnail, the card)"
+        )
+    if len(spoken.split()) > words_max:
+        problems.append(f"spoken must be at most {words_max} words")
+    return problems
+
+
+def mend_spoken(spoken: str, names: tuple[str, ...], words_max: int) -> str:
+    """The second reply's speech without a repair: the sentences that break the style rules are dropped, then the text
+    is cut at the last whole sentence within the word limit (or at the word limit when no sentence fits)."""
+    sentences = [s for s in SENTENCE_SPLIT_RE.split(spoken.strip()) if s]
+    kept = [s for s in sentences if not style_problems(s, names, words_max)]
+    text = " ".join(kept) or spoken.strip()
+    words = text.split()
+    if len(words) <= words_max:
+        return text
+    taken: list[str] = []
+    for sentence in SENTENCE_SPLIT_RE.split(text):
+        count = len(sentence.split())
+        if sum(len(t.split()) for t in taken) + count > words_max:
+            break
+        taken.append(sentence)
+    return " ".join(taken) if taken else " ".join(words[:words_max])
+
+
 def validate_answer(
     doc: Any,
     cfg: ResearchConfig,
@@ -645,9 +704,11 @@ def validate_answer(
     question: str = "",
     strict_document: bool = True,
     names: tuple[str, ...] = (),
+    strict_style: bool = True,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """`(answer, [])` for a valid reply, else `(None, problems)`. Only known keys are kept; urls must come from
-    the sources and images the writer was given; citations must point at a links item."""
+    the sources and images the writer was given; citations must point at a links item. A reply whose speech breaks
+    the style rules is a problem (repaired once); without `strict_style` the speech is mended instead."""
     problems: list[str] = []
     if not isinstance(doc, dict):
         return None, ["the reply must be a JSON object with spoken and blocks"]
@@ -687,8 +748,11 @@ def validate_answer(
     if spoken is None:
         first = next((b["markdown"] for b in blocks if b["type"] == "text"), "")
         spoken = speakable(first, cfg.spoken_max_chars)
-    if spoken_problem := opening_problem(spoken, names):
-        problems.append(spoken_problem)
+    words_max = cfg.spoken_words_normal
+    if strict_style:
+        problems.extend(style_problems(spoken, names, words_max))
+    else:
+        spoken = mend_spoken(spoken, names, words_max)
     if problems:
         return None, problems
     answer = {"spoken": spoken[: cfg.spoken_max_chars], "blocks": blocks}
@@ -1514,6 +1578,7 @@ class ResearchService:
         subject = subject_of(state)
         intent = row["intent"] or intent_of(row["raw_question"] or "", subject)
         self.step(task_id, STEP_CONTEXT, _context_step(state, row["raw_question"]))
+        pack = None
         if no_future:
             context = self._context(state, no_future=True)
         else:
@@ -1548,7 +1613,10 @@ class ResearchService:
             self.step(task_id, STEP_SEARCH, NO_SEARCH_NEEDED_TEXT)
             queries: list[str] = []
         elif rc.search_url:
-            queries = await self._plan(task_id, user, question, context, description, quick)
+            planner = (
+                self._context(state, pack=pack, audience=AUDIENCE_PLANNER) if pack else context
+            )
+            queries = await self._plan(task_id, user, question, planner, description, quick)
         else:
             queries = []
         found = await self._search(task_id, queries)
@@ -1574,6 +1642,7 @@ class ResearchService:
         *,
         no_future: bool = False,
         pack: Pack | None = None,
+        audience: str = AUDIENCE_WRITER,
     ) -> str:
         rc = self.cfg.research
         lines: list[str] = []
@@ -1610,12 +1679,14 @@ class ResearchService:
                 if around:
                     lines.append("Transcript near the position:\n" + around)
         if pack is not None:
-            lines.append(render(pack, AUDIENCE_WRITER))
+            lines.append(render(pack, audience, body=False))
             if pack.intent in INTENT_NOTES:
                 lines.append(INTENT_NOTES[pack.intent])
             if pack.body is None and pack.intent in NO_BODY_INTENTS:
                 lines.append(NO_BODY_NOTE)
         text = "\n".join(lines)[: rc.context_max_chars] or "The TV has reported nothing."
+        if pack is not None and pack.body and audience == AUDIENCE_WRITER:
+            text = f"{text}\n{render_body(pack)}"
         return text
 
     def _transcript_near(self, state: dict[str, Any], *, no_future: bool = False) -> str:
@@ -1918,8 +1989,12 @@ class ResearchService:
         )
         model = (rc.quick_model if quick else rc.accurate_model) or None
         self.step(task_id, STEP_WRITE, "Writing the answer")
-        system = WRITE_SYSTEM.replace("{style}", QUICK_STYLE if quick else ACCURATE_STYLE).replace(
-            "{document_style}", QUICK_DOCUMENT_STYLE if quick else ACCURATE_DOCUMENT_STYLE
+        system = (
+            WRITE_SYSTEM.replace("{style}", QUICK_STYLE if quick else ACCURATE_STYLE)
+            .replace("{document_style}", QUICK_DOCUMENT_STYLE if quick else ACCURATE_DOCUMENT_STYLE)
+            .replace(
+                "{speech}", SPEECH_STYLE.replace("{spoken_words}", str(rc.spoken_words_normal))
+            )
         )
         messages = [
             {"role": "system", "content": system},
@@ -1947,6 +2022,7 @@ class ResearchService:
                     question,
                     strict_document=attempt == 0,
                     names=names,
+                    strict_style=attempt == 0,
                 )
             except ValueError:
                 answer, problems = None, ["the reply was not valid JSON"]

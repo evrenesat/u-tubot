@@ -207,7 +207,7 @@ def build(
     )
 
 
-def render(pack: Pack, audience: str) -> str:
+def render(pack: Pack, audience: str, *, body: bool = True) -> str:
     """The text block one reader gets. Viewer-private facts never reach the planner or the picture prompt."""
     if audience not in AUDIENCES:
         raise ValueError(f"unknown audience: {audience}")
@@ -220,13 +220,19 @@ def render(pack: Pack, audience: str) -> str:
         lines.append("Other visible videos: " + "; ".join(_other_text(o) for o in pack.others))
     for gap in pack.gaps:
         lines.append(f"Not available: {gap.get('what', '')} ({gap.get('reason', '')})")
-    if pack.body and audience in TEXT_AUDIENCES:
-        heading = HEADINGS.get(pack.body.get("kind"), "Text of the video:").format(
-            lang=pack.body.get("lang") or "unknown"
-        )
-        lines.append(heading)
-        lines.append(str(pack.body.get("text") or ""))
+    if body and pack.body and audience in TEXT_AUDIENCES:
+        lines.append(render_body(pack))
     return "\n".join(lines)
+
+
+def render_body(pack: Pack) -> str:
+    """The transcript (or other text) under its heading; empty when the pack has no body."""
+    if not pack.body:
+        return ""
+    heading = HEADINGS.get(pack.body.get("kind"), "Text of the video:").format(
+        lang=pack.body.get("lang") or "unknown"
+    )
+    return f"{heading}\n{pack.body.get('text') or ''}"
 
 
 def _subject_line(subject: Subject) -> str:

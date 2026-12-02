@@ -644,6 +644,8 @@ class ResearchConfig(BaseModel):
     long_poll_max_ms: int = Field(25000, ge=0)
     history_max: int = Field(100, ge=1)
     spoken_max_chars: int = Field(400, ge=50)
+    # the words the spoken answer may have at the normal length (the style rule checks it); the cap in characters stays
+    spoken_words_normal: int = Field(60, ge=10)
     text_max_chars: int = Field(3000, ge=100)
     blocks_max: int = Field(14, ge=1)
     items_max: int = Field(10, ge=1)

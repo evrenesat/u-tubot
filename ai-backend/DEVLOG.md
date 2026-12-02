@@ -1,3 +1,11 @@
+## 2026-12-02 (research context 1.5: prompts and speech style, UTB-690)
+
+- `PLAN_SYSTEM` names the creator and the real subject and accepts `{"intent","queries"}`; the planner's context has no transcript. `WRITE_SYSTEM` says the pack is the truth about the subject and the sources are the wider topic only; `SPEECH_STYLE` adds the speech rules of plan section 5. `VISION_SYSTEM` is the 3-sentence description of plan 3.3.
+- `style_problems` checks the opening, a quoted title, what the viewer can see and the word limit (`spoken_words_normal`, 60). The first failure goes to the one repair call; a second is mended by `mend_spoken` and the task still answers.
+- Context: the body is appended after the context cap, so a long identity cannot cut the transcript out of the writer; the planner's context carries no private or body text.
+- `PROMPT_VERSION` `UTB-690-r1`. Tests: `tests/test_research.py` (style rules, repair, mend, prompt contents, planner without the transcript, body kept under the cap; the owner's "Just summarize" test unchanged). No description fallback: the level-2 rule of the owner's 2 Dec decision is not built.
+- Not done: the live run against the local models (no engines reachable from this checkout).
+
 ## 2026-12-02 (research context 1.4: the focused video pipeline, UTB-689)
 
 - `research.py` `_pipeline` runs subject and intent, then resolve (`ContextFetcher.resolve`), then the picture only for a visual question, then plan and search only for intents that need them, then write. `summarize` and `so_far` make no plan and no search; a summary of a video with no transcript gets the one-sentence "could not read" note and no summary.

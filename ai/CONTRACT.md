@@ -1946,6 +1946,15 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - `ResearchService` receives the `ContentService` (`app.py`), used to condense a long transcript (over `pack_body_quick_chars`, or `pack_body_accurate_chars` in accurate mode).
 - Vision rule: accurate mode no longer sends every picture; a plain question gets no vision call. Quick mode keeps its rule (`is_visual`, `quick_vision_timeout_s`).
 
+### Research prompts and speech style (addendum, 2026-12-02, UTB-690, plan `ai/RESEARCH_CONTEXT_PLAN.md` item 1.5)
+
+- The planner gets the subject and its facts without the transcript (`render(..., body=False)`); it names the creator and the real subject, and may reply `{"intent","queries"}`; an empty list is valid.
+- The writer gets the pack facts, then the transcript under its heading, within `context_max_chars` plus the body (the body is not cut by the context cap). Its prompt says the pack is the truth about the subject and the sources are about the wider topic only.
+- `VISION_SYSTEM`: at most 3 sentences; name who or what is shown; no clothing, colour or layout unless asked; "the picture does not tell" when it does not.
+- Speech rules (`SPEECH_STYLE`, in the writer prompt): the first sentence answers; never "you are watching", "on your screen", "the thumbnail", "the card", "titled"; the title is not quoted; no description of people or layout unless asked; name the creator only from the Creator line; "a channel you follow" only when subscribed; no summary from the title, channel or description.
+- Checked by `style_problems` (opening, quoted title, what the viewer can see, `[research] spoken_words_normal` words, default 60): the first failure triggers the one repair call with the problems listed; a second failure is mended by `mend_spoken` (forbidden sentences dropped, then cut at a sentence within the limit) and the task still answers.
+- `PROMPT_VERSION` is `UTB-690-r1`; a cached answer of an older prompt is not reused.
+
 ## Video facts in the metadata cache (addendum, UTB-686, research 1.1)
 
 - `video_meta` rows written from yt-dlp (`extract_meta`) keep, beside the older keys, `subscriber_count` (channel followers), `view_count`, `like_count`, `upload_date` (`YYYYMMDD`), `channel_verified`, `chapters` (`[{start_s, title}]`, at most 40), `categories` and `tags` (at most 15 each). A key yt-dlp did not return is null or absent.
