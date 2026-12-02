@@ -34,7 +34,7 @@ SOURCE_DOWNLOAD = "download"
 SOURCE_NONE = ""
 JOB_FAILED = "failed"
 TRIGGER = {"kind": "watchalong"}
-ROW_COLUMNS = ("user", "source", "state", "reason", "captions_next_at", "next_at")
+ATTEMPTS_FACTOR = 6
 
 
 @dataclass(frozen=True)
@@ -56,13 +56,20 @@ class TranscriptSources:
         return dict(found) if found else {}
 
     def _record(self, video_id: str, user: str, **changes: Any) -> dict[str, Any]:
-        row = {"captions_next_at": 0.0, "next_at": 0.0, "source": "", "state": "", "reason": ""}
+        row = {
+            "captions_next_at": 0.0,
+            "next_at": 0.0,
+            "attempts": 0,
+            "source": "",
+            "state": "",
+            "reason": "",
+        }
         row.update(self.row(video_id))
         row.update(changes, user=user)
         self.db.execute(
             "INSERT OR REPLACE INTO transcript_requests"
-            "(video_id,user,source,state,reason,updated_at,captions_next_at,next_at)"
-            " VALUES(?,?,?,?,?,?,?,?)",
+            "(video_id,user,source,state,reason,updated_at,captions_next_at,next_at,attempts)"
+            " VALUES(?,?,?,?,?,?,?,?,?)",
             [
                 video_id,
                 row["user"],
@@ -72,6 +79,7 @@ class TranscriptSources:
                 self.now(),
                 row["captions_next_at"],
                 row["next_at"],
+                row["attempts"],
             ],
         )
         return row
@@ -108,16 +116,25 @@ class TranscriptSources:
         return bool(job and job["status"] == JOB_FAILED)
 
     def _failed(self, video_id: str, user: str, reason: str) -> Resolution:
-        retry_s = self.cfg.watchalong.transcript_retry_s
+        """A failed job is retried after `transcript_retry_s`; after `transcript_attempts_max` failures the
+        video is unavailable for `ATTEMPTS_FACTOR` times that, so a permanently failing video does not
+        restart a media download every time."""
+        wa = self.cfg.watchalong
+        attempts = self.row(video_id).get("attempts", 0) + 1
+        if attempts >= wa.transcript_attempts_max:
+            state, wait = STATE_UNAVAILABLE, ATTEMPTS_FACTOR * wa.transcript_retry_s
+        else:
+            state, wait = STATE_FAILED, wa.transcript_retry_s
         self._record(
             video_id,
             user,
             source=SOURCE_DOWNLOAD,
-            state=STATE_FAILED,
+            state=state,
             reason=reason,
-            next_at=self.now() + retry_s,
+            next_at=self.now() + wait,
+            attempts=attempts,
         )
-        return Resolution(STATE_FAILED, SOURCE_DOWNLOAD, reason)
+        return Resolution(state, SOURCE_DOWNLOAD, reason)
 
     async def _client_captions(self, video_id: str) -> bool:
         """The TV's own upload of this video's captions, waited for while the TV plays it."""
@@ -181,11 +198,12 @@ class TranscriptSources:
         """Speech to text, queued in the background; it starts without any user step."""
         retry_s = self.cfg.watchalong.transcript_retry_s
         source = self._audio_source(video_id)
+        # `force` only over captions without timings (the captions were asked for above, so the job goes
+        # straight to the audio): captions never replace a timed transcript, nor speech to text
+        force = self.transcripts.cached(video_id) is not None
         try:
-            # `force`: the captions were asked for above, so the job goes straight to the audio (no second
-            # caption request for the video) and replaces captions without timings
             self.transcription.request(
-                user, video_id, priority=BACKGROUND, trigger=TRIGGER, force=True
+                user, video_id, priority=BACKGROUND, trigger=TRIGGER, force=force
             )
         except TranscribeRefused as exc:
             self._record(
