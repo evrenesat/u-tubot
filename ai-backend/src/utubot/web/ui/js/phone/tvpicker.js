@@ -115,7 +115,7 @@ export function createTvPicker({ host, onChoose, onOpen = () => {}, doc = docume
   });
 
   switchButton.addEventListener("click", () => {
-    if (model && model.offline && model.offline.switchTo) onChoose(model.offline.switchTo.device);
+    if (model && model.quiet && model.quiet.switchTo) onChoose(model.quiet.switchTo.device);
   });
 
   function update(next) {
@@ -134,7 +134,7 @@ export function createTvPicker({ host, onChoose, onOpen = () => {}, doc = docume
       trigger.setAttribute("aria-label", `${model.label}${model.auto ? ", chosen automatically" : ""}. Choose which TV to follow`);
       if (open) drawItems();
     }
-    const target = model.offline && model.offline.switchTo;
+    const target = model.quiet && model.quiet.switchTo;
     hint.hidden = !target;
     if (target) switchButton.textContent = `Switch to ${target.name}`;
   }

@@ -1,17 +1,22 @@
 // Which TV the phone follows: the stored choice, the labels and the freshness words. No DOM, no network.
 //
-// A choice is a device id, or null for "Auto" (the server follows the user's most recently active TV and the page sends
-// no `device`). `tvs` is the reply of `GET /v1/me/screen/tvs`: `{device, name, age_s, active, screen, title}`, newest first.
+// A choice is a device id, or null for "Auto": the screen poll sends no `device`, so the server follows the TV it ranks first
+// (active and in the app, then playing, then newest report), and the page names that TV. Every ask (research, the watch-along
+// start, the frame) names the TV the strip shows, so an answer is about what the strip showed. `tvs` is the reply of
+// `GET /v1/me/screen/tvs`: `{device, name, age_s, active, screen, title}`, newest report first.
 
 export const CHOICE_KEY = "utubot_phone_tv";
 export const AUTO_LABEL = "Auto (most recently active)";
 export const FALLBACK_NAME = "TV";
-// A TV that has not reported for this long is shown as offline.
+// A TV with no report for this long is "off" in the list and the strip says how long it has been quiet.
 export const OFF_AFTER_S = 900;
 export const TVS_REFRESH_MS = 20_000;
 export const TVS_MIN_GAP_MS = 5_000;
+// A list older than this says nothing about quiet TVs (the phone may just have lost its network): no quiet notice is shown.
+export const TVS_STALE_MS = 60_000;
 
 const PLAYING = ["player", "film"];
+const AWAY = "away";
 const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
 const SECONDS_PER_DAY = 86_400;
@@ -40,13 +45,33 @@ export function saveChoice(storage, device) {
   }
 }
 
-// What a call sends: the chosen device, nothing for Auto (the server picks).
+// What the screen poll sends: the chosen device, nothing for Auto (the server picks, and the page shows what it answered).
 export function deviceQuery(choice) {
   return choice ? { device: choice } : {};
 }
 
-export function deviceField(choice) {
-  return choice || undefined;
+// The TV an ask or the frame is about: the choice, else the TV the strip shows (`tv` is the poll's answer), else none.
+export function askDevice(choice, tv) {
+  return choice || (tv && tv.device) || undefined;
+}
+
+// A voice turn is about the TV shown when the speech started, not when the transcript came back: the mic tap or the change to
+// recording marks it, a turn that ends without an ask drops it. `take` falls back to `current` when nothing was marked.
+export function createTurnDevice(current) {
+  let held = null;
+  return {
+    mark() {
+      if (held === null) held = current() || null;
+    },
+    drop() {
+      held = null;
+    },
+    take() {
+      const device = held || current();
+      held = null;
+      return device;
+    },
+  };
 }
 
 // A stored choice that is not among the listed TVs (revoked, never reported) falls back to Auto. Only a list that was
@@ -75,10 +100,11 @@ export function ageNow(tv, fetchedAt, now) {
   return base + passed;
 }
 
-// live: reported within the server's heartbeat window; idle: quiet for a while; off: quiet for a long time.
+// live: reported within the server's heartbeat window and in the app; idle: quiet for a while (or out of the app);
+// off: quiet for a long time.
 export function tier(tv, age) {
   if (age >= OFF_AFTER_S) return "off";
-  return tv && tv.active ? "live" : "idle";
+  return tv && tv.active && tv.screen !== AWAY ? "live" : "idle";
 }
 
 export function freshness(tv, age) {
@@ -94,10 +120,17 @@ export function tvName(tv) {
 
 // ---- what the strip and the menu show --------------------------------------------------------------------
 
-// Under Auto: the TV followed. Under a choice: the TV Auto would follow now (the one that reported last).
+// The TV Auto follows, as the server ranks it: live first, a playing one before the others, then the newest report (list order).
+// A TV paused in the player counts as playing here: the list does not carry the pause.
+function autoRow(rows, skip = null) {
+  const live = rows.filter((r) => r.level === "live" && r.tv.device !== skip);
+  return live.find((r) => PLAYING.includes(r.tv.screen)) || live[0] || null;
+}
+
+// Under Auto: the TV followed. Under a choice: the TV Auto would follow now.
 function autoDetail(rows, choice, shown) {
   if (!rows.length) return "";
-  return choice ? `Currently ${tvName(rows[0].tv)}` : `Following ${tvName(shown.tv)}`;
+  return choice ? `Currently ${tvName((autoRow(rows) || rows[0]).tv)}` : `Following ${tvName(shown.tv)}`;
 }
 
 // `followed` is the device the screen poll answered with (the TV the page shows now), `fetchedAt`/`now` are ms.
@@ -107,15 +140,16 @@ export function pickerModel({ tvs = [], choice = null, followed = null, fetchedA
     return { tv, age, level: tier(tv, age) };
   });
   const chosen = choice ? rows.find((r) => r.tv.device === choice) || null : null;
-  const shown = chosen || rows.find((r) => r.tv.device === followed) || rows[0] || null;
+  const shown = chosen || rows.find((r) => r.tv.device === followed) || autoRow(rows) || rows[0] || null;
   const items = [
     { id: null, kind: "auto", name: AUTO_LABEL, detail: autoDetail(rows, choice, shown), fresh: "", level: "", selected: !choice },
     ...rows.map((r) => ({ id: r.tv.device, kind: "tv", name: tvName(r.tv), detail: r.tv.title || "", fresh: freshness(r.tv, r.age), level: r.level, selected: choice === r.tv.device })),
   ];
-  let offline = null;
-  if (shown && shown.level === "off") {
-    const other = rows.find((r) => r.level === "live" && r.tv.device !== shown.tv.device) || null;
-    offline = { name: tvName(shown.tv), ago: duration(shown.age), switchTo: other ? { device: other.tv.device, name: tvName(other.tv) } : null };
+  let quiet = null;
+  const stale = fetchedAt > 0 && now - fetchedAt > TVS_STALE_MS;
+  if (shown && shown.level === "off" && !stale) {
+    const other = autoRow(rows, shown.tv.device);
+    quiet = { name: tvName(shown.tv), ago: duration(shown.age), switchTo: other ? { device: other.tv.device, name: tvName(other.tv) } : null };
   }
   return {
     count: rows.length,
@@ -124,12 +158,14 @@ export function pickerModel({ tvs = [], choice = null, followed = null, fetchedA
     label: shown ? tvName(shown.tv) : "",
     shownDevice: shown ? shown.tv.device : null,
     items,
-    offline,
+    quiet,
   };
 }
 
-export function offlineLine(offline) {
-  return `Offline · last report ${offline.ago} ago`;
+// The strip's line for a followed TV that stopped reporting. An older TV app reports only while it plays, so a paused or
+// parked TV looks the same as a switched-off one: the words say what is known, not that the TV is off.
+export function quietLine(quiet) {
+  return `No report for ${quiet.ago}`;
 }
 
 // What a screen reader and the toast say after a choice: the TV followed, or the automatic mode.

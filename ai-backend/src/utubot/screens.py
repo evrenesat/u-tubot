@@ -469,16 +469,37 @@ class ScreenStore:
         }
         return res._replace(state={**res.state, ONSET_KEY: marker}), onset_at
 
+    def present(self, age_s: float, state: dict[str, Any]) -> bool:
+        """A TV counts as active while it reported within `ACTIVE_HEARTBEATS` heartbeats and is in the app (not `away`)."""
+        return age_s <= ACTIVE_HEARTBEATS * self.cfg.screens.heartbeat_s and state.get("screen") != AWAY
+
+    def _auto_pick(self, user: str):
+        """The TV Auto follows: one that is active and in the app first, then one playing and not paused, then the newest
+        report. Heartbeats refresh the report time of every TV, so the report time alone would make two TVs take turns.
+        A device that was revoked is never picked."""
+        rows = self.db.all(
+            "SELECT s.* FROM screen_state s JOIN device_tokens d ON d.id = s.device_id AND d.user = s.user"
+            " WHERE s.user=?",
+            [user],
+        )
+        now = self.clock()
+
+        def rank(row) -> tuple:
+            state = json.loads(row["body"])
+            playing = state.get("screen") in PLAYING_SCREENS and not state.get("paused")
+            active = self.present(max(0.0, now - float(row["received_at"])), state)
+            return (not active, not playing, -float(row["received_at"]), row["device_id"])
+
+        return min(rows, key=rank, default=None)
+
     def latest(self, user: str, device: str | None = None) -> dict[str, Any] | None:
-        """The user's most recent TV, or the named one of theirs."""
+        """The named TV of the user's, or (no device) the one Auto follows."""
         if device:
             row = self.db.one(
                 "SELECT * FROM screen_state WHERE user=? AND device_id=?", [user, device]
             )
         else:
-            row = self.db.one(
-                "SELECT * FROM screen_state WHERE user=? ORDER BY received_at DESC LIMIT 1", [user]
-            )
+            row = self._auto_pick(user)
         if row is None:
             return None
         return {
@@ -491,7 +512,6 @@ class ScreenStore:
     def tvs(self, user: str) -> list[dict[str, Any]]:
         """The user's devices that reported a screen, newest report first (a revoked device is not listed)."""
         now = self.clock()
-        window = ACTIVE_HEARTBEATS * self.cfg.screens.heartbeat_s
         rows = self.db.all(
             "SELECT s.device_id, s.received_at, s.body, d.device AS name"
             " FROM screen_state s JOIN device_tokens d ON d.id = s.device_id"
@@ -507,7 +527,7 @@ class ScreenStore:
                     "device": row["device_id"],
                     "name": row["name"],
                     "age_s": round(age, 1),
-                    "active": age <= window,
+                    "active": self.present(age, state),
                     "screen": state.get("screen"),
                     "title": tv_title(state),
                 }
@@ -526,12 +546,25 @@ class ScreenStore:
         ]
 
     async def wait(
-        self, user: str, device: str | None, have: int | None, wait_s: float, disconnected
+        self,
+        user: str,
+        device: str | None,
+        have: int | None,
+        wait_s: float,
+        disconnected,
+        have_device: str | None = None,
     ) -> dict[str, Any] | None:
-        """The latest state, held until its `rev` differs from `have` or `wait_s` has passed."""
+        """The latest state, held until its `rev` differs from `have` or `wait_s` has passed. A `rev` counts per device, so
+        when `have_device` is given an answer for another device ends the wait at once (Auto moved to another TV)."""
+
+        def unchanged(found: dict[str, Any] | None) -> bool:
+            if found is None:
+                return True
+            return found["rev"] == have and (have_device is None or found["device"] == have_device)
+
         answer = self.latest(user, device)
         deadline = time.monotonic() + wait_s
-        while answer is None or answer["rev"] == have:
+        while unchanged(answer):
             remaining = deadline - time.monotonic()
             if remaining <= 0 or await disconnected():
                 break
@@ -1241,12 +1274,15 @@ def install_screen_routes(app: FastAPI, d: Any) -> None:
         request: Request,
         device: str | None = Query(None),
         have: int | None = Query(None, ge=0),
+        have_device: str | None = Query(None),
         wait_ms: int | None = Query(None, ge=0),
         user: UserConfig = Depends(current_user),
     ):
         chosen = chosen_device(user, device)
         wait_s = min(wait_ms or 0, cfg.screens.long_poll_max_ms) / 1000.0
-        answer = await svc.screens.wait(user.name, chosen, have, wait_s, request.is_disconnected)
+        answer = await svc.screens.wait(
+            user.name, chosen, have, wait_s, request.is_disconnected, have_device
+        )
         resp = JSONResponse(answer if answer is not None else {"state": None})
         resp.headers["Cache-Control"] = "no-store"
         return resp

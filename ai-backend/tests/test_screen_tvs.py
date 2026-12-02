@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from tests.conftest import OTHER_TOKEN, TOKEN, anon_client
@@ -103,16 +105,145 @@ async def test_the_list_needs_a_signed_in_user(env):
     assert (await anon_client(env).get("/v1/me/screen/tvs")).status_code == 401
 
 
-async def test_the_chosen_tv_is_read_and_auto_follows_the_newest(env, box):
+async def test_a_chosen_tv_is_read_whatever_auto_would_follow(env, box):
     den_id, den = await tv(env, "Den TV")
     bedroom_id, bedroom = await tv(env, "Bedroom TV")
     await den.post("/v1/device/screen", json=PLAYER)
     box.t += 5
     await bedroom.post("/v1/device/screen", json={"screen": "browse"})
     auto = (await env.client.get("/v1/me/screen")).json()
-    assert auto["device"] == bedroom_id
-    chosen = (await env.client.get("/v1/me/screen", params={"device": den_id})).json()
-    assert chosen["device"] == den_id and chosen["state"]["title"] == "A video"
+    assert auto["device"] == den_id and auto["state"]["title"] == "A video"
+    chosen = (await env.client.get("/v1/me/screen", params={"device": bedroom_id})).json()
+    assert chosen["device"] == bedroom_id and chosen["state"]["screen"] == "browse"
+
+
+async def test_a_tv_that_left_the_app_is_not_active(env, box):
+    _, den = await tv(env)
+    await den.post("/v1/device/screen", json={"screen": "away"})
+    box.t += 5
+    away = (await tvs(env))[0]
+    assert away["screen"] == "away" and away["age_s"] == 5.0 and away["active"] is False
+
+
+# ---- Auto: which TV the server follows without a device ------------------------------------------
+
+
+async def auto_device(env):
+    return (await env.client.get("/v1/me/screen")).json()["device"]
+
+
+async def test_auto_does_not_flip_between_tvs_on_every_heartbeat(env, box):
+    """One TV plays (heartbeat every 30 s), the other idles on the menu (every 60 s, offset): the playing one stays the pick."""
+    den_id, den = await tv(env, "Den TV")
+    bed_id, bed = await tv(env, "Bedroom TV")
+    seen = []
+    for step in range(0, 250, 10):
+        box.t = START + step
+        if step % 30 == 0:
+            await den.post("/v1/device/screen", json={**PLAYER, "changed_ago_ms": step * 1000})
+        if step % 60 == 10:
+            await bed.post("/v1/device/screen", json={"screen": "browse", "changed_ago_ms": 0})
+        seen.append(await auto_device(env))
+    assert set(seen) == {den_id} and bed_id not in seen
+
+
+async def test_auto_ranks_active_and_in_the_app_then_playing_then_newest(env, box):
+    den_id, den = await tv(env, "Den TV")
+    bed_id, bed = await tv(env, "Bedroom TV")
+    window = 2 * env.cfg.screens.heartbeat_s
+
+    await den.post("/v1/device/screen", json=PLAYER)
+    box.t += 5
+    await bed.post("/v1/device/screen", json={"screen": "browse"})
+    assert await auto_device(env) == den_id  # playing beats a newer menu
+
+    await den.post("/v1/device/screen", json={**PLAYER, "paused": True})
+    box.t += 5
+    await bed.post("/v1/device/screen", json={"screen": "browse"})
+    assert await auto_device(env) == bed_id  # a paused video does not count as playing: the newest report wins
+
+    await den.post("/v1/device/screen", json=PLAYER)
+    box.t += 1
+    await den.post("/v1/device/screen", json={"screen": "away"})
+    assert await auto_device(env) == bed_id  # a TV that left the app is not the pick, however new
+
+    box.t += window + 1
+    await bed.post("/v1/device/screen", json={"screen": "browse"})
+    assert await auto_device(env) == bed_id  # den went quiet: only bed is within the window
+
+    box.t += window + 1
+    assert await auto_device(env) == bed_id  # nobody is active: the newest report stands in
+    await den.post("/v1/device/screen", json=PLAYER)
+    box.t += window + 1
+    assert await auto_device(env) == den_id
+
+
+async def test_auto_and_the_list_never_use_a_revoked_tv(env, box):
+    den_id, den = await tv(env, "Den TV")
+    bed_id, bed = await tv(env, "Bedroom TV")
+    await den.post("/v1/device/screen", json=PLAYER)
+    box.t += 5
+    await bed.post("/v1/device/screen", json={"screen": "browse"})
+    assert await auto_device(env) == den_id
+    await den.post("/v1/device/screen", json={"screen": "settings"})
+    box.t += 5
+    await bed.post("/v1/device/screen", json={"screen": "settings"})
+    assert await auto_device(env) == bed_id
+
+    assert env.svc.auth.revoke(bed_id)
+    assert await auto_device(env) == den_id
+    assert [t["device"] for t in await tvs(env)] == [den_id]
+    pinned = await env.client.get("/v1/me/screen", params={"device": bed_id})
+    assert pinned.status_code == 404
+    assert env.svc.db.one("SELECT COUNT(*) n FROM screen_state WHERE device_id=?", [bed_id])["n"] == 0
+
+
+async def test_auto_skips_a_state_row_left_behind_by_a_revoked_tv(env, box):
+    """Rows written before revoking removed them: the device is gone, so its row must not be followed."""
+    den_id, den = await tv(env, "Den TV")
+    bed_id, bed = await tv(env, "Bedroom TV")
+    await den.post("/v1/device/screen", json={"screen": "browse"})
+    box.t += 5
+    await bed.post("/v1/device/screen", json=PLAYER)
+    assert await auto_device(env) == bed_id
+    env.svc.db.execute("DELETE FROM device_tokens WHERE id=?", [bed_id])
+    assert await auto_device(env) == den_id
+
+
+async def test_nothing_is_followed_when_the_only_tv_was_revoked(env, box):
+    den_id, den = await tv(env, "Den TV")
+    await den.post("/v1/device/screen", json=PLAYER)
+    env.svc.auth.revoke(den_id)
+    assert (await env.client.get("/v1/me/screen")).json() == {"state": None}
+
+
+async def test_the_poll_ends_at_once_when_auto_moves_to_another_tv_with_the_same_rev(env, box):
+    """`rev` counts per device: a poll that holds den's rev must not wait on bed's equal number."""
+    den_id, den = await tv(env, "Den TV")
+    bed_id, bed = await tv(env, "Bedroom TV")
+    await den.post("/v1/device/screen", json={"screen": "browse"})
+    box.t += 5
+    await bed.post("/v1/device/screen", json={"screen": "browse"})
+    first = (await env.client.get("/v1/me/screen")).json()
+    assert first["device"] == bed_id and first["rev"] == 1
+    params = {"have": 1, "have_device": den_id, "wait_ms": 5000}
+    started = time.monotonic()
+    moved = (await env.client.get("/v1/me/screen", params=params)).json()
+    assert moved["device"] == bed_id and moved["rev"] == 1
+    assert time.monotonic() - started < 1.0
+
+
+async def test_the_poll_still_waits_when_the_device_and_rev_are_the_same(env, box):
+    den_id, den = await tv(env, "Den TV")
+    await den.post("/v1/device/screen", json={"screen": "browse"})
+    params = {"have": 1, "have_device": den_id, "wait_ms": 300}
+    started = time.monotonic()
+    held = (await env.client.get("/v1/me/screen", params=params)).json()
+    assert held["device"] == den_id and time.monotonic() - started >= 0.25
+    # a client that does not send have_device keeps the old rule
+    started = time.monotonic()
+    await env.client.get("/v1/me/screen", params={"have": 1, "wait_ms": 300})
+    assert time.monotonic() - started >= 0.25
 
 
 @pytest.mark.parametrize(

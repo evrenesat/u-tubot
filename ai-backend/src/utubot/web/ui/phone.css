@@ -168,9 +168,8 @@ h1, h2, h3, h4, p { margin: 0; }
 .tv-hint { margin-top: 5px; }
 .tv-switch { position: relative; border: 0; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 600; background: var(--accent); color: var(--accent-contrast); cursor: pointer; }
 .tv-switch::after { content: ""; position: absolute; inset: -8px -4px; }
-.strip.offline .thumb { opacity: 0.55; filter: grayscale(1); }
-.strip.offline .now-title { color: var(--muted); font-weight: 500; }
-.strip.offline .now-line { color: var(--bad); font-variant-numeric: normal; }
+.strip.quiet .now-title { color: var(--muted); font-weight: 500; }
+.strip.quiet .now-line { font-variant-numeric: normal; }
 
 /* ---- stage ---- */
 .strip, .stage, .askbar { min-width: 0; }

@@ -7,7 +7,7 @@ import { galleryImages, inlineImages, renderArticle, renderGallery, renderSource
 import { linksOf, renderBlocks } from "./blocks.js";
 import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
-import { TVS_MIN_GAP_MS, TVS_REFRESH_MS, deviceField, deviceQuery, followText, offlineLine, pickerModel, readChoice, resolveChoice, saveChoice } from "./tvlogic.js";
+import { TVS_MIN_GAP_MS, TVS_REFRESH_MS, askDevice as askDeviceOf, createTurnDevice, deviceQuery, followText, pickerModel, quietLine, readChoice, resolveChoice, saveChoice } from "./tvlogic.js";
 import { createTvPicker } from "./tvpicker.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
@@ -59,9 +59,12 @@ const SESSION_REFRESH_MS = 3_000;
 const audio = new Audio();
 playback.track(audio, "answer");
 const onsets = createOnsetTracker();
+// The TV an ask is about: the choice, else the TV the strip shows. The screen poll stays unpinned under Auto.
+const askDevice = () => askDeviceOf(app.choice, app.tv);
+const turnDevice = createTurnDevice(askDevice);
 playback.listen(() => refreshVoice());
 let duck = 1;
-const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, getDevice: () => deviceField(app.choice), toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
+const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, getDevice: () => askDevice(), toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
 const picker = createTvPicker({ host: strip, onChoose: (device) => chooseTv(device), onOpen: () => loadTvs(true) });
 const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -97,14 +100,12 @@ window.addEventListener("utubot:signed-out", onSignedOut);
 
 // ---- TV strip ------------------------------------------------------------------------------------
 
-// The frame follows the choice like every other call: the chosen device, nothing for Auto (the server picks). The key still names
-// the TV of the state shown, so a new TV never reuses the picture of the old one.
+// The frame is the picture of the state shown, so it names that TV (the choice, or the TV the poll answered for under Auto).
 function frameSrc(tv) {
   const state = tv && tv.state;
   if (!state) return null;
   const key = [tv.device, state.video_id || (state.focused && state.focused.video_id) || state.screen, Math.floor((state.position_s || 0) / FRAME_STEP_S)].join("|");
-  const chosen = deviceField(app.choice);
-  return { key, url: "/v1/me/screen/frame?" + (chosen ? "device=" + encodeURIComponent(chosen) + "&" : "") + "r=" + encodeURIComponent(key) };
+  return { key, url: "/v1/me/screen/frame?device=" + encodeURIComponent(askDeviceOf(app.choice, tv)) + "&r=" + encodeURIComponent(key) };
 }
 
 function currentModel() {
@@ -149,10 +150,10 @@ function renderStrip() {
   const model = currentModel();
   picker.update(model);
   strip.classList.toggle("idle", !state);
-  strip.classList.toggle("paused", !!(state && state.paused) && !model.offline);
-  strip.classList.toggle("offline", !!model.offline);
+  strip.classList.toggle("paused", !!(state && state.paused) && !model.quiet);
+  strip.classList.toggle("quiet", !!model.quiet);
   strip.querySelector(".now-title").textContent = onScreenTitle(state) || (app.tv ? "Nothing playing" : "Waiting for the TV");
-  strip.querySelector(".now-line").textContent = model.offline ? offlineLine(model.offline) : stateLine(state);
+  strip.querySelector(".now-line").textContent = model.quiet ? quietLine(model.quiet) : stateLine(state);
   const pill = strip.querySelector(".wa-pill");
   const live = along.state.session;
   pill.hidden = !(live && app.route.view !== "watch");
@@ -172,14 +173,17 @@ function startScreenLoop() {
 
 async function screenLoop(mine) {
   let have;
+  let haveDevice;
   while (!app.signedOut && mine === app.loop) {
     try {
       const query = { wait_ms: LONG_POLL_MS, ...deviceQuery(app.choice) };
-      if (have !== undefined) query.have = have;
+      // a revision counts per device: naming the device lets the server answer at once when Auto moved to another TV
+      if (have !== undefined) Object.assign(query, { have, have_device: haveDevice });
       const reply = await api("/v1/me/screen", { query });
       if (mine !== app.loop) return;
       app.tv = reply.state ? reply : null;
       have = reply.rev;
+      haveDevice = reply.device;
       if (reply.device && !app.tvs.some((tv) => tv.device === reply.device)) loadTvs();
       renderStrip();
       renderChips();
@@ -242,6 +246,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   const text = String(question || "").trim();
   if (app.signedOut) return;
   const onset = snapshotOf ? {} : fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {};
+  const device = fromVoice ? turnDevice.take() : askDevice();
   if (app.route.view === "watch" && along.active()) {
     along.ask(text, onset);
     return;
@@ -254,7 +259,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   }
   let accepted;
   try {
-    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: deviceField(app.choice), parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, ...onset } });
+    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, ...onset } });
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
     app.current = { id: null, question: text || "What am I seeing?", mode: "accurate", status: "failed", error: err.message, steps: [], answer: null, speak: false };
@@ -832,6 +837,8 @@ function currentView() {
 function setVoice(state) {
   app.voice = state;
   onsets.voiceState(state);
+  if (state === "recording") turnDevice.mark();
+  else if (state === "idle" || state === "listening" || state === "error") turnDevice.drop();
   if (state !== "recording") Object.assign(app, { level: 0, elapsed: 0 });
   if (state === "recording" || state === "transcribing") pauseSound();
   refreshVoice();
@@ -878,6 +885,7 @@ function onMic() {
   if (action !== "send") {
     silenceAll();
     onsets.markTap();
+    turnDevice.mark();
   }
   startVoice();
 }
