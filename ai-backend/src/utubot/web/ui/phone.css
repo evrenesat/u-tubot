@@ -388,6 +388,12 @@ tr:last-child td { border-bottom: 0; }
 .voice-label { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--muted); min-width: 0; }
 .voice-detail { display: inline-flex; align-items: center; gap: 8px; }
 .voice-detail[hidden] { display: none; }
+.voice-listen { display: inline-flex; align-items: center; gap: 6px; opacity: 0.7; }
+.voice-listen[hidden] { display: none; }
+.voice-listen .meter { height: 10px; }
+.voice-listen .meter i { width: 3px; height: 3px; }
+.voice-listen .meter i:nth-child(2) { height: 4px; } .voice-listen .meter i:nth-child(3) { height: 6px; } .voice-listen .meter i:nth-child(4) { height: 8px; } .voice-listen .meter i:nth-child(5) { height: 10px; }
+.voice-listen .meter i.on { background: var(--accent); }
 .voice-time { font-variant-numeric: tabular-nums; opacity: 0.85; }
 .meter { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
 .meter i { width: 4px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--bad) 30%, transparent); transition: height 0.08s linear, background 0.08s; }

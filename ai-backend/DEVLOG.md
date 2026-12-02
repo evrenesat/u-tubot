@@ -1,3 +1,14 @@
+## 2026-12-02 (phone push to talk: waits for the user, never sends silence, visible mic)
+
+- Owner report: the prompt ended about a second after the tap and sent empty silence. Cause: a fixed energy threshold (500) with a 1.5 s
+  end silence that counted from the first frame, and a tap with no debounce, so a double dispatch ended the prompt at once.
+- Phone: `PromptRecorder` measures the noise floor over 400 ms (threshold `max(300, 3 x floor)`), ends 1.8 s after speech only, cancels
+  with "I didn't hear anything" after 10 s of no speech or under 0.4 s of speech, keeps 300 ms of pre-roll. `VoiceLoop.tap` ignores a
+  second tap within 400 ms of a prompt start. Logs under `UtubotVoice`. The page label reads "Waiting for you to speak…" then "I hear you…";
+  the wake view shows a small live level indicator (`setVoiceLevel` third argument `speechHeard`).
+- Tests: `PromptRecorderTest`, `VoiceLoopTest` (double tap, no transcript for NO_SPEECH, live level), `turns.test.mjs` (labels, indicator).
+  Contract: "Phone push to talk: waits for the user" addendum.
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`

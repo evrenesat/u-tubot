@@ -54,7 +54,7 @@ class VoiceService : Service() {
                 begin()
                 scope.launch {
                     starting?.join()
-                    loop?.tap()
+                    loop?.tap("service intent")
                 }
             }
             else -> begin()
@@ -114,12 +114,14 @@ class VoiceService : Service() {
             wakePhrase = detector?.meta?.phrase.orEmpty(),
             onTriggerAudio = triggerClipSink(),
             onDuck = { VoiceHub.duckPage?.invoke(it) },
+            log = { Log.i(LOG_TAG, it) },
         )
         loop = voice
         VoiceHub.loop = voice
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
         scope.launch { voice.state.collect { VoiceHub.publish(it) } }
         scope.launch { voice.level.collect { VoiceHub.setLevel(it) } }
+        scope.launch { voice.speechHeard.collect { VoiceHub.setSpeech(it) } }
         val countStore = PrefsWakeCountStore(this).also { counts = it }
         scope.launch { keepCounts(voice, countStore) }
         scope.launch { uploadCounts(countStore, UtubotApi(server, pairing.token)) }

@@ -1,5 +1,6 @@
 package dev.utubot.phone.voice
 
+import dev.utubot.phone.audio.SAMPLE_RATE
 import dev.utubot.phone.net.ApiException
 import dev.utubot.phone.net.NO_SPEECH_MESSAGE
 import dev.utubot.phone.net.PhoneApi
@@ -28,6 +29,9 @@ const val LEVEL_INTERVAL_MS = 100L
 
 /** How long a tap on a speaking app waits for the page to confirm its audio stopped before it records anyway. */
 const val STOP_WAIT_MS = 1_500L
+
+/** A tap that arrives this soon after a prompt started is a double dispatch, not a request to send: it is ignored. */
+const val TAP_DEBOUNCE_MS = 400L
 
 /** The longest the app may be Speaking without a new word from the page (a page that died cannot say it ended). */
 const val MAX_SPEAKING_MS = 180_000L
@@ -66,6 +70,7 @@ interface Cue {
 }
 
 private const val MS_PER_SECOND = 1000
+private const val NANOS_PER_MS = 1_000_000L
 
 /** Shown when a wake-started prompt turned out to be the app's own voice. */
 const val ECHO_HINT = "Sounded like my own voice, ignored"
@@ -104,6 +109,8 @@ class VoiceLoop(
     private val onDuck: (Boolean) -> Unit = {},
     private val vad: Vad = Vad.AlwaysOn,
     private val echo: SpokenEcho = SpokenEcho(),
+    private val log: (String) -> Unit = {},
+    private val clockMs: () -> Long = { System.nanoTime() / NANOS_PER_MS },
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -119,11 +126,20 @@ class VoiceLoop(
     private val levelFlow = MutableStateFlow(0)
     val level: StateFlow<Int> = levelFlow.asStateFlow()
 
+    /** Whether the user's speech has started in the running prompt (the page says "I hear you"). */
+    private val speechFlow = MutableStateFlow(false)
+    val speechHeard: StateFlow<Boolean> = speechFlow.asStateFlow()
+
+    private var listenLevelAtMs = -LEVEL_INTERVAL_MS
+    private var listenFrames = 0L
+
     private var recorder: PromptRecorder? = null
     private var job: Job? = null
     private var appPlaying = false
     private var promptAfterStop = false
     private var lastLevelAtMs = -LEVEL_INTERVAL_MS
+    private var lastMeterS = -1
+    private var recordingStartedMs = 0L
     private var watchdog: Job? = null
     private var stopWait: Job? = null
 
@@ -138,7 +154,7 @@ class VoiceLoop(
             wake?.reset()
             preTrigger.clear()
         }
-        set(next)
+        set(next, "rest")
     }
 
     @Synchronized
@@ -159,7 +175,7 @@ class VoiceLoop(
             }
         }
         val s = status.value.state
-        if (s == VoiceState.Idle || s == VoiceState.Listening) set(VoiceState.Speaking)
+        if (s == VoiceState.Idle || s == VoiceState.Listening) set(VoiceState.Speaking, "playback started")
     }
 
     @Synchronized
@@ -172,7 +188,7 @@ class VoiceLoop(
             return
         }
         when {
-            promptAfterStop -> beginPrompt()
+            promptAfterStop -> beginPrompt("playback ended")
             wake == null -> rest()
             else -> {
                 holdOff?.cancel()
@@ -205,7 +221,7 @@ class VoiceLoop(
         synchronized(this) {
             if (!promptAfterStop) return
             appPlaying = false
-            beginPrompt()
+            beginPrompt("page did not confirm the stop")
         }
     }
 
@@ -222,16 +238,26 @@ class VoiceLoop(
         pendingWake = null
         appPlaying = false
         promptAfterStop = false
-        set(VoiceState.Idle)
+        set(VoiceState.Idle, "stop")
     }
 
-    /** The mic button: starts a prompt, or ends the running one. */
+    /** The mic button: starts a prompt, or ends the running one. [source] names who tapped, for the log. */
     @Synchronized
-    fun tap() {
-        when (status.value.state) {
-            VoiceState.Idle, VoiceState.Listening -> beginPrompt()
+    fun tap(source: String = "unknown") {
+        val s = status.value.state
+        log("tap from $source in $s")
+        when (s) {
+            VoiceState.Idle, VoiceState.Listening -> beginPrompt("tap from $source")
             VoiceState.Speaking -> stopAndPrompt()
-            VoiceState.Recording -> recorder?.let { handle(it.finish(EndReason.USER_DONE)) }
+            VoiceState.Recording -> {
+                val rec = recorder ?: return
+                val sinceStart = clockMs() - recordingStartedMs
+                if (sinceStart < TAP_DEBOUNCE_MS) {
+                    log("tap from $source ignored: recording started $sinceStart ms ago (debounce $TAP_DEBOUNCE_MS ms)")
+                    return
+                }
+                handle(rec.finish(EndReason.USER_DONE))
+            }
             VoiceState.Transcribing, VoiceState.Asking -> Unit
         }
     }
@@ -243,7 +269,7 @@ class VoiceLoop(
         onStopPlayback()
         if (promptAfterStop) {
             if (!appPlaying) {
-                beginPrompt()
+                beginPrompt("stop then prompt")
             } else {
                 stopWait = scope.launch {
                     delay(STOP_WAIT_MS)
@@ -270,22 +296,29 @@ class VoiceLoop(
                     handle(result)
                 } else {
                     val seconds = (rec.elapsedMs / MS_PER_SECOND).toInt()
+                    if (seconds != lastMeterS) {
+                        lastMeterS = seconds
+                        val meter = rec.takeMeter()
+                        log("recording ${seconds}s peak ${meter.peak} rms ${meter.rms} threshold ${rec.threshold} speech ${rec.speechStarted}")
+                    }
                     if (seconds != status.value.elapsedS) status.value = status.value.copy(elapsedS = seconds)
                     if (rec.elapsedMs - lastLevelAtMs >= LEVEL_INTERVAL_MS) {
                         lastLevelAtMs = rec.elapsedMs
                         levelFlow.value = (rec.level * LEVEL_STEPS).toInt().coerceIn(0, LEVEL_STEPS)
+                        speechFlow.value = rec.speechStarted
                     }
                     wake?.feed(frame)
                 }
             }
             VoiceState.Listening -> {
                 stats.listened(count)
+                listenLevel(frame, count)
                 if (onTriggerAudio != null) preTrigger.push(frame, count)
                 if (wake != null && vad.isSpeech(frame, count) && wake.detect(frame) == KEYWORD_ASK) {
                     stats.trigger()
                     onTriggerAudio?.invoke(preTrigger.snapshot())
                     pendingWake = Trigger.Wake
-                    beginPrompt()
+                    beginPrompt("wake word")
                 }
             }
             VoiceState.Speaking -> {
@@ -297,6 +330,7 @@ class VoiceLoop(
                     stats.bargeInTrigger()
                     onTriggerAudio?.invoke(preTrigger.snapshot())
                     pendingWake = Trigger.BargeIn
+                    log("barge-in: wake word while the app speaks")
                     stopAndPrompt()
                 }
             }
@@ -304,7 +338,16 @@ class VoiceLoop(
         }
     }
 
-    private fun beginPrompt() {
+    /** The wake word's own live level, a few times a second: the ambient indicator on the page. */
+    private fun listenLevel(frame: ShortArray, count: Int) {
+        listenFrames += count
+        val ms = listenFrames * MS_PER_SECOND / SAMPLE_RATE
+        if (ms - listenLevelAtMs < LEVEL_INTERVAL_MS) return
+        listenLevelAtMs = ms
+        levelFlow.value = (frameLevel(frame, count) * LEVEL_STEPS).toInt().coerceIn(0, LEVEL_STEPS)
+    }
+
+    private fun beginPrompt(reason: String) {
         job?.cancel()
         job = null
         stopWait?.cancel()
@@ -315,8 +358,10 @@ class VoiceLoop(
         speaker.stop()
         cue.heard()
         recorder = PromptRecorder(timeoutS())
+        recordingStartedMs = clockMs()
         lastLevelAtMs = -LEVEL_INTERVAL_MS
-        set(VoiceState.Recording)
+        lastMeterS = -1
+        set(VoiceState.Recording, reason)
     }
 
     private fun handle(result: PromptResult) {
@@ -324,12 +369,19 @@ class VoiceLoop(
         cue.finished()
         val fromWake = wakePrompt
         wakePrompt = null
+        log("recording ended: ${result.reason}, ${result.durationMs} ms, ${result.wav.size} bytes")
         if (result.reason == EndReason.USER_CANCEL) {
             fromWake?.let(::falseTrigger)
             rest()
             return
         }
-        set(VoiceState.Transcribing)
+        if (result.reason == EndReason.NO_SPEECH) {
+            fromWake?.let(::falseTrigger)
+            onError(NO_SPEECH_HINT)
+            rest()
+            return
+        }
+        set(VoiceState.Transcribing, "recording ${result.reason}")
         job = scope.launch {
             try {
                 val text = api.speech(result.wav, language)
@@ -363,11 +415,13 @@ class VoiceLoop(
     }
 
     /** Every state change goes through here, so the barge-in threshold and the ducked volume follow the state and nothing else. */
-    private fun set(state: VoiceState) {
+    private fun set(state: VoiceState, reason: String) {
         val speakingWithWake = wake != null && state == VoiceState.Speaking
         wake?.setBargeIn(speakingWithWake)
         duck(speakingWithWake)
         levelFlow.value = 0
+        speechFlow.value = false
+        if (state != status.value.state) log("state ${status.value.state} -> $state ($reason)")
         status.value = status.value.copy(state = state, elapsedS = 0)
     }
 

@@ -13,6 +13,7 @@ private const val ASK_BUFFER = 8
 object VoiceHub {
     private val statusFlow = MutableStateFlow(VoiceStatus())
     private val levelFlow = MutableStateFlow(0)
+    private val speechFlow = MutableStateFlow(false)
     private val errorFlow = MutableStateFlow<String?>(null)
     private val transcriptFlow = MutableSharedFlow<String>(extraBufferCapacity = ASK_BUFFER)
 
@@ -35,6 +36,13 @@ object VoiceHub {
 
     fun setLevel(value: Int) {
         levelFlow.value = value
+    }
+
+    /** Whether the user's speech has started in the running prompt. */
+    val speech: StateFlow<Boolean> = speechFlow.asStateFlow()
+
+    fun setSpeech(heard: Boolean) {
+        speechFlow.value = heard
     }
 
     val status: StateFlow<VoiceStatus> = statusFlow.asStateFlow()
