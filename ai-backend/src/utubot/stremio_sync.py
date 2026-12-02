@@ -1,8 +1,8 @@
-"""Two-way sync of the films library states with the owner's Stremio library.
+"""Two-way sync of the films library states and the resume progress with the owner's Stremio library.
 
-The u·tubot server is the source of truth (``film_states.py``); Stremio is a peer. Only two states
-have a Stremio counterpart, and a switch per user (``film_prefs.stremio_sync``, off until the owner
-turns it on) decides whether they sync at all:
+The u·tubot server is the source of truth (``film_states.py``, ``film_progress.py``); Stremio is a peer. A
+switch per user (``film_prefs.stremio_sync``, off until the owner turns it on) decides whether anything syncs
+at all. Two states have a Stremio counterpart:
 
 - ``want_to_watch`` is the library membership of a title: ``libraryItem.removed`` is false
   (stremio-core ``AddToLibrary`` sets ``removed=false, temp=false``; ``RemoveFromLibrary`` sets
@@ -14,11 +14,20 @@ turns it on) decides whether they sync at all:
 
 ``liked`` and ``disliked`` have no Stremio field and never leave this server.
 
-Conflict rule: the newest change wins. A Stremio change is dated by the item's ``_mtime`` (Stremio
-stamps it on every change of the item, playback included, so it is coarse); a u·tubot change by
-``film_states.changed_ms``. Equal values need nothing. A title missing from Stremio is "not in the
-library, never changed" (time 0), so a u·tubot state always goes there. Writes send back the item as
-Stremio returned it with only the fields above changed, so progress and unknown fields stay.
+Resume progress has one Stremio counterpart per title, the item's own "where you stopped": ``state.video_id``
+(an episode of a series; a film has none), ``state.timeOffset`` and ``state.duration`` (milliseconds) and
+``state.lastWatched``. Stremio keeps one position per title, so only the newest ``film_progress`` row of a
+title takes part (the other episodes keep their rows here). A ``timeOffset`` above 0 and under the minimum
+resume (30 s) is Stremio's queued next episode (``advance_to_video`` sets 1 ms); it maps to a pointer row.
+``timeOffset`` 0, or a position past the watched share, is "nothing to resume" (level 0).
+
+Conflict rule: the newest change wins. A Stremio state change is dated by the item's ``_mtime`` (Stremio
+stamps it on every change of the item, playback included, so it is coarse); its progress by ``lastWatched``
+(``_mtime`` when it has none). A u·tubot change is dated by ``changed_ms``. Equal values need nothing. A title
+missing from Stremio is "not in the library, never changed" (time 0), so a u·tubot state always goes there.
+Writes send back the item as Stremio returned it with only the fields above changed, so unknown fields stay;
+a title Stremio lacks that was only played is created the way Stremio does it for a played title it does not
+have (``removed=true, temp=true``: Continue watching shows it, the library does not).
 
 Episodes: the bitfield is anchored (``{anchor_video_id}:{anchor_length}:{bits}``; a client shifts the
 bits so the anchor lands on the anchor video's place in its own video list), and the video list is not
@@ -41,13 +50,23 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from .film_states import MOVIE, SERIES, WANT_TO_WATCH, WATCHED, FilmStates, parse_episode
+from .film_progress import MIN_RESUME_MS, FilmProgress, Row, is_finished
+from .film_states import (
+    MOVIE,
+    SERIES,
+    WANT_TO_WATCH,
+    WATCHED,
+    FilmStates,
+    StateError,
+    parse_episode,
+)
 from .stremio import (
     IMDB_ID_RE,
     MS_PER_S,
     LibraryItem,
     StremioClient,
     StremioError,
+    iso_to_ms,
     parse_watched_field,
     watched_episodes,
 )
@@ -57,14 +76,21 @@ log = logging.getLogger(__name__)
 STREMIO_SECRET = "films_stremio_auth"
 SYNCED_TYPES = (MOVIE, SERIES)
 EMPTY_POSTER_SHAPE = "poster"
+# stremio-core ``advance_to_video``: a series that moved on to its next episode keeps ``timeOffset`` 1 ms, which
+# still counts for Continue watching (any offset above 0 does) and is no position to resume from.
+ADVANCE_OFFSET_MS = 1
 
 
 @dataclass
 class SyncResult:
+    """What one round did. ``pulled``/``pushed`` count library states, ``progress_pulled``/``progress_pushed`` resume progress."""
+
     pulled: int = 0
     pushed: int = 0
     skipped: int = 0
     error: str = ""
+    progress_pulled: int = 0
+    progress_pushed: int = 0
 
 
 def iso_from_ms(ms: int) -> str:
@@ -177,6 +203,74 @@ def decide(ours: tuple[bool, int] | None, remote_on: bool | None, remote_at: int
     return "pull" if remote_at > ours[1] else "push"
 
 
+@dataclass(frozen=True)
+class RemoteProgress:
+    """Stremio's "where you stopped" of one library item (``state.video_id``, ``timeOffset``, ``duration``, ``lastWatched``)."""
+
+    video_id: str
+    offset_ms: int
+    duration_ms: int
+    at_ms: int
+    series: bool
+
+    @property
+    def level(self) -> int:
+        """The comparable offset: a position to resume from, ``ADVANCE_OFFSET_MS`` for a queued next episode, else 0."""
+        if is_finished(self.offset_ms, self.duration_ms):
+            return 0
+        if self.offset_ms >= MIN_RESUME_MS:
+            return self.offset_ms
+
+        return ADVANCE_OFFSET_MS if self.series and self.offset_ms > 0 else 0
+
+
+def remote_progress(item: LibraryItem) -> RemoteProgress | None:
+    """The progress Stremio holds for an item, or None when it says nothing: never played, or a series with no episode
+    of its own in ``state.video_id`` (the position cannot be placed)."""
+    series = item.type == SERIES
+    video_id = ""
+
+    if series:
+        episode = parse_episode(item.video_id)
+
+        if episode is None or episode[0] != item.id:
+            return None
+
+        video_id = item.video_id
+
+    played_ms = iso_to_ms(item.last_watched)
+
+    if item.time_offset_ms == 0 and played_ms == 0:
+        return None
+
+    return RemoteProgress(
+        video_id, item.time_offset_ms, item.duration_ms, played_ms or item.mtime_ms, series
+    )
+
+
+def own_level(row: Row) -> int:
+    """The same comparable offset for a ``film_progress`` row."""
+    return row.resume_ms or (ADVANCE_OFFSET_MS if row.pointer else 0)
+
+
+def decide_progress(ours: Row | None, theirs: RemoteProgress | None) -> str | None:
+    """``pull``, ``push`` or None for one title. Nothing to resume on both sides needs nothing; equal places need nothing;
+    otherwise the newest change wins (a tie goes to u·tubot, the source of truth)."""
+    if theirs is None:
+        return "push" if ours is not None and own_level(ours) > 0 else None
+    if ours is None:
+        return "pull" if theirs.level > 0 else None
+
+    mine = own_level(ours)
+
+    if mine == 0 and theirs.level == 0:
+        return None
+    if ours.video_id == theirs.video_id and mine == theirs.level:
+        return None
+
+    return "pull" if theirs.at_ms > ours.changed_ms else "push"
+
+
 class FilmPrefs:
     """Per-user sync switch and the last result."""
 
@@ -226,6 +320,7 @@ class StremioStateSync:
     def __init__(self, svc: Any) -> None:
         self.svc = svc
         self.states = FilmStates(svc.db)
+        self.progress = FilmProgress(svc.db)
         self.prefs = FilmPrefs(svc.db)
 
     def connected(self, user: str) -> bool:
@@ -345,9 +440,12 @@ class StremioStateSync:
                 elif action == "push" and row is not None:
                     pushes.setdefault(title_id, []).append((WATCHED, video_id, row[0]))
 
+        played = self._reconcile_progress(user, remote, titles, now_ms, result)
         changes: list[dict] = []
 
-        for title_id, ops in pushes.items():
+        for title_id in sorted(set(pushes) | set(played)):
+            ops = pushes.get(title_id, [])
+            row = played.get(title_id)
             existing = remote.get(title_id)
             meta = titles.get(title_id)
 
@@ -358,15 +456,91 @@ class StremioStateSync:
                     title_id, meta["type"], meta["name"], meta["poster"], now_ms
                 )
                 item["removed"] = True
+                item["temp"] = row is not None
             else:
-                result.skipped += len(ops)
+                result.skipped += len(ops) + (row is not None)
                 continue
 
-            if self._apply_ops(item, title_id, ops, now_ms, result):
+            # Progress first: a state change in the same item (watched zeroes the offset, stamps lastWatched) comes last and wins.
+            changed = row is not None and self._apply_progress(item, row, now_ms, result)
+            changed = self._apply_ops(item, title_id, ops, now_ms, result) or changed
+
+            if changed:
                 item["_mtime"] = iso_from_ms(now_ms)
                 changes.append(item)
 
         return result, changes
+
+    def _reconcile_progress(
+        self,
+        user: str,
+        remote: dict[str, tuple[LibraryItem, dict]],
+        titles: dict[str, Any],
+        now_ms: int,
+        result: SyncResult,
+    ) -> dict[str, Row]:
+        """Pull the progress Stremio holds later than ours; return the rows to push (the newest row of a title)."""
+        mine = self.progress.newest_by_title(user)
+        pushes: dict[str, Row] = {}
+
+        for title_id in sorted(set(remote) | set(mine)):
+            item = remote.get(title_id, (None, None))[0]
+            kind = item.type if item else (titles[title_id]["type"] if title_id in titles else "")
+            ours = mine.get(title_id)
+
+            if kind not in SYNCED_TYPES or (
+                ours is not None and bool(ours.video_id) != (kind == SERIES)
+            ):
+                continue
+
+            theirs = remote_progress(item) if item else None
+            action = decide_progress(ours, theirs)
+
+            if action == "pull" and item is not None and theirs is not None:
+                pointer = theirs.series and theirs.level == ADVANCE_OFFSET_MS
+
+                try:
+                    written = self.progress.set(
+                        user,
+                        title_id,
+                        theirs.video_id,
+                        0 if pointer else theirs.offset_ms,
+                        0 if pointer else theirs.duration_ms,
+                        type=item.type,
+                        name=item.name,
+                        poster=item.poster if self._poster_ok(item.poster) else "",
+                        origin="stremio",
+                        at_ms=theirs.at_ms,
+                        now_ms=now_ms,
+                    )
+                except StateError:
+                    # A position Stremio holds that no film has (a broken item): left alone, counted.
+                    result.skipped += 1
+                    continue
+
+                result.progress_pulled += int(written.changed)
+            elif action == "push" and ours is not None:
+                pushes[title_id] = ours
+
+        return pushes
+
+    @staticmethod
+    def _apply_progress(item: dict, row: Row, now_ms: int, result: SyncResult) -> bool:
+        """Write a ``film_progress`` row into the item's ``state`` (video, offset, duration, last watched); the rest stays."""
+        state = item.setdefault("state", {})
+        series = item.get("type") == SERIES
+        state["timeOffset"] = own_level(row)
+        state["lastWatched"] = iso_from_ms(min(row.changed_ms, now_ms))
+
+        if series:
+            state["video_id"] = row.video_id
+
+        if series or row.duration_ms > 0:
+            state["duration"] = row.duration_ms
+
+        result.progress_pushed += 1
+
+        return True
 
     @staticmethod
     def _apply_ops(
@@ -433,19 +607,31 @@ class StremioStateSync:
 
     _timers: dict[str, asyncio.TimerHandle] = {}
 
-    def kick(self, user: str) -> None:
-        """A state changed on a TV or the web: push it to Stremio after a short delay (one write for a burst)."""
-        if not self.active(user) or user in self._timers:
+    def kick(self, user: str, delay_s: float | None = None) -> None:
+        """A state changed on a TV or the web: push it to Stremio after a short delay (one write for a burst).
+
+        A resume position changes every 30 s on a playing TV, so it passes a longer ``delay_s``; a state change that
+        comes while that wait is on brings the push forward.
+        """
+        if not self.active(user):
             return
 
         loop = asyncio.get_running_loop()
+        delay = self.svc.cfg.films.stremio.push_delay_s if delay_s is None else delay_s
+        pending = self._timers.get(user)
+
+        if pending is not None:
+            if pending.when() <= loop.time() + delay:
+                return
+
+            pending.cancel()
 
         def run() -> None:
             self._timers.pop(user, None)
             task = loop.create_task(self._kicked(user))
             task.add_done_callback(lambda t: t.exception())
 
-        self._timers[user] = loop.call_later(self.svc.cfg.films.stremio.push_delay_s, run)
+        self._timers[user] = loop.call_later(delay, run)
 
     async def _kicked(self, user: str) -> None:
         try:

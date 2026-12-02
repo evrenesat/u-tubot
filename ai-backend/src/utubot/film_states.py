@@ -110,7 +110,7 @@ class FilmStates:
             [user, title_id, video_id, state, int(on), at_ms, origin, self._next_seq(user)],
         )
 
-    def _remember_title(
+    def remember_title(
         self, user: str, title_id: str, type_: str, name: str, poster: str, at_ms: int
     ) -> None:
         name = (name or "").strip()[:MAX_NAME_CHARS]
@@ -175,9 +175,9 @@ class FilmStates:
             return Result(False, stale=True)
 
         if on and kind:
-            self._remember_title(user, title_id, kind, name, poster, at_ms)
+            self.remember_title(user, title_id, kind, name, poster, at_ms)
         elif on:
-            self._remember_title(user, title_id, "", name, poster, at_ms)
+            self.remember_title(user, title_id, "", name, poster, at_ms)
 
         changed = bool(mine["value"]) != on if mine is not None else on
 

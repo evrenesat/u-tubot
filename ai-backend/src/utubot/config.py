@@ -793,6 +793,8 @@ class StremioConfig(BaseModel):
     open_sync_min_age_s: float = Field(default=300.0, ge=0.0)
     # A change made on a TV or the web is pushed to Stremio after this delay, so a burst goes out as one write
     push_delay_s: float = Field(default=5.0, ge=0.0)
+    # Resume progress changes every 30 s on a playing TV: it reaches Stremio at most this often (one sync, one library read)
+    progress_push_delay_s: float = Field(default=120.0, ge=0.0)
     # the catalog rows of the user's add-ons (stremio_catalogs.py)
     max_catalog_bytes: int = Field(default=2 * 1024 * 1024, ge=65536)
     catalog_rows_ttl_s: float = Field(default=3600.0, gt=0.0)

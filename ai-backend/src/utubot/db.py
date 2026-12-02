@@ -281,6 +281,12 @@ CREATE TABLE IF NOT EXISTS film_prefs(
    user TEXT PRIMARY KEY, stremio_sync INTEGER NOT NULL DEFAULT 0, synced_at REAL,
    last_json TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS film_states_seq ON film_states(user, seq);
+CREATE TABLE IF NOT EXISTS film_progress(
+   user TEXT NOT NULL, title_id TEXT NOT NULL, video_id TEXT NOT NULL DEFAULT '',
+   position_ms INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
+   changed_ms INTEGER NOT NULL DEFAULT 0, origin TEXT NOT NULL DEFAULT 'tv', seq INTEGER NOT NULL DEFAULT 0,
+   PRIMARY KEY(user, title_id, video_id));
+CREATE INDEX IF NOT EXISTS film_progress_seq ON film_progress(user, seq);
 CREATE TABLE IF NOT EXISTS user_usage(
    user TEXT NOT NULL, day TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, day));
