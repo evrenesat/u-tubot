@@ -5,25 +5,27 @@ import dev.utubot.phone.audio.wavOf
 import java.io.ByteArrayOutputStream
 import kotlin.math.sqrt
 
-private const val SILENCE_THRESHOLD = 500
-private const val SILENCE_DURATION_MS = 1500L
-private const val MIN_SPEECH_MS = 500L
+private const val SPEECH_THRESHOLD = 500
 private const val MS_PER_SECOND = 1000L
 private const val LEVEL_FULL_SCALE = 6
+private const val BYTES_PER_SAMPLE = 2
 
-enum class EndReason { USER_DONE, USER_CANCEL, SILENCE, TIMEOUT }
+/** Fewer voiced milliseconds than this and the recording is taken as empty: nothing is sent to the speech route. */
+const val MIN_VOICED_MS = 300L
 
-class PromptResult(val wav: ByteArray, val reason: EndReason, val durationMs: Long)
+enum class EndReason { USER_DONE, USER_CANCEL, WAKE_STOP, CAP }
+
+class PromptResult(val wav: ByteArray, val reason: EndReason, val durationMs: Long, val voicedMs: Long)
 
 /**
- * Prompt capture: energy VAD, 1.5 s of silence after speech ends it, a timeout caps it.
- * Time is counted in samples, so it needs no clock.
+ * Explicit prompt capture: a recording runs until the user ends it (a tap, or the wake phrase again), cancels it, or it reaches
+ * the cap. Nothing ends it on silence: a pause while thinking never cuts a sentence. Energy only feeds the level meter and
+ * the voiced count that refuses empty audio. Time is counted in samples, so it needs no clock.
  */
-class PromptRecorder(private val timeoutS: Int) {
+class PromptRecorder(private val capS: Int) {
     private val pcm = ByteArrayOutputStream()
     private var samples = 0L
-    private var lastSpeechMs = 0L
-    private var speaking = false
+    private var voicedSamples = 0L
     private var finished = false
 
     val elapsedMs: Long get() = samples * MS_PER_SECOND / SAMPLE_RATE
@@ -37,26 +39,31 @@ class PromptRecorder(private val timeoutS: Int) {
         var sumSquares = 0L
         for (i in 0 until count) sumSquares += frame[i].toLong() * frame[i]
         val energy = if (count > 0) sqrt(sumSquares.toDouble() / count).toInt() else 0
-        level = (energy.toFloat() / (SILENCE_THRESHOLD * LEVEL_FULL_SCALE)).coerceIn(0f, 1f)
-        val now = (samples + count) * MS_PER_SECOND / SAMPLE_RATE
-        if (energy > SILENCE_THRESHOLD) {
-            lastSpeechMs = now
-            speaking = true
-        }
-        if (speaking && now > MIN_SPEECH_MS && now - lastSpeechMs > SILENCE_DURATION_MS) {
-            return finish(EndReason.SILENCE)
-        }
+        level = (energy.toFloat() / (SPEECH_THRESHOLD * LEVEL_FULL_SCALE)).coerceIn(0f, 1f)
+        if (energy > SPEECH_THRESHOLD) voicedSamples += count
         for (i in 0 until count) {
             pcm.write(frame[i].toInt() and 0xFF)
             pcm.write(frame[i].toInt() shr 8 and 0xFF)
         }
         samples += count
-        if (elapsedMs >= timeoutS * MS_PER_SECOND) return finish(EndReason.TIMEOUT)
+        if (elapsedMs >= capS * MS_PER_SECOND) return finish(EndReason.CAP)
         return null
+    }
+
+    /** Drops the last [ms] of audio (the wake phrase that ended the recording must not be sent). */
+    fun trimTail(ms: Long) {
+        val drop = (ms * SAMPLE_RATE / MS_PER_SECOND).coerceAtMost(samples)
+        val keep = ((samples - drop) * BYTES_PER_SAMPLE).toInt()
+        val bytes = pcm.toByteArray().copyOf(keep)
+        pcm.reset()
+        pcm.write(bytes)
+        voicedSamples = voicedSamples.coerceAtMost(samples - drop)
+        samples -= drop
     }
 
     fun finish(reason: EndReason): PromptResult {
         finished = true
-        return PromptResult(wavOf(pcm.toByteArray()), reason, elapsedMs)
+        val voicedMs = voicedSamples * MS_PER_SECOND / SAMPLE_RATE
+        return PromptResult(wavOf(pcm.toByteArray()), reason, elapsedMs, voicedMs)
     }
 }

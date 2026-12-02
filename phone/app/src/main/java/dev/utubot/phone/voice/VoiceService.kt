@@ -115,7 +115,7 @@ class VoiceService : Service() {
             wake = detector,
             speaker = speaker,
             cue = cue,
-            timeoutS = { settings.promptTimeoutS },
+            maxRecordS = { settings.maxRecordS },
             language = Locale.getDefault().language,
             onTranscript = VoiceHub::transcribed,
             onError = VoiceHub::fail,

@@ -38,16 +38,16 @@ import androidx.compose.ui.unit.dp
 import dev.utubot.phone.voice.DEFAULT_INPUT_GAIN
 import dev.utubot.phone.voice.applySliders
 import dev.utubot.phone.voice.MAX_INPUT_GAIN
-import dev.utubot.phone.voice.MAX_PROMPT_TIMEOUT_S
+import dev.utubot.phone.voice.MAX_MAX_RECORD_S
 import dev.utubot.phone.voice.MIN_INPUT_GAIN
-import dev.utubot.phone.voice.MIN_PROMPT_TIMEOUT_S
+import dev.utubot.phone.voice.MIN_MAX_RECORD_S
 import dev.utubot.phone.voice.MicSource
 import dev.utubot.phone.voice.Sensitivity
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.bundledWakePhrase
 import dev.utubot.phone.voice.clampInputGain
-import dev.utubot.phone.voice.clampTimeout
+import dev.utubot.phone.voice.clampMaxRecord
 import dev.utubot.phone.voice.wakeLevelsText
 import android.content.pm.ApplicationInfo
 import kotlinx.coroutines.delay
@@ -70,7 +70,7 @@ fun SettingsScreen(
     val phrase = remember { bundledWakePhrase(context) }
     var sensitivity by remember { mutableStateOf(settings.sensitivity) }
     var wake by remember { mutableStateOf(settings.wakeWordEnabled) }
-    var timeout by remember { mutableStateOf(settings.promptTimeoutS.toString()) }
+    var maxRecord by remember { mutableStateOf(settings.maxRecordS.toString()) }
     var aloud by remember { mutableStateOf(settings.readAloud) }
     var themeMode by remember { mutableStateOf(settings.themeMode) }
     var gain by remember { mutableStateOf(settings.inputGain) }
@@ -99,7 +99,7 @@ fun SettingsScreen(
         VoiceSettings(
             wakeWordEnabled = wake,
             sensitivity = sensitivity,
-            promptTimeoutS = clampTimeout(timeout.toIntOrNull() ?: settings.promptTimeoutS),
+            maxRecordS = clampMaxRecord(maxRecord.toIntOrNull() ?: settings.maxRecordS),
             readAloud = aloud,
             themeMode = themeMode,
             micSource = source,
@@ -160,9 +160,9 @@ fun SettingsScreen(
             }
         }
         OutlinedTextField(
-            value = timeout,
-            onValueChange = { timeout = it.filter(Char::isDigit).take(2) },
-            label = { Text("Prompt timeout (seconds, $MIN_PROMPT_TIMEOUT_S to $MAX_PROMPT_TIMEOUT_S)") },
+            value = maxRecord,
+            onValueChange = { maxRecord = it.filter(Char::isDigit).take(3) },
+            label = { Text("Longest recording (seconds, $MIN_MAX_RECORD_S to $MAX_MAX_RECORD_S)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),

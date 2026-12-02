@@ -15,9 +15,10 @@ import kotlinx.coroutines.flow.map
 
 private val Context.voiceStore: DataStore<Preferences> by preferencesDataStore(name = "utubot_voice")
 
-const val DEFAULT_PROMPT_TIMEOUT_S = 15
-const val MIN_PROMPT_TIMEOUT_S = 5
-const val MAX_PROMPT_TIMEOUT_S = 60
+/** The longest one recording may run (the cap of `[listen] max_record_s`); 240 s of 16 kHz mono is 7.7 MB, under the 8 MiB upload limit. */
+const val DEFAULT_MAX_RECORD_S = 240
+const val MIN_MAX_RECORD_S = 5
+const val MAX_MAX_RECORD_S = 240
 
 private const val LEGACY_KEY_SUFFIX = "_access_key"
 
@@ -49,7 +50,7 @@ const val DEFAULT_INPUT_GAIN = 1f
 data class VoiceSettings(
     val wakeWordEnabled: Boolean = true,
     val sensitivity: Sensitivity = Sensitivity.Medium,
-    val promptTimeoutS: Int = DEFAULT_PROMPT_TIMEOUT_S,
+    val maxRecordS: Int = DEFAULT_MAX_RECORD_S,
     val readAloud: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.Auto,
     val micSource: MicSource = MicSource.VoiceRecognition,
@@ -58,7 +59,7 @@ data class VoiceSettings(
     val wakeWordConfigured: Boolean get() = wakeWordEnabled
 }
 
-fun clampTimeout(seconds: Int): Int = seconds.coerceIn(MIN_PROMPT_TIMEOUT_S, MAX_PROMPT_TIMEOUT_S)
+fun clampMaxRecord(seconds: Int): Int = seconds.coerceIn(MIN_MAX_RECORD_S, MAX_MAX_RECORD_S)
 
 fun clampInputGain(gain: Float): Float = gain.coerceIn(MIN_INPUT_GAIN, MAX_INPUT_GAIN)
 
@@ -77,7 +78,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
 
     private val sensitivity = stringPreferencesKey("wake_sensitivity")
     private val wake = booleanPreferencesKey("wake_word_enabled")
-    private val timeout = intPreferencesKey("prompt_timeout_s")
+    private val maxRecord = intPreferencesKey("max_record_s")
     private val aloud = booleanPreferencesKey("read_aloud")
     private val theme = stringPreferencesKey("theme_mode")
     private val sourceKey = stringPreferencesKey("mic_source")
@@ -88,7 +89,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
         VoiceSettings(
             wakeWordEnabled = prefs[wake] ?: defaults.wakeWordEnabled,
             sensitivity = Sensitivity.fromParam(prefs[sensitivity]),
-            promptTimeoutS = clampTimeout(prefs[timeout] ?: defaults.promptTimeoutS),
+            maxRecordS = clampMaxRecord(prefs[maxRecord] ?: defaults.maxRecordS),
             readAloud = prefs[aloud] ?: defaults.readAloud,
             themeMode = ThemeMode.fromParam(prefs[theme]),
             micSource = MicSource.fromParam(prefs[sourceKey]),
@@ -114,7 +115,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             dropLegacyKeys(it)
             it[wake] = value.wakeWordEnabled
             it[sensitivity] = value.sensitivity.name
-            it[timeout] = clampTimeout(value.promptTimeoutS)
+            it[maxRecord] = clampMaxRecord(value.maxRecordS)
             it[aloud] = value.readAloud
             it[theme] = value.themeMode.param
             it[sourceKey] = value.micSource.name
