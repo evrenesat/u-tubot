@@ -61,6 +61,7 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling.preview)
 
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.work.runtime)
     implementation(libs.onnxruntime.android)
     implementation(libs.okhttp)
     implementation(libs.zxing.core)
