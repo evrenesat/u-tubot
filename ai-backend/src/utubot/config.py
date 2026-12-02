@@ -614,6 +614,8 @@ class ResearchConfig(BaseModel):
     vision_model: str = ""
     plan_max_tokens: int = Field(400, ge=50)
     vision_max_tokens: int = Field(500, ge=50)
+    # quick mode waits this long for the picture's description, then answers without it
+    quick_vision_timeout_s: float = Field(9.0, gt=0)
     write_max_tokens: int = Field(6000, ge=200)
     # transcript lines this far either side of the position go into the context
     transcript_window_s: int = Field(90, ge=1)
