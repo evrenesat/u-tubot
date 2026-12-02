@@ -10,6 +10,7 @@ import {
   DEPTHS,
   FRAME_CHOICES,
   HELD_LABEL,
+  languageChoices,
   QUIET_SECONDS,
   ROLE_LABELS,
   STRATEGIES,
@@ -66,6 +67,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
     enabled: false,
     personas: [],
     voices: [],
+    voiceLanguages: [],
     voiceOn: false,
     pick: null,
     options: { depth: "", strategy: "", frame_s: 0 },
@@ -127,6 +129,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
     const reply = await api("/v1/me/personas");
     state.personas = reply.items;
     state.voices = reply.voices;
+    state.voiceLanguages = reply.voice_languages || [];
     if (!state.pick || !state.personas.some((p) => p.id === state.pick)) state.pick = state.personas.length ? state.personas[0].id : null;
   }
 
@@ -693,6 +696,11 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
       el.addEventListener("change", () => (f[key] = el.value));
       return el;
     };
+    const languageChoice = () => {
+      const el = h("select", { class: "field", "aria-label": "Language" }, languageChoices(state.voiceLanguages, f.language).map((o) => h("option", { value: o.id, selected: o.id === f.language }, o.label)));
+      el.addEventListener("change", () => (f.language = el.value));
+      return el;
+    };
     const noGapChoice = () => {
       const el = h("select", { class: "field", "aria-label": noGapLabel() }, NO_GAP_MODES.map((o) => h("option", { value: o.id, selected: o.id === f.no_gap_mode }, o.label)));
       el.addEventListener("change", () => (f.no_gap_mode = el.value));
@@ -719,7 +727,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
       field("How closely", choice("depth", DEPTHS, "Depth")),
       field("How it keeps up", choice("strategy", STRATEGIES, "Strategy")),
       field(noGapLabel(), noGapChoice(), "Used only when the captions are known but no quiet gap is found"),
-      field("Language", text("language", { maxlength: 12 }), "A code such as en"),
+      field("Language", languageChoice(), "Automatic follows the video's spoken language"),
       h("div", { class: "row end" }, f.id ? h("button", { type: "button", class: "linklike danger", onclick: archivePersona }, icon("trash"), "Remove") : null, h("button", { type: "button", class: "btn", onclick: savePersona }, icon("check"), "Save")),
       state.versions.length > 1
         ? h("div", { class: "form-group" }, h("h3", { text: "Earlier versions" }), h("ul", { class: "versions" }, state.versions.slice(1).map((v) => h("li", null, h("span", { class: "muted", text: versionLine(v) }), h("button", { type: "button", class: "linklike", onclick: () => restoreVersion(v.version) }, "Restore")))))

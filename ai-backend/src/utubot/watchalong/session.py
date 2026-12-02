@@ -39,6 +39,7 @@ from .hearing import (
     DROP_BELOW,
     DROP_LATE,
     DROP_NO_GAP_TEXT,
+    DROP_QUESTION,
     DROP_QUIET,
     HEARD_NONE,
     HEARD_READY,
@@ -54,6 +55,7 @@ from .prompts import (
     ASKED_AT_LINE,
     DECISION_TAIL,
     FRAME_SYSTEM,
+    QUESTION_REPAIR,
     REPAIR_TAIL,
     REWRITE_TAIL,
     RULES,
@@ -88,7 +90,10 @@ LIVE, PREWATCH = "live", "prewatch"
 FRAME_STATE_SCREEN = "player"
 INTEREST_MAX = 1.0
 NOTE_MAX = 120
-RECENT_REMARKS = 3
+RECENT_REMARKS = 8
+RECENT_QUESTIONS = 3
+AUTO_LANGUAGE = "auto"
+DEFAULT_LANGUAGE = "en"
 TALK_DELTA_LIMIT = 100
 FRAME_PROMPT = "Describe this picture."
 NO_NOTES = "(nothing has happened yet)"
@@ -128,6 +133,11 @@ def parse_json_object(text: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     return doc if isinstance(doc, dict) else None
+
+
+def asks_question(doc: dict[str, Any]) -> bool:
+    say = doc.get("say")
+    return isinstance(say, str) and say.strip().endswith("?")
 
 
 def clean_say(value: Any, limit: int) -> str:
@@ -265,11 +275,18 @@ class WatchSession:
         settings = self.d.settings.get(self.user)
         return self.frame_s or self.persona["frame_s"] or int(settings["frame_s"])
 
+    def language(self) -> str:
+        """The language of remarks: the persona's own code, or (auto) the viewer's language until a transcript
+        says which language the video speaks."""
+        chosen = self.persona["language"]
+        if chosen and chosen != AUTO_LANGUAGE:
+            return chosen
+        return DEFAULT_LANGUAGE
+
     def system_text(self) -> str:
         p = self.persona
         parts = [p["system_prompt"], render_traits(p["traits"]), RULES]
-        if p["language"] != "en":
-            parts.append(f"Speak in the language with code {p['language']}.")
+        parts.append(f"Speak in the language with code {self.language()}.")
         title = self.title or "(unknown)"
         length = f", {clock(self.duration_s)} long" if self.duration_s else ""
         parts.append(f"The video is titled: {json.dumps(title, ensure_ascii=False)}{length}.")
@@ -684,18 +701,20 @@ class WatchSession:
             if self.strategy_used == LIVE and self.prefix.full():
                 await self._roll_epoch()
             recent = self.d.utter.recent_remarks(self.id, RECENT_REMARKS)
+            questions = self.d.utter.recent_questions(self.id, RECENT_QUESTIONS)
             tail = DECISION_TAIL.format(
                 position=clock(position),
+                language=self.language(),
                 recent=" | ".join(recent) if recent else "none yet",
+                questions=" | ".join(questions) if questions else "none yet",
                 max_chars=wa.remark_max_chars,
             )
             resolved = self.d.roles.resolve("talker", self.roles, self.persona["roles"])
             doc = None
+            repair = ""
             async with self._talker:
                 for attempt in range(2):
-                    messages, epoch = self.messages(
-                        tail if attempt == 0 else tail + "\n\n" + REPAIR_TAIL
-                    )
+                    messages, epoch = self.messages(tail + repair)
                     got = await self.d.engine.call(
                         resolved,
                         messages,
@@ -708,8 +727,13 @@ class WatchSession:
                         json_mode=True,
                     )
                     doc = parse_json_object(got.text)
-                    if doc is not None:
-                        break
+                    if doc is None:
+                        repair = "\n\n" + REPAIR_TAIL
+                        continue
+                    if asks_question(doc) and attempt == 0:
+                        repair = "\n\n" + QUESTION_REPAIR
+                        continue
+                    break
             self.last_decision_s = position
             self.new_chars = 0
             if doc is not None:
@@ -755,31 +779,38 @@ class WatchSession:
             wa.threshold_high,
             wa.threshold_low,
         )
-        if say and interest >= bar:
+        if say and asks_question({"say": say}):
+            self._hold_back(say, position, interest, note, DROP_QUESTION)
+        elif say and interest >= bar:
             self._schedule(
                 say, KIND_REMARK, position, interest=interest, note=note, source=self.strategy_used
             )
             self.last_remark_s = position
         elif say:
-            self.d.utter.add(
-                self.user,
-                self.id,
-                ROLE_PERSONA,
-                KIND_REMARK,
-                say,
-                STATE_DROPPED,
-                source=self.strategy_used,
-                persona_id=self.persona["id"],
-                persona_version=self.persona_version,
-                video_id=self.video_id,
-                position_s=position,
-                interest=interest,
-                note=note,
-                drop_reason=DROP_BELOW,
-            )
+            self._hold_back(say, position, interest, note, DROP_BELOW)
         query = fact if fact and self.persona["research"]["fact_check"] else research
-        if query and say and interest >= bar:
+        if query and say and interest >= bar and not asks_question({"say": say}):
             self._start_research(query, position, reply_to=None, background=True)
+
+    def _hold_back(
+        self, say: str, position: float, interest: float, note: str | None, reason: str
+    ) -> None:
+        self.d.utter.add(
+            self.user,
+            self.id,
+            ROLE_PERSONA,
+            KIND_REMARK,
+            say,
+            STATE_DROPPED,
+            source=self.strategy_used,
+            persona_id=self.persona["id"],
+            persona_version=self.persona_version,
+            video_id=self.video_id,
+            position_s=position,
+            interest=interest,
+            note=note,
+            drop_reason=reason,
+        )
 
     # -- scheduling and speech
 
@@ -856,9 +887,7 @@ class WatchSession:
         """Make the voice. An answer is published when its voice is ready (or has failed), so a page never meets an
         answer whose audio is still on its way."""
         try:
-            audio = await self.d.voice.speak(
-                text, self.persona["voice_id"], self.persona["language"]
-            )
+            audio = await self.d.voice.speak(text, self.persona["voice_id"], self.language())
             self.d.speech_files.write(uid, audio)
             self.d.utter.set_speech(uid, SPEECH_READY)
         except asyncio.CancelledError:
@@ -1135,6 +1164,7 @@ class WatchSession:
             ASKED_AT_LINE.format(position=clock(asked_at)) if asked_at is not None else ""
         ) + ANSWER_TAIL.format(
             position=clock(self.position_s),
+            language=self.language(),
             question=json.dumps(question, ensure_ascii=False),
             max_chars=wa.answer_max_chars,
         )

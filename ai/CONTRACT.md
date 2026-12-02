@@ -1835,11 +1835,11 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
 - **Personas** (`personas`, `persona_versions`): `GET/POST /v1/me/personas`, `GET/PUT/DELETE /v1/me/personas/{id|slug}`,
   `GET .../versions`, `POST .../versions/{n}/restore`. Fields: `name`, `category`, `description`, `system_prompt`, `traits`
   (`humor`, `skepticism`, `warmth`, `formality` 0-100; `expertise`, `catchphrases` lists), `voice_id` (a built-in voice), `research`
-  (`per_hour`, `fact_check`), `talkativeness` 0-100, `cooldown_s`, `language`, `depth` (`""`, `listen`, `glance`; `follow` and
+  (`per_hour`, `fact_check`), `talkativeness` 0-100, `cooldown_s`, `language` (`auto` default: the remark language, `en` until a transcript names the video's language; or a language code), `depth` (`""`, `listen`, `glance`; `follow` and
   `next_to_me` are refused until a later version), `strategy` (`""`, `auto`, `prewatch`, `live`), `frame_s`, `roles` (`watcher`, `planner`,
   `talker` aliases), `no_gap_mode` (`speak` default, `text`: used only when a transcript exists and no quiet gap is found within
   `gap_wait_s`; never speaks without a transcript). Every change is a new version; restore appends the earlier body. Three ready personas (mira, gus, pip) exist per user.
-  `GET /v1/me/voices` lists the built-in voices (`[watchalong] voices`) and whether the server speaks.
+  `GET /v1/me/voices` lists the built-in voices (`[watchalong] voices`), the languages each can say (`languages`, today `["en"]`) and whether the server speaks; `GET /v1/me/personas` also returns `voice_languages`. A remark is written in the persona's language, and every remark and answer prompt carries that code.
 - **Session**: `POST /v1/me/watch {"persona","device"?,"depth"?,"strategy"?,"frame_s"?}` starts (one per user; a second ends the first),
   `PUT` `{"state":"watching"|"quiet","quiet_s"?,"talk":"more"|"less","depth","strategy","frame_s"}`, `DELETE` stops, `GET` returns the session
   (state, video and position, `seen_until_s`, `skipped`, `depth` {setting, effective, note, frame_s}, `strategy` {setting, used, why},
@@ -1853,7 +1853,7 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
   caption breaker), `none` with `No captions found` or no transcript (`Listening to the video: no transcript`). No video playing: empty text.
   `gate_text` is the page line for the gate reason. The gate refuses a decision unless `heard` is ready, so no talker call is made without
   captions; its reasons are `quiet`, `paused`, `heard` (`not_heard`, `no_transcript`, `no_captions`, `blocked`), `cooldown`, `interval`,
-  `nothing_new`, `budget`, `busy`. A text remark has `drop_reason` `no_gap_text`; a waiting remark `late`, a held one `below_threshold`.
+  `nothing_new`, `budget`, `busy`. A text remark has `drop_reason` `no_gap_text`; a waiting remark `late`, a held one `below_threshold`, a remark that ends in a question `question` (one repair call, then held back).
   Persona version changes take effect at the next tick and the view shows `persona.notice` (`Updated to vN`) for `watchalong.reload_notice_s`
   (300 s), then the page drops it.
 - **Remarks.** Gate (quiet, paused, cooldown, interval, nothing new, budget, busy) then one talker decision `{"interest","say","note",

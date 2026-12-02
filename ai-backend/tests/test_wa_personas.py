@@ -148,12 +148,11 @@ def test_traits_become_words_in_the_prompt_by_code():
             "catchphrases": ["well"],
         }
     )
-    assert (
-        "humor: very funny" in text
-        and "skepticism: trusting" in text
-        and "warmth: friendly" in text
-    )
-    assert "formality: casual" in text and "you know about film" in text and "well" in text
+    assert "Very funny: wit and jokes are your way in." in text
+    assert "Trust what the video says and do not question it." in text
+    assert "Friendly and kind." in text
+    assert "Talk casually, like a friend; slang is fine." in text
+    assert "You know about film." in text and "Phrases you sometimes use: well." in text
     assert render_traits({}) == ""
 
 

@@ -28,6 +28,7 @@ DESCRIPTION_MAX = 200
 SLUG_RE = re.compile(r"[^a-z0-9]+")
 ALIAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}")
 LANGUAGE_RE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?")
+AUTO_LANGUAGE = "auto"
 COOLDOWN_MAX_S = 3600
 PER_HOUR_MAX = 60
 SOURCE_FORM = "form"
@@ -187,8 +188,11 @@ def clean_body(
     if "cooldown_s" in body:
         out["cooldown_s"] = _int(body["cooldown_s"], "cooldown_s", 0, COOLDOWN_MAX_S)
     if "language" in body:
-        if not isinstance(body["language"], str) or not LANGUAGE_RE.fullmatch(body["language"]):
-            raise PersonaInvalid("language is a language code")
+        language = body["language"]
+        if not isinstance(language, str) or not (
+            language == AUTO_LANGUAGE or LANGUAGE_RE.fullmatch(language)
+        ):
+            raise PersonaInvalid("language is auto or a language code")
         out["language"] = body["language"]
     if "depth" in body:
         out["depth"] = clean_depth(body["depth"])
@@ -208,7 +212,7 @@ def clean_body(
         "research": {"per_hour": 0, "fact_check": False},
         "talkativeness": 50,
         "cooldown_s": wa.cooldown_s,
-        "language": "en",
+        "language": AUTO_LANGUAGE,
         "depth": "",
         "strategy": "",
         "frame_s": 0,

@@ -13,6 +13,7 @@ import {
   depthText,
   dropText,
   heardText,
+  languageChoices,
   gateText,
   NO_GAP_MODES,
   personaHeader,
@@ -110,7 +111,16 @@ test("what the page does with a remark", () => {
   assert.equal(dropText({ state: "dropped", drop_reason: "late" }), "dropped: late");
   assert.equal(dropText({ state: "dropped", drop_reason: "below_threshold" }), "held back: below your talkativeness");
   assert.equal(dropText({ state: "text" }), "Shown, not spoken");
+  assert.equal(dropText({ state: "dropped", drop_reason: "question" }), "held back: it ended in a question");
   assert.equal(dropText({ state: "released" }), "");
+});
+
+test("the language choices start with Automatic and then the languages the speech can say", () => {
+  assert.deepEqual(languageChoices(["en"], "auto").map((o) => o.id), ["auto", "en"]);
+  assert.equal(languageChoices(["en"], "auto")[0].label, "Automatic (the video's language)");
+  assert.deepEqual(languageChoices(["en", "tr"], "tr").map((o) => o.id), ["auto", "en", "tr"]);
+  assert.deepEqual(languageChoices([], "de").map((o) => o.id), ["auto", "en", "de"]);
+  assert.equal(languageChoices(["en"], "tr")[2].label, "Turkish (tr)");
 });
 
 test("items merge once by id in the server's order and the held back ones are set apart", () => {

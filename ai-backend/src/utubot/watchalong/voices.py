@@ -10,6 +10,7 @@ from typing import Any, Protocol
 from ..config import Config
 from ..research_speech import synthesize
 
+ENGLISH_ONLY = ("en",)
 SPEECH_DIR = "watchalong-speech"
 DIR_MODE = 0o700
 FILE_MODE = 0o600
@@ -17,6 +18,8 @@ FILE_MODE = 0o600
 
 class VoiceEngine(Protocol):
     def voices(self) -> list[str]: ...
+
+    def languages(self) -> list[str]: ...
 
     def available(self) -> bool: ...
 
@@ -31,6 +34,9 @@ class ResearchSpeechEngine:
 
     def voices(self) -> list[str]:
         return list(self.cfg.watchalong.voices)
+
+    def languages(self) -> list[str]:
+        return list(ENGLISH_ONLY)
 
     def available(self) -> bool:
         rc = self.cfg.research

@@ -168,6 +168,9 @@ class FakeVoice:
     def voices(self) -> list[str]:
         return ["Bella", "Jasper", "Luna", "Bruno", "Rosie", "Hugo", "Kiki", "Leo"]
 
+    def languages(self) -> list[str]:
+        return ["en"]
+
     def available(self) -> bool:
         return self.on
 

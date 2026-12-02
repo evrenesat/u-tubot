@@ -170,6 +170,14 @@ class Utterances:
         )
         return [r["text"] for r in reversed(rows)]
 
+    def recent_questions(self, session_id: str, limit: int) -> list[str]:
+        rows = self.db.all(
+            "SELECT text FROM utterances WHERE room_session_id=? AND role=? AND kind=?"
+            " ORDER BY id DESC LIMIT ?",
+            [session_id, ROLE_VIEWER, KIND_QUESTION, limit],
+        )
+        return [r["text"] for r in reversed(rows)]
+
     def set_feedback(self, user: str, utterance_id: int, feedback: str) -> bool:
         return (
             self.db.execute_rc(

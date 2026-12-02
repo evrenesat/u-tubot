@@ -130,6 +130,7 @@ export function dropText(item) {
   if (item.state === "dropped") {
     if (item.drop_reason === "late") return "dropped: late";
     if (item.drop_reason === "quiet") return "dropped: you asked for quiet";
+    if (item.drop_reason === "question") return "held back: it ended in a question";
     return "held back: below your talkativeness";
   }
   if (item.state === "text") return item.drop_reason === "no_gap_text" ? "shown as text: no quiet gap in the dialogue" : "Shown, not spoken";
@@ -159,6 +160,19 @@ export const NO_GAP_MODES = [
 
 export function noGapLabel() {
   return "When there is no quiet gap";
+}
+
+export const AUTO_LANGUAGE = "auto";
+export const LANGUAGE_NAMES = { en: "English", tr: "Turkish", de: "German", fr: "French", es: "Spanish", it: "Italian", pt: "Portuguese", ru: "Russian", ar: "Arabic", ja: "Japanese", ko: "Korean", zh: "Chinese", nl: "Dutch", pl: "Polish" };
+
+// The choices of a persona's language: Automatic (the video's language, else the viewer's), then the languages the
+// speech of the server can say. A stored code outside the list stays selectable.
+export function languageChoices(voiceLanguages, current) {
+  const codes = [...new Set(["en", ...(voiceLanguages || []), ...(current && current !== AUTO_LANGUAGE ? [current] : [])])];
+  return [
+    { id: AUTO_LANGUAGE, label: "Automatic (the video's language)" },
+    ...codes.map((c) => ({ id: c, label: LANGUAGE_NAMES[c] ? `${LANGUAGE_NAMES[c]} (${c})` : c })),
+  ];
 }
 
 // New items into the list: one entry for each id, in the order the server released them.
@@ -199,7 +213,7 @@ export function emptyForm(voices) {
     fact_check: false,
     talkativeness: 50,
     cooldown_s: 90,
-    language: "en",
+    language: AUTO_LANGUAGE,
     depth: "",
     strategy: "",
     frame_s: 0,
@@ -279,7 +293,7 @@ export function personaFromForm(form) {
     research: { per_hour: Number(form.per_hour), fact_check: !!form.fact_check },
     talkativeness: Number(form.talkativeness),
     cooldown_s: Number(form.cooldown_s),
-    language: String(form.language || "en").trim() || "en",
+    language: String(form.language || AUTO_LANGUAGE).trim() || AUTO_LANGUAGE,
     depth: form.depth || "",
     strategy: form.strategy || "",
     frame_s: Number(form.frame_s) || 0,

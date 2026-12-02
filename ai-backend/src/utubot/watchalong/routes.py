@@ -62,6 +62,7 @@ def install_watchalong_routes(app: FastAPI, d: Any) -> None:
         return {
             "items": wa.deps.personas.list(user.name, q=q, category=category),
             "voices": wa.deps.personas.voices,
+            "voice_languages": wa.deps.voice.languages(),
         }
 
     @app.post("/v1/me/personas", status_code=201)
@@ -141,7 +142,7 @@ def install_watchalong_routes(app: FastAPI, d: Any) -> None:
         engine = wa.deps.voice
         return {
             "items": [
-                {"id": name, "name": name, "category": "built-in", "languages": ["en"]}
+                {"id": name, "name": name, "category": "built-in", "languages": engine.languages()}
                 for name in engine.voices()
             ],
             "available": engine.available(),

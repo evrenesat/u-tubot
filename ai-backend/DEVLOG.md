@@ -1,3 +1,10 @@
+## 2026-12-02 (UTB-704: prompt rewrite and language auto, watch along task 8)
+
+- Prompt: RULES say to base remarks on the spoken lines, name people as the video names them, never describe the picture, never end on a question, and that silence is good. Two good and two bad examples. Trait levels are five behaviour sentences (`TRAIT_STEPS`, `trait_step`). The decision tail states the remark language and the viewer's last questions; the remark history is the persona's last eight remarks.
+- A remark that ends in a question gets one repair call; a second question is held back with `drop_reason` `question` ("held back: it ended in a question").
+- Language `auto` is the default for personas and new seeds: remarks use `en` until a transcript names the video's language (the transcript resolver of task 2 is not in this tree yet). `VoiceEngine.languages()` reports the languages the speech can say (`en` only); the persona form has a list from `languageChoices`, not a free code.
+- Not done (dependent tasks): the grounding and language numbers on the fixture (tasks 0 and 2), the transcript language feeding `auto`, and an unsupported language going to the phone voice (the phone speaks only released items).
+
 ## 2026-12-02 (watch along: no remarks without understanding, honest status, live persona reload)
 
 - Gate: no decision (and no talker call) while the persona has not heard the speech up to the playhead (`hearing.py`, `heard_state`); `gap_tolerance_s` 20 s.

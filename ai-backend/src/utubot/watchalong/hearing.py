@@ -32,6 +32,7 @@ DROP_BELOW = "below_threshold"
 DROP_LATE = "late"
 DROP_QUIET = "quiet"
 DROP_NO_GAP_TEXT = "no_gap_text"
+DROP_QUESTION = "question"
 
 GATE_TEXT = {
     REASON_NO_TRANSCRIPT: "Not commenting: there is no transcript of this video",
