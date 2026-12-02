@@ -1,10 +1,10 @@
 ## 2026-12-02 (review: watch along, do the options do what they say)
 
-- Review only, no code: `ai/WATCH_ALONG_REVIEW.md` (owner part, findings, option audit of 40 controls, plan of 21 small tasks, test plan). Cause of the owner's report (a Turkish film, gauge at 100%, every remark "shown, not spoken", empty remarks):
-  a remark is spoken only in a gap between caption timings (`watchalong/session.py:748`), and watch along never asks for captions or a transcription (it only reads the cache, `session.py:272`).
-- Remarks were poor because the talker had the title and the picture notes of the last 3 minutes only (pre-watch without a transcript), the prompt asks for questions, traits are one word each and the language is fixed to `en`.
-- The persona edit was live within one tick; talkativeness only sets the interest threshold; the page shows neither the version nor the reason a remark was not spoken.
-- Plan, wave 1 (server and page only): evaluation fixture and baseline, speak without timings, reason shown, transcript request with speech-to-text fallback, pre-watch fallback, session status, knowledge pack (premise without twists, reusing `ai/RESEARCH_CONTEXT_PLAN.md`), prompt rewrite, language `auto`.
+- Review only, no code: `ai/WATCH_ALONG_REVIEW.md` (owner part, findings, option audit of 40 controls, plan of 22 small tasks in four waves, test plan). Cause of the owner's report (a Turkish film, gauge at 100%, every remark "shown, not spoken", empty remarks):
+  a remark is spoken only in a gap between caption timings (`watchalong/session.py:748`), watch along never asks for captions or a transcription (it only reads the cache, `session.py:272`), YouTube rate-limits the server's caption requests, and no TV caption upload arrived.
+- Owner rule built into the plan: no transcript, no remark. One transcript resolver with ordered sources (cache, TV upload, server captions, film subtitles, speech to text from archived, downloaded or TV-relayed audio), stored in pieces from the playhead, shared with research and cuts, with a status line on the page.
+- When YouTube blocks the server: the TV reports "no caption tracks" and relays the audio in 10 minute pieces (a 90 minute film: about 34 MB, about 155 engine-seconds on the Mac Whisper engine; estimates).
+- Remarks were poor because the talker had the title and the picture notes of the last 3 minutes only, the prompt asks for questions, traits are one word each and the language is fixed to `en`. The persona edit was live within one tick; talkativeness only sets the interest threshold.
 
 ## 2026-12-02 (plan: research answers from the video's own context)
 

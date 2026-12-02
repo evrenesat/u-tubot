@@ -7,18 +7,18 @@ Code state: `main` at `6456dfe9`. No code is changed by this document. Paths bel
 
 ## Part 1: for the owner
 
-1. Nothing was spoken because the video had no caption timings. The code speaks a remark only in a pause between caption lines. With no captions it never tries: it stores the remark as "shown, not spoken". The gauge was saved and used, but it has no part in this decision.
-2. Watch along never asks for captions or for a transcription. It only looks in the cache. For your film the cache was empty, so the persona had no dialogue at all, for the whole film.
-3. You chose Pre-watch. Without a transcript, Pre-watch gives the persona only the picture notes of the last 3 minutes, and a line that says "nothing has happened yet". Live would have given it all picture notes. So the persona knew about six short picture descriptions and the title. That is why the remarks were empty.
-4. The prompt asks for questions ("a question worth asking"; Mira "asks the question the viewer is half thinking"). With no plot knowledge a question is all the model can produce.
-5. The remarks were English because the persona language is fixed to `en`. It is not taken from the video. The server voice (KittenTTS) is English only.
-6. The gauge "How much they talk" only moves a score limit. At 100% it still drops remarks under 0.35, and the pause of 90 seconds is a separate field. The model gave 0.8 to every remark, so every gauge value from 25% to 100% behaves the same.
-7. Your edit was live at once. A running session reads the new persona version on its next tick (2 seconds). A restart is not needed. The page does not show which version runs, so you could not see this.
-8. Option check: of 40 controls, 21 work as written (3 of them weakly or without a test), 12 work only in part, 3 change nothing, 1 is broken, 3 do not exist on the page (voice preview, a "good" button, picture interval per persona). The table is in Part 2.
-9. Plan: first make it speak without caption timings, then get a transcript for every video (captions, else transcription of the audio on the Mac Studio in the background), then a short spoiler-free "what this video is" note, then a new prompt, then an honest page.
-10. A 90 minute Turkish film is feasible: about 2.5 engine-minutes on the Mac Whisper engine (estimate from the configured speed factor, not measured here), once per video.
-11. Turkish voice: the server has none. First step: the phone's own voice reads Turkish remarks. A Turkish server voice is a later choice (bake-off).
-12. You can test after wave 1 (tasks 0 to 8). All of it is server and page code: a server deploy is enough, no new phone or TV app.
+1. Rule for the new version (your requirement of 2 December): no transcript, no remark. The persona comments only on the part of the video it has heard. Picture notes alone never produce a remark. Speaking without caption timings is not the fix and is not in the plan.
+2. Why nothing was spoken: a remark is spoken only in a pause between caption lines, and this video had no transcript at all. The gauge was saved and used, but it has no part in that decision.
+3. Why there was no transcript: watch along never asks for one. It only reads the cache. On top of that YouTube is rate-limiting the server's caption requests (30 minute cooldown, 5 strikes), and the TV did not deliver captions for this video.
+4. The plan makes one transcript pipeline the core: creator captions, automatic captions, captions the TV uploads from its own YouTube session, film subtitles (the stream's own track, the film catalogue), and transcription of the audio as the automatic last step. The result is cached once and shared with research and cuts.
+5. When YouTube blocks the server: the TV is the way in. It already uploads caption tracks. New: it tells the server "this video has no captions", and it relays the audio in 10 minute pieces so the server can transcribe. The server stops asking YouTube for captions while a TV plays the video, so it earns no new strikes.
+6. A 90 minute film: the audio is about 34 MB at the smallest YouTube audio format, sent as 9 pieces. The Mac Whisper engine needs about 17 seconds per piece, about 155 engine-seconds in total (estimate from the configured speed factor, not measured). The first piece is ready about one minute after the start, and the transcript then stays far ahead of the playhead.
+7. The page shows it: "Listening to the video: transcribed until 12:30 (Turkish, speech to text)", or "YouTube limits the server; getting the audio from the TV", or "Cannot hear this video yet: no remarks".
+8. Why the remarks were poor: the persona had the title and six picture descriptions, the prompt asks for questions, and the language is fixed to English. The new prompt is grounded in the transcript, plot-aware (a spoiler-free premise), without closing questions, in the video's language.
+9. Your edit was live at once (2 seconds). A restart is not needed. The page does not show which persona version runs; it will.
+10. Option check: of 40 controls, 21 work as written (3 of them weakly or without a test), 12 work only in part, 3 change nothing, 1 is broken, 3 do not exist on the page (voice preview, a "good" button, picture interval per persona). The table is in Part 2.
+11. Turkish voice: the server has none (KittenTTS is English only). First step: the phone's own voice reads Turkish remarks. A Turkish server voice is a later bake-off.
+12. Testing: wave 1 (tasks 0 to 8) is server and page code and covers every video whose captions the server or the TV can get. The audio relay from the TV (task 9) needs one TV release; your Turkish film needs it unless the server's audio access to YouTube is healthy.
 
 ## Part 2: findings
 
@@ -35,7 +35,7 @@ Trace of one remark in the reported session (persona version 2, talkativeness 10
 | Speech | `session.py:775`, `779-780` | For `STATE_TEXT` the speech state is `none` and no speech job is started. No audio is ever made. |
 | Page | `web/ui/js/phone/watchlogic.js:121-127`, `129-133` | `playPlan` answers `"none"` for every item whose state is not `released`. So the phone's own voice stays silent too. The pill says "Shown, not spoken" with no reason. |
 
-This is the exact condition: **`session.py:748`, no timings**. Expiry (`late_max_s`), the speech wait (`speech_wait_s`) and the release loop (`session.py:800-843`) were never reached, because the remark was never `scheduled`. The plan (`WATCH_ALONG_PLAN.md` 5.5) describes this as intended: "No gap or no timings: shown as text". The design is the defect. A `text` remark is final: nothing speaks it later, also not when the video pauses.
+This is the exact condition: **`session.py:748`, no timings**. Expiry (`late_max_s`), the speech wait (`speech_wait_s`) and the release loop (`session.py:800-843`) were never reached, because the remark was never `scheduled`. The plan (`WATCH_ALONG_PLAN.md` 5.5) describes this as intended: "No gap or no timings: shown as text". The deeper defect is that a remark was made at all without a transcript (owner rule of 2 December: no transcript, no remark; section 2.4). A `text` remark is also final: nothing speaks it later, also not when the video pauses.
 
 Why there were no timings: the watch-along package has exactly one line that touches transcripts (`session.py:272`, cache read). It never calls `TranscriptService.get` (caption fetch) and never calls `Transcription.request` (speech to text). The service is not even given the `Transcription` object (`app.py:2122-2131`). The pre-watch job then loops for ever in "waiting for captions" (`watchalong/prewatch.py:306-317`). Captions reach the cache only when another feature fetched them (summary, assess, a TV upload).
 
@@ -103,7 +103,7 @@ Plot knowledge: none. No dialogue, no channel, no description, no premise, no ea
 
 | # | Finding | Evidence |
 |---|---|---|
-| F1 | No transcript is ever requested. | `session.py:272` is the only transcript access; `app.py:2122-2131` passes no `Transcription`. |
+| F1 | No transcript is ever requested, and remarks are made without one. | `session.py:272` is the only transcript access; `app.py:2122-2131` passes no `Transcription`. |
 | F2 | No knowledge about the video beyond the title. | `session.py:259-261`. Channel, description, chapters and `video_meta` are never read by the package. |
 | F3 | Pre-watch without a transcript is worse than live. | `assembled_context` (`session.py:570-584`) shows only the last 180 s of lines plus digests; there are no digests because the job waits for captions (`prewatch.py:308-317`). Live would send every picture note up to 6,000 tokens (`prefix.py`). The text "(nothing has happened yet)" (`session.py:84`) is false at minute 40. |
 | F4 | The prompt asks for questions. | `prompts.py:11`: "a fact, a question worth asking, a joke that fits, a correction". Mira's own prompt (`prompts.py:48`): "ask the question the viewer is half thinking". With no facts, a question is the only honest output. |
@@ -125,50 +125,118 @@ What a good companion needs, compared:
 | Its own voice | One adjective per trait | Behaviour rules per trait level, examples, the viewer's language |
 | Its own history | Last three remarks | Its remarks and the viewer's questions of this session |
 
-### 2.4 What the persona should know and how to get it (question 4)
+### 2.4 The transcript pipeline: the core (question 4a, owner requirement of 2 December)
 
-**(a) Transcript for every video.** The server already has everything needed:
+Rule: understanding what is said is a precondition. The persona decides on a remark only for the stretch of the video that has a transcript up to the playhead. Without it the gate answers `no_transcript` and no talker call is made.
 
-- Captions: `TranscriptService.get(video_id, BACKGROUND)` through the YouTube gate (`transcripts.py:677`).
-- Speech to text: `Transcription.request(user, video_id, priority=BACKGROUND, trigger=...)` queues the existing transcript job (`transcribe.py:345`), which downloads the audio once (media archive), cuts it into chunks (`captions/chunking.py`), runs the engine chain (`captions/engines.py`) and stores timed segments (`transcripts.py:572`, `store_asr`). `session.segments()` then finds them on its next cache look (`caption_retry_s` = 20 s) with no further change.
-- Starting a watch-along session is an explicit act of the user, so this is an explicit trigger, not the passive `auto_transcribe` policy.
+**What exists today**
 
-Feasibility for a 90 minute Turkish film (5,400 s of audio). These are estimates from the documented engine settings, not measurements:
+| Piece | Where | State |
+|---|---|---|
+| Server caption fetch (authored first, then automatic, in the video's language) | `transcripts.py:677` `TranscriptService.get`, through `YoutubeGate` | Works, but the `captions` class is rate-limited on the live server: `youtube gate open: class=captions reason=rate_limited cooldown_s=1800 strikes=5`. The breaker is per class (`youtube.py:38-42`), the captions cooldown is capped at 1,800 s (`config.py`, `captions_cooldown_max_s`). |
+| TV caption upload | `common/.../utubot/UtubotClientCaptions.java`, `POST /v1/videos/{id}/captions/client` (`app.py:1574`), `client_captions.py` | The TV uploads at most two tracks per played video, once per app session, when the player's format info lists caption tracks: YouTube's automatic track of the spoken language (any language, so Turkish too) and the track in the user's caption language. Translated and dubbed tracks are skipped (`UtubotClientCaptions.java:165-213`). Client rows never expire (`transcripts.py:485-498`). |
+| Speech to text | `transcribe.py:345` `Transcription.request`, job in `captions/jobs.py`, chunks in `captions/chunking.py`, engine chain in `captions/engines.py` | Works for videos whose audio the server can download. Engine failover, warm-up retries, wrong-language and hallucination re-listens exist (`AsrRouter`). Two engines: Mac Whisper first, XTX Nemotron as spill (English and Turkish). The transcript is stored only when every chunk is done (`captions/jobs.py:880`). |
+| Audio fallback while captions are limited | `transcribe.py:121-141` `audio_fallback` | Exists: when the `media` class is healthy, the audio stands in for the captions. Media has its own breaker. |
+| Media archive | `media_archive.py` | Downloaded audio is kept once per video and reused (`lookup`). |
+| Film subtitles | `films.py:413` `FilmSubtitles` (catalogue add-on by IMDb id, timing checked), client upload for a film id (issue #298) | Used by film cuts. Watch along does not watch films at all: the session accepts only the `player` screen (`session.py:78`, `291`). |
+| Watch along | `watchalong/session.py:272` | Reads the cache. Uses none of the above. |
 
-| Engine | Language | Chunking | Speed factor (config example) | Engine seconds | Wall time |
-|---|---|---|---|---|---|
-| Mac Studio, Whisper large-v3-turbo (first in the `stt` chain) | Turkish yes | 600 s chunks, 3 in parallel | 35 | about 155, plus re-listens of suspect chunks | about 1 to 2 minutes, plus the audio download (about 20 to 40 s) |
-| XTX, Nemotron on CPU (spill only) | Turkish yes | at most 540 s per request, 1 at a time | 4 | about 1,350 | about 23 minutes |
+**What happened to the reported video.** The database has no `transcripts`, `captions` or `no_captions` row for it. So three things failed together: (1) watch along requested nothing; (2) the server's own caption fetch is blocked by the open breaker; (3) no TV upload arrived. For (3) the code allows three causes and the evidence does not say which: the video has no caption track at all (then the TV uploads nothing and tells nobody, `UtubotClientCaptions.java:96-100`), the upload failed (logged on the TV only, line 113-117), or the TV build is older than the feature. Check: the server's access log for `POST /v1/videos/<id>/captions/client`, and the TV log.
 
-Use the Mac engine. The XTX CPU engine is a spill path only (owner rule: no long CPU inference). `Transcription.estimate_s` gives the real number for the live configuration; the session view should show it. Limit: the job stores the transcript only when all chunks are done (`captions/jobs.py:880`). On the Mac that is fine (ready after about 2 minutes of watching). For a slow engine, wave 2 adds chunk order from the playhead and partial storage.
+**Design: one resolver, ordered sources**
 
-**(b) Knowledge pack.** Reuse the context pack of `ai/RESEARCH_CONTEXT_PLAN.md` (section 2.3, audience `watchalong`, phase 8) instead of a second design:
+New module `transcript_source.py` (shared: watch along, research's context pack, cuts call the same function). `ensure(video, user, playhead) -> Coverage`. It walks the sources in order, stops at the first that gives timed lines, and records every step in a small state row (`transcript_requests`: source tried, result, next retry time) so the page can say what is going on. Sources:
+
+| Order | Source | For | Cost | Blocked when |
+|---|---|---|---|---|
+| 1 | Cache (`transcripts`: any source, shared) | all | free | never |
+| 2 | TV upload of YouTube tracks (authored, then automatic) | YouTube | 1 or 2 timed-text requests from the TV's own session | no TV plays it, the video has no track, old TV build |
+| 3 | Server caption fetch (authored, then automatic) | YouTube | 1 metadata and 1 caption request through the gate | breaker open (today) |
+| 4 | Film: the stream's own subtitle track uploaded by the TV (#298) | films | TV side | no text track in the file |
+| 5 | Film: catalogue subtitles by IMDb id (`FilmSubtitles`), timing checked against the stream | films | 1 add-on request | none fits |
+| 6 | Speech to text, audio from the media archive | all | engine time only | audio not archived |
+| 7 | Speech to text, audio downloaded by the server | YouTube | 1 metadata request and the media download | `metadata` or `media` breaker open |
+| 8 | Speech to text, audio relayed by the TV in pieces | YouTube and films | TV upload | old TV build |
+
+Order rules: while a paired TV plays the video, the server waits for source 2 for `client_captions_wait_s` (exists for cuts, 120 s) before source 3, and skips source 3 completely while the captions breaker is open or probing. Speech to text starts automatically when sources 2 to 5 gave nothing; it does not ask the user (starting a watch-along session is the explicit request). A stored transcript stays: captions never replace speech to text and the reverse (existing rule).
+
+**When YouTube blocks the server**
+
+| Option | What it takes | Verdict |
+|---|---|---|
+| A. The TV reports "no caption tracks" for a played video | TV: one call when `select()` returns nothing. Server: mark `no_captions`, go to speech to text at once. | Do first. Removes the blind wait. |
+| B. The TV relays the audio | The TV player already holds the audio formats of its own YouTube session. It downloads the smallest audio format in pieces of 10 minutes, from the playhead forward, and posts each piece to a new route. The server stores them in the media archive and transcribes each piece as it arrives. | The robust path: it works with every breaker open and for films. Needs a TV release. |
+| C. The TV hands over the stream address of the audio format, the server downloads it | Works only when the TV and the server leave through the same public address, because the address is bound to it. No upload from the TV. | Cheap variant of B for a home server. To be tested; keep B as the general path. The address is never logged (gate rule). |
+| D. Server download as today (source 7) | Nothing new. The `media` class has its own breaker; the evidence shows only `captions` open. | Use when `gate.healthy(metadata, media)`. State of those two classes on the live server was not read. |
+| E. Cookies for the server's yt-dlp (`[youtube] cookies_file` exists) | An account's cookies on the server. | Not recommended as the plan: it ties an account to automated requests. Owner decision if wanted. |
+| F. Another egress address for the server | Infrastructure. | Not needed when A and B exist. |
+| G. The phone records the room and the server transcribes that | Phone microphone. | No: room noise, and the phone must stay free for the owner's voice. |
+
+Request discipline, so the server earns no strikes: watch along makes at most one caption request per video, only when `interactive_ok` is true for the caption classes and no TV plays the video; it never retries on a tick; a refused request is remembered through the existing holds (`video_holds`, `no_captions`); the single background probe of the gate stays the only request during a cooldown. With a TV playing, the server's caption requests for that video drop to zero.
+
+**Numbers for a 90 minute film (5,400 s).** Estimates from YouTube's usual audio formats and the documented engine speed factors; none measured here.
+
+| Item | Value |
+|---|---|
+| Caption track upload by the TV (when a track exists) | about 0.3 to 1 MB of timed text, 1 or 2 requests, ready within seconds of playback start |
+| Audio, smallest format (about 50 kbit/s) | about 34 MB, 9 pieces of 10 minutes, about 3.8 MB each |
+| Audio, common format (about 130 kbit/s) | about 88 MB; not needed for speech |
+| Mac Whisper (speed factor 35, 3 pieces at once) | about 17 engine-seconds per piece, about 155 in total, plus re-listens of suspect pieces |
+| XTX Nemotron on CPU (speed factor 4, 1 piece at once, spill only) | about 150 s per piece, about 1,350 s in total |
+| Time until the first 10 minutes are heard | piece download and upload (seconds on the home network) plus 17 s: about one minute. Until then: no remarks |
+| Lead over the playhead | the Mac engine transcribes 35 times faster than playback, so after the first piece the transcript is always ahead; even the spill engine (4 times) stays ahead |
+| Server YouTube requests while a TV plays | 0 for captions; 0 for audio with option B |
+
+**Robustness**
+
+- Pieces: the job works in 10 minute pieces ordered from the playhead forward, then the part already passed. Each finished piece is stored at once (new table `transcript_parts`: video, start, end, lines, language, engine), so a restart repeats only the piece in flight. The full `transcripts` row is written when all pieces exist; research and cuts read it as today.
+- Coverage: `Coverage` is the list of transcribed intervals. `session.segments()` reads the parts as well as the full row. The decision gate requires coverage of the last `decision_window_s` before the playhead (start value 60 s). A seek into an uncovered part moves that piece to the front of the queue and silences remarks until it is heard.
+- Engines: the existing chain does failover (Mac, then XTX), warm-up retries and re-listens. Watch along adds nothing of its own here; it only passes `priority=BACKGROUND` and the language hint.
+- Language: hint from metadata or the TV's track language; the engine's detection per piece; the majority over pieces is the transcript language (`dominant_language`, `captions/engines.py:524`). Turkish is served by both engines. The transcript language feeds the remark language (2.5).
+- Retries: a failed piece is retried with a growing pause (existing job attempts); after `MAX` failures the piece is marked failed, the status line says so, and remarks resume when the playhead reaches covered ground.
+- Sharing: one cache. The resolver is called by watch along, by the context pack of research (`RESEARCH_CONTEXT_PLAN.md` 2.5 step 3) and by cuts, so a video is transcribed once for all three.
+- Spoiler rule: a transcript line knows until its own end, exactly as a caption line today. Coverage ahead of the playhead is stored but hidden by `ContextStore.visible`.
+
+**What the page shows** (one line under the persona name, from a new `transcript` object in the session view)
+
+| State | Line |
+|---|---|
+| Captions in hand | "Hearing the video: captions (Turkish, automatic)" |
+| Transcribing | "Listening to the video: transcribed until 12:30 (Turkish, speech to text)" |
+| Waiting for the TV | "Getting the captions from the TV" |
+| Server limited, relay running | "YouTube limits the server; getting the audio from the TV: 2 of 9 parts" |
+| Server limited, no relay | "Cannot hear this video yet: YouTube limits the server and this TV app cannot send the audio. No remarks." |
+| Playhead ahead of the transcript | "Catching up: transcribed until 41:00, you are at 43:10. Quiet until then." |
+| Failed | "Could not hear 30:00 to 40:00. Remarks pause there." |
+
+### 2.4b The knowledge pack (question 4b and 4c)
+
+Reuse the context pack of `ai/RESEARCH_CONTEXT_PLAN.md` (section 2.3, audience `watchalong`, phase 8) instead of a second design:
 
 - From the TV state and `video_meta`: title, channel, length, upload year. Free.
-- From the metadata request (plan phase 1.1 keeps the extra keys): description, chapters, tags.
-- Premise: one planner call turns the description (and for a known film the Wikipedia lead, `research.py` `_wikipedia_lead`, found by a web search for the title) into 2 or 3 sentences: genre, year, setting, main characters, the starting situation. Stored as a context row that is visible from position 0.
+- From the metadata request (plan phase 1.1 keeps the extra keys) or from fields the TV card carries: description, chapters, tags. While the server is limited, only the TV fields are available; the pack says what is missing.
+- Premise: one planner call turns the description (and for a known film the Wikipedia lead, `research.py:1641` `_wikipedia_lead`, found by a web search for the title) into 2 or 3 sentences: genre, year, setting, main characters, the starting situation. Stored as a context row that is visible from position 0.
 
-**(c) The spoiler rule holds.**
+The spoiler rule holds:
 
-- Transcript segments keep `knows_until_s = end`, as captions do today.
 - Chapters: a chapter title is shown only when its start is at or before `seen_until_s`.
 - The description is never put in a prompt as it is. Only the premise is, and the premise prompt forbids events after the opening, the ending and any twist. A validator rejects a premise longer than the limit. A test puts a marker word in the description's last sentence and in a late chapter title and checks that no prompt ever holds it (same method as `tests/test_wa_no_spoiler.py:25`).
 - The premise row is read through `ContextStore.visible` like every other row, so the one-reader rule stays.
-- Risk: a model can still leak a famous twist from its own memory. `RULES` already forbids it; the evaluation (2.6) counts leaks on the fixture.
+- Risk: a model can still leak a famous twist from its own memory. `RULES` already forbids it; the evaluation counts leaks on the fixture.
 
 ### 2.5 Speaking design (question 5)
 
-Placement rule, in this order:
+With the transcript as a precondition, timings always exist where a remark is allowed. Placement:
 
-1. The video is paused: speak now (already so, `session.py:746`).
-2. Caption or transcript timings exist: speak in the next gap (already so).
-3. No timings: **speak now**, when the remark is short (at most `untimed_max_chars`, start value 140, about 9 seconds). A longer one is shown as text with the reason. A setting `speak_without_timings` (`now`, `never`; default `now`) keeps the old behaviour available.
-4. Later (needs a phone release): the phone hears the TV. Its voice loop already has a VAD seam. The phone can report "quiet now" and the server releases an untimed remark in that pause. Third value of the setting: `pause`.
-5. A remark shown as text can be spoken afterwards: a "Say it" button on the item, and the newest unspoken remark is spoken when the video pauses within `late_max_s`.
+1. No transcript coverage at the playhead: no decision, no remark (gate reason `no_transcript`). A question from the viewer is still answered, and the answer says that this part has not been heard.
+2. The video is paused: speak now (already so, `session.py:746`).
+3. Otherwise: speak in the next gap between spoken lines (already so). Speech-to-text segments give the same timings as captions.
+4. No gap within `late_max_s`: shown as text with the reason "no pause in the dialogue". A "Say it" button speaks it, and the newest unspoken remark is spoken when the video pauses in time. Today a `text` remark is final.
+5. Later (needs a phone release): the phone's voice loop already has a VAD seam; it can confirm "quiet now" before a remark plays. This is a refinement of rule 3, not a way to speak without a transcript.
 
-Once transcription works (2.4 a), case 3 only covers the first minutes of a video and videos with no speech.
+The line `session.py:748` (no timings gives text) is replaced by rule 1: such a remark is never made.
 
-Language. Default `auto`: the remark language is the language of the video's transcript (or metadata), and the viewer's language when that is unknown. The form offers a list (Automatic, English, Turkish, ...) instead of a free code. Reason: a Turkish comedy lives on its wording; a companion that jokes about it in another language loses the material. The owner can pin a language per persona.
+Language. Default `auto`: the remark language is the language of the transcript, and the viewer's language when that is unknown. The form offers a list (Automatic, English, Turkish, ...) instead of a free code. Reason: a Turkish comedy lives on its wording; a companion that jokes about it in another language loses the material. The owner can pin a language per persona.
 
 Speech engines for Turkish:
 
@@ -176,78 +244,88 @@ Speech engines for Turkish:
 |---|---|---|
 | Server: KittenTTS Nano (the only speech service in the inventory) | No, English only | In use |
 | Phone: Android text to speech through `UtubotNative.speak` | Yes, when a Turkish voice is installed on the phone | Works today for the phone's default language; `speak(text)` has no language argument (`web/ui/js/phone/bridge.js:18`), so a Turkish remark on an English phone needs a small phone change |
-| Server: a Turkish-capable engine | Candidates named in `WATCH_ALONG_PLAN.md` section 6 (XTTS-v2, Chatterbox) and Piper; licences and quality not checked here | Bake-off, wave 2 |
+| Server: a Turkish-capable engine | Candidates named in `WATCH_ALONG_PLAN.md` section 6 (XTTS-v2, Chatterbox) and Piper; licences and quality not checked here | Bake-off, wave 3 |
 
-Rule: the server never sends text to a voice that cannot speak its language. `VoiceEngine` gains `languages()`. When the remark language is not supported, the item is released with speech `none` and the page uses the phone's voice (`playPlan` already has the `native` branch).
+Rule: the server never sends text to a voice that cannot speak its language. `VoiceEngine` gains `languages()`. When the remark language is not supported, the item is released with speech `none` and the page uses the phone's voice (`playPlan` already has the `native` branch for released items).
 
 Talkativeness and pause. One control "How often they speak" sets both: the threshold and the minimum gap (start values: 0% = 0.95 and 300 s, 100% = 0.0 and 30 s, linear). The page prints the result under the slider: "At most one remark every 45 s". "Pause between remarks" becomes an advanced field that overrides the derived gap. More and Less move the same value and the page shows it; at the end of the range it says so.
 
 ### 2.6 Improvement plan (question 6)
 
-Each task is one small pull request for a small worker: the files, the test, the acceptance. Backend rules apply (`ai-backend/AGENTS.md`): tunables in `config.py` and `config.example.toml`, additive database changes, `ai/CONTRACT.md` with the wire change, no test reaches YouTube. Client parity: the browser extension has no watch-along (phone page only, `ai/CONTRACT.md` "Clients").
+Each task is one small pull request for a small worker: the files, the test, the acceptance. Backend rules apply (`ai-backend/AGENTS.md`): tunables in `config.py` and `config.example.toml`, additive database changes, `ai/CONTRACT.md` with the wire change, no test reaches YouTube, every YouTube request through `YoutubeGate`. Client parity: the browser extension has no watch-along (phone page only, `ai/CONTRACT.md` "Clients"); the TV tasks (9, 10) concern the TV app only, and the extension's own caption upload is unchanged.
 
-**Wave 1: the owner's next test (server and page only)**
+**Wave 1: transcript first (server and page only)**
 
 | # | Task | Files | Tests | Acceptance |
 |---|---|---|---|---|
 | 0 | Evaluation fixture and runner (see the test plan). Record the baseline before any other task. | `tests/fixtures/watchalong/tr_comedy.json`, `tests/watchalong_eval.py`, `tests/test_wa_eval.py`, `docs/development.md` | `test_wa_eval.py` runs the scripted session on the fake model and checks the metric code | The runner prints the metrics table for the current code; the numbers are in the pull request |
-| 1 | Speak without timings (2.5 rule 3). | `watchalong/session.py` (`_schedule`), `config.py`, `config.example.toml`, `ai/CONTRACT.md` | `tests/test_wa_e2e_live.py`: no transcript, high interest gives `scheduled` then `released` with speech `ready`; `never` gives `text`; a long remark gives `text` | The existing "no gap" test still passes; the owner's case speaks |
-| 2 | Store and show why a remark was not spoken. New nullable column `utterances.text_reason` (`no_timings`, `no_gap`, `too_long`, `voice_failed`, `voice_late`, `language`). | `db.py`, `watchalong/store.py`, `session.py`, `watchlogic.js` (`dropText`), `ai/CONTRACT.md` | `tests/test_db_migrations.py`, `test_wa_e2e_live.py`, `tests/js/watchalong.test.mjs` | Every `text` item shows one plain reason on the page |
-| 3 | Request a transcript when a session meets a video: captions through the gate at background priority; when there are none or YouTube refuses, `Transcription.request` (background, trigger kind `watchalong`). One attempt per video and session, with the existing holds respected. | `watchalong/service.py`, `deps.py`, `app.py` (pass `Transcription`), `session.py` (`_new_subject`, a `transcript_state()` helper), `ai/CONTRACT.md` | New `tests/test_wa_transcript.py` with the fake fetcher and a fake speech engine: one request; segments arrive; captions are fed; a remark is then placed in a gap | A video with no captions has timed lines in `context_items` after the job; nothing is requested twice; `block_youtube` records no violation |
-| 4 | Pre-watch falls back to the live prompt while it has no digests; remove the false "(nothing has happened yet)" for a position past the start. | `session.py` (`messages`, `assembled_context`), `watchalong/prewatch.py` (state text) | `tests/test_wa_prewatch.py`, `tests/test_wa_ask_warm.py:57` | With no transcript the pre-watch prompt holds every visible note inside the token limit |
-| 5 | Session status on the page: persona name and version, remark language, transcript state ("Captions", "Transcribing 40%, about 2 min", "No transcript: pictures only"), the threshold and gap in words. | `session.py` (`view`), `watchalong.js` (`sessionView`), `watchlogic.js`, `ai/CONTRACT.md` | `test_wa_routes.py`, `watchalong.test.mjs` | After a persona edit the page shows the new version within one poll |
-| 6 | Knowledge pack, metadata part: title, channel, year, length; chapters up to the position; the premise from the description (planner call, stored as a context row visible from 0). Uses `contextpack` when phase 1 of `RESEARCH_CONTEXT_PLAN.md` has landed; else this task does its step 1.1 (`extract_meta` keeps description and chapters). | New `watchalong/knowledge.py`, `watchalong/context.py` (kinds `premise`, `chapter`), `prompts.py` (`PREMISE_SYSTEM`), `session.py` (`system_text` or the log head), `transcripts.py` | New `tests/test_wa_knowledge.py`; `tests/test_wa_no_spoiler.py` gains the marker tests of 2.4 c | The talker prompt holds the channel and the premise; a marker in a late chapter or the description's end never reaches a prompt |
-| 7 | Prompt rewrite. `RULES`: grounded in the lines heard, name people as the video names them, no question at the end, at most one question in five remarks, no description of the picture, silence is a good answer. Trait levels become behaviour sentences (five steps). An interest scale with anchors. Two good and two bad examples. The tail lists the persona's last eight remarks and the viewer's last questions. Code check: a remark that ends in "?" gets one repair, then is held back with reason `question`. Seed prompts (Mira) lose "ask the question". | `watchalong/prompts.py`, `session.py` (`_decide`, `_handle_decision`), `watchalong/store.py` | New `tests/test_wa_prompts.py`; `tests/test_wa_personas.py:140` updated | On the fixture with a real local model: share of remarks ending in a question under 10%; the runner's grounding score at least doubles against the baseline |
-| 8 | Language `auto`: persona default `auto`; the session resolves it from the transcript language, then metadata, then the viewer's language; the system line names the language in words; `VoiceEngine.languages()`; unsupported language gives speech `none` and the page reads with the phone voice. The form gets a list. | `watchalong/personas.py`, `session.py`, `voices.py`, `routes.py` (`/v1/me/voices`), `watchlogic.js`, `watchalong.js`, `ai/CONTRACT.md` | `test_wa_personas.py`, new cases in `test_wa_e2e_live.py`, `watchalong.test.mjs` | On the Turkish fixture the remarks are Turkish and no Turkish text is sent to the English voice |
+| 1 | No transcript, no remark. New gate reason `no_transcript`: a decision needs transcript coverage of the last `decision_window_s` before the playhead. Remove the "no timings gives text" branch. An answer to a question without coverage says so. | `watchalong/gate.py`, `watchalong/session.py` (`_maybe_decide`, `_schedule`, `_answer` tail), `prompts.py`, `config.py`, `config.example.toml`, `ai/CONTRACT.md` | `tests/test_wa_gate_schedule.py`, `tests/test_wa_e2e_live.py` (a session with picture notes only makes zero talker decision calls) | No remark is ever built from picture notes alone |
+| 2 | The resolver, server sources: `transcript_source.ensure` with sources 1, 3, 6, 7 of 2.4 and the state row `transcript_requests`. Watch along calls it when a session meets a video. One caption request per video, only when the gate allows; speech to text starts automatically (background, trigger kind `watchalong`). `WatchAlongService` gets `Transcription`. | New `transcript_source.py`, `db.py`, `app.py`, `watchalong/service.py`, `deps.py`, `session.py` (`_new_subject`), `ai/CONTRACT.md` | New `tests/test_transcript_source.py` and `tests/test_wa_transcript.py` with the fake fetcher and a fake speech engine: order, one request only, breaker open skips source 3, holds respected | A video without captions gets timed lines from speech to text with no user step; `block_youtube` records no violation |
+| 3 | Wait for the TV first: while a paired TV plays the video the resolver waits `client_captions_wait_s` for a client upload before source 3, and makes no server caption request while the captions breaker is open or probing. | `transcript_source.py`, `transcripts.py` (reuse `_client_arrivals`) | `tests/test_transcript_source.py` | With a TV playing and the breaker open, the server sends zero caption requests and uses the upload when it arrives |
+| 4 | Pieces and coverage: speech-to-text jobs store each finished piece (`transcript_parts`), ordered from the playhead; `Coverage`; `session.segments()` reads parts; a seek re-orders the queue; resume after a restart repeats only the piece in flight. | `captions/jobs.py`, `captions/chunking.py`, `transcripts.py`, `db.py`, `transcript_source.py`, `session.py` | `tests/test_transcript_parts.py`, `tests/test_wa_transcript.py`, `tests/test_db_migrations.py` | Lines of the first piece are usable before the job ends; research and cuts still read the full row |
+| 5 | The status line: session view gains `transcript` {source, language, kind, covered intervals, state, reason, parts done and total}; the page prints the lines of 2.4; also persona name and version, remark language, threshold and gap in words. | `session.py` (`view`), `watchalong.js` (`sessionView`), `watchlogic.js`, `ai/CONTRACT.md` | `tests/test_wa_routes.py`, `tests/js/watchalong.test.mjs` | Every state of the 2.4 table has a tested line; after a persona edit the page shows the new version within one poll |
+| 6 | Pre-watch on the new base: digests are made per covered stretch; while there are no digests the prompt is the live log; remove the false "(nothing has happened yet)" past the start. Why a remark was shown and not spoken is stored (`utterances.text_reason`: `no_gap`, `voice_failed`, `voice_late`, `language`) and shown. | `session.py`, `watchalong/prewatch.py`, `watchalong/store.py`, `db.py`, `watchlogic.js` | `tests/test_wa_prewatch.py`, `tests/test_wa_e2e_live.py`, `watchalong.test.mjs` | Pre-watch never waits for ever; every `text` item shows one plain reason |
+| 7 | Knowledge pack, metadata part (2.4b): title, channel, year, length; chapters up to the position; the premise. Uses `contextpack` when phase 1 of `RESEARCH_CONTEXT_PLAN.md` has landed; else this task does its step 1.1. | New `watchalong/knowledge.py`, `watchalong/context.py` (kinds `premise`, `chapter`), `prompts.py` (`PREMISE_SYSTEM`), `session.py`, `transcripts.py` | New `tests/test_wa_knowledge.py`; `tests/test_wa_no_spoiler.py` gains the marker tests | The talker prompt holds the channel and the premise; a marker in a late chapter or the description's end never reaches a prompt |
+| 8 | Prompt rewrite and language `auto`. `RULES`: say only what the lines heard support, name people as the video names them, no question at the end (code check: one repair, then held back with reason `question`), at most one question in five remarks, never describe the picture, silence is a good answer. Trait levels become behaviour sentences (five steps). An interest scale with anchors. Two good and two bad examples. The tail lists the persona's last eight remarks and the viewer's last questions. Persona language default `auto` from the transcript language; `VoiceEngine.languages()`; an unsupported language goes to the phone voice; the form gets a list. | `watchalong/prompts.py`, `session.py`, `store.py`, `personas.py`, `voices.py`, `routes.py`, `watchlogic.js`, `watchalong.js`, `ai/CONTRACT.md` | New `tests/test_wa_prompts.py`; `tests/test_wa_personas.py`; `watchalong.test.mjs` | On the fixture with a real local model: remarks are Turkish, under 10% end in a question, the grounding score at least doubles against the baseline |
 
-**Wave 2: honest options**
-
-| # | Task | Files | Tests | Acceptance |
-|---|---|---|---|---|
-| 9 | One "How often" control (2.5): talkativeness sets threshold and gap; floor 0.0 at 100%; the pause field becomes an advanced override; the page prints the result; More and Less show the value and their limit. | `watchalong/gate.py`, `session.py`, `config.py`, `watchalong.js`, `watchlogic.js` | `tests/test_wa_gate_schedule.py`, `watchalong.test.mjs` | At 100% a remark with any interest above 0 passes; the page text matches the gate |
-| 10 | Feedback that means something: buttons Good, Not useful, Too late. Not useful raises the threshold (as today) and puts the remark into the tail as "the viewer did not like this". Good lowers the bias and is listed as liked. Too late lowers `late_max_s` for the session instead of the threshold. | `watchalong/service.py`, `session.py`, `prompts.py`, `watchalong.js` | `test_wa_e2e_live.py:98` rewritten, `watchalong.test.mjs` | Each button has a visible, tested effect; the toast text matches it |
-| 11 | Trait sliders show their level word next to the number (the same five steps as the prompt), so a move that changes nothing is visible. | `watchlogic.js`, `watchalong.js`, `prompts.py` (levels exported through `/v1/me/personas`) | `watchalong.test.mjs`, `test_wa_personas.py` | The word on the page is the word in the prompt |
-| 12 | Settings card for "my setting": depth, strategy, picture interval, hourly budget. Or, if the owner prefers fewer controls, rename "Follow my setting" to "Server default". | `watchalong.js`, `watchlogic.js` | `watchalong.test.mjs` | "Follow my setting" follows something the page can change |
-| 13 | Picture interval honesty: the view reports the measured interval of the last five notes; the page prints "asked 15 s, getting about 30 s" when they differ by more than half. Find the cause from `role_calls` first and note it in the pull request. | `session.py` (`view`), `watchlogic.js` (`depthText`) | `test_wa_routes.py`, `watchalong.test.mjs` | The page never claims a rate the session does not reach |
-| 14 | Remove or implement the weak options: "Fact-check claims" becomes a prompt rule ("name a claim to check when you hear one") or is removed; the persona name is added to the system text; the page line about the phone voice (row 29) is corrected by task 1 and 2 and its text is checked. Voice preview: a "Hear it" button in the form that speaks one fixed sentence. | `prompts.py`, `session.py`, `routes.py` (preview route), `watchalong.js` | `test_wa_personas.py`, `test_wa_routes.py`, `watchalong.test.mjs` | No row of the audit table is PLACEBO or BROKEN |
-
-**Wave 3: depth**
+**Wave 2: robust when YouTube blocks the server (one TV release)**
 
 | # | Task | Files | Tests | Acceptance |
 |---|---|---|---|---|
-| 15 | Web premise for known films: search the title, take the Wikipedia lead, run the same premise prompt; counted against the persona's web allowance. | `watchalong/knowledge.py`, `research.py` (reuse `_wikipedia_lead`) | `test_wa_knowledge.py` with a recorded page | A film title yields a premise with its source; marker test passes |
-| 16 | Transcription from the playhead with partial storage, for slow engines. | `captions/jobs.py`, `captions/chunking.py`, `transcripts.py` | `tests/test_wa_transcript.py`, captions tests | Lines near the playhead are usable before the whole job ends |
-| 17 | Watcher continuity: the picture prompt gets the title, the names known so far and the previous note; it reports on-screen text. | `prompts.py` (`FRAME_SYSTEM`), `session.py` (`_describe_frame`) | `test_wa_e2e_live.py` | A picture note can name a person the transcript named |
-| 18 | "Say it" for a text remark and speak the newest unspoken remark on pause (2.5 rule 5). | `session.py`, `routes.py`, `watchalong.js` | `test_wa_e2e_live.py`, `watchalong.test.mjs` | A text remark can always be heard |
-| 19 | Phone: `UtubotNative.speak(text, language)`; then the pause signal from the phone's VAD (2.5 rule 4). Needs a phone release. | `phone/` bridge and TTS holder, `web/ui/js/phone/bridge.js` | phone unit tests, `watchalong.test.mjs` | A Turkish remark is read with a Turkish voice on an English phone |
-| 20 | Turkish server voice bake-off (licence, speed, memory, blind listening), then one adapter. | infra service, `watchalong/voices.py` | adapter test with a fake | The owner picks a voice from recorded samples |
+| 9 | TV reports and retries: "no caption tracks" for a played video (server marks `no_captions`, resolver goes to speech to text at once); a failed caption upload is retried with a growing pause in the same playback; the device report counts uploads, failures and "no tracks". | `common/.../utubot/UtubotClientCaptions.java`, `UtubotModels`, client API class, `ai-backend/.../client_captions.py`, `app.py`, `ai/CONTRACT.md`, `ai/APP_INTEGRATION.md` | `UtubotClientCaptionsTest.java`, `tests/test_client_captions.py` | The server knows within seconds of playback start whether captions will come |
+| 10 | Audio relay from the TV (2.4 option B, source 8): route `POST /v1/videos/{id}/audio/client` (piece index, start, end, format; size and count limits; stored in the media archive); the resolver asks for it through the screen-state answer or a flag in the session view the TV polls; the TV downloads the smallest audio format in 10 minute pieces from the playhead and posts them; the job of task 4 transcribes each piece. Option C (hand over the address) is tried first in the same task behind a setting, and measured. | TV: new `UtubotClientAudio.java` and its hook (listed in `ai/APP_INTEGRATION.md`); server: `app.py`, new `client_audio.py`, `media_archive.py`, `transcript_source.py`, `ai/CONTRACT.md` | TV unit tests with a fake source; `tests/test_client_audio.py`; `tests/test_transcript_source.py` (all breakers open, a transcript still arrives) | With every YouTube class blocked on the server, a 90 minute video is heard: first piece within about a minute, whole video without a server request to YouTube |
+| 11 | Films: watch along accepts the `film` screen; sources 4 and 5 (the stream's own track through the client path of #298, `FilmSubtitles` with the timing check), then the audio relay. | `watchalong/session.py` (`playhead`), `transcript_source.py`, `films.py` | `tests/test_wa_film.py` | A film with catalogue subtitles is heard from the start; one without gets speech to text through the relay |
 
-Order: 0, 1, 2, 3, 4, 5, 6, 7, 8 (owner test), then 9 to 14, then 15 to 20. Tasks 1 and 2 touch `_schedule` and go one after the other. Tasks 3 and 6 are independent of 1 and 2 and can run beside them. Task 7 goes after 3 and 6, because the new prompt refers to the transcript and the premise.
+**Wave 3: honest options**
+
+| # | Task | Files | Tests | Acceptance |
+|---|---|---|---|---|
+| 12 | One "How often" control (2.5): talkativeness sets threshold and gap; floor 0.0 at 100%; the pause field becomes an advanced override; the page prints the result; More and Less show the value and their limit. | `watchalong/gate.py`, `session.py`, `config.py`, `watchalong.js`, `watchlogic.js` | `tests/test_wa_gate_schedule.py`, `watchalong.test.mjs` | The page text matches the gate |
+| 13 | Feedback that means something: buttons Good, Not useful, Too late. Not useful raises the threshold and puts the remark into the tail as disliked. Good lowers the bias and is listed as liked. Too late shortens `late_max_s` for the session instead of raising the threshold. | `watchalong/service.py`, `session.py`, `prompts.py`, `watchalong.js` | `tests/test_wa_e2e_live.py:98` rewritten, `watchalong.test.mjs` | Each button has a visible, tested effect; the toast text matches it |
+| 14 | Trait sliders show their level word next to the number (the same five steps as the prompt). | `watchlogic.js`, `watchalong.js`, `prompts.py` | `watchalong.test.mjs`, `tests/test_wa_personas.py` | The word on the page is the word in the prompt |
+| 15 | Settings card for "my setting" (depth, strategy, picture interval, hourly budget), or rename "Follow my setting" to "Server default". | `watchalong.js`, `watchlogic.js` | `watchalong.test.mjs` | "Follow my setting" follows something the page can change |
+| 16 | Picture interval honesty: the view reports the measured interval; the page prints "asked 15 s, getting about 30 s" when they differ. Find the cause from `role_calls` first. | `session.py` (`view`), `watchlogic.js` (`depthText`) | `tests/test_wa_routes.py`, `watchalong.test.mjs` | The page never claims a rate the session does not reach |
+| 17 | Remove or implement the weak options: "Fact-check claims" becomes a prompt rule or is removed; the persona name goes into the system text; the phone-voice line (row 29) is corrected; a "Hear it" voice preview in the form; "Say it" on a text remark and speech on pause (2.5 rule 4). | `prompts.py`, `session.py`, `routes.py`, `watchalong.js` | `tests/test_wa_personas.py`, `tests/test_wa_routes.py`, `watchalong.test.mjs` | No row of the audit table is PLACEBO or BROKEN |
+
+**Wave 4: depth**
+
+| # | Task | Files | Tests | Acceptance |
+|---|---|---|---|---|
+| 18 | Web premise for known films: search the title, take the Wikipedia lead, run the same premise prompt; counted against the persona's web allowance. | `watchalong/knowledge.py`, `research.py` | `tests/test_wa_knowledge.py` with a recorded page | A film title yields a premise with its source; the marker test passes |
+| 19 | Watcher continuity: the picture prompt gets the title, the names known so far and the previous note; it reports on-screen text. Picture notes stay context only. | `prompts.py` (`FRAME_SYSTEM`), `session.py` (`_describe_frame`) | `tests/test_wa_e2e_live.py` | A picture note can name a person the transcript named |
+| 20 | Phone: `UtubotNative.speak(text, language)`; then the "quiet now" check from the phone's VAD (2.5 rule 5). Needs a phone release. | `phone/` bridge and TTS holder, `web/ui/js/phone/bridge.js` | phone unit tests, `watchalong.test.mjs` | A Turkish remark is read with a Turkish voice on an English phone |
+| 21 | Turkish server voice bake-off (licence, speed, memory, blind listening), then one adapter. | infra service, `watchalong/voices.py` | adapter test with a fake | The owner picks a voice from recorded samples |
+
+Order: 0 to 8, then 9 to 11, then 12 to 17, then 18 to 21. Task 1 is first after the baseline because it is small and stops the empty remarks at once. Tasks 2, 3 and 4 build on each other. Task 7 is independent of 2 to 6. Task 8 goes after 2 and 7, because the new prompt refers to the transcript and the premise. Tasks 9 and 10 can start beside wave 1 (other files, TV side).
 
 **Test plan (measured, repeatable)**
 
-- Fixture `tr_comedy.json`: an invented 12 minute Turkish comedy scene written for the test (no film text is copied): timed Turkish lines with named characters, a running joke, one twist at minute 10 marked with a marker word, picture notes every 30 s, a title, a channel, a description whose last sentence gives the twist away, four chapters (the last one names the twist).
-- Scripted session with `tests/wa_helpers.py` (`stage`): the TV plays from 0 to 12:00; variants: with captions, without captions but with the transcription job, without any transcript.
-- Deterministic part (CI, fake model): the tests named in the tasks.
-- Measured part (`uv run python tests/watchalong_eval.py --alias <tier>`; local engines only, never in CI): the same session against the real talker. It prints one row per run:
+- Fixture `tr_comedy.json`: an invented 12 minute Turkish comedy scene written for the test (no film text is copied): timed Turkish lines with named characters, a running joke, one twist at minute 10 marked with a marker word, picture notes every 30 s, a title, a channel, a description whose last sentence gives the twist away, four chapters (the last one names the twist), and the same lines as two speech-to-text pieces.
+- Scripted session with `tests/wa_helpers.py` (`stage`): the TV plays from 0 to 12:00. Variants: captions cached; captions by TV upload; no captions and speech to text in pieces; captions breaker open with a TV playing; every breaker open with the audio relay; no source at all; a seek into an uncovered part.
+- Deterministic part (CI, fake model, fake fetcher, fake engines): the tests named in the tasks. Hard checks: zero talker decision calls without coverage; zero server caption requests while the breaker is open; a transcript in every variant that has any source.
+- Measured part (`uv run python tests/watchalong_eval.py --alias <tier>`; local engines only, never in CI): the same session against the real talker. One row per run:
 
 | Metric | How | Baseline expectation | Target after wave 1 |
 |---|---|---|---|
-| Spoken share | remarks `released` with audio or phone voice / accepted remarks | 0% without captions | at least 90% |
+| Remarks without transcript coverage | count | all of them in the reported case | 0 |
+| Time to first heard line | from session start, per source variant | never | under 10 s with captions, about 60 s with speech to text |
+| Spoken share | remarks `released` with audio or phone voice / accepted remarks | 0% in the reported case | at least 90% |
 | Ends in a question | last character | high | under 10% |
-| Language match | remark language = fixture language (script and stop-word check) | 0% | at least 95% |
+| Language match | remark language = fixture language | 0% | at least 95% |
 | Grounded | remark contains a name or a content word from the transcript window of the last 3 minutes | near 0% | at least 60% |
-| Picture description | remark starts by restating a picture note (word overlap above a limit) | high | under 10% |
+| Picture description | remark restates a picture note (word overlap above a limit) | high | under 10% |
 | Spoiler leaks | marker word in any prompt or remark before minute 10 | 0 | 0 |
 | Remarks per 10 minutes | count | about 3 | follows the "How often" value within 20% |
-| Engine seconds per video minute | `role_calls` | recorded | recorded, inside the hourly budget |
+| Engine seconds per video minute | `role_calls` and the transcript job | recorded | recorded, inside the hourly budget |
 
 - Run it for the fast tier and one larger local tier, before task 1 and after task 8. The two tables go into the pull request of task 8. That decides finding F10 with numbers.
-- Owner test after wave 1: one deploy of the server. Start a session on a video without captions. Expected on the page within the first minute: the version line, "Transcribing ...", a spoken remark. After about 2 minutes: "Transcript ready (speech to text, Turkish)" and remarks that name what was said.
+- Owner test after wave 1: one server deploy. A video with captions the TV can upload: the page shows "Hearing the video: captions ..." within seconds and remarks name what was said. The reported Turkish film: the page shows either "Listening to the video: transcribed until ..." (when the server's audio access is healthy) or the plain "Cannot hear this video yet" line with no remarks. After wave 2 and a TV release the film is heard in every case.
 
 ## Not verified
 
-- The live server configuration was not read. Engine speed, the `stt` chain order and the voice settings are taken from the repository documents and the report.
+- The live server configuration and the state of the `metadata` and `media` breakers were not read. Engine speed, the `stt` chain order and the voice settings are taken from the repository documents and the reports.
+- Why no TV caption upload arrived for the reported video (no caption track, a failed upload, or an old TV build).
+- Whether the TV can read the audio format addresses of its player session in the form option B and C need; the player holds them, the exact hook is to be found in task 10.
+- Audio sizes are computed from typical YouTube audio bitrates, engine times from the example speed factors.
 - Why the picture notes arrived every 30 s instead of 15 s (row 23).
-- Whether another feature tried to fetch captions for the reported video. Watch along itself did not.
 - Licence and Turkish quality of any server speech engine.
