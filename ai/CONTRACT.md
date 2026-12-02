@@ -970,7 +970,7 @@ and `GET /v1/me` features carries `"speech": false`.
 - `200 -> {"text":"<transcribed text>"}`. The text is returned as it came; the phone puts it in
   the description box and keeps it editable, never sending it itself.
 - Plain errors: `"Speech service is busy, try again or type it."` (`429`/`503`/`504` upstream,
-  timeouts, and transport failures such as modelgate being unreachable), `"Speech could not be
+  timeouts, and transport failures such as modelgate being unreachable), `422 {"error":"no_speech"}` (silent, too short or filler-only audio; the TV shows the empty-recording message and its "Record again" action, it is not retried), `"Speech could not be
   transcribed, try again or type it."` (other upstream refusals), `"The recording was empty; try
   again or type it."` (empty upload, `400`), `"The recording is too long or too large; try again
   or type it."` (upstream `413`).
