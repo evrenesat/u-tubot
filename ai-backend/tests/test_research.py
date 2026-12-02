@@ -1146,8 +1146,9 @@ async def test_questions_about_one_video_share_a_session_and_other_subjects_get_
     env, world
 ):
     ids = []
+    _, client = await tv(env)
     for state, q in ((VIDEO_A, "one"), (VIDEO_A, "two"), (VIDEO_B, "three"), (BROWSE, "four")):
-        await with_tv(env, state)
+        await client.post("/v1/device/screen", json=state)
         accepted = await ask(env, q)
         ids.append(accepted["session_id"])
     assert ids[0] == ids[1] and len({ids[0], ids[2], ids[3]}) == 3
@@ -1360,10 +1361,11 @@ async def test_a_voice_interrupted_by_a_restart_is_made_again_or_marked_failed(e
 
 async def test_sessions_are_ordered_by_last_activity_and_paged_with_a_cursor(env, world):
     ids = []
+    _, client = await tv(env)
     for state in (VIDEO_A, VIDEO_B, BROWSE):
-        await with_tv(env, state)
+        await client.post("/v1/device/screen", json=state)
         ids.append((await ask(env, "q"))["session_id"])
-    await with_tv(env, VIDEO_A)
+    await client.post("/v1/device/screen", json=VIDEO_A)
     await ask(env, "again")
     first = (await env.client.get("/v1/me/research/sessions", params={"limit": 2})).json()
     assert [s["id"] for s in first["items"]] == [ids[0], ids[2]] and first["next"]
