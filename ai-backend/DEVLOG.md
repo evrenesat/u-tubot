@@ -1,3 +1,12 @@
+## 2026-12-02 (UTB-676: film frames at the playback position)
+
+- A film frame is seeked, never downloaded: ffmpeg reads the film through `FilmSeekProxy` (a loopback range server) and each range is one
+  guarded GET (`film_stream_hosts`, pinned, redirects checked). The 256 MiB head download and its scratch files (`FilmFiles`) are gone,
+  so a position past 256 MiB no longer returns 404. A seek that fails, a missing ffmpeg or an origin that ignores ranges is the no-picture answer.
+- Cache keyed by film id (address when missing) and 5 s bucket; output capped by `[screens] frame_max_bytes` (8 MiB). `frame_film_*` settings removed (unknown keys are ignored).
+- Tests: `tests/test_screen_film_frames.py` (fake ffmpeg on PATH, real loopback range server); the old head-download tests are replaced.
+- Contract ("Screen state, frame and asks") and `docs/server.md` updated.
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
