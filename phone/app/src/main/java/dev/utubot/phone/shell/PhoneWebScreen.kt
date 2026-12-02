@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
@@ -44,6 +45,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -59,6 +63,8 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import dev.utubot.phone.ui.stateText
+import dev.utubot.phone.voice.LOG_TAG
+import dev.utubot.phone.voice.MicLevel
 import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.TtsHolder
 import dev.utubot.phone.voice.VoiceHub
@@ -121,12 +127,17 @@ fun PhoneWebScreen(
 
     LaunchedEffect(voice.state) { holder.port.voiceState(voice.state) }
     LaunchedEffect(voice.elapsedS, voice.state) {
-        if (voice.state == VoiceState.Recording) holder.port.level(VoiceHub.level.value, voice.elapsedS)
+        if (voice.state == VoiceState.Recording) holder.port.level(VoiceHub.mic.value.level, voice.elapsedS, VoiceHub.mic.value.speech)
     }
-    LaunchedEffect(Unit) {
-        VoiceHub.level.collect { step ->
-            val status = VoiceHub.status.value
-            if (status.state == VoiceState.Recording) holder.port.level(step, status.elapsedS)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            VoiceHub.mic.collect { mic: MicLevel ->
+                val status = VoiceHub.status.value
+                if (status.state == VoiceState.Recording || status.state == VoiceState.Listening) {
+                    holder.port.level(mic.level, status.elapsedS, mic.speech)
+                }
+            }
         }
     }
     DisposableEffect(holder) {
@@ -164,7 +175,10 @@ fun PhoneWebScreen(
                         speaker = TtsHolder.get(ctx),
                         scope = scope,
                         canSpeak = canSpeak,
-                        onStartVoice = { withMic(onMic) },
+                        onStartVoice = {
+                            Log.i(LOG_TAG, "tap from page bridge (startVoice), state ${currentVoice.state}")
+                            withMic(onMic)
+                        },
                         state = { currentVoice.state },
                         gate = VoiceHub.playback,
                         onCancelVoice = { VoiceHub.loop?.cancelPrompt() },
@@ -194,7 +208,9 @@ fun PhoneWebScreen(
         val errorLine = if (permissionDenied) "Microphone permission is needed." else voiceError
         var dismissed by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(errorLine) {
-            if (errorLine != null) {
+            if (errorLine == null) {
+                dismissed = null
+            } else {
                 delay(ERROR_AUTO_HIDE_MS)
                 dismissed = errorLine
             }

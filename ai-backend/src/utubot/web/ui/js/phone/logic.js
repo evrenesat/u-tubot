@@ -191,6 +191,13 @@ export function wakeLabel(phrase) {
   return text ? `Say ${text} or tap the mic` : VOICE_VIEWS.wake.label;
 }
 
+// The label while recording: before the first word it says the phone waits for the user; once speech starts it says so.
+export const WAITING_LABEL = "Waiting for you to speak…";
+export const HEARING_LABEL = "I hear you…";
+export function recordingLabel(speechHeard) {
+  return speechHeard ? HEARING_LABEL : WAITING_LABEL;
+}
+
 // The view of the turn from what the shell reports (`native`: idle, listening = wake word on, recording, transcribing,
 // asking, speaking, error), whether the page's own audio plays and whether an answer is being worked out.
 // `playbackAware` is false for a shell without the playback calls: it reports `listening` without a wake word, so that is not shown.

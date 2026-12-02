@@ -213,13 +213,28 @@ class PageHandOffTest {
     fun levelReachesThePageOnlyWhenItChanges() {
         val scripts = mutableListOf<String>()
         val port = PagePort { scripts += it }
-        port.level(4, 1)
-        port.level(4, 1)
-        port.level(8, 1)
+        port.level(4, 1, false)
+        port.level(4, 1, false)
+        port.level(8, 1, false)
         assertEquals(
             listOf(
-                "window.utubotPhone && window.utubotPhone.setVoiceLevel && window.utubotPhone.setVoiceLevel(0.5, 1)",
-                "window.utubotPhone && window.utubotPhone.setVoiceLevel && window.utubotPhone.setVoiceLevel(1.0, 1)",
+                "window.utubotPhone && window.utubotPhone.setVoiceLevel && window.utubotPhone.setVoiceLevel(0.5, 1, false)",
+                "window.utubotPhone && window.utubotPhone.setVoiceLevel && window.utubotPhone.setVoiceLevel(1.0, 1, false)",
+            ),
+            scripts,
+        )
+    }
+
+    @Test
+    fun speechHeardReachesThePageWithTheLevel() {
+        val scripts = mutableListOf<String>()
+        val port = PagePort { scripts += it }
+        port.level(2, 0, false)
+        port.level(2, 0, true)
+        assertEquals(
+            listOf(
+                "window.utubotPhone && window.utubotPhone.setVoiceLevel && window.utubotPhone.setVoiceLevel(0.25, 0, false)",
+                "window.utubotPhone && window.utubotPhone.setVoiceLevel && window.utubotPhone.setVoiceLevel(0.25, 0, true)",
             ),
             scripts,
         )

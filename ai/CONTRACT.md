@@ -1705,6 +1705,25 @@ All routes take a user token or browser session (a state-changing call from a se
 - The page never starts a sound while the user records or waits for the transcript: an answer's voice or a watch-along remark that becomes ready is held
   and played after the turn; after 30 s of waiting it stays text only.
 
+### Phone push to talk: waits for the user (addendum, 2026-12-02, UTB-673, review fixes UTB-691)
+
+- A prompt starts with a tap, a wake word or a barge-in, and ends only on the user's tap (`USER_DONE`), a cancel, 1.8 s of silence
+  after speech (`SILENCE`), or the prompt timeout. Speech starts after 200 ms of voiced audio in a row (a click does not start it);
+  silence ends a prompt only when its voiced span (first to last voiced frame) is at least 250 ms, otherwise the prompt goes back to
+  waiting. A prompt with no speech for 10 s (`NO_SPEECH`) or with too little speech is cancelled quietly with the hint "I didn't hear
+  anything", plays no done tone or buzz, and is never sent to `POST /v1/speech`.
+- The start cue (a beep and a buzz) plays when the prompt starts. The noise floor is measured from 250 ms to 800 ms after the start, and
+  is the 20th percentile of those frames, so the cue and the user's first words do not set it. The speech threshold is the floor times 3,
+  at least 300 and at most 2000. The phone keeps 1 s of audio from before the speech, so the first word is not clipped.
+- A second tap within 400 ms of a prompt starting is a double dispatch: ignored. Every tap, state change and recording end is logged
+  under `UtubotVoice` on the phone (peak and rms once a second while recording).
+- The page label while recording: "Waiting for you to speak…" until speech starts, then "I hear you…". The level bar is shown in both.
+- `setVoiceLevel(level, elapsedS, speechHeard)`: the third argument is new (a shell without it keeps working). While recording the shell
+  sends the level about six times a second (every 100 ms). While the wake word listens it sends about four times a second (every 250 ms),
+  and only while the app is in front. The level and the speech flag travel as one state, so the meter and "I hear you" never lag apart.
+  The page shows a small calm indicator next to "Say ... or tap the mic". Phone app and the browser extension: the extension has no
+  microphone (not applicable).
+
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
 
 - `GET /v1/films/subtitles?source_key=imdb:tt..[:S1E2]&file_name=<stream file>&size=<bytes>&lang=<viewer language>` -> `{"subtitles":[{"id",

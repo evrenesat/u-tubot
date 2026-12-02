@@ -6,6 +6,7 @@ import dev.utubot.phone.model.ScreenView
 import dev.utubot.phone.net.PhoneApi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -16,9 +17,23 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-internal val LOUD = ShortArray(TEST_FRAME_SAMPLES) { 3000 }
-internal val QUIET = ShortArray(TEST_FRAME_SAMPLES)
+internal val LOUD = ShortArray(CAPTURE_SAMPLES) { 3000 }
+internal val QUIET = ShortArray(CAPTURE_SAMPLES)
 private const val SILENCE_FRAMES = 60
+
+/** Frames of quiet that cover the noise-floor window ([FLOOR_END_MS] of 80 ms frames), so the speech after them is above the floor. */
+internal const val LEAD_FRAMES = 10
+
+/** Frames of speech: 15 frames of 80 ms is 1.2 s, above the 250 ms minimum. */
+internal const val LOUD_FRAMES = 15
+
+/** The loop's clock in tests: [TAP_DEBOUNCE_MS] is measured on it, so a test moves it on before a second tap. */
+internal class TestClock {
+    var ms = 0L
+}
+
+internal fun VoiceLoop.quietLead() = repeat(LEAD_FRAMES) { onFrame(QUIET) }
+
 
 internal class FakeApi(private val answers: MutableList<String> = mutableListOf("working", "done")) : PhoneApi {
     var speechCalls = 0
@@ -78,7 +93,8 @@ internal class FakeWake : WakeDetector {
 @OptIn(ExperimentalCoroutinesApi::class)
 class VoiceLoopTest {
     private fun speakAndFall(loop: VoiceLoop) {
-        repeat(10) { loop.onFrame(LOUD) }
+        loop.quietLead()
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
         repeat(SILENCE_FRAMES) { loop.onFrame(QUIET) }
     }
 
@@ -119,10 +135,13 @@ class VoiceLoopTest {
         val api = FakeApi()
         val speaker = FakeSpeaker()
         val transcripts = mutableListOf<String>()
-        val loop = VoiceLoop(this, api, null, speaker, FakeCue(), { 15 }, null, { transcripts += it }, { error(it) })
+        val clock = TestClock()
+        val loop = VoiceLoop(this, api, null, speaker, FakeCue(), { 15 }, null, { transcripts += it }, { error(it) }, clockMs = { clock.ms })
         loop.tap()
         assertEquals(VoiceState.Recording, loop.state.value.state)
-        repeat(5) { loop.onFrame(LOUD) }
+        loop.quietLead()
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
+        clock.ms += TAP_DEBOUNCE_MS
         loop.tap()
         advanceUntilIdle()
         assertEquals("no wake word: back to idle, not listening", VoiceState.Idle, loop.state.value.state)
@@ -146,13 +165,99 @@ class VoiceLoopTest {
         val api = object : PhoneApi by FakeApi() {
             override suspend fun speech(wav: ByteArray, language: String?): String = throw java.io.IOException("Busy, try again")
         }
-        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { errors += it })
+        val clock = TestClock()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { errors += it }, clockMs = { clock.ms })
         loop.start()
         loop.tap()
+        loop.quietLead()
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
+        clock.ms += TAP_DEBOUNCE_MS
         loop.tap()
         advanceUntilIdle()
         assertEquals(listOf("Busy, try again"), errors)
         assertEquals(VoiceState.Idle, loop.state.value.state)
+    }
+
+    @Test
+    fun aDoubleTapWithinTheDebounceStartsOnePromptAndDoesNotEndIt() = runTest {
+        val api = FakeApi()
+        val clock = TestClock()
+        val cue = FakeCue()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), cue, { 15 }, null, {}, { error(it) }, clockMs = { clock.ms })
+        loop.tap("page bridge")
+        clock.ms += 50
+        loop.tap("service intent")
+        assertEquals("one prompt, not ended by its own double dispatch", VoiceState.Recording, loop.state.value.state)
+        assertEquals(1, cue.heard)
+        assertEquals(0, api.speechCalls)
+        loop.stop()
+    }
+
+    @Test
+    fun aTapLaterThanTheDebounceEndsThePrompt() = runTest {
+        val api = FakeApi()
+        val clock = TestClock()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) }, clockMs = { clock.ms })
+        loop.tap()
+        loop.quietLead()
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
+        clock.ms += TAP_DEBOUNCE_MS
+        loop.tap()
+        advanceUntilIdle()
+        assertEquals(1, api.speechCalls)
+        loop.stop()
+    }
+
+    @Test
+    fun aPromptWithNoSpeechGivesTheHintAndNeverAsksForATranscript() = runTest {
+        val api = FakeApi()
+        val errors = mutableListOf<String>()
+        val transcripts = mutableListOf<String>()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, { transcripts += it }, { errors += it })
+        loop.tap()
+        repeat(400) { loop.onFrame(QUIET) }
+        advanceUntilIdle()
+        assertEquals(0, api.speechCalls)
+        assertEquals(listOf(NO_SPEECH_HINT), errors)
+        assertTrue(transcripts.isEmpty())
+        assertEquals(VoiceState.Idle, loop.state.value.state)
+    }
+
+    @Test
+    fun aPromptWithTooLittleSpeechIsNotSent() = runTest {
+        val api = FakeApi()
+        val errors = mutableListOf<String>()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { errors += it })
+        loop.tap()
+        loop.quietLead()
+        repeat(3) { loop.onFrame(LOUD) }
+        repeat(150) { loop.onFrame(QUIET) }
+        advanceUntilIdle()
+        assertEquals(0, api.speechCalls)
+        assertEquals(listOf(NO_SPEECH_HINT), errors)
+    }
+
+    @Test
+    fun theWakeWordListeningPublishesALiveLevelAndTheSpeechFlagFollowsTheRecording() = runTest {
+        val wake = FakeWake()
+        val clock = TestClock()
+        val loop = VoiceLoop(this, FakeApi(), wake, FakeSpeaker(), FakeCue(), { 15 }, "en", {}, { error(it) }, clockMs = { clock.ms })
+        val levels = mutableListOf<Int>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { loop.mic.collect { levels += it.level } }
+        loop.start()
+        repeat(25) { loop.onFrame(if (it % 2 == 0) LOUD else QUIET) }
+        assertTrue("the wake view shows a live level", levels.any { it in 1..LEVEL_STEPS })
+        assertTrue("about two seconds of idle listening gave ${levels.size} updates", levels.size <= 10)
+        assertFalse(loop.mic.value.speech)
+        wake.fire = true
+        loop.onFrame(QUIET)
+        assertEquals(VoiceState.Recording, loop.state.value.state)
+        loop.quietLead()
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
+        assertTrue("the page says I hear you once speech starts", loop.mic.value.speech)
+        loop.cancelPrompt()
+        assertFalse(loop.mic.value.speech)
+        loop.stop()
     }
 
     @Test
@@ -168,16 +273,17 @@ class VoiceLoopTest {
 
     @Test
     fun recorderStopsOnSilenceAfterSpeechAndOnTimeout() {
-        val rec = PromptRecorder(timeoutS = 2)
+        val rec = PromptRecorder(timeoutS = 5)
         var result: PromptResult? = null
-        repeat(10) { assertEquals(null, rec.processFrame(LOUD)) }
+        repeat(LEAD_FRAMES) { assertEquals(null, rec.processFrame(QUIET)) }
+        repeat(LOUD_FRAMES) { assertEquals(null, rec.processFrame(LOUD)) }
         repeat(SILENCE_FRAMES) { if (result == null) result = rec.processFrame(QUIET) }
         assertEquals(EndReason.SILENCE, result!!.reason)
 
         val never = PromptRecorder(timeoutS = 2)
         var end: PromptResult? = null
         repeat(100) { if (end == null) end = never.processFrame(QUIET) }
-        assertEquals(EndReason.TIMEOUT, end!!.reason)
+        assertEquals(EndReason.NO_SPEECH, end!!.reason)
     }
 
     @Test
@@ -461,7 +567,7 @@ class VoiceLoopTest {
         assertEquals(3, counts.triggers)
         assertEquals("a cancelled prompt and an empty transcript", 2, counts.falseTriggers)
         assertEquals(7, counts.overruns)
-        assertEquals("34 frames of 512 samples while listening", 34 * 512 * 1000L / 16_000, counts.listeningMs)
+        assertEquals("34 frames of 80 ms while listening", 34 * CAPTURE_SAMPLES * 1000L / 16_000, counts.listeningMs)
         loop.stop()
     }
 
@@ -561,10 +667,14 @@ class VoiceLoopTest {
 
     @Test
     fun playbackDuringATurnMakesTheTurnRestInSpeaking() = runTest {
-        val loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) })
+        val clock = TestClock()
+        val loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) }, clockMs = { clock.ms })
         loop.tap()
         loop.playbackStarted()
         assertEquals(VoiceState.Recording, loop.state.value.state)
+        clock.ms += TAP_DEBOUNCE_MS
+        loop.quietLead()
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
         loop.tap()
         testScheduler.runCurrent()
         assertEquals("audio still plays: never rest in Idle or Listening over it", VoiceState.Speaking, loop.state.value.state)
@@ -596,14 +706,74 @@ class VoiceLoopTest {
     }
 
     @Test
-    fun recordingReportsAnInputLevelAtMostTenTimesASecond() = runTest {
+    fun recordingReportsAnInputLevelAboutSixTimesASecond() = runTest {
         val loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) })
         val levels = mutableListOf<Int>()
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { loop.level.collect { levels += it } }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { loop.mic.collect { levels += it.level } }
         loop.tap()
-        repeat(62) { loop.onFrame(if (it % 2 == 0) LOUD else QUIET) }
+        repeat(25) { loop.onFrame(if (it % 2 == 0) LOUD else QUIET) }
         assertTrue(levels.any { it in 1..LEVEL_STEPS })
-        assertTrue("about two seconds of frames gave ${levels.size} updates", levels.size <= 22)
+        assertTrue("about two seconds of frames gave ${levels.size} updates", levels.size <= 13)
+        loop.stop()
+    }
+
+    @Test
+    fun aPromptThatEndsWithNoSpeechPlaysTheStartCueOnly() = runTest {
+        val cue = FakeCue()
+        val loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), cue, { 15 }, null, {}, { })
+        loop.tap()
+        repeat(150) { loop.onFrame(QUIET) }
+        advanceUntilIdle()
+        assertEquals(1, cue.heard)
+        assertEquals("a quiet cancel plays no done tone or buzz", 0, cue.finished)
+        loop.stop()
+    }
+
+    @Test
+    fun eachNoSpeechPromptReShowsTheHint() = runTest {
+        val shown = MutableStateFlow<String?>(null)
+        val hints = mutableListOf<String?>()
+        val loop = VoiceLoop(
+            this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {},
+            onError = { shown.value = it },
+            onPromptStart = { shown.value = null },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { shown.collect { hints += it } }
+        repeat(2) {
+            loop.tap()
+            repeat(150) { loop.onFrame(QUIET) }
+            advanceUntilIdle()
+        }
+        assertEquals("the hint shows for each prompt, not once", listOf(null, NO_SPEECH_HINT, null, NO_SPEECH_HINT), hints)
+        loop.stop()
+    }
+
+    @Test
+    fun aBlipThenSilenceThenSpeechIsCapturedAndNotCancelled() = runTest {
+        val api = FakeApi()
+        val errors = mutableListOf<String>()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { errors += it })
+        loop.tap()
+        loop.quietLead()
+        loop.onFrame(LOUD)
+        repeat(9) { loop.onFrame(QUIET) }
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
+        repeat(SILENCE_FRAMES) { loop.onFrame(QUIET) }
+        advanceUntilIdle()
+        assertEquals(1, api.speechCalls)
+        assertTrue(errors.isEmpty())
+        loop.stop()
+    }
+
+    @Test
+    fun theLevelAndTheSpeechFlagArriveTogetherInOneState() = runTest {
+        val loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) })
+        val seen = mutableListOf<MicLevel>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { loop.mic.collect { seen += it } }
+        loop.tap()
+        loop.quietLead()
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
+        assertTrue("speech and its level in the same update", seen.any { it.speech && it.level > 0 })
         loop.stop()
     }
 }

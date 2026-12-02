@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
-import { HOLD_MAX_MS, VOICE_VIEWS, heldSpeechPlan, meterBars, micAction, recordingText, turnView, userHasTurn } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { HOLD_MAX_MS, HEARING_LABEL, VOICE_VIEWS, WAITING_LABEL, heldSpeechPlan, meterBars, micAction, recordingLabel, recordingText, turnView, userHasTurn } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { createPlayback, hasPlaybackBridge, install } from "../../src/utubot/web/ui/js/phone/bridge.js";
 import { createVoiceControls } from "../../src/utubot/web/ui/js/phone/voiceui.js";
 
@@ -114,13 +114,13 @@ test("the voice controls change their live text only when the turn changes, not 
   const text = c.row.children[0].children[0];
   assert.equal(text.textContent, "Tap the mic to ask");
   c.update("recording", 3, 0.2);
-  assert.equal(text.textContent, "Listening… tap to send");
+  assert.equal(text.textContent, "Waiting for you to speak…");
   assert.ok(c.mic.className.includes("recording"));
   assert.ok(!c.row.children[1].hidden);
   let writes = 0;
   const original = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(text), "textContent");
   Object.defineProperty(text, "textContent", { get: () => original.get.call(text), set: (v) => { writes += 1; original.set.call(text, v); } });
-  for (let i = 0; i < 30; i += 1) c.update("recording", 3 + i / 10, (i % 5) / 5);
+  for (let i = 0; i < 30; i += 1) c.update("recording", 3 + i / 10, (i % 5) / 5, false);
   assert.equal(writes, 0);
   c.update("transcribing");
   assert.ok(c.mic.disabled && c.row.children[1].hidden);
@@ -129,6 +129,43 @@ test("the voice controls change their live text only when the turn changes, not 
   c.mic.dispatch("click");
   c.row.children[1].dispatch("click");
   assert.deepEqual(clicks, ["mic", "cancel"]);
+});
+
+test("while recording the label waits for the user, then hears them", () => {
+  assert.equal(WAITING_LABEL, "Waiting for you to speak…");
+  assert.equal(HEARING_LABEL, "I hear you…");
+  assert.equal(recordingLabel(false), "Waiting for you to speak…");
+  assert.equal(recordingLabel(true), "I hear you…");
+  assert.equal(recordingLabel(undefined), "Waiting for you to speak…");
+});
+
+test("the voice label switches from waiting to hearing only with the speech flag, and the level bar stays", () => {
+  const c = createVoiceControls({ onMic: () => {}, onCancel: () => {} });
+  const text = c.row.children[0].children[0];
+  c.update("recording", 1, 0.2, false);
+  assert.equal(text.textContent, "Waiting for you to speak…");
+  assert.equal(c.row.children[0].children[1].hidden, false);
+  c.update("recording", 2, 0.6, false);
+  assert.equal(text.textContent, "Waiting for you to speak…");
+  c.update("recording", 3, 0.6, true);
+  assert.equal(text.textContent, "I hear you…");
+  c.update("transcribing");
+  assert.equal(text.textContent, VOICE_VIEWS.transcribing.label);
+});
+
+test("the wake view shows a small calm indicator with a live level, hidden in the other views", () => {
+  const c = createVoiceControls({ onMic: () => {}, onCancel: () => {}, wakeText: () => "Say hey jarvis or tap the mic" });
+  const listen = c.row.children[0].children[2];
+  assert.equal(listen.hidden, true);
+  c.update("wake", 0, 0.8);
+  assert.equal(c.row.children[0].children[0].textContent, "Say hey jarvis or tap the mic");
+  assert.equal(listen.hidden, false);
+  const bars = listen.children[0].children;
+  assert.equal(bars.filter((b) => b.className === "on").length, 4);
+  c.update("wake", 0, 0);
+  assert.equal(bars.filter((b) => b.className === "on").length, 0);
+  c.update("idle");
+  assert.equal(listen.hidden, true);
 });
 
 test("the shell calls are feature-detected: an older shell without playback calls keeps working", async () => {
