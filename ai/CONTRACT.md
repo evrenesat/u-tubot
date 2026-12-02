@@ -1718,9 +1718,12 @@ All routes take a user token or browser session (a state-changing call from a se
 
 ### Phone push to talk: turns and playback (addendum, 2026-12-02)
 
-- The mic is turn-based. Page views (label, mic look): `idle` "Tap the mic to ask"; `wake` (wake word on, the only ambient state) "Say R2T4 or tap the
-  mic"; `recording` "Listening... tap to send" with seconds, a level meter and a cancel control; `transcribing` "Got it, transcribing..." (mic disabled);
-  `thinking` "Thinking..." (page side, while the answer runs); `speaking` "Speaking... tap to stop". Priority: recording, transcribing, speaking, thinking, wake, idle.
+- The mic is turn-based. Page views (label, mic look): `idle` neutral mic "Tap the mic to ask"; `wake` (wake word on, the only ambient state) "Say R2T4 or tap the
+   mic"; `recording` the mic turns green with a live level ring, a red stop square inside, a running timer (mm:ss) and the caption "Listening. Tap to send.", with a small
+   separate Cancel control; after the second tap `transcribing` "Understanding..." (a spinner, mic disabled) until the transcript arrives; `draft` "The recording hit its
+   limit. Tap to send." (a wake recording that reached the cap, sent by a tap or discarded by Cancel); `thinking` "Thinking..." (page side, while the answer runs);
+   `speaking` "Speaking... tap to stop". Priority: recording, draft, transcribing, speaking, thinking, wake, idle. The state names the shell sends (`voiceState` in bridge.js)
+   are these views; the page maps them, no second channel is invented.
 - Shell to page (all optional): `window.utubotPhone.setVoiceState(...)` as above, where `listening` now means only "wake word active" (without one the shell
   rests in `idle`); `setVoiceLevel(level 0..1, elapsedS)` while recording; `stopPlayback()`.
 - Page to shell (feature-detected, an older shell keeps working): `UtubotNative.playbackStarted()` and `playbackEnded()` bracket every sound the page
@@ -1739,6 +1742,16 @@ All routes take a user token or browser session (a state-changing call from a se
   `other-app`; a silenced recording of ours counts as taken). The voice loop goes to `idle` while paused; after the other app stops recording the
   shell waits 2 s and reopens the microphone, retrying with back-off 2 s, 4 s, ... up to 30 s while it is still busy. The shell also drops the page's
   reason when the WebView is disposed or a new page starts (a reload leaves no blur). Clients: the browser extension has no phone app or microphone (`n/a`).
+- Explicit recording (UTB-740). Every user-started recording (a mic tap, a wake word, or a follow-up) runs until the user ends it: nothing ends it on silence, so a
+  thinking pause never cuts a sentence. `PromptRecorder` counts samples, not time, so it needs no clock and has no energy gate and no `NO_SPEECH_TIMEOUT` end; energy
+  feeds only the level ring and the voiced count. It ends on a second tap (`USER_DONE`), a Cancel (`USER_CANCEL`, discards), the wake phrase said again
+  (`WAKE_STOP`, the last 1.5 s are trimmed so the phrase is not sent), or the cap. A wake-started recording ignores the wake word for the first 3 s (the start phrase
+  itself); a tap-started recording ignores the wake word entirely. The cap is the phone's Settings setting `max_record_s` (default 240 s): 240 s of 16 kHz mono is about
+  7.7 MB, under the server's 8 MiB WAV upload cap (`[speech] max_upload_bytes`). At the cap a tap-started recording is sent as if tapped, a wake-started one is kept as a `draft` the page sends (tap) or discards (Cancel). The old
+  silence-based stop is gone and no setting adds it.
+- Empty audio is refused, not sent. When a recording ends and its voiced frames are under a minimum, the page shows "I didn't hear anything" and does not call the speech
+  route; this text is never spoken aloud. No status or error text anywhere in the page or shell is passed to `speak` — only the final answer (and a watch-along remark) is.
+  Clients: phone only (the browser extension has no microphone loop); not an AI feature of either.
 
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
 
