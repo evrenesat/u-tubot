@@ -1,5 +1,5 @@
 // The native shell's side of the page, all optional: `window.UtubotNative` (speak, stopSpeaking, startVoice, cancelVoice,
-// voiceState, playbackStarted, playbackEnded) is feature-detected; the shell calls `window.utubotPhone.ask(text, mode)`,
+// voiceState, playbackStarted, playbackEnded, micPause, micResume) is feature-detected; the shell calls `window.utubotPhone.ask(text, mode)`,
 // `.setVoiceState(state)`, `.setVoiceLevel(level, elapsedS)` and `.setDuck(level)`. Newer shells also offer `lastOnsetAgoMs()` (see onset.js),
 // `wakePhrase()` (the wake phrase to show) and `spoke(text)` (what the page's audio is about to say, for the echo filter).
 
@@ -65,6 +65,55 @@ export function spoke(text) {
 export function cancelVoice() {
   const n = native();
   if (n && typeof n.cancelVoice === "function") n.cancelVoice();
+}
+
+// The microphone is released while a text field has focus (keyboard dictation needs it) and given back this long after focus leaves.
+export const MIC_RESUME_MS = 1000;
+
+const TEXT_TYPES = ["", "text", "search", "email", "url", "tel", "password", "number"];
+
+export function micPause() {
+  const n = native();
+  if (n && typeof n.micPause === "function") n.micPause();
+}
+
+export function micResume() {
+  const n = native();
+  if (n && typeof n.micResume === "function") n.micResume();
+}
+
+function isTextField(el) {
+  if (!el || typeof el !== "object") return false;
+  if (el.tagName === "TEXTAREA") return true;
+  return el.tagName === "INPUT" && TEXT_TYPES.includes(String(el.type || "").toLowerCase());
+}
+
+// Watches focus on `target` (the document): a text field gaining focus pauses the shell's microphone; losing it resumes after
+// `delayMs` unless another text field takes focus first. Returns a function that removes the listeners.
+export function trackTextFocus(target, { pause = micPause, resume = micResume, delayMs = MIC_RESUME_MS, timer = setTimeout, cancel = clearTimeout } = {}) {
+  let pending = null;
+  const onIn = (event) => {
+    if (!isTextField(event.target)) return;
+    if (pending !== null) cancel(pending);
+    pending = null;
+    pause();
+  };
+  const onOut = (event) => {
+    if (!isTextField(event.target)) return;
+    if (pending !== null) cancel(pending);
+    pending = timer(() => {
+      pending = null;
+      resume();
+    }, delayMs);
+  };
+  target.addEventListener("focusin", onIn);
+  target.addEventListener("focusout", onOut);
+  return () => {
+    target.removeEventListener("focusin", onIn);
+    target.removeEventListener("focusout", onOut);
+    if (pending !== null) cancel(pending);
+    pending = null;
+  };
 }
 
 // Tells the shell when the page's own audio runs, so its voice loop never records the phone talking.
