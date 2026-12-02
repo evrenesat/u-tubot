@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from utubot.config import Config
@@ -244,3 +246,44 @@ def _video_error(reason: str):
     from utubot.youtube import YoutubeVideoError
 
     return YoutubeVideoError(reason)
+
+
+async def test_while_a_tv_plays_its_upload_is_used_and_youtube_is_not_asked(world):
+    world.cfg.watchalong.client_captions_wait_s = 2.0
+    world.gate.report_block(REASON_RATE_LIMITED, 1800, CLASS_CAPTIONS)
+
+    async def upload_later():
+        await asyncio.sleep(0.05)
+        world.transcripts.store_client_captions(VID, "merhaba", "tr", "auto", segments=LINES)
+
+    asyncio.create_task(upload_later())
+    out = await world.sources.ensure(VID, "owner", tv_playing=True)
+    assert (out.state, out.source) == (STATE_READY, SOURCE_CAPTIONS)
+    assert world.fetcher.calls == [] and world.transcription.requests == []
+
+
+async def test_while_a_tv_plays_and_the_breaker_is_open_no_caption_request_is_sent(world):
+    world.cfg.watchalong.client_captions_wait_s = 0.05
+    world.gate.report_block(REASON_RATE_LIMITED, 1800, CLASS_CAPTIONS)
+    world.fetcher.segments = LINES
+    out = await world.sources.ensure(VID, "owner", tv_playing=True)
+    assert out.state == STATE_TRANSCRIBING
+    assert world.fetcher.calls == []
+    assert len(world.transcription.requests) == 1
+
+
+async def test_while_a_tv_plays_the_wait_comes_before_youtube_when_the_breaker_is_closed(world):
+    world.cfg.watchalong.client_captions_wait_s = 0.05
+    world.fetcher.segments = LINES
+    out = await world.sources.ensure(VID, "owner", tv_playing=True)
+    assert (out.state, out.source) == (STATE_READY, SOURCE_CAPTIONS)
+    assert world.fetcher.calls == [VID]
+
+
+async def test_a_probing_captions_class_is_not_asked_by_the_resolver(world):
+    world.gate.report_block(REASON_RATE_LIMITED, 1800, CLASS_CAPTIONS)
+    world.clock.t += 1801
+    assert world.gate.probe_pending()
+    out = await world.sources.ensure(VID, "owner")
+    assert world.fetcher.calls == []
+    assert out.state == STATE_TRANSCRIBING

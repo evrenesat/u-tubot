@@ -2,8 +2,11 @@
 
 `TranscriptSources.ensure` walks the sources in order and stops at the first one that gives timed lines:
 1. the cache (any source that stored timed lines),
-2. YouTube's captions: one request per video, and only while the caption and metadata classes are healthy,
-3. speech to text of the audio, queued in the background (trigger kind `watchalong`); the job reads the
+2. the TV's own upload: while a TV plays the video the resolver waits `[watchalong] client_captions_wait_s` for it,
+   and YouTube is not asked for captions meanwhile,
+3. YouTube's captions: one request per video, and only while the metadata class is healthy and the captions class
+   is neither open nor probing,
+4. speech to text of the audio, queued in the background (trigger kind `watchalong`); the job reads the
    media archive when the audio is kept there and downloads it otherwise.
 Every step is kept in the `transcript_requests` row, so the page can say what is going on and a refused
 or failed step is not repeated before its retry time.
@@ -73,7 +76,7 @@ class TranscriptSources:
         )
         return row
 
-    async def ensure(self, video_id: str, user: str) -> Resolution:
+    async def ensure(self, video_id: str, user: str, tv_playing: bool = False) -> Resolution:
         if self._timed(video_id):
             self._record(video_id, user, source=SOURCE_CACHE, state=STATE_READY, reason="")
             return Resolution(STATE_READY, SOURCE_CACHE)
@@ -86,6 +89,8 @@ class TranscriptSources:
             "next_at", 0.0
         ):
             return Resolution(row["state"], row.get("source") or SOURCE_NONE, row.get("reason", ""))
+        if tv_playing and await self._client_captions(video_id):
+            return Resolution(STATE_READY, SOURCE_CAPTIONS)
         if await self._captions(video_id, user):
             return Resolution(STATE_READY, SOURCE_CAPTIONS)
         return self._speech(video_id, user)
@@ -114,13 +119,19 @@ class TranscriptSources:
         )
         return Resolution(STATE_FAILED, SOURCE_DOWNLOAD, reason)
 
+    async def _client_captions(self, video_id: str) -> bool:
+        """The TV's own upload of this video's captions, waited for while the TV plays it."""
+        return await self.transcripts.wait_for_client_captions(
+            video_id, self.cfg.watchalong.client_captions_wait_s
+        )
+
     async def _captions(self, video_id: str, user: str) -> bool:
         """YouTube's captions, asked for once per video and only while the gate allows it."""
         row = self.row(video_id)
         now = self.now()
         if row.get("captions_next_at", 0.0) > now:
             return False
-        if not self.transcripts.gate.healthy(*FETCH_CLASSES):
+        if not self.transcripts.gate.interactive_ok(*FETCH_CLASSES):
             return False
         try:
             found = await self.transcripts.get(video_id, BACKGROUND)
