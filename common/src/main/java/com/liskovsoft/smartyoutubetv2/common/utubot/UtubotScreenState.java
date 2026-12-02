@@ -21,6 +21,9 @@ public final class UtubotScreenState {
     public static final String FILM = "film";
     public static final String SETTINGS = "settings";
     public static final String OTHER = "other";
+    /** The app is not in front (its last resumed screen paused); sent once */
+    public static final String AWAY = "away";
+    public static final double DEFAULT_SPEED = 1.0;
     public static final int VISIBLE_MAX = 30;
 
     /** The longest a query, a title or a film name may be: the backend refuses the whole state over a longer text field */
@@ -54,19 +57,31 @@ public final class UtubotScreenState {
         public final boolean paused;
         @Nullable
         public final UtubotFilmPlay film;
+        /** The playback speed (1.0 is normal) */
+        public final double speed;
 
         public Playback(@Nullable String videoId, @Nullable String title, double positionS, double durationS, boolean paused,
                         @Nullable UtubotFilmPlay film) {
+            this(videoId, title, positionS, durationS, paused, film, DEFAULT_SPEED);
+        }
+
+        public Playback(@Nullable String videoId, @Nullable String title, double positionS, double durationS, boolean paused,
+                        @Nullable UtubotFilmPlay film, double speed) {
             this.videoId = videoId;
             this.title = title;
             this.positionS = Math.max(0, positionS);
             this.durationS = Math.max(0, durationS);
             this.paused = paused;
             this.film = film;
+            this.speed = speed > 0 ? speed : DEFAULT_SPEED;
         }
 
         public Playback at(double positionS, double durationS, boolean paused) {
-            return new Playback(videoId, title, positionS, durationS, paused, film);
+            return new Playback(videoId, title, positionS, durationS, paused, film, speed);
+        }
+
+        public Playback at(double positionS, double durationS, boolean paused, double speed) {
+            return new Playback(videoId, title, positionS, durationS, paused, film, speed);
         }
     }
 
@@ -96,12 +111,32 @@ public final class UtubotScreenState {
      */
     public static JSONObject build(String screen, @Nullable String query, @Nullable Card focused, List<Card> visible,
                                    @Nullable Playback playback, double atS) {
+        return build(screen, query, focused, visible, playback, atS, NO_AGO, NO_AGO);
+    }
+
+    /** No elapsed time to report: the field is left out and the backend assumes its default */
+    public static final long NO_AGO = -1;
+
+    /**
+     * The same, with elapsed offsets (no wall clock is compared between devices): how long ago the first unsent change happened
+     * and how long ago the playback position was read, both in milliseconds before this document is posted
+     */
+    public static JSONObject build(String screen, @Nullable String query, @Nullable Card focused, List<Card> visible,
+                                   @Nullable Playback playback, double atS, long changedAgoMs, long sampledAgoMs) {
         JSONObject doc = new JSONObject();
 
         try {
             doc.put("screen", screen);
             putLimitedText(doc, "query", query);
             doc.put("at", atS);
+
+            if (changedAgoMs >= 0) {
+                doc.put("changed_ago_ms", changedAgoMs);
+            }
+
+            if (sampledAgoMs >= 0 && playback != null) {
+                doc.put("sampled_ago_ms", sampledAgoMs);
+            }
 
             if (focused != null && isYouTubeId(focused.videoId)) {
                 doc.put("focused", card(focused, true));
@@ -146,6 +181,7 @@ public final class UtubotScreenState {
         doc.put("position_s", playback.positionS);
         doc.put("duration_s", playback.durationS);
         doc.put("paused", playback.paused);
+        doc.put("speed", playback.speed);
     }
 
     private static JSONObject card(Card card, boolean withThumbnail) throws JSONException {

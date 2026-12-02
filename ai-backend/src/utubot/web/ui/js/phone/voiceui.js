@@ -6,7 +6,8 @@ import { VOICE_VIEWS, meterBars, recordingText } from "./logic.js";
 
 const METER_BARS = 5;
 
-export function createVoiceControls({ onMic, onCancel }) {
+// `wakeText` (optional) gives the wake phrase label, or null for the generic text.
+export function createVoiceControls({ onMic, onCancel, wakeText = () => null }) {
   const mic = h("button", { type: "button", class: "mic idle", "aria-label": VOICE_VIEWS.idle.label, onclick: onMic }, icon("mic"));
   const text = h("span", { class: "voice-text", role: "status", "aria-live": "polite", text: VOICE_VIEWS.idle.label });
   const time = h("span", { class: "voice-time", "aria-hidden": "true" });
@@ -20,7 +21,8 @@ export function createVoiceControls({ onMic, onCancel }) {
 
   function update(view, elapsedS = 0, level = 0) {
     if (view !== shown) {
-      const spec = VOICE_VIEWS[view] || VOICE_VIEWS.idle;
+      const spec = { ...(VOICE_VIEWS[view] || VOICE_VIEWS.idle) };
+      if (view === "wake") spec.label = wakeText() || spec.label;
       shown = view;
       mic.className = "mic " + view;
       mic.disabled = spec.disabled;

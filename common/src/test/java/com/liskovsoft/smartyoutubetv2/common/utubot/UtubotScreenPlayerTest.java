@@ -41,6 +41,8 @@ public class UtubotScreenPlayerTest {
                             return 600_000L;
                         case "isPlaying":
                             return mPlaying;
+                        case "getSpeed":
+                            return 1.25f;
                         case "getVideo":
                             return mVideo;
                         default:
@@ -87,6 +89,7 @@ public class UtubotScreenPlayerTest {
         assertEquals(600, snapshot.playback.durationS, 0.001);
         assertFalse(snapshot.playback.paused);
         assertFalse(UtubotScreenShare.isFilmPlaying());
+        assertEquals(1.25, snapshot.playback.speed, 0.0001);
     }
 
     @Test

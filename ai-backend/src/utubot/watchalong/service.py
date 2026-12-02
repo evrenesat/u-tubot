@@ -323,7 +323,9 @@ class WatchAlongService:
 
     # -- questions and feedback
 
-    def ask(self, user: str, text: str, source: str) -> dict[str, Any]:
+    def ask(
+        self, user: str, text: str, source: str, onset_ago_ms: float | None = None
+    ) -> dict[str, Any]:
         sess = self.session_of(user)
         if sess is None:
             raise WatchRefused(409, "no watch-along session is running")
@@ -337,7 +339,7 @@ class WatchAlongService:
             raise WatchRefused(400, "source is voice or text")
         if self.deps.utter.active_questions(sess.id) >= wa.ask_max_active:
             raise WatchRefused(429, "the persona is still answering your earlier questions")
-        return sess.ask(text, source)
+        return sess.ask(text, source, onset_ago_ms)
 
     def speech_of(self, user: str, utterance_id: int) -> bytes | None:
         row = self.deps.utter.get(user, utterance_id)

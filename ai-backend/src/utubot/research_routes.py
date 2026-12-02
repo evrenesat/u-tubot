@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, Response
 
 from .config import UserConfig
 from .research import ResearchRefused, is_web_url
+from .screens import onset_ago_ms, onset_source
 
 NO_IMAGE = "that picture is not available"
 
@@ -51,11 +52,23 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
         device = chosen_device(user, body.get("device"))
         parent = _id_field(body, "parent_id")
         session = _id_field(body, "session_id")
+        snapshot_of = _id_field(body, "snapshot_of")
         offset = body.get("utc_offset_min", 0)
         if isinstance(offset, bool) or not isinstance(offset, int):
             raise HTTPException(400, "utc_offset_min must be a whole number of minutes")
         try:
-            return svc.research.submit(user.name, question, mode, device, parent, session, offset)
+            return svc.research.submit(
+                user.name,
+                question,
+                mode,
+                device,
+                parent,
+                session,
+                offset,
+                onset_ago_ms=onset_ago_ms(body.get("onset_ago_ms")),
+                onset_source=onset_source(body.get("onset_source")),
+                snapshot_of=snapshot_of,
+            )
         except ResearchRefused as exc:
             raise HTTPException(exc.status, exc.message) from None
 

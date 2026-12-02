@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from .db import Database
+from .screens import about_of
 
 DEFAULT_QUESTION = "What am I seeing?"
 KIND_VIDEO = "video"
@@ -141,7 +142,7 @@ class SessionStore:
         if row is None:
             return None
         tasks = self.db.all(
-            "SELECT id,parent_id,question,mode,status,error,answer,created_at FROM research_tasks"
+            "SELECT id,parent_id,question,mode,status,error,answer,created_at,screen FROM research_tasks"
             " WHERE session_id=? ORDER BY id",
             [session_id],
         )
@@ -159,6 +160,7 @@ class SessionStore:
                 "created_at": float(t["created_at"]),
                 "spoken": (answer or {}).get("spoken"),
                 "document_title": document.get("title"),
+                "about": about_of(json.loads(t["screen"])) if t["screen"] else None,
                 "children": [],
             }
         roots: list[dict[str, Any]] = []

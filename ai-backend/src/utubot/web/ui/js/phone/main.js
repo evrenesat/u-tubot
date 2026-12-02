@@ -1,14 +1,15 @@
 import { ApiError, api, loadSession } from "../api.js";
 import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
-import { cancelVoice, currentVoiceState, hasPlaybackBridge, hasVoice, install, playback, speak, startVoice, stopSpeaking } from "./bridge.js";
+import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, wakePhrase } from "./bridge.js";
+import { aboutLine, createOnsetTracker } from "./onset.js";
 import { galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
 import { linksOf, renderBlocks } from "./blocks.js";
 import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, docHash, micAction, turnView, userHasTurn, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
 
 const LONG_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
@@ -48,7 +49,9 @@ const SPEECH_POLLS = 45;
 const SESSION_REFRESH_MS = 3_000;
 const audio = new Audio();
 playback.track(audio, "answer");
+const onsets = createOnsetTracker();
 playback.listen(() => refreshVoice());
+let duck = 1;
 const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
 const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -153,11 +156,13 @@ async function screenLoop() {
 
 // ---- asking --------------------------------------------------------------------------------------
 
-async function ask(question, mode = "auto", fromVoice = false, parentId = null) {
+// `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
+async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null } = {}) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
+  const onset = snapshotOf ? {} : fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {};
   if (app.route.view === "watch" && along.active()) {
-    along.ask(text);
+    along.ask(text, onset);
     return;
   }
   stopAudio();
@@ -168,7 +173,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null) 
   }
   let accepted;
   try {
-    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset() } });
+    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, ...onset } });
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
     app.current = { id: null, question: text || "What am I seeing?", mode: "accurate", status: "failed", error: err.message, steps: [], answer: null, speak: false };
@@ -206,7 +211,7 @@ async function watch(id, speakWhenDone, openWhenDone = false, startAfter = 0) {
       cur.steps.push(s);
       after = Math.max(after, s.seq);
     }
-    Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, created_at: view.created_at, speech: view.speech, session_id: view.session_id, parent_id: view.parent_id });
+    Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, about: view.about, created_at: view.created_at, speech: view.speech, session_id: view.session_id, parent_id: view.parent_id });
     renderStage();
     if (view.status === "done" || view.status === "failed") {
       if (view.status === "done" && speakWhenDone && view.answer) speakAnswer(id, view.answer.spoken, view.speech);
@@ -366,6 +371,7 @@ async function speakAnswer(id, spoken, state) {
       updatePlayers();
       if (!(await untilUserDone(mine))) return;
       try {
+        spoke(spoken);
         await playSpeech(id);
       } catch {
         if (mine === app.speechToken) speak(spoken);
@@ -497,6 +503,12 @@ function renderSteps(cur) {
   );
 }
 
+// "About: <what the TV showed when the question started>", under the question; nothing when it is not known.
+function aboutNode(about) {
+  const text = aboutLine(about);
+  return text ? h("p", { class: "about muted", text }) : null;
+}
+
 function renderAnswer(cur) {
   const failed = cur.status === "failed";
   const done = cur.status === "done";
@@ -507,8 +519,8 @@ function renderAnswer(cur) {
   return h(
     "article",
     { class: "answer" },
-    h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: dismissAnswer }, icon("back")), h("div", { class: "answer-title" }, h("h1", { class: "q", text: asked(cur.question) }), h("div", { class: "meta" }, meta))),
-    failed ? h("div", { class: "fail rise" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode) }, icon("refresh"), "Try again")) : null,
+    h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: dismissAnswer }, icon("back")), h("div", { class: "answer-title" }, h("h1", { class: "q", text: asked(cur.question) }), aboutNode(cur.about), h("div", { class: "meta" }, meta))),
+    failed ? h("div", { class: "fail rise" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")) : null,
     !done && !failed ? renderSteps(cur) : null,
     done ? h("div", { class: "blocks" }, renderBlocks(cur.answer && cur.answer.blocks, ctx)) : null,
   );
@@ -595,12 +607,12 @@ function renderDocument(cur) {
     "header",
     { class: "doc-hero" + (hero ? "" : " plain") },
     hero ? h("img", { src: hero, alt: "", decoding: "async", referrerpolicy: "no-referrer" }) : null,
-    h("div", { class: "doc-hero-text" }, h("h1", { text: title }), doc && doc.subtitle ? h("p", { class: "subtitle", text: doc.subtitle }) : null, asked(cur.question) !== title ? h("p", { class: "doc-q", text: asked(cur.question) }) : null),
+    h("div", { class: "doc-hero-text" }, h("h1", { text: title }), doc && doc.subtitle ? h("p", { class: "subtitle", text: doc.subtitle }) : null, asked(cur.question) !== title ? h("p", { class: "doc-q", text: asked(cur.question) }) : null, aboutNode(cur.about)),
   );
   heroBox.querySelector("img") && heroBox.querySelector("img").addEventListener("error", () => heroBox.classList.add("plain"));
   const body = [];
   if (cur.status === "failed") {
-    body.push(h("div", { class: "fail" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode) }, icon("refresh"), "Try again")));
+    body.push(h("div", { class: "fail" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")));
   } else if (cur.status !== "done") {
     body.push(renderSteps(cur));
   } else if (doc) {
@@ -631,6 +643,7 @@ function renderNode(node, depth) {
       { class: "node" + (node.status === "failed" ? " failed" : ""), type: "button", onclick: () => openDocument(node.id) },
       h("strong", { text: node.document_title || asked(node.question) }),
       node.document_title && node.document_title !== node.question ? h("span", { class: "muted clamp", text: asked(node.question) }) : null,
+      node.about ? h("span", { class: "about muted clamp", text: aboutLine(node.about) }) : null,
       h("span", { class: "muted clamp", text: line }),
       h("span", { class: "meta" }, modePill(node.mode), final ? null : h("span", { class: "muted busy", text: "Working" }), h("span", { class: "muted", text: fmtAgo(node.created_at) }), kids.length ? h("span", { class: "muted", text: plural(kids.length, "follow-up", "follow-ups") }) : null),
     ),
@@ -697,11 +710,15 @@ let modeButtons;
 let askControls = null;
 let watchControls = null;
 
-function submit(text, fromVoice = false) {
+// `fromField` is a question typed in the ask field: its text, mark and field go; a chip leaves a draft in the field alone.
+function submit(text, fromVoice = false, fromField = false) {
   const value = String(text || "").trim();
-  input.value = "";
-  autosize();
-  ask(value, modeToSend(app.toggle, value), fromVoice);
+  const typedOnset = fromField ? onsets.take({ fromVoice: false }) : null;
+  if (fromField) {
+    input.value = "";
+    autosize();
+  }
+  ask(value, modeToSend(app.toggle, value), fromVoice, null, null, { typedOnset });
 }
 
 function autosize() {
@@ -733,6 +750,7 @@ function currentView() {
 
 function setVoice(state) {
   app.voice = state;
+  onsets.voiceState(state);
   if (state !== "recording") Object.assign(app, { level: 0, elapsed: 0 });
   if (state === "recording" || state === "transcribing") pauseSound();
   refreshVoice();
@@ -759,6 +777,13 @@ function silenceAll() {
 }
 
 // The user has the turn: sound stops now; an answer or remark that is waiting stays waiting and plays after the turn.
+// The shell lowers (about 0.7) or restores (1) the page's audio while it listens for a barge-in.
+function setDuck(level) {
+  duck = duckLevel(level);
+  audio.volume = duck;
+  along.setDuck(duck);
+}
+
 function pauseSound() {
   audio.pause();
   playback.end("answer");
@@ -769,17 +794,23 @@ function pauseSound() {
 function onMic() {
   const action = micAction(currentView());
   if (action === "none") return;
-  if (action !== "send") silenceAll();
+  if (action !== "send") {
+    silenceAll();
+    onsets.markTap();
+  }
   startVoice();
 }
 
 function buildAskbar() {
   input = h("textarea", { class: "field", rows: 1, placeholder: "Ask about the TV", enterkeyhint: "send", "aria-label": "Question", autocomplete: "off" });
-  input.addEventListener("input", autosize);
+  input.addEventListener("input", () => {
+    onsets.typing(input.value);
+    autosize();
+  });
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      submit(input.value);
+      submit(input.value, false, true);
     }
   });
   chipRow = h("div", { class: "chips-row", role: "group", "aria-label": "Suggestions" });
@@ -789,10 +820,11 @@ function buildAskbar() {
   ];
   const toggle = h("div", { class: "toggle", role: "group", "aria-label": "Mode" }, modeButtons.map(([, b]) => b));
   if (hasVoice()) {
-    askControls = createVoiceControls({ onMic, onCancel: () => cancelVoice() });
-    watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice() });
+    const wakeText = () => wakeLabel(wakePhrase());
+    askControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText });
+    watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText });
   }
-  const send = h("button", { type: "button", class: "send", "aria-label": "Send", onclick: () => submit(input.value) }, icon("chevron"));
+  const send = h("button", { type: "button", class: "send", "aria-label": "Send", onclick: () => submit(input.value, false, true) }, icon("chevron"));
   mount(askbar, chipRow, h("div", { class: "row" }, toggle), askControls ? askControls.row : null, h("div", { class: "compose" }, input, askControls ? askControls.mic : null, send));
   setToggle(ACCURATE);
   renderChips();
@@ -807,7 +839,7 @@ async function start() {
   buildAskbar();
   renderStrip();
   renderStage();
-  const bridge = install({ ask: (text, mode) => ask(text, mode, true), voice: setVoice, level: setLevel, stopPlayback: silenceAll });
+  const bridge = install({ ask: (text, mode, meta) => ask(text, mode, true, null, meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck });
   if (hasVoice()) setVoice(currentVoiceState());
   let signedIn = false;
   try {

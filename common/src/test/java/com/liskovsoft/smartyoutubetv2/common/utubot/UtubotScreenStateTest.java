@@ -160,4 +160,32 @@ public class UtubotScreenStateTest {
         assertEquals("other", off.getString("screen"));
         assertNull(off.opt("focused"));
     }
+
+    @Test
+    public void thePlaybackCarriesItsSpeedAndTheTimingFieldsAreOptional() throws Exception {
+        UtubotScreenState.Playback playback = new UtubotScreenState.Playback("abcdefghijk", "T", 5, 100, false, null, 1.5);
+
+        JSONObject plain = UtubotScreenState.build(UtubotScreenState.PLAYER, null, null, new ArrayList<>(), playback, 1);
+        assertEquals(1.5, plain.getDouble("speed"), 0.0001);
+        assertFalse(plain.has("changed_ago_ms"));
+        assertFalse(plain.has("sampled_ago_ms"));
+
+        JSONObject timed = UtubotScreenState.build(UtubotScreenState.PLAYER, null, null, new ArrayList<>(), playback, 1, 2500, 40);
+        assertEquals(2500, timed.getLong("changed_ago_ms"));
+        assertEquals(40, timed.getLong("sampled_ago_ms"));
+    }
+
+    @Test
+    public void aSpeedThatIsNotPositiveFallsBackToNormal() {
+        assertEquals(1.0, new UtubotScreenState.Playback("abcdefghijk", "T", 5, 100, false, null, 0).speed, 0.0);
+    }
+
+    @Test
+    public void awayIsAScreenKindWithNoPlayback() throws Exception {
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.AWAY, null, null, new ArrayList<>(), null, 1, 0, 0);
+
+        assertEquals("away", doc.getString("screen"));
+        assertFalse(doc.has("sampled_ago_ms"));
+        assertFalse(doc.has("position_s"));
+    }
 }

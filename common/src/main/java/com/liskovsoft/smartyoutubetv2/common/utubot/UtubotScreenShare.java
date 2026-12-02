@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
 
@@ -27,6 +28,7 @@ public final class UtubotScreenShare {
     private static volatile List<UtubotScreenState.Card> sVisible = Collections.emptyList();
     @Nullable private static volatile UtubotScreenState.Playback sPlayback;
     @Nullable private static volatile PlaybackView sPlayer;
+    private static volatile long sSampledAtMs = -1;
 
     private UtubotScreenShare() {
     }
@@ -96,6 +98,26 @@ public final class UtubotScreenShare {
     }
 
     /**
+     * The app left the front (the caller has waited out the switch from one screen to another): reported once as the `away` screen, so
+     * an answer asked later knows the TV was not showing the app. The player's facts are kept, so the player that comes back still
+     * reports its video; the next screen that comes up replaces `away`
+     */
+    public static void setAway() {
+        sScreen = UtubotScreenState.AWAY;
+        sQuery = null;
+        sFocused = null;
+        sVisible = Collections.emptyList();
+        changed();
+    }
+
+    /**
+     * True while the last reported screen is `away`
+     */
+    public static boolean isAway() {
+        return UtubotScreenState.AWAY.equals(sScreen);
+    }
+
+    /**
      * The search text changed (null or empty when it is cleared)
      */
     public static void setQuery(@Nullable String query) {
@@ -141,6 +163,7 @@ public final class UtubotScreenShare {
     public static void setPlayback(@Nullable UtubotScreenState.Playback playback, @Nullable PlaybackView player) {
         sPlayback = playback;
         sPlayer = playback == null ? null : player;
+        sSampledAtMs = playback == null ? -1 : SystemClock.elapsedRealtime();
         changed();
     }
 
@@ -155,7 +178,8 @@ public final class UtubotScreenShare {
             return;
         }
 
-        sPlayback = playback.at(player.getPositionMs() / MS_PER_S, player.getDurationMs() / MS_PER_S, !player.isPlaying());
+        sPlayback = playback.at(player.getPositionMs() / MS_PER_S, player.getDurationMs() / MS_PER_S, !player.isPlaying(), player.getSpeed());
+        sSampledAtMs = SystemClock.elapsedRealtime();
     }
 
     static void changed() {
@@ -169,6 +193,6 @@ public final class UtubotScreenShare {
     public static UtubotScreenReporter.Snapshot snapshot() {
         // The query is for a search screen: keep it, but send it only while one is up (it may be set before the screen is)
         String query = UtubotScreenState.SEARCH.equals(sScreen) ? sQuery : null;
-        return new UtubotScreenReporter.Snapshot(sScreen, query, sFocused, sVisible, sPlayback);
+        return new UtubotScreenReporter.Snapshot(sScreen, query, sFocused, sVisible, sPlayback, sSampledAtMs);
     }
 }

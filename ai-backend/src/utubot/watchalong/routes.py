@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
 from ..config import UserConfig
+from ..screens import onset_ago_ms
 from .personas import PersonaInvalid, clean_roles
 from .service import WatchRefused
 
@@ -204,7 +205,12 @@ def install_watchalong_routes(app: FastAPI, d: Any) -> None:
         if not isinstance(text, str):
             raise HTTPException(400, "text must be a string")
         try:
-            return wa.ask(user.name, text, body.get("source") or "text")
+            return wa.ask(
+                user.name,
+                text,
+                body.get("source") or "text",
+                onset_ago_ms=onset_ago_ms(body.get("onset_ago_ms")),
+            )
         except WatchRefused as exc:
             raise refused(exc) from None
 

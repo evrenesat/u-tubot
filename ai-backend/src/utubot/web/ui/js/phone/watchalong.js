@@ -3,7 +3,8 @@
 
 import { ApiError, api, session } from "../api.js";
 import { clear, h, icon, mount } from "../dom.js";
-import { hasVoice, playback, speak, stopSpeaking } from "./bridge.js";
+import { createOnsetTracker } from "./onset.js";
+import { hasVoice, playback, speak, spoke, stopSpeaking } from "./bridge.js";
 import { heldSpeechPlan } from "./logic.js";
 import {
   DEPTHS,
@@ -83,11 +84,14 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
   };
   const audio = new Audio();
   playback.track(audio, "watch");
+  let duck = 1;
   const queue = [];
   let holdTimer = null;
   let playing = null;
   const root = h("div", { class: "wa" });
   const askField = h("textarea", { class: "field", rows: 1, placeholder: "Ask them something", "aria-label": "Ask the persona", enterkeyhint: "send", autocomplete: "off" });
+  const typed = createOnsetTracker();
+  askField.addEventListener("input", () => typed.typing(askField.value));
   askField.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -249,6 +253,8 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
       return;
     }
     audio.src = `${WATCH_API}/utterances/${encodeURIComponent(next.id)}/speech`;
+    audio.volume = duck;
+    spoke(next.text);
     playback.start("watch");
     audio.play().then(
       () => {
@@ -352,11 +358,12 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
   const more = () => change({ talk: "more" }, "Talking more");
   const less = () => change({ talk: "less" }, "Talking less");
 
-  async function sendAsk(text) {
+  async function sendAsk(text, onset = {}) {
     const value = String(text === undefined ? askField.value : text).trim();
     if (!value || !state.session) return;
+    if (text === undefined) onset = typed.take({ fromVoice: false }) || {};
     askField.value = "";
-    const reply = await guarded(() => api(WATCH_API + "/ask", { method: "POST", body: { text: value, source: text === undefined ? "text" : "voice" } }));
+    const reply = await guarded(() => api(WATCH_API + "/ask", { method: "POST", body: { text: value, source: text === undefined ? "text" : "voice", ...onset } }));
     if (reply && reply.command) {
       await loadStatus().catch(() => {});
       render();
@@ -775,7 +782,12 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
         // nothing more can be done while the page is closing
       }
     },
-    ask: (text) => sendAsk(text),
+    ask: (text, onset) => sendAsk(text, onset),
+    // The shell lowers the remark audio while it listens for a barge-in; 1 restores it.
+    setDuck(level) {
+      duck = level;
+      audio.volume = level;
+    },
     silence: stopAudio,
     pause: pauseSound,
     render,

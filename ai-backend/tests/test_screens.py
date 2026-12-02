@@ -155,13 +155,12 @@ async def test_a_tv_state_is_limited_in_size(env):
     assert (await client.post("/v1/device/screen", json={"screen": "browse"})).status_code == 204
 
 
-async def test_history_keeps_the_last_states_per_device(env):
+async def test_history_keeps_full_rows_per_device(env):
     device_id, client = await tv(env)
-    env.cfg.screens.history_keep = 3
     for n in range(5):
         await client.post("/v1/device/screen", json={"screen": "browse", "query": str(n)})
     history = env.svc.screens.history(device_id, 10)
-    assert [h["state"]["query"] for h in history] == ["4", "3", "2"]
+    assert [h["state"]["query"] for h in history] == ["4", "3", "2", "1", "0"]
     assert env.svc.db.one("SELECT COUNT(*) n FROM screen_state")["n"] == 1
 
 

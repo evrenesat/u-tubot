@@ -20,6 +20,8 @@ REPAIR_TAIL = (
     "Your last reply was not a JSON object in the shape above. Reply with the JSON object only."
 )
 
+ASKED_AT_LINE = "The viewer began speaking at {position}; the video has moved on since. "
+
 ANSWER_TAIL = """Position now: {position}. The viewer asks you: {question}
 Answer from what you know so far, in at most {max_chars} characters, in your own voice. If you do not know yet because it has not come up in the video, say so. If a web search would answer it better, put the question in "research".
 Reply with one JSON object only: {{"say": "<your answer>", "research": <a web question or null>}}"""

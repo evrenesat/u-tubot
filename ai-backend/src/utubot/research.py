@@ -31,12 +31,15 @@ from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
 from .research_sessions import SessionStore
 from .research_speech import SpeechFailed, read_key, synthesize
 from .screens import (
+    ONSET_KEY,
     FrameCache,
     FrameUnavailable,
     ScreenFrames,
     ScreenStore,
+    about_of,
     bucket_of,
     clock_text,
+    digest,
 )
 from .secretstore import SecretsUnavailable
 from .urlguard import RequestTooLarge, UrlRejected, guarded_get, system_resolver
@@ -269,6 +272,10 @@ def screen_key(state: dict[str, Any], bucket_s: int) -> str:
 def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int) -> str:
     raw = json.dumps([normal_question(question), screen_key(state, bucket_s), mode])
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+STALE_NOTE = "The TV had not reported for a while at that moment, so this may be out of date."
+LATEST_NOTE = "The TV had reported nothing before that moment, so this is its latest state."
 
 
 def public_state(state: dict[str, Any]) -> dict[str, Any]:
@@ -955,6 +962,9 @@ class ResearchService:
         *,
         no_future: bool = False,
         background: bool = False,
+        onset_ago_ms: float | None = None,
+        onset_source: str | None = None,
+        snapshot_of: int | None = None,
     ) -> dict[str, str]:
         """`no_future` marks research for watch along: it reads no transcript after the position and never shares
         an answer with other tasks. `background` also runs its model calls in the background class."""
@@ -986,6 +996,22 @@ class ResearchService:
         text = text or DEFAULT_QUESTION
         latest = self.screens.latest(user, device)
         state = (latest or {}).get("state") or {}
+        task_device = (latest or {}).get("device")
+        onset_at = None
+        found = self.screens.onset_state(user, device, onset_ago_ms, onset_source or "page")
+        if found is not None:
+            resolved_at, onset_at = found
+            state, task_device = resolved_at.state, resolved_at.device
+        if snapshot_of is not None:
+            # a retry asks about the screen of the failed task, not of now
+            old = self.db.one(
+                "SELECT device_id,screen,onset_at,onset_source FROM research_tasks WHERE id=? AND user=?",
+                [snapshot_of, user],
+            )
+            if old is None:
+                raise ResearchRefused(404, "no such research to copy the screen from")
+            state, task_device = json.loads(old["screen"]), old["device_id"]
+            onset_at, onset_source = old["onset_at"], old["onset_source"]
         now = self.clock()
         session = (
             int(parent["session_id"])
@@ -995,10 +1021,11 @@ class ResearchService:
         key = cache_key(text, state, resolved, rc.position_bucket_s)
         task_id = self.db.execute_id(
             "INSERT INTO research_tasks(user,device_id,question,mode,status,screen,cache_key,created_at,updated_at,"
-            "mode_reason,raw_question,session_id,parent_id,no_future,background) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "mode_reason,raw_question,session_id,parent_id,no_future,background,onset_at,onset_source)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 user,
-                (latest or {}).get("device"),
+                task_device,
                 text,
                 resolved,
                 QUEUED,
@@ -1014,6 +1041,8 @@ class ResearchService:
                 parent_id,
                 int(no_future),
                 int(background),
+                onset_at,
+                (onset_source or "page") if onset_at is not None else None,
             ],
         )
         self.sessions.touch(session, now)
@@ -1356,6 +1385,13 @@ class ResearchService:
         rc = self.cfg.research
         lines: list[str] = []
         if state:
+            onset = state.get(ONSET_KEY)
+            if onset:
+                lines.append(f"At the moment you started speaking: {digest(state)}")
+                if onset.get("kind") == "stale":
+                    lines.append(STALE_NOTE)
+                elif onset.get("kind") == "latest":
+                    lines.append(LATEST_NOTE)
             lines.append(f"Screen: {state.get('screen')}")
             for key, label in (("title", "Title"), ("query", "Search on screen")):
                 if state.get(key):
@@ -1729,6 +1765,7 @@ class ResearchService:
             "parent_id": str(row["parent_id"]) if row["parent_id"] is not None else None,
             "speech": row["speech_state"] or "none",
             "screen": public_state(json.loads(row["screen"])),
+            "about": about_of(json.loads(row["screen"])),
             "frame_url": FRAME_ROUTE.format(id=row["id"]) if row["has_frame"] else None,
             "created_at": float(row["created_at"]),
             "seconds": round(max(0.0, float(end) - float(row["created_at"])), 1),
