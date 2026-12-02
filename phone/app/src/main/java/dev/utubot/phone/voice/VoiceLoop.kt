@@ -146,6 +146,26 @@ class VoiceLoop(
         if (status.value.state == VoiceState.Idle) rest()
     }
 
+    /** The microphone is given to another client: any turn in progress is dropped and the loop rests in Idle until [resume]. */
+    @Synchronized
+    fun pause() {
+        job?.cancel()
+        job = null
+        recorder = null
+        stopWait?.cancel()
+        holdOff?.cancel()
+        wakePrompt = null
+        pendingWake = null
+        promptAfterStop = false
+        set(VoiceState.Idle)
+    }
+
+    /** The microphone is ours again: rest as a fresh turn would (Listening with a wake word, else Idle or Speaking). */
+    @Synchronized
+    fun resume() {
+        if (status.value.state == VoiceState.Idle) rest()
+    }
+
     /** The app starts playing audio. A turn that is already recording or being transcribed goes on; it rests in Speaking afterwards. */
     @Synchronized
     fun playbackStarted() {

@@ -1,3 +1,11 @@
+## 2026-12-02 (phone: release the microphone for keyboard dictation, UTB-715)
+
+- Cause: the phone's foreground voice service keeps an `AudioRecord` open for the wake word, and Android gives the microphone to one client, so keyboard voice typing failed while it ran.
+- Phone: `FrameCapture` pauses (releases the `AudioRecord`) and resumes (opens it again); `VoiceHub.pause(reason)`/`resume(reason)` with a `paused` StateFlow; `MicPauseControl` follows it (the loop goes to Idle while paused and back to Listening on resume; a busy microphone is retried with 2 s back-off up to 30 s); `OtherAppRecording` registers an `AudioManager.AudioRecordingCallback` and resumes 2 s after another app stops recording.
+- Shell: `UtubotNative.micPause()` / `micResume()` call `VoiceHub` (reason `page`); the page calls them from `trackTextFocus` in `bridge.js` (text input or textarea focus, resume 1 s after blur).
+- Tests: `MicPauseTest` (fake capture: back-off, pause during retries, loop Idle while paused, reasons, recording counts) and `tests/js/phone-mic.test.mjs` (focus and blur calls, the delay, the stop function).
+- Not verified on a device: the Android keyboard dictation path needs a phone and was not run here.
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`

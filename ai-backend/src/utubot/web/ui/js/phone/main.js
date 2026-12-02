@@ -1,7 +1,7 @@
 import { ApiError, api, loadSession } from "../api.js";
 import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
-import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, wakePhrase } from "./bridge.js";
+import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, trackTextFocus, wakePhrase } from "./bridge.js";
 import { aboutLine, createOnsetTracker } from "./onset.js";
 import { galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
 import { linksOf, renderBlocks } from "./blocks.js";
@@ -862,6 +862,7 @@ async function start() {
   window.addEventListener("pagehide", (event) => {
     if (!event.persisted) along.endOnLeave();
   });
+  trackTextFocus(document);
   applyRoute();
   loadHistory();
   screenLoop();
