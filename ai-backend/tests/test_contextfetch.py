@@ -600,7 +600,8 @@ async def test_both_reads_hanging_stay_within_one_bound(fetcher, svc):
     out = await fetcher.resolve(card(), INTENT_SUMMARIZE)
     assert time.monotonic() - started < 0.5
     assert out.body is None and out.meta == {}
-    assert sorted(gap_reasons(out)) == [contextfetch.REASON_TOO_LONG, contextfetch.REASON_TOO_LONG]
+    assert gap_reasons(out) == [contextfetch.REASON_TOO_LONG]
+    assert svc.meta_calls == []
 
 
 async def test_failed_transcript_keeps_the_channel_name(fetcher, svc):

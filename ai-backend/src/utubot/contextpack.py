@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any
 
 from .db import Database
+from .research import is_visual
 
 PACK_VERSION = 1
 
@@ -73,12 +74,6 @@ CREATOR_RE = re.compile(
     r"\b(?:who\s+(?:makes|made|runs|owns|created|uploads|posts)|who(?:'s|\s+is)\s+(?:the\s+)?(?:creator|channel|host|uploader|behind)"
     r"|who\s+(?:is|'s)\s+(?:this|that)|kanal(?:[ıi]n|[ıi])?\s+(?:sahib\w*|kim\w*)|kim\s+(?:yap[ıi]yor|yapt[ıi]|bu\s+kanal)"
     r"|kim\s+bu\s+kanal|kanal\s+kim)\b",
-    re.IGNORECASE,
-)
-VISUAL_RE = re.compile(
-    r"\b(?:who(?:'s|\s+is|\s+are)?\s+(?:this|that|he|she|they|the)|what(?:'s|\s+is|\s+are)\s+(?:this|that|these|those|it)"
-    r"|where(?:'s|\s+is|\s+was)\s+(?:this|that|it)|which\s+(?:one|film|movie|show|place|car|brand)"
-    r"|identify|what\s+am\s+i\s+seeing|what\s+is\s+happening|what's\s+happening|kim\s+bu|bu\s+kim|bu\s+ne|nerede)\b",
     re.IGNORECASE,
 )
 PICK_RE = re.compile(
@@ -165,7 +160,7 @@ def intent_of(question: str | None, subject: Subject) -> str:
         return INTENT_SO_FAR
     if subject.kind == SUBJECT_CARD and CREATOR_RE.search(text):
         return INTENT_CREATOR
-    if VISUAL_RE.search(text):
+    if is_visual(text):
         return INTENT_VISUAL
     if PICK_RE.search(text):
         return INTENT_PICK

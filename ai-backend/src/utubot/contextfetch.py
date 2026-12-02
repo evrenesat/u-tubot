@@ -99,7 +99,7 @@ class ContextFetcher:
         video_id = subject.id
         wants_body = intent in BODY_INTENTS
         transcript = await self._transcript(video_id, out) if wants_body else None
-        if not self.transcripts.cached_meta(video_id):
+        if not self.transcripts.cached_meta(video_id) and not _body_timed_out(out):
             await self._details(video_id, out)
         if not _body_timed_out(out):
             self._maybe_refresh(video_id)

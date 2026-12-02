@@ -1929,7 +1929,7 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 ### Research context fetch (addendum, 2026-12-02, UTB-688, plan `ai/RESEARCH_CONTEXT_PLAN.md` item 1.3)
 
 - Server only, no wire change: `src/utubot/contextfetch.py` `ContextFetcher.resolve(subject, intent, mode)` resolves a `card` or `video` subject to its metadata and
-  its transcript body. Every network wait is bounded by `[research] resolve_timeout_s` (transcript; the metadata comes from that fetch, a second request only when the row is still empty) and `condense_timeout_s` (condensed text; the shared condensing task goes on in the background).
+  its transcript body. Every network wait is bounded by `[research] resolve_timeout_s` (transcript; the metadata comes from that fetch, a second request only when the row is still empty and the transcript read did not time out, so one timed-out question waits one bound) and `condense_timeout_s` (condensed text; the shared condensing task goes on in the background).
 - Body kinds: `transcript` (whole video), `transcript_window` (`so_far`, up to the playhead, needs kept segments; without a position or segments it is the gap `transcript up to now` / `the captions have no timings`), `condensed` (over `pack_body_quick_chars`, or `pack_body_accurate_chars` in accurate mode).
 - Failures are gaps `{what, reason}` with fixed text: no captions, limited captions, too long, the video's own refusal, offline. Never a URL or exception text.
 - Stale or incomplete metadata (no subscriber count, or older than `meta_max_age_s`) is refreshed in the background, through the gate, never awaited.

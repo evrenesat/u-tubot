@@ -1,3 +1,9 @@
+## 2026-12-02 (UTB-726: review fixes on PR 471, context fetch and visual rule)
+
+- `contextfetch.resolve`: a transcript read that timed out no longer starts the metadata request, so one question waits one `resolve_timeout_s` bound (was two).
+- `contextpack` uses `research.is_visual` instead of its own copy of the visual pattern (finding 7); the copy is removed.
+- Tests: `test_both_reads_hanging_stay_within_one_bound` asserts one gap and no metadata request.
+
 ## 2026-12-02 (research context pack: subject, intent, render, UTB-687, plan item 1.2)
 
 - `src/utubot/contextpack.py`: `Subject`, `Fact`, `Pack`, `subject_of` (player, film, card on browse/channel/search, menu, none), `intent_of` (patterns only, English and Turkish),
