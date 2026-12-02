@@ -819,6 +819,25 @@ follow-ups form a tree), and the spoken answer is made on the server: `[research
 at each use), `tts_timeout_s`, `tts_retry_wait_s`, `tts_sentence_max_chars`, `tts_max_chars`, `tts_enabled`. The MP3 is kept in `<data_dir>/research-speech/`
 and goes with the task after `keep_days`. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
 
+## Watch along
+
+Plan: `ai/CONTRACT.md` ("Watch along"). A persona watches a YouTube video with the viewer on the phone page (`/phone/#/w`). Off by default:
+set `[watchalong] enabled = true` (see `config.example.toml`). It needs the TV to send its screen state, cached captions for the video (the TV
+uploads them), and, for the picture, the stream lookup that phone research already uses.
+
+- **Model aliases the deployment needs** (role -> alias, `[watchalong.roles]`): `watcher` -> `watch-vision` (a vision model, one frame about every 30 s),
+  `planner` -> `watch-plan` (digests; slow is fine), `talker` -> `watch-talk` (remarks and answers; a model that remembers prompts keeps the live
+  strategy fast). Point each at a local engine. For a gateway client token of its own, add `[llm.providers.watchalong]` and set
+  `[watchalong] provider = "watchalong"`; the gateway should cap that client apart from interactive and development clients. Speech uses
+  `[research] tts_*` (`tts_enabled`, `tts_url`).
+- **Not disturbing other work.** Every call is in the background class (the backend queue lets interactive calls pass), an hourly budget
+  (`engine_s_per_hour`, role shares) stops pre-watch, then pictures, then remarks, and a busy engine pauses it. The gateway has no client priority yet:
+  a pre-watch job holds one request at a time.
+- **Measuring.** `POST /v1/me/watch/probe` (or a session on `strategy = auto`) sends one 2,000 token prefix twice and once extended to the talker alias and
+  stores whether it remembers prompts and the first-token times (`alias_probes`); the Engines card shows live per-role numbers.
+- A film has no transcript on this path, so version 1 is YouTube only. Everything it stores is local: notes (`context_items`), utterances, speech MP3s in
+  `<data_dir>/watchalong-speech/` (mode 0700), removed after `keep_days`.
+
 ## Reverse proxy and TLS
 
 Keep the service on `127.0.0.1:8790` and terminate TLS in front of it. Set `server.public_base_url` to the public URL.
