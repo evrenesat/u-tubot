@@ -1893,3 +1893,10 @@ columns nullable: a fresh override has no `from`, a reset has no `to`).
 
 Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
 `Referrer-Policy: no-referrer`; `/v1/*` answers are `Cache-Control: no-store`.
+
+## Configuration registry and MCP (plan, UTB-680)
+
+Plan: [`ai/MCP_CONFIG_PLAN.md`](MCP_CONFIG_PLAN.md). Nothing is built yet: no `POST /mcp`, no `settings_*` tools, no `[mcp]`
+section. One registry (`ai/settings/schema.json`, extended in checkpoint 1) will generate the MCP tools, the web settings page and
+`docs/settings.md`; agents and the in-app assistant change settings through it, never by editing the database or a config file.
+The wire of this section is written in checkpoint 1 with the code that adds it.

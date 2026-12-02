@@ -12,7 +12,7 @@ Related: [CONTRACT.md](CONTRACT.md) ("Screen state, frame and asks", "Phone rese
 
 Scope: (a) a **watch loop** with an adjustable **depth** and two **strategies** (pre-watch, live) that keeps a **warm
 context** per session; (b) **personas** with versions; (c) **engine roles** with per-role routing, cost and latency;
-(d) **voices**, built-in and cloned; (e) one **tool registry** for an in-app assistant and one **MCP server**;
+(d) **voices**, built-in and cloned; (e) the watch-along tools of the one **configuration registry and MCP server** ([MCP_CONFIG_PLAN.md](MCP_CONFIG_PLAN.md));
 (f) **rooms, profiles, guest attribution** and the fields for speaker identification; (g) **interests**.
 
 Naming: the package `ai-backend/src/utubot/watch/` already exists (the Watched cut). New code goes to
@@ -76,7 +76,7 @@ TV / extension ─ POST /v1/device/screen ─► screen_state ──► WatchSes
                               warm prefix (persona + video facts + items up to the playhead) ──► talker
                                                               │ remark / answer            ▲ question (voice or text)
 phone page ◄─ GET /v1/me/watch/events ◄── utterances ◄── schedule ◄── speech (tts role)    │
-phone page ── POST /v1/me/assistant ──► ToolRegistry ◄── MCP server                        │
+phone page ── POST /v1/me/assistant ──► registry tools ◄── MCP server (MCP_CONFIG_PLAN) │
 ```
 
 One process, the existing backend; no new service in version 1; flag `[watchalong] enabled` (default `false`).
@@ -119,8 +119,7 @@ role_calls(id INTEGER PK AUTOINCREMENT, room_session_id, role, alias, engine_cla
            prompt_tokens, cached_tokens, completion_tokens, cost, prefix_epoch INTEGER)
 interests(id PK, profile_id, topic, kind, weight, evidence, first_at, last_at, hidden, UNIQUE(profile_id, topic))
 interest_evidence(interest_id, kind, ref, at)
-tool_confirmations(id TEXT PK, user, profile_id, client, tool, args_json, summary, state, created_at, expires_at)
-tool_audit(id PK AUTOINCREMENT, user, profile_id, guest, client, tool, args_json, outcome, at)
+-- confirmations and the audit are the registry's tables (MCP_CONFIG_PLAN 3.3): tool_confirmations, settings_audit (actor_kind, token_id, tool)
 ```
 
 Rules:
@@ -157,7 +156,7 @@ Rules:
 | `GET /v1/me/watch/roles`, `PUT /v1/me/watch/roles/{role}` `{"alias","fallback"?}` | role routing with live cost and latency (section 7); admin for the server default, each user for a persona |
 | `GET/PUT /v1/me/watch/settings` `{"depth","strategy","engine_s_per_hour"}` | the quick global setting |
 | `GET/POST /v1/me/profiles`, `PUT/DELETE /v1/me/profiles/{id}`, `GET /v1/me/room?have=&wait_ms=`, `PUT /v1/me/room` | profiles, the room state, the switch, guest |
-| `POST /v1/me/assistant`, `POST /v1/me/assistant/confirm`, `GET/PUT/DELETE /v1/me/interests...`, `POST /mcp` | sections 9, 10, 12 |
+| `POST /v1/me/assistant`, `POST /v1/me/assistant/confirm`, `GET/PUT/DELETE /v1/me/interests...`, `POST /mcp` | sections 8, 9, 10, 12; [MCP_CONFIG_PLAN.md](MCP_CONFIG_PLAN.md) |
 
 `GET /v1/me` gains `features.watchalong`, later `profile` and `room`.
 
@@ -341,44 +340,38 @@ Latency targets: a live remark from caption line to audio ready 8 s; a question 
 
 ## 8. Assistant: voice first, text as the failsafe
 
-`POST /v1/me/assistant` takes one sentence (the phone's `VoiceLoop` already hands the transcript to the page; the page
-has a text box; the text path is built first). One model call with the tool registry as functions. A read tool runs
-and is answered; a write tool returns `{"id","summary"}` where the summary is built from the diff by code ("Mira:
-humor 40 → 70. Say yes to apply."), expires in 60 s, and "undo" restores the earlier version. Session controls
-(`quiet`, `more`, `less`, `stop`, `depth`) apply without confirmation: they are reversible and a late "quiet" is worse
-than a wrong one. **Self-modification (owner decision 1, option A):** the registry has configuration tools only. No
-tool writes code, files, shell commands, gateway policy or another user's data. `dev_request(title, text)` writes a
-development task through a configured adapter (`[mcp] dev_task_url` with a key file; the owner's server points it at
-Conduktor; empty means it is stored and listed on the settings page). A guest may use read tools and session controls.
+The assistant and the MCP server are one configuration registry; the plan is [MCP_CONFIG_PLAN.md](MCP_CONFIG_PLAN.md)
+(UTB-680), which replaces this section and section 9. The watch-along parts of the assistant are:
 
-## 9. MCP server
+- `POST /v1/me/assistant` takes one sentence (the phone's `VoiceLoop` hands the transcript to the page; the text box
+  is the failsafe). It calls the registry's tools; a configuration change needs a confirmation and has an undo, as
+  the registry defines.
+- Session controls (`quiet`, `more`, `less`, `stop`, `depth`) apply without confirmation: they are reversible and a
+  late "quiet" is worse than a wrong one.
+- **No tool writes code, files, shell commands, gateway policy or another user's data.** There is no development-task
+  tool (`dev_request` is removed): a wish that needs new code is a task for the development team, outside the product.
+- A guest may use read tools and session controls.
 
-- One server for the suite in the backend process: `POST /mcp`, MCP Streamable HTTP, stateless JSON responses. It is a
-  thin adapter over the same `ToolRegistry`. Library: the official Python MCP SDK if its dependency weight passes
-  review, else a small JSON-RPC handler for `initialize`, `tools/list`, `tools/call`, `resources/list|read`.
-- Auth: bearer user token or paired device token; a browser session is refused. Acting profile = the room's active
-  profile; `X-Utubot-Profile` may name another profile of the account; `X-Utubot-Guest: 1` marks a guest. Rate limit
-  per token. Off unless `[mcp] enabled`.
-- Tools (* = needs confirmation):
+## 9. Watch-along tools on the MCP server
+
+The MCP server (`POST /mcp`, auth, scopes, audit, undo, confirmations) is specified in
+[MCP_CONFIG_PLAN.md](MCP_CONFIG_PLAN.md), section 5. Its watch-along tools are these (`*` needs confirmation; the
+tools are checkpoint 6 of the watch-along trajectory, after the registry's checkpoints 1 and 2):
 
 | Group | Tools |
 |---|---|
 | personas | `persona_list`, `persona_get`, `persona_create`*, `persona_update`*, `persona_versions`, `persona_restore`*, `persona_archive`* |
 | voices | `voice_list`, `voice_preview`, `voice_assign`*, `voice_delete`* |
-| engines | `role_list` (with cost and latency), `role_set`*, `probe_run` |
-| settings | `settings_list`, `settings_get`, `settings_set`* (keys of `settingsschema.py`, scope `user` or `device`, never policy) |
+| engines | `role_list`, `role_set`* (refused for a cloud alias), `probe_run` |
 | screen, research | `screen_get`, `screen_frame`, `screen_ask`, `research_start`, `research_get`, `research_sessions`, `research_session_get` |
 | playback | `playback_pause`, `playback_play`, `playback_seek` (need the live lane; `not_available` until it is deployed) |
 | watch session | `watch_start`, `watch_stop`, `watch_quiet`, `watch_more`, `watch_less`, `watch_depth`, `watch_strategy`, `watch_status`, `watch_ask` |
 | profiles, room | `profile_list`, `room_get`, `room_switch_profile`*, `room_guest_on`, `room_guest_off`, `utterance_reattribute`* |
-| interests, meta | `interest_list`, `interest_hide`*, `interest_delete`*, `confirm`, `undo_last`, `dev_request`, `docs_search` |
+| interests | `interest_list`, `interest_hide`*, `interest_delete`* |
 
-- A * tool returns `{"needs_confirmation": {"id","summary","expires_at"}}` and changes nothing; `confirm` applies it.
-  Token ids in `[mcp] trusted_clients` may pass `confirm: true` in the same call. Every call writes `tool_audit`.
-- Documentation has one source, the registry (description, schema, examples per tool). Generated from it:
-  `tools/list`, MCP resources `utubot://docs/<topic>`, the searchable Help section, `docs/mcp.md` (a test fails when
-  the committed file differs). Pages "Personas", "Voices", "Engines", "Profiles", "Interests": categories, search,
-  version diff, preview, the field documentation beside each field.
+Settings tools (`settings_list`, `settings_get`, `settings_set`, `settings_confirm`, `settings_history`,
+`settings_undo`) and device tools come from the registry, not from this plan. Documentation for every tool is generated
+from the registry.
 
 ## 10. Profiles, rooms, guests, speaker identification (owner decision 5, option A)
 
@@ -416,7 +409,7 @@ fixture `scene_descriptions` rows, the phone page's node tests, `scripts/emulato
 | 3 | **2** | **Vision-rich depths.** The Watched pipeline changes of 5.1; `follow` and `next_to_me`; grids from the stored copy for live and pre-watch; pre-watch scenes for videos with no cached analysis. | Pipeline tests with fixture video and scripted vision; a cut's cache row is never overwritten; `BACKGROUND` priority asserted; the gate is called once per video (fake gate counter); measured engine seconds per video minute per depth | disk check for stored copies |
 | 4 | **2** | **Planned interjections and cache tuning.** Stage 4 (`plan_items`), release, stale marking on a persona edit, research prepared ahead; prime calls; hit-rate and time-to-first-token report per alias; tuning of chunk sizes, epoch size and prime timing from the recorded numbers. | Planner validator tests; release gating by `knows_until_s`; a persona edit stales later items only; a recorded before/after table of cache hit share and time to first token on the owner's server | |
 | 5 | **2** | **Voices.** The chosen engine as a service (operations task in evreniops), adapter, cloning with consent, Turkish, the catalogue. | Adapter contract tests; consent refusal paths; delete removes every file; no voice route can target a non-private address | decisions 3 and 4; engine deployed |
-| 6 | **2** | **Assistant and MCP.** `ToolRegistry`, assistant, confirmations, undo, audit, `dev_request`, `/mcp`, generated docs, Help search. | Per-tool tests (schema, permission, guest refusal, confirmation); 40 scripted sentences in English and Turkish, scored; protocol tests; a test that no tool writes outside the configuration tables; docs regeneration check | |
+| 6 | **2** | **Assistant and MCP.** Watch-along tools on the registry of [MCP_CONFIG_PLAN.md](MCP_CONFIG_PLAN.md) (checkpoints 1 to 4 there), `/mcp`, the watch-along help. | Per-tool tests (schema, permission, guest refusal, confirmation); 40 scripted sentences in English and Turkish, scored; protocol tests; a test that no tool writes outside the configuration tables; docs regeneration check | |
 | 7 | **2** | **Room profiles and guest.** Section 10, the `user`-keyed table audit, phone and TV switch, TV badge and persona mark, voiceprint table (empty). | Two scripted devices see the switch within one poll; no guest row reaches a profile's sessions or interests; additive-migration test; emulator screenshots; a happy-path step "profile switch" on the mock backend | decision 5; a second person |
 | 8 | later | **Interests.** | Scripted extraction; sensitive-category filter; delete-all leaves no row | decision 6 |
 | 9 | later | **TV speech, extension, films (subtitles and frames), speaker identification research.** | With their own plans; parity row closed or its exception recorded | live lane deployed (evreniops#250), phone app merged |
@@ -437,7 +430,7 @@ except 4 after 3; 5 waits for 0. One heavy build at a time on the build host.
 | Decision calls too slow | Remarks late and dropped | Checkpoint 0 measures; a small alias for the decision is the fallback |
 | Films: no transcript, single frames only near the start | A persona is nearly blind in films | Stated in the owner plan; checkpoint 9 (`film.py` shows a route for the file) |
 | Caption timings wrong | A remark overlaps speech | `gap_margin_s`, feedback `late`, text-only fallback |
-| Cloned voices, MCP entry point, profiles over `user` tables | Misuse, unwanted changes, mixed history | Consent and local-only; tokens, confirmations, no code tools, audit; the table audit, `NULL` = default profile |
+| Cloned voices, MCP entry point, profiles over `user` tables | Misuse, unwanted changes, mixed history | Consent and local-only; tokens, confirmations, no code tools, audit ([MCP_CONFIG_PLAN.md](MCP_CONFIG_PLAN.md)); the table audit, `NULL` = default profile |
 | Prompt injection through captions or web pages | A persona tries to act | The watch loop has no tools; only its JSON fields are read |
 
 Not verified from here: any alias's time, cache behaviour or time to first token; whether the gateway passes the
