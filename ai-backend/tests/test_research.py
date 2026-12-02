@@ -229,9 +229,24 @@ def test_the_mode_comes_from_the_toggle_or_a_speed_cue(question, mode, expected)
 
 
 async def test_an_empty_or_content_free_question_is_refused(env, world):
-    for empty in ("  ", "", "?!", "a", "uh um", "..."):
+    for empty in (
+        "  ",
+        "",
+        "?!",
+        "a",
+        "uh um",
+        "...",
+        "be quick",
+        "Mmm.",
+        "[Music]",
+        "Thank you.",
+        "um…",
+    ):
         res = await env.client.post("/v1/me/research", json={"question": empty})
         assert res.status_code == 422 and res.json() == {"error": "no_question"}, empty
+    for one_word in ("who?", "why", "ok", "ne?"):
+        res = await env.client.post("/v1/me/research", json={"question": one_word})
+        assert res.status_code == 202 or res.status_code == 200, one_word
     accepted = await ask(env, "what is happening?")
     view = await finished(env, accepted["id"])
     assert view["question"] == "what is happening?" and accepted["mode"] == "accurate"

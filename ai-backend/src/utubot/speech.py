@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 import time
+import unicodedata
 import wave
 from array import array
 
@@ -27,10 +29,15 @@ MSG_EMPTY = "The recording was empty; try again or type it."
 MSG_TOO_LARGE = "The recording is too long or too large; try again or type it."
 NO_SPEECH = "no_speech"
 
-# A recording shorter than this (16 kHz PCM is 12800 bytes of samples) or quieter than this RMS
-# (int16 units, about -43 dBFS) is not a question; it is not sent to the speech engine.
+# A recording shorter than this (16 kHz PCM is 12800 bytes of samples) or without voice is not a
+# question; it is not sent to the speech engine. Voice is judged per 50 ms frame of the recording
+# with its mean removed (a DC offset is not voice): a frame whose RMS (int16 units, about -56 dBFS)
+# is above ACTIVE_FRAME_RMS is active, and at least MIN_ACTIVE_FRAMES active frames are needed.
+# The TV keeps recordings above 15 (UtubotSpeechProbe.USABLE_RMS_FLOOR); the floor is about 3x that.
 MIN_SPEECH_S = 0.4
-SILENCE_RMS = 200.0
+FRAME_S = 0.05
+ACTIVE_FRAME_RMS = 50.0
+MIN_ACTIVE_FRAMES = 3
 # Words a speech engine writes for noise or hesitation; a transcript of only these is no speech.
 FILLER_WORDS = frozenset(
     {
@@ -52,6 +59,26 @@ FILLER_WORDS = frozenset(
         "oh",
     }
 )
+# Hesitation with repeated letters ("Mmm", "Hmmm", "Uhh", "huh", "ahhh") or a single one.
+FILLER_RE = re.compile(r"^(u+h*m*|h?m+|e+h*r*m*|a+h+|o+h+|h+u+h*)$")
+# What a speech engine writes for silence or background (the phrases of its training captions).
+HALLUCINATIONS = frozenset(
+    {
+        "you",
+        "thank you",
+        "thanks",
+        "thank you for watching",
+        "thanks for watching",
+        "bye",
+        "bye bye",
+        "see you next time",
+        "please subscribe",
+        "subtitles by the amara org community",
+    }
+)
+# Bracketed annotations ([BLANK_AUDIO], (silence), [Music]) and music notes (♪ la la ♪) are no words.
+_ANNOTATION_RE = re.compile(r"\[[^\]]*\]|\([^)]*\)|[♪♫♬♩][^♪♫♬♩]*[♪♫♬♩]|[♪♫♬♩]")
+_WORD_BREAK_RE = re.compile(r"[\W_]+")
 
 # OpenAI-compatible STT servers often pick the decoder from the filename extension. The phone
 # sends `recording.webm`/`recording.m4a`, but a client that sends a bare name gets one here.
@@ -102,7 +129,7 @@ def split_wav(audio: bytes, chunk_s: int) -> list[bytes]:
         with wave.open(io.BytesIO(audio)) as src:
             rate, channels, width = src.getframerate(), src.getnchannels(), src.getsampwidth()
             frames = src.readframes(src.getnframes())
-    except (wave.Error, EOFError):
+    except (wave.Error, EOFError, ValueError, RuntimeError):
         return [audio]
     if width != _PCM16_WIDTH or rate <= 0 or channels <= 0:
         return [audio]
@@ -136,40 +163,70 @@ def split_wav(audio: bytes, chunk_s: int) -> list[bytes]:
     return pieces
 
 
-def _pcm16_frames(audio: bytes) -> tuple[int, array] | None:
-    """(sample rate, samples) of a 16-bit PCM WAV; None for anything else (compressed uploads)."""
+def _pcm16_frames(audio: bytes) -> tuple[int, int, bool, array] | None:
+    """(sample rate, channels, streamed, samples) of a 16-bit PCM WAV; None for anything else
+    (compressed uploads). `streamed` is a header with no data size (0): its length is unknown."""
     try:
         with wave.open(io.BytesIO(audio)) as src:
-            if src.getsampwidth() != _PCM16_WIDTH or src.getframerate() <= 0:
+            rate, channels, width = src.getframerate(), src.getnchannels(), src.getsampwidth()
+            if width != _PCM16_WIDTH or rate <= 0 or channels <= 0:
                 return None
-            samples = array("h")
-            samples.frombytes(src.readframes(src.getnframes()))
-            return src.getframerate(), samples
-    except (wave.Error, EOFError):
+            streamed = src.getnframes() == 0
+            raw = src.readframes(src.getnframes())
+    except (wave.Error, EOFError, ValueError, RuntimeError):
         return None
+    if streamed:
+        at = audio.find(b"data")
+        raw = audio[at + 8 :] if at >= 0 else b""
+    raw = raw[: len(raw) - len(raw) % (_PCM16_WIDTH * channels)]
+    samples = array("h")
+    samples.frombytes(raw)
+    return rate, channels, streamed, samples
+
+
+def _active_frames(samples: array, rate: int, channels: int) -> int:
+    """How many FRAME_S frames of the recording are above ACTIVE_FRAME_RMS once its mean is removed."""
+    if not samples:
+        return 0
+    mean = sum(samples) / len(samples)
+    size = max(int(FRAME_S * rate), 1) * channels
+    limit = ACTIVE_FRAME_RMS * ACTIVE_FRAME_RMS
+    active = 0
+    for start in range(0, len(samples) - size + 1, size):
+        frame = samples[start : start + size]
+        if sum((v - mean) ** 2 for v in frame) / size > limit:
+            active += 1
+    return active
 
 
 def is_silent_or_short(audio: bytes) -> bool:
-    """True when a PCM WAV recording is shorter than `MIN_SPEECH_S` or its RMS energy is under
-    `SILENCE_RMS`. Compressed recordings cannot be measured here and are never rejected by it."""
+    """True when a PCM WAV recording is shorter than `MIN_SPEECH_S` (its length counted over all
+    channels; a streamed header with no size is not measured that way) or has fewer than
+    `MIN_ACTIVE_FRAMES` frames with voice in them. Compressed recordings cannot be measured here
+    and are never rejected by it."""
     pcm = _pcm16_frames(audio)
     if pcm is None:
         return False
-    rate, samples = pcm
-    if len(samples) / rate < MIN_SPEECH_S:
+    rate, channels, streamed, samples = pcm
+    if not streamed and len(samples) / (rate * channels) < MIN_SPEECH_S:
         return True
-    if not samples:
-        return True
-    mean_square = sum(v * v for v in samples) / len(samples)
-    return mean_square**0.5 < SILENCE_RMS
+    return _active_frames(samples, rate, channels) < MIN_ACTIVE_FRAMES
+
+
+def _words(text: str) -> list[str]:
+    cleaned = _ANNOTATION_RE.sub(" ", unicodedata.normalize("NFC", text)).casefold()
+    return [w for w in _WORD_BREAK_RE.split(cleaned) if w]
 
 
 def has_words(text: str) -> bool:
-    """Whether the text holds at least two letters outside the filler words."""
-    if sum(1 for ch in text if ch.isalpha()) < 2:
+    """Whether the text holds at least two letters outside the filler words and is not a phrase
+    a speech engine writes for silence. Annotations ([Music], (silence)) and punctuation do not count."""
+    words = _words(text)
+    if sum(1 for w in words for ch in w if ch.isalpha()) < 2:
         return False
-    words = [w.strip(".,!?;:'\"()-").lower() for w in text.split()]
-    return any(w and w not in FILLER_WORDS for w in words)
+    if " ".join(words) in HALLUCINATIONS:
+        return False
+    return any(w not in FILLER_WORDS and not FILLER_RE.fullmatch(w) for w in words)
 
 
 class SpeechError(RuntimeError):

@@ -234,9 +234,45 @@ export function heldSpeechPlan(heldMs, maxMs = HOLD_MAX_MS) {
   return heldMs > maxMs ? "text" : "play";
 }
 
-// The hint for a refused speech or research request: the server's `no_speech` / `no_question` codes.
+// The hint for a refused research request: the server's `no_question` code.
 export function refusalHint(code) {
-  if (code === "no_speech") return NO_SPEECH_HINT;
   if (code === "no_question") return NO_QUESTION_HINT;
   return null;
+}
+
+// The question as it is sent: trimmed, and "" when there is nothing to ask (no request, no navigation).
+export function questionText(question) {
+  return String(question || "").trim();
+}
+
+// A recording the page does not upload: shorter than MIN_RECORDING_MS by the recorder's own clock, or with
+// no voice in it. The same rule as the server (`speech.is_silent_or_short`), measured in float samples (-1..1).
+export const MIN_RECORDING_MS = 400;
+export const VOICE_FRAME_S = 0.05;
+export const VOICE_FRAME_RMS = 0.0015;
+export const MIN_VOICE_FRAMES = 3;
+
+export function recordingTooShort(elapsedMs) {
+  return !(Number(elapsedMs) >= MIN_RECORDING_MS);
+}
+
+// The count of VOICE_FRAME_S frames whose RMS, with the mean removed, is above VOICE_FRAME_RMS.
+export function voiceFrames(samples, rate) {
+  const n = samples ? samples.length : 0;
+  const size = Math.max(Math.floor(VOICE_FRAME_S * Number(rate || 0)), 1);
+  if (!n || !(rate > 0)) return 0;
+  let total = 0;
+  for (let i = 0; i < n; i += 1) total += samples[i];
+  const mean = total / n;
+  let active = 0;
+  for (let start = 0; start + size <= n; start += size) {
+    let energy = 0;
+    for (let i = start; i < start + size; i += 1) energy += (samples[i] - mean) ** 2;
+    if (Math.sqrt(energy / size) > VOICE_FRAME_RMS) active += 1;
+  }
+  return active;
+}
+
+export function hasSpokenVoice(samples, rate) {
+  return voiceFrames(samples, rate) >= MIN_VOICE_FRAMES;
 }
