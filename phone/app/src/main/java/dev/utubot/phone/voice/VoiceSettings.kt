@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -40,26 +41,45 @@ enum class Sensitivity(val label: String) {
     }
 }
 
+/** The input gain the user can pick (the Samsung microphone can be quiet); 1 is no gain. */
+const val MIN_INPUT_GAIN = 0.5f
+const val MAX_INPUT_GAIN = 4f
+const val DEFAULT_INPUT_GAIN = 1f
+
 data class VoiceSettings(
     val wakeWordEnabled: Boolean = true,
     val sensitivity: Sensitivity = Sensitivity.Medium,
     val promptTimeoutS: Int = DEFAULT_PROMPT_TIMEOUT_S,
     val readAloud: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.Auto,
+    val micSource: MicSource = MicSource.VoiceRecognition,
+    val inputGain: Float = DEFAULT_INPUT_GAIN,
 ) {
     val wakeWordConfigured: Boolean get() = wakeWordEnabled
 }
 
 fun clampTimeout(seconds: Int): Int = seconds.coerceIn(MIN_PROMPT_TIMEOUT_S, MAX_PROMPT_TIMEOUT_S)
 
-class VoiceSettingsStore(private val context: Context) {
+fun clampInputGain(gain: Float): Float = gain.coerceIn(MIN_INPUT_GAIN, MAX_INPUT_GAIN)
+
+/** Applies the settings the running detector reads; a null detector (not loaded yet, or wake word off) takes them later. */
+fun applyVoiceSettings(detector: OpenWakeWordDetector?, value: VoiceSettings) {
+    detector?.sensitivity = value.sensitivity
+    detector?.gain = value.inputGain
+}
+
+class VoiceSettingsStore internal constructor(private val store: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.voiceStore)
+
     private val sensitivity = stringPreferencesKey("wake_sensitivity")
     private val wake = booleanPreferencesKey("wake_word_enabled")
     private val timeout = intPreferencesKey("prompt_timeout_s")
     private val aloud = booleanPreferencesKey("read_aloud")
     private val theme = stringPreferencesKey("theme_mode")
+    private val source = stringPreferencesKey("mic_source")
+    private val gain = floatPreferencesKey("input_gain")
 
-    val settings: Flow<VoiceSettings> = context.voiceStore.data.map { prefs ->
+    val settings: Flow<VoiceSettings> = store.data.map { prefs ->
         val defaults = VoiceSettings()
         VoiceSettings(
             wakeWordEnabled = prefs[wake] ?: defaults.wakeWordEnabled,
@@ -67,12 +87,14 @@ class VoiceSettingsStore(private val context: Context) {
             promptTimeoutS = clampTimeout(prefs[timeout] ?: defaults.promptTimeoutS),
             readAloud = prefs[aloud] ?: defaults.readAloud,
             themeMode = ThemeMode.fromParam(prefs[theme]),
+            micSource = MicSource.fromParam(prefs[source]),
+            inputGain = clampInputGain(prefs[gain] ?: defaults.inputGain),
         )
     }
 
     /** The old wake word engine's access key is ignored; this removes it (and any key like it) from the store. */
     suspend fun dropLegacyKey() {
-        context.voiceStore.edit { dropLegacyKeys(it) }
+        store.edit { dropLegacyKeys(it) }
     }
 
     private fun dropLegacyKeys(prefs: androidx.datastore.preferences.core.MutablePreferences) {
@@ -80,13 +102,15 @@ class VoiceSettingsStore(private val context: Context) {
     }
 
     suspend fun save(value: VoiceSettings) {
-        context.voiceStore.edit {
+        store.edit {
             dropLegacyKeys(it)
             it[wake] = value.wakeWordEnabled
             it[sensitivity] = value.sensitivity.name
             it[timeout] = clampTimeout(value.promptTimeoutS)
             it[aloud] = value.readAloud
             it[theme] = value.themeMode.param
+            it[source] = value.micSource.name
+            it[gain] = clampInputGain(value.inputGain)
         }
     }
 }
