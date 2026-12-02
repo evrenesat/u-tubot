@@ -27,6 +27,12 @@ object VoiceHub {
     /** The live input level while recording, a few times a second (kept out of [VoiceStatus] so the screen does not recompose for it). */
     val level: StateFlow<Int> = levelFlow.asStateFlow()
 
+    /** The microphone and wake score counts while the voice service listens; the Settings line reads them. */
+    @Volatile var meter: WakeMeter? = null
+
+    /** The wake word detector while it is loaded and the voice service listens (null when the wake word is off or failed). */
+    @Volatile var detector: OpenWakeWordDetector? = null
+
     /** Asks the page to stop everything it plays; set by the screen that holds the WebView. */
     @Volatile var stopPage: (() -> Unit)? = null
 
