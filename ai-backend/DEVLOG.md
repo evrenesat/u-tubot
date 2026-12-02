@@ -19,6 +19,15 @@
 - Tests: `WakeMeterTest`, `WakeInputTest` (sine of known amplitude through the chunker), `MicSourceTest`, live sensitivity and meta threshold tests.
 - Contract: "Phone wake word diagnostics and input" addendum.
 
+## 2026-12-02 (watch along: no remarks without understanding, honest status, live persona reload)
+
+- Gate: no decision (and no talker call) while the persona has not heard the speech up to the playhead (`hearing.py`, `heard_state`); `gap_tolerance_s` 20 s.
+- `heard` on the session view with readable texts: `Listening to the video: not yet (waiting for captions)`, `Heard up to 12:30`, `Blocked: ... retrying at 17:20`, `No captions found`.
+- `no_gap_mode` per persona (`speak` default, `text`) with `gap_wait_s` 4 s; `speak` releases at the playing line, `text` keeps the remark as text (`no_gap_text`).
+- Persona versions reload at the next tick; `Updated to vN` shows for five minutes. The phone header reads `Name vN`.
+- Drop texts: `held back: below your talkativeness`, `dropped: late`, `shown as text: no quiet gap in the dialogue`.
+- Tests: `tests/test_wa_hearing.py`, the e2e text-mode case, JS helpers in `tests/js/watchalong.test.mjs`. Full suite 2466 passed.
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`

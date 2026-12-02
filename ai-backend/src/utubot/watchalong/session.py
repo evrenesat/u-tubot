@@ -34,6 +34,17 @@ from .context import (
 from .deps import Deps
 from .engine import BudgetExceeded, EngineBusy
 from .gate import decide_gate, threshold
+from .hearing import (
+    DROP_BELOW,
+    DROP_LATE,
+    DROP_NO_GAP_TEXT,
+    DROP_QUIET,
+    HEARD_NONE,
+    HEARD_READY,
+    REASON_NO_TRANSCRIPT,
+    Heard,
+    heard_state,
+)
 from .prefix import BOUNDARY, LOG_HEADER, Prefix
 from .probe import choose_strategy
 from .prompts import (
@@ -48,9 +59,6 @@ from .prompts import (
 )
 from .schedule import find_gap, speech_duration_s
 from .store import (
-    DROP_BELOW,
-    DROP_LATE,
-    DROP_QUIET,
     KIND_ANSWER,
     KIND_NOTE,
     KIND_QUESTION,
@@ -96,6 +104,8 @@ PURPOSE_DECISION, PURPOSE_ANSWER, PURPOSE_FRAME, PURPOSE_PRIME, PURPOSE_REWRITE 
 )
 PRIME_TAIL = "Reply with one word: ok"
 ANSWER_EXPIRY_S = 3600
+NO_GAP_SPEAK = "speak"
+RELOAD_NOTICE_S = 300
 BUDGET_USED_TEXT = "The budget for model calls is used up, so I cannot answer right now."
 
 
@@ -188,6 +198,11 @@ class WatchSession:
         self._prewatch_task: asyncio.Task | None = None
         self._ask_tasks: set[asyncio.Task] = set()
         self.prewatch: Any = None
+        self.heard: Heard = Heard(
+            HEARD_NONE, None, REASON_NO_TRANSCRIPT, "Listening to the video: no transcript"
+        )
+        self.reloaded_at: float | None = None
+        self.reloaded_from: int | None = None
 
     # -- persistence
 
@@ -279,6 +294,38 @@ class WatchSession:
 
     def timings(self) -> list[tuple[float, float]]:
         return [(s, e) for s, e, _ in self.segments()]
+
+    def caption_block(self) -> tuple[float | None, bool]:
+        """(the time YouTube asks the server again, whether the video is known to have no captions) for the caption
+        class. Read from the gate and the cache: no request is sent from here."""
+        if not self.video_id:
+            return None, False
+        transcripts = self.d.transcripts
+        no_captions = bool(transcripts.no_captions(self.video_id))
+        gate = getattr(transcripts, "gate", None)
+        blocked_until = None
+        if (
+            gate is not None
+            and gate.state("captions") != "closed"
+            and not gate.interactive_ok("captions")
+        ):
+            blocked_until = self.d.now() + float(gate.cooldown_remaining("captions"))
+        return blocked_until, no_captions
+
+    def hear(self, position_s: float) -> Heard:
+        """What the persona has heard up to the playhead (`hearing.py`). Caption and transcript rows only, as numbers."""
+        wa = self.wa
+        until = self.d.ctx.heard_until(self.subject_key, position_s) if self.subject_key else None
+        blocked_until, no_captions = self.caption_block()
+        return heard_state(
+            position_s=position_s,
+            heard_until_s=until,
+            tolerance_s=wa.gap_tolerance_s,
+            waiting=bool(self.video_id) and not self.segments() and not no_captions,
+            blocked_until=blocked_until,
+            now=self.d.now(),
+            no_captions=no_captions and until is None,
+        )
 
     # -- playhead
 
@@ -404,6 +451,7 @@ class WatchSession:
         self._check_persona()
         self._resolve_strategy()
         self._feed_captions()
+        self.heard = self.hear(self.position_s)
         self._release_scheduled(ph)
         self._maybe_frame()
         self._maybe_prewatch()
@@ -415,14 +463,18 @@ class WatchSession:
     # -- persona edits: a new version starts a new epoch
 
     def _check_persona(self) -> None:
+        """A saved version takes effect at the next tick: the prompt, the voice and the traits of the new version."""
         current = self.d.personas.get(self.user, self.persona["id"])
         if current is None or current["version"] == self.persona_version:
             return
+        previous = self.persona_version
         self.persona, self.persona_version = current, current["version"]
+        self.reloaded_at, self.reloaded_from = self.d.now(), previous
         if self.prefix is not None:
             self.prefix.system = self.system_text()
             self.prefix.epoch += 1
         self.save()
+        self.d.changed()
 
     # -- strategy
 
@@ -611,6 +663,7 @@ class WatchSession:
             remarks_ok=self.d.budget.state(self.user).remarks_ok,
             engine_busy=self.d.engine.busy(self.user),
             video_paused=self.paused,
+            heard_reason=None if self.heard.state == HEARD_READY else self.heard.reason,
         )
         if self.gate_reason is None and self.prefix is not None:
             self.decision_running = True
@@ -743,12 +796,23 @@ class WatchSession:
             return None
         duration = speech_duration_s(text, wa.chars_per_s)
         speak_at: float | None
+        drop: str | None = None
         if immediate or self.paused:
             speak_at = position
         elif not self.timings():
             speak_at = None
         else:
-            speak_at = find_gap(self.timings(), position, duration, wa.gap_margin_s, wa.late_max_s)
+            speak_at = find_gap(
+                self.timings(),
+                position,
+                duration,
+                wa.gap_margin_s,
+                min(wa.gap_wait_s, wa.late_max_s),
+            )
+            if speak_at is None and self.persona.get("no_gap_mode", NO_GAP_SPEAK) == NO_GAP_SPEAK:
+                speak_at = position
+            if speak_at is None:
+                drop = DROP_NO_GAP_TEXT
         speech_on = self.d.voice.available()
         if speak_at is None:
             state = STATE_TEXT
@@ -775,6 +839,7 @@ class WatchSession:
             speech_state=SPEECH_PENDING if speech_on and state != STATE_TEXT else SPEECH_NONE,
             research_task_id=research_task_id,
             reply_to=reply_to,
+            drop_reason=drop if state == STATE_TEXT else None,
         )
         if speech_on and state != STATE_TEXT:
             self._spawn(self._speak(uid, text, publish=immediate), kind="speech")
@@ -832,10 +897,14 @@ class WatchSession:
                     position,
                     speech_duration_s(row["text"], wa.chars_per_s),
                     wa.gap_margin_s,
-                    wa.late_max_s,
+                    min(wa.gap_wait_s, wa.late_max_s),
                 )
+                if gap is None and self.persona.get("no_gap_mode", NO_GAP_SPEAK) == NO_GAP_SPEAK:
+                    gap = position
                 if gap is None:
-                    self.d.utter.release(self.user, int(row["id"]), STATE_TEXT)
+                    self.d.utter.release(
+                        self.user, int(row["id"]), STATE_TEXT, drop_reason=DROP_NO_GAP_TEXT
+                    )
                     continue
                 if gap > position + wa.release_lead_s:
                     self.d.utter.reschedule(int(row["id"]), gap)
@@ -1174,6 +1243,12 @@ class WatchSession:
 
     # -- the view of a session
 
+    def reload_notice(self) -> str | None:
+        """'Updated to v3' for a few minutes after the persona changed mid-watch."""
+        if self.reloaded_at is None or self.d.now() - self.reloaded_at > RELOAD_NOTICE_S:
+            return None
+        return f"Updated to v{self.persona_version}"
+
     def view(self) -> dict[str, Any]:
         budget = self.d.budget.state(self.user)
         job = (
@@ -1189,6 +1264,13 @@ class WatchSession:
                 "id": self.persona["id"],
                 "name": self.persona["name"],
                 "version": self.persona_version,
+                "notice": self.reload_notice(),
+            },
+            "heard": {
+                "state": self.heard.state,
+                "heard_until_s": self.heard.heard_until_s,
+                "reason": self.heard.reason,
+                "text": self.heard.text,
             },
             "video": {
                 "id": self.video_id,
