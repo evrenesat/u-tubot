@@ -516,3 +516,40 @@ mark { background: color-mix(in srgb, var(--warn) 40%, transparent); color: inhe
   .tl-row2.axis-row > span { display: none; }
   .scene { grid-template-columns: 1fr; }
 }
+
+/* Research (web UI page): the answer as the phone shows it, the sources, the collapsed steps. */
+.research-row { text-decoration: none; color: inherit; }
+.research-q { margin: 0; font-size: 18px; line-height: 1.3; overflow-wrap: anywhere; }
+.research-answer { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.research-answer h3 { margin: 0; font-size: 18px; }
+.research-hero { width: 100%; max-height: 260px; object-fit: cover; border-radius: 12px; border: 1px solid var(--border); background: var(--surface2); }
+.research-answer .doc-body { max-width: none; padding: 0; font-size: 15px; line-height: 1.6; }
+.research-answer .doc-body h2 { font-size: 17px; margin: 1em 0 0.3em; }
+.research-answer .doc-body h3 { font-size: 15px; margin: 1em 0 0.3em; }
+.research-answer .art-sources, .research-answer .art-gallery { max-width: none; padding: 0; }
+.research-answer .art-sources ol, .research-answer .art-gallery .gallery-strip { margin: 0; padding-left: 20px; }
+.research-answer .gallery-strip { display: flex; gap: 10px; overflow-x: auto; }
+.research-answer .gallery-strip img { width: 160px; height: 110px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); }
+.research-answer .figure img, .research-answer .fig { max-width: 100%; border-radius: 10px; border: 1px solid var(--border); }
+.research-answer .cite { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font-size: 11px; font-weight: 700; text-decoration: none; background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+.research-answer .cite.dead { color: var(--muted); background: var(--surface2); }
+.research-answer .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.research-answer .chip { display: flex; flex-direction: column; text-decoration: none; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; font-size: 13px; max-width: 100%; }
+.research-answer .chip-site { color: var(--muted); font-size: 12px; }
+.research-answer .timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.research-answer .timeline .t { font-weight: 700; color: var(--accent); margin-right: 8px; }
+.research-answer .quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--accent); font-style: italic; }
+.research-answer .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+.research-answer .table-wrap table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.research-answer .table-wrap th, .research-answer .table-wrap td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+.research-answer .card { display: grid; gap: 8px; }
+.research-answer .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin: 0; }
+.research-answer .fact dt { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+.research-answer .fact dd { margin: 0; font-weight: 600; }
+.research-steps { margin-top: 4px; }
+.research-steps summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0; }
+.research-steps .step { display: flex; gap: 10px; align-items: baseline; font-size: 14px; color: var(--muted); }
+.research-steps .kind { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; min-width: 62px; color: var(--accent); }
+.research-entry[data-depth="1"] { margin-left: 14px; }
+.research-entry[data-depth="2"] { margin-left: 28px; }
+.research-entry[data-depth="3"], .research-entry[data-depth="4"] { margin-left: 42px; }

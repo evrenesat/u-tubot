@@ -167,6 +167,22 @@ def test_the_web_ui_has_the_later_shelf_page():
     assert 'href: "#/later"' in home
 
 
+def test_the_web_ui_has_the_research_page():
+    main = (WEB / "ui" / "js" / "main.js").read_text()
+    research_page = (WEB / "ui" / "js" / "pages" / "research.js").read_text()
+
+    assert 'import * as research from "./pages/research.js"' in main
+    assert '{ path: "research", label: "Research", icon: "info", page: research }' in main
+    assert "/v1/me/research/sessions" in research_page and "params.q = query" in research_page
+    assert "before" in research_page
+    assert (
+        ".md" in research_page
+        and "Copy as Markdown" in research_page
+        and "Download .md" in research_page
+    )
+    assert "/v1/me/research/" in research_page
+
+
 def test_ui_code_never_builds_markup_from_strings():
     forbidden = re.compile(
         r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|setAttribute\(\s*[\"']on|srcdoc"
