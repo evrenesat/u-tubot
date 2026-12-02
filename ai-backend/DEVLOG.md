@@ -1,3 +1,11 @@
+## 2026-12-02 (UTB-737: who is on screen, credited cast and the side-by-side card)
+
+- Server: `castlist.py` resolves the credited cast of a film or episode (TMDB episode and movie credits with `UTUBOT_TMDB_KEY`; Wikidata and Commons without a key, episodes only), cached per title in `cast_cache` for `cast_cache_days` (30). No face is compared.
+- Research: a "who" question (`is_who`) on a parsed film title looks up the cast, adds it to the writer's context, and the answer gets a `cast_compare` block (frame, up to 8 photos with character and credit). The writer may name only listed people: one repair, then the sentences that name others are removed.
+- Frames are cleared after `frame_keep_days` (3); the answer stays. Phone renders `cast_compare`; the TV may skip it (optional block).
+- Tests: `tests/test_castlist.py` (saved answers in `tests/fixtures/cast/`), `tests/test_research_cast.py`, `tests/js/phone.test.mjs`.
+- Not done: the frame and cast are not checked against a labelled set; no face match (out of scope).
+
 ## 2026-12-02 (UTB-676: film frames at the playback position)
 
 - A film frame is seeked, never downloaded: ffmpeg reads the film through `FilmSeekProxy` (a loopback range server) and each range is one

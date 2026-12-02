@@ -634,8 +634,12 @@ def answer_texts(answer: dict[str, Any]) -> list[str]:
     return texts
 
 
+CAST_NAME_REMOVED = "The sentence that named someone outside the credited cast was removed."
+
+
 def without_names(answer: dict[str, Any], offenders: list[str]) -> dict[str, Any]:
-    """The answer with every sentence that names an offender removed (spoken, text blocks and the article)."""
+    """The answer with every sentence that names an offender removed (spoken, text blocks and the article). A field
+    left empty says that a sentence was removed, so no offending name is ever shown."""
     if not offenders:
         return answer
 
@@ -647,14 +651,16 @@ def without_names(answer: dict[str, Any], offenders: list[str]) -> dict[str, Any
     blocks = []
     for block in answer["blocks"]:
         if block["type"] == "text":
-            block = {**block, "markdown": clean(block["markdown"])}
+            cleaned = clean(block["markdown"]) or CAST_NAME_REMOVED
+            block = {**block, "markdown": cleaned}
         blocks.append(block)
+    out = {**answer, "spoken": clean(answer["spoken"]) or CAST_NAME_REMOVED, "blocks": blocks}
     document = answer.get(DOCUMENT_KEY)
     if document:
-        document = {**document, "markdown": clean(document["markdown"]) or document["markdown"]}
-    out = {**answer, "spoken": clean(answer["spoken"]) or answer["spoken"], "blocks": blocks}
-    if document:
-        out[DOCUMENT_KEY] = document
+        out[DOCUMENT_KEY] = {
+            **document,
+            "markdown": clean(document["markdown"]) or CAST_NAME_REMOVED,
+        }
     return out
 
 
@@ -1472,12 +1478,13 @@ class ResearchService:
         if earlier:
             context = f"{context}\n\n{earlier}"
         cast = None
-        if is_who(question):
+        who = is_who(question)
+        if who:
             cast = await self._cast(task_id, state)
             if cast is not None:
                 context = f"{context}\n\n{_cast_context(cast)}"
         description = None
-        if _has_picture(state) and (not quick or is_visual(question)):
+        if _has_picture(state) and (not quick or is_visual(question) or who):
             description = await self._vision(task_id, state, question)
         queries = (
             await self._plan(task_id, user, question, context, description, quick)
@@ -1923,7 +1930,13 @@ class ResearchService:
                         ),
                     },
                 ]
-        return fallback_answer(raw, found, rc, question)
+        answer = fallback_answer(raw, found, rc, question)
+        if cast is not None:
+            offenders = unlisted_names(
+                answer_texts(answer), cast, _context_words(context, question)
+            )
+            answer = without_names(answer, offenders)
+        return answer
 
     def _remember_urls(self, user: str, task_id: int, found: Found, answer: dict[str, Any]) -> None:
         """The image addresses the proxy may fetch for this user: those the writer saw, and those in the answer."""

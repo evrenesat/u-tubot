@@ -157,7 +157,7 @@ settings](#per-user-settings): `models`, `auto_transcribe`, `auto_transcribe_max
 `mark_only`, `summary_panel`, `auto_captions`, `auto_long`.
 
 Environment: `UTUBOT_CONFIG`, the provider key variables you named, `UTUBOT_ASR_API_KEY` and every other variable named by an
-ASR engine's `api_key_env`, `UTUBOT_HF_TOKEN`. Keys never go
+ASR engine's `api_key_env`, `UTUBOT_HF_TOKEN`, `UTUBOT_TMDB_KEY` (the cast of a film or episode, optional). Keys never go
 in the config file.
 
 ## YouTube limits and the transcription fallback
@@ -817,6 +817,11 @@ follow-ups form a tree), and the spoken answer is made on the server: `[research
 `/audio/speech` service such as KittenTTS; English only; off until `tts_enabled = true` and the url are set in the server's own config, then the page uses the phone's voice), `tts_model`, `tts_voice` (Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo), `tts_speed`, `tts_key_file` (the bearer key, read
 at each use), `tts_timeout_s`, `tts_retry_wait_s`, `tts_sentence_max_chars`, `tts_max_chars`, `tts_enabled`. The MP3 is kept in `<data_dir>/research-speech/`
 and goes with the task after `keep_days`. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
+
+Who is on screen: a question like "who is that actor" on a film or episode looks up the credited cast (`ai/CONTRACT.md`, "Who is on screen").
+It uses TMDB when the variable named by `[research] tmdb_key_env` (`UTUBOT_TMDB_KEY`) is set in the server's environment; leave it unset or empty
+to skip TMDB and use Wikidata and Wikimedia Commons (episodes only). Lists are cached `cast_cache_days` (30) and the frame of an answer is
+kept `frame_keep_days` (3). Set the key with the environment of the service, never in `config.toml`.
 
 ## Watch along
 

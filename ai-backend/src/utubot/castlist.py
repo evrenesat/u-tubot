@@ -44,6 +44,7 @@ TEXT_MAX_CHARS = 200
 HTTP_OK = 200
 SECONDS_PER_DAY = 86400
 HEADERS = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+EPISODE_MARK_RE = re.compile(r"\bS\d+\s*E\d+\b", re.IGNORECASE)
 EPISODE_RE = re.compile(
     r"^(?P<show>.+?)(?:\s+[\u2014\u2013-]\s+|\s*[\u2014\u2013]\s*)S(?P<season>\d{1,2})\s*E(?P<episode>\d{1,3})$",
     re.IGNORECASE,
@@ -79,7 +80,8 @@ class CastList:
 
 
 def parse_title(text: Any) -> TitleInfo | None:
-    """`Stargate SG-1 — S01E19` is an episode; `Title (2001)` or a plain title is a movie; nothing else is parsed."""
+    """`Stargate SG-1 — S01E19` is an episode; `Title (2001)` or a plain title is a movie; a bare or zero episode mark
+    is not parsed at all."""
     value = " ".join(str(text or "").split())
     if not value or len(value) > TEXT_MAX_CHARS:
         return None
@@ -90,6 +92,8 @@ def parse_title(text: Any) -> TitleInfo | None:
         if not show or season < 1 or episode < 1:
             return None
         return TitleInfo(EPISODE, show, season=season, episode=episode)
+    if EPISODE_MARK_RE.search(value):
+        return None
     found = MOVIE_RE.match(value)
     if found:
         return TitleInfo(MOVIE, found["title"].strip(), year=int(found["year"]))

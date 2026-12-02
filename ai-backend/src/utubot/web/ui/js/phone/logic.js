@@ -90,6 +90,10 @@ export function isProxyImage(url) {
   return typeof url === "string" && url.startsWith(IMAGE_PREFIX);
 }
 
+export function isFrameRoute(url) {
+  return typeof url === "string" && /^\/v1\/me\/research\/\d+\/frame$/.test(url);
+}
+
 export function externalHref(url) {
   try {
     const u = new URL(url);

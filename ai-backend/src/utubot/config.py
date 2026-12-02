@@ -657,7 +657,7 @@ class ResearchConfig(BaseModel):
     # a resolved cast list is kept per title for this many days
     cast_cache_days: int = Field(30, ge=1)
     # the frame of an answer is kept this many days (pruned with the answer; the frame column is cleared, the answer stays)
-    frame_keep_days: int = Field(7, ge=1)
+    frame_keep_days: int = Field(3, ge=1)
 
 
 class WatchAlongRoles(BaseModel):

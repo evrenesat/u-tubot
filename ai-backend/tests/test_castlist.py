@@ -150,7 +150,12 @@ async def test_the_key_goes_to_tmdb_only_and_the_episode_path_is_built_from_the_
     lookup, api = lookup_env
     await resolve_cast(parse_title("Stargate SG-1 — S01E19"), lookup)
     assert any("/tv/4629/season/1/episode/19/credits" in u for u in api.urls)
-    assert all(u.startswith("https://api.themoviedb.org/3/") or u.startswith("https://www.wikidata.org/") or u.startswith("https://commons.") for u in api.urls)
+    assert all(
+        u.startswith("https://api.themoviedb.org/3/")
+        or u.startswith("https://www.wikidata.org/")
+        or u.startswith("https://commons.")
+        for u in api.urls
+    )
     assert all(KEY not in u for u in api.urls if "api.themoviedb.org" not in u)
 
 
@@ -165,7 +170,13 @@ async def test_a_movie_comes_from_tmdb_with_the_year_in_the_search(lookup_env):
 async def test_an_empty_key_skips_tmdb_and_uses_the_fallback(env, monkeypatch):
     monkeypatch.setenv("UTUBOT_TMDB_KEY", "")
     api = Api()
-    lookup = CastLookup(env.svc.cfg, env.svc.db, transport=httpx.MockTransport(api.handle), resolver=_public, clock=Clock())
+    lookup = CastLookup(
+        env.svc.cfg,
+        env.svc.db,
+        transport=httpx.MockTransport(api.handle),
+        resolver=_public,
+        clock=Clock(),
+    )
     found = await resolve_cast(parse_title("Stargate SG-1 — S01E19"), lookup)
     assert found.source == "wikidata"
     assert not any("api.themoviedb.org" in u for u in api.urls)
@@ -174,7 +185,13 @@ async def test_an_empty_key_skips_tmdb_and_uses_the_fallback(env, monkeypatch):
 async def test_a_missing_key_variable_skips_tmdb_too(env, monkeypatch):
     monkeypatch.delenv("UTUBOT_TMDB_KEY", raising=False)
     api = Api()
-    lookup = CastLookup(env.svc.cfg, env.svc.db, transport=httpx.MockTransport(api.handle), resolver=_public, clock=Clock())
+    lookup = CastLookup(
+        env.svc.cfg,
+        env.svc.db,
+        transport=httpx.MockTransport(api.handle),
+        resolver=_public,
+        clock=Clock(),
+    )
     assert (await resolve_cast(parse_title("Stargate SG-1 — S01E19"), lookup)).source == "wikidata"
     assert not any("themoviedb" in u for u in api.urls)
 
@@ -182,10 +199,18 @@ async def test_a_missing_key_variable_skips_tmdb_too(env, monkeypatch):
 # ---- Wikidata and Commons fallback ----------------------------------------------------------------
 
 
-async def test_without_a_key_the_series_cast_comes_from_wikidata_with_commons_credit(env, monkeypatch):
+async def test_without_a_key_the_series_cast_comes_from_wikidata_with_commons_credit(
+    env, monkeypatch
+):
     monkeypatch.delenv("UTUBOT_TMDB_KEY", raising=False)
     api = Api()
-    lookup = CastLookup(env.svc.cfg, env.svc.db, transport=httpx.MockTransport(api.handle), resolver=_public, clock=Clock())
+    lookup = CastLookup(
+        env.svc.cfg,
+        env.svc.db,
+        transport=httpx.MockTransport(api.handle),
+        resolver=_public,
+        clock=Clock(),
+    )
     found = await resolve_cast(parse_title("Stargate SG-1 — S01E19"), lookup)
     assert found.source == "wikidata" and found.scope == "series"
     anderson = next(p for p in found.people if p.name == "Richard Dean Anderson")
@@ -198,14 +223,26 @@ async def test_without_a_key_the_series_cast_comes_from_wikidata_with_commons_cr
 async def test_a_wikidata_failure_gives_no_list_and_no_error(env, monkeypatch):
     monkeypatch.delenv("UTUBOT_TMDB_KEY", raising=False)
     api = Api(wikidata=False)
-    lookup = CastLookup(env.svc.cfg, env.svc.db, transport=httpx.MockTransport(api.handle), resolver=_public, clock=Clock())
+    lookup = CastLookup(
+        env.svc.cfg,
+        env.svc.db,
+        transport=httpx.MockTransport(api.handle),
+        resolver=_public,
+        clock=Clock(),
+    )
     assert await resolve_cast(parse_title("Stargate SG-1 — S01E19"), lookup) is None
 
 
 async def test_a_movie_has_no_wikidata_fallback(env, monkeypatch):
     monkeypatch.delenv("UTUBOT_TMDB_KEY", raising=False)
     api = Api()
-    lookup = CastLookup(env.svc.cfg, env.svc.db, transport=httpx.MockTransport(api.handle), resolver=_public, clock=Clock())
+    lookup = CastLookup(
+        env.svc.cfg,
+        env.svc.db,
+        transport=httpx.MockTransport(api.handle),
+        resolver=_public,
+        clock=Clock(),
+    )
     assert await resolve_cast(parse_title("Stargate (1994)"), lookup) is None
     assert not any("wikidata" in u for u in api.urls)
 
@@ -243,7 +280,13 @@ async def test_a_cached_cast_expires_after_cast_cache_days(lookup_env, env):
 async def test_an_episode_with_no_credits_gives_no_list_and_is_not_cached(env, monkeypatch):
     monkeypatch.delenv("UTUBOT_TMDB_KEY", raising=False)
     api = Api(wikidata=False)
-    lookup = CastLookup(env.svc.cfg, env.svc.db, transport=httpx.MockTransport(api.handle), resolver=_public, clock=Clock())
+    lookup = CastLookup(
+        env.svc.cfg,
+        env.svc.db,
+        transport=httpx.MockTransport(api.handle),
+        resolver=_public,
+        clock=Clock(),
+    )
     assert await resolve_cast(parse_title("Stargate SG-1 — S01E19"), lookup) is None
     assert env.svc.db.one("SELECT COUNT(*) AS n FROM cast_cache")["n"] == 0
 
@@ -258,7 +301,7 @@ async def test_the_cache_table_stores_the_list_as_json(lookup_env, env):
 
 def test_the_research_config_has_the_cast_settings(env):
     cfg = env.svc.cfg.research
-    assert cfg.cast_cache_days == 30 and cfg.frame_keep_days == 7
+    assert cfg.cast_cache_days == 30 and cfg.frame_keep_days == 3
     assert cfg.tmdb_key_env == "UTUBOT_TMDB_KEY"
 
 
@@ -268,7 +311,13 @@ async def test_a_request_error_in_the_lookup_is_not_raised(env, monkeypatch):
     def boom(request):
         raise httpx.ConnectError("no route", request=request)
 
-    lookup = CastLookup(env.svc.cfg, env.svc.db, transport=httpx.MockTransport(boom), resolver=_public, clock=Clock())
+    lookup = CastLookup(
+        env.svc.cfg,
+        env.svc.db,
+        transport=httpx.MockTransport(boom),
+        resolver=_public,
+        clock=Clock(),
+    )
     assert await resolve_cast(parse_title("Stargate SG-1 — S01E19"), lookup) is None
 
 
@@ -279,14 +328,22 @@ async def test_a_host_that_resolves_to_a_private_address_is_refused(env, monkeyp
     async def private(host, port):
         return ["10.0.0.5"]
 
-    lookup = CastLookup(env.svc.cfg, env.svc.db, transport=httpx.MockTransport(api.handle), resolver=private, clock=Clock())
+    lookup = CastLookup(
+        env.svc.cfg,
+        env.svc.db,
+        transport=httpx.MockTransport(api.handle),
+        resolver=private,
+        clock=Clock(),
+    )
     assert await resolve_cast(parse_title("Stargate SG-1 — S01E19"), lookup) is None
     assert api.urls == []
 
 
 def test_the_module_exposes_the_two_sources_and_the_cache_key():
     assert castlist.SOURCE_TMDB == "tmdb" and castlist.SOURCE_WIKIDATA == "wikidata"
-    assert castlist.cache_key(parse_title("Stargate SG-1 — S01E19")) == "episode:stargate sg-1:1:19:0"
+    assert (
+        castlist.cache_key(parse_title("Stargate SG-1 — S01E19")) == "episode:stargate sg-1:1:19:0"
+    )
 
 
 def test_database_has_the_cast_cache_table(env):

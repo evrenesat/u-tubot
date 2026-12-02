@@ -1708,6 +1708,28 @@ All routes take a user token or browser session (a state-changing call from a se
   The document view has a follow-up input that posts with `parent_id`. Clients: phone page only; the TV app has no UI for it; extension row
   `phone-research` in the parity matrix covers documents, sessions and speech with it.
 
+### Who is on screen: credited cast and side-by-side card (addendum, 2026-12-02, UTB-737)
+
+- A question about who a person on screen is (`is_who`: "who is that actor", "who plays him", "guest star", "which actor is that", ...) on a
+  film or episode screen with a parsed title (`castlist.parse_title`: `Show — S01E19` is an episode, `Title (1994)` a movie) looks up the
+  credited cast (`castlist.py`). Never for YouTube, an unknown screen or a title that does not parse; no lookup means today's answer.
+- Source 1: TMDB when `UTUBOT_TMDB_KEY` (the variable named by `[research] tmdb_key_env`) is set and not empty: the TV search, the episode
+  credits (guest stars first, then the cast, with character and `profile_path`) and the image base from `/configuration`. Photos are credited
+  `Images: TMDB`. Source 2 with no key (episodes only): Wikidata's main cast of the series and Wikimedia Commons photos, credited with the
+  author and licence. The key is never logged or stored.
+- Cache: `cast_cache(key,json,created_at)`, one row per title; a list expires after `[research] cast_cache_days` (30). Frames are kept
+  `[research] frame_keep_days` (3) and then cleared (the answer stays).
+- The writer gets the list in its context and must name only people on it. A name outside it (two capitalised words, not in the context or the
+  question) gets one repair call; a second failure removes the sentences that name them. Nothing names anyone from a face.
+- The answer gets the block `{"type":"cast_compare","title","frame":"frame"|null,"people":[{"name","character","kind":"guest|main","image","credit"}]}`
+  first, at most 8 people with a photo. `frame` is the frame the research saw (`/v1/me/research/{id}/frame` in the client answer) or null. The
+  writer never writes this block; the server adds it. The spoken text starts with "Here is the picture next to the credited cast; it looks like
+  {name}." only when the vision description names exactly one credited character, else "I can't tell from the picture; here is the credited cast.".
+- Clients: the phone page renders `cast_compare` (frame on top, a photo row with name, character and a small credit line). The TV app
+  has no research screen and may skip the block: it is optional, like every block type, and an answer without it is still valid.
+  The browser extension has no research (row `phone-research` in the parity matrix); this addendum is not applicable there.
+- Config: `[research] tmdb_key_env` (`UTUBOT_TMDB_KEY`), `cast_timeout_s`, `cast_cache_days`, `frame_keep_days`.
+
 ### Phone push to talk: turns and playback (addendum, 2026-12-02)
 
 - The mic is turn-based. Page views (label, mic look): `idle` "Tap the mic to ask"; `wake` (wake word on, the only ambient state) "Say R2T4 or tap the

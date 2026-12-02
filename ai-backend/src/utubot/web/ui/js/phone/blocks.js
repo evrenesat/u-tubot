@@ -2,7 +2,7 @@
 // outside links only as http(s) with rel="noopener noreferrer".
 
 import { h, icon } from "../dom.js";
-import { externalHref, isProxyImage, youtubeUrl } from "./logic.js";
+import { externalHref, isFrameRoute, isProxyImage, youtubeUrl } from "./logic.js";
 import { renderMarkdown } from "./markdown.js";
 
 function picture(url, alt, cls) {
@@ -43,6 +43,27 @@ const RENDER = {
         facts.length ? h("dl", { class: "facts" }, facts) : null,
         b.url ? outside(b.url, "Open") : null,
       ),
+    );
+  },
+  cast_compare: (b) => {
+    const frame = isFrameRoute(b.frame) ? h("img", { class: "fig", src: b.frame, alt: b.title || "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" }) : null;
+    const people = (b.people || []).map((p) => {
+      const img = picture(p.image, p.name, "cast-photo");
+      return h(
+        "li",
+        { class: "cast-person" + (img ? "" : " no-photo") },
+        img,
+        h("span", { class: "cast-name", text: p.name }),
+        p.character ? h("span", { class: "cast-role", text: p.character }) : null,
+        p.credit ? h("span", { class: "cast-credit", text: p.credit }) : null,
+      );
+    });
+    return h(
+      "section",
+      { class: "blk cast-compare" },
+      frame ? h("figure", { class: "cast-frame" }, frame, h("figcaption", { text: b.title || "On screen" })) : null,
+      h("h4", { text: "Credited cast" }),
+      people.length ? h("ul", { class: "cast-row" }, people) : null,
     );
   },
   links: (b) =>
