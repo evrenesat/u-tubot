@@ -789,7 +789,7 @@ and nothing reads them while voice is off, so no database step is needed either 
 
 Plan: `ai/CONTRACT.md` ("Screen state, frame and asks"). A paired TV reports its screen (`POST /v1/device/screen`), the owner reads
 it with a long poll, gets a JPEG of what is on screen (`GET /v1/me/screen/frame`: a player or film frame, else the focused card's
-thumbnail) and asks about it as a durable task (`POST /v1/me/screen/ask`). A frame of a YouTube video goes through the same paced
+thumbnail) and asks about it as a durable task (`POST /v1/me/screen/ask`). `GET /v1/me/screen/tvs` lists the user's TVs that reported (name, age, whether active within two `heartbeat_s`, what they show) so the phone page can choose one. A frame of a YouTube video goes through the same paced
 yt-dlp path as every YouTube request; a film frame downloads the first `frame_film_max_bytes` of the stream through the guarded client (pinned
 address, every redirect checked; playlists refused) and ffmpeg reads only that local file. Config: `[screens]` (`max_state_bytes`, `history_keep_s`, `history_keep_bytes`, `stale_s`, `resolve_slack_s`, `one_way_delay_s`, `frame_width`, `frame_cache_mb`, `frame_max_concurrent`, `frame_film_max_bytes`, `frame_film_cache_files`, `frame_film_cache_bytes`, `frame_total_timeout_s`, `ask_timeout_s`,
 `ask_workers`, `ask_keep_days`; see `config.example.toml`). Tables `screen_state`, `screen_history` and `screen_asks` are
