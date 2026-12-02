@@ -790,8 +790,7 @@ and nothing reads them while voice is off, so no database step is needed either 
 Plan: `ai/CONTRACT.md` ("Screen state, frame and asks"). A paired TV reports its screen (`POST /v1/device/screen`), the owner reads
 it with a long poll, gets a JPEG of what is on screen (`GET /v1/me/screen/frame`: a player or film frame, else the focused card's
 thumbnail) and asks about it as a durable task (`POST /v1/me/screen/ask`). A frame of a YouTube video goes through the same paced
-yt-dlp path as every YouTube request; a film frame downloads the first `frame_film_max_bytes` of the stream through the guarded client (pinned
-address, every redirect checked; playlists refused) and ffmpeg reads only that local file. Config: `[screens]` (`max_state_bytes`, `history_keep_s`, `history_keep_bytes`, `stale_s`, `resolve_slack_s`, `one_way_delay_s`, `frame_width`, `frame_cache_mb`, `frame_max_concurrent`, `frame_film_max_bytes`, `frame_film_cache_files`, `frame_film_cache_bytes`, `frame_total_timeout_s`, `ask_timeout_s`,
+yt-dlp path as every YouTube request; a film frame is seeked, never downloaded: ffmpeg reads the film through a loopback range proxy (`FilmSeekProxy`) whose every range is fetched by the guarded client (pinned address, every redirect checked, the `film_stream_hosts` rule; playlists refused). Config: `[screens]` (`max_state_bytes`, `history_keep_s`, `history_keep_bytes`, `stale_s`, `resolve_slack_s`, `one_way_delay_s`, `frame_width`, `frame_cache_mb`, `frame_max_concurrent`, `frame_max_bytes`, `frame_total_timeout_s`, `ask_timeout_s`,
 `ask_workers`, `ask_keep_days`; see `config.example.toml`). Tables `screen_state`, `screen_history` and `screen_asks` are
 `CREATE IF NOT EXISTS`: a rollback to the previous revision needs no database step. Asks still `working` at a restart are queued again.
 
@@ -817,7 +816,7 @@ Answers also carry a long-form `document` (shown at `/phone/#/r/<id>`), tasks ar
 follow-ups form a tree), and the spoken answer is made on the server: `[research] tts_url` (an OpenAI-compatible
 `/audio/speech` service such as KittenTTS; English only; off until `tts_enabled = true` and the url are set in the server's own config, then the page uses the phone's voice), `tts_model`, `tts_voice` (Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo), `tts_speed`, `tts_key_file` (the bearer key, read
 at each use), `tts_timeout_s`, `tts_retry_wait_s`, `tts_sentence_max_chars`, `tts_max_chars`, `tts_enabled`. The MP3 is kept in `<data_dir>/research-speech/`
-and goes with the task after `keep_days`. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
+and goes with the task after `keep_days`. A question's picture (`frame`) is cleared after `frame_keep_days` (7) by a daily job; the answer stays. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
 
 ## Watch along
 

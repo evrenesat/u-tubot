@@ -91,7 +91,7 @@ class World:
         env.svc.research.resolver = _resolve
         monkeypatch.setattr(env.svc.research.llm, "chat", self.chat)
 
-        async def frame(state):
+        async def frame(state, *, exact=False):
             return JPEG
 
         monkeypatch.setattr(env.svc.research.frames, "frame", frame)
