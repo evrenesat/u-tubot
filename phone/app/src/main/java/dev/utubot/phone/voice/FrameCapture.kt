@@ -3,7 +3,6 @@ package dev.utubot.phone.voice
 import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
-import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.util.Log
 import dev.utubot.phone.audio.SAMPLE_RATE
@@ -21,7 +20,7 @@ const val RECORD_BUFFER_MULTIPLIER = 4
  * No echo canceller or noise suppressor is attached: they are unreliable on Samsung phones and AOSP discourages them for this
  * source. The voice loop keeps the app's own audio out by gating (it plays, so no prompt is recorded) and by ducking.
  */
-class FrameCapture {
+class FrameCapture(private val source: MicSource = MicSource.VoiceRecognition) {
     @Volatile private var running = false
     private var thread: Thread? = null
 
@@ -30,7 +29,7 @@ class FrameCapture {
         val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minBuffer <= 0) throw IOException("No microphone available")
         val record = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            source.audioSource,
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
@@ -40,6 +39,7 @@ class FrameCapture {
             record.release()
             throw IOException("Could not open the microphone")
         }
+        Log.i(LOG_TAG, "Microphone source ${source.name} (${source.label}), $SAMPLE_RATE Hz, PCM16 mono")
         if (!echoLogged) {
             echoLogged = true
             Log.i(LOG_TAG, "AcousticEchoCanceler.isAvailable=${AcousticEchoCanceler.isAvailable()} (not attached)")

@@ -172,4 +172,26 @@ class OpenWakeWordDetectorTest {
         val failure = runCatching { OpenWakeWordDetector(ScriptedScorer(ArrayDeque()), listOf(WakeKeyword(meta), WakeKeyword(meta))) }.exceptionOrNull()
         assertTrue(failure is IllegalArgumentException)
     }
+
+    @Test
+    fun theSensitivitySettingChangesTheLiveThresholdWithoutAReset() {
+        val between = (meta.thresholds.high + meta.thresholds.medium) / 2
+        val scorer = ScriptedScorer(ArrayDeque(List(10) { between }))
+        val detector = OpenWakeWordDetector(scorer, meta, Sensitivity.Medium)
+        assertNull(detector.detect(chunk))
+        detector.sensitivity = Sensitivity.High
+        assertEquals("the detector runs on, the next scores use the High threshold", Sensitivity.High, detector.sensitivity)
+        assertEquals(0, scorer.resets)
+        val fired = List(4) { detector.detect(chunk) }
+        assertTrue("High fires on the same score: ${fired}", fired.any { it == KEYWORD_ASK })
+    }
+
+    @Test
+    fun theLowSettingNeedsAClearerScoreThanHigh() {
+        val score = meta.thresholds.medium
+        val lowDetector = OpenWakeWordDetector(ScriptedScorer(ArrayDeque(List(6) { score })), meta, Sensitivity.Low)
+        assertTrue(List(6) { lowDetector.detect(chunk) }.all { it == null })
+        val highDetector = OpenWakeWordDetector(ScriptedScorer(ArrayDeque(List(6) { score })), meta, Sensitivity.High)
+        assertTrue(List(6) { highDetector.detect(chunk) }.any { it == KEYWORD_ASK })
+    }
 }
