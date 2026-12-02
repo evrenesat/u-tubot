@@ -5,6 +5,8 @@ import { currentVoiceState, hasVoice, install, speak, startVoice, stopSpeaking }
 import { galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
 import { linksOf, renderBlocks } from "./blocks.js";
 import { applyPhoneTheme } from "./theme.js";
+import { createWatchAlong } from "./watchalong.js";
+import { WATCH_HASH } from "./watchlogic.js";
 import { ACCURATE, DEFAULT_QUESTION, QUICK, docHash, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
 
 const LONG_POLL_MS = 25_000;
@@ -35,12 +37,14 @@ const app = {
   frameKey: "",
   route: parseRoute(""),
   inApp: false,
+  features: {},
 };
 
 const SPEECH_POLL_MS = 1_000;
 const SPEECH_POLLS = 45;
 const SESSION_REFRESH_MS = 3_000;
 const audio = new Audio();
+const along = createWatchAlong({ getTv: () => app.tv, toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
 const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -91,7 +95,7 @@ function renderStrip() {
     const poster = h("img", { class: "poster", alt: "", decoding: "async", referrerpolicy: "no-referrer" });
     thumb = h("div", { class: "thumb nopic" }, poster, img, h("span", { class: "bar" }, h("span", { class: "fill" })));
     strip.appendChild(thumb);
-    strip.appendChild(h("div", { class: "now" }, h("span", { class: "eyebrow", text: "Now on TV" }), h("strong", { class: "now-title" }), h("span", { class: "now-line" })));
+    strip.appendChild(h("div", { class: "now" }, h("span", { class: "eyebrow", text: "Now on TV" }), h("strong", { class: "now-title" }), h("span", { class: "now-line" }), h("button", { class: "wa-pill", type: "button", hidden: true, onclick: openWatch })));
   }
   const img = thumb.querySelector(".frame");
   const poster = thumb.querySelector(".poster");
@@ -112,6 +116,15 @@ function renderStrip() {
   strip.classList.toggle("paused", !!(state && state.paused));
   strip.querySelector(".now-title").textContent = onScreenTitle(state) || (app.tv ? "Nothing playing" : "Waiting for the TV");
   strip.querySelector(".now-line").textContent = stateLine(state);
+  const pill = strip.querySelector(".wa-pill");
+  const live = along.state.session;
+  pill.hidden = !(live && app.route.view !== "watch");
+  if (live) pill.textContent = "Watching along with " + live.persona.name;
+}
+
+function openWatch() {
+  app.inApp = true;
+  location.hash = WATCH_HASH;
 }
 
 async function screenLoop() {
@@ -138,6 +151,10 @@ async function screenLoop() {
 async function ask(question, mode = "auto", fromVoice = false, parentId = null) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
+  if (app.route.view === "watch" && along.active()) {
+    along.ask(text);
+    return;
+  }
   stopAudio();
   if (app.route.view !== "home") {
     app.route = parseRoute("");
@@ -245,6 +262,14 @@ async function showSession(id) {
 function applyRoute() {
   app.route = parseRoute(location.hash);
   shell.dataset.view = app.route.view;
+  if (app.route.view === "watch") {
+    along.enter();
+    renderStage();
+    renderStrip();
+    window.scrollTo(0, 0);
+    return;
+  }
+  along.leave();
   if (app.route.view === "doc") {
     showDocument(app.route.id);
     return;
@@ -434,6 +459,9 @@ function renderIdle() {
     h("div", { class: "orb" }, icon("mic")),
     h("h1", { text: state ? "Ask about what you see" : "Waiting for your TV" }),
     h("p", { class: "muted", text: state ? "Who is that, where is this, is it true. Answers come with sources and pictures." : "Open u·tubot on the TV and it shows up here." }),
+    app.features.watchalong
+      ? h("button", { class: "wa-entry", type: "button", onclick: openWatch }, icon("eye"), h("span", { class: "wa-entry-text" }, h("strong", { text: along.state.session ? "Watching along with " + along.state.session.persona.name : "Watch along" }), h("span", { class: "muted", text: "A persona watches with you and speaks up when it matters" })), icon("chevron"))
+      : null,
     renderHistory(),
   );
 }
@@ -615,6 +643,11 @@ function renderFollowUp(cur) {
 }
 
 function renderStage() {
+  if (app.route.view === "watch" && !app.signedOut) {
+    mount(stage, along.root);
+    along.render();
+    return;
+  }
   if (app.route.view === "session" && !app.signedOut) {
     mount(stage, renderSession(app.session));
     return;
@@ -720,7 +753,16 @@ async function start() {
     return;
   }
   bridge.ready();
+  try {
+    app.features = (await api("/v1/me")).features || {};
+  } catch {
+    app.features = {};
+  }
+  if (app.features.watchalong) await along.boot();
   window.addEventListener("hashchange", applyRoute);
+  window.addEventListener("pagehide", (event) => {
+    if (!event.persisted) along.endOnLeave();
+  });
   applyRoute();
   loadHistory();
   screenLoop();

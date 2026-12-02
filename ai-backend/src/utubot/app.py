@@ -143,6 +143,8 @@ from .usage import METRIC_YOUTUBE_FORBIDDEN, Usage
 from .userproviders import UserBudgetError, UserProvider, UserProviders, bind_call
 from .videoref import VIDEO_ID_RE
 from .voice import VoiceService, install_voice_routes
+from .watchalong.routes import install_watchalong_routes
+from .watchalong.service import WatchAlongService
 from .webauth import (
     SESSION_TOKEN_ID,
     VIA_TAILSCALE,
@@ -275,6 +277,7 @@ class Services:
     screen_frames: Any = None
     screen_asks: Any = None
     research: Any = None
+    watchalong: Any = None
     autocuts: Any = None
     secrets: Any = None
     stremio_transport: Any = None
@@ -483,6 +486,7 @@ def create_app(
         svc.cuts.start()
         svc.screen_asks.start()
         svc.research.start()
+        svc.watchalong.start()
         asyncio.create_task(svc.batch.prune())
         library_task = asyncio.create_task(FilmsLibrary(svc).run())
         if cfg.models.refresh_interval_s > 0:
@@ -490,6 +494,7 @@ def create_app(
         yield
         library_task.cancel()
         await asyncio.gather(library_task, return_exceptions=True)
+        await svc.watchalong.stop()
         await svc.research.stop()
         await svc.screen_asks.stop()
         await svc.cuts.stop()
@@ -1025,6 +1030,7 @@ def create_app(
                 "speech_max_s": cfg.speech.max_record_s,
                 "speech_long_s": cfg.speech.long_record_s,
                 "voice": cfg.voice.enabled,
+                "watchalong": cfg.watchalong.enabled,
                 **({"settings_sync": True} if cfg.settings_sync.enabled else {}),
             },
             **voice_me(request, user),
@@ -2111,6 +2117,16 @@ def create_app(
         svc.screen_frames,
         svc.transcripts,
     )
+    svc.watchalong = WatchAlongService(
+        cfg,
+        svc.db,
+        svc.auth,
+        svc.llm,
+        svc.screens,
+        svc.screen_frames,
+        svc.transcripts,
+        svc.research,
+    )
     deps = Deps(
         svc=svc,
         current_user=current_user,
@@ -2131,6 +2147,7 @@ def create_app(
     install_report_routes(app, deps)
     install_screen_routes(app, deps)
     install_research_routes(app, deps)
+    install_watchalong_routes(app, deps)
     install_film_routes(app, deps)
     install_stremio_routes(app, deps)
     install_film_state_routes(app, deps)

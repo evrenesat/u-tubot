@@ -86,6 +86,7 @@ class World:
         env.svc.cfg.research.tts_retry_wait_s = 0
         env.svc.cfg.research.tts_key_file = str(env.svc.cfg.data_dir / "tts.key")
         (env.svc.cfg.data_dir / "tts.key").write_text("secret-key\n")
+        env.svc.cfg.research.search_url = "http://search.example:8080/search"
         env.svc.research.transport = httpx.MockTransport(self.handle)
         env.svc.research.resolver = _resolve
         monkeypatch.setattr(env.svc.research.llm, "chat", self.chat)
@@ -1480,3 +1481,17 @@ async def test_an_offset_is_validated_and_a_session_id_alone_is_refused(env, wor
         assert (await env.client.post("/v1/me/research", json=body)).status_code == 400, body
     ok = await env.client.post("/v1/me/research", json={"question": "q", "utc_offset_min": 120})
     assert ok.status_code == 202
+
+
+async def test_without_a_search_address_the_answer_uses_the_screen_and_says_so(env, world):
+    env.svc.cfg.research.search_url = ""
+    task = (await ask(env, "quick: who is this"))["id"]
+    view = await finished(env, task)
+    assert view["status"] == "done"
+    texts = [s["text"] for s in view["steps"]]
+    assert research.NO_SEARCH_TEXT in texts and not any(t.startswith("Searching:") for t in texts)
+    assert not [u for u in world.requests if "/search" in u]
+
+
+def test_the_search_address_has_no_personal_default():
+    assert ResearchConfig().search_url == ""

@@ -178,6 +178,23 @@ class Completion:
     raw_text: str = ""
 
 
+@dataclass
+class Measured:
+    """One streamed call with the numbers a watcher needs: time to the first token, time in the queue, the tokens
+    the engine answered from its prompt cache (`prompt_tokens_details.cached_tokens` of the usage)."""
+
+    text: str
+    alias: str
+    ttft_ms: int | None
+    total_ms: int
+    queue_ms: int
+    prompt_tokens: int
+    cached_tokens: int
+    completion_tokens: int
+    finish_reason: str | None = None
+    cost: float | None = None
+
+
 def strip_thinking(text: str) -> str:
     text = THINK_RE.sub("", text)
     if "</think>" in text.lower():
@@ -526,6 +543,27 @@ class LLMClient:
             raise LLMError("unreadable model list") from None
         return [i for i in ids if isinstance(i, str) and i]
 
+    async def list_model_classes(self, provider: str, timeout_s: float) -> dict[str, str]:
+        """Model id -> engine class (`local` or `cloud`) for the entries of the gateway's model list that name one."""
+        url = self.cfg.llm.providers[provider].base_url.rstrip("/") + "/models"
+        try:
+            resp = await self._http.get(url, headers=self._headers(provider), timeout=timeout_s)
+            data = resp.json()
+        except (httpx.HTTPError, ValueError):
+            raise LLMError("model classes are not available") from None
+        if resp.status_code >= HTTP_ERROR_FLOOR:
+            raise LLMError(f"http {resp.status_code}")
+        items = data.get("data") if isinstance(data, dict) else data
+        out: dict[str, str] = {}
+        for item in items if isinstance(items, list) else []:
+            if (
+                isinstance(item, dict)
+                and isinstance(item.get("id"), str)
+                and item.get("class") in ("local", "cloud")
+            ):
+                out[item["id"]] = item["class"]
+        return out
+
     @staticmethod
     def _parse(resp: httpx.Response) -> Completion:
         try:
@@ -539,6 +577,132 @@ class LLMClient:
             thought = ""
         finish = choice.get("finish_reason")
         return Completion(strip_thinking(content), bool(thought), finish, thought, content)
+
+    async def stream_complete(
+        self,
+        task: LLMTask,
+        messages: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+        max_tokens: int | None = None,
+        priority: int = BACKGROUND,
+        deadline_s: float | None = None,
+        klass: str | None = None,
+        feature: str | None = None,
+        session_id: str | None = None,
+        json_mode: bool = False,
+    ) -> Measured:
+        """One streamed call on the first model of the chain, measured. A busy answer is not retried and
+        never fails over: the caller backs off (watch along never moves to another engine because one is busy)."""
+        klass = normalize_class(klass if klass is not None else current_class())
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        deadline_at = started + self.deadline_for(priority, deadline_s)
+        provider, name = self.chain(task, model, feature)[0]
+        caller = current_user()
+        budget = self.cfg.per_user_budget(caller)
+        if caller is not None and budget > 0:
+            spent, _ = self.user_usage.daily(caller)
+            if spent >= budget:
+                raise UserBudgetError(f"{caller} reached their daily budget of ${budget:.2f}")
+        body: dict[str, Any] = {
+            "model": name,
+            "messages": messages,
+            "max_tokens": (max_tokens or task.max_tokens) + self.headroom(task),
+            "temperature": task.temperature,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if task.reasoning_effort:
+            body["reasoning_effort"] = task.reasoning_effort
+        pc = self.cfg.llm.providers.get(provider)
+        if json_mode and pc is not None and pc.json_mode:
+            body["response_format"] = {"type": "json_object"}
+        limiter = self.limiter(provider)
+        try:
+            await asyncio.wait_for(
+                limiter.acquire(priority, klass), timeout=max(0.0, deadline_at - loop.time())
+            )
+        except TimeoutError as exc:
+            raise LLMBusyError("llm slot wait exceeded deadline") from exc
+        queue_ms = max(0, int((loop.time() - started) * 1000))
+        sent = loop.time()
+        parts: list[str] = []
+        ttft_ms: int | None = None
+        usage: dict[str, Any] = {}
+        finish: str | None = None
+        url = self._endpoint(provider)[0].rstrip("/") + "/chat/completions"
+        try:
+            async with asyncio.timeout(max(MIN_HTTP_TIMEOUT_S, deadline_at - loop.time())):
+                async with self._http.stream(
+                    "POST",
+                    url,
+                    json=body,
+                    headers=self._headers(provider, session_id),
+                    timeout=max(MIN_HTTP_TIMEOUT_S, deadline_at - loop.time()),
+                ) as resp:
+                    if resp.status_code in RETRYABLE_STATUS:
+                        raise LLMBusyError(f"http {resp.status_code}")
+                    if resp.status_code >= HTTP_ERROR_FLOOR:
+                        raise LLMError(
+                            f"llm http {resp.status_code}",
+                            failover=resp.status_code >= HTTP_SERVER_ERROR_FLOOR,
+                        )
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data)
+                        except ValueError:
+                            continue
+                        if isinstance(chunk.get("usage"), dict):
+                            usage = chunk["usage"]
+                        for choice in chunk.get("choices") or []:
+                            delta = choice.get("delta") or {}
+                            piece = delta.get("content") or ""
+                            thought = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                            if (piece or thought) and ttft_ms is None:
+                                ttft_ms = max(0, int((loop.time() - sent) * 1000))
+                            if piece:
+                                parts.append(piece)
+                            finish = choice.get("finish_reason") or finish
+        except TimeoutError:
+            raise LLMBusyError("llm call exceeded its deadline") from None
+        except RETRYABLE_TRANSPORT as exc:
+            raise LLMBusyError(f"connection error {type(exc).__name__}") from None
+        except httpx.HTTPError as exc:
+            raise LLMError(f"llm request failed: {type(exc).__name__}", failover=True) from None
+        finally:
+            limiter.release()
+        total_ms = max(0, int((loop.time() - started) * 1000))
+        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+        completion_tokens = int(usage.get("completion_tokens") or 0)
+        details = usage.get("prompt_tokens_details")
+        cached = int(details.get("cached_tokens") or 0) if isinstance(details, dict) else 0
+        self.usage.add(METRIC_LLM_CALLS)
+        self.usage.add(METRIC_LLM_PROMPT_TOKENS, prompt_tokens)
+        self.usage.add(METRIC_LLM_COMPLETION_TOKENS, completion_tokens)
+        alias = self.alias_value(provider, name)
+        cost = cost_for(self.cfg, alias, prompt_tokens, completion_tokens)
+        self.features.usage.record(feature, alias, total_ms, prompt_tokens, completion_tokens, cost)
+        run_accumulate(cost)
+        if caller is not None:
+            self.user_usage.add(caller, cost)
+        return Measured(
+            strip_thinking("".join(parts)),
+            alias,
+            ttft_ms,
+            total_ms,
+            queue_ms,
+            prompt_tokens,
+            cached,
+            completion_tokens,
+            finish,
+            cost,
+        )
 
     async def chat_result(
         self,

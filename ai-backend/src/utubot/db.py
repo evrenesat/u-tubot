@@ -8,6 +8,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from .watchalong.schema import SCHEMA as WATCHALONG_SCHEMA
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS video_meta(
   video_id TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at REAL NOT NULL);
@@ -343,6 +345,8 @@ RESEARCH_COLUMNS = {
     "session_id": "INTEGER",
     "parent_id": "INTEGER",
     "speech_state": "TEXT",
+    "no_future": "INTEGER NOT NULL DEFAULT 0",
+    "background": "INTEGER NOT NULL DEFAULT 0",
 }
 CUT_REQUEST_COLUMNS = {
     "mode": "TEXT NOT NULL DEFAULT 'quick'",
@@ -404,6 +408,7 @@ class Database:
                 "PRAGMA secure_delete=ON"
             )  # a blanked secret leaves no copy in a free page
             self._conn.executescript(SCHEMA)
+            self._conn.executescript(WATCHALONG_SCHEMA)
             self._migrate()
             self._conn.commit()
 

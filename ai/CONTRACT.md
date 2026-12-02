@@ -524,6 +524,10 @@ contract is built for both. Exceptions, each with its reason:
 - The cut model choice (`models`, `model` on `POST /v1/videos/{id}/cuts` and `PUT /v1/cut-requests/{id}`): TV and phone sheet now. The extension
   has the background plumbing (`cuts.request` takes `model`, the list is parsed) but no cut request UI yet, so its Model select is a
   follow-up row in the plan's parity matrix (`cut-model`) that lands with the "Cut" tab in checkpoint 18.
+- Watch along (`/v1/me/watch`, `/v1/me/personas`): the phone page only in version 1. The persona watches YouTube through the screen state the TV
+  already sends and speaks on the phone, so the TV app needs no change and no release; the extension reaches it by opening the phone page
+  in a tab, and its row `watch-along` in the plan's parity matrix is the extension side. A persona that speaks on the TV and in the
+  extension's tab is a later step.
 - The browse cache: TV only. YouTube's site owns its own loading.
 - The 3-day disk cache of ready verdicts and summaries: TV only. It is scoped to the backend version; the extension
   keeps its caches in `storage.session`, which ends with the browser session, and does not keep failures either.
@@ -1718,6 +1722,63 @@ read from the archive first and download only when the media is missing, so a vi
   kind). With no `kind` it removes every kind but the media archive; `kind=archive` removes the archived media, as the archive delete
   above.
 - `GET /v1/admin/status` also carries `"archive":{"files","usage_bytes","quota_bytes","state"}`.
+
+### Watch along (version 1, 2026-12-02, UTB-651/652)
+
+A persona watches a YouTube video with the viewer, from the screen state the TV sends (`POST /v1/device/screen`). Off until
+`[watchalong] enabled`; `features.watchalong` of `GET /v1/me` says so, and every route below answers 404 while it is off. Plan:
+`ai/WATCH_ALONG_PLAN.md` (checkpoints 1 and 2, with checkpoint 0's cache probe built into the product).
+
+- **Spoiler rule.** Every stored note (`context_items`: caption, scene, digest, fact, key_moment) carries `knows_until_s`. Only
+  `ContextStore.visible(subject, seen_until_s, skipped)` returns text for a prompt, an answer or a remark, and only rows with
+  `knows_until_s <= seen_until_s`. `seen_until_s` is the highest playhead reached while playing (the TV's last position plus the
+  time since, at most `extrapolate_max_s`); a forward seek of more than `seek_jump_s` marks the skipped part, which is left out. The
+  one look ahead is caption *timings* (numbers) to find a gap for speech. Research a remark starts reads no transcript past the position
+  (`research_tasks.no_future`) and never shares a cached answer. `tests/test_wa_no_spoiler.py` checks this and greps for other readers.
+- **Personas** (`personas`, `persona_versions`): `GET/POST /v1/me/personas`, `GET/PUT/DELETE /v1/me/personas/{id|slug}`,
+  `GET .../versions`, `POST .../versions/{n}/restore`. Fields: `name`, `category`, `description`, `system_prompt`, `traits`
+  (`humor`, `skepticism`, `warmth`, `formality` 0-100; `expertise`, `catchphrases` lists), `voice_id` (a built-in voice), `research`
+  (`per_hour`, `fact_check`), `talkativeness` 0-100, `cooldown_s`, `language`, `depth` (`""`, `listen`, `glance`; `follow` and
+  `next_to_me` are refused until a later version), `strategy` (`""`, `auto`, `prewatch`, `live`), `frame_s`, `roles` (`watcher`, `planner`,
+  `talker` aliases). Every change is a new version; restore appends the earlier body. Three ready personas (mira, gus, pip) exist per user.
+  `GET /v1/me/voices` lists the built-in voices (`[watchalong] voices`) and whether the server speaks.
+- **Session**: `POST /v1/me/watch {"persona","device"?,"depth"?,"strategy"?,"frame_s"?}` starts (one per user; a second ends the first),
+  `PUT` `{"state":"watching"|"quiet","quiet_s"?,"talk":"more"|"less","depth","strategy","frame_s"}`, `DELETE` stops, `GET` returns the session
+  (state, video and position, `seen_until_s`, `skipped`, `depth` {setting, effective, note, frame_s}, `strategy` {setting, used, why},
+  `prewatch` progress, `budget`, `busy_s`, `gate`), the user's settings and the budget. A session follows the TV's video; a restart keeps it. A TV state older than three report intervals (`tv_report_s` x `tv_stale_reports`, not while
+  paused) counts as no TV, and a session whose page has not asked for events for `poll_idle_end_s` ends (the page also ends it on `pagehide`). Quiet drops
+  waiting remarks and starts no research; only answers still come.
+- **Remarks.** Gate (quiet, paused, cooldown, interval, nothing new, budget, busy) then one talker decision `{"interest","say","note",
+  "research","fact_check"}` (one repair). It speaks when `interest >= threshold`, linear from 0.95 (talkativeness 0) to 0.35 (100), moved by
+  More/Less (15 each) and by `bad`/`late` feedback. A weaker remark is stored `dropped` (shown under "Held back"). A remark is placed in a
+  gap between spoken lines (`state: scheduled`, then `released`), as `text` when there is no gap or no timings, `dropped` (`late`) when its
+  gap passes. Voice: `[research] tts_*` behind a `VoiceEngine`; a remark waits `speech_wait_s` for its audio.
+- `GET /v1/me/watch/events?after=<seq>&have=<rev>&wait_ms=` (long poll): `{"rev","items","last","session"}`; an item has `id`, `seq`, `kind`
+  (`remark`, `answer`, `research`, `question`, `note`), `role`, `text`, `state`, `drop_reason`, `position_s`, `interest`, `speech`
+  (`none|pending|ready|failed`), `research_task_id`, `reply_to`, `feedback`. Audio: `GET /v1/me/watch/utterances/{id}/speech` (MP3).
+  `PUT /v1/me/watch/utterances/{id} {"feedback":"good|bad|late"}`.
+- `POST /v1/me/watch/ask {"text","source":"voice"|"text"}` -> 202 `{"id","command"}`: a short control phrase ("quiet", "more", "less") is applied at
+  once without a model call; any other text is answered with one model call from what the persona already knows (the append-only prefix
+  or the stored notes), no transcript fetch, frame or search first; the answer is an event, and a needed web check follows as a second one.
+- **Strategies.** `live`: an append-only prompt prefix (system, log of notes in arrival order, then a boundary and the changing tail), so a
+  model that remembers prompts reads only new lines; an epoch rewrites it once when it passes `prefix_max_tokens`. `prewatch`: a background
+  job per video (captions, the scene analysis a Watched cut already stored, a digest per `digest_chunk_s` from the playhead forward, resumable,
+  lead `prewatch_lead_s` until `prewatch_commit_s` of viewing). `auto` reads the stored probe of the talker alias (`alias_probes`): `live` when it
+  caches prompts and answers within `live_ttft_ms`, else `prewatch`; `POST /v1/me/watch/probe` (202) measures it (three one-token calls).
+- **Engines.** Roles `watcher` (feature `watch_vision`), `planner` (`watch_plan`), `talker` (`watch_talk`). Resolution: session override, persona
+  `roles`, the admin's per-feature alias, `[watchalong.roles]`; `[watchalong] provider` gives bare aliases their own provider (their own gateway
+  client token). `GET /v1/me/watch/roles` shows per role alias, class, calls, median, p90, first token, queue wait, cache share, tokens and cost
+  this hour; `PUT /v1/me/watch/roles/{role} {"alias","scope":"session|persona|server","confirm":true}` switches it for the next call (`server` needs an
+  admin; an empty alias resets; without `confirm: true` the server answers 400). Local engines only: a `cloud` class or `:cloud-fallback` alias is
+  refused with 403 and no fallback is ever configured. Every call is checked again in the engine, whatever stored the alias (a persona's
+  `roles` are checked when saved or restored too); an alias a session or persona names must be listed by the gateway (400 if not).
+- **Background and budget.** Every call runs in the background class except the answer to a question. `engine_s_per_hour` (600, per user, settable
+  with `GET/PUT /v1/me/watch/settings`) is shared by role (`[watchalong.shares]`): pre-watch stops first, then pictures drop to `listen`, then
+  remarks stop; questions always pass. A busy answer or a queue wait over `busy_queue_ms` pauses background work for `busy_pause_s`; there is
+  no retry on another engine. The model client gains `stream_complete` (time to first token, queue wait, `cached_tokens`).
+- Tables (additive): `personas`, `persona_versions`, `room_sessions`, `context_items`, `prewatch_jobs`, `utterances`, `role_calls`, `alias_probes`,
+  `watch_settings`; `research_tasks` gains `no_future` and `background`.
+- Configuration changes are explicit actions (the form's Save, the Switch confirmation, PUTs); no model call changes a setting.
 
 ### Feature models (admin only)
 

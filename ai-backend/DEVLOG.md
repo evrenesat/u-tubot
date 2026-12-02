@@ -1,3 +1,24 @@
+## 2026-12-02 (watch along review fixes)
+
+- Engine vets every alias (cloud never, unlisted never from a session or persona); persona roles checked on save and restore; model switch needs `confirm: true`.
+- Quiet holds in flight; stale TV states and idle pages end a session; probe back-off; watched intervals (`watched.py`) replace the highest-point rule, so a peek ahead
+  neither blinds the persona nor hides what is watched later; prune covers role calls, sessions and stale pre-watch jobs with their notes.
+- Budget-used answers, a total call deadline in `stream_complete`, a late dialogue-gap check after waiting for a voice.
+- `[research] search_url` has no personal default; empty means no web search and a clear step line.
+
+## 2026-12-02 (watch along, version 1)
+
+- New package `watchalong/` (config `[watchalong]`, flag `features.watchalong`, default off). Live strategy with an append-only prefix and epochs, pre-watch
+  (transcript, cached Watched-cut scenes, digests from the playhead forward, resumable), the cache probe and the automatic choice, personas with versions
+  (three ready ones), roles with per-call numbers, an hourly budget with role shares and a busy back-off, remarks with gate, threshold, gap schedule and server
+  speech, questions answered from the warm context, research and fact-check remarks (`research_tasks.no_future`, `background`).
+- Spoiler rule: `ContextStore.visible` is the only reader of `context_items` (a test greps for others); forward seeks mark skipped parts.
+- `LLMClient.stream_complete` (time to first token, queue wait, cached tokens) and `list_model_classes`; no retry or failover on a busy engine.
+- Phone page: view `#/w` (`watchalong.js`, `watchlogic.js`): persona picker and form with versions, depth and picture interval, Quiet/More/Less, question box,
+  remark list with audio and held-back remarks, Engines card with a confirmed model switch. Screenshots at 412x915 and 412x400, dark and light, against
+  `tests/watchalong_demo.py`.
+- Tests: `tests/test_wa_*.py`, `tests/js/watchalong.test.mjs`. Not in version 1: follow/next_to_me depths, planned remarks, voices and cloning, assistant/MCP, profiles.
+
 ## 2026-12-02 (phone research: documents, themes, sessions, server speech)
 
 - Write step returns a long-form `document` (validated, one repair, else built from the blocks); document view at `#/r/<id>` with hero, article
