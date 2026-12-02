@@ -28,9 +28,15 @@ import {
   moneyText,
   msText,
   percentText,
+  gateText,
+  heardText,
+  NO_GAP_MODES,
+  noGapLabel,
   personaFromForm,
+  personaHeader,
   playPlan,
   prewatchShare,
+  reloadNotice,
   splitItems,
   stateLabel,
   strategyText,
@@ -520,9 +526,12 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
         "div",
         { class: "wa-head" },
         h("span", { class: "avatar", text: s.persona.name.slice(0, 1).toUpperCase() }),
-        h("div", { class: "wa-who" }, h("strong", { text: s.persona.name }), h("span", { class: "muted", text: stateLabel(s, playingVideo()) + (s.video && s.video.title ? " · " + s.video.title : "") })),
+        h("div", { class: "wa-who" }, h("strong", { text: personaHeader(s) }), h("span", { class: "muted", text: stateLabel(s, playingVideo()) + (s.video && s.video.title ? " · " + s.video.title : "") })),
         h("button", { type: "button", class: "mini danger", "aria-label": "Stop watching along", onclick: finish }, icon("close")),
       ),
+      reloadNotice(s) ? h("p", { class: "muted small", text: reloadNotice(s) }) : null,
+      heardText(s) ? h("p", { class: "muted small", text: heardText(s) }) : null,
+      gateText(s) ? h("p", { class: "muted small", text: gateText(s) }) : null,
       h(
         "div",
         { class: "wa-controls" },
@@ -684,6 +693,11 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
       el.addEventListener("change", () => (f[key] = el.value));
       return el;
     };
+    const noGapChoice = () => {
+      const el = h("select", { class: "field", "aria-label": noGapLabel() }, NO_GAP_MODES.map((o) => h("option", { value: o.id, selected: o.id === f.no_gap_mode }, o.label)));
+      el.addEventListener("change", () => (f.no_gap_mode = el.value));
+      return el;
+    };
     const fact = h("input", { type: "checkbox", checked: f.fact_check, "aria-label": "Fact-check claims" });
     fact.addEventListener("change", () => (f.fact_check = fact.checked));
     return h(
@@ -704,6 +718,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
       h("div", { class: "form-group" }, h("h3", { text: "Web checks" }), field("Checks a hour", number("per_hour", 0, 60), "0 keeps them offline"), h("label", { class: "check" }, fact, h("span", { text: "Fact-check claims they hear" }))),
       field("How closely", choice("depth", DEPTHS, "Depth")),
       field("How it keeps up", choice("strategy", STRATEGIES, "Strategy")),
+      field(noGapLabel(), noGapChoice(), "Used only when the captions are known but no quiet gap is found"),
       field("Language", text("language", { maxlength: 12 }), "A code such as en"),
       h("div", { class: "row end" }, f.id ? h("button", { type: "button", class: "linklike danger", onclick: archivePersona }, icon("trash"), "Remove") : null, h("button", { type: "button", class: "btn", onclick: savePersona }, icon("check"), "Save")),
       state.versions.length > 1
