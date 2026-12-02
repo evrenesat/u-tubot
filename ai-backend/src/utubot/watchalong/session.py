@@ -507,6 +507,8 @@ class WatchSession:
 
     async def _describe_frame(self, position: float, subject: str) -> None:
         state = self.frame_state(position)
+        if state is None:
+            return
         try:
             jpeg = await self.d.frames.frame(state)
         except (FrameUnavailable, YoutubeError):
@@ -551,9 +553,14 @@ class WatchSession:
         if not any(a <= position < b for a, b in self.skipped):
             self._log(position, f"[{clock(position)}] (on screen) {text}")
 
-    def frame_state(self, position: float) -> dict[str, Any]:
+    def frame_state(self, position: float) -> dict[str, Any] | None:
+        """What the frame grabber needs. A film's address is only on the TV's latest state; with none, there is no picture."""
         if self.subject_kind == KIND_FILM:
-            return {"screen": "film", "film": {"id": self.video_id}, "position_s": position}
+            latest = self.d.screens.latest(self.user, self.device_id)
+            film = (latest or {}).get("state", {}).get("film") or {}
+            if film.get("id") != self.video_id or not film.get("stream_url"):
+                return None
+            return {"screen": "film", "film": dict(film), "position_s": position}
         return {"screen": "player", "video_id": self.video_id, "position_s": position}
 
     def _vision_failed(self) -> None:

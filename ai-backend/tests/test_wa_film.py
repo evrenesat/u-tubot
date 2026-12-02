@@ -113,7 +113,9 @@ async def test_a_film_frame_is_asked_from_the_film_and_counts_as_a_picture(env, 
     assert "note" in view and view["note"] == ""
 
 
-async def test_the_frame_request_for_a_film_names_the_film(env, stage, monkeypatch):
+async def test_the_frame_request_for_a_film_carries_its_stream_from_the_latest_tv_state(
+    env, stage, monkeypatch
+):
     seen = []
 
     async def frame(state):
@@ -124,11 +126,27 @@ async def test_the_frame_request_for_a_film_names_the_film(env, stage, monkeypat
     await stage.tv(position=0, film=FILM, duration=2700)
     await stage.start(depth="glance", strategy="live", frame_s=30)
     await stage.play(40, film=FILM)
-    assert seen and seen[0] == {
-        "screen": "film",
-        "film": {"id": FILM["id"]},
-        "position_s": seen[0]["position_s"],
-    }
+    assert seen and seen[0]["screen"] == "film"
+    assert (
+        seen[0]["film"]["id"] == FILM["id"] and seen[0]["film"]["stream_url"] == FILM["stream_url"]
+    )
+
+
+async def test_a_film_with_no_stream_on_the_tv_has_no_picture_and_does_not_count_a_failure(
+    env, stage, monkeypatch
+):
+    calls = []
+
+    async def frame(state):
+        calls.append(state)
+        return JPEG
+
+    monkeypatch.setattr(env.svc.screen_frames, "frame", frame)
+    await stage.tv(position=0, film={"id": FILM["id"], "name": "Farscape S04E13"}, duration=2700)
+    await stage.start(depth="glance", strategy="live", frame_s=30)
+    await stage.play(60, film={"id": FILM["id"], "name": "Farscape S04E13"})
+    session = stage.session()
+    assert calls == [] and session.vision_failures == 0 and not session.picture_seen
 
 
 async def test_an_other_player_is_followed_by_its_title_and_keeps_its_own_key(env, stage):
@@ -174,3 +192,36 @@ async def test_the_spoiler_guard_is_not_added_to_a_youtube_prompt(env, stage):
     await stage.start(depth="listen", strategy="live")
     await stage.play(5)
     assert SPOILER_GUARD not in stage.session().system_text()
+
+
+async def test_a_film_uses_the_scene_analysis_a_watched_cut_stored_for_its_release(env, stage):
+    import json
+
+    seg = {
+        "segment_id": "S1",
+        "start": 100.0,
+        "end": 112.0,
+        "visual_summary": "A crane lifts a girder.",
+        "labels": {"kind": "other", "on_screen_text": "OPENING DAY", "same_as_previous": False},
+        "analysis_provenance": {"seen": True},
+    }
+    env.svc.db.execute(
+        "INSERT INTO scene_descriptions(cache_key,video_id,video_sha256,settings_key,model,prompt_hash,transcript_hash,json,created_at)"
+        " VALUES('kf',?,?,?,?,?,?,?,?)",
+        [FILM["id"], "sha", "sk", "m", "p", "t", json.dumps({"segments": [seg]}), 1.0],
+    )
+    env.svc.cfg.watchalong.prewatch_commit_s = 0
+    env.svc.cfg.watchalong.tick_s = 0.01
+    await stage.tv(position=0, film=FILM, duration=2700)
+    await stage.start(depth="listen", strategy="prewatch")
+    await stage.play(60, film=FILM)
+    assert stage.session().visible(kinds=["scene"]) == []
+    await stage.play(130, film=FILM)
+    for _ in range(40):
+        await stage.wa.tick_all()
+        await stage.wa.settle()
+        if stage.session().visible(kinds=["scene"]):
+            break
+    scenes = stage.session().visible(kinds=["scene"])
+    assert scenes and "A crane lifts a girder." in scenes[0].text
+    assert stage.script.of("frame") == []
