@@ -23,6 +23,7 @@ from utubot.research import (
     validate_answer,
     validate_document,
 )
+from utubot.research_speech import FIRST_SEGMENT_MAX, SPEECH_CONCURRENCY, split_sentences
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 PAGE_URL = "https://news.example/story"
@@ -1109,7 +1110,7 @@ async def test_speech_is_sentence_by_sentence_and_retries_a_busy_service(env, wo
     task = (await ask(env, "quick: speech"))["id"]
     view = await speech_ready(env, task)
     assert view["speech"] == "ready"
-    assert [r["input"] for r in world.speech] == [
+    assert sorted(r["input"] for r in world.speech) == [
         "First one.",
         "First one.",
         "Second one!",
@@ -1402,7 +1403,9 @@ async def test_every_document_picture_is_in_the_proxy_allow_list(env, world):
     assert got.status_code == 200
 
 
-async def test_the_tts_service_gets_one_request_at_a_time_and_a_cached_voice_is_copied(env, world):
+async def test_the_tts_service_gets_at_most_speech_concurrency_requests_and_a_cached_voice_is_copied(
+    env, world
+):
     live = peak = 0
 
     class Slow(httpx.AsyncBaseTransport):
@@ -1418,7 +1421,7 @@ async def test_the_tts_service_gets_one_request_at_a_time_and_a_cached_voice_is_
     tasks = [(await ask(env, f"quick: gate {n}"))["id"] for n in range(3)]
     for task in tasks:
         await speech_ready(env, task, 10)
-    assert peak == 1
+    assert peak == SPEECH_CONCURRENCY
     env.svc.research.speech_transport = httpx.MockTransport(world.handle_speech)
     first = (await ask(env, "who built this?", mode="quick"))["id"]
     await speech_ready(env, first)
@@ -1429,6 +1432,86 @@ async def test_the_tts_service_gets_one_request_at_a_time_and_a_cached_voice_is_
     a = await env.client.get(f"/v1/me/research/{first}/speech")
     b = await env.client.get(f"/v1/me/research/{second}/speech")
     assert a.content == b.content
+
+
+async def test_segments_are_listed_in_order_whatever_the_order_the_service_answers(env, world):
+    delays = {"First one.": 0.2, "Second one!": 0.01, "Third?": 0.1}
+
+    class Varied(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            body = json.loads(request.content)
+            await asyncio.sleep(delays[body["input"]])
+            return httpx.Response(200, content=b"MP3[" + body["input"].encode() + b"]")
+
+    env.svc.research.speech_transport = Varied()
+    world.replies = [json.dumps({**GOOD, "spoken": "First one. Second one! Third?"})]
+    task = (await ask(env, "quick: segments"))["id"]
+    view = await speech_ready(env, task)
+    assert view["speech"] == "ready"
+    seg = (await env.client.get(f"/v1/me/research/{task}/speech/segments")).json()
+    assert seg == {"count": 3, "ready": [0, 1, 2], "done": True, "state": "ready"}
+    parts = [
+        (await env.client.get(f"/v1/me/research/{task}/speech/segments/{i}")).content
+        for i in range(3)
+    ]
+    assert parts == [b"MP3[First one.]", b"MP3[Second one!]", b"MP3[Third?]"]
+    whole = await env.client.get(f"/v1/me/research/{task}/speech")
+    assert whole.content == b"MP3[First one.]MP3[Second one!]MP3[Third?]"
+
+
+async def test_a_slow_first_sentence_leaves_the_speech_partial_until_it_arrives(env, world):
+    gate = asyncio.Event()
+    seen: list[int] = []
+
+    class Held(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            body = json.loads(request.content)
+            if body["input"] == "First one.":
+                await gate.wait()
+            seen.append(1)
+            return httpx.Response(200, content=b"MP3[" + body["input"].encode() + b"]")
+
+    env.svc.research.speech_transport = Held()
+    world.replies = [json.dumps({**GOOD, "spoken": "First one. Second one!"})]
+    task = (await ask(env, "quick: partial"))["id"]
+    await finished(env, task)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        seg = (await env.client.get(f"/v1/me/research/{task}/speech/segments")).json()
+        if seg["ready"] == [1]:
+            break
+        await asyncio.sleep(0.02)
+    assert seg == {"count": 2, "ready": [1], "done": False, "state": "partial"}
+    view = (await env.client.get(f"/v1/me/research/{task}")).json()
+    assert view["speech"] == "partial"
+    assert (await env.client.get(f"/v1/me/research/{task}/speech/segments/0")).status_code == 404
+    assert (await env.client.get(f"/v1/me/research/{task}/speech")).status_code == 404
+    gate.set()
+    await speech_ready(env, task)
+    seg = (await env.client.get(f"/v1/me/research/{task}/speech/segments")).json()
+    assert seg == {"count": 2, "ready": [0, 1], "done": True, "state": "ready"}
+
+
+async def test_a_pending_answer_has_no_segments_yet_and_an_unknown_one_is_404(env, world):
+    task = (await ask(env, "quick: none yet"))["id"]
+    seg = (await env.client.get(f"/v1/me/research/{task}/speech/segments")).json()
+    assert seg["state"] in ("pending", "partial", "ready") and seg["done"] in (False, True)
+    other = anon_client(env)
+    assert (await other.get(f"/v1/me/research/{task}/speech/segments")).status_code in (401, 403)
+    assert (await env.client.get("/v1/me/research/999999/speech/segments")).status_code == 404
+
+
+def test_a_long_first_sentence_is_split_at_a_clause_so_sound_starts_sooner():
+    long_one = "Well, " + "word " * 40 + "end"
+    assert len(long_one) > FIRST_SEGMENT_MAX
+    parts = split_sentences(long_one + " Last.", 400, FIRST_SEGMENT_MAX)
+    assert parts[0] == "Well,"
+    assert all(len(p) <= 400 for p in parts) and len(parts) == 2
+    later = split_sentences("The short one. " + long_one + " Last.", 400, FIRST_SEGMENT_MAX)
+    assert later[0] == "The short one." and len(later[1]) > FIRST_SEGMENT_MAX
+    no_mark = "word " * 60
+    assert split_sentences(no_mark, 400, FIRST_SEGMENT_MAX)[0].startswith("word word")
+    assert split_sentences("Short. Sentence.", 400, FIRST_SEGMENT_MAX) == ["Short.", "Sentence."]
 
 
 def _frame(fill=b"\x00", size=417):

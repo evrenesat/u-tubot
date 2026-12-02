@@ -24,7 +24,7 @@ class VoiceEngine(Protocol):
 
 
 class ResearchSpeechEngine:
-    """The server speech of phone research (`research_speech.synthesize`), shared lock included."""
+    """The server speech of phone research (`research_speech.synthesize`), sharing its service slots."""
 
     def __init__(self, cfg: Config, research: Any):
         self.cfg, self.research = cfg, research
@@ -41,19 +41,19 @@ class ResearchSpeechEngine:
 
         rc = self.cfg.research
         chosen = voice if voice in self.voices() else rc.tts_voice
-        async with self.research.tts_gate:
-            return await synthesize(
-                text[: rc.tts_max_chars],
-                url=rc.tts_url,
-                model=rc.tts_model,
-                voice=chosen,
-                speed=rc.tts_speed,
-                key=read_key(rc.tts_key_file),
-                timeout_s=rc.tts_timeout_s,
-                sentence_max=rc.tts_sentence_max_chars,
-                retry_wait_s=rc.tts_retry_wait_s,
-                transport=self.research.speech_transport,
-            )
+        return await synthesize(
+            text[: rc.tts_max_chars],
+            url=rc.tts_url,
+            model=rc.tts_model,
+            voice=chosen,
+            speed=rc.tts_speed,
+            key=read_key(rc.tts_key_file),
+            timeout_s=rc.tts_timeout_s,
+            sentence_max=rc.tts_sentence_max_chars,
+            retry_wait_s=rc.tts_retry_wait_s,
+            gate=self.research.tts_gate,
+            transport=self.research.speech_transport,
+        )
 
 
 class SpeechFiles:

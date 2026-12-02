@@ -132,6 +132,26 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
             audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=3600"}
         )
 
+    @app.get("/v1/me/research/{task_id}/speech/segments")
+    async def research_speech_segments(task_id: int, user: UserConfig = Depends(current_user)):
+        view = svc.research.segments_of(user.name, task_id)
+        if view is None:
+            raise HTTPException(404, "no such research")
+        resp = JSONResponse(view)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.get("/v1/me/research/{task_id}/speech/segments/{index}")
+    async def research_speech_segment(
+        task_id: int, index: int, user: UserConfig = Depends(current_user)
+    ):
+        audio = svc.research.segment_of(user.name, task_id, index)
+        if audio is None:
+            raise HTTPException(404, "no segment yet")
+        return Response(
+            audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=3600"}
+        )
+
     @app.get("/v1/me/research/{task_id}")
     async def research_one(
         request: Request,
