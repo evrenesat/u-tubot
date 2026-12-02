@@ -304,6 +304,8 @@ max_tokens = 2000
 # cooldown_s = 90                  # default pause between two remarks (a persona's own value wins)
 # live_ttft_ms = 4000              # automatic strategy: live only when the talker answers within this on a warm prefix
 # busy_queue_ms = 8000             # a longer queue wait, or a busy answer, pauses background work for busy_pause_s
+# transcript_retry_s = 900.0      # a refused caption request or a failed speech-to-text job is not tried again before this long
+# client_captions_wait_s = 120.0  # while a TV plays the video, its own caption upload is waited for this long before YouTube is asked
 # [watchalong.roles]               # model aliases, local engines only; a bare name runs on `provider`
 # watcher = "watch-vision"
 # planner = "watch-plan"

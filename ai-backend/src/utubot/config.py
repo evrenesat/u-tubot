@@ -707,6 +707,10 @@ class WatchAlongConfig(BaseModel):
     poll_idle_end_s: float = Field(600.0, gt=0)
     probe_retry_s: float = Field(60.0, gt=0)
     probe_retry_max_s: float = Field(3600.0, gt=0)
+    # a transcript that failed, or a caption request that was refused, is not tried again before this long
+    transcript_retry_s: float = Field(900.0, gt=0)
+    # while a TV plays the video, the TV's own caption upload is waited for this long before YouTube is asked
+    client_captions_wait_s: float = Field(120.0, gt=0)
     # the whole call, queue included, may take at most this long
     call_deadline_s: float = Field(90.0, gt=0)
     # pictures: one frame about every `glance_frame_s` of watching; allowed range per persona and setting

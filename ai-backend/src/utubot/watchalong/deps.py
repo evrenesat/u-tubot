@@ -36,6 +36,7 @@ class Deps:
     screens: Any
     frames: Any
     transcripts: Any
+    sources: Any
     research: Any
     changed: Any = lambda: None
     clock: Any = time.time

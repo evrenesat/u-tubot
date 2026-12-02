@@ -298,6 +298,7 @@ def cfg(cfg):
     cfg.watchalong.decision_interval_s = 10
     cfg.watchalong.speech_wait_s = 0
     cfg.watchalong.poll_idle_end_s = 10**7
+    cfg.watchalong.client_captions_wait_s = 0.01
     return cfg
 
 

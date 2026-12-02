@@ -1857,7 +1857,16 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
   remarks stop; questions always pass. A busy answer or a queue wait over `busy_queue_ms` pauses background work for `busy_pause_s`; there is
   no retry on another engine. The model client gains `stream_complete` (time to first token, queue wait, `cached_tokens`).
 - Tables (additive): `personas`, `persona_versions`, `room_sessions`, `context_items`, `prewatch_jobs`, `utterances`, `role_calls`, `alias_probes`,
-  `watch_settings`; `research_tasks` gains `no_future` and `background`.
+  `watch_settings`, `transcript_requests`; `research_tasks` gains `no_future` and `background`.
+- **Transcript resolver** (`transcript_source.py`, UTB-698). When a session meets a video without timed lines, the resolver runs once per
+  `caption_retry_s` in the background: (1) the cache, (2) while a TV plays the video, the TV's own caption upload, waited for
+  `[watchalong] client_captions_wait_s` (120) before YouTube is asked, (3) YouTube captions, one request per video and only while the metadata
+  class is healthy and the captions class is neither open nor probing (no server caption request while blocked), (4) speech to text of the audio,
+  queued at background priority with trigger `{"kind": "watchalong"}`
+  (from the media archive when the audio is kept, else downloaded). Captions without timings never count. A refused caption request
+  waits `[watchalong] transcript_retry_s` (or the TTL of the refusal); a failed speech job is retried after the same time. Each step is
+  recorded in `transcript_requests` (`video_id`, `user`, `source`, `state` `ready|transcribing|failed|unavailable`, `reason`,
+  `captions_next_at`, `next_at`); nothing of it is returned to the page yet (task 5 of the watch-along review).
 - Configuration changes are explicit actions (the form's Save, the Switch confirmation, PUTs); no model call changes a setting.
 
 ### Feature models (admin only)
