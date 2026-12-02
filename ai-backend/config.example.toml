@@ -308,6 +308,7 @@ max_tokens = 2000
 # live_ttft_ms = 4000              # automatic strategy: live only when the talker answers within this on a warm prefix
 # busy_queue_ms = 8000             # a longer queue wait, or a busy answer, pauses background work for busy_pause_s
 # transcript_retry_s = 900.0      # a refused caption request or a failed speech-to-text job is not tried again before this long
+# transcript_attempts_max = 3     # after this many failed jobs the video is unavailable for 6 times transcript_retry_s
 # [watchalong.roles]               # model aliases, local engines only; a bare name runs on `provider`
 # watcher = "watch-vision"
 # planner = "watch-plan"

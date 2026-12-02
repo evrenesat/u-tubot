@@ -709,6 +709,8 @@ class WatchAlongConfig(BaseModel):
     probe_retry_max_s: float = Field(3600.0, gt=0)
     # a transcript that failed, or a caption request that was refused, is not tried again before this long
     transcript_retry_s: float = Field(900.0, gt=0)
+    # after this many failed speech-to-text jobs a video is unavailable for 6 times `transcript_retry_s`
+    transcript_attempts_max: int = Field(3, ge=1)
     # the whole call, queue included, may take at most this long
     call_deadline_s: float = Field(90.0, gt=0)
     # pictures: one frame about every `glance_frame_s` of watching; allowed range per persona and setting

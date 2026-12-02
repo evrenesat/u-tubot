@@ -52,11 +52,19 @@ class CountingFetcher:
         self.calls: list[str] = []
         self.segments: list[tuple[float, float, str]] | None = None
         self.error: Exception | None = None
+        self.text_only = False
 
     async def __call__(self, video_id: str) -> FetchResult:
         self.calls.append(video_id)
         if self.error is not None:
             raise self.error
+        if self.text_only:
+            return FetchResult(
+                {"video_id": video_id, "title": "T", "duration_s": 600},
+                "merhaba dünya",
+                "tr",
+                caption_kind="auto",
+            )
         if not self.segments:
             return FetchResult({"video_id": video_id, "title": "T", "duration_s": 600}, None, None)
         text = " ".join(t for _, _, t in self.segments)
@@ -191,22 +199,65 @@ async def test_while_the_job_runs_no_second_request_is_made(world):
     assert len(world.transcription.requests) == 1
 
 
-async def test_a_refused_caption_request_is_not_repeated_before_its_retry_time(world):
+async def test_a_delayed_caption_request_is_not_repeated_before_its_retry_time(world):
     world.fetcher.error = YoutubeDelayed(REASON_RATE_LIMITED, 1800)
-    world.gate.report_block(REASON_RATE_LIMITED, 1800, CLASS_CAPTIONS)
     out = await world.sources.ensure(VID, "owner")
     assert out.source == SOURCE_DOWNLOAD
-    assert world.fetcher.calls == []
-    world.clock.t += world.cfg.watchalong.transcript_retry_s + 1
+    assert world.fetcher.calls == [VID]
+    assert world.sources.row(VID)["captions_next_at"] == pytest.approx(
+        world.clock.t + world.cfg.watchalong.transcript_retry_s
+    )
+    world.transcription.jobs.job = None
+    world.clock.t += world.cfg.watchalong.transcript_retry_s - 1
     await world.sources.ensure(VID, "owner")
-    assert world.fetcher.calls == []
+    assert world.fetcher.calls == [VID]
+    world.clock.t += 2
+    await world.sources.ensure(VID, "owner")
+    assert world.fetcher.calls == [VID, VID]
+
+
+async def test_a_no_captions_video_is_not_asked_again_before_the_no_captions_ttl(world):
+    world.fetcher.segments = None
+    await world.sources.ensure(VID, "owner")
+    assert world.fetcher.calls == [VID]
+    assert world.sources.row(VID)["captions_next_at"] == pytest.approx(
+        world.clock.t + world.cfg.transcripts.no_captions_ttl_s
+    )
+    world.transcription.jobs.job = None
+    world.clock.t += world.cfg.transcripts.no_captions_ttl_s - 1
+    await world.sources.ensure(VID, "owner")
+    assert world.fetcher.calls == [VID]
+    world.clock.t += 2
+    await world.sources.ensure(VID, "owner")
+    assert world.fetcher.calls == [VID, VID]
+
+
+async def test_a_captions_without_timings_are_not_asked_again_before_the_no_captions_ttl(world):
+    world.fetcher.text_only = True
+    await world.sources.ensure(VID, "owner")
+    assert world.fetcher.calls == [VID]
+    assert world.sources.row(VID)["captions_next_at"] == pytest.approx(
+        world.clock.t + world.cfg.transcripts.no_captions_ttl_s
+    )
+    world.transcription.jobs.job = None
+    world.clock.t += world.cfg.transcripts.no_captions_ttl_s - 1
+    await world.sources.ensure(VID, "owner")
+    assert world.fetcher.calls == [VID]
 
 
 async def test_a_private_video_asks_once_and_then_waits_out_the_hold(world):
     world.fetcher.error = _video_error(REASON_PRIVATE)
     await world.sources.ensure(VID, "owner")
+    assert world.fetcher.calls == [VID]
+    assert world.sources.row(VID)["captions_next_at"] == pytest.approx(
+        world.clock.t + world.cfg.transcripts.video_failure_ttl_s
+    )
+    world.transcription.jobs.job = None
     await world.sources.ensure(VID, "owner")
     assert world.fetcher.calls == [VID]
+    world.clock.t += world.cfg.transcripts.video_failure_ttl_s + 1
+    await world.sources.ensure(VID, "owner")
+    assert world.fetcher.calls == [VID, VID]
 
 
 async def test_a_refused_job_is_unavailable_and_retried_later(world):
@@ -238,6 +289,49 @@ async def test_captions_without_timings_are_replaced_by_the_speech_transcript(wo
     out = await world.sources.ensure(VID, "owner")
     assert out.state == STATE_TRANSCRIBING
     assert world.transcription.requests[0]["force"] is True
+
+
+async def test_timed_captions_stored_during_the_job_are_not_replaced_by_speech(world):
+    await world.sources.ensure(VID, "owner")
+    world.transcripts.store_client_captions(VID, "merhaba", "tr", "auto", segments=LINES)
+    world.transcription.jobs.job = None
+    out = await world.sources.ensure(VID, "owner")
+    assert (out.state, out.source) == (STATE_READY, SOURCE_CACHE)
+    assert len(world.transcription.requests) == 1
+
+
+async def test_a_job_started_without_cached_captions_is_not_forced(world):
+    await world.sources.ensure(VID, "owner")
+    assert world.transcription.requests[0]["force"] is False
+
+
+async def test_a_video_that_fails_again_and_again_is_unavailable_for_longer(world):
+    cfg = world.cfg.watchalong
+    retry = cfg.transcript_retry_s
+    await world.sources.ensure(VID, "owner")
+    for attempt in range(1, cfg.transcript_attempts_max):
+        world.transcription.jobs.job = {"status": "failed", "progress": 0.0, "id": "job1"}
+        out = await world.sources.ensure(VID, "owner")
+        assert (out.state, out.source) == (STATE_FAILED, SOURCE_DOWNLOAD)
+        assert world.sources.row(VID)["attempts"] == attempt
+        world.clock.t += retry + 1
+        world.transcription.jobs.job = None
+        out = await world.sources.ensure(VID, "owner")
+        assert out.state == STATE_TRANSCRIBING
+    world.transcription.jobs.job = {"status": "failed", "progress": 0.0, "id": "job1"}
+    out = await world.sources.ensure(VID, "owner")
+    assert out.state == STATE_UNAVAILABLE
+    row = world.sources.row(VID)
+    assert row["next_at"] == pytest.approx(world.clock.t + 6 * retry)
+    world.clock.t += retry + 1
+    world.transcription.jobs.job = None
+    out = await world.sources.ensure(VID, "owner")
+    assert out.state == STATE_UNAVAILABLE
+    assert len(world.transcription.requests) == cfg.transcript_attempts_max
+    world.clock.t += 5 * retry
+    out = await world.sources.ensure(VID, "owner")
+    assert out.state == STATE_TRANSCRIBING
+    assert len(world.transcription.requests) == cfg.transcript_attempts_max + 1
 
 
 def _video_error(reason: str):

@@ -555,7 +555,8 @@ class WatchSession:
     async def _resolve(self, video_id: str) -> None:
         await self.d.sources.ensure(video_id, self.user)
         self._segments_checked = -math.inf
-        self.d.changed()
+        if self.segments():
+            self.d.changed()
 
     # -- feeding the context
 
