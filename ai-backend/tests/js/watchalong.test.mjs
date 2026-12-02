@@ -227,7 +227,7 @@ function fakeServer({ session = null, items = [] } = {}) {
 
 function mountView(options = {}) {
   const toasts = [];
-  const view = createWatchAlong({ canPlay: options.canPlay, voiceControls: options.voiceControls, getTv: () => ({ device: "dev1", state: { screen: "player", video_id: "abcdefghijk" } }), toast: (m) => toasts.push(m), back: () => {}, changed: () => {} });
+  const view = createWatchAlong({ canPlay: options.canPlay, voiceControls: options.voiceControls, getTv: () => ({ device: "dev1", state: { screen: "player", video_id: "abcdefghijk" } }), getDevice: () => options.device, toast: (m) => toasts.push(m), back: () => {}, changed: () => {} });
   return { view, toasts, ...options };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -244,9 +244,9 @@ test("the picker shows the three ready personas and a way to make one", async ()
   view.leave();
 });
 
-test("starting sends the persona, the TV and the chosen options and shows the controls", async () => {
+test("starting sends the persona, the chosen TV and the chosen options and shows the controls", async () => {
   const calls = fakeServer();
-  const { view } = mountView();
+  const { view } = mountView({ device: "dev1" });
   await view.enter();
   buttons(view.root, "Gus")[0].dispatch("click");
   byClass(view.root, "seg").find((b) => text(b) === "Listen").dispatch("click");
@@ -258,6 +258,17 @@ test("starting sends the persona, the TV and the chosen options and shows the co
   assert.ok(buttons(view.root, "Quiet").length && buttons(view.root, "More").length && buttons(view.root, "Less").length);
   assert.ok(text(view.root).includes("Mira") || text(view.root).includes("Gus"));
   assert.equal(byTag(view.root, "TEXTAREA").length, 1);
+  view.leave();
+});
+
+test("starting with Auto sends no TV, so the server picks", async () => {
+  const calls = fakeServer();
+  const { view } = mountView();
+  await view.enter();
+  buttons(view.root, "Watch along with Mira")[0].dispatch("click");
+  await settle();
+  const start = calls.find((c) => c.method === "POST" && c.path === "/v1/me/watch");
+  assert.ok(!("device" in start.body));
   view.leave();
 });
 
