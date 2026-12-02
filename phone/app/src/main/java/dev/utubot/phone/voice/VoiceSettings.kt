@@ -54,6 +54,7 @@ data class VoiceSettings(
     val themeMode: ThemeMode = ThemeMode.Auto,
     val micSource: MicSource = MicSource.VoiceRecognition,
     val inputGain: Float = DEFAULT_INPUT_GAIN,
+    val silenceEndMs: Int = DEFAULT_SILENCE_END_MS,
 ) {
     val wakeWordConfigured: Boolean get() = wakeWordEnabled
 }
@@ -82,6 +83,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
     private val theme = stringPreferencesKey("theme_mode")
     private val sourceKey = stringPreferencesKey("mic_source")
     private val gain = floatPreferencesKey("input_gain")
+    private val silence = intPreferencesKey("silence_end_ms")
 
     val settings: Flow<VoiceSettings> = store.data.map { prefs ->
         val defaults = VoiceSettings()
@@ -93,6 +95,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             themeMode = ThemeMode.fromParam(prefs[theme]),
             micSource = MicSource.fromParam(prefs[sourceKey]),
             inputGain = clampInputGain(prefs[gain] ?: defaults.inputGain),
+            silenceEndMs = clampSilenceEndMs(prefs[silence] ?: defaults.silenceEndMs),
         )
     }
 
@@ -119,6 +122,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             it[theme] = value.themeMode.param
             it[sourceKey] = value.micSource.name
             it[gain] = clampInputGain(value.inputGain)
+            it[silence] = clampSilenceEndMs(value.silenceEndMs)
         }
     }
 }

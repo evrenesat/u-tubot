@@ -38,15 +38,19 @@ import androidx.compose.ui.unit.dp
 import dev.utubot.phone.voice.DEFAULT_INPUT_GAIN
 import dev.utubot.phone.voice.applySliders
 import dev.utubot.phone.voice.MAX_INPUT_GAIN
+import dev.utubot.phone.voice.MAX_SILENCE_END_MS
 import dev.utubot.phone.voice.MAX_PROMPT_TIMEOUT_S
 import dev.utubot.phone.voice.MIN_INPUT_GAIN
+import dev.utubot.phone.voice.MIN_SILENCE_END_MS
 import dev.utubot.phone.voice.MIN_PROMPT_TIMEOUT_S
 import dev.utubot.phone.voice.MicSource
+import dev.utubot.phone.voice.SILENCE_END_STEP_MS
 import dev.utubot.phone.voice.Sensitivity
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.bundledWakePhrase
 import dev.utubot.phone.voice.clampInputGain
+import dev.utubot.phone.voice.clampSilenceEndMs
 import dev.utubot.phone.voice.clampTimeout
 import dev.utubot.phone.voice.wakeLevelsText
 import android.content.pm.ApplicationInfo
@@ -74,6 +78,7 @@ fun SettingsScreen(
     var aloud by remember { mutableStateOf(settings.readAloud) }
     var themeMode by remember { mutableStateOf(settings.themeMode) }
     var gain by remember { mutableStateOf(settings.inputGain) }
+    var silenceEnd by remember { mutableStateOf(settings.silenceEndMs) }
     var source by remember { mutableStateOf(settings.micSource) }
     val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     var diagnostics by remember { mutableStateOf(WAKE_OFF) }
@@ -104,6 +109,7 @@ fun SettingsScreen(
             themeMode = themeMode,
             micSource = source,
             inputGain = clampInputGain(gain),
+            silenceEndMs = clampSilenceEndMs(silenceEnd),
         ),
     )
     Column(
@@ -166,6 +172,18 @@ fun SettingsScreen(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
+        )
+        Text("Stop after silence: ${"%.2f".format(silenceEnd / 1000f)} s", style = MaterialTheme.typography.bodyLarge)
+        Slider(
+            value = silenceEnd.toFloat(),
+            onValueChange = { silenceEnd = clampSilenceEndMs(it.roundToInt()) },
+            onValueChangeFinished = { onSave(currentSettings.copy(silenceEndMs = clampSilenceEndMs(silenceEnd))) },
+            valueRange = MIN_SILENCE_END_MS.toFloat()..MAX_SILENCE_END_MS.toFloat(),
+            steps = (MAX_SILENCE_END_MS - MIN_SILENCE_END_MS) / SILENCE_END_STEP_MS - 1,
+        )
+        Text(
+            "How long a pause ends your question. Applies from the next recording.",
+            style = MaterialTheme.typography.bodySmall,
         )
         ToggleRow("Read answers aloud", aloud) { aloud = it }
         Text("Theme", style = MaterialTheme.typography.titleMedium)

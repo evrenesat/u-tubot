@@ -1,3 +1,9 @@
+## 2026-12-02 (UTB-730: phone end of speech by Silero VAD, Stop after silence)
+
+- Phone: `PromptRecorder` ends a question with Silero VAD 5.1.2 (MIT, pinned in `phone/wakeword/models.lock.json`, fetched at build time): speech after 200 ms at probability 0.5 or more, end after the "Stop after silence" time (1.0 to 3.0 s, default 1.5 s) below 0.35. The loudness gate stays as the fallback when the model does not load; the log names which one is used.
+- New: `SpeechDetector` (512-sample chunks, state kept, `reset` per recording), `vad_parity_fixture.py` and its checked-in clip; parity with upstream 0.0 difference over 62 chunks. `VoiceSettings.silenceEndMs` with the Settings slider.
+- Tests: `PromptRecorderTest` (soft speech, TV-like sound, cough, hysteresis, the setting, fallback, timeout), `SpeechDetectorTest`. `WakeWordMetaTest` allows the one MIT model.
+
 ## 2026-12-02 (TV: friendly message for no_speech)
 
 - TV: `UtubotClient.speech` maps the `422 {"error":"no_speech"}` answer to the empty-recording message (`UtubotSpeechInput.ERROR_EMPTY`), so the toast and the cut sheet no longer show the raw code. 4xx is not retried; the cut sheet's error state keeps its "Record again" action.

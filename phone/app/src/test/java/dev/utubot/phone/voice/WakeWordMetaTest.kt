@@ -52,8 +52,11 @@ class WakeWordMetaTest {
     fun noModelWithAnNcOrUnconfirmedLicenceIsCommitted() {
         val assets = File(System.getProperty("wakeword.meta"))
         assertFalse("models are fetched at build time, never committed", assets.listFiles().orEmpty().any { it.name.endsWith(".onnx") })
-        val tracked = lock["models"]!!.jsonArray.map { it.jsonObject["licence"]!!.jsonPrimitive.content }
-        assertTrue(tracked.none { it == "Apache-2.0" || it == "MIT" })
+        val licences = lock["models"]!!.jsonArray.associate {
+            it.jsonObject["file"]!!.jsonPrimitive.content to it.jsonObject["licence"]!!.jsonPrimitive.content
+        }
+        assertEquals(listOf("silero_vad.onnx"), licences.filterValues { it == "MIT" }.keys.toList())
+        assertTrue(licences.values.none { it == "Apache-2.0" })
     }
 
     @Test

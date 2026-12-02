@@ -104,6 +104,10 @@ class VoiceService : Service() {
         applyVoiceSettings(detector, settings)
         val speaker = TtsHolder.get(this)
         val cue = AndroidCue(this).also { this.cue = it }
+        val speech = runCatching { loadSpeechDetector(this) }
+            .onSuccess { Log.i(LOG_TAG, "End of speech: Silero VAD") }
+            .onFailure { Log.w(LOG_TAG, "Silero VAD not loaded, end of speech by loudness: ${it.message}") }
+            .getOrNull()
         val voice = VoiceLoop(
             scope = scope,
             api = UtubotApi(server, pairing.token),
@@ -119,6 +123,15 @@ class VoiceService : Service() {
             wakePhrase = detector?.meta?.phrase.orEmpty(),
             onTriggerAudio = triggerClipSink(),
             onDuck = { VoiceHub.duckPage?.invoke(it) },
+            newRecorder = {
+                speech?.reset()
+                PromptRecorder(
+                    timeoutS = settings.promptTimeoutS,
+                    silenceEndMs = settings.silenceEndMs.toLong(),
+                    speech = speech?.let { model -> SpeechProbability(model::probability) },
+                )
+            },
+            onEnded = { Log.i(LOG_TAG, "recording ended: ${it.reason.name} after ${it.durationMs} ms, ${if (speech != null) "neural" else "loudness"} end") },
         )
         loop = voice
         VoiceHub.loop = voice

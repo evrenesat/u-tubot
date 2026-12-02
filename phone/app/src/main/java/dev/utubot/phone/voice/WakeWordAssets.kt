@@ -4,6 +4,7 @@ import android.content.Context
 
 private const val ASSET_DIR = "wakeword"
 const val DEFAULT_WAKE_META = "hey_jarvis.meta.json"
+const val SPEECH_MODEL = "silero_vad.onnx"
 
 /** Loads the bundled wake word (the meta file and the models the build fetched into the assets); throws when anything is missing or does not fit. */
 fun loadWakeDetector(context: Context, sensitivity: Sensitivity, metaName: String = DEFAULT_WAKE_META): OpenWakeWordDetector {
@@ -17,6 +18,10 @@ fun loadWakeDetector(context: Context, sensitivity: Sensitivity, metaName: Strin
         sensitivity = sensitivity,
     )
 }
+
+/** Loads the Silero VAD model the build fetched; throws when it is missing, and the recorder then falls back to loudness. */
+fun loadSpeechDetector(context: Context): SpeechDetector =
+    SpeechDetector.create(context.assets.open("$ASSET_DIR/$SPEECH_MODEL").use { it.readBytes() })
 
 /** The phrase of the bundled wake word, or null when its meta file cannot be read. */
 fun bundledWakePhrase(context: Context): String? = runCatching {

@@ -104,6 +104,8 @@ class VoiceLoop(
     private val onDuck: (Boolean) -> Unit = {},
     private val vad: Vad = Vad.AlwaysOn,
     private val echo: SpokenEcho = SpokenEcho(),
+    private val newRecorder: () -> PromptRecorder = { PromptRecorder(timeoutS()) },
+    private val onEnded: (PromptResult) -> Unit = {},
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -314,13 +316,14 @@ class VoiceLoop(
         pendingWake = null
         speaker.stop()
         cue.heard()
-        recorder = PromptRecorder(timeoutS())
+        recorder = newRecorder()
         lastLevelAtMs = -LEVEL_INTERVAL_MS
         set(VoiceState.Recording)
     }
 
     private fun handle(result: PromptResult) {
         recorder = null
+        onEnded(result)
         cue.finished()
         val fromWake = wakePrompt
         wakePrompt = null
