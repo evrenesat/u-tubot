@@ -1893,3 +1893,32 @@ columns nullable: a fresh override has no `from`, a reset has no `to`).
 
 Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
 `Referrer-Policy: no-referrer`; `/v1/*` answers are `Cache-Control: no-store`.
+
+### Research context pack (addendum, 2026-12-02, UTB-687, plan `ai/RESEARCH_CONTEXT_PLAN.md` item 1.2)
+
+- Server only, no wire change yet: `src/utubot/contextpack.py` builds the pack a question is answered from. `subject_of(state)` names what the question is
+  about (`video` on the player, `card` on browse/channel/search with a focused video, `film`, `menu` on settings/other, else `none`). `intent_of(question, subject)`
+  is pattern-only (English and Turkish): `summarize`, `so_far`, `creator` (cards only), `visual`, `pick`, `fact`, `menu`; an empty question on a content
+  subject is `summarize`.
+- `build(db, user, state, intent, identity_max_chars, others_max_chars, gaps)` joins the screen snapshot, the stored `video_meta` row (`cached_meta`) and
+  the user's `user_subscriptions` flag. Only a stored `true` yields the "subscribed" fact (private); absent or false says nothing. Facts are ranked; the
+  budget drops the lowest rank first and never title or creator.
+- `render(pack, audience)` for `planner|writer|vision|watchalong`: one line per fact with its source tag (`tv_card`, `youtube`, `subscription`, `screen`), the
+  gaps, the other visible titles (pick only) and the body under a heading that names its kind. Private facts reach `writer` and `watchalong` only; the body
+  reaches text audiences only.
+- Pack JSON (stored later on the task, version 1): `{version, subject{kind,role,id,title,position_s}, intent, facts[{key,text,source,rank,private}], body, others, gaps}`.
+- Config: `[research]` tunables `pack_identity_max_chars` (1200) and `pack_others_max_chars` (800) in `config.example.toml`.
+
+### Research context fetch (addendum, 2026-12-02, UTB-688, plan `ai/RESEARCH_CONTEXT_PLAN.md` item 1.3)
+
+- Server only, no wire change: `src/utubot/contextfetch.py` `ContextFetcher.resolve(subject, intent, mode)` resolves a `card` or `video` subject to its metadata and
+  its transcript body. Every network wait is bounded by `[research] resolve_timeout_s` (transcript; the metadata comes from that fetch, a second request only when the row is still empty) and `condense_timeout_s` (condensed text; the shared condensing task goes on in the background).
+- Body kinds: `transcript` (whole video), `transcript_window` (`so_far`, up to the playhead, needs kept segments; without a position or segments it is the gap `transcript up to now` / `the captions have no timings`), `condensed` (over `pack_body_quick_chars`, or `pack_body_accurate_chars` in accurate mode).
+- Failures are gaps `{what, reason}` with fixed text: no captions, limited captions, too long, the video's own refusal, offline. Never a URL or exception text.
+- Stale or incomplete metadata (no subscriber count, or older than `meta_max_age_s`) is refreshed in the background, through the gate, never awaited.
+- Tunables: `resolve_timeout_s` (12), `condense_timeout_s` (30), `pack_body_quick_chars` (12000), `pack_body_accurate_chars` (48000), `meta_max_age_s` (604800); see `config.example.toml`.
+
+## Video facts in the metadata cache (addendum, UTB-686, research 1.1)
+
+- `video_meta` rows written from yt-dlp (`extract_meta`) keep, beside the older keys, `subscriber_count` (channel followers), `view_count`, `like_count`, `upload_date` (`YYYYMMDD`), `channel_verified`, `chapters` (`[{start_s, title}]`, at most 40), `categories` and `tags` (at most 15 each). A key yt-dlp did not return is null or absent.
+- Server-only: no endpoint returns these keys yet. The research pack (`research-context` plan, phases 1 and 2) reads them; the wire shapes stay as above until then.
