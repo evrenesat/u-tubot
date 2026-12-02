@@ -104,7 +104,8 @@ PURPOSE_DECISION, PURPOSE_ANSWER, PURPOSE_FRAME, PURPOSE_PRIME, PURPOSE_REWRITE 
 )
 PRIME_TAIL = "Reply with one word: ok"
 ANSWER_EXPIRY_S = 3600
-NO_GAP_SPEAK, NO_GAP_TEXT = "speak", "text"
+NO_GAP_SPEAK = "speak"
+RELOAD_NOTICE_S = 300
 BUDGET_USED_TEXT = "The budget for model calls is used up, so I cannot answer right now."
 
 
@@ -197,9 +198,11 @@ class WatchSession:
         self._prewatch_task: asyncio.Task | None = None
         self._ask_tasks: set[asyncio.Task] = set()
         self.prewatch: Any = None
-        self.heard: Heard = Heard(HEARD_NONE, None, REASON_NO_TRANSCRIPT, "Listening to the video: no transcript")
+        self.heard: Heard = Heard(
+            HEARD_NONE, None, REASON_NO_TRANSCRIPT, "Listening to the video: no transcript"
+        )
         self.reloaded_at: float | None = None
-        self.reloaded_to: int | None = None
+        self.reloaded_from: int | None = None
 
     # -- persistence
 
@@ -301,7 +304,11 @@ class WatchSession:
         no_captions = bool(transcripts.no_captions(self.video_id))
         gate = getattr(transcripts, "gate", None)
         blocked_until = None
-        if gate is not None and gate.state("captions") != "closed" and not gate.interactive_ok("captions"):
+        if (
+            gate is not None
+            and gate.state("captions") != "closed"
+            and not gate.interactive_ok("captions")
+        ):
             blocked_until = self.d.now() + float(gate.cooldown_remaining("captions"))
         return blocked_until, no_captions
 
@@ -444,6 +451,7 @@ class WatchSession:
         self._check_persona()
         self._resolve_strategy()
         self._feed_captions()
+        self.heard = self.hear(self.position_s)
         self._release_scheduled(ph)
         self._maybe_frame()
         self._maybe_prewatch()
@@ -461,7 +469,7 @@ class WatchSession:
             return
         previous = self.persona_version
         self.persona, self.persona_version = current, current["version"]
-        self.reloaded_at, self.reloaded_to = self.d.now(), previous
+        self.reloaded_at, self.reloaded_from = self.d.now(), previous
         if self.prefix is not None:
             self.prefix.system = self.system_text()
             self.prefix.epoch += 1
@@ -642,7 +650,6 @@ class WatchSession:
     def _maybe_decide(self) -> None:
         wa = self.wa
         persona = self.persona
-        self.heard = self.hear(self.position_s)
         self.gate_reason = decide_gate(
             state=self.state,
             position_s=self.position_s,
@@ -795,7 +802,13 @@ class WatchSession:
         elif not self.timings():
             speak_at = None
         else:
-            speak_at = find_gap(self.timings(), position, duration, wa.gap_margin_s, wa.late_max_s)
+            speak_at = find_gap(
+                self.timings(),
+                position,
+                duration,
+                wa.gap_margin_s,
+                min(wa.gap_wait_s, wa.late_max_s),
+            )
             if speak_at is None and self.persona.get("no_gap_mode", NO_GAP_SPEAK) == NO_GAP_SPEAK:
                 speak_at = position
             if speak_at is None:
@@ -884,7 +897,7 @@ class WatchSession:
                     position,
                     speech_duration_s(row["text"], wa.chars_per_s),
                     wa.gap_margin_s,
-                    wa.late_max_s,
+                    min(wa.gap_wait_s, wa.late_max_s),
                 )
                 if gap is None and self.persona.get("no_gap_mode", NO_GAP_SPEAK) == NO_GAP_SPEAK:
                     gap = position
@@ -1230,6 +1243,12 @@ class WatchSession:
 
     # -- the view of a session
 
+    def reload_notice(self) -> str | None:
+        """'Updated to v3' for a few minutes after the persona changed mid-watch."""
+        if self.reloaded_at is None or self.d.now() - self.reloaded_at > RELOAD_NOTICE_S:
+            return None
+        return f"Updated to v{self.persona_version}"
+
     def view(self) -> dict[str, Any]:
         budget = self.d.budget.state(self.user)
         job = (
@@ -1245,6 +1264,13 @@ class WatchSession:
                 "id": self.persona["id"],
                 "name": self.persona["name"],
                 "version": self.persona_version,
+                "notice": self.reload_notice(),
+            },
+            "heard": {
+                "state": self.heard.state,
+                "heard_until_s": self.heard.heard_until_s,
+                "reason": self.heard.reason,
+                "text": self.heard.text,
             },
             "video": {
                 "id": self.video_id,

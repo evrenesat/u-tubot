@@ -85,7 +85,9 @@ def heard_state(
     captions are being looked for. None: no transcript, and why."""
     if heard_until_s is not None:
         if position_s <= heard_until_s + tolerance_s:
-            return Heard(HEARD_READY, heard_until_s, "", f"Heard up to {clock_short(heard_until_s)}")
+            return Heard(
+                HEARD_READY, heard_until_s, "", f"Heard up to {clock_short(heard_until_s)}"
+            )
         return Heard(
             HEARD_PARTIAL,
             heard_until_s,
@@ -102,7 +104,12 @@ def heard_state(
     if no_captions:
         return Heard(HEARD_NONE, None, REASON_NO_CAPTIONS, "No captions found")
     if waiting:
-        return Heard(HEARD_WAITING, None, REASON_NOT_HEARD, "Listening to the video: not yet (waiting for captions)")
+        return Heard(
+            HEARD_WAITING,
+            None,
+            REASON_NOT_HEARD,
+            "Listening to the video: not yet (waiting for captions)",
+        )
     return Heard(HEARD_NONE, None, REASON_NO_TRANSCRIPT, "Listening to the video: no transcript")
 
 
