@@ -8,7 +8,9 @@ import com.liskovsoft.smartyoutubetv2.common.BuildConfig;
 import com.liskovsoft.smartyoutubetv2.common.R;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -40,6 +42,7 @@ public class UtubotSettings {
     private static final String KEY_ASSESS = "assess";
     private static final String KEY_MARK_ONLY = "mark_only";
     private static final String KEY_ANSWER_IN_MENU = "answer_in_menu";
+    private static final String KEY_CONTEXT_KEYS = "context_menu_keys";
     private static final String KEY_PANEL = "summary_panel";
     private static final String KEY_AUTO_CAPTIONS = "auto_captions";
     private static final String KEY_AUTO_CUTS = "auto_cuts";
@@ -385,6 +388,41 @@ public class UtubotSettings {
     public void setMarkOnly(boolean markOnly) {
         mPrefs.edit().putBoolean(KEY_MARK_ONLY, markOnly).apply();
         changed(KEY_MARK_ONLY);
+    }
+
+    /**
+     * The remote keys that open the context menu of the focused card (see ContextKeys); all on by default. Stored as the key codes.
+     */
+    public Set<Integer> getContextMenuKeys() {
+        Set<String> stored = mPrefs.getStringSet(KEY_CONTEXT_KEYS, null);
+        Set<Integer> keys = new HashSet<>();
+
+        if (stored == null) {
+            keys.addAll(ContextKeys.DEFAULT_KEYS);
+            return keys;
+        }
+
+        for (String code : stored) {
+            try {
+                keys.add(Integer.parseInt(code));
+            } catch (NumberFormatException e) {
+                // Not a key code: ignored
+            }
+        }
+
+        return keys;
+    }
+
+    public void setContextMenuKeys(Set<Integer> keys) {
+        Set<String> stored = new HashSet<>();
+
+        for (int keyCode : keys) {
+            if (ContextKeys.CHOICES.contains(keyCode)) {
+                stored.add(String.valueOf(keyCode));
+            }
+        }
+
+        mPrefs.edit().putStringSet(KEY_CONTEXT_KEYS, stored).apply();
     }
 
     public boolean isAnswerInMenuEnabled() {
