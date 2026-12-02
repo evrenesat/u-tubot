@@ -255,7 +255,7 @@ async def test_a_quick_question_searches_without_reading_pages_and_skips_vision(
     assert view["status"] == "done" and view["question"] == "how long is it?"
     assert world.kinds() == ["plan", "write"]
     assert not any(r.startswith(PAGE_URL) for r in world.requests)
-    assert [s["kind"] for s in view["steps"]] == ["context", "search", "search", "write"]
+    assert [s["kind"] for s in view["steps"]] == ["context", "resolve", "search", "search", "write"]
     assert (
         view["steps"][0]["text"] == 'Asked: "be quick, how long is it?". On screen: A video'
         and view["screen"]["video_id"] == "abcdefghijk"
@@ -267,18 +267,13 @@ async def test_a_quick_question_searches_without_reading_pages_and_skips_vision(
 async def test_an_accurate_question_looks_at_the_frame_reads_pages_and_cites_sources(env, world):
     await with_tv(env)
     world.queries = ["q1", "q2", "q3", "q4", "q5"]
-    view = await finished(env, (await ask(env))["id"])
-    assert world.kinds() == ["plan", "vision", "write"] or world.kinds() == [
-        "vision",
-        "plan",
-        "write",
-    ]
+    view = await finished(env, (await ask(env, "Who is this?"))["id"])
+    assert world.kinds() == ["vision", "plan", "write"]
     searches = [r for r in world.requests if "/search" in r and "categories=general" in r]
     assert len(searches) == env.cfg.research.accurate_queries
     assert any(r == PAGE_URL for r in world.requests)
     kinds = [s["kind"] for s in view["steps"]]
-    assert kinds[0] == "context" and "vision" in kinds and "read" in kinds and kinds[-1] == "write"
-    assert "A suspension bridge at dusk." in world.last_messages[1]["content"]
+    assert kinds[0] == "context" and "read" in kinds and kinds[-1] == "write"
     assert "The bridge opened in 1932." in world.last_messages[1]["content"]
     assert (
         "Menu junk" not in world.last_messages[1]["content"]
@@ -309,8 +304,8 @@ async def test_each_mode_uses_its_configured_model(env, world):
     env.cfg.research.quick_model = "fast-alias"
     env.cfg.research.accurate_model = "smart-alias"
     env.cfg.research.vision_model = "eyes"
-    await finished(env, (await ask(env, "be quick x"))["id"])
-    await finished(env, (await ask(env, "y z"))["id"])
+    await finished(env, (await ask(env, "be quick who is this"))["id"])
+    await finished(env, (await ask(env, "who is that man"))["id"])
     models = [(k, json.loads(m)) for k, m in world.calls if k != "plan"]
     assert (
         ("write", "fast-alias") in models
@@ -1556,10 +1551,10 @@ def test_a_question_that_refers_to_the_screen_is_visual(question, visual):
     assert research.is_visual(question) is visual
 
 
-async def test_accurate_mode_looks_at_the_picture_for_any_question(env, world):
+async def test_accurate_mode_does_not_look_at_the_picture_for_a_plain_question(env, world):
     await with_tv(env)
     await finished(env, (await ask(env, "What is the capital of France?"))["id"])
-    assert "vision" in world.kinds()
+    assert "vision" not in world.kinds()
 
 
 async def test_quick_mode_looks_at_the_picture_only_for_a_screen_question(env, world):
@@ -1786,7 +1781,7 @@ async def test_a_slow_quick_frame_is_given_up_after_the_timeout(env, world, monk
     view = await finished(env, (await ask(env, "be quick, who is this?"))["id"])
     assert view["status"] == "done"
     texts = [s["text"] for s in view["steps"] if s["kind"] == "vision"]
-    assert texts == [research.NO_FRAME_SCREEN_TEXT]
+    assert texts == [research.NO_FRAME_TEXT]
     assert "vision" not in world.kinds()
 
 
@@ -1801,3 +1796,112 @@ async def test_an_accurate_frame_is_not_cut_short_by_the_quick_timeout(env, worl
     monkeypatch.setattr(env.svc.research.frames, "frame", slow_frame)
     await finished(env, (await ask(env, "who is this"))["id"])
     assert "vision" in world.kinds()
+
+
+# ---- the focused video pipeline (UTB-689, plan 1.4) ----------------------------------------------
+
+CARD_VID = "ccccccccccc"
+CARD_TITLE = "Some Scientists Say AI Will Never Outsmart Us"
+CARD_CHANNEL = "Sabine Hossenfelder"
+CARD_TEXT = "The argument is that the machine has no goals of its own. " * 40
+CARD = {
+    "screen": "browse",
+    "title": "Home",
+    "focused": {"video_id": CARD_VID, "title": CARD_TITLE, "thumbnail": IMG_URL},
+    "visible": [{"video_id": CARD_VID, "title": CARD_TITLE}],
+}
+
+
+def seed_video(env, text=CARD_TEXT, meta=None):
+    """The card's transcript and metadata are in the cache, so the question reads them without a fetch."""
+    env.svc.transcripts.db.execute(
+        "INSERT OR REPLACE INTO transcripts(video_id,lang,source,text,fetched_at) VALUES(?,?,?,?,?)",
+        [CARD_VID, "en", "captions", text, time.time()],
+    )
+    env.svc.transcripts.store_meta(
+        CARD_VID,
+        meta
+        or {
+            "title": CARD_TITLE,
+            "channel": CARD_CHANNEL,
+            "subscriber_count": 1700000,
+            "length_s": 900,
+        },
+    )
+
+
+async def test_just_summarize_on_a_card_answers_from_its_own_transcript(env, world):
+    seed_video(env)
+    await with_tv(env, CARD)
+    view = await finished(env, (await ask(env, "Just summarize"))["id"])
+    assert view["status"] == "done"
+    assert set(world.kinds()) == {"write"}
+    assert not any("/search" in r for r in world.requests)
+    write = world.last_messages[1]["content"]
+    print("DBGW", write[:900])
+    assert CARD_CHANNEL in write and CARD_TEXT[:40] in write
+    assert "Focused card:" not in write
+    row = env.svc.db.one("SELECT intent, pack FROM research_tasks WHERE id=?", [view["id"]])
+    assert row["intent"] == "summarize"
+    assert json.loads(row["pack"])["body"]["kind"] == "transcript"
+    kinds = [s["kind"] for s in view["steps"]]
+    assert kinds[:3] == ["context", "resolve", "search"]
+    assert [s["text"] for s in view["steps"] if s["kind"] == "search"] == [
+        research.NO_SEARCH_NEEDED_TEXT
+    ]
+
+
+async def test_summary_of_a_long_transcript_goes_through_the_condensed_text(env, world):
+    env.cfg.research.pack_body_quick_chars = 500
+    seed_video(env, text="A long point about the machine. " * 200)
+    await with_tv(env, CARD)
+    await finished(env, (await ask(env, "be quick, summarize"))["id"])
+    write = world.last_messages[1]["content"]
+    assert "Condensed transcript of the whole video" in write or "Transcript of the whole" in write
+
+
+async def test_no_transcript_gives_the_plain_no_read_note_and_no_summary(env, world, fetcher):
+    fetcher.text = None
+    await with_tv(env, CARD)
+    view = await finished(env, (await ask(env, "Just summarize"))["id"])
+    assert view["status"] == "done"
+    assert "vision" not in world.kinds() and "plan" not in world.kinds()
+    write = world.last_messages[1]["content"]
+    assert research.NO_BODY_NOTE in write
+    assert "Do not summarise it from the title" in write
+    resolve = [s["text"] for s in view["steps"] if s["kind"] == "resolve"]
+    assert resolve and resolve[0].startswith(research.RESOLVE_GAPS_PREFIX)
+    assert "I could not read" not in write and "Some Scientists" not in write.split("Context:")[0]
+
+
+async def test_a_visual_question_on_the_player_still_calls_vision(env, world):
+    seed_video(env)
+    await with_tv(env, {**PLAYER, "video_id": CARD_VID})
+    await finished(env, (await ask(env, "who is that?"))["id"])
+    assert world.kinds()[0] == "vision"
+    assert "What the picture shows" in world.last_messages[1]["content"]
+
+
+async def test_so_far_makes_no_plan_and_no_search(env, world):
+    seed_video(env)
+    await with_tv(env, {**PLAYER, "video_id": CARD_VID})
+    view = await finished(env, (await ask(env, "what happened so far?"))["id"])
+    assert view["status"] == "done"
+    assert set(world.kinds()) == {"write"}
+    assert not any("/search" in r for r in world.requests)
+
+
+async def test_a_fact_question_still_plans_and_searches(env, world):
+    seed_video(env)
+    await with_tv(env, {**PLAYER, "video_id": CARD_VID})
+    world.queries = ["bridge builders"]
+    await finished(env, (await ask(env, "Who built this bridge?"))["id"])
+    assert world.kinds()[-2:] == ["plan", "write"]
+    assert any("/search" in r for r in world.requests)
+
+
+def test_the_cache_key_differs_by_intent_and_by_pack_version():
+    state = {"screen": "browse", "focused": {"video_id": CARD_VID}}
+    base = research.cache_key("Just summarize", state, "quick", 30, "summarize")
+    assert base != research.cache_key("Just summarize", state, "quick", 30, "fact")
+    assert base == research.cache_key("Just summarize", state, "quick", 30, "summarize")

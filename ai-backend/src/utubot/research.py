@@ -27,18 +27,15 @@ import httpx
 
 from .config import Config, ResearchConfig, UserConfig
 from .content import ContentService
-from .contextfetch import KIND_WINDOW, WHAT_TRANSCRIPT, ContextFetcher, Resolution
+from .contextfetch import ContextFetcher, Resolution
 from .contextpack import (
-    AUDIENCE_PLANNER,
     AUDIENCE_WRITER,
     INTENT_FACT,
     INTENT_SO_FAR,
     INTENT_SUMMARIZE,
     INTENT_VISUAL,
     PACK_VERSION,
-    SUBJECT_FILM,
-    SUBJECT_VIDEO,
-    Subject,
+    Pack,
     build,
     intent_of,
     render,
@@ -149,11 +146,18 @@ NO_SEARCH_NEEDED_TEXT = "No web search is needed for this question"
 SEARCH_PLAN_FAILED_TEXT = "The search plan failed, so no web search"
 PROMPT_VERSION = "UTB-689-r1"
 NO_SEARCH_INTENTS = frozenset({INTENT_SUMMARIZE, INTENT_SO_FAR})
+SUMMARY_QUESTION = "Summarize this video."
 INTENT_NOTES = {
-    INTENT_SUMMARIZE: "The viewer asked for a summary of the video: say what the video itself says, from its transcript"
-    " or description, and name its creator when the context names one.",
+    INTENT_SUMMARIZE: "The viewer asked for a summary of the video: say what the video itself says, from its transcript,"
+    " and name its creator when the context names one.",
     INTENT_SO_FAR: "The viewer asked what happened so far: tell only what the transcript up to the position says.",
 }
+NO_BODY_NOTE = (
+    "The video could not be read. Say in one plain sentence that you could not read this video, give the reason in a few"
+    " words and offer to transcribe it. Do not summarise it from the title, the channel or the description."
+)
+NO_BODY_INTENTS = frozenset({INTENT_SUMMARIZE, INTENT_SO_FAR})
+RESOLVE_GAPS_PREFIX = "Could not read the video: "
 
 # Cues of several words count anywhere. A bare word ("quick", "fast", ...) counts only at the start or end of the
 # question or set off by punctuation, and not before a conjunction at the start, so titles such as "Fast and Furious"
@@ -380,7 +384,14 @@ def screen_key(state: dict[str, Any], bucket_s: int) -> str:
 
 def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int, intent: str) -> str:
     raw = json.dumps(
-        [normal_question(question), screen_key(state, bucket_s), mode, intent, PROMPT_VERSION, PACK_VERSION]
+        [
+            normal_question(question),
+            screen_key(state, bucket_s),
+            mode,
+            intent,
+            PROMPT_VERSION,
+            PACK_VERSION,
+        ]
     )
     return hashlib.sha256(raw.encode()).hexdigest()
 
@@ -1135,6 +1146,7 @@ class ResearchService:
         if active and int(active["n"]) >= rc.max_active:
             raise ResearchRefused(429, MAX_ACTIVE_ERROR)
         resolved, text, reason = resolve_mode(question, mode)
+        asked = text
         text = text or DEFAULT_QUESTION
         latest = self.screens.latest(user, device)
         state = (latest or {}).get("state") or {}
@@ -1160,7 +1172,7 @@ class ResearchService:
             if parent
             else self.sessions.join(user, state, now, utc_offset_min)
         )
-        intent = intent_of(text, subject_of(state))
+        intent = intent_of(asked, subject_of(state))
         key = cache_key(text, state, resolved, rc.position_bucket_s, intent)
         task_id = self.db.execute_id(
             "INSERT INTO research_tasks(user,device_id,question,mode,status,screen,cache_key,created_at,updated_at,"
@@ -1492,29 +1504,53 @@ class ResearchService:
     # -- the pipeline
 
     async def _pipeline(self, user: UserConfig, task_id: int, row) -> dict[str, Any]:
+        """Subject and intent, the resolve step (the video's own text), the picture only for a visual question,
+        the planner and the web search only when the intent needs them, then the writer."""
         rc = self.cfg.research
         state = json.loads(row["screen"])
         question, quick = row["question"], row["mode"] == QUICK
+        no_future = bool(row["no_future"])
         CALL_PRIORITY.set(BACKGROUND if row["background"] else INTERACTIVE)
-        context = self._context(
-            task_id, state, row["raw_question"], no_future=bool(row["no_future"])
-        )
+        subject = subject_of(state)
+        intent = row["intent"] or intent_of(row["raw_question"] or "", subject)
+        self.step(task_id, STEP_CONTEXT, _context_step(state, row["raw_question"]))
+        if no_future:
+            context = self._context(state, no_future=True)
+        else:
+            resolution = await self.context.resolve(subject, intent, row["mode"])
+            pack = build(
+                self.db,
+                user.name,
+                state,
+                intent,
+                identity_max_chars=rc.pack_identity_max_chars,
+                others_max_chars=rc.pack_others_max_chars,
+                gaps=resolution.gaps,
+            )
+            pack.body = resolution.body
+            self.db.execute(
+                "UPDATE research_tasks SET pack=? WHERE id=?", [pack.to_json(), task_id]
+            )
+            self._resolve_step(task_id, resolution)
+            context = self._context(state, pack=pack)
         earlier = self.conversation(row)
         if earlier:
             context = f"{context}\n\n{earlier}"
+        if question == DEFAULT_QUESTION and intent == INTENT_SUMMARIZE:
+            question = SUMMARY_QUESTION
         description = None
-        visual = is_visual(question)
-        if _has_picture(state) and (not quick or visual):
-            description = await self._vision_bounded(
-                task_id, state, question, quick, row["no_future"]
-            )
-        elif visual:
-            self.step(task_id, STEP_VISION, self._no_frame_text(state, bool(row["no_future"])))
-        queries = (
-            await self._plan(task_id, user, question, context, description, quick)
-            if rc.search_url
-            else []
-        )
+        if intent == INTENT_VISUAL or (intent == INTENT_FACT and is_visual(question)):
+            if _has_picture(state):
+                description = await self._vision_bounded(task_id, state, question, quick, no_future)
+            else:
+                self.step(task_id, STEP_VISION, self._no_frame_text(state, no_future))
+        if intent in NO_SEARCH_INTENTS:
+            self.step(task_id, STEP_SEARCH, NO_SEARCH_NEEDED_TEXT)
+            queries: list[str] = []
+        elif rc.search_url:
+            queries = await self._plan(task_id, user, question, context, description, quick)
+        else:
+            queries = []
         found = await self._search(task_id, queries)
         if not quick and rc.read_pages:
             await self._read(task_id, found)
@@ -1525,13 +1561,19 @@ class ResearchService:
         self._remember_urls(user.name, task_id, found, answer)
         return answer
 
+    def _resolve_step(self, task_id: int, resolution: Resolution) -> None:
+        if resolution.step:
+            self.step(task_id, STEP_RESOLVE, resolution.step)
+        elif resolution.gaps:
+            reasons = "; ".join(gap["reason"] for gap in resolution.gaps)
+            self.step(task_id, STEP_RESOLVE, RESOLVE_GAPS_PREFIX + reasons)
+
     def _context(
         self,
-        task_id: int,
         state: dict[str, Any],
-        raw: str | None = None,
         *,
         no_future: bool = False,
+        pack: Pack | None = None,
     ) -> str:
         rc = self.cfg.research
         lines: list[str] = []
@@ -1557,17 +1599,23 @@ class ResearchService:
                     + (f" of {clock_text(total)}" if total else "")
                     + (" (paused)" if state.get("paused") else "")
                 )
-            focused = state.get("focused") or {}
-            if focused.get("title"):
-                lines.append(f"Focused card: {focused['title']}")
-            titles = [c.get("title") for c in state.get("visible") or [] if c.get("title")]
-            if titles:
-                lines.append("Visible cards: " + "; ".join(titles))
-            around = self._transcript_near(state, no_future=no_future)
-            if around:
-                lines.append("Transcript near the position:\n" + around)
+            if pack is None:
+                focused = state.get("focused") or {}
+                if focused.get("title"):
+                    lines.append(f"Focused card: {focused['title']}")
+                titles = [c.get("title") for c in state.get("visible") or [] if c.get("title")]
+                if titles:
+                    lines.append("Visible cards: " + "; ".join(titles))
+                around = self._transcript_near(state, no_future=no_future)
+                if around:
+                    lines.append("Transcript near the position:\n" + around)
+        if pack is not None:
+            lines.append(render(pack, AUDIENCE_WRITER))
+            if pack.intent in INTENT_NOTES:
+                lines.append(INTENT_NOTES[pack.intent])
+            if pack.body is None and pack.intent in NO_BODY_INTENTS:
+                lines.append(NO_BODY_NOTE)
         text = "\n".join(lines)[: rc.context_max_chars] or "The TV has reported nothing."
-        self.step(task_id, STEP_CONTEXT, _context_step(state, raw))
         return text
 
     def _transcript_near(self, state: dict[str, Any], *, no_future: bool = False) -> str:

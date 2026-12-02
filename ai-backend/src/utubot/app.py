@@ -2118,6 +2118,7 @@ def create_app(
         svc.screens,
         svc.screen_frames,
         svc.transcripts,
+        svc.content,
     )
     svc.watchalong = WatchAlongService(
         cfg,
