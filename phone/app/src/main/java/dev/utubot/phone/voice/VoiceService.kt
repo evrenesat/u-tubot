@@ -54,7 +54,7 @@ class VoiceService : Service() {
                 begin()
                 scope.launch {
                     starting?.join()
-                    loop?.tap()
+                    loop?.tap("service intent")
                 }
             }
             else -> begin()
@@ -114,6 +114,7 @@ class VoiceService : Service() {
             wakePhrase = detector?.meta?.phrase.orEmpty(),
             onTriggerAudio = triggerClipSink(),
             onDuck = { VoiceHub.duckPage?.invoke(it) },
+            log = { Log.i(LOG_TAG, it) },
         )
         loop = voice
         VoiceHub.loop = voice

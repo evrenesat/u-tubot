@@ -20,6 +20,20 @@ internal val LOUD = ShortArray(TEST_FRAME_SAMPLES) { 3000 }
 internal val QUIET = ShortArray(TEST_FRAME_SAMPLES)
 private const val SILENCE_FRAMES = 60
 
+/** Frames of quiet that cover the noise-floor window ([NOISE_FLOOR_MS]), so the speech after them is above the floor. */
+internal const val LEAD_FRAMES = 14
+
+/** Frames of speech: 15 frames of 512 samples at 16 kHz is 480 ms, above the 400 ms minimum. */
+internal const val LOUD_FRAMES = 15
+
+/** The loop's clock in tests: [TAP_DEBOUNCE_MS] is measured on it, so a test moves it on before a second tap. */
+internal class TestClock {
+    var ms = 0L
+}
+
+internal fun VoiceLoop.quietLead() = repeat(LEAD_FRAMES) { onFrame(QUIET) }
+
+
 internal class FakeApi(private val answers: MutableList<String> = mutableListOf("working", "done")) : PhoneApi {
     var speechCalls = 0
     var lastWav = ByteArray(0)
@@ -78,7 +92,8 @@ internal class FakeWake : WakeDetector {
 @OptIn(ExperimentalCoroutinesApi::class)
 class VoiceLoopTest {
     private fun speakAndFall(loop: VoiceLoop) {
-        repeat(10) { loop.onFrame(LOUD) }
+        loop.quietLead()
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
         repeat(SILENCE_FRAMES) { loop.onFrame(QUIET) }
     }
 
@@ -119,10 +134,13 @@ class VoiceLoopTest {
         val api = FakeApi()
         val speaker = FakeSpeaker()
         val transcripts = mutableListOf<String>()
-        val loop = VoiceLoop(this, api, null, speaker, FakeCue(), { 15 }, null, { transcripts += it }, { error(it) })
+        val clock = TestClock()
+        val loop = VoiceLoop(this, api, null, speaker, FakeCue(), { 15 }, null, { transcripts += it }, { error(it) }, clockMs = { clock.ms })
         loop.tap()
         assertEquals(VoiceState.Recording, loop.state.value.state)
-        repeat(5) { loop.onFrame(LOUD) }
+        loop.quietLead()
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
+        clock.ms += TAP_DEBOUNCE_MS
         loop.tap()
         advanceUntilIdle()
         assertEquals("no wake word: back to idle, not listening", VoiceState.Idle, loop.state.value.state)
@@ -146,9 +164,13 @@ class VoiceLoopTest {
         val api = object : PhoneApi by FakeApi() {
             override suspend fun speech(wav: ByteArray, language: String?): String = throw java.io.IOException("Busy, try again")
         }
-        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { errors += it })
+        val clock = TestClock()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { errors += it }, clockMs = { clock.ms })
         loop.start()
         loop.tap()
+        loop.quietLead()
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
+        clock.ms += TAP_DEBOUNCE_MS
         loop.tap()
         advanceUntilIdle()
         assertEquals(listOf("Busy, try again"), errors)
@@ -168,16 +190,17 @@ class VoiceLoopTest {
 
     @Test
     fun recorderStopsOnSilenceAfterSpeechAndOnTimeout() {
-        val rec = PromptRecorder(timeoutS = 2)
+        val rec = PromptRecorder(timeoutS = 5)
         var result: PromptResult? = null
-        repeat(10) { assertEquals(null, rec.processFrame(LOUD)) }
+        repeat(LEAD_FRAMES) { assertEquals(null, rec.processFrame(QUIET)) }
+        repeat(LOUD_FRAMES) { assertEquals(null, rec.processFrame(LOUD)) }
         repeat(SILENCE_FRAMES) { if (result == null) result = rec.processFrame(QUIET) }
         assertEquals(EndReason.SILENCE, result!!.reason)
 
         val never = PromptRecorder(timeoutS = 2)
         var end: PromptResult? = null
         repeat(100) { if (end == null) end = never.processFrame(QUIET) }
-        assertEquals(EndReason.TIMEOUT, end!!.reason)
+        assertEquals(EndReason.NO_SPEECH, end!!.reason)
     }
 
     @Test
@@ -561,10 +584,14 @@ class VoiceLoopTest {
 
     @Test
     fun playbackDuringATurnMakesTheTurnRestInSpeaking() = runTest {
-        val loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) })
+        val clock = TestClock()
+        val loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) }, clockMs = { clock.ms })
         loop.tap()
         loop.playbackStarted()
         assertEquals(VoiceState.Recording, loop.state.value.state)
+        clock.ms += TAP_DEBOUNCE_MS
+        loop.quietLead()
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
         loop.tap()
         testScheduler.runCurrent()
         assertEquals("audio still plays: never rest in Idle or Listening over it", VoiceState.Speaking, loop.state.value.state)

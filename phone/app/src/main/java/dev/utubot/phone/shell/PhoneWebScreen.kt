@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
@@ -59,6 +60,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import dev.utubot.phone.ui.stateText
+import dev.utubot.phone.voice.LOG_TAG
 import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.TtsHolder
 import dev.utubot.phone.voice.VoiceHub
@@ -164,7 +166,10 @@ fun PhoneWebScreen(
                         speaker = TtsHolder.get(ctx),
                         scope = scope,
                         canSpeak = canSpeak,
-                        onStartVoice = { withMic(onMic) },
+                        onStartVoice = {
+                            Log.i(LOG_TAG, "tap from page bridge (startVoice), state ${currentVoice.state}")
+                            withMic(onMic)
+                        },
                         state = { currentVoice.state },
                         gate = VoiceHub.playback,
                         onCancelVoice = { VoiceHub.loop?.cancelPrompt() },
