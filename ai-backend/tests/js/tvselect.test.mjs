@@ -9,10 +9,13 @@ import {
   TVS_STALE_MS,
   ageNow,
   askDevice,
+  createTurnDevice,
   deviceQuery,
   duration,
   followText,
   freshness,
+  listIsStale,
+  needsListRefresh,
   pickerModel,
   quietLine,
   readChoice,
@@ -174,8 +177,10 @@ test("freshness in the menu moves on with the clock", () => {
   const later = model({ tvs: [{ ...DEN, active: false, age_s: 130 }, BED], now: 1000 + 4 * MIN * 1000 });
   assert.equal(later.items[1].fresh, "idle 6 min");
   assert.equal(later.items[1].level, "idle");
-  const gone = model({ tvs: [{ ...DEN, active: false, age_s: 130 }], now: 1000 + 2 * HOUR * 1000 });
-  assert.equal(gone.items[1].fresh, "off for 2 h");
+  const gone = model({ tvs: [{ ...DEN, active: false, age_s: 130 }], fetchedAt: 1000, now: 1000 + 2 * HOUR * 1000 });
+  assert.equal(gone.items[1].fresh, "off");
+  const fresh = model({ tvs: [{ ...DEN, active: false, age_s: 2 * HOUR }], now: 1000 });
+  assert.equal(fresh.items[1].fresh, "off for 2 h");
 });
 
 test("a chosen TV that went quiet says so and offers the active one, never switching by itself", () => {
@@ -221,6 +226,48 @@ test("when the list is older than the stale limit no quiet notice is shown", () 
 
 test("the words said after a choice", () => {
   assert.equal(followText("Den TV"), "Following Den TV");
-  assert.equal(followText(""), "Following the most recently active TV");
-  assert.equal(followText(undefined), "Following the most recently active TV");
+  assert.equal(followText(""), "Following the active TV");
+  assert.equal(followText(undefined), "Following the active TV");
+});
+
+test("a poll that finds a quiet TV or a list too old to trust asks for the list again", () => {
+  const quiet = { ...DEN, active: false, age_s: 2 * HOUR };
+  assert.equal(needsListRefresh(model({ tvs: [quiet, BED], choice: "den" })), true);
+  assert.equal(needsListRefresh(model({ tvs: [DEN, BED], choice: null })), false);
+  assert.equal(needsListRefresh(model({ tvs: [DEN, BED], fetchedAt: 1000, now: 1000 + TVS_STALE_MS + 1 })), true);
+  assert.equal(needsListRefresh(null), false);
+  assert.equal(listIsStale(0, 5_000_000), false);
+  assert.equal(listIsStale(1000, 1000 + TVS_STALE_MS), false);
+  assert.equal(listIsStale(1000, 1001 + TVS_STALE_MS), true);
+});
+
+test("a playing TV that is paused is not called playing, and Auto does not follow it over a menu TV", () => {
+  const paused = { ...DEN, paused: true };
+  assert.equal(freshness(paused, 10), "on now");
+  assert.equal(freshness({ ...DEN, paused: false }, 10), "playing now");
+  const m = model({ tvs: [paused, BED], choice: null, followed: null });
+  assert.equal(m.items[1].fresh, "on now");
+  assert.equal(m.label, "Den TV");
+  const playing = { ...BED, screen: "player", title: "Other video", age_s: 5 };
+  const chosen = model({ tvs: [paused, playing], choice: "bed", followed: "bed" });
+  assert.equal(chosen.items[0].detail, "Currently Bedroom TV");
+  const first = model({ tvs: [paused, playing], choice: "den", followed: "den" });
+  assert.equal(first.items[0].detail, "Currently Bedroom TV");
+});
+
+test("a voice turn names the TV shown when the speech started, and a turn that ends without an ask names none", () => {
+  let shown = "den";
+  const turn = createTurnDevice(() => shown);
+  turn.mark();
+  shown = "bed";
+  assert.equal(turn.take(), "den");
+  assert.equal(turn.take(), "bed");
+  shown = null;
+  turn.mark();
+  turn.drop();
+  shown = "bed";
+  assert.equal(turn.take(), "bed");
+  const again = createTurnDevice(() => undefined);
+  again.mark();
+  assert.equal(again.take(), undefined);
 });

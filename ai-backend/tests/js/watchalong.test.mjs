@@ -434,3 +434,25 @@ test("the watch view's mic is the shared turn control (state, label row and clic
   view.silence();
   delete globalThis.window.UtubotNative;
 });
+
+test("while a session runs, the label follows the session's TV, not the one the strip shows now", async () => {
+  fakeServer({ session: { ...SESSION, tv: true, video: { id: "abcdefghijk", title: "Bridges", position_s: 61 } } });
+  const tv = { device: "dev1", state: { screen: "browse" } };
+  const { createWatchAlong: create } = await import("../../src/utubot/web/ui/js/phone/watchalong.js");
+  const view = create({ getTv: () => tv, getDevice: () => "dev1", toast: () => {}, back: () => {}, changed: () => {} });
+  await view.enter();
+  await settle();
+  assert.ok(text(view.root).includes("Watching · Bridges"));
+  view.leave();
+});
+
+test("with no session the label follows the TV the strip shows", async () => {
+  fakeServer({ session: null });
+  const tv = { device: "dev1", state: { screen: "browse" } };
+  const { createWatchAlong: create } = await import("../../src/utubot/web/ui/js/phone/watchalong.js");
+  const view = create({ getTv: () => tv, getDevice: () => "dev1", toast: () => {}, back: () => {}, changed: () => {} });
+  await view.enter();
+  await settle();
+  assert.ok(!text(view.root).includes("Watching"));
+  view.leave();
+});

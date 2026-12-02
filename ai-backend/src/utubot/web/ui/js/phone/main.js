@@ -7,7 +7,7 @@ import { galleryImages, inlineImages, renderArticle, renderGallery, renderSource
 import { linksOf, renderBlocks } from "./blocks.js";
 import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
-import { TVS_MIN_GAP_MS, TVS_REFRESH_MS, askDevice as askDeviceOf, createTurnDevice, deviceQuery, followText, pickerModel, quietLine, readChoice, resolveChoice, saveChoice } from "./tvlogic.js";
+import { AUTO_FOLLOW_TEXT, TVS_MIN_GAP_MS, TVS_REFRESH_MS, askDevice as askDeviceOf, createTurnDevice, deviceQuery, followText, needsListRefresh, pickerModel, quietLine, readChoice, resolveChoice, saveChoice } from "./tvlogic.js";
 import { createTvPicker } from "./tvpicker.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
@@ -185,6 +185,7 @@ async function screenLoop(mine) {
       have = reply.rev;
       haveDevice = reply.device;
       if (reply.device && !app.tvs.some((tv) => tv.device === reply.device)) loadTvs();
+      else if (needsListRefresh(currentModel())) loadTvs();
       renderStrip();
       renderChips();
       if (!app.current && app.route.view === "home") renderStage();
@@ -216,7 +217,7 @@ async function loadTvs(force = false) {
     app.tvsBusy = false;
   }
   if (resolveChoice(app.choice, app.tvs, app.tvsLoaded).dropped) {
-    chooseTv(null, "That TV is not available any more. Following the most recently active TV.");
+    chooseTv(null, `That TV is not available any more. ${AUTO_FOLLOW_TEXT}.`);
     return;
   }
   renderStrip();
@@ -229,7 +230,6 @@ function chooseTv(device, message) {
   const name = next ? (currentModel().items.find((item) => item.id === next) || {}).name : "";
   app.choice = next;
   saveChoice(pageStorage(), next);
-  app.tv = null;
   app.frameKey = "";
   renderStrip();
   renderChips();

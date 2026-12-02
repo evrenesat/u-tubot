@@ -3,10 +3,10 @@
 // A choice is a device id, or null for "Auto": the screen poll sends no `device`, so the server follows the TV it ranks first
 // (active and in the app, then playing, then newest report), and the page names that TV. Every ask (research, the watch-along
 // start, the frame) names the TV the strip shows, so an answer is about what the strip showed. `tvs` is the reply of
-// `GET /v1/me/screen/tvs`: `{device, name, age_s, active, screen, title}`, newest report first.
+// `GET /v1/me/screen/tvs`: `{device, name, age_s, active, screen, paused, title}`, newest report first.
 
 export const CHOICE_KEY = "utubot_phone_tv";
-export const AUTO_LABEL = "Auto (most recently active)";
+export const AUTO_LABEL = "Auto (follows the active TV)";
 export const FALLBACK_NAME = "TV";
 // A TV with no report for this long is "off" in the list and the strip says how long it has been quiet.
 export const OFF_AFTER_S = 900;
@@ -14,6 +14,7 @@ export const TVS_REFRESH_MS = 20_000;
 export const TVS_MIN_GAP_MS = 5_000;
 // A list older than this says nothing about quiet TVs (the phone may just have lost its network): no quiet notice is shown.
 export const TVS_STALE_MS = 60_000;
+export const AUTO_FOLLOW_TEXT = "Following the active TV";
 
 const PLAYING = ["player", "film"];
 const AWAY = "away";
@@ -53,6 +54,11 @@ export function deviceQuery(choice) {
 // The TV an ask or the frame is about: the choice, else the TV the strip shows (`tv` is the poll's answer), else none.
 export function askDevice(choice, tv) {
   return choice || (tv && tv.device) || undefined;
+}
+
+// After a poll answers the list is fetched again when the strip shows a quiet TV, or when the list is too old to tell.
+export function needsListRefresh(model) {
+  return !!(model && (model.quiet || model.stale));
 }
 
 // A voice turn is about the TV shown when the speech started, not when the transcript came back: the mic tap or the change to
@@ -100,6 +106,11 @@ export function ageNow(tv, fetchedAt, now) {
   return base + passed;
 }
 
+// A list older than TVS_STALE_MS says nothing about how long a TV has been off: "off" gets no duration then.
+export function listIsStale(fetchedAt, now) {
+  return fetchedAt > 0 && now - fetchedAt > TVS_STALE_MS;
+}
+
 // live: reported within the server's heartbeat window and in the app; idle: quiet for a while (or out of the app);
 // off: quiet for a long time.
 export function tier(tv, age) {
@@ -107,11 +118,11 @@ export function tier(tv, age) {
   return tv && tv.active && tv.screen !== AWAY ? "live" : "idle";
 }
 
-export function freshness(tv, age) {
+export function freshness(tv, age, stale = false) {
   const level = tier(tv, age);
-  if (level === "live") return PLAYING.includes(tv.screen) ? "playing now" : "on now";
+  if (level === "live") return PLAYING.includes(tv.screen) && !tv.paused ? "playing now" : "on now";
   if (level === "idle") return `idle ${duration(age)}`;
-  return `off for ${duration(age)}`;
+  return stale ? "off" : `off for ${duration(age)}`;
 }
 
 export function tvName(tv) {
@@ -120,11 +131,10 @@ export function tvName(tv) {
 
 // ---- what the strip and the menu show --------------------------------------------------------------------
 
-// The TV Auto follows, as the server ranks it: live first, a playing one before the others, then the newest report (list order).
-// A TV paused in the player counts as playing here: the list does not carry the pause.
+// The TV Auto follows, as the server ranks it: live first, a playing (not paused) one before the others, then the newest report.
 function autoRow(rows, skip = null) {
   const live = rows.filter((r) => r.level === "live" && r.tv.device !== skip);
-  return live.find((r) => PLAYING.includes(r.tv.screen)) || live[0] || null;
+  return live.find((r) => PLAYING.includes(r.tv.screen) && !r.tv.paused) || live[0] || null;
 }
 
 // Under Auto: the TV followed. Under a choice: the TV Auto would follow now.
@@ -135,6 +145,7 @@ function autoDetail(rows, choice, shown) {
 
 // `followed` is the device the screen poll answered with (the TV the page shows now), `fetchedAt`/`now` are ms.
 export function pickerModel({ tvs = [], choice = null, followed = null, fetchedAt = 0, now = 0 } = {}) {
+  const stale = listIsStale(fetchedAt, now);
   const rows = tvs.map((tv) => {
     const age = ageNow(tv, fetchedAt, now);
     return { tv, age, level: tier(tv, age) };
@@ -143,16 +154,16 @@ export function pickerModel({ tvs = [], choice = null, followed = null, fetchedA
   const shown = chosen || rows.find((r) => r.tv.device === followed) || autoRow(rows) || rows[0] || null;
   const items = [
     { id: null, kind: "auto", name: AUTO_LABEL, detail: autoDetail(rows, choice, shown), fresh: "", level: "", selected: !choice },
-    ...rows.map((r) => ({ id: r.tv.device, kind: "tv", name: tvName(r.tv), detail: r.tv.title || "", fresh: freshness(r.tv, r.age), level: r.level, selected: choice === r.tv.device })),
+    ...rows.map((r) => ({ id: r.tv.device, kind: "tv", name: tvName(r.tv), detail: r.tv.title || "", fresh: freshness(r.tv, r.age, stale), level: r.level, selected: choice === r.tv.device })),
   ];
   let quiet = null;
-  const stale = fetchedAt > 0 && now - fetchedAt > TVS_STALE_MS;
   if (shown && shown.level === "off" && !stale) {
     const other = autoRow(rows, shown.tv.device);
     quiet = { name: tvName(shown.tv), ago: duration(shown.age), switchTo: other ? { device: other.tv.device, name: tvName(other.tv) } : null };
   }
   return {
     count: rows.length,
+    stale,
     interactive: rows.length > 1,
     auto: !choice,
     label: shown ? tvName(shown.tv) : "",
@@ -170,5 +181,5 @@ export function quietLine(quiet) {
 
 // What a screen reader and the toast say after a choice: the TV followed, or the automatic mode.
 export function followText(name) {
-  return name ? `Following ${name}` : "Following the most recently active TV";
+  return name ? `Following ${name}` : AUTO_FOLLOW_TEXT;
 }
