@@ -36,6 +36,10 @@ export function createOnsetTracker({ now = () => performance.now(), native = () 
     markTap() {
       tapAt = now();
     },
+    // True when the recording on screen was started by the wake word (no tap marked its start).
+    startedByWake() {
+      return recordingAt !== null && tapAt === null;
+    },
     voiceState(state) {
       if (state === "recording") {
         if (recordingAt === null) recordingAt = now();

@@ -178,8 +178,9 @@ export const HOLD_MAX_MS = 30_000;
 export const VOICE_VIEWS = {
   idle: { label: "Tap the mic to ask", icon: "mic", disabled: false, cancel: false },
   wake: { label: "Say R2T4 or tap the mic", icon: "mic", disabled: false, cancel: false },
-  recording: { label: "Listening… tap to send", icon: "stop", disabled: false, cancel: true },
-  transcribing: { label: "Got it, transcribing…", icon: "spinner", disabled: true, cancel: false },
+  recording: { label: "Listening. Tap to send.", icon: "stop", disabled: false, cancel: true },
+  draft: { label: "The recording hit its limit. Tap to send.", icon: "chevron", disabled: false, cancel: true },
+  transcribing: { label: "Understanding...", icon: "spinner", disabled: true, cancel: false },
   thinking: { label: "Thinking…", icon: "mic", disabled: false, cancel: false },
   speaking: { label: "Speaking… tap to stop", icon: "stop", disabled: false, cancel: false },
   error: { label: "Voice error", icon: "mic", disabled: false, cancel: false },
@@ -197,6 +198,7 @@ export function wakeLabel(phrase) {
 export function turnView({ native = "idle", playing = false, thinking = false, playbackAware = true } = {}) {
   if (native === "error") return "error";
   if (native === "recording") return "recording";
+  if (native === "draft") return "draft";
   if (native === "transcribing" || native === "asking") return "transcribing";
   if (playing || native === "speaking") return "speaking";
   if (thinking) return "thinking";
@@ -205,7 +207,7 @@ export function turnView({ native = "idle", playing = false, thinking = false, p
 
 // What the mic button does in a view. `interrupt` stops all playback first, then asks the shell to record.
 export function micAction(view) {
-  if (view === "recording") return "send";
+  if (view === "recording" || view === "draft") return "send";
   if (view === "speaking") return "interrupt";
   if (view === "transcribing") return "none";
   return "start";
@@ -213,13 +215,22 @@ export function micAction(view) {
 
 // While the user records or waits for the transcript, nothing of ours may play.
 export function userHasTurn(view) {
-  return view === "recording" || view === "transcribing";
+  return view === "recording" || view === "draft" || view === "transcribing";
 }
 
+// The running time of a recording as mm:ss (a recording can run for the whole cap).
 export function recordingText(elapsedS) {
   const s = Math.max(0, Math.floor(Number(elapsedS) || 0));
-  return `${s}s`;
+  const minutes = Math.floor(s / 60);
+  return `${String(minutes).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
+
+// What a wake-started recording shows under its timer: the wake phrase ends it too, as well as a tap.
+export function wakeStopText(phrase) {
+  const text = typeof phrase === "string" ? phrase.trim() : "";
+  return text ? `Say ${text} again or tap to send` : "Say the wake phrase again or tap to send";
+}
+
 
 // A level from 0 to 1 as a count of lit meter bars.
 export function meterBars(level, bars = 5) {

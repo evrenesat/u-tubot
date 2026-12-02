@@ -3,7 +3,7 @@
 // `.setVoiceState(state)`, `.setVoiceLevel(level, elapsedS)` and `.setDuck(level)`. Newer shells also offer `lastOnsetAgoMs()` (see onset.js),
 // `wakePhrase()` (the wake phrase to show) and `spoke(text)` (what the page's audio is about to say, for the echo filter).
 
-export const VOICE_STATES = ["idle", "listening", "recording", "transcribing", "asking", "speaking", "error"];
+export const VOICE_STATES = ["idle", "listening", "recording", "draft", "transcribing", "asking", "speaking", "error"];
 
 function native() {
   const n = typeof window !== "undefined" ? window.UtubotNative : null;
