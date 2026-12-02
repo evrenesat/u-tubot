@@ -524,6 +524,9 @@ SCREEN_RESOLVE_SLACK_S = 0.75
 SCREEN_ONE_WAY_DELAY_S = 0.05
 SCREEN_AGO_MAX_MS = 600_000
 SCREEN_SEND_DELAY_DEFAULT_S = 1.0
+SCREEN_HEARTBEAT_S = 60.0
+SCREEN_SAME_CHANGE_S = 0.5
+SCREEN_PRUNE_INTERVAL_S = 600.0
 
 
 class ScreensConfig(BaseModel):
@@ -543,6 +546,12 @@ class ScreensConfig(BaseModel):
     resolve_slack_s: float = Field(SCREEN_RESOLVE_SLACK_S, ge=0)
     # the phone's onset is the request time minus onset_ago_ms minus this one-way delay
     one_way_delay_s: float = Field(SCREEN_ONE_WAY_DELAY_S, ge=0)
+    # a state is not moved on past the last report plus this (one idle heartbeat)
+    heartbeat_s: float = Field(SCREEN_HEARTBEAT_S, gt=0)
+    # rows whose change times differ by less than this are one unchanged stretch (heartbeats)
+    same_change_s: float = Field(SCREEN_SAME_CHANGE_S, ge=0)
+    # the history is pruned by age at start and then this often, so a TV that went quiet loses its rows too
+    prune_interval_s: float = Field(SCREEN_PRUNE_INTERVAL_S, gt=0)
     # the age of a change assumed for a TV that does not say it
     send_delay_default_s: float = Field(SCREEN_SEND_DELAY_DEFAULT_S, ge=0)
     long_poll_max_ms: int = Field(25000, ge=0)

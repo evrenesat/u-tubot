@@ -1553,23 +1553,28 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
 An answer is about what the TV showed when the owner started to talk, not when the transcript came back. No wall clock is compared
 between devices: each device sends elapsed offsets and the server uses its own clock only.
 
-- TV, new optional fields of `POST /v1/device/screen` (finite numbers, else 400): `changed_ago_ms` (0 to 600000: the age of the first
+- TV, new optional fields of `POST /v1/device/screen` (finite numbers, else 400; an age over 600000 is clamped to it, never refused): `changed_ago_ms` (0 to 600000: the age of the first
   change that was not sent yet, on the TV's monotonic clock; a heartbeat sends the age of the last change), `sampled_ago_ms` (0 to
   600000: the age of the playback read, only with a playing video or film), `speed` (0.1 to 4, `PlayerEngine.getSpeed()`) and the screen
   kind `away` (the app is not in front; sent once, no heartbeat until it is back). `at` stays a log value and is never used for
   ordering. A TV without the fields counts as `changed_ago_ms` 1000 and `sampled_ago_ms` 0. The two ages are stored as
   `screen_history.changed_at` and `sampled_at` (`received_at` minus the age); they are not part of the stored state.
 - TV timing: a send is armed 1 s after a change and forced at most 3 s after the first unsent change, even when changes keep arriving.
-  A heartbeat runs on every screen: 30 s in the player, 60 s elsewhere.
+  A heartbeat runs on every screen: 30 s in the player, 60 s elsewhere; none runs while the screen is `away`. The `away` report is sent only
+  when no activity came to the front within 1 s of the last one pausing, and it keeps the player's facts.
 - Phone, `POST /v1/me/research`, `POST /v1/me/screen/ask` and `POST /v1/me/watch/ask` take optional `onset_ago_ms` (0 to 600000: when
-  the speech or typing started, before this request) and, on research and screen asks, `onset_source` (`wake|tap|typed|page|voice`).
+  the speech or typing started, before this request) and, on research and screen asks, `onset_source` (`wake|tap|typed|page|voice`). Research also takes `snapshot_of` (a task id of the same user): the new task copies that
+  task's stored screen and onset ("Try again"); an unknown id is 404.
   A missing, negative, over-range or non-numeric value is ignored (the latest state is used as before; never an error).
   `onset_at = now - onset_ago_ms/1000 - [screens] one_way_delay_s` (0.05).
-- Resolver `ScreenStore.state_at(user, device, t)`: the newest history row with `changed_at <= t + resolve_slack_s` (0.75), rows from the
-  future ignored. `kind` is `exact`, `stale` (the newest report seen by `t` is older than `stale_s` 150, or the row is `away`),
+- Resolver `ScreenStore.state_at(user, device, t)`: the newest change time `<= t + resolve_slack_s` (0.75), rows from the
+  future ignored; among the rows of that unchanged stretch (change times within `same_change_s` 0.5, the heartbeats) the report sampled
+  closest to `t` is used (the last at or before it, else the first after). `kind` is `exact`, `stale` (the newest report seen by `t` is older than `stale_s` 150, or the row is `away`),
   `latest` (nothing was known at `t`, the latest state stands in) or `none` (nothing reported at all: no onset state, latest as before).
   A playing, unpaused `player` or `film` row has `position_s` moved to `t` by `(t - sampled_at) * speed`, within 0 and `duration_s`
-  (a pause or seek is a later row, so nothing is moved across it).
+  (a pause or seek is a later row, so nothing is moved across it). It is never moved past the last report seen plus `heartbeat_s` (60).
+  The history is pruned by age at start and every `prune_interval_s` (600), so a quiet TV loses its rows too; the byte bound counts the
+  body text only.
 - Research: the task stores the resolved state as its `screen`, with `_onset` `{source, onset_at, kind, age_s, extrapolated_s, device}`
   and the columns `onset_at`, `onset_source`; the session join, the cache key, the frame (`vision`) and the model context use that state
   ("At the moment you started speaking: ..." plus a note for `stale` and `latest`). A task never re-reads the history.
@@ -1578,7 +1583,7 @@ between devices: each device sends elapsed offsets and the server uses its own c
 - Task view and session tree nodes gain `about`: `{text, kind, onset_at, position_s, device}` or `null` (never a guess), `text` one line:
   `Video "<title>" at 12:03`, `Film "<name>" at 1:12:40`, `(paused)`, else `Browse - focused: <card> (<n> cards visible)`.
 - Page (`phone/`): onset from the native `UtubotNative.lastOnsetAgoMs()` when the shell has it (also `ask(text, mode, meta)` with
-  `meta.onset_ago_ms`), else the page's own mark: the mic tap, the change to `recording`, or the first typed character. The answer shows
+  `meta.onset_ago_ms`), else the page's own mark: the mic tap, the change to `recording`, or the first typed character (only for a question sent from the field, at most 60 s old and not after a 30 s pause). The answer shows
   `About: <text>`. Also: `UtubotNative.wakePhrase()` names the wake phrase in the label; `utubotPhone.setDuck(level)` sets the volume of
   the answer and the watch-along audio (1 restores); `UtubotNative.spoke(text)` is called with the spoken text when the page starts audio
   (the shell's echo filter).

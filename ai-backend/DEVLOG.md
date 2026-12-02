@@ -6,6 +6,7 @@
   and the session tree gain `about`. TV timing is elapsed offsets only (`changed_ago_ms`, `sampled_ago_ms`); `speed` and `away` are validated.
 - TV: the reporter forces a send 3 s after the first unsent change, reports `changed_ago_ms`, `sampled_ago_ms`, `speed`, `away`, and heartbeats on every screen (30 s player, 60 s idle).
 - Page: `onset.js` (native onset, mic tap, change to recording, first typed character), the About line, wake label from `wakePhrase()`, `setDuck`, `UtubotNative.spoke`.
+- Review fixes: ages over 10 min are clamped (server) and capped (TV); the heartbeat nearest the moment is used and a stale state is not moved past last report + 60 s; `away` waits 1 s and keeps the player's facts, no heartbeat while away; `snapshot_of` retry; typed onset capped at 60 s; history pruned at start and every 10 min. Deploy the server first.
 - Tests: `tests/test_screen_onset.py`, `tests/js/onset.test.mjs`, TV reporter, state, share and player tests. The menu walker (F1b) and `lastOnsetAgoMs` in the phone shell are not here.
 
 ## 2026-12-02 (phone turns: review fixes)

@@ -488,12 +488,14 @@ def create_app(
         svc.research.start()
         svc.watchalong.start()
         asyncio.create_task(svc.batch.prune())
+        screen_prune = asyncio.create_task(svc.screens.prune_loop())
         library_task = asyncio.create_task(FilmsLibrary(svc).run())
         if cfg.models.refresh_interval_s > 0:
             create_periodic_catalog_refresh(svc, cfg.models.refresh_interval_s)
         yield
         library_task.cancel()
-        await asyncio.gather(library_task, return_exceptions=True)
+        screen_prune.cancel()
+        await asyncio.gather(library_task, screen_prune, return_exceptions=True)
         await svc.watchalong.stop()
         await svc.research.stop()
         await svc.screen_asks.stop()

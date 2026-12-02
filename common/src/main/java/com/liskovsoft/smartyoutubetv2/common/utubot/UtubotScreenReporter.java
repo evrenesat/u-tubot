@@ -30,6 +30,8 @@ public final class UtubotScreenReporter {
     public static final long HEARTBEAT_MS = 30_000;
     public static final long IDLE_HEARTBEAT_MS = 60_000;
     private static final long NONE = -1;
+    /** The backend clamps an age to this; the TV never sends more, so an hour of idling cannot make a report look odd */
+    public static final long AGO_MAX_MS = 600_000;
     private static final long MS_PER_S = 1_000;
 
     /** The facts of the screen, read when a send runs */
@@ -160,11 +162,13 @@ public final class UtubotScreenReporter {
     private void beat() {
         Snapshot snapshot = mSource.snapshot();
 
-        // The app left the front once and said so; it stays quiet until it is back
-        if (snapshot == null || !UtubotScreenState.AWAY.equals(snapshot.screen)) {
-            sendNow();
+        // The app left the front once and said so: no timer runs until the next change (the screen coming back) restarts it
+        if (snapshot != null && UtubotScreenState.AWAY.equals(snapshot.screen)) {
+            mBeating = false;
+            return;
         }
 
+        sendNow();
         mScheduler.postDelayed(mHeartbeat, heartbeatMs());
     }
 
@@ -229,8 +233,8 @@ public final class UtubotScreenReporter {
             changedAt = mLastChangeAt;
         }
 
-        long changedAgo = changedAt == NONE ? UtubotScreenState.NO_AGO : Math.max(0, now - changedAt);
-        long sampledAgo = snapshot.sampledAtMs == NONE ? UtubotScreenState.NO_AGO : Math.max(0, now - snapshot.sampledAtMs);
+        long changedAgo = changedAt == NONE ? UtubotScreenState.NO_AGO : Math.min(AGO_MAX_MS, Math.max(0, now - changedAt));
+        long sampledAgo = snapshot.sampledAtMs == NONE ? UtubotScreenState.NO_AGO : Math.min(AGO_MAX_MS, Math.max(0, now - snapshot.sampledAtMs));
         JSONObject doc = UtubotScreenState.build(snapshot.screen, snapshot.query, snapshot.focused, snapshot.visible,
                 snapshot.playback, System.currentTimeMillis() / (double) MS_PER_S, changedAgo, sampledAgo);
         return doc.toString();

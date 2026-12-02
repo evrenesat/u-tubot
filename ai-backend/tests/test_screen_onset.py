@@ -6,7 +6,7 @@ import pytest
 
 from tests.test_research import ask, finished, world  # noqa: F401  (the `world` fixture)
 from tests.test_screens import PLAYER, tv
-from utubot.config import SCREEN_STALE_S
+from utubot.config import SCREEN_AGO_MAX_MS, SCREEN_STALE_S
 from utubot.screens import ScreenRefused, ScreenStore, digest, validate_state
 
 START = 1_000_000.0
@@ -178,7 +178,7 @@ def test_validation_of_the_new_fields():
         {"speed": 9},
         {"speed": "x"},
         {"changed_ago_ms": -1},
-        {"sampled_ago_ms": 10**9},
+        {"sampled_ago_ms": "x"},
     ):
         with pytest.raises(ScreenRefused):
             validate_state({"screen": "player", **bad})
@@ -259,3 +259,84 @@ async def test_the_screen_ask_stores_the_resolved_state(env):
     assert resp.status_code == 202, resp.text
     row = env.svc.db.one("SELECT screen FROM screen_asks ORDER BY id DESC LIMIT 1")
     assert '"title":"A"' in row["screen"] and "_onset" in row["screen"]
+
+
+# ---- review fixes ----------------------------------------------------------------------------
+
+
+def test_a_heartbeat_long_after_the_last_change_is_clamped_not_refused(store):
+    assert (
+        validate_state({"screen": "player", "changed_ago_ms": 10**9})["changed_ago_ms"]
+        == SCREEN_AGO_MAX_MS
+    )
+    send(store, video(0, duration_s=7200), changed_ago_ms=0, sampled_ago_ms=0)
+    store.box.t += 630
+    send(store, video(630, duration_s=7200), changed_ago_ms=630_000, sampled_ago_ms=5)
+    row = store.db.one("SELECT changed_at FROM screen_history ORDER BY id DESC LIMIT 1")
+    assert row["changed_at"] == pytest.approx(store.box.t - 600)
+
+
+async def test_the_route_accepts_a_long_idle_heartbeat(env):
+    _, client = await tv(env)
+    resp = await client.post(
+        "/v1/device/screen", json={"screen": "browse", "changed_ago_ms": 700_000}
+    )
+    assert resp.status_code == 204
+
+
+def test_the_sample_closest_to_the_moment_wins_among_heartbeats(store):
+    jitter = [0, 40, 5, 12, 3, 8, 2, 9, 1, 6]
+    for i in range(10):  # a heartbeat every 30 s of one unchanged stretch
+        send(
+            store,
+            video(30 * i, duration_s=7200),
+            changed_ago_ms=30_000 * i - jitter[i] if i else 0,
+            sampled_ago_ms=5,
+        )
+        store.box.t += 30
+    for t, expect in ((270, 270), (265, 265), (100, 100), (0.5, 0.5)):
+        res = store.state_at("u", "dev1", START + t)
+        assert res.kind == "exact"
+        assert res.state["position_s"] == pytest.approx(expect, abs=0.2), t
+
+
+def test_a_stale_state_is_not_moved_on_past_the_last_report_plus_a_heartbeat(store):
+    send(store, video(100), changed_ago_ms=0, sampled_ago_ms=0)
+    store.box.t += 400
+    res = store.state_at("u", "dev1", START + 390)
+    assert res.kind == "stale"
+    assert res.state["position_s"] == pytest.approx(100 + store.cfg.screens.heartbeat_s)
+
+
+def test_a_moment_in_the_future_or_before_the_first_report_or_of_another_user(store):
+    send(store, video(100), changed_ago_ms=0, sampled_ago_ms=0)
+    assert store.state_at("u", "dev1", START + 1000).kind in ("exact", "stale")
+    assert store.state_at("u", "dev1", START - 500).kind == "latest"
+    assert store.state_at("other", "dev1", START).kind == "none"
+
+
+def test_old_rows_go_without_a_new_insert(store):
+    send(store, {"screen": "browse"}, changed_ago_ms=0)
+    store.box.t += store.cfg.screens.history_keep_s + 10
+    store.prune_old()
+    assert store.db.one("SELECT COUNT(*) n FROM screen_history")["n"] == 0
+
+
+async def test_a_retry_copies_the_screen_of_the_failed_task(env, world):  # noqa: F811
+    box = Box(env.clock.t)
+    env.svc.screens.clock = box
+    _, client = await tv(env)
+    await client.post(
+        "/v1/device/screen",
+        json={**video(100, title="First"), "changed_ago_ms": 0, "sampled_ago_ms": 0},
+    )
+    box.t += 10
+    first = await ask(env, "Who?", mode="quick", onset_ago_ms=5000, onset_source="tap")
+    await finished(env, first["id"])
+    await client.post("/v1/device/screen", json={"screen": "browse", "changed_ago_ms": 0})
+    box.t += 5
+    retry = await ask(env, "Who?", mode="quick", snapshot_of=first["id"])
+    view = await finished(env, retry["id"])
+    assert view["screen"]["title"] == "First" and view["screen"]["_onset"]["source"] == "tap"
+    other = await env.client.post("/v1/me/research", json={"question": "x", "snapshot_of": "99999"})
+    assert other.status_code == 404

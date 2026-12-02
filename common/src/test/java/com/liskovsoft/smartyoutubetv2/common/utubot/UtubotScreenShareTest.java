@@ -105,17 +105,19 @@ public class UtubotScreenShareTest {
     }
 
     @Test
-    public void awayClearsTheScreenAndThePlaybackAndTheNextScreenReplacesIt() {
+    public void awayKeepsThePlayersFactsAndTheNextScreenReplacesIt() {
+        UtubotScreenShare.setScreen(UtubotScreenState.PLAYER);
         UtubotScreenShare.setPlayback(new UtubotScreenState.Playback("abcdefghijk", "T", 5, 100, false, null), null);
         UtubotScreenShare.setAway();
 
         UtubotScreenReporter.Snapshot snapshot = UtubotScreenShare.snapshot();
         assertEquals(UtubotScreenState.AWAY, snapshot.screen);
         assertTrue(UtubotScreenShare.isAway());
-        assertNull(snapshot.playback);
+        assertNotNull(snapshot.playback);
 
-        UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
+        UtubotScreenShare.setScreen(UtubotScreenState.PLAYER);
         assertFalse(UtubotScreenShare.isAway());
+        assertNotNull(UtubotScreenShare.snapshot().playback);
     }
 
     @Test

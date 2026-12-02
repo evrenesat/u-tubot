@@ -158,12 +158,11 @@ def _ago_ms(value: Any, name: str) -> float | None:
         isinstance(value, bool)
         or not isinstance(value, int | float)
         or not math.isfinite(value)
-        or not (0 <= value <= SCREEN_AGO_MAX_MS)
+        or value < 0
     ):
-        raise ScreenRefused(
-            400, f"{name} must be a number of milliseconds from 0 to {SCREEN_AGO_MAX_MS}"
-        )
-    return float(value)
+        raise ScreenRefused(400, f"{name} must be a number of milliseconds, 0 or more")
+    # a heartbeat long after the last change is real: clamp it, never refuse the report
+    return float(min(value, SCREEN_AGO_MAX_MS))
 
 
 def onset_ago_ms(value: Any) -> float | None:
@@ -324,7 +323,23 @@ class ScreenStore:
         self._prune(device_id, now)
         return rev
 
+    def prune_old(self) -> None:
+        """Rows older than the age bound go, for every device (a TV that went quiet never inserts again)."""
+        self.db.execute(
+            "DELETE FROM screen_history WHERE received_at < ?",
+            [self.clock() - self.cfg.screens.history_keep_s],
+        )
+
+    async def prune_loop(self) -> None:
+        while True:
+            try:
+                self.prune_old()
+            except Exception:
+                log.exception("the screen history could not be pruned")
+            await asyncio.sleep(self.cfg.screens.prune_interval_s)
+
     def _prune(self, device_id: str, now: float) -> None:
+        """By age, then by bytes (the body text only: the row's other columns are small and fixed)."""
         sc = self.cfg.screens
         self.db.execute(
             "DELETE FROM screen_history WHERE device_id=? AND received_at < ?",
@@ -349,18 +364,31 @@ class ScreenStore:
         if device is None:
             return Resolved({}, None, KIND_NONE, None, None, 0.0)
         limit = min(t + sc.resolve_slack_s, now)
-        row = self.db.one(
-            "SELECT rev,received_at,sampled_at,body FROM screen_history WHERE user=? AND device_id=?"
-            " AND changed_at<=? AND received_at<=? ORDER BY changed_at DESC, id DESC LIMIT 1",
+        newest = self.db.one(
+            "SELECT MAX(changed_at) AS at FROM screen_history WHERE user=? AND device_id=?"
+            " AND changed_at<=? AND received_at<=?",
             [user, device, limit, now],
         )
-        if row is None:
+        if newest is None or newest["at"] is None:
             fallback = self.latest(user, device)
             if fallback is None:
                 return Resolved({}, None, KIND_NONE, None, device, 0.0)
             return Resolved(
                 fallback["state"], fallback["rev"], KIND_LATEST, fallback["age_s"], device, 0.0
             )
+        # Heartbeats of one unchanged stretch share (nearly) one change time: of those, the report sampled
+        # closest to `t` wins (the last one at or before it, else the first after it).
+        stretch = self.db.all(
+            "SELECT rev,received_at,sampled_at,body FROM screen_history WHERE user=? AND device_id=?"
+            " AND changed_at>=? AND changed_at<=? AND received_at<=? ORDER BY sampled_at, id",
+            [user, device, float(newest["at"]) - sc.same_change_s, limit, now],
+        )
+
+        def sampled(r) -> float:
+            return float(r["sampled_at"] if r["sampled_at"] is not None else r["received_at"])
+
+        before = [r for r in stretch if sampled(r) <= t]
+        row = before[-1] if before else stretch[0]
         state = json.loads(row["body"])
         seen = self.db.one(
             "SELECT MAX(received_at) AS at FROM screen_history WHERE user=? AND device_id=?"
@@ -378,10 +406,9 @@ class ScreenStore:
             and not state.get("paused")
             and state.get("position_s") is not None
         ):
-            sampled = float(
-                row["sampled_at"] if row["sampled_at"] is not None else row["received_at"]
-            )
-            dt = max(-sc.stale_s, min(sc.stale_s, t - sampled))
+            # never moved on past the last report plus one heartbeat: a silent TV may have paused or left
+            reach = min(t, last_seen + sc.heartbeat_s)
+            dt = max(-sc.stale_s, reach - sampled(row))
             speed = float(state.get("speed") or DEFAULT_SPEED)
             position = float(state["position_s"])
             target = max(0.0, position + dt * speed)

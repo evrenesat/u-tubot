@@ -156,10 +156,11 @@ async function screenLoop() {
 
 // ---- asking --------------------------------------------------------------------------------------
 
-async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null) {
+// `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
+async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null } = {}) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
-  const onset = onsets.take({ fromVoice, meta }) || {};
+  const onset = snapshotOf ? {} : fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {};
   if (app.route.view === "watch" && along.active()) {
     along.ask(text, onset);
     return;
@@ -172,7 +173,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   }
   let accepted;
   try {
-    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), ...onset } });
+    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, ...onset } });
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
     app.current = { id: null, question: text || "What am I seeing?", mode: "accurate", status: "failed", error: err.message, steps: [], answer: null, speak: false };
@@ -519,7 +520,7 @@ function renderAnswer(cur) {
     "article",
     { class: "answer" },
     h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: dismissAnswer }, icon("back")), h("div", { class: "answer-title" }, h("h1", { class: "q", text: asked(cur.question) }), aboutNode(cur.about), h("div", { class: "meta" }, meta))),
-    failed ? h("div", { class: "fail rise" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode) }, icon("refresh"), "Try again")) : null,
+    failed ? h("div", { class: "fail rise" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")) : null,
     !done && !failed ? renderSteps(cur) : null,
     done ? h("div", { class: "blocks" }, renderBlocks(cur.answer && cur.answer.blocks, ctx)) : null,
   );
@@ -611,7 +612,7 @@ function renderDocument(cur) {
   heroBox.querySelector("img") && heroBox.querySelector("img").addEventListener("error", () => heroBox.classList.add("plain"));
   const body = [];
   if (cur.status === "failed") {
-    body.push(h("div", { class: "fail" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode) }, icon("refresh"), "Try again")));
+    body.push(h("div", { class: "fail" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")));
   } else if (cur.status !== "done") {
     body.push(renderSteps(cur));
   } else if (doc) {
@@ -709,11 +710,15 @@ let modeButtons;
 let askControls = null;
 let watchControls = null;
 
-function submit(text, fromVoice = false) {
+// `fromField` is a question typed in the ask field: its text, mark and field go; a chip leaves a draft in the field alone.
+function submit(text, fromVoice = false, fromField = false) {
   const value = String(text || "").trim();
-  input.value = "";
-  autosize();
-  ask(value, modeToSend(app.toggle, value), fromVoice);
+  const typedOnset = fromField ? onsets.take({ fromVoice: false }) : null;
+  if (fromField) {
+    input.value = "";
+    autosize();
+  }
+  ask(value, modeToSend(app.toggle, value), fromVoice, null, null, { typedOnset });
 }
 
 function autosize() {
@@ -805,7 +810,7 @@ function buildAskbar() {
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      submit(input.value);
+      submit(input.value, false, true);
     }
   });
   chipRow = h("div", { class: "chips-row", role: "group", "aria-label": "Suggestions" });
@@ -819,7 +824,7 @@ function buildAskbar() {
     askControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText });
     watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText });
   }
-  const send = h("button", { type: "button", class: "send", "aria-label": "Send", onclick: () => submit(input.value) }, icon("chevron"));
+  const send = h("button", { type: "button", class: "send", "aria-label": "Send", onclick: () => submit(input.value, false, true) }, icon("chevron"));
   mount(askbar, chipRow, h("div", { class: "row" }, toggle), askControls ? askControls.row : null, h("div", { class: "compose" }, input, askControls ? askControls.mic : null, send));
   setToggle(ACCURATE);
   renderChips();

@@ -98,16 +98,15 @@ public final class UtubotScreenShare {
     }
 
     /**
-     * The app left the front (its last resumed screen paused): reported once as the `away` screen, so an answer asked later knows the
-     * TV was not showing the app. The next screen that comes up replaces it
+     * The app left the front (the caller has waited out the switch from one screen to another): reported once as the `away` screen, so
+     * an answer asked later knows the TV was not showing the app. The player's facts are kept, so the player that comes back still
+     * reports its video; the next screen that comes up replaces `away`
      */
     public static void setAway() {
         sScreen = UtubotScreenState.AWAY;
         sQuery = null;
         sFocused = null;
         sVisible = Collections.emptyList();
-        setPlayback(null, null);
-        setPlaying(false);
         changed();
     }
 

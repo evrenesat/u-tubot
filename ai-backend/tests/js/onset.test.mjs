@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
-import { ONSET_MAX_MS, aboutLine, createOnsetTracker, nativeOnsetAgoMs } from "../../src/utubot/web/ui/js/phone/onset.js";
+import { ONSET_MAX_MS, TYPED_IDLE_MS, TYPED_MAX_MS, aboutLine, createOnsetTracker, nativeOnsetAgoMs } from "../../src/utubot/web/ui/js/phone/onset.js";
 import { duckLevel, install, spoke, wakePhrase } from "../../src/utubot/web/ui/js/phone/bridge.js";
 import { VOICE_VIEWS, wakeLabel } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { createVoiceControls } from "../../src/utubot/web/ui/js/phone/voiceui.js";
@@ -183,4 +183,35 @@ test("spoke tells the shell what the page's audio says, only when the shell can 
   globalThis.window.UtubotNative = { spoke() { throw new Error("shell gone"); } };
   assert.doesNotThrow(() => spoke("still fine"));
   delete globalThis.window.UtubotNative;
+});
+
+test("a typed onset older than a minute is not sent", () => {
+  const clock = clockAt();
+  const onsets = createOnsetTracker({ now: clock.now, native: () => null });
+  onsets.typing("a");
+  for (let i = 0; i < 4; i += 1) {
+    clock.advance(TYPED_IDLE_MS - 1);
+    onsets.typing("a" + i);
+  }
+  assert.ok(clock.t - 1000 > TYPED_MAX_MS);
+  assert.equal(onsets.take({ fromVoice: false }), null);
+});
+
+test("a long pause in typing starts the mark again", () => {
+  const clock = clockAt();
+  const onsets = createOnsetTracker({ now: clock.now, native: () => null });
+  onsets.typing("a");
+  clock.advance(TYPED_IDLE_MS + 1);
+  onsets.typing("ab");
+  clock.advance(2000);
+  assert.deepEqual(onsets.take({ fromVoice: false }), { onset_ago_ms: 2000, onset_source: "typed" });
+});
+
+test("a draft keeps its mark until it is taken: nothing else consumes it", () => {
+  const clock = clockAt();
+  const onsets = createOnsetTracker({ now: clock.now, native: () => null });
+  onsets.typing("draft");
+  clock.advance(1000);
+  onsets.take({ fromVoice: true });
+  assert.deepEqual(onsets.take({ fromVoice: false }), { onset_ago_ms: 1000, onset_source: "typed" });
 });

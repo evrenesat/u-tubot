@@ -3,6 +3,8 @@ package com.liskovsoft.smartyoutubetv2.tv.utubot;
 import android.app.Activity;
 import android.app.Application;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.AnrWatchdog;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.ReportUploader;
@@ -58,6 +60,20 @@ public final class UtubotAppHooks {
         return UtubotScreenState.OTHER;
     }
 
+    /** One activity pauses before the next resumes: the app is away only if nothing has come to the front after this long */
+    static final long AWAY_DELAY_MS = 1_000;
+    private static final Handler sMain = new Handler(Looper.getMainLooper());
+    private static final Runnable sAwayCheck = () -> {
+        if (!UtubotScreen.isForeground()) {
+            UtubotScreenShare.setAway();
+        }
+    };
+
+    private static void scheduleAwayCheck() {
+        sMain.removeCallbacks(sAwayCheck);
+        sMain.postDelayed(sAwayCheck, AWAY_DELAY_MS);
+    }
+
     public static void install(Application application) {
         if (!UtubotSettings.isBuiltIn()) {
             return;
@@ -81,6 +97,7 @@ public final class UtubotAppHooks {
                 UtubotPlayerLog.event("activity.resumed", activity.getClass().getSimpleName());
                 boolean isDialog = activity instanceof AppDialogActivity;
                 UtubotScreen.onResumed(activity, isDialog);
+                sMain.removeCallbacks(sAwayCheck);
 
                 if (!isDialog) {
                     UtubotUiHost.setPlayerScreen(activity instanceof PlaybackActivity);
@@ -122,9 +139,7 @@ public final class UtubotAppHooks {
 
                 UtubotScreen.onPaused(activity);
 
-                if (!UtubotScreen.isForeground()) {
-                    UtubotScreenShare.setAway();
-                }
+                scheduleAwayCheck();
 
                 UtubotBadgeController controller = mControllers.get(activity);
 

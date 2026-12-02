@@ -256,6 +256,36 @@ public class UtubotScreenReporterTest {
     }
 
     @Test
+    public void aHeartbeatElevenMinutesAfterTheLastChangeSendsTheCappedAge() throws Exception {
+        mReporter.changed();
+        settle();
+
+        for (int i = 0; i < 11; i++) {
+            mClock.advance(UtubotScreenReporter.IDLE_HEARTBEAT_MS);
+            drain();
+        }
+
+        long ago = json(mPoster.bodies.get(mPoster.bodies.size() - 1)).getLong("changed_ago_ms");
+        assertEquals(UtubotScreenReporter.AGO_MAX_MS, ago);
+    }
+
+    @Test
+    public void awayStopsTheHeartbeatTimerAndTheNextChangeRestartsIt() throws Exception {
+        mSnapshot = new UtubotScreenReporter.Snapshot(UtubotScreenState.AWAY, null, null, Collections.emptyList(), null);
+        mReporter.changed();
+        settle();
+        mClock.advance(UtubotScreenReporter.IDLE_HEARTBEAT_MS);
+        drain();
+        assertEquals(0, mClock.pending());
+
+        mSnapshot = new UtubotScreenReporter.Snapshot(UtubotScreenState.BROWSE, null, null, Collections.emptyList(), null);
+        mReporter.changed();
+        settle();
+        assertEquals(2, mPoster.bodies.size());
+        assertTrue(mClock.pending() > 0);
+    }
+
+    @Test
     public void awayIsSentOnceAndThenTheHeartbeatStaysQuiet() throws Exception {
         mSnapshot = new UtubotScreenReporter.Snapshot(UtubotScreenState.AWAY, null, null, Collections.emptyList(), null);
         mReporter.changed();

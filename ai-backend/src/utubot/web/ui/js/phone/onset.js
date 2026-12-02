@@ -2,6 +2,9 @@
 // the server subtracts it from its own clock. The best source wins: the shell's own onset, then the page's marks.
 
 export const ONSET_MAX_MS = 600_000;
+// A typed question is an onset only while it was typed in one go: past this age (or after a pause this long) the mark is dropped.
+export const TYPED_MAX_MS = 60_000;
+export const TYPED_IDLE_MS = 30_000;
 
 function usable(ms) {
   return typeof ms === "number" && Number.isFinite(ms) && ms >= 0 && ms <= ONSET_MAX_MS;
@@ -25,6 +28,7 @@ export function createOnsetTracker({ now = () => performance.now(), native = () 
   let tapAt = null;
   let recordingAt = null;
   let typedAt = null;
+  let lastTypedAt = null;
 
   const fresh = (at) => at !== null && usable(now() - at);
 
@@ -42,8 +46,14 @@ export function createOnsetTracker({ now = () => performance.now(), native = () 
     },
     // Call on every change of the question field with its text.
     typing(value) {
-      if (!String(value || "").trim()) typedAt = null;
-      else if (typedAt === null) typedAt = now();
+      if (!String(value || "").trim()) {
+        typedAt = null;
+        lastTypedAt = null;
+        return;
+      }
+      // the first character starts the mark; a long pause means a new thought, so it starts again
+      if (typedAt === null || now() - lastTypedAt > TYPED_IDLE_MS) typedAt = now();
+      lastTypedAt = now();
     },
     // The onset to send with an ask: { onset_ago_ms, onset_source } or null. `meta` is what the shell passed with the transcript
     // ({ onset_ago_ms, source }, with `received` the page time it arrived); `fromVoice` tells a spoken ask from a typed one.
@@ -59,7 +69,7 @@ export function createOnsetTracker({ now = () => performance.now(), native = () 
         const ago = meta.onset_ago_ms + (typeof meta.received === "number" ? Math.max(0, now() - meta.received) : 0);
         if (usable(ago)) return { onset_ago_ms: Math.round(ago), onset_source: meta.source || "voice" };
       }
-      if (!fromVoice) return fresh(asked.typed) ? { onset_ago_ms: Math.round(now() - asked.typed), onset_source: "typed" } : null;
+      if (!fromVoice) return asked.typed !== null && now() - asked.typed <= TYPED_MAX_MS ? { onset_ago_ms: Math.round(now() - asked.typed), onset_source: "typed" } : null;
       const shell = nativeOnsetAgoMs(native());
       if (shell !== null) return { onset_ago_ms: Math.round(shell), onset_source: "voice" };
       if (fresh(asked.tap)) return { onset_ago_ms: Math.round(now() - asked.tap), onset_source: "tap" };

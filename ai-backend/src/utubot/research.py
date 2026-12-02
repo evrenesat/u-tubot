@@ -964,6 +964,7 @@ class ResearchService:
         background: bool = False,
         onset_ago_ms: float | None = None,
         onset_source: str | None = None,
+        snapshot_of: int | None = None,
     ) -> dict[str, str]:
         """`no_future` marks research for watch along: it reads no transcript after the position and never shares
         an answer with other tasks. `background` also runs its model calls in the background class."""
@@ -1001,6 +1002,16 @@ class ResearchService:
         if found is not None:
             resolved_at, onset_at = found
             state, task_device = resolved_at.state, resolved_at.device
+        if snapshot_of is not None:
+            # a retry asks about the screen of the failed task, not of now
+            old = self.db.one(
+                "SELECT device_id,screen,onset_at,onset_source FROM research_tasks WHERE id=? AND user=?",
+                [snapshot_of, user],
+            )
+            if old is None:
+                raise ResearchRefused(404, "no such research to copy the screen from")
+            state, task_device = json.loads(old["screen"]), old["device_id"]
+            onset_at, onset_source = old["onset_at"], old["onset_source"]
         now = self.clock()
         session = (
             int(parent["session_id"])
