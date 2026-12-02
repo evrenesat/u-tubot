@@ -80,12 +80,10 @@ Decision 2 blocks checkpoint 2 and checkpoint 6. Decision 3 shapes everything an
    backend (one service fewer; the live path then shares that loop and drops on every backend deploy).
 4. **First step uses the phone page you already have, the native app comes right after** (recommended). You can talk to
    the TV after five checkpoints instead of seven. Alternative: wait for the native app.
-5. **Push-to-talk first; a wake word only with an open engine, and no Picovoice in the public app** (recommended).
-   Picovoice needs a personal access key in every install, reports usage to its servers, and its terms forbid passing the
-   licence on; the free plan's limits could not be read from here (section 5.2). Checkpoint 10 tests an open keyword
-   engine against a fixed bar with the TV playing; if it fails, robot mode stays tap-to-talk. Alternative: a private
-   build flavour with your own Picovoice key and R2T4's existing "R2T4" wake word (works today if your key is still
-   valid, cannot be given to anyone else).
+5. **Push-to-talk first; a wake word only with an open engine** (decided 2 December 2026: openWakeWord, running on the
+   phone, offline; the phone app has no commercial wake word engine and no access key, `ai/WAKEWORD_PLAN.md`).
+   Checkpoint 10 tests an open keyword engine against a fixed bar with the TV playing; if it fails, robot mode stays
+   tap-to-talk.
 6. **Models: no model for the player commands, `fast` for understanding, `coder` for questions, no cloud for voice**
    (recommended, settled by the measurement of checkpoint 5). Alternative: allow the cloud alias as fallback for
    questions only, inside the $1 a day; the question and the transcript excerpt then leave the house, your voice never.
@@ -120,7 +118,7 @@ Decision 2 blocks checkpoint 2 and checkpoint 6. Decision 3 shapes everything an
 | Your TCL TV for the microphone probe | #176, then checkpoint 9 | already asked in #176 |
 | A phone for the app; an old phone for robot mode | checkpoints 6 and 10 | the Moto Z Play R2T4 ran on is fine for robot mode |
 | Go for the first public phone release | checkpoint 6 | see decision 9 |
-| No new account is needed | | no Picovoice, no Play Store, no cloud speech |
+| No new account is needed | | no wake word account or key, no Play Store, no cloud speech |
 
 ## How long
 
@@ -187,7 +185,7 @@ likely to be the long ones. These are projections from history, not promises.
 
 | Part | What it is | Use here |
 |---|---|---|
-| `android/` (Kotlin, 3,115 lines, Compose, minSdk 26, target 35, app id `com.r2t4.app`) | `CaptureService` (foreground service, camera and microphone types), `AudioRecorder` (16 kHz mono, 5 s WAV chunks plus a frame stream, optional `UNPROCESSED` source), `PromptRecorder` (energy threshold, stops after 1.5 s of silence or 15 s), `WakeWordDetector` (Porcupine 4.0.0, custom `r_two_t_four.ppn`, needs an access key), `ImageCapturer` (CameraX, a photo every 2 s), `UploadManager` (queues, retry, backlog guard), `R2T4Client` (hand-written JSON calls), settings and two Compose screens | Copied and adapted (2.9). Reused as is: recorder, prompt recorder, service shell, settings pattern. Replaced: client, upload manager's targets, wake word behind an interface. Dormant: image capturer, ambient chunks |
+| `android/` (Kotlin, 3,115 lines, Compose, minSdk 26, target 35, app id `com.r2t4.app`) | `CaptureService` (foreground service, camera and microphone types), `AudioRecorder` (16 kHz mono, 5 s WAV chunks plus a frame stream, optional `UNPROCESSED` source), `PromptRecorder` (energy threshold, stops after 1.5 s of silence or 15 s), `WakeWordDetector` (a commercial engine with a custom keyword file and a per-install access key), `ImageCapturer` (CameraX, a photo every 2 s), `UploadManager` (queues, retry, backlog guard), `R2T4Client` (hand-written JSON calls), settings and two Compose screens | Copied and adapted (2.9). Reused as is: recorder, prompt recorder, service shell, settings pattern. Replaced: client, upload manager's targets, wake word behind an interface. Dormant: image capturer, ambient chunks |
 | `server/` (Go 1.24, 2,239 lines without generated code, Connect-RPC) | `UploadService` (unary audio chunk and image), `PromptService` (client-streamed prompt, a queue whose processor writes a placeholder answer), `AdminService`, `PluginService` (spawned plugins), file storage per device, an embedded admin page | Skeleton copied (2.2): `main`, config, graceful shutdown, the admin page shell. Not carried: file storage of ambient data, plugins, the proto surface |
 | `proto/` | Connect-RPC definitions; the Android client does not use the generated code | Not carried (2.3) |
 | `scene-analyser/` | Already adapted into `ai-backend/src/utubot/watch/` | No change |
@@ -201,11 +199,10 @@ audio in, decide, push to a TV) does not exist in either code base and is new co
 
 ### 1.3 Wake word licences (read 26 November 2026)
 
-- Picovoice Terms of Use (effective 30 March 2026): the licence is "non-transferable, non-sublicensable"; usage data is
-  held on the device and "pushed to a Picovoice server" when online; every user "needs to have a valid AccessKey". The
-  pricing page returned nothing, so the free plan's limits, whether custom keyword files expire, and the cheapest paid
-  plan are not known here.
-- openWakeWord: code Apache-2.0, its pre-trained models CC BY-NC-SA 4.0 (not fit for an MIT repository's releases).
+- The commercial engine R2T4 used: a per-install access key, usage reported to its servers, a licence that cannot be passed
+  on, free keys ended on 30 June 2026. Dropped on 2 December 2026; nothing of it is in the phone app.
+- openWakeWord: code Apache-2.0, its pre-trained models CC BY-NC-SA 4.0 (not fit for an MIT repository's releases). The phone
+  app fetches them at build time by pinned URL and sha256 and never commits them (`phone/THIRD_PARTY.md`).
 - sherpa-onnx: Apache-2.0, lists keyword spotting and Android; the licences of its keyword models were not read.
 
 ## 2. Decisions (all made, owner decisions of Part 1 assumed as recommended)
@@ -409,8 +406,7 @@ first; `heard` frames sent at start, t2 and t3 so the screen changes within 150 
 - Platform recogniser: only on a TV where #176's probe finds no usable raw audio and the owner picks "use the TV's own
   recogniser" for that device; the text then enters as `say`. Off by default and labelled as Google's.
 - Wake word (robot mode only): an interface `WakeWordEngine` in the phone library with three implementations: none
-  (tap or Talk), sherpa-onnx keyword spotting, and Porcupine in a `private` build flavour only. The public flavour has
-  no Picovoice code. The bar for switching an engine on by default, measured in checkpoint 10 on the old phone one
+  (tap or Talk), openWakeWord (the phone app, `OpenWakeWordDetector`) and sherpa-onnx keyword spotting as the fallback. The bar for switching an engine on by default, measured in checkpoint 10 on the old phone one
   metre from the TV: at most 1 false wake per hour of normal-volume TV speech over 3 hours, and at least 9 of 10 wakes
   caught in quiet and 8 of 10 with the TV playing. Below the bar: robot mode is tap-to-talk with spoken replies.
 - TV microphone: gated by #176's probe (inputs listed, 3 s recorded from each source). A device whose best input fails
@@ -674,7 +670,7 @@ the median and about 150 h with two or three long ones. 2, 3 and 6 are the likel
   tailnet. Task for it, with the exact steps: [evrenesat/evreniops#250](https://github.com/evrenesat/evreniops/issues/250).
 - Raw microphone capture on the owner's TV (#176's probe) and which OkHttp version the TV build forces (WebSocket
   needs 3.5 or newer; checked first in checkpoint 3).
-- Picovoice's free-plan limits, keyword file expiry and prices; the licences of sherpa-onnx's keyword models
+- The licences of sherpa-onnx's keyword models
   (checkpoint 10, before any model file is committed).
 - Whether an MV3 background can hold the socket under the extension's rules on both browsers (checkpoint 12).
 - kitten-tts's speed and whether its voice is good enough to leave on: not measured, no route to it (above); the owner's ear after checkpoint 7.
