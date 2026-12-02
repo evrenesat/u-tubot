@@ -1908,3 +1908,8 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
   reaches text audiences only.
 - Pack JSON (stored later on the task, version 1): `{version, subject{kind,role,id,title,position_s}, intent, facts[{key,text,source,rank,private}], body, others, gaps}`.
 - Config: `[research]` tunables `pack_identity_max_chars` (1200) and `pack_others_max_chars` (800) in `config.example.toml`.
+
+## Video facts in the metadata cache (addendum, UTB-686, research 1.1)
+
+- `video_meta` rows written from yt-dlp (`extract_meta`) keep, beside the older keys, `subscriber_count` (channel followers), `view_count`, `like_count`, `upload_date` (`YYYYMMDD`), `channel_verified`, `chapters` (`[{start_s, title}]`, at most 40), `categories` and `tags` (at most 15 each). A key yt-dlp did not return is null or absent.
+- Server-only: no endpoint returns these keys yet. The research pack (`research-context` plan, phases 1 and 2) reads them; the wire shapes stay as above until then.
