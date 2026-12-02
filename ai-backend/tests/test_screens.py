@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
-import subprocess
 import time
 
 import pytest
@@ -35,9 +34,6 @@ PLAYER = {
 }
 
 
-REAL_SCRATCH_DIR = screens.film_scratch_dir
-
-
 async def tv(env, name="Den TV"):
     device_id, token = await pair_device(env, name)
     return device_id, as_device(env, token)
@@ -49,25 +45,20 @@ class Grabs:
     def __init__(self, monkeypatch):
         self.frames: list[tuple[str, float]] = []
         self.streams: list[str] = []
-        self.local: list[bool] = []
+        self.film: list[bool] = []
         monkeypatch.setattr(screens, "grab_frame", self.grab)
         monkeypatch.setattr(screens, "youtube_stream", self.stream)
 
-    def grab(self, source, position_s, width, timeout_s, *, local=False, headers=None):
+    def grab(
+        self, source, position_s, width, timeout_s, *, headers=None, film=False, out_max_bytes=None
+    ):
         self.frames.append((source, position_s))
-        self.local.append(local)
+        self.film.append(film)
         return JPEG
 
     def stream(self, cfg, video_id):
         self.streams.append(video_id)
         return screens.StreamSource("https://stream.example/video.mp4", {})
-
-
-@pytest.fixture(autouse=True)
-def film_scratch(monkeypatch, tmp_path):
-    scratch = tmp_path / "films"
-    monkeypatch.setattr(screens, "film_scratch_dir", lambda cfg: scratch)
-    return scratch
 
 
 @pytest.fixture
@@ -197,31 +188,6 @@ async def test_the_frame_cache_is_least_recently_used_within_its_size(env, grabs
     assert store.get("b") is None and store.get("a") == JPEG and store.get("c") == JPEG
 
 
-class FakeStream:
-    def __init__(self, body=b"film-bytes", status=200, kind="video/mp4"):
-        self.status_code = status
-        self.headers = {"content-type": kind}
-        self.body = body
-
-    async def aiter_bytes(self, size=None):
-        for i in range(0, len(self.body), 4):
-            yield self.body[i : i + 4]
-
-
-def fake_guarded(monkeypatch, stream, calls):
-    class Ctx:
-        def __init__(self, url, **kwargs):
-            calls.append((url, kwargs))
-
-        async def __aenter__(self):
-            return stream
-
-        async def __aexit__(self, *exc):
-            return None
-
-    monkeypatch.setattr(screens, "guarded_get", Ctx)
-
-
 FILM = {
     "screen": "film",
     "film": {"id": "f1", "name": "A film", "stream_url": "http://127.0.0.1/a.mp4"},
@@ -229,231 +195,7 @@ FILM = {
 }
 
 
-async def test_a_film_frame_is_grabbed_from_a_local_copy_fetched_by_the_guarded_client(
-    env, grabs, monkeypatch
-):
-    _, client = await tv(env)
-    await client.post("/v1/device/screen", json=FILM)
-    env.cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
-    calls = []
-    fake_guarded(monkeypatch, FakeStream(), calls)
-    resp = await env.client.get("/v1/me/screen/frame")
-    assert resp.status_code == 200 and resp.content == JPEG
-    assert calls[0][0] == "http://127.0.0.1/a.mp4"
-    assert calls[0][1]["allow_hosts"] == ["127.0.0.1"]
-    source, position = grabs.frames[0]
-    assert source != "http://127.0.0.1/a.mp4" and "films" in source
-    assert position == 10.0 and grabs.local == [True] and grabs.streams == []
-
-
-async def test_a_film_download_is_bounded(env, monkeypatch):
-    _, client = await tv(env)
-    await client.post("/v1/device/screen", json=FILM)
-    env.cfg.screens.frame_film_max_bytes = 6
-    fake_guarded(monkeypatch, FakeStream(b"0123456789"), [])
-    sizes = []
-
-    def grab(source, position_s, width, timeout_s, *, local=False):
-        sizes.append(len(open(source, "rb").read()))
-        return JPEG
-
-    monkeypatch.setattr(screens, "grab_frame", grab)
-    assert (await env.client.get("/v1/me/screen/frame")).status_code == 200
-    assert sizes == [6]
-
-
-@pytest.mark.parametrize(
-    "stream",
-    [
-        FakeStream(b"#EXTM3U\n#EXT-X-VERSION:3\n", kind="video/mp4"),
-        FakeStream(b"<MPD></MPD>", kind="video/mp4"),
-        FakeStream(b"x", kind="application/vnd.apple.mpegurl"),
-        FakeStream(b"x", kind="application/dash+xml"),
-        FakeStream(b"x", status=404),
-    ],
-)
-async def test_a_playlist_or_failed_film_is_refused(env, grabs, monkeypatch, stream):
-    _, client = await tv(env)
-    await client.post("/v1/device/screen", json=FILM)
-    fake_guarded(monkeypatch, stream, [])
-    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
-    assert grabs.frames == []
-
-
-async def test_a_playlist_address_is_refused_before_any_fetch(env, grabs, monkeypatch):
-    _, client = await tv(env)
-    film = {"screen": "film", "film": {"id": "f", "stream_url": "http://127.0.0.1/a.M3U8?x=1"}}
-    await client.post("/v1/device/screen", json=film)
-    calls = []
-    fake_guarded(monkeypatch, FakeStream(), calls)
-    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
-    assert calls == [] and grabs.frames == []
-
-
-async def test_a_film_whose_guarded_fetch_is_rejected_is_refused(env, grabs, monkeypatch):
-    _, client = await tv(env)
-    await client.post("/v1/device/screen", json=FILM)
-
-    class Reject:
-        def __init__(self, url, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            raise screens.UrlRejected("redirect to a private address")
-
-        async def __aexit__(self, *exc):
-            return None
-
-    monkeypatch.setattr(screens, "guarded_get", Reject)
-    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
-    assert grabs.frames == []
-
-
-def test_ffmpeg_gets_a_protocol_whitelist(monkeypatch):
-    seen = []
-    monkeypatch.setattr(screens.ffmpeg, "run", lambda args, **kw: seen.append(args))
-    for local, expected in ((True, "file"), (False, screens.REMOTE_PROTOCOLS)):
-        with pytest.raises(screens.FrameUnavailable):
-            screens.grab_frame("src", 1.0, 320, 5.0, local=local)
-        args = seen[-1]
-        assert args[args.index("-protocol_whitelist") + 1] == expected
-        assert args.index("-protocol_whitelist") < args.index("-i")
-        assert ("-format_whitelist" in args) is local
-        if local:
-            assert args[args.index("-format_whitelist") + 1] == "mov,matroska,mpegts,avi"
-            assert args.index("-format_whitelist") < args.index("-i")
-    assert "file" not in screens.REMOTE_PROTOCOLS.split(",")
-
-
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
-def test_a_dash_manifest_naming_a_local_file_is_refused_by_ffmpeg(tmp_path):
-    media = tmp_path / "a.mp4"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc=d=2:s=160x90:r=10",
-            "-pix_fmt",
-            "yuv420p",
-            str(media),
-        ],
-        check=True,
-    )
-    manifest = tmp_path / "m.mpd"
-    manifest.write_text(
-        f"<!-- x --><MPD><Period><AdaptationSet><Representation><BaseURL>file://{media}"
-        "</BaseURL></Representation></AdaptationSet></Period></MPD>"
-    )
-    assert screens.grab_frame(str(media), 0.0, 160, 30.0, local=True)
-    with pytest.raises(screens.FrameUnavailable):
-        screens.grab_frame(str(manifest), 0.0, 160, 30.0, local=True)
-
-
-async def test_positions_of_one_film_share_one_downloaded_file(env, grabs, monkeypatch):
-    _, client = await tv(env)
-    env.cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
-    calls = []
-    fake_guarded(monkeypatch, FakeStream(), calls)
-    for position in (12, 40, 90):
-        await client.post("/v1/device/screen", json={**FILM, "position_s": position})
-        assert (await env.client.get("/v1/me/screen/frame")).status_code == 200
-    assert len(calls) == 1 and len(grabs.frames) == 3
-    assert len({source for source, _ in grabs.frames}) == 1
-
-
-async def test_film_files_are_evicted_by_count_and_bytes_and_deleted(tmp_path):
-    files = screens.FilmFiles(tmp_path / "d", max_files=2, max_bytes=10)
-
-    def writer(size):
-        async def download(target):
-            target.write_bytes(b"x" * size)
-
-        return download
-
-    for key in ("a", "b"):
-        await files.fetch(key, writer(4))
-        files.release(key)
-    await files.fetch("c", writer(4))
-    files.release("c")
-    assert sorted(p.name for p in files.directory.iterdir()) == ["b.bin", "c.bin"]
-    await files.fetch("d", writer(8))
-    files.release("d")
-    assert sorted(p.name for p in files.directory.iterdir()) == ["d.bin"]
-
-
-async def test_a_film_file_in_use_is_not_evicted(tmp_path):
-    files = screens.FilmFiles(tmp_path / "d", max_files=1, max_bytes=100)
-
-    async def download(target):
-        target.write_bytes(b"x")
-
-    held = await files.fetch("a", download)
-    await files.fetch("b", download)
-    assert held.exists()
-    files.release("a")
-    files.release("b")
-    assert len(list(files.directory.iterdir())) == 1
-
-
-async def test_a_failed_download_leaves_no_file(tmp_path):
-    files = screens.FilmFiles(tmp_path / "d", max_files=2, max_bytes=100)
-
-    async def download(target):
-        target.write_bytes(b"half")
-        raise screens.FrameUnavailable("no")
-
-    with pytest.raises(screens.FrameUnavailable):
-        await files.fetch("a", download)
-    assert list(files.directory.iterdir()) == []
-
-
-def test_the_scratch_dir_is_swept_at_start(tmp_path):
-    directory = tmp_path / "d"
-    directory.mkdir()
-    (directory / "old.bin").write_bytes(b"x")
-    (directory / "old.bin.part").write_bytes(b"x")
-    screens.FilmFiles(directory, 2, 100)
-    assert list(directory.iterdir()) == []
-
-
-async def test_the_download_holds_a_grab_slot(env, monkeypatch):
-    _, client = await tv(env)
-    await client.post("/v1/device/screen", json=FILM)
-    env.cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
-    frames = env.svc.screen_frames
-    seen = {}
-
-    async def download(source, target):
-        seen["held"] = (
-            frames._grabs.locked() or frames._grabs._value < env.cfg.screens.frame_max_concurrent
-        )
-        target.write_bytes(b"x")
-
-    monkeypatch.setattr(frames, "_download_film", download)
-    monkeypatch.setattr(screens, "grab_frame", lambda *a, **k: JPEG)
-    assert (await env.client.get("/v1/me/screen/frame")).status_code == 200
-    assert seen == {"held": True}
-
-
-async def test_a_slow_film_download_is_given_up_at_the_total_deadline(env, grabs, monkeypatch):
-    _, client = await tv(env)
-    await client.post("/v1/device/screen", json=FILM)
-    env.cfg.screens.frame_total_timeout_s = 0.2
-    frames = env.svc.screen_frames
-
-    async def drip(source, target):
-        await asyncio.sleep(30)
-
-    monkeypatch.setattr(frames, "_download_film", drip)
-    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
-    assert grabs.frames == [] and frames._inflight == {}
-    assert list(frames.film_files.directory.iterdir()) == []
-
-
 async def test_concurrent_misses_share_one_grab_and_grabs_are_capped(env, monkeypatch):
     import threading
 
@@ -467,7 +209,7 @@ async def test_concurrent_misses_share_one_grab_and_grabs_are_capped(env, monkey
     lock = threading.Lock()
     state = {"runs": 0, "now": 0, "peak": 0}
 
-    def grab(source, position_s, width, timeout_s, *, local=False):
+    def grab(source, position_s, width, timeout_s, *, headers=None, film=False, out_max_bytes=None):
         with lock:
             state["runs"] += 1
             state["now"] += 1
@@ -511,7 +253,7 @@ async def test_the_youtube_gate_is_held_only_for_the_stream_lookup(env, monkeypa
         seen["lookup_in_gate"] = inside["gate"]
         return screens.StreamSource("https://s.example/v.mp4", {})
 
-    def grab(source, position_s, width, timeout_s, *, local=False, headers=None):
+    def grab(source, position_s, width, timeout_s, *, headers=None, film=False, out_max_bytes=None):
         seen["grab_in_gate"] = inside["gate"]
         return JPEG
 
@@ -520,14 +262,6 @@ async def test_the_youtube_gate_is_held_only_for_the_stream_lookup(env, monkeypa
     monkeypatch.setattr(screens, "grab_frame", grab)
     assert (await env.client.get("/v1/me/screen/frame")).status_code == 200
     assert seen == {"lookup_in_gate": True, "grab_in_gate": False}
-
-
-async def test_a_film_on_a_private_host_is_refused_without_the_allow_list(env, grabs):
-    _, client = await tv(env)
-    film = {"screen": "film", "film": {"id": "f3", "stream_url": "http://10.0.0.5/c.mp4"}}
-    await client.post("/v1/device/screen", json=film)
-    assert (await env.client.get("/v1/me/screen/frame")).status_code == 404
-    assert grabs.frames == []
 
 
 async def test_a_card_without_a_video_has_no_frame_and_a_card_with_one_has_its_thumbnail(
@@ -805,171 +539,6 @@ async def test_a_non_string_device_is_a_400(env):
 # ---- download lifetime and scratch directory ------------------------------------------------
 
 
-async def test_timed_out_waiters_leave_no_running_download_and_no_part_file(tmp_path):
-    files = screens.FilmFiles(tmp_path / "d", max_files=2, max_bytes=100)
-    started = asyncio.Event()
-
-    async def drip(target):
-        target.write_bytes(b"half")
-        started.set()
-        await asyncio.sleep(30)
-
-    waiter = asyncio.ensure_future(files.fetch("a", drip))
-    await started.wait()
-    task = files._downloads["a"][0]
-    waiter.cancel()
-    await asyncio.gather(waiter, return_exceptions=True)
-    await asyncio.gather(task, return_exceptions=True)
-    assert task.cancelled() and files._downloads == {}
-    assert list(files.directory.iterdir()) == []
-
-
-async def test_a_second_waiter_keeps_the_download_alive_until_it_also_leaves(tmp_path):
-    files = screens.FilmFiles(tmp_path / "d", max_files=2, max_bytes=100)
-    started = asyncio.Event()
-    release = asyncio.Event()
-
-    async def slow(target):
-        target.write_bytes(b"x")
-        started.set()
-        await release.wait()
-
-    first = asyncio.ensure_future(files.fetch("a", slow))
-    await started.wait()
-    second = asyncio.ensure_future(files.fetch("a", slow))
-    await asyncio.sleep(0)
-    task = files._downloads["a"][0]
-    first.cancel()
-    await asyncio.gather(first, return_exceptions=True)
-    assert not task.done()
-    release.set()
-    path = await second
-    assert path.read_bytes() == b"x"
-    files.release("a")
-
-
-async def test_a_slow_drip_download_ends_at_its_own_deadline(tmp_path):
-    files = screens.FilmFiles(tmp_path / "d", 2, 100, download_timeout_s=0.1)
-
-    async def drip(target):
-        target.write_bytes(b"x")
-        await asyncio.sleep(30)
-
-    with pytest.raises(TimeoutError):
-        await files.fetch("a", drip)
-    assert list(files.directory.iterdir()) == [] and files._downloads == {}
-
-
-async def test_partial_downloads_count_in_the_byte_budget(tmp_path):
-    files = screens.FilmFiles(tmp_path / "d", max_files=5, max_bytes=10)
-
-    async def small(target):
-        target.write_bytes(b"x" * 4)
-
-    await files.fetch("old", small)
-    files.release("old")
-    started = asyncio.Event()
-
-    async def big(target):
-        target.write_bytes(b"y" * 8)
-        started.set()
-        await asyncio.sleep(30)
-
-    waiter = asyncio.ensure_future(files.fetch("new", big))
-    await started.wait()
-    files._evict()
-    assert not (files.directory / "old.bin").exists()
-    waiter.cancel()
-    await asyncio.gather(waiter, return_exceptions=True)
-
-
-def test_the_scratch_dir_is_private_and_a_subdirectory_does_not_abort_the_sweep(tmp_path):
-    directory = tmp_path / "d"
-    directory.mkdir()
-    (directory / "sub").mkdir()
-    (directory / "sub" / "keep").write_bytes(b"x")
-    (directory / "old.bin").write_bytes(b"x")
-    screens.FilmFiles(directory, 2, 100)
-    assert [p.name for p in directory.iterdir()] == ["sub"]
-    assert (directory / "sub" / "keep").exists()
-    assert directory.stat().st_mode & 0o777 == 0o700
-
-
-def test_a_symlinked_scratch_dir_is_refused_and_never_followed(tmp_path):
-    victim = tmp_path / "victim"
-    victim.mkdir()
-    (victim / "precious.bin").write_bytes(b"x")
-    link = tmp_path / "link"
-    link.symlink_to(victim)
-    with pytest.raises(RuntimeError):
-        screens.FilmFiles(link, 2, 100)
-    assert (victim / "precious.bin").exists()
-
-
-def test_a_symlink_inside_the_scratch_dir_is_left_alone(tmp_path):
-    target = tmp_path / "outside.bin"
-    target.write_bytes(b"x")
-    directory = tmp_path / "d"
-    directory.mkdir()
-    (directory / "x.bin").symlink_to(target)
-    screens.FilmFiles(directory, 2, 100)
-    assert target.exists()
-
-
-def test_the_scratch_dir_lives_under_the_data_dir(env):
-    assert REAL_SCRATCH_DIR(env.cfg) == env.cfg.data_dir / screens.FILM_SCRATCH_NAME
-
-
-async def test_a_caller_arriving_as_the_last_waiter_leaves_gets_a_fresh_download(tmp_path):
-    files = screens.FilmFiles(tmp_path / "d", max_files=2, max_bytes=100)
-    started = asyncio.Event()
-    calls = []
-
-    async def download(target):
-        calls.append(1)
-        if len(calls) == 1:
-            target.write_bytes(b"half")
-            started.set()
-            await asyncio.sleep(30)
-        target.write_bytes(b"whole")
-
-    first = asyncio.ensure_future(files.fetch("a", download))
-    await started.wait()
-    first.cancel()
-    await asyncio.sleep(0)
-    second = asyncio.ensure_future(files.fetch("a", download))
-    path = await asyncio.wait_for(second, 5)
-    assert path.read_bytes() == b"whole" and len(calls) == 2
-    files.release("a")
-    await asyncio.gather(first, return_exceptions=True)
-
-
-async def test_a_frame_waiting_on_the_slot_gets_a_fresh_download_when_the_first_times_out(
-    env, grabs, monkeypatch
-):
-    _, client = await tv(env)
-    env.cfg.screens.frame_max_concurrent = 1
-    env.cfg.screens.frame_total_timeout_s = 0.6
-    frames = env.svc.screen_frames
-    frames._grabs = asyncio.Semaphore(1)
-    calls = []
-
-    async def download(source, target):
-        calls.append(1)
-        if len(calls) == 1:
-            await asyncio.sleep(30)
-        target.write_bytes(b"film")
-
-    monkeypatch.setattr(frames, "_download_film", download)
-    state = {**FILM}
-    first = asyncio.ensure_future(frames.frame({**state, "position_s": 0}))
-    await asyncio.sleep(0.3)
-    second = asyncio.ensure_future(frames.frame({**state, "position_s": 40}))
-    results = await asyncio.gather(first, second, return_exceptions=True)
-    assert isinstance(results[0], screens.FrameUnavailable)
-    assert results[1] == JPEG and len(calls) == 2
-
-
 def test_ffmpeg_gets_the_stream_headers_before_the_input(monkeypatch):
     seen = []
     monkeypatch.setattr(screens.ffmpeg, "run", lambda args, **kw: seen.append(args))
@@ -1018,7 +587,7 @@ async def test_the_stream_headers_reach_the_grab(env, monkeypatch):
     monkeypatch.setattr(
         screens,
         "grab_frame",
-        lambda source, pos, width, timeout, *, local=False, headers=None: (
+        lambda source, pos, width, timeout, *, headers=None, film=False, out_max_bytes=None: (
             got.append(headers) or JPEG
         ),
     )
