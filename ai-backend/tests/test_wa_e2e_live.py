@@ -5,7 +5,7 @@ from __future__ import annotations
 from tests.wa_helpers import HIGH, LOW, VIDEO, captions, cfg, stage, talk  # noqa: F401
 
 
-async def test_a_high_interest_remark_is_spoken_in_a_gap_and_a_low_one_is_held_back(env, stage):
+async def test_a_high_interest_remark_is_spoken_and_a_low_one_is_held_back(env, stage):
     captions(env, VIDEO, talk(0, 80, step=6, length=2))
     stage.script.replies["decision"] = [LOW, HIGH]
     await stage.tv(position=0)
@@ -14,11 +14,10 @@ async def test_a_high_interest_remark_is_spoken_in_a_gap_and_a_low_one_is_held_b
 
     await stage.play(16)
     held = (await stage.events())["items"]
-    states = [(i["kind"], i["state"], i["drop_reason"]) for i in held]
-    assert states == [("remark", "dropped", "below_threshold")]
+    assert [(i["kind"], i["state"], i["drop_reason"]) for i in held if i["state"] == "dropped"] == [
+        ("remark", "dropped", "below_threshold")
+    ]
 
-    # the strong remark was planned at 15 s but waits for a gap: nothing is said over the 18 s line
-    assert stage.script.of("decision")[1:] and not [i for i in held if i["state"] == "released"]
     await stage.play(30)
     items = (await stage.events())["items"]
     released = [i for i in items if i["state"] == "released"]
@@ -28,21 +27,37 @@ async def test_a_high_interest_remark_is_spoken_in_a_gap_and_a_low_one_is_held_b
 
     audio = await env.client.get(f"/v1/me/watch/utterances/{released[0]['id']}/speech")
     assert audio.status_code == 200 and audio.content.startswith(b"MP3[That is a bold")
-    # the remark was planned inside a gap, not over a spoken line
-    row = env.svc.db.one("SELECT speak_at_position FROM utterances WHERE id=?", [released[0]["id"]])
-    at = row["speak_at_position"]
-    assert not any(s < at + 3 and e > at for s, e, _ in talk(0, 80, step=6, length=2))
 
 
-async def test_a_remark_with_no_gap_is_shown_as_text_and_a_late_one_is_dropped(env, stage):
+async def test_a_high_interest_remark_is_shown_not_spoken_over_a_line_in_text_mode(env, stage):
+    captions(env, VIDEO, talk(0, 80, step=6, length=2))
+    stage.script.replies["decision"] = [HIGH]
+    await set_no_gap_mode(env, "text")
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(30)
+    items = (await stage.events())["items"]
+    remarks = [i for i in items if i["kind"] == "remark"]
+    assert [i["state"] for i in remarks] == ["text"]
+    assert not [i for i in items if i["state"] == "released"]
+
+
+async def test_a_remark_with_no_gap_is_shown_as_text_when_the_persona_says_so(env, stage):
     captions(env, VIDEO, talk(0, 60, step=6, length=6))  # continuous speech
     stage.script.replies["decision"] = [HIGH]
+    await set_no_gap_mode(env, "text")
     await stage.tv(position=0)
     await stage.start(depth="listen", strategy="live")
     await stage.play(30)
     items = (await stage.events())["items"]
     assert [i["state"] for i in items if i["kind"] == "remark"] == ["text"]
     assert items[0]["speech"] == "none"
+    assert items[0]["drop_reason"] == "no_gap_text"
+
+
+async def set_no_gap_mode(env, mode: str) -> None:
+    res = await env.client.put("/v1/me/personas/mira", json={"no_gap_mode": mode})
+    assert res.status_code == 200, res.text
 
 
 async def test_a_scheduled_remark_that_waits_too_long_is_dropped_as_late(env, stage):
