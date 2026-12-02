@@ -6,7 +6,10 @@
 - Config: `[watchalong] transcript_retry_s` (900). Captions without timings never count as a transcript; speech to text replaces them.
 - Tests: `tests/test_transcript_source.py` (fake fetcher, fake job service), `tests/test_wa_transcript.py` (session on the stage: one caption request,
   no request with cached lines, a background job without a user step).
-- Not yet: TV-first waiting (task 3), pieces and coverage (task 4), page lines (task 5).
+- Task 3 (wait for the TV first): while a TV plays the video the resolver waits `[watchalong] client_captions_wait_s` (120) for the TV's own
+  caption upload (`TranscriptService.wait_for_client_captions`, same arrival event as a running fetch) before it asks YouTube. The caption
+  request is skipped while the captions class is open or probing (`interactive_ok`), so no server caption request goes out while blocked.
+- Not yet: pieces and coverage (task 4), page lines (task 5).
 
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
