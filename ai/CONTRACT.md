@@ -524,6 +524,11 @@ contract is built for both. Exceptions, each with its reason:
 - The cut model choice (`models`, `model` on `POST /v1/videos/{id}/cuts` and `PUT /v1/cut-requests/{id}`): TV and phone sheet now. The extension
   has the background plumbing (`cuts.request` takes `model`, the list is parsed) but no cut request UI yet, so its Model select is a
   follow-up row in the plan's parity matrix (`cut-model`) that lands with the "Cut" tab in checkpoint 18.
+- Watch along (`/v1/me/watch`, `/v1/me/personas`): the phone page only in version 1. The persona watches YouTube through the screen state the TV
+  already sends and speaks on the phone, so the TV app needs no change and no release; the extension reaches it by opening the phone page
+  in a tab, and its row `watch-along` in the plan's parity matrix is the extension side. A persona that speaks on the TV and in the
+  extension's tab is a later step.
+- Screen at speech start (F1a: `onset_ago_ms`, the history resolver, `changed_ago_ms`/`sampled_ago_ms`/`speed`/`away`, the About line): phone and TV app. The extension has no TV screen to describe and no phone microphone: not applicable (row `screen-at-speech-start` in the plan's parity matrix).
 - The browse cache: TV only. YouTube's site owns its own loading.
 - The 3-day disk cache of ready verdicts and summaries: TV only. It is scoped to the backend version; the extension
   keeps its caches in `storage.session`, which ends with the browser session, and does not keep failures either.
@@ -1259,6 +1264,18 @@ Frames are JSON text, every one has `"t"`; unknown types and fields are ignored.
 - Clients: the TV app is the screen (checkpoint 3), the phone page, the phone app and later the extension are controllers. Server only in this
   checkpoint: no client speaks this protocol yet, so the parity matrix row `voice-control` is unchanged.
 
+## Screen state, frame and asks (addendum, UTB-605)
+
+`POST /v1/device/screen` (bearer token, the device's own token). The TV tells the backend what it shows. Body (JSON, at most 64 KiB):
+`{"screen":"browse|search|channel|player|film|settings|other","query"?,"at":<seconds since epoch>,"focused"?:{"video_id","title"?,"thumbnail"?},
+"visible":[{"video_id","title"?}] (at most 30),"video_id"?,"title"?,"film"?:{"id","name"?,"stream_url"?},"position_s","duration_s","paused"}`.
+`position_s`, `duration_s` and `paused` are present only with a player or film. Empty text is left out. Answer `204`; the state is kept
+per device, the latest one wins. A failed post is silent: the next change sends the state again.
+
+Sent on every change (screen, focus, play, pause, seek) after a debounce of about 1 s, with a heartbeat every 30 s while the player runs.
+With the device setting `screen.share` off the TV sends one `{"screen":"other"}` and stops. The setting is device scope, default on.
+The browser extension sends the same document from its watch, search and channel pages (parity row `screen-share`, not built yet).
+
 ## Setup file (`GET /setup.json`)
 
 Public, rate limited like `/v1/health`. The app's "Import setup" fetches it so nothing is typed
@@ -1509,10 +1526,11 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
 `src/utubot/screens.py`.
 
 - `POST /v1/device/screen` (paired TV token only; a browser session or config token is refused with 400) with the screen as JSON:
-  `screen` one of `browse|search|channel|player|film|settings|other` (required), `title`, `video_id`, `film` `{id,name,stream_url}`,
+  `screen` one of `browse|search|channel|player|film|settings|other|away` (required), `title`, `video_id`, `film` `{id,name,stream_url}`,
   `position_s`, `duration_s`, `paused`, `focused` `{video_id,title,thumbnail}`, `query`, `visible` (at most 30 `{video_id,title}`),
   `at`. Unknown keys are dropped; a bad value is 400. Above `[screens] max_state_bytes` (32 KiB) it is 413. Answers 204.
-  The latest state per device is one row (overwritten), and the last `history_keep` (50) per device are kept for history.
+  The latest state per device is one row (overwritten). The history keeps full rows per device, bounded by age (`history_keep_s`, 2 h)
+  and bytes (`history_keep_bytes`, 8 MiB), never by count (F1a, below).
 - `/v1/me/screen*` accept a user token, a browser session or the user's own paired device token (same user only: a device sees
   its owner's data and never another user's). `position_s`, `duration_s` and `at` must be finite numbers from 0 to 10^10, else 400.
 - `GET /v1/me/screen?device=&have=<rev>&wait_ms=<=25000` (user token or browser session) -> `{"rev","device","age_s","state"}` for the
@@ -1548,6 +1566,144 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
 - Restart: every ask left `working` is queued again at start (this process is the only worker) (their answer is cleared). Asks finished
   for longer than `ask_keep_days` (7) are deleted at start.
 - Tables `screen_state`, `screen_history`, `screen_asks` (additive; see `db.py`). Clients: TV and phone; see "Clients".
+
+### Screen at speech start (addendum, 2026-12-02, F1a of `ai/LONG_LISTEN_PLAN.md`)
+
+An answer is about what the TV showed when the owner started to talk, not when the transcript came back. No wall clock is compared
+between devices: each device sends elapsed offsets and the server uses its own clock only.
+
+- TV, new optional fields of `POST /v1/device/screen` (finite numbers, else 400; an age over 600000 is clamped to it, never refused): `changed_ago_ms` (0 to 600000: the age of the first
+  change that was not sent yet, on the TV's monotonic clock; a heartbeat sends the age of the last change), `sampled_ago_ms` (0 to
+  600000: the age of the playback read, only with a playing video or film), `speed` (0.1 to 4, `PlayerEngine.getSpeed()`) and the screen
+  kind `away` (the app is not in front; sent once, no heartbeat until it is back). `at` stays a log value and is never used for
+  ordering. A TV without the fields counts as `changed_ago_ms` 1000 and `sampled_ago_ms` 0. The two ages are stored as
+  `screen_history.changed_at` and `sampled_at` (`received_at` minus the age); they are not part of the stored state.
+- TV timing: a send is armed 1 s after a change and forced at most 3 s after the first unsent change, even when changes keep arriving.
+  A heartbeat runs on every screen: 30 s in the player, 60 s elsewhere; none runs while the screen is `away`. The `away` report is sent only
+  when no activity came to the front within 1 s of the last one pausing, and it keeps the player's facts.
+- Phone, `POST /v1/me/research`, `POST /v1/me/screen/ask` and `POST /v1/me/watch/ask` take optional `onset_ago_ms` (0 to 600000: when
+  the speech or typing started, before this request) and, on research and screen asks, `onset_source` (`wake|tap|typed|page|voice`). Research also takes `snapshot_of` (a task id of the same user): the new task copies that
+  task's stored screen and onset ("Try again"); an unknown id is 404.
+  A missing, negative, over-range or non-numeric value is ignored (the latest state is used as before; never an error).
+  `onset_at = now - onset_ago_ms/1000 - [screens] one_way_delay_s` (0.05).
+- Resolver `ScreenStore.state_at(user, device, t)`: the newest change time `<= t + resolve_slack_s` (0.75), rows from the
+  future ignored; among the rows of that unchanged stretch (change times within `same_change_s` 0.5, the heartbeats) the report sampled
+  closest to `t` is used (the last at or before it, else the first after). `kind` is `exact`, `stale` (the newest report seen by `t` is older than `stale_s` 150, or the row is `away`),
+  `latest` (nothing was known at `t`, the latest state stands in) or `none` (nothing reported at all: no onset state, latest as before).
+  A playing, unpaused `player` or `film` row has `position_s` moved to `t` by `(t - sampled_at) * speed`, within 0 and `duration_s`
+  (a pause or seek is a later row, so nothing is moved across it). It is never moved past the last report seen plus `heartbeat_s` (60).
+  The history is pruned by age at start and every `prune_interval_s` (600), so a quiet TV loses its rows too; the byte bound counts the
+  body text only.
+- Research: the task stores the resolved state as its `screen`, with `_onset` `{source, onset_at, kind, age_s, extrapolated_s, device}`
+  and the columns `onset_at`, `onset_source`; the session join, the cache key, the frame (`vision`) and the model context use that state
+  ("At the moment you started speaking: ..." plus a note for `stale` and `latest`). A task never re-reads the history.
+- Watch-along: the question's stored `position_s` is the video position at onset when the TV showed that video then, and the prompt
+  says when it was spoken; the session's own position is untouched.
+- Task view and session tree nodes gain `about`: `{text, kind, onset_at, position_s, device}` or `null` (never a guess), `text` one line:
+  `Video "<title>" at 12:03`, `Film "<name>" at 1:12:40`, `(paused)`, else `Browse - focused: <card> (<n> cards visible)`.
+- Page (`phone/`): onset from the native `UtubotNative.lastOnsetAgoMs()` when the shell has it (also `ask(text, mode, meta)` with
+  `meta.onset_ago_ms`), else the page's own mark: the mic tap, the change to `recording`, or the first typed character (only for a question sent from the field, at most 60 s old and not after a 30 s pause). The answer shows
+  `About: <text>`. Also: `UtubotNative.wakePhrase()` names the wake phrase in the label; `utubotPhone.setDuck(level)` sets the volume of
+  the answer and the watch-along audio (1 restores); `UtubotNative.spoke(text)` is called with the spoken text when the page starts audio
+  (the shell's echo filter).
+- Clients: the phone and the TV app. The browser extension has no TV screen and no phone microphone: not applicable.
+
+### Phone research (addendum, 2026-12-01, UTB-646)
+
+A question about what the TV shows, answered with sources and rich blocks, for the phone page `/phone/` (and the native shell that wraps it).
+Built in `src/utubot/research.py` (pipeline, validation, queue) and `research_routes.py`. Settings in `[research]` (`docs/server.md`, "Phone research").
+All routes take a user token or browser session (a state-changing call from a session needs the CSRF header); a task of another user is 404.
+
+- `POST /v1/me/research` `{"question","mode":"auto|quick|accurate","device"?}` -> `202 {"id","mode","status":"queued"}`. `mode` defaults to `auto`:
+  quick when the question asks for speed (`be quick`, `quick`, `quickly`, `fast`, `short answer`, `briefly`, `in one line`, Turkish `hızlı`, `kısaca`;
+  any case), else accurate; the cue is removed from the question. `quick` and `accurate` are kept as asked. The returned `mode` is the one used. An
+  empty question is "What am I seeing?". The screen state of the user's latest TV (or the named `device`) is stored with the task before any work
+  (a task without a reported screen is allowed). 400 for a bad mode or a question over `question_max_chars` (1000); 404 for a device that is not
+  theirs; 429 past `max_active` (4) queued or working tasks of one user.
+- `GET /v1/me/research/{id}?after=<seq>&wait_ms=<=25000` (long poll) -> `{"id","question","mode","status":"queued|working|done|failed","error",
+  "steps":[{"seq","kind":"context|vision|search|read|write","text","at"}],"answer":{"spoken","blocks"}|null,"screen","frame_url","created_at",
+  "seconds","cached"}`. `steps` holds only the rows after `after` (seq counts from 1 per task). Held until a step after `after` exists, the task
+  finishes, or the wait ends; a finished task answers at once. `screen` is the stored snapshot (a film's stream address is removed). `frame_url`
+  is `/v1/me/research/{id}/frame` (the JPEG the vision step looked at) or null. `error` is a fixed public message. `no-store`.
+- `GET /v1/me/research?limit=<=100&before=<id>` -> `{"items":[{"id","question","mode","status","image","spoken","created_at"}]}`, newest first;
+  `image` is the first picture of the answer as an image-proxy address, or null.
+- `GET /v1/me/research/image?u=<url>` -> the picture. Served only for an `http(s)` address that appeared in this user's research results (stored
+  with the task: every candidate the writer saw and every picture of the answer); anything else is 404, so it is no open proxy. Fetched with
+  `guarded_get` (public addresses only, redirects checked, `image_timeout_s`, `image_max_bytes`), the type is judged on the first bytes (JPEG, PNG,
+  GIF, WebP; never SVG), cached in memory (`image_cache_mb`, LRU), `Cache-Control: private, max-age=image_max_age_s`.
+- `GET /v1/me/research/{id}/frame` -> the stored JPEG, 404 when there is none.
+- Answer blocks, in display order (all optional; every `url` is `http(s)`; images in `url`/`image` fields are returned as
+  `/v1/me/research/image?u=...` addresses and `source_url`/`url` of links stay the outside address):
+  `{"type":"text","markdown"}` (Markdown subset; `[n]` cites item n of the links block), `{"type":"heading","text"}`,
+  `{"type":"image","url","caption","source_url"}`, `{"type":"card","title","subtitle","image","url","facts":[[label,value]]}`,
+  `{"type":"links","items":[{"title","url","site","snippet"}]}` (the sources, numbered; at most one block), `{"type":"video","youtube_id","start_s","title"}`,
+  `{"type":"timeline","items":[{"t","label"}]}`, `{"type":"quote","text","source_url"}`, `{"type":"table","columns","rows"}`.
+  Clients render text as text (never as markup) and open `video` as a YouTube link.
+- Pipeline: context (screen state, transcript lines within `transcript_window_s` of the position, film name); vision (the frame from
+  `ScreenFrames`, accurate mode or a question like "who is this"); plan (1 query quick, up to `accurate_queries` 4); search (SearXNG
+  `format=json`, categories `general` and `images`); read (accurate: the top `read_pages` 3, main text by stdlib HTML parsing, `page_max_chars`);
+  write (one model call returning `{"spoken","blocks"}`). The answer is validated: known block types and keys only, every links `url` must be a
+  source that was found, every image `url` a listed image, every `[n]` must exist, a links block is required when sources were found. One repair
+  call names the problems; a second failure gives a single text block (tags stripped) plus the sources. Each stage appends a step.
+- Durable: the task row is written before any work, `working` tasks are queued again at start, finished ones are deleted after `keep_days`
+  (7). Cache: a finished task of the same user with the same (normalized question, video or film and `position_bucket_s` (30 s) bucket, mode) answers
+  within `cache_ttl_s` (1 h) without any model call (`cached: true`).
+- Tables `research_tasks`, `research_steps`, `research_urls` (additive, `db.py`). Clients: the phone page `/phone/` (static, sends `Origin`-checked
+  session calls); the TV app has no UI for it (it is a phone feature); the extension row is `phone-research` in the parity matrix.
+- Page bridge for the native shell (all optional): `window.UtubotNative` `speak(text)`, `stopSpeaking()`, `startVoice()`, `voiceState()`; the shell
+  calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
+  The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
+
+### Phone research: documents, sessions, server speech (addendum, 2026-12-02)
+
+- Write step output: `{"spoken","blocks","document":{"title","subtitle","hero_image","markdown"}}`. `spoken` is 2-4 lively sentences as a friendly
+  person would say them (no lists, citations or URLs). `document` is the long-form article (accurate 400-900 words, quick 120-300): a lead paragraph,
+  `##` sections, `[n]` citations into the links block, pictures only as `![caption](<listed image url>)`, no raw HTML. `hero_image` is a listed image
+  url or the word `frame`. Validation like the blocks (citations must exist, pictures only from the task, at most `document_max_chars` 12000); one
+  repair call, and when the second reply still has a bad document the document is built from the validated blocks (`document_from_blocks`).
+  The fallback answer has one too. Stored inside the answer JSON (no new column).
+- `GET /v1/me/research/{id}` adds `answer.document` (hero and Markdown pictures as `/v1/me/research/image?u=` addresses; `frame` becomes
+  `frame_url`), `mode_reason` (`toggle`, `cue:<words said>` or `default`), `session_id`, `parent_id` and `speech` (`none|pending|ready|failed`).
+  The raw question is logged in the first (context) step: `Asked: "..." . On screen: ...`.
+- Sessions: `research_sessions(id,user,subject_kind video|film|other,subject_id,subject_key,title,thumbnail,created_at,updated_at)`; a task has
+  `session_id` and `parent_id` (the task it follows up). A task joins the user's session of its subject (YouTube video id, film id); screens with no
+  subject join one `other` session per day. Tasks made before sessions existed are placed by their stored screen snapshot at start (`backfill`);
+  an empty stored question becomes "What am I seeing?".
+- `POST /v1/me/research` also takes `parent_id` (the user's own task; 404 otherwise) and `session_id` (400 when it is not the parent's session);
+  a follow-up joins its parent's session whatever the TV shows, is never answered from the cache of the same words, and its planner and writer
+  get the thread so far (`followup_depth` 4 answers: question, spoken, start of the article; at most `followup_context_chars`).
+  `202` also returns `mode_reason` and `session_id`. `session_id` without `parent_id` is 400. `utc_offset_min` (minutes east of UTC, default 0) sets the day of the `other` session.
+- `GET /v1/me/research/sessions?limit=&before=` (newest `updated_at` first; `before` is the `next` of the previous page) -> `{"next","items":[{"id","subject_kind","subject_id","title","thumbnail","count","last_question",
+  "created_at","updated_at"}]}` newest first; `GET /v1/me/research/sessions/{id}` -> the session with `tasks` as a tree (`id`, `parent_id`, `question`,
+  `mode`, `status`, `error`, `created_at`, `spoken`, `document_title`, `children`); failed and working tasks are in it. `GET /v1/me/research` still works
+  (items add `session_id`).
+- Server speech: after the answer is stored, a background job sends `spoken` sentence by sentence to `[research] tts_url` (OpenAI-compatible
+  `POST {tts_url}/audio/speech` with `{model,input,voice,response_format:"mp3",speed}`, bearer key from `tts_key_file`, one retry after
+  `tts_retry_wait_s` on 429; one request at a time) and joins the MP3 pieces without their ID3 tags and Xing/Info frames; a cached answer copies the file; a voice interrupted by a restart is made again at start; the file is kept under `<data_dir>/research-speech/<id>.mp3` and deleted with the task.
+  `GET /v1/me/research/{id}/speech` -> `audio/mpeg`, 404 until `speech` is `ready`. The service is English only. Off by default (`tts_enabled`, `tts_url` empty): the server's own config turns it on; the page then uses `UtubotNative.speak`.
+- Page: `/phone/?theme=auto|light|dark` (default auto; auto follows `prefers-color-scheme` live); routes `#/r/<id>` (document view, opened
+  automatically when a research the page started finishes) and `#/s/<id>` (session thread). The page plays the server speech with an `<audio>` element
+  (CSP `media-src 'self'`) and falls back to `UtubotNative.speak(spoken)` only when the server speech fails; a new question calls `stopSpeaking()`.
+  The document view has a follow-up input that posts with `parent_id`. Clients: phone page only; the TV app has no UI for it; extension row
+  `phone-research` in the parity matrix covers documents, sessions and speech with it.
+
+### Phone push to talk: turns and playback (addendum, 2026-12-02)
+
+- The mic is turn-based. Page views (label, mic look): `idle` "Tap the mic to ask"; `wake` (wake word on, the only ambient state) "Say R2T4 or tap the
+  mic"; `recording` "Listening... tap to send" with seconds, a level meter and a cancel control; `transcribing` "Got it, transcribing..." (mic disabled);
+  `thinking` "Thinking..." (page side, while the answer runs); `speaking` "Speaking... tap to stop". Priority: recording, transcribing, speaking, thinking, wake, idle.
+- Shell to page (all optional): `window.utubotPhone.setVoiceState(...)` as above, where `listening` now means only "wake word active" (without one the shell
+  rests in `idle`); `setVoiceLevel(level 0..1, elapsedS)` while recording; `stopPlayback()`.
+- Page to shell (feature-detected, an older shell keeps working): `UtubotNative.playbackStarted()` and `playbackEnded()` bracket every sound the page
+  plays (the answer audio, watch-along audio), once when the first source starts and once when the last stops; `UtubotNative.cancelVoice()` ends a
+  recording without sending it. The shell maps playback (and its own TTS) to `speaking`; in `speaking` it ignores audio frames (no recording, no voice
+  detector, no wake word), and `startVoice()` there only stops playback.
+- Tapping the mic while speaking: the page stops all playback (`<audio>` and `stopSpeaking()`), tells the shell, and only then calls `startVoice()`.
+- Shell `stopPlayback` call: when a tap arrives while the shell is speaking it calls `window.utubotPhone.stopPlayback()` and begins recording when
+  `playbackEnded()` arrives (after 1.5 s anyway); a shell that is told nothing for 3 minutes stops being `speaking`. The page shows `wake` only for a
+  shell that has `playbackStarted` (an older shell says `listening` without a wake word). The watch-along view has the same mic and label.
+- The page never starts a sound while the user records or waits for the transcript: an answer's voice or a watch-along remark that becomes ready is held
+  and played after the turn; after 30 s of waiting it stays text only.
 
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
 
@@ -1646,6 +1802,63 @@ read from the archive first and download only when the media is missing, so a vi
   kind). With no `kind` it removes every kind but the media archive; `kind=archive` removes the archived media, as the archive delete
   above.
 - `GET /v1/admin/status` also carries `"archive":{"files","usage_bytes","quota_bytes","state"}`.
+
+### Watch along (version 1, 2026-12-02, UTB-651/652)
+
+A persona watches a YouTube video with the viewer, from the screen state the TV sends (`POST /v1/device/screen`). Off until
+`[watchalong] enabled`; `features.watchalong` of `GET /v1/me` says so, and every route below answers 404 while it is off. Plan:
+`ai/WATCH_ALONG_PLAN.md` (checkpoints 1 and 2, with checkpoint 0's cache probe built into the product).
+
+- **Spoiler rule.** Every stored note (`context_items`: caption, scene, digest, fact, key_moment) carries `knows_until_s`. Only
+  `ContextStore.visible(subject, seen_until_s, skipped)` returns text for a prompt, an answer or a remark, and only rows with
+  `knows_until_s <= seen_until_s`. `seen_until_s` is the highest playhead reached while playing (the TV's last position plus the
+  time since, at most `extrapolate_max_s`); a forward seek of more than `seek_jump_s` marks the skipped part, which is left out. The
+  one look ahead is caption *timings* (numbers) to find a gap for speech. Research a remark starts reads no transcript past the position
+  (`research_tasks.no_future`) and never shares a cached answer. `tests/test_wa_no_spoiler.py` checks this and greps for other readers.
+- **Personas** (`personas`, `persona_versions`): `GET/POST /v1/me/personas`, `GET/PUT/DELETE /v1/me/personas/{id|slug}`,
+  `GET .../versions`, `POST .../versions/{n}/restore`. Fields: `name`, `category`, `description`, `system_prompt`, `traits`
+  (`humor`, `skepticism`, `warmth`, `formality` 0-100; `expertise`, `catchphrases` lists), `voice_id` (a built-in voice), `research`
+  (`per_hour`, `fact_check`), `talkativeness` 0-100, `cooldown_s`, `language`, `depth` (`""`, `listen`, `glance`; `follow` and
+  `next_to_me` are refused until a later version), `strategy` (`""`, `auto`, `prewatch`, `live`), `frame_s`, `roles` (`watcher`, `planner`,
+  `talker` aliases). Every change is a new version; restore appends the earlier body. Three ready personas (mira, gus, pip) exist per user.
+  `GET /v1/me/voices` lists the built-in voices (`[watchalong] voices`) and whether the server speaks.
+- **Session**: `POST /v1/me/watch {"persona","device"?,"depth"?,"strategy"?,"frame_s"?}` starts (one per user; a second ends the first),
+  `PUT` `{"state":"watching"|"quiet","quiet_s"?,"talk":"more"|"less","depth","strategy","frame_s"}`, `DELETE` stops, `GET` returns the session
+  (state, video and position, `seen_until_s`, `skipped`, `depth` {setting, effective, note, frame_s}, `strategy` {setting, used, why},
+  `prewatch` progress, `budget`, `busy_s`, `gate`), the user's settings and the budget. A session follows the TV's video; a restart keeps it. A TV state older than three report intervals (`tv_report_s` x `tv_stale_reports`, not while
+  paused) counts as no TV, and a session whose page has not asked for events for `poll_idle_end_s` ends (the page also ends it on `pagehide`). Quiet drops
+  waiting remarks and starts no research; only answers still come.
+- **Remarks.** Gate (quiet, paused, cooldown, interval, nothing new, budget, busy) then one talker decision `{"interest","say","note",
+  "research","fact_check"}` (one repair). It speaks when `interest >= threshold`, linear from 0.95 (talkativeness 0) to 0.35 (100), moved by
+  More/Less (15 each) and by `bad`/`late` feedback. A weaker remark is stored `dropped` (shown under "Held back"). A remark is placed in a
+  gap between spoken lines (`state: scheduled`, then `released`), as `text` when there is no gap or no timings, `dropped` (`late`) when its
+  gap passes. Voice: `[research] tts_*` behind a `VoiceEngine`; a remark waits `speech_wait_s` for its audio.
+- `GET /v1/me/watch/events?after=<seq>&have=<rev>&wait_ms=` (long poll): `{"rev","items","last","session"}`; an item has `id`, `seq`, `kind`
+  (`remark`, `answer`, `research`, `question`, `note`), `role`, `text`, `state`, `drop_reason`, `position_s`, `interest`, `speech`
+  (`none|pending|ready|failed`), `research_task_id`, `reply_to`, `feedback`. Audio: `GET /v1/me/watch/utterances/{id}/speech` (MP3).
+  `PUT /v1/me/watch/utterances/{id} {"feedback":"good|bad|late"}`.
+- `POST /v1/me/watch/ask {"text","source":"voice"|"text"}` -> 202 `{"id","command"}`: a short control phrase ("quiet", "more", "less") is applied at
+  once without a model call; any other text is answered with one model call from what the persona already knows (the append-only prefix
+  or the stored notes), no transcript fetch, frame or search first; the answer is an event, and a needed web check follows as a second one.
+- **Strategies.** `live`: an append-only prompt prefix (system, log of notes in arrival order, then a boundary and the changing tail), so a
+  model that remembers prompts reads only new lines; an epoch rewrites it once when it passes `prefix_max_tokens`. `prewatch`: a background
+  job per video (captions, the scene analysis a Watched cut already stored, a digest per `digest_chunk_s` from the playhead forward, resumable,
+  lead `prewatch_lead_s` until `prewatch_commit_s` of viewing). `auto` reads the stored probe of the talker alias (`alias_probes`): `live` when it
+  caches prompts and answers within `live_ttft_ms`, else `prewatch`; `POST /v1/me/watch/probe` (202) measures it (three one-token calls).
+- **Engines.** Roles `watcher` (feature `watch_vision`), `planner` (`watch_plan`), `talker` (`watch_talk`). Resolution: session override, persona
+  `roles`, the admin's per-feature alias, `[watchalong.roles]`; `[watchalong] provider` gives bare aliases their own provider (their own gateway
+  client token). `GET /v1/me/watch/roles` shows per role alias, class, calls, median, p90, first token, queue wait, cache share, tokens and cost
+  this hour; `PUT /v1/me/watch/roles/{role} {"alias","scope":"session|persona|server","confirm":true}` switches it for the next call (`server` needs an
+  admin; an empty alias resets; without `confirm: true` the server answers 400). Local engines only: a `cloud` class or `:cloud-fallback` alias is
+  refused with 403 and no fallback is ever configured. Every call is checked again in the engine, whatever stored the alias (a persona's
+  `roles` are checked when saved or restored too); an alias a session or persona names must be listed by the gateway (400 if not).
+- **Background and budget.** Every call runs in the background class except the answer to a question. `engine_s_per_hour` (600, per user, settable
+  with `GET/PUT /v1/me/watch/settings`) is shared by role (`[watchalong.shares]`): pre-watch stops first, then pictures drop to `listen`, then
+  remarks stop; questions always pass. A busy answer or a queue wait over `busy_queue_ms` pauses background work for `busy_pause_s`; there is
+  no retry on another engine. The model client gains `stream_complete` (time to first token, queue wait, `cached_tokens`).
+- Tables (additive): `personas`, `persona_versions`, `room_sessions`, `context_items`, `prewatch_jobs`, `utterances`, `role_calls`, `alias_probes`,
+  `watch_settings`; `research_tasks` gains `no_future` and `background`.
+- Configuration changes are explicit actions (the form's Save, the Switch confirmation, PUTs); no model call changes a setting.
 
 ### Feature models (admin only)
 

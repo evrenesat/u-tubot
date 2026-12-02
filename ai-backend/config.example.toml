@@ -271,7 +271,14 @@ max_tokens = 2000
 
 # [screens]                       # what the TV shows: state, frame and asks about it
 # max_state_bytes = 32768         # one state report, refused past this size
-# history_keep = 50               # states kept per device for history
+# history_keep_s = 7200           # screen history kept per device by age ...
+# history_keep_bytes = 8388608    # ... and by bytes (full rows, never by count)
+# heartbeat_s = 60.0             # a state is not moved on past its last report plus this
+# same_change_s = 0.5             # rows within this of one change time are one stretch (heartbeats)
+# prune_interval_s = 600.0        # the history is pruned by age at start and this often
+# stale_s = 150.0                 # a state older than this at the asked moment is marked stale
+# resolve_slack_s = 0.75          # a change just after the asked moment still counts
+# one_way_delay_s = 0.05          # phone-to-server delay taken off an onset
 # long_poll_max_ms = 25000
 # frame_width = 1280              # a frame grabbed from a video or film
 # frame_max_age_s = 5
@@ -288,6 +295,80 @@ max_tokens = 2000
 # ask_keep_days = 7
 # ask_max_chars = 4000            # an answer is cut to this
 # ask_max_question_chars = 1000
+
+# [watchalong]                     # a persona watches a YouTube video with the viewer (phone page `/phone/#/w`); off until enabled
+# enabled = false
+# provider = ""                    # a [llm.providers.<name>] of its own: watch along then has its own gateway client token
+# engine_s_per_hour = 600          # engine time per viewer and hour; pre-watch stops first, then pictures, then remarks (questions always pass)
+# glance_frame_s = 30              # one picture about every this many seconds of watching
+# cooldown_s = 90                  # default pause between two remarks (a persona's own value wins)
+# live_ttft_ms = 4000              # automatic strategy: live only when the talker answers within this on a warm prefix
+# busy_queue_ms = 8000             # a longer queue wait, or a busy answer, pauses background work for busy_pause_s
+# [watchalong.roles]               # model aliases, local engines only; a bare name runs on `provider`
+# watcher = "watch-vision"
+# planner = "watch-plan"
+# talker = "watch-talk"
+# [watchalong.shares]              # each role's share of engine_s_per_hour
+# watcher = 0.35
+# planner = 0.25
+# talker = 0.40
+
+# [research]                      # phone research: questions about what the TV shows, answered with sources and rich blocks
+# search_url = "http://searxng.example:8080/search"   # SearXNG JSON endpoint (placeholder); empty: no web search, answers use the screen context; this host is allowed at a private address
+# search_timeout_s = 15.0
+# search_max_bytes = 1048576
+# search_results = 6              # web results kept per query
+# search_images = 6               # image results kept per query (0 turns images off)
+# quick_queries = 1               # search queries per question, quick and accurate
+# accurate_queries = 4
+# read_pages = 3                  # accurate mode reads this many of the top pages (0 = snippets only)
+# read_concurrency = 3
+# page_timeout_s = 10.0
+# page_max_bytes = 1048576
+# page_max_chars = 4000           # page text given to the writer, per page
+# page_max_redirects = 3
+# image_timeout_s = 10.0
+# image_max_bytes = 5242880
+# image_cache_mb = 64
+# image_max_age_s = 3600
+# quick_model = ""                # alias for the quick write; empty = the [llm.summary] model
+# accurate_model = ""             # alias for the accurate write; empty = the [llm.answer] model
+# plan_model = ""                 # alias that writes the search queries; empty = the [llm.summary] model
+# vision_model = ""               # alias that describes the frame; empty = [llm.cuts_vision] when set, else [llm.summary]
+# plan_max_tokens = 400
+# vision_max_tokens = 500
+# write_max_tokens = 6000
+# transcript_window_s = 90        # transcript lines this far either side of the position go into the context
+# transcript_max_chars = 3000
+# context_max_chars = 6000
+# cache_ttl_s = 3600              # same question + screen position bucket + mode is answered from the cache for this long
+# position_bucket_s = 30
+# timeout_s = 240.0               # one question fails past this; every one left working is queued again at start
+# workers = 2
+# max_active = 4                  # queued and working questions one user may have
+# keep_days = 7
+# question_max_chars = 1000
+# long_poll_max_ms = 25000
+# history_max = 100
+# spoken_max_chars = 400
+# text_max_chars = 3000
+# blocks_max = 14
+# items_max = 10
+# table_rows_max = 20
+# document_max_chars = 12000
+# document_subtitle_max_chars = 300
+# followup_depth = 4              # answers of the thread given to the writer of a follow-up
+# followup_context_chars = 3000
+# tts_enabled = false             # set true with tts_url; until then the page uses the phone's own voice. The spoken answer is made on the server (GET /v1/me/research/{id}/speech)
+# tts_url = "http://tts.example:8789/v1"   # OpenAI-compatible POST /audio/speech; English only; 429 = busy
+# tts_model = "kitten-tts-nano-0.8-int8"
+# tts_voice = "Jasper"            # Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo
+# tts_key_file = "/etc/utubot/tts.key"   # bearer key, read at each use
+# tts_speed = 1.0
+# tts_timeout_s = 30.0
+# tts_retry_wait_s = 2.0
+# tts_sentence_max_chars = 400
+# tts_max_chars = 2000
 
 # [films]
 # subtitles_url = "https://opensubtitles-v3.strem.io"

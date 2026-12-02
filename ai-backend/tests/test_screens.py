@@ -53,14 +53,14 @@ class Grabs:
         monkeypatch.setattr(screens, "grab_frame", self.grab)
         monkeypatch.setattr(screens, "youtube_stream", self.stream)
 
-    def grab(self, source, position_s, width, timeout_s, *, local=False):
+    def grab(self, source, position_s, width, timeout_s, *, local=False, headers=None):
         self.frames.append((source, position_s))
         self.local.append(local)
         return JPEG
 
     def stream(self, cfg, video_id):
         self.streams.append(video_id)
-        return "https://stream.example/video.mp4"
+        return screens.StreamSource("https://stream.example/video.mp4", {})
 
 
 @pytest.fixture(autouse=True)
@@ -155,13 +155,12 @@ async def test_a_tv_state_is_limited_in_size(env):
     assert (await client.post("/v1/device/screen", json={"screen": "browse"})).status_code == 204
 
 
-async def test_history_keeps_the_last_states_per_device(env):
+async def test_history_keeps_full_rows_per_device(env):
     device_id, client = await tv(env)
-    env.cfg.screens.history_keep = 3
     for n in range(5):
         await client.post("/v1/device/screen", json={"screen": "browse", "query": str(n)})
     history = env.svc.screens.history(device_id, 10)
-    assert [h["state"]["query"] for h in history] == ["4", "3", "2"]
+    assert [h["state"]["query"] for h in history] == ["4", "3", "2", "1", "0"]
     assert env.svc.db.one("SELECT COUNT(*) n FROM screen_state")["n"] == 1
 
 
@@ -460,7 +459,11 @@ async def test_concurrent_misses_share_one_grab_and_grabs_are_capped(env, monkey
 
     _, client = await tv(env)
     await client.post("/v1/device/screen", json=PLAYER)
-    monkeypatch.setattr(screens, "youtube_stream", lambda cfg, vid: "https://s.example/v.mp4")
+    monkeypatch.setattr(
+        screens,
+        "youtube_stream",
+        lambda cfg, vid: screens.StreamSource("https://s.example/v.mp4", {}),
+    )
     lock = threading.Lock()
     state = {"runs": 0, "now": 0, "peak": 0}
 
@@ -506,9 +509,9 @@ async def test_the_youtube_gate_is_held_only_for_the_stream_lookup(env, monkeypa
 
     def stream(cfg, video_id):
         seen["lookup_in_gate"] = inside["gate"]
-        return "https://s.example/v.mp4"
+        return screens.StreamSource("https://s.example/v.mp4", {})
 
-    def grab(source, position_s, width, timeout_s, *, local=False):
+    def grab(source, position_s, width, timeout_s, *, local=False, headers=None):
         seen["grab_in_gate"] = inside["gate"]
         return JPEG
 
@@ -965,3 +968,61 @@ async def test_a_frame_waiting_on_the_slot_gets_a_fresh_download_when_the_first_
     results = await asyncio.gather(first, second, return_exceptions=True)
     assert isinstance(results[0], screens.FrameUnavailable)
     assert results[1] == JPEG and len(calls) == 2
+
+
+def test_ffmpeg_gets_the_stream_headers_before_the_input(monkeypatch):
+    seen = []
+    monkeypatch.setattr(screens.ffmpeg, "run", lambda args, **kw: seen.append(args))
+    with pytest.raises(screens.FrameUnavailable):
+        screens.grab_frame("src", 1.0, 320, 5.0, headers={"User-Agent": "ua", "Accept": "*/*"})
+    args = seen[-1]
+    assert args[args.index("-headers") + 1] == "User-Agent: ua\r\nAccept: */*\r\n"
+    assert args.index("-headers") < args.index("-i")
+    with pytest.raises(screens.FrameUnavailable):
+        screens.grab_frame("src", 1.0, 320, 5.0)
+    assert "-headers" not in seen[-1]
+
+
+def test_the_youtube_lookup_asks_for_a_single_video_format_and_keeps_its_headers(cfg, monkeypatch):
+    seen = {}
+
+    class FakeYdl:
+        def __init__(self, opts):
+            seen["format"] = opts["format"]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+        def extract_info(self, url, download):
+            return {
+                "url": "https://s.example/v.mp4",
+                "http_headers": {"User-Agent": "ua", "Bad": "x\r\ny"},
+            }
+
+    monkeypatch.setattr(screens.yt_dlp, "YoutubeDL", FakeYdl)
+    source = screens.youtube_stream(cfg, "abcdefghijk")
+    assert seen["format"] == screens.YOUTUBE_FORMAT == "bv*[height<=720]/bv*/b"
+    assert source == screens.StreamSource("https://s.example/v.mp4", {"User-Agent": "ua"})
+
+
+async def test_the_stream_headers_reach_the_grab(env, monkeypatch):
+    got = []
+    monkeypatch.setattr(
+        screens,
+        "youtube_stream",
+        lambda cfg, vid: screens.StreamSource("https://s.example/v.mp4", {"User-Agent": "ua"}),
+    )
+    monkeypatch.setattr(
+        screens,
+        "grab_frame",
+        lambda source, pos, width, timeout, *, local=False, headers=None: (
+            got.append(headers) or JPEG
+        ),
+    )
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+    assert (await env.client.get("/v1/me/screen/frame")).status_code == 200
+    assert got == [{"User-Agent": "ua"}]

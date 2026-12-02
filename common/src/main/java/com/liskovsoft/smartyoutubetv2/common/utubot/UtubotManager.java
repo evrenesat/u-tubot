@@ -53,7 +53,6 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     public static final int INSIGHT_WAIT_MS = 20_000;
     public static final int SUMMARY_WAIT_MS = 20_000;
     public static final int MAX_POLLS = 6;
-    private static final int MAX_SUMMARY_CACHE = 100;
     private static final int MAX_CAPTIONS_CACHE = 30;
     private static final int MAX_CUTS_CACHE = 200;
     @SuppressLint("StaticFieldLeak")
@@ -66,12 +65,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
      * flight is not stored after it (it would bring back what was just dropped). Guarded by {@code mSummaries}.
      */
     private long mSummaryGeneration;
-    private final Map<String, Summary> mSummaries = new LinkedHashMap<String, Summary>() {
-        @Override
-        protected boolean removeEldestEntry(Entry<String, Summary> eldest) {
-            return size() > MAX_SUMMARY_CACHE;
-        }
-    };
+    private final SummaryCache mSummaries = new SummaryCache(SummaryCache.MAX_ENTRIES);
     private final Map<String, Captions> mCaptions = new LinkedHashMap<String, Captions>() {
         @Override
         protected boolean removeEldestEntry(Entry<String, Captions> eldest) {
@@ -392,6 +386,14 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     }
 
     /**
+     * The user's settings version moved on the server (any setting: the summary model or language, a prompt, and others): a kept summary
+     * may be the answer to the old settings, so the summaries are asked again. Over-eviction is safe.
+     */
+    public void onSettingsVersionChanged() {
+        forgetSummaries();
+    }
+
+    /**
      * The default prompt or the prompt sets changed: no summary of before is the answer to the same request anymore. The generation
      * moves in the same step, so a request that is already in flight does not store its old prompt's answer after the clear.
      */
@@ -524,18 +526,16 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     @Override
     public Observable<Summary> summaryObserve(Video video, @Nullable String promptKey) {
         VideoMeta meta = UtubotMeta.from(video);
-        String cacheKey = summaryKey(video.videoId, promptKey);
         Summary cached = getCachedSummary(video.videoId, promptKey);
 
         if (cached != null) {
             return Observable.just(cached);
         }
 
-        return cancellable(client -> pollSummary(client, video.videoId, promptKey, meta, cacheKey));
+        return cancellable(client -> pollSummary(client, video.videoId, promptKey, meta));
     }
 
-    private Summary pollSummary(UtubotClient client, String videoId, @Nullable String promptKey, @Nullable VideoMeta meta, String cacheKey)
-            throws IOException {
+    private Summary pollSummary(UtubotClient client, String videoId, @Nullable String promptKey, @Nullable VideoMeta meta) throws IOException {
         // What was asked before a prompt change or a switch belongs to the old request: its answer is shown, but not kept again
         long generation;
 
@@ -549,7 +549,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
                     Summary stored = mDisk.getSummary(videoId, promptKey);
 
                     if (stored != null) {
-                        mSummaries.put(cacheKey, stored);
+                        mSummaries.put(videoId, promptKey, stored);
                         return stored;
                     }
                 }
@@ -567,7 +567,7 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
             synchronized (mSummaries) {
                 // The caches the request started on were cleared while it waited: the text is the answer to the old prompt
                 if (generation == mSummaryGeneration) {
-                    mSummaries.put(cacheKey, summary);
+                    mSummaries.put(videoId, promptKey, summary);
 
                     if (mDiskScope != null) {
                         mDisk.putSummary(promptKey, summary);
@@ -591,6 +591,11 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     @Override
     public Observable<Boolean> forgetFailuresObserve(String videoId) {
         return cancellable(client -> {
+            // The Retry asks the answer again: the ready one kept for this video is not the answer to ask for
+            synchronized (mSummaries) {
+                mSummaries.removeVideo(videoId);
+            }
+
             client.forgetFailures(videoId);
             return true;
         });
@@ -602,14 +607,20 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
     }
 
     @Nullable
+    @Override
     public Summary getCachedSummary(String videoId, @Nullable String promptKey) {
         synchronized (mSummaries) {
-            return mSummaries.get(summaryKey(videoId, promptKey));
+            return mSummaries.get(videoId, promptKey);
         }
     }
 
-    private static String summaryKey(String videoId, @Nullable String promptKey) {
-        return videoId + "|" + (promptKey != null ? promptKey : "");
+    /**
+     * The prompt list of the session, when it is already loaded: the panel draws it at once
+     */
+    @Nullable
+    @Override
+    public synchronized PromptList getCachedPrompts() {
+        return mPrompts;
     }
 
     /**

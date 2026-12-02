@@ -43,6 +43,8 @@
     <string name="utubot_auto_scroll">Reading pace</string>
     <string name="utubot_auto_scroll_value">%s px/s</string>
     <string name="utubot_browse_refresh">Browse refresh</string>
+    <string name="utubot_screen_share">Share what\'s on screen with my phone</string>
+    <string name="utubot_screen_share_desc">The phone app and the web page can see what this TV shows: the screen, the focused card and the playing video.</string>
     <string name="utubot_update_checks">Check for u·tubot updates</string>
     <string name="utubot_update_checks_desc">Also on the web Settings page. Off: the app only looks when you choose Check for updates</string>
     <string name="utubot_secret_offer_token">Keep this Real-Debrid token on your server so your other TVs get it?</string>

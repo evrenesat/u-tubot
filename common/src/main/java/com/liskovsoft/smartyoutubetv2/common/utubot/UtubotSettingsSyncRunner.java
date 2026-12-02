@@ -82,6 +82,7 @@ public final class UtubotSettingsSyncRunner {
             }
         }, System::currentTimeMillis, AppInfoHelpers.getAppVersionName(mContext));
         mSync.setChannelListener(code -> mMain.post(() -> UtubotUpdates.onChannelAnnounced(mContext, code)));
+        mSync.setPolicyListener(() -> UtubotManager.instance(mContext).onSettingsVersionChanged());
         mSettings.setChangeListener(pref -> {
             mSync.onLocalChange(pref);
             requestSoon(CHANGE_DELAY_MS);
@@ -262,6 +263,8 @@ public final class UtubotSettingsSyncRunner {
                 return R.string.utubot_development_mode;
             case "browse.refresh_minutes":
                 return R.string.utubot_browse_refresh;
+            case "screen.share":
+                return R.string.utubot_screen_share;
             default:
                 return 0;
         }

@@ -8,6 +8,7 @@ import { clearSessionCaches, createCache, cutSessionId, MAX_CAPTIONS, MAX_SUMMAR
 import { readSettings, writeSettings, applySetupDefaults, NETWORK_SLACK_MS, MAX_WAIT_MS } from "./settings.js";
 import { SetupError, MAX_SETUP_BYTES, parseSetup, requireUrl, originOf } from "./setup.js";
 import { checkMessage } from "../shared/messages.js";
+import { isReadySummary } from "../shared/models.js";
 
 const KEYS = {
   backend: "utubot.backend",
@@ -20,6 +21,7 @@ const KEYS = {
 
 const SUMMARY_WAIT_MS = 20000;
 const CUT_WAIT_MS = 10000;
+const SETTINGS_CHECK_MS = 60000;
 
 function connectionFrom(values) {
   return {
@@ -32,6 +34,42 @@ function connectionFrom(values) {
 export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionBase, isTest = false }) {
   async function connection() {
     return connectionFrom(await storage.local.get([KEYS.backend, KEYS.token, KEYS.user]));
+  }
+
+  /**
+   * The user's settings changed on the server (the summary model or language, or a prompt): a summary kept under the old
+   * settings is asked again. The settings version is read at most once per SETTINGS_CHECK_MS, on a summary request (a hit
+   * or a miss), so a re-focus within that window makes no backend call. A failed read keeps the cache: the miss goes on to the backend.
+   */
+  async function forgetSummariesOnSettingsChange(client) {
+    const policy = createCache(storage, "summaryPolicy", 1);
+    const state = (await policy.get("settings")) ?? {};
+
+    if (state.checkedAt !== undefined && Date.now() - state.checkedAt < SETTINGS_CHECK_MS) {
+      return;
+    }
+
+    let version;
+
+    try {
+      version = (await client.me()).settingsVersion;
+    } catch {
+      return;
+    }
+
+    if (state.version !== version) {
+      await createCache(storage, "summaries", MAX_SUMMARIES).clear();
+    }
+
+    await policy.set("settings", { version, checkedAt: Date.now() });
+  }
+
+  async function forgetSummariesAfter(answer) {
+    try {
+      return await answer;
+    } finally {
+      await createCache(storage, "summaries", MAX_SUMMARIES).clear();
+    }
   }
 
   async function clientFor(connectionValues) {
@@ -140,13 +178,13 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
         return (await clientFor(await connection())).prompts();
 
       case "prompts.import":
-        return (await clientFor(await connection())).importPrompts(payload.url);
+        return forgetSummariesAfter((await clientFor(await connection())).importPrompts(payload.url));
 
       case "prompts.refresh":
-        return (await clientFor(await connection())).refreshPrompts();
+        return forgetSummariesAfter((await clientFor(await connection())).refreshPrompts());
 
       case "prompts.default":
-        return (await clientFor(await connection())).setDefaultPrompt(payload.key);
+        return forgetSummariesAfter((await clientFor(await connection())).setDefaultPrompt(payload.key));
 
       case "settings.read":
         return readSettings(storage);
@@ -183,7 +221,18 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
         const client = await clientFor(await connection());
         const cache = createCache(storage, "summaries", MAX_SUMMARIES);
         const key = `${payload.video_id}|${payload.prompt ?? ""}`;
-        const cached = await cache.get(key);
+
+        // The user's Retry: the summaries of the video are asked again, not answered from the cache
+        if (payload.retry === true) {
+          await cache.deleteWhere((entryKey) => entryKey.startsWith(`${payload.video_id}|`));
+        }
+
+        // The user's settings changed on the server (the summary model, language or a prompt): a summary kept under the old
+        // settings is asked again. Consult the throttled settings version before drawing a cached answer, so a re-focus after a
+        // change does not serve stale text. The read is at most once per SETTINGS_CHECK_MS (a re-focus inside that window makes no
+        // backend call); a version move clears the cache, so the entry below is re-read.
+        await forgetSummariesOnSettingsChange(client);
+        const cached = payload.retry === true ? null : await cache.get(key);
 
         if (cached?.status === "ready") {
           return cached;
@@ -191,7 +240,9 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
         const answer = await client.summary(payload.video_id, payload.prompt, payload.meta, payload.wait_ms ?? SUMMARY_WAIT_MS);
 
-        if (answer.status === "ready") {
+        // Store only what the TV keeps: a ready answer that is not a transcript state. The TV's SummaryCache rejects a ready
+        // answer that carries a transient transcript_status, so both clients cache the same set.
+        if (isReadySummary(answer)) {
           await cache.set(key, answer);
         }
 

@@ -338,6 +338,20 @@ public class UtubotSettingsSyncTest {
     }
 
     @Test
+    public void aSettingsVersionMoveTellsThePolicyListenerOnceAndAnUnchangedVersionDoesNot() {
+        syncFirst();
+        AtomicInteger heard = new AtomicInteger();
+        mSync.setPolicyListener(heard::incrementAndGet);
+
+        mServer.version += 10;
+        assertEquals(UtubotSettingsSync.Status.SYNCED, mSync.syncOnce());
+        assertEquals(1, heard.get());
+
+        mSync.syncOnce();
+        assertEquals(1, heard.get());
+    }
+
+    @Test
     public void anUnchangedServerCostsOneSmallGet() {
         syncFirst();
         int posts = mServer.posts.size();
@@ -588,9 +602,9 @@ public class UtubotSettingsSyncTest {
         JSONObject post = mServer.posts.get(posts);
         assertTrue(post.optBoolean("initial"));
         assertEquals(1, post.optInt("from_schema"));
-        assertEquals(2, post.optInt("schema_version"));
+        assertEquals(UtubotSettingsSync.SCHEMA_VERSION, post.optInt("schema_version"));
         JSONArray changes = post.optJSONArray("changes");
-        assertEquals(7, changes.length());
+        assertEquals(8, changes.length());
 
         for (int i = 0; i < changes.length(); i++) {
             JSONObject change = changes.optJSONObject(i);
@@ -599,7 +613,7 @@ public class UtubotSettingsSyncTest {
             assertEquals(change.optString("key"), set, change.optBoolean("user_set"));
         }
 
-        assertEquals(2, mState.getInt("migrated_schema", 0));
+        assertEquals(UtubotSettingsSync.SCHEMA_VERSION, mState.getInt("migrated_schema", 0));
         assertEquals("360", mCopy.getString("pre.update_interval_minutes", null));
         // It happens once
         int after = mServer.posts.size();

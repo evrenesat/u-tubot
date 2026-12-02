@@ -139,6 +139,24 @@ def block_youtube(violations: list[str] | None = None):
 
 
 @pytest.fixture(autouse=True)
+def no_research_network(monkeypatch):
+    """Research reaches a search engine, pages and pictures: a test that does not set its own mock gets a refusing one."""
+    from utubot.research import ResearchService
+
+    original = ResearchService.__init__
+
+    async def nowhere(host, port):
+        return ["93.184.216.34"]
+
+    def init(self, *args, **kwargs):
+        kwargs.setdefault("transport", httpx.MockTransport(lambda request: httpx.Response(503)))
+        kwargs.setdefault("resolver", nowhere)
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ResearchService, "__init__", init)
+
+
+@pytest.fixture(autouse=True)
 def no_youtube(request):
     violations = fresh_violations()
     if request.node.get_closest_marker(YOUTUBE_FIXTURE_MARK):

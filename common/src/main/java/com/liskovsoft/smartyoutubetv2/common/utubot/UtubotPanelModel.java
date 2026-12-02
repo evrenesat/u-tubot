@@ -184,6 +184,18 @@ public class UtubotPanelModel {
 
         Observable<Summary> summaryObserve(Video video, @Nullable String promptKey);
 
+        /** A ready summary the session already holds: it is drawn without a request or a loading state */
+        @Nullable
+        default Summary getCachedSummary(String videoId, @Nullable String promptKey) {
+            return null;
+        }
+
+        /** The prompt list the session already holds, drawn without a request */
+        @Nullable
+        default PromptList getCachedPrompts() {
+            return null;
+        }
+
         /** Starts the background transcription of a video without captions */
         Observable<Transcript> transcribeObserve(Video video);
 
@@ -252,6 +264,12 @@ public class UtubotPanelModel {
      */
     public void waitFor(Video video) {
         if (video == null || video.videoId == null) {
+            return;
+        }
+
+        // A Glance the session already holds is drawn at once: no request, no wait
+        if (mMode == Mode.PANEL && mSource.getCachedPrompts() != null && mSource.getCachedSummary(video.videoId, requestKey()) != null) {
+            show(video);
             return;
         }
 
@@ -388,6 +406,13 @@ public class UtubotPanelModel {
     }
 
     private void loadPrompts() {
+        PromptList cached = mSource.getCachedPrompts();
+
+        if (cached != null) {
+            onPrompts(cached);
+            return;
+        }
+
         long token = mGeneration.begin();
         publish(Phase.LOADING, null, null, null);
         mActions.add(mSource.promptsObserve(false)
@@ -431,9 +456,16 @@ public class UtubotPanelModel {
     private void loadSummary(@Nullable String key) {
         Video video = mVideo;
         long token = mGeneration.begin();
+        Summary cached = mSource.getCachedSummary(video.videoId, key);
 
         mActions.clear();
         removeTimers();
+
+        if (cached != null) {
+            onSummary(token, cached);
+            return;
+        }
+
         publish(Phase.LOADING, null, null, null);
         mActions.add(mSource.summaryObserve(video, key)
                 .observeOn(mUiScheduler)

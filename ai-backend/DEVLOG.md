@@ -1,3 +1,82 @@
+## 2026-12-02 (F1a: answers use the screen at speech start)
+
+- Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
+  (old rows backfilled). `ScreenStore.state_at` resolves the screen at a server time (slack 0.75 s, `exact`/`stale`/`latest`/`none`, position moved on by `speed`).
+  Research, screen asks and watch-along accept `onset_ago_ms` (`onset_source`); the task stores the resolved snapshot with `_onset`, `onset_at`, `onset_source`; the view
+  and the session tree gain `about`. TV timing is elapsed offsets only (`changed_ago_ms`, `sampled_ago_ms`); `speed` and `away` are validated.
+- TV: the reporter forces a send 3 s after the first unsent change, reports `changed_ago_ms`, `sampled_ago_ms`, `speed`, `away`, and heartbeats on every screen (30 s player, 60 s idle).
+- Page: `onset.js` (native onset, mic tap, change to recording, first typed character), the About line, wake label from `wakePhrase()`, `setDuck`, `UtubotNative.spoke`.
+- Review fixes: ages over 10 min are clamped (server) and capped (TV); the heartbeat nearest the moment is used and a stale state is not moved past last report + 60 s; `away` waits 1 s and keeps the player's facts, no heartbeat while away; `snapshot_of` retry; typed onset capped at 60 s; history pruned at start and every 10 min. Deploy the server first.
+- Tests: `tests/test_screen_onset.py`, `tests/js/onset.test.mjs`, TV reporter, state, share and player tests. The menu walker (F1b) and `lastOnsetAgoMs` in the phone shell are not here.
+
+## 2026-12-02 (phone turns: review fixes)
+
+- One mic control for the ask bar and the watch view (`voiceui.js`), the live text changes only with the turn; audio counts as playing from the `play()` call;
+  a tap stops all sound first; recording or transcribing pauses sound and keeps waiting remarks; the manual play buttons wait for the turn; the wake view needs a shell with the playback calls.
+
+## 2026-12-02 (phone: clear push-to-talk turns, never record playback)
+
+- Owner report: the mic always said Listening and the phone recorded its own voice. Cause: the page played the server voice in the WebView while the native loop
+  did not know, a tap during playback recorded over it, and the loop went back to Listening with no wake word.
+- Page: turn views (`logic.js`: `turnView`, `micAction`, `userHasTurn`, `heldSpeechPlan`), label, timer, level meter and cancel on the ask bar, mic states in `phone.css`;
+  `bridge.js` playback tracker tells the shell `playbackStarted/Ended`; answer voice and watch-along remarks are held while the user records or waits for the transcript.
+- Tests: `tests/js/turns.test.mjs`, a hold test in `tests/js/watchalong.test.mjs`. Contract: "Phone push to talk" addendum.
+
+## 2026-12-02 (watch along review fixes)
+
+- Engine vets every alias (cloud never, unlisted never from a session or persona); persona roles checked on save and restore; model switch needs `confirm: true`.
+- Quiet holds in flight; stale TV states and idle pages end a session; probe back-off; watched intervals (`watched.py`) replace the highest-point rule, so a peek ahead
+  neither blinds the persona nor hides what is watched later; prune covers role calls, sessions and stale pre-watch jobs with their notes.
+- Budget-used answers, a total call deadline in `stream_complete`, a late dialogue-gap check after waiting for a voice.
+- `[research] search_url` has no personal default; empty means no web search and a clear step line.
+
+## 2026-12-02 (watch along, version 1)
+
+- New package `watchalong/` (config `[watchalong]`, flag `features.watchalong`, default off). Live strategy with an append-only prefix and epochs, pre-watch
+  (transcript, cached Watched-cut scenes, digests from the playhead forward, resumable), the cache probe and the automatic choice, personas with versions
+  (three ready ones), roles with per-call numbers, an hourly budget with role shares and a busy back-off, remarks with gate, threshold, gap schedule and server
+  speech, questions answered from the warm context, research and fact-check remarks (`research_tasks.no_future`, `background`).
+- Spoiler rule: `ContextStore.visible` is the only reader of `context_items` (a test greps for others); forward seeks mark skipped parts.
+- `LLMClient.stream_complete` (time to first token, queue wait, cached tokens) and `list_model_classes`; no retry or failover on a busy engine.
+- Phone page: view `#/w` (`watchalong.js`, `watchlogic.js`): persona picker and form with versions, depth and picture interval, Quiet/More/Less, question box,
+  remark list with audio and held-back remarks, Engines card with a confirmed model switch. Screenshots at 412x915 and 412x400, dark and light, against
+  `tests/watchalong_demo.py`.
+- Tests: `tests/test_wa_*.py`, `tests/js/watchalong.test.mjs`. Not in version 1: follow/next_to_me depths, planned remarks, voices and cloning, assistant/MCP, profiles.
+
+## 2026-12-02 (phone research: documents, themes, sessions, server speech)
+
+- Write step returns a long-form `document` (validated, one repair, else built from the blocks); document view at `#/r/<id>` with hero, article
+  typography, citation chips to a Sources list (site initials: the backend offers no favicons), gallery, share link, follow-up input, audio player.
+- `?theme=auto|light|dark` on the page address; every colour is a CSS variable in both themes. Layout: the page scrolls, the ask bar is sticky at the
+  bottom (`min-height:100dvh`), checked at 412x915 and 412x400.
+- Mode transparency: `mode_reason` stored per task (`toggle`, `cue:<words>`, `default`), the raw question is logged in the context step.
+- Sessions (`research_sessions`, `session_id`/`parent_id` on tasks, `research_sessions.py`): one per video/film, an `other` one per day, follow-ups as a
+  tree, backfill of old tasks; list and thread views on the page; the writer of a follow-up sees the thread.
+- Server speech (`research_speech.py`): KittenTTS through an OpenAI-compatible `audio/speech`, sentences joined as MP3, stored on disk, `GET .../speech`.
+- Review fixes: `guarded_get` drops a caller's `Host` header in any case; `/` in Wikipedia titles is `%2F`. Now-on-TV shows the YouTube thumbnail until the
+  frame arrives; blank questions never render as a blank title.
+- Tests: `tests/test_research.py`, `tests/js/phone.test.mjs`.
+
+## 2026-12-01 (phone research live fixes)
+
+- `guarded_get` takes `headers`, sent on every hop (the pinned `Host` still wins). Research page reads, the Wikipedia summary call and the image proxy
+  send a browser User-Agent with Accept/Accept-Language; `*.wikipedia.org` / `*.wikimedia.org` get `u-tubot/1.0 (personal research assistant)`.
+- Pictures: the SearXNG image category returns nothing in production, so the lead picture of each read Wikipedia article comes from the REST summary
+  endpoint (listed first), then page `og:image`/`twitter:image`. The writer sees at most 4; a card without a picture gets the first one. All of them are
+  recorded in `research_urls` for the proxy.
+- TV frame for a YouTube video: yt-dlp selector `bv*[height<=720]/bv*/b`; the chosen stream's `http_headers` go to ffmpeg (`-headers`) with the address.
+- Tests: `tests/test_research.py`, `tests/test_screens.py`.
+
+## 2026-12-01 (phone research, UTB-646)
+
+- `research.py` + `research_routes.py`: `POST /v1/me/research`, long-poll `GET /v1/me/research/{id}`, history, image proxy and frame; tables
+  `research_tasks|steps|urls`; `[research]` config. Fixed pipeline context -> vision -> plan -> SearXNG -> read pages -> write JSON; blocks validated,
+  one repair, then a text fallback with the sources. Search, pages and pictures only through `guarded_get`; the proxy serves only addresses that
+  appeared in the user's results. 1 h cache by question, screen bucket and mode.
+- Phone page `/phone/` (`web/phone.html`, `ui/phone.css`, `ui/js/phone/*`): Now-on-TV strip, ask bar with Quick/Accurate toggle and chips, live
+  step timeline, block cards, history, native bridge (`UtubotNative`, `utubotPhone`), one reload on 401.
+- Tests: `tests/test_research.py`, `tests/js/phone.test.mjs`. Screenshots at 412x915 were taken against a local demo backend with mocked results.
+
 ## 2026-12-01 (cut listing follows the shown model)
 
 - `GET /v1/videos/{id}/cuts` takes an optional `model` (validated like POST, else the user's effective default); `_ready_cut` looks that

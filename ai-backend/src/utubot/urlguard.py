@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
 from urllib.parse import urlencode
 
@@ -131,14 +131,21 @@ def guarded_get(
     timeout_s: float,
     transport: httpx.AsyncBaseTransport | None = None,
     resolver: Resolver = system_resolver,
+    headers: Mapping[str, str] | None = None,
 ) -> _GuardedGet:
-    """Async context manager yielding a streaming response; every hop is validated and pinned."""
-    return _GuardedGet(url, allow_hosts, max_redirects, timeout_s, transport, resolver)
+    """Async context manager yielding a streaming response; every hop is validated and pinned.
+
+    `headers` are sent on every hop; the pinned `Host` header always wins over them.
+    """
+    return _GuardedGet(url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers)
 
 
 class _GuardedGet:
-    def __init__(self, url, allow_hosts, max_redirects, timeout_s, transport, resolver):
+    def __init__(
+        self, url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers=None
+    ):
         self.url = httpx.URL(url)
+        self.headers = {k: v for k, v in (headers or {}).items() if k.lower() != "host"}
         self.allow_hosts = list(allow_hosts)
         self.max_redirects = max_redirects
         self.resolver = resolver
@@ -148,6 +155,13 @@ class _GuardedGet:
         self.resp: httpx.Response | None = None
 
     async def __aenter__(self) -> httpx.Response:
+        try:
+            return await self._open()
+        except BaseException:
+            await self.client.aclose()
+            raise
+
+    async def _open(self) -> httpx.Response:
         url = self.url
         for _ in range(self.max_redirects + 1):
             ip = await validate_url(url, self.allow_hosts, self.resolver)
@@ -155,7 +169,7 @@ class _GuardedGet:
             request = self.client.build_request(
                 "GET",
                 pinned,
-                headers={"Host": url.netloc.decode()},
+                headers={**self.headers, "Host": url.netloc.decode()},
                 extensions={"sni_hostname": url.host},
             )
             resp = await self.client.send(request, stream=True)

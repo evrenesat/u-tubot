@@ -8,6 +8,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from .watchalong.schema import SCHEMA as WATCHALONG_SCHEMA
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS video_meta(
   video_id TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at REAL NOT NULL);
@@ -295,6 +297,24 @@ CREATE TABLE IF NOT EXISTS screen_asks(
   status TEXT NOT NULL, screen TEXT NOT NULL, answer TEXT, error TEXT, frame_url TEXT,
   created_at REAL NOT NULL, updated_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS screen_asks_user ON screen_asks(user, created_at DESC);
+CREATE TABLE IF NOT EXISTS research_tasks(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, device_id TEXT, question TEXT NOT NULL,
+  mode TEXT NOT NULL, status TEXT NOT NULL, screen TEXT NOT NULL, answer TEXT, error TEXT, frame BLOB,
+  cache_key TEXT NOT NULL, cached INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, updated_at REAL NOT NULL,
+  finished_at REAL);
+CREATE INDEX IF NOT EXISTS research_tasks_user ON research_tasks(user, id DESC);
+CREATE INDEX IF NOT EXISTS research_tasks_cache ON research_tasks(user, cache_key, status, finished_at);
+CREATE TABLE IF NOT EXISTS research_sessions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, subject_kind TEXT NOT NULL, subject_id TEXT,
+  subject_key TEXT NOT NULL, title TEXT NOT NULL, thumbnail TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS research_sessions_user ON research_sessions(user, id DESC);
+CREATE INDEX IF NOT EXISTS research_sessions_subject ON research_sessions(user, subject_key);
+CREATE TABLE IF NOT EXISTS research_steps(
+  task_id INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
+  PRIMARY KEY(task_id, seq));
+CREATE TABLE IF NOT EXISTS research_urls(
+  user TEXT NOT NULL, url TEXT NOT NULL, task_id INTEGER NOT NULL, PRIMARY KEY(user, url));
+CREATE INDEX IF NOT EXISTS research_urls_task ON research_urls(task_id);
 """
 
 JOB_COLUMNS = {
@@ -319,6 +339,18 @@ TRANSCRIPT_COLUMNS = {
 }
 CAPTION_COLUMNS = {"job_id": "TEXT", "timing_version": "INTEGER", "timing": "TEXT"}
 ARCHIVE_COLUMNS = {"last_used_at": "REAL"}
+SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
+RESEARCH_COLUMNS = {
+    "onset_at": "REAL",
+    "onset_source": "TEXT",
+    "mode_reason": "TEXT",
+    "raw_question": "TEXT",
+    "session_id": "INTEGER",
+    "parent_id": "INTEGER",
+    "speech_state": "TEXT",
+    "no_future": "INTEGER NOT NULL DEFAULT 0",
+    "background": "INTEGER NOT NULL DEFAULT 0",
+}
 CUT_REQUEST_COLUMNS = {
     "mode": "TEXT NOT NULL DEFAULT 'quick'",
     "progress": "REAL",
@@ -379,6 +411,7 @@ class Database:
                 "PRAGMA secure_delete=ON"
             )  # a blanked secret leaves no copy in a free page
             self._conn.executescript(SCHEMA)
+            self._conn.executescript(WATCHALONG_SCHEMA)
             self._migrate()
             self._conn.commit()
 
@@ -394,6 +427,17 @@ class Database:
         self._add_missing_columns("transcripts", TRANSCRIPT_COLUMNS)
         self._add_missing_columns("captions", CAPTION_COLUMNS)
         self._add_missing_columns("media_archive", ARCHIVE_COLUMNS)
+        self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
+        self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)
+        self._conn.execute(
+            "UPDATE screen_history SET changed_at=received_at-1.0, sampled_at=received_at WHERE changed_at IS NULL"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS screen_history_changed ON screen_history(device_id, changed_at)"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS research_tasks_session ON research_tasks(session_id, id)"
+        )
         self._add_missing_columns("cut_requests", CUT_REQUEST_COLUMNS)
         self._add_missing_columns("cuts", CUTS_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_CLASS_COLUMNS)

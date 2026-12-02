@@ -517,6 +517,18 @@ class ReportsConfig(BaseModel):
     max_report_bytes: int = Field(2 * 1024 * 1024, ge=1024)
 
 
+SCREEN_HISTORY_KEEP_S = 2 * 60 * 60
+SCREEN_HISTORY_KEEP_BYTES = 8 * 1024 * 1024
+SCREEN_STALE_S = 150.0
+SCREEN_RESOLVE_SLACK_S = 0.75
+SCREEN_ONE_WAY_DELAY_S = 0.05
+SCREEN_AGO_MAX_MS = 600_000
+SCREEN_SEND_DELAY_DEFAULT_S = 1.0
+SCREEN_HEARTBEAT_S = 60.0
+SCREEN_SAME_CHANGE_S = 0.5
+SCREEN_PRUNE_INTERVAL_S = 600.0
+
+
 class ScreensConfig(BaseModel):
     """What the TV shows (`POST /v1/device/screen`, `GET /v1/me/screen`), its frame and the asks about it.
 
@@ -525,8 +537,23 @@ class ScreensConfig(BaseModel):
 
     # one state, refused past this size
     max_state_bytes: int = Field(32 * 1024, ge=1024)
-    # the last states kept per device for history
-    history_keep: int = Field(50, ge=1)
+    # the screen history keeps full rows, bounded by age and by bytes per device (never by count)
+    history_keep_s: int = Field(SCREEN_HISTORY_KEEP_S, ge=60)
+    history_keep_bytes: int = Field(SCREEN_HISTORY_KEEP_BYTES, ge=1024)
+    # a row older than this at the asked moment is "stale": the TV may have left the app
+    stale_s: float = Field(SCREEN_STALE_S, gt=0)
+    # a change reported just after the moment still counts (the TV's debounce, the network)
+    resolve_slack_s: float = Field(SCREEN_RESOLVE_SLACK_S, ge=0)
+    # the phone's onset is the request time minus onset_ago_ms minus this one-way delay
+    one_way_delay_s: float = Field(SCREEN_ONE_WAY_DELAY_S, ge=0)
+    # a state is not moved on past the last report plus this (one idle heartbeat)
+    heartbeat_s: float = Field(SCREEN_HEARTBEAT_S, gt=0)
+    # rows whose change times differ by less than this are one unchanged stretch (heartbeats)
+    same_change_s: float = Field(SCREEN_SAME_CHANGE_S, ge=0)
+    # the history is pruned by age at start and then this often, so a TV that went quiet loses its rows too
+    prune_interval_s: float = Field(SCREEN_PRUNE_INTERVAL_S, gt=0)
+    # the age of a change assumed for a TV that does not say it
+    send_delay_default_s: float = Field(SCREEN_SEND_DELAY_DEFAULT_S, ge=0)
     long_poll_max_ms: int = Field(25000, ge=0)
     # a frame grabbed from a video or film, scaled to this width
     frame_width: int = Field(1280, ge=160)
@@ -551,6 +578,202 @@ class ScreensConfig(BaseModel):
     ask_keep_days: int = Field(7, ge=1)
     ask_max_chars: int = Field(4000, ge=200)
     ask_max_question_chars: int = Field(1000, ge=1)
+
+
+class ResearchConfig(BaseModel):
+    """Phone research (`POST /v1/me/research`): a question about what the TV shows, answered with sources and rich blocks.
+
+    Model fields name an alias; empty means the task default (quick: `[llm.summary]`, accurate: `[llm.answer]`,
+    plan: `[llm.summary]`, vision: `[llm.cuts_vision]` when configured, else `[llm.summary]`).
+    See `ai/CONTRACT.md` ("Phone research").
+    """
+
+    # SearXNG JSON endpoint; the host is allowed even at a private address (the search runs on the LAN)
+    search_url: str = ""
+    search_timeout_s: float = Field(15.0, gt=0)
+    search_max_bytes: int = Field(1024 * 1024, ge=1024)
+    # web results and image results kept per query
+    search_results: int = Field(6, ge=1)
+    search_images: int = Field(6, ge=0)
+    quick_queries: int = Field(1, ge=1)
+    accurate_queries: int = Field(4, ge=1)
+    # accurate mode reads this many of the top pages, at most `read_concurrency` at once
+    read_pages: int = Field(3, ge=0)
+    read_concurrency: int = Field(3, ge=1)
+    page_timeout_s: float = Field(10.0, gt=0)
+    page_max_bytes: int = Field(1024 * 1024, ge=1024)
+    page_max_chars: int = Field(4000, ge=200)
+    page_max_redirects: int = Field(3, ge=0)
+    image_timeout_s: float = Field(10.0, gt=0)
+    image_max_bytes: int = Field(5 * 1024 * 1024, ge=1024)
+    image_cache_mb: int = Field(64, ge=1)
+    image_max_age_s: int = Field(3600, ge=0)
+    quick_model: str = ""
+    accurate_model: str = ""
+    plan_model: str = ""
+    vision_model: str = ""
+    plan_max_tokens: int = Field(400, ge=50)
+    vision_max_tokens: int = Field(500, ge=50)
+    write_max_tokens: int = Field(6000, ge=200)
+    # transcript lines this far either side of the position go into the context
+    transcript_window_s: int = Field(90, ge=1)
+    transcript_max_chars: int = Field(3000, ge=100)
+    context_max_chars: int = Field(6000, ge=500)
+    # answers are reused for this long when the question, the screen position bucket and the mode match
+    cache_ttl_s: int = Field(3600, ge=0)
+    position_bucket_s: int = Field(30, ge=1)
+    timeout_s: float = Field(240.0, gt=0)
+    workers: int = Field(2, ge=1)
+    # queued and working questions one user may have at once
+    max_active: int = Field(4, ge=1)
+    keep_days: int = Field(7, ge=1)
+    question_max_chars: int = Field(1000, ge=1)
+    long_poll_max_ms: int = Field(25000, ge=0)
+    history_max: int = Field(100, ge=1)
+    spoken_max_chars: int = Field(400, ge=50)
+    text_max_chars: int = Field(3000, ge=100)
+    blocks_max: int = Field(14, ge=1)
+    items_max: int = Field(10, ge=1)
+    table_rows_max: int = Field(20, ge=1)
+    # the long-form document of an answer: Markdown length and the subtitle
+    document_max_chars: int = Field(12000, ge=500)
+    document_subtitle_max_chars: int = Field(300, ge=20)
+    # earlier questions of a follow-up's thread given to the writer: how many answers back, and the characters
+    followup_depth: int = Field(4, ge=1)
+    followup_context_chars: int = Field(3000, ge=200)
+    # the spoken answer is made here, by an OpenAI-compatible text-to-speech service (English only, answers 429 when busy);
+    # off until `tts_enabled` and `tts_url` are set, and the page then uses the phone's own voice
+    tts_url: str = ""
+    tts_model: str = "kitten-tts-nano-0.8-int8"
+    tts_voice: str = "Jasper"
+    tts_key_file: str = ""
+    tts_speed: float = Field(1.0, gt=0)
+    tts_timeout_s: float = Field(30.0, gt=0)
+    tts_retry_wait_s: float = Field(2.0, ge=0)
+    # one request carries one sentence of at most this many characters (the service takes 5000)
+    tts_sentence_max_chars: int = Field(400, ge=20, le=5000)
+    tts_max_chars: int = Field(2000, ge=20)
+    tts_enabled: bool = False
+
+
+class WatchAlongRoles(BaseModel):
+    """Model aliases of the watch-along engine roles (`ai/CONTRACT.md`, "Watch along"). A bare alias runs on
+    `[watchalong] provider`; `provider:alias` names another one. Nothing here falls back to a cloud engine."""
+
+    watcher: str = "watch-vision"
+    planner: str = "watch-plan"
+    talker: str = "watch-talk"
+
+
+class WatchAlongShares(BaseModel):
+    """Each role's share of `engine_s_per_hour`. A role at its share stops its own work first."""
+
+    watcher: float = Field(0.35, ge=0, le=1)
+    planner: float = Field(0.25, ge=0, le=1)
+    talker: float = Field(0.40, ge=0, le=1)
+
+
+class WatchAlongConfig(BaseModel):
+    """Watch along: a persona that watches a YouTube video with the viewer (`ai/CONTRACT.md`, "Watch along").
+    Off until `enabled`; every model call runs in the background class and inside `engine_s_per_hour`."""
+
+    enabled: bool = False
+    # the model provider (`[llm.providers.<name>]`) of bare role aliases; empty: the default provider.
+    # Give watch-along its own gateway client token by pointing this at its own provider table.
+    provider: str = ""
+    roles: WatchAlongRoles = Field(default_factory=WatchAlongRoles)
+    shares: WatchAlongShares = Field(default_factory=WatchAlongShares)
+    # engine time per hour for one viewer, across roles; questions always pass
+    engine_s_per_hour: int = Field(600, ge=0)
+    engine_s_per_hour_max: int = Field(3600, ge=1)
+    # the whole budget fractions at which pre-watch stops and the picture depth drops (a role share stops that role)
+    prewatch_stop_share: float = Field(0.7, ge=0, le=1)
+    depth_drop_share: float = Field(0.85, ge=0, le=1)
+    # a queue wait longer than this, or a busy answer, pauses pre-watch and drops the depth one level
+    busy_queue_ms: int = Field(8000, ge=1)
+    busy_pause_s: float = Field(120.0, ge=0)
+    # the loop
+    tick_s: float = Field(2.0, gt=0)
+    # the TV reports about every 30 s; the playhead is extrapolated from the last report by at most this long
+    extrapolate_max_s: float = Field(35.0, ge=0)
+    # a report that differs from the extrapolated position by more than this is a seek
+    seek_jump_s: float = Field(10.0, ge=0)
+    caption_retry_s: float = Field(20.0, gt=0)
+    session_idle_end_s: float = Field(1800.0, gt=0)
+    # the TV reports about every `tv_report_s`; a state older than `tv_stale_reports` reports counts as no TV (not while paused)
+    tv_report_s: float = Field(30.0, gt=0)
+    tv_stale_reports: int = Field(3, ge=1)
+    # a session ends when its page has not asked for events for this long
+    poll_idle_end_s: float = Field(600.0, gt=0)
+    probe_retry_s: float = Field(60.0, gt=0)
+    probe_retry_max_s: float = Field(3600.0, gt=0)
+    # the whole call, queue included, may take at most this long
+    call_deadline_s: float = Field(90.0, gt=0)
+    # pictures: one frame about every `glance_frame_s` of watching; allowed range per persona and setting
+    glance_frame_s: int = Field(30, ge=5, le=600)
+    glance_frame_min_s: int = Field(10, ge=1)
+    glance_frame_max_s: int = Field(600, ge=5)
+    vision_max_tokens: int = Field(120, ge=20)
+    vision_failures_max: int = Field(3, ge=1)
+    frame_max_chars: int = Field(400, ge=50)
+    # remarks
+    cooldown_s: int = Field(90, ge=0)
+    decision_min_new_chars: int = Field(80, ge=0)
+    # video seconds between two decisions (at most two a minute)
+    decision_interval_s: int = Field(30, ge=0)
+    decision_max_tokens: int = Field(220, ge=50)
+    threshold_high: float = Field(0.95, ge=0, le=1)
+    threshold_low: float = Field(0.35, ge=0, le=1)
+    talk_step: int = Field(15, ge=1)
+    bias_step: float = Field(0.05, ge=0, le=1)
+    remark_max_chars: int = Field(220, ge=20)
+    answer_max_tokens: int = Field(320, ge=50)
+    answer_max_chars: int = Field(700, ge=50)
+    ask_max_chars: int = Field(500, ge=1)
+    ask_max_active: int = Field(3, ge=1)
+    quiet_default_s: int = Field(600, ge=1)
+    quiet_max_s: int = Field(3 * 3600, ge=1)
+    chars_per_s: float = Field(15.0, gt=0)
+    gap_margin_s: float = Field(0.8, ge=0)
+    late_max_s: float = Field(20.0, ge=0)
+    release_lead_s: float = Field(0.5, ge=0)
+    # how long a remark waits for its voice before it is shown as text
+    speech_wait_s: float = Field(8.0, ge=0)
+    # the append-only prefix of the live strategy (see `prefix.py`)
+    prefix_max_tokens: int = Field(6000, ge=500)
+    chars_per_token: float = Field(4.0, gt=0)
+    epoch_keep_s: int = Field(180, ge=0)
+    prime_min_new_chars: int = Field(600, ge=0)
+    # prompt-cache probe and the automatic strategy
+    probe_tokens: int = Field(2000, ge=100)
+    probe_extra_tokens: int = Field(200, ge=10)
+    probe_max_age_s: int = Field(86400, ge=60)
+    cache_ttft_ratio: float = Field(0.5, gt=0, le=1)
+    live_ttft_ms: int = Field(4000, ge=1)
+    # pre-watch
+    digest_chunk_s: int = Field(90, ge=10)
+    digest_max_tokens: int = Field(700, ge=100)
+    digest_input_chars: int = Field(9000, ge=500)
+    prewatch_lead_s: int = Field(300, ge=0)
+    prewatch_commit_s: int = Field(120, ge=0)
+    scene_line_max_chars: int = Field(300, ge=20)
+    # research and fact-check remarks (a persona's own allowance applies as well)
+    research_poll_s: float = Field(2.0, gt=0)
+    # built-in voices (the speech service's own names; see `[research] tts_*`)
+    voices: list[str] = Field(
+        default_factory=lambda: ["Bella", "Jasper", "Luna", "Bruno", "Rosie", "Hugo", "Kiki", "Leo"]
+    )
+    # events and storage
+    long_poll_max_ms: int = Field(25000, ge=0)
+    events_page_max: int = Field(100, ge=1)
+    keep_days: int = Field(7, ge=1)
+    personas_max: int = Field(30, ge=3)
+    prompt_max_chars: int = Field(4000, ge=100)
+    persona_versions_max: int = Field(50, ge=1)
+
+    @property
+    def tv_stale_s(self) -> float:
+        return self.tv_report_s * self.tv_stale_reports
 
 
 class StremioConfig(BaseModel):
@@ -1311,6 +1534,8 @@ class Config(BaseModel):
     films: FilmsConfig = Field(default_factory=FilmsConfig)
     reports: ReportsConfig = Field(default_factory=ReportsConfig)
     screens: ScreensConfig = Field(default_factory=ScreensConfig)
+    research: ResearchConfig = Field(default_factory=ResearchConfig)
+    watchalong: WatchAlongConfig = Field(default_factory=WatchAlongConfig)
     classes: ClassesConfig = Field(default_factory=ClassesConfig)
     speech: SpeechConfig = Field(default_factory=SpeechConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)

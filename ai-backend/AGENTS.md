@@ -14,7 +14,7 @@
   text because it must be sent to the user's upstream provider on every call (the hash is kept for display
   and comparison only); it is never returned in an API response or a log line.
 - Public service: every route except health, pair, `/app/*`, `/setup.json`, `/`, `/ui/*`, `/cuts/{request_id}`,
-  `/web-login/{token}`, `/manifest.webmanifest` and `/sw.js` must depend on
+  `/web-login/{token}`, `/phone/` (static page), `/manifest.webmanifest` and `/sw.js` must depend on
   `current_user` (or `admin_user`); `tests/test_webui.py` enumerates the routes and fails for an unauthenticated one. Video ids must
   pass `check_video_id` before reaching yt-dlp or the DB.
 - Web UI (`src/utubot/web/`): plain HTML/CSS/ES modules, no build step, no npm, no inline script or style (CSP `'self'`), no

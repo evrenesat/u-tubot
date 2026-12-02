@@ -791,9 +791,52 @@ Plan: `ai/CONTRACT.md` ("Screen state, frame and asks"). A paired TV reports its
 it with a long poll, gets a JPEG of what is on screen (`GET /v1/me/screen/frame`: a player or film frame, else the focused card's
 thumbnail) and asks about it as a durable task (`POST /v1/me/screen/ask`). A frame of a YouTube video goes through the same paced
 yt-dlp path as every YouTube request; a film frame downloads the first `frame_film_max_bytes` of the stream through the guarded client (pinned
-address, every redirect checked; playlists refused) and ffmpeg reads only that local file. Config: `[screens]` (`max_state_bytes`, `history_keep`, `frame_width`, `frame_cache_mb`, `frame_max_concurrent`, `frame_film_max_bytes`, `frame_film_cache_files`, `frame_film_cache_bytes`, `frame_total_timeout_s`, `ask_timeout_s`,
+address, every redirect checked; playlists refused) and ffmpeg reads only that local file. Config: `[screens]` (`max_state_bytes`, `history_keep_s`, `history_keep_bytes`, `stale_s`, `resolve_slack_s`, `one_way_delay_s`, `frame_width`, `frame_cache_mb`, `frame_max_concurrent`, `frame_film_max_bytes`, `frame_film_cache_files`, `frame_film_cache_bytes`, `frame_total_timeout_s`, `ask_timeout_s`,
 `ask_workers`, `ask_keep_days`; see `config.example.toml`). Tables `screen_state`, `screen_history` and `screen_asks` are
 `CREATE IF NOT EXISTS`: a rollback to the previous revision needs no database step. Asks still `working` at a restart are queued again.
+
+## Phone research
+
+Plan: `ai/CONTRACT.md` ("Phone research"). The phone page (`/phone/`, static, signs in with the session cookie like the control page) asks a question
+about what the TV shows (`POST /v1/me/research`) and shows the answer as rich blocks (card, text with numbered sources, pictures, timeline, table).
+Each question is a durable task (`research_tasks`, stored before any work, queued again at a restart) that runs a fixed pipeline: screen context
+(and the transcript lines near the position), the frame described by the vision model (accurate mode, or a question like "who is this"), one model
+call that writes the search queries (1 quick, up to 4 accurate), SearXNG at `[research] search_url`, the top pages read (accurate only), and one
+model call that writes the answer as JSON. The JSON is checked against the block schema (every link must be a source that was found, every outside
+fact must cite a links item), repaired once, and otherwise shown as one text block. Search, pages and pictures are fetched only through the guarded
+client (public addresses only, redirects checked, byte caps, timeouts); the search host alone may be private. Pictures reach the phone only through
+`GET /v1/me/research/image`, which serves just the addresses that appeared in that user's results.
+
+Models: quick mode uses `[research] quick_model` (empty: the `[llm.summary]` model), accurate mode `accurate_model` (empty: `[llm.answer]`), the
+queries `plan_model` (empty: `[llm.summary]`) and the frame `vision_model` (empty: `[llm.cuts_vision]` when set, else `[llm.summary]`). Set them to
+modelgate aliases. Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video or film and 30 s position bucket, and the mode match.
+Tables `research_tasks`, `research_steps`, `research_urls` and `research_sessions` are `CREATE IF NOT EXISTS`, and the new task columns (`session_id`,
+`parent_id`, `mode_reason`, `raw_question`, `speech_state`) are additive: a rollback needs no database step.
+
+Answers also carry a long-form `document` (shown at `/phone/#/r/<id>`), tasks are grouped in sessions (one per video or film, one `other` per day;
+follow-ups form a tree), and the spoken answer is made on the server: `[research] tts_url` (an OpenAI-compatible
+`/audio/speech` service such as KittenTTS; English only; off until `tts_enabled = true` and the url are set in the server's own config, then the page uses the phone's voice), `tts_model`, `tts_voice` (Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo), `tts_speed`, `tts_key_file` (the bearer key, read
+at each use), `tts_timeout_s`, `tts_retry_wait_s`, `tts_sentence_max_chars`, `tts_max_chars`, `tts_enabled`. The MP3 is kept in `<data_dir>/research-speech/`
+and goes with the task after `keep_days`. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
+
+## Watch along
+
+Plan: `ai/CONTRACT.md` ("Watch along"). A persona watches a YouTube video with the viewer on the phone page (`/phone/#/w`). Off by default:
+set `[watchalong] enabled = true` (see `config.example.toml`). It needs the TV to send its screen state, cached captions for the video (the TV
+uploads them), and, for the picture, the stream lookup that phone research already uses.
+
+- **Model aliases the deployment needs** (role -> alias, `[watchalong.roles]`): `watcher` -> `watch-vision` (a vision model, one frame about every 30 s),
+  `planner` -> `watch-plan` (digests; slow is fine), `talker` -> `watch-talk` (remarks and answers; a model that remembers prompts keeps the live
+  strategy fast). Point each at a local engine. For a gateway client token of its own, add `[llm.providers.watchalong]` and set
+  `[watchalong] provider = "watchalong"`; the gateway should cap that client apart from interactive and development clients. Speech uses
+  `[research] tts_*` (`tts_enabled`, `tts_url`).
+- **Not disturbing other work.** Every call is in the background class (the backend queue lets interactive calls pass), an hourly budget
+  (`engine_s_per_hour`, role shares) stops pre-watch, then pictures, then remarks, and a busy engine pauses it. The gateway has no client priority yet:
+  a pre-watch job holds one request at a time.
+- **Measuring.** `POST /v1/me/watch/probe` (or a session on `strategy = auto`) sends one 2,000 token prefix twice and once extended to the talker alias and
+  stores whether it remembers prompts and the first-token times (`alias_probes`); the Engines card shows live per-role numbers.
+- A film has no transcript on this path, so version 1 is YouTube only. Everything it stores is local: notes (`context_items`), utterances, speech MP3s in
+  `<data_dir>/watchalong-speech/` (mode 0700), removed after `keep_days`.
 
 ## Reverse proxy and TLS
 

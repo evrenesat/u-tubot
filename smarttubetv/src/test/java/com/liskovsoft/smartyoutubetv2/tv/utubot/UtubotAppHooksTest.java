@@ -6,6 +6,7 @@ import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
 
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
 import org.junit.Assume;
@@ -20,6 +21,7 @@ import org.robolectric.annotation.ConscryptMode;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -60,6 +62,50 @@ public class UtubotAppHooksTest {
 
         controller.pause().stop().destroy();
         assertEquals(0, badgesIn(activity));
+    }
+
+    @Test
+    public void switchingScreensIsNotAwayButLeavingTheAppIsAfterTheDelay() {
+        Assume.assumeTrue(UtubotSettings.isBuiltIn());
+        UtubotAppHooks.install(RuntimeEnvironment.getApplication());
+        UtubotScreenShare.setScreen(UtubotScreenState.PLAYER);
+        UtubotScreenShare.setPlayback(new UtubotScreenState.Playback("abcdefghijk", "T", 5, 100, false, null), null);
+
+        org.robolectric.android.controller.ActivityController<UtubotPanelControllerTest.ScreenActivity> controller =
+                Robolectric.buildActivity(UtubotPanelControllerTest.ScreenActivity.class).setup();
+        controller.pause();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(UtubotAppHooks.AWAY_DELAY_MS / 2, java.util.concurrent.TimeUnit.MILLISECONDS);
+        controller.resume();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(UtubotAppHooks.AWAY_DELAY_MS * 3, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertFalse("a quick switch is not away", UtubotScreenShare.isAway());
+
+        controller.pause();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(UtubotAppHooks.AWAY_DELAY_MS + 100, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertTrue(UtubotScreenShare.isAway());
+    }
+
+    public static final class ChannelsLauncherActivity extends Activity {
+    }
+
+    public static final class SearchResultsActivity extends Activity {
+    }
+
+    public static final class BrowseSectionActivity extends Activity {
+    }
+
+    public static final class SettingsDialogActivity extends Activity {
+    }
+
+    public static final class OtherActivity extends Activity {
+    }
+
+    @Test
+    public void screenKindOfNamesTheScreenByItsActivity() {
+        assertEquals(UtubotScreenState.CHANNEL, UtubotAppHooks.screenKindOf(new ChannelsLauncherActivity()));
+        assertEquals(UtubotScreenState.SEARCH, UtubotAppHooks.screenKindOf(new SearchResultsActivity()));
+        assertEquals(UtubotScreenState.BROWSE, UtubotAppHooks.screenKindOf(new BrowseSectionActivity()));
+        assertEquals(UtubotScreenState.SETTINGS, UtubotAppHooks.screenKindOf(new SettingsDialogActivity()));
+        assertEquals(UtubotScreenState.OTHER, UtubotAppHooks.screenKindOf(new OtherActivity()));
     }
 
     /**
