@@ -1,5 +1,5 @@
 import { builtinPresetsCard } from "../builtin_presets.js";
-import { api, upload } from "../api.js";
+import { ApiError, api, upload } from "../api.js";
 import { h, icon, mount } from "../dom.js";
 import {
   button,
@@ -19,6 +19,7 @@ import {
   toast,
 } from "../components.js";
 import { youtubeHref } from "../dom.js";
+import { NO_SPEECH_HINT, NO_SPEECH_HINT_MS, hasSpokenVoice, recordingTooShort } from "../phone/logic.js";
 
 // Director's cuts: the Cuts tab is the phone queue; #/cuts/{id} is the cut sheet a TV request
 // opens on (the QR code points here). A card never shows a bare video id: the thumbnail comes
@@ -518,12 +519,18 @@ function pickMime() {
 // The sheet creates this button once and reuses it across redraws, so a redraw cannot leave a
 // recorder running without its Stop. `cancel()` is called when the sheet goes away or leaves the
 // waiting state; it stops the recorder without uploading and releases the microphone.
-function micButton(box) {
+export function micButton(box) {
   const btn = h("button", { type: "button", class: "btn sec mic", text: "Speak" });
+  const hint = h("p", { class: "muted small mic-hint", role: "status", "aria-live": "polite" });
+  hint.hidden = true;
+  const group = h("div", { class: "mic-group" }, btn, hint);
+  let hintTimer = null;
   let recorder = null;
   let chunks = [];
   let stream = null;
   let limitTimer = null;
+  let startedAt = 0;
+  let stoppedAt = 0;
   let canceled = false;
   // True while getUserMedia is still being acquired (the first-use permission prompt can take
   // seconds). The button is disabled then, so a second tap cannot start another acquisition, and
@@ -541,6 +548,19 @@ function micButton(box) {
     btn.textContent = starting ? "Listening…" : uploading ? "Uploading…" : "Speak";
     btn.classList.remove("on");
     btn.disabled = starting || uploading;
+  }
+
+  // A recording with no question in it is not a task: say so under the mic for a few seconds,
+  // then clear it. The same hint for an empty upload, an empty transcript and `no_speech`.
+  function showNoSpeech() {
+    if (hintTimer) clearTimeout(hintTimer);
+    hint.textContent = NO_SPEECH_HINT;
+    hint.hidden = false;
+    hintTimer = setTimeout(() => {
+      hint.hidden = true;
+      hint.textContent = "";
+      hintTimer = null;
+    }, NO_SPEECH_HINT_MS);
   }
 
   function releaseStream() {
@@ -566,15 +586,41 @@ function micButton(box) {
     resetButton();
   }
 
+  // The recording's samples (the first channel) when WebAudio can decode it, else null: an
+  // unreadable recording goes to the server, which decides.
+  async function decodeSamples(blob) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    const ctx = new Ctx();
+    try {
+      const buffer = await ctx.decodeAudioData(await blob.arrayBuffer());
+      return { samples: buffer.getChannelData(0), rate: buffer.sampleRate };
+    } catch {
+      return null;
+    } finally {
+      if (ctx.close) void ctx.close().catch(() => {});
+    }
+  }
+
   async function sendRecording() {
     uploading = true;
     resetButton();
     const type = (recorder && recorder.mimeType) || (chunks[0] && chunks[0].type) || "audio/webm";
     const blob = new Blob(chunks, { type });
+    const elapsedMs = stoppedAt - startedAt;
     releaseStream();
     try {
       if (!blob.size) {
-        toast("No speech heard; try again or type it.", "bad");
+        showNoSpeech();
+        return;
+      }
+      if (recordingTooShort(elapsedMs)) {
+        showNoSpeech();
+        return;
+      }
+      const decoded = await decodeSamples(blob);
+      if (decoded && !hasSpokenVoice(decoded.samples, decoded.rate)) {
+        showNoSpeech();
         return;
       }
       // The extension lets OpenAI-compatible STT servers pick the decoder from the name,
@@ -585,7 +631,7 @@ function micButton(box) {
       const r = await upload("/v1/speech", form);
       const text = ((r && r.text) || "").trim();
       if (!text) {
-        toast("No speech heard; try again or type it.", "bad");
+        showNoSpeech();
         return;
       }
       const old = box.value.trim();
@@ -595,7 +641,8 @@ function micButton(box) {
       box.setSelectionRange(end, end);
       toast("Speech added; edit it if needed.");
     } catch (err) {
-      toast(errorText(err), "bad");
+      if (err instanceof ApiError && err.body && err.body.error === "no_speech") showNoSpeech();
+      else toast(errorText(err), "bad");
     } finally {
       uploading = false;
       resetButton();
@@ -664,9 +711,11 @@ function micButton(box) {
         chunks = [];
         return;
       }
+      stoppedAt = Date.now();
       void sendRecording();
     });
     recorder.start();
+    startedAt = Date.now();
     starting = false;
     btn.textContent = "Stop";
     btn.classList.add("on");
@@ -684,7 +733,7 @@ function micButton(box) {
       else void startRecording();
     }
   });
-  return { btn, cancel };
+  return { btn, hint, group, cancel };
 }
 
 async function sheet(view, requestId) {
@@ -708,6 +757,11 @@ async function sheet(view, requestId) {
   let sheetMode = null;
   // The model picked on this sheet; null follows the request's own (server-resolved) model.
   let sheetModel = null;
+
+  function micControl() {
+    if (!mic) mic = micButton(box);
+    return mic;
+  }
 
   function stopMic() {
     if (mic) {
@@ -936,7 +990,7 @@ async function sheet(view, requestId) {
           button("Save as preset", () => savePreset(), { kind: "sec", full: true }),
           sheetActions(
             req,
-            speech && speech.speech ? (mic || (mic = micButton(box))).btn : null,
+            speech && speech.speech ? micControl().group : null,
             button("Build cut", () => fill(req, box), { kind: "primary" }),
           ),
         ),

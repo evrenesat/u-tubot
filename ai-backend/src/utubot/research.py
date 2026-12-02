@@ -42,6 +42,7 @@ from .screens import (
     digest,
 )
 from .secretstore import SecretsUnavailable
+from .speech import has_words
 from .urlguard import RequestTooLarge, UrlRejected, guarded_get, system_resolver
 from .userproviders import UserProvider, bind_call, unbind_call
 from .videoref import VIDEO_ID_RE
@@ -51,6 +52,7 @@ log = logging.getLogger("utubot.research")
 
 QUICK, ACCURATE, AUTO = "quick", "accurate", "auto"
 MODES = (AUTO, QUICK, ACCURATE)
+NO_QUESTION = "no_question"
 QUEUED, WORKING, DONE, FAILED = "queued", "working", "done", "failed"
 STEP_CONTEXT, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
     "context",
@@ -60,7 +62,6 @@ STEP_CONTEXT, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
     "write",
 )
 BLOCK_TYPES = ("text", "heading", "image", "card", "links", "video", "timeline", "quote", "table")
-DEFAULT_QUESTION = "What am I seeing?"
 BROWSER_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/124.0.0.0 Safari/537.36"
@@ -645,7 +646,7 @@ def document_from_blocks(answer: dict[str, Any], found: Found, question: str) ->
     markdown = "\n\n".join(parts)
     hero = first_image(answer) or (HERO_FRAME if not found.images else next(iter(found.images)))
     return {
-        "title": (title or DEFAULT_QUESTION)[:TITLE_MAX_CHARS],
+        "title": title[:TITLE_MAX_CHARS],
         "subtitle": "",
         "hero_image": hero,
         "markdown": markdown,
@@ -993,7 +994,8 @@ class ResearchService:
         if active and int(active["n"]) >= rc.max_active:
             raise ResearchRefused(429, MAX_ACTIVE_ERROR)
         resolved, text, reason = resolve_mode(question, mode)
-        text = text or DEFAULT_QUESTION
+        if not has_words(text):
+            raise ResearchRefused(422, NO_QUESTION)
         latest = self.screens.latest(user, device)
         state = (latest or {}).get("state") or {}
         task_device = (latest or {}).get("device")

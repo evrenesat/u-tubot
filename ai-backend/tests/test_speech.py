@@ -248,16 +248,24 @@ async def test_backends_falls_back_to_the_alias_in_use_when_modelgate_cannot_lis
     assert body["backends"] == [{"id": "stt", "targets": []}]
 
 
-def _wav(seconds: int, rate: int = 8000) -> bytes:
+def _wav(seconds: float, rate: int = 8000, sample: bytes | None = None, channels: int = 1) -> bytes:
     import io
+    import math
+    import struct
     import wave
 
+    frames = int(seconds * rate)
+    if sample is None:
+        tone = [round(2000 * math.sin(2 * math.pi * 220 * i / rate)) for i in range(frames)]
+        raw = struct.pack("<" + "h" * frames, *tone)
+    else:
+        raw = sample * frames
     out = io.BytesIO()
     with wave.open(out, "wb") as dst:
-        dst.setnchannels(1)
+        dst.setnchannels(channels)
         dst.setsampwidth(2)
         dst.setframerate(rate)
-        dst.writeframes(b"\x10\x00" * (seconds * rate))
+        dst.writeframes(b"".join(raw[i : i + 2] * channels for i in range(0, len(raw), 2)))
     return out.getvalue()
 
 
@@ -295,3 +303,241 @@ async def test_a_long_description_is_transcribed_in_pieces_and_joined(env):
     assert r.status_code == 200, r.text
     assert len(env.llm.audio_calls) == 3
     assert r.json()["text"] == " ".join([env.llm.audio_text] * 3)
+
+
+async def test_a_recording_shorter_than_the_minimum_is_no_speech_and_calls_nothing(env):
+    speech_cfg(env)
+
+    r = await env.client.post("/v1/speech", files={"audio": ("clip.wav", _wav(0.3), "audio/wav")})
+
+    assert r.status_code == 422
+    assert r.json() == {"error": "no_speech"}
+    assert env.llm.audio_calls == []
+
+
+async def test_a_silent_recording_is_no_speech_and_calls_nothing(env):
+    speech_cfg(env)
+
+    r = await env.client.post(
+        "/v1/speech",
+        files={"audio": ("clip.wav", _wav(2, sample=b"\x02\x00"), "audio/wav")},
+    )
+
+    assert r.status_code == 422
+    assert r.json() == {"error": "no_speech"}
+    assert env.llm.audio_calls == []
+
+
+async def test_a_transcript_of_filler_is_no_speech(env):
+    speech_cfg(env)
+    env.llm.audio_text = " Um, a a. "
+
+    r = await env.client.post("/v1/speech", files={"audio": ("clip.wav", _wav(2), "audio/wav")})
+
+    assert r.status_code == 422
+    assert r.json() == {"error": "no_speech"}
+    assert len(env.llm.audio_calls) == 1
+
+
+async def test_a_transcript_with_one_letter_is_no_speech(env):
+    speech_cfg(env)
+    env.llm.audio_text = "?"
+
+    r = await env.client.post("/v1/speech", files={"audio": ("clip.wav", _wav(2), "audio/wav")})
+
+    assert r.status_code == 422
+    assert r.json() == {"error": "no_speech"}
+
+
+async def test_a_compressed_recording_is_not_measured_and_goes_to_the_engine(env):
+    speech_cfg(env)
+
+    r = await env.client.post(
+        "/v1/speech", files={"audio": ("clip.webm", b"\x1aE\xdf\xa3 bytes", "audio/webm")}
+    )
+
+    assert r.status_code == 200, r.text
+    assert len(env.llm.audio_calls) == 1
+
+
+async def test_a_normal_recording_with_words_is_unchanged(env):
+    speech_cfg(env)
+
+    r = await env.client.post("/v1/speech", files={"audio": ("clip.wav", _wav(2), "audio/wav")})
+
+    assert r.status_code == 200, r.text
+    assert r.json() == {"text": env.llm.audio_text}
+
+
+def _pcm(samples: list[int], rate: int = 8000, channels: int = 1) -> bytes:
+    import io
+    import struct
+    import wave
+
+    out = io.BytesIO()
+    with wave.open(out, "wb") as dst:
+        dst.setnchannels(channels)
+        dst.setsampwidth(2)
+        dst.setframerate(rate)
+        dst.writeframes(struct.pack("<" + "h" * len(samples), *samples))
+    return out.getvalue()
+
+
+def _voice(frames: int, amplitude: int, rate: int = 8000) -> list[int]:
+    import math
+
+    return [round(amplitude * math.sin(2 * math.pi * 220 * i / rate)) for i in range(frames)]
+
+
+def test_a_quiet_voice_inside_long_silence_passes():
+    from utubot.speech import is_silent_or_short
+
+    # 6 s of recording: 5 s of near silence (the TV's lead-in), then a quiet voice of RMS about 80 for 1 s.
+    samples = [0] * (5 * 8000) + _voice(8000, 113)
+    assert not is_silent_or_short(_pcm(samples))
+
+
+def test_a_voice_at_the_tv_floor_inside_silence_is_judged_per_frame():
+    from utubot.speech import ACTIVE_FRAME_RMS, is_silent_or_short
+
+    amplitude = round(ACTIVE_FRAME_RMS * 2**0.5 * 1.5)
+    loud = [0] * (3 * 8000) + _voice(8000, amplitude)
+    assert not is_silent_or_short(_pcm(loud))
+    flat = [0] * (3 * 8000) + _voice(8000, round(ACTIVE_FRAME_RMS * 2**0.5 * 0.5))
+    assert is_silent_or_short(_pcm(flat))
+
+
+def test_fewer_than_the_minimum_active_frames_is_no_speech():
+    from utubot.speech import FRAME_S, MIN_ACTIVE_FRAMES, is_silent_or_short
+
+    frame = round(FRAME_S * 8000)
+    two = _voice(frame * (MIN_ACTIVE_FRAMES - 1), 2000)
+    assert is_silent_or_short(_pcm([0] * 8000 + two))
+    three = _voice(frame * MIN_ACTIVE_FRAMES, 2000)
+    assert not is_silent_or_short(_pcm([0] * 8000 + three))
+
+
+def test_a_constant_dc_offset_is_refused():
+    from utubot.speech import is_silent_or_short
+
+    assert is_silent_or_short(_pcm([3000] * 16000))
+    assert is_silent_or_short(_pcm([-9000] * 16000))
+
+
+def test_the_rms_boundary_is_per_frame_not_whole_file():
+    from utubot.speech import ACTIVE_FRAME_RMS, is_silent_or_short
+
+    just_below = _voice(8000, round(ACTIVE_FRAME_RMS * 2**0.5 * 0.9))
+    just_above = _voice(8000, round(ACTIVE_FRAME_RMS * 2**0.5 * 1.1))
+    assert is_silent_or_short(_pcm(just_below))
+    assert not is_silent_or_short(_pcm(just_above))
+
+
+def test_stereo_length_counts_every_channel():
+    from utubot.speech import is_silent_or_short
+
+    stereo = _pcm(_voice(8000, 2000) * 2, channels=2)
+    assert not is_silent_or_short(stereo)
+    short_stereo = _pcm(_voice(int(8000 * 0.3), 2000) * 2, channels=2)
+    assert is_silent_or_short(short_stereo)
+
+
+def test_a_streamed_wav_with_no_data_size_is_not_rejected_as_short():
+    from utubot.speech import is_silent_or_short
+
+    raw = bytearray(_pcm(_voice(8000, 2000)))
+    at = raw.index(b"data")
+    raw[at + 4 : at + 8] = b"\x00\x00\x00\x00"
+    assert not is_silent_or_short(bytes(raw))
+
+
+async def test_an_odd_length_wav_is_trimmed_not_a_server_error(env):
+    speech_cfg(env)
+    raw = _wav(2) + b"\x01"
+    fixed = bytearray(raw)
+    at = fixed.index(b"data")
+    size = len(raw) - at - 8
+    fixed[at + 4 : at + 8] = size.to_bytes(4, "little")
+
+    r = await env.client.post(
+        "/v1/speech", files={"audio": ("clip.wav", bytes(fixed), "audio/wav")}
+    )
+
+    assert r.status_code == 200, r.text
+
+
+def test_a_truncated_or_corrupt_wav_does_not_raise():
+    from utubot.speech import has_words, is_silent_or_short, split_wav
+
+    good = _wav(2)
+    for raw in (good[:30], good[:-1], good[:44] + b"\x01", b"RIFF\x00\x00\x00\x00WAVEfmt "):
+        is_silent_or_short(raw)
+        split_wav(raw, 1)
+    assert has_words("who is this")
+
+
+def test_one_word_questions_still_pass():
+    from utubot.speech import has_words
+
+    for q in ["who?", "why", "yes", "ok", "ne?", "hayır", "evet", "Who?", "why?"]:
+        assert has_words(q), q
+
+
+def test_filler_and_hesitation_are_no_speech():
+    from utubot.speech import has_words
+
+    for text in [
+        "Mmm.",
+        "Hmmm.",
+        "Uhh",
+        "hm",
+        "huh?",
+        "um…",
+        "Ahhh",
+        "Mhm",
+        "Eh…",
+        "Erm",
+        "uh — um",
+        "¿?",
+        "—",
+    ]:
+        assert not has_words(text), text
+
+
+def test_hallucinated_phrases_are_no_speech():
+    from utubot.speech import has_words
+
+    for text in [
+        "Thank you.",
+        "you",
+        "Thanks for watching!",
+        "[BLANK_AUDIO]",
+        "(silence)",
+        "[Music]",
+        "♪ la la ♪",
+        "Subtitles by the Amara.org community",
+        "[BLANK_AUDIO] you",
+    ]:
+        assert not has_words(text), text
+
+
+def test_unicode_punctuation_is_not_a_word():
+    from utubot.speech import has_words
+
+    assert has_words("Who is this…")
+    assert has_words("¿Quién es?")
+    assert not has_words("…—¿")
+
+
+def test_the_silence_and_word_rules_are_plain_functions():
+    from utubot.speech import has_words, is_silent_or_short
+
+    assert is_silent_or_short(_wav(0.39))
+    assert not is_silent_or_short(_wav(0.4))
+    assert is_silent_or_short(_wav(1, sample=b"\x00\x00"))
+    assert not is_silent_or_short(b"not a wav")
+    assert has_words("who is this")
+    assert has_words("uh, what is it")
+    assert not has_words("um a")
+    assert not has_words("...")
+    assert not has_words("")
