@@ -8,14 +8,14 @@ from utubot.config import Config
 from utubot.db import Database
 from utubot.transcribe import TranscribeRefused
 from utubot.transcript_source import (
-    STATE_FAILED,
-    STATE_READY,
-    STATE_TRANSCRIBING,
-    STATE_UNAVAILABLE,
     SOURCE_ARCHIVE,
     SOURCE_CACHE,
     SOURCE_CAPTIONS,
     SOURCE_DOWNLOAD,
+    STATE_FAILED,
+    STATE_READY,
+    STATE_TRANSCRIBING,
+    STATE_UNAVAILABLE,
     TRIGGER,
     TranscriptSources,
 )
@@ -90,7 +90,13 @@ class FakeTranscription:
         if self.refuse:
             raise TranscribeRefused(400, self.refuse)
         self.requests.append(
-            {"user": user, "video_id": video_id, "priority": priority, "trigger": trigger, "force": force}
+            {
+                "user": user,
+                "video_id": video_id,
+                "priority": priority,
+                "trigger": trigger,
+                "force": force,
+            }
         )
         self.jobs.job = {"status": "queued", "progress": 0.0, "id": "job1"}
         return {"status": "queued"}
@@ -153,7 +159,9 @@ async def test_captions_are_fetched_once_and_the_speech_job_is_not_started(world
     assert world.fetcher.calls == [VID]
 
 
-async def test_no_captions_go_to_speech_to_text_in_the_background_with_the_watchalong_trigger(world):
+async def test_no_captions_go_to_speech_to_text_in_the_background_with_the_watchalong_trigger(
+    world,
+):
     out = await world.sources.ensure(VID, "owner")
     assert (out.state, out.source) == (STATE_TRANSCRIBING, SOURCE_DOWNLOAD)
     assert world.fetcher.calls == [VID]
@@ -168,9 +176,10 @@ async def test_a_video_whose_audio_is_archived_is_transcribed_from_the_archive(w
     world.archive.kept.add(VID)
     out = await world.sources.ensure(VID, "owner")
     assert out.source == SOURCE_ARCHIVE
-    assert world.db.one("SELECT source FROM transcript_requests WHERE video_id=?", [VID])[
-        "source"
-    ] == SOURCE_ARCHIVE
+    assert (
+        world.db.one("SELECT source FROM transcript_requests WHERE video_id=?", [VID])["source"]
+        == SOURCE_ARCHIVE
+    )
 
 
 async def test_while_the_job_runs_no_second_request_is_made(world):
