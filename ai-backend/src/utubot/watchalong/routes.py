@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
 from ..config import UserConfig
-from .personas import PersonaInvalid
+from .personas import PersonaInvalid, clean_roles
 from .service import WatchRefused
 
 OFF_TEXT = "watch along is off on this server"
@@ -39,6 +39,16 @@ def install_watchalong_routes(app: FastAPI, d: Any) -> None:
     def no_store(body: Any, status: int = 200) -> JSONResponse:
         return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
 
+    async def vetted(body: dict[str, Any]) -> None:
+        try:
+            if "roles" in body:
+                clean_roles(body["roles"])
+            await wa.vet_roles(body.get("roles"))
+        except PersonaInvalid as exc:
+            raise HTTPException(400, str(exc)) from None
+        except WatchRefused as exc:
+            raise refused(exc) from None
+
     # -- personas
 
     @app.get("/v1/me/personas")
@@ -57,6 +67,7 @@ def install_watchalong_routes(app: FastAPI, d: Any) -> None:
     async def personas_create(request: Request, user: UserConfig = Depends(current_user)):
         on()
         body = await json_object(request)
+        await vetted(body)
         try:
             return wa.deps.personas.create(user.name, body)
         except PersonaInvalid as exc:
@@ -76,6 +87,7 @@ def install_watchalong_routes(app: FastAPI, d: Any) -> None:
     ):
         on()
         body = await json_object(request)
+        await vetted(body)
         try:
             found = wa.deps.personas.update(user.name, persona_id, body)
         except PersonaInvalid as exc:
@@ -104,6 +116,16 @@ def install_watchalong_routes(app: FastAPI, d: Any) -> None:
         persona_id: str, version: int, user: UserConfig = Depends(current_user)
     ):
         on()
+        earlier = next(
+            (
+                v
+                for v in wa.deps.personas.versions(user.name, persona_id) or []
+                if v["version"] == version
+            ),
+            None,
+        )
+        if earlier is not None:
+            await vetted(earlier["body"])
         try:
             found = wa.deps.personas.restore(user.name, persona_id, version)
         except PersonaInvalid as exc:
@@ -227,7 +249,12 @@ def install_watchalong_routes(app: FastAPI, d: Any) -> None:
         try:
             return no_store(
                 await wa.set_role(
-                    user.name, role, alias, str(body.get("scope") or "session"), user.admin
+                    user.name,
+                    role,
+                    alias,
+                    str(body.get("scope") or "session"),
+                    user.admin,
+                    body.get("confirm"),
                 )
             )
         except WatchRefused as exc:

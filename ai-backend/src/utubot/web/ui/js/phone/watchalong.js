@@ -1,7 +1,7 @@
 // The Watch along view: pick who watches with you, start, quiet or more, ask, read and hear the remarks, see which
 // engine does each job. All text goes in through `h()` (textContent), never as markup.
 
-import { ApiError, api } from "../api.js";
+import { ApiError, api, session } from "../api.js";
 import { clear, h, icon, mount } from "../dom.js";
 import { hasVoice, speak, startVoice, stopSpeaking } from "./bridge.js";
 import {
@@ -340,7 +340,7 @@ export function createWatchAlong({ getTv, toast, back, changed }) {
   async function applyRole() {
     const d = state.draft;
     if (!d) return;
-    const view = await guarded(() => api(`${WATCH_API}/roles/${encodeURIComponent(d.role)}`, { method: "PUT", body: { alias: d.alias, scope: d.scope } }));
+    const view = await guarded(() => api(`${WATCH_API}/roles/${encodeURIComponent(d.role)}`, { method: "PUT", body: { alias: d.alias, scope: d.scope, confirm: true } }));
     state.draft = null;
     if (view) {
       state.roles = view;
@@ -726,6 +726,15 @@ export function createWatchAlong({ getTv, toast, back, changed }) {
       clear(root);
     },
     active: () => !!state.session,
+    // Best effort when the page goes away: end the session so it does not keep the engines busy for nobody.
+    endOnLeave() {
+      if (!state.session || typeof fetch !== "function") return;
+      try {
+        fetch(WATCH_API, { method: "DELETE", keepalive: true, credentials: "same-origin", headers: session.csrf ? { "X-CSRF-Token": session.csrf } : {} });
+      } catch {
+        // nothing more can be done while the page is closing
+      }
+    },
     ask: (text) => sendAsk(text),
     render,
     state,

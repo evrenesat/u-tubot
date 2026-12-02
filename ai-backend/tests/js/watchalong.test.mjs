@@ -324,7 +324,7 @@ test("the Engines card lists each job and a model switch asks first and refuses 
   assert.equal(calls.filter((c) => c.method === "PUT" && c.path.startsWith("/v1/me/watch/roles/")).length, 0);
   buttons(view.root, "Confirm")[0].dispatch("click");
   await settle();
-  assert.deepEqual(calls.find((c) => c.path === "/v1/me/watch/roles/talker").body, { alias: "fast-small", scope: "session" });
+  assert.deepEqual(calls.find((c) => c.path === "/v1/me/watch/roles/talker").body, { alias: "fast-small", scope: "session", confirm: true });
   assert.ok(text(byClass(view.root, "role")[2]).includes("fast-small"));
   buttons(view.root, "Change model")[2].dispatch("click");
   const again = byTag(view.root, "INPUT").find((i) => i.attributes["aria-label"] === "Model name for talker");

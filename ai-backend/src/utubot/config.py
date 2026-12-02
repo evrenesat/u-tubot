@@ -562,7 +562,7 @@ class ResearchConfig(BaseModel):
     """
 
     # SearXNG JSON endpoint; the host is allowed even at a private address (the search runs on the LAN)
-    search_url: str = "http://192.168.1.198:8080/search"
+    search_url: str = ""
     search_timeout_s: float = Field(15.0, gt=0)
     search_max_bytes: int = Field(1024 * 1024, ge=1024)
     # web results and image results kept per query
@@ -673,6 +673,15 @@ class WatchAlongConfig(BaseModel):
     seek_jump_s: float = Field(10.0, ge=0)
     caption_retry_s: float = Field(20.0, gt=0)
     session_idle_end_s: float = Field(1800.0, gt=0)
+    # the TV reports about every `tv_report_s`; a state older than `tv_stale_reports` reports counts as no TV (not while paused)
+    tv_report_s: float = Field(30.0, gt=0)
+    tv_stale_reports: int = Field(3, ge=1)
+    # a session ends when its page has not asked for events for this long
+    poll_idle_end_s: float = Field(600.0, gt=0)
+    probe_retry_s: float = Field(60.0, gt=0)
+    probe_retry_max_s: float = Field(3600.0, gt=0)
+    # the whole call, queue included, may take at most this long
+    call_deadline_s: float = Field(90.0, gt=0)
     # pictures: one frame about every `glance_frame_s` of watching; allowed range per persona and setting
     glance_frame_s: int = Field(30, ge=5, le=600)
     glance_frame_min_s: int = Field(10, ge=1)
@@ -734,6 +743,10 @@ class WatchAlongConfig(BaseModel):
     personas_max: int = Field(30, ge=3)
     prompt_max_chars: int = Field(4000, ge=100)
     persona_versions_max: int = Field(50, ge=1)
+
+    @property
+    def tv_stale_s(self) -> float:
+        return self.tv_report_s * self.tv_stale_reports
 
 
 class StremioConfig(BaseModel):

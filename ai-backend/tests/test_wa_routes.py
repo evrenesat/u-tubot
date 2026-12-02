@@ -126,7 +126,7 @@ async def test_events_wait_for_news_and_then_return_it(env, stage):
         env.client.get("/v1/me/watch/events", params={"after": 0, "have": rev, "wait_ms": 5000})
     )
     await asyncio.sleep(0.05)
-    await stage.play(10)
+    await stage.play(30)
     got = (await asyncio.wait_for(waiter, 3)).json()
     assert got["rev"] != rev or got["items"]
     after = await env.client.get("/v1/me/watch/events", params={"after": 0})

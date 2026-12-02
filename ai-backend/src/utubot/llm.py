@@ -633,41 +633,44 @@ class LLMClient:
         finish: str | None = None
         url = self._endpoint(provider)[0].rstrip("/") + "/chat/completions"
         try:
-            async with self._http.stream(
-                "POST",
-                url,
-                json=body,
-                headers=self._headers(provider, session_id),
-                timeout=max(MIN_HTTP_TIMEOUT_S, deadline_at - loop.time()),
-            ) as resp:
-                if resp.status_code in RETRYABLE_STATUS:
-                    raise LLMBusyError(f"http {resp.status_code}")
-                if resp.status_code >= HTTP_ERROR_FLOOR:
-                    raise LLMError(
-                        f"llm http {resp.status_code}",
-                        failover=resp.status_code >= HTTP_SERVER_ERROR_FLOOR,
-                    )
-                async for line in resp.aiter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    data = line[5:].strip()
-                    if data == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data)
-                    except ValueError:
-                        continue
-                    if isinstance(chunk.get("usage"), dict):
-                        usage = chunk["usage"]
-                    for choice in chunk.get("choices") or []:
-                        delta = choice.get("delta") or {}
-                        piece = delta.get("content") or ""
-                        thought = delta.get("reasoning_content") or delta.get("reasoning") or ""
-                        if (piece or thought) and ttft_ms is None:
-                            ttft_ms = max(0, int((loop.time() - sent) * 1000))
-                        if piece:
-                            parts.append(piece)
-                        finish = choice.get("finish_reason") or finish
+            async with asyncio.timeout(max(MIN_HTTP_TIMEOUT_S, deadline_at - loop.time())):
+                async with self._http.stream(
+                    "POST",
+                    url,
+                    json=body,
+                    headers=self._headers(provider, session_id),
+                    timeout=max(MIN_HTTP_TIMEOUT_S, deadline_at - loop.time()),
+                ) as resp:
+                    if resp.status_code in RETRYABLE_STATUS:
+                        raise LLMBusyError(f"http {resp.status_code}")
+                    if resp.status_code >= HTTP_ERROR_FLOOR:
+                        raise LLMError(
+                            f"llm http {resp.status_code}",
+                            failover=resp.status_code >= HTTP_SERVER_ERROR_FLOOR,
+                        )
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data)
+                        except ValueError:
+                            continue
+                        if isinstance(chunk.get("usage"), dict):
+                            usage = chunk["usage"]
+                        for choice in chunk.get("choices") or []:
+                            delta = choice.get("delta") or {}
+                            piece = delta.get("content") or ""
+                            thought = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                            if (piece or thought) and ttft_ms is None:
+                                ttft_ms = max(0, int((loop.time() - sent) * 1000))
+                            if piece:
+                                parts.append(piece)
+                            finish = choice.get("finish_reason") or finish
+        except TimeoutError:
+            raise LLMBusyError("llm call exceeded its deadline") from None
         except RETRYABLE_TRANSPORT as exc:
             raise LLMBusyError(f"connection error {type(exc).__name__}") from None
         except httpx.HTTPError as exc:

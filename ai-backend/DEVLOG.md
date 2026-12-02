@@ -1,3 +1,11 @@
+## 2026-12-02 (watch along review fixes)
+
+- Engine vets every alias (cloud never, unlisted never from a session or persona); persona roles checked on save and restore; model switch needs `confirm: true`.
+- Quiet holds in flight; stale TV states and idle pages end a session; probe back-off; watched intervals (`watched.py`) replace the highest-point rule, so a peek ahead
+  neither blinds the persona nor hides what is watched later; prune covers role calls, sessions and stale pre-watch jobs with their notes.
+- Budget-used answers, a total call deadline in `stream_complete`, a late dialogue-gap check after waiting for a voice.
+- `[research] search_url` has no personal default; empty means no web search and a clear step line.
+
 ## 2026-12-02 (watch along, version 1)
 
 - New package `watchalong/` (config `[watchalong]`, flag `features.watchalong`, default off). Live strategy with an append-only prefix and epochs, pre-watch

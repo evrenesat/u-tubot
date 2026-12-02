@@ -1745,7 +1745,9 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
 - **Session**: `POST /v1/me/watch {"persona","device"?,"depth"?,"strategy"?,"frame_s"?}` starts (one per user; a second ends the first),
   `PUT` `{"state":"watching"|"quiet","quiet_s"?,"talk":"more"|"less","depth","strategy","frame_s"}`, `DELETE` stops, `GET` returns the session
   (state, video and position, `seen_until_s`, `skipped`, `depth` {setting, effective, note, frame_s}, `strategy` {setting, used, why},
-  `prewatch` progress, `budget`, `busy_s`, `gate`), the user's settings and the budget. A session follows the TV's video; a restart keeps it.
+  `prewatch` progress, `budget`, `busy_s`, `gate`), the user's settings and the budget. A session follows the TV's video; a restart keeps it. A TV state older than three report intervals (`tv_report_s` x `tv_stale_reports`, not while
+  paused) counts as no TV, and a session whose page has not asked for events for `poll_idle_end_s` ends (the page also ends it on `pagehide`). Quiet drops
+  waiting remarks and starts no research; only answers still come.
 - **Remarks.** Gate (quiet, paused, cooldown, interval, nothing new, budget, busy) then one talker decision `{"interest","say","note",
   "research","fact_check"}` (one repair). It speaks when `interest >= threshold`, linear from 0.95 (talkativeness 0) to 0.35 (100), moved by
   More/Less (15 each) and by `bad`/`late` feedback. A weaker remark is stored `dropped` (shown under "Held back"). A remark is placed in a
@@ -1766,8 +1768,10 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
 - **Engines.** Roles `watcher` (feature `watch_vision`), `planner` (`watch_plan`), `talker` (`watch_talk`). Resolution: session override, persona
   `roles`, the admin's per-feature alias, `[watchalong.roles]`; `[watchalong] provider` gives bare aliases their own provider (their own gateway
   client token). `GET /v1/me/watch/roles` shows per role alias, class, calls, median, p90, first token, queue wait, cache share, tokens and cost
-  this hour; `PUT /v1/me/watch/roles/{role} {"alias","scope":"session|persona|server"}` switches it for the next call (`server` needs an admin;
-  an empty alias resets). Local engines only: a `cloud` class or `:cloud-fallback` alias is refused with 403 and no fallback is ever configured.
+  this hour; `PUT /v1/me/watch/roles/{role} {"alias","scope":"session|persona|server","confirm":true}` switches it for the next call (`server` needs an
+  admin; an empty alias resets; without `confirm: true` the server answers 400). Local engines only: a `cloud` class or `:cloud-fallback` alias is
+  refused with 403 and no fallback is ever configured. Every call is checked again in the engine, whatever stored the alias (a persona's
+  `roles` are checked when saved or restored too); an alias a session or persona names must be listed by the gateway (400 if not).
 - **Background and budget.** Every call runs in the background class except the answer to a question. `engine_s_per_hour` (600, per user, settable
   with `GET/PUT /v1/me/watch/settings`) is shared by role (`[watchalong.shares]`): pre-watch stops first, then pictures drop to `listen`, then
   remarks stop; questions always pass. A busy answer or a queue wait over `busy_queue_ms` pauses background work for `busy_pause_s`; there is

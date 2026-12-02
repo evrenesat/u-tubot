@@ -170,9 +170,16 @@ class WatchAlongService:
         if now - self._last_prune < PRUNE_EVERY_S:
             return
         self._last_prune = now
+        cutoff = now - self.cfg.watchalong.keep_days * 86400
         for uid in self.deps.utter.prune(self.cfg.watchalong.keep_days):
             self.deps.speech_files.remove(uid)
-        self.deps.ctx.sweep(now - self.cfg.watchalong.keep_days * 86400)
+        for subject in self.deps.ctx.sweep(cutoff):
+            self.db.execute("DELETE FROM prewatch_jobs WHERE subject_key=?", [subject])
+        self.db.execute("DELETE FROM role_calls WHERE at < ?", [cutoff])
+        self.db.execute(
+            "DELETE FROM room_sessions WHERE ended_at IS NOT NULL AND ended_at < ?", [cutoff]
+        )
+        self.db.execute("DELETE FROM prewatch_jobs WHERE updated_at < ?", [cutoff])
 
     # -- sessions
 
@@ -305,6 +312,8 @@ class WatchAlongService:
             except TimeoutError:
                 pass
         sess = self.session_of(user)
+        if sess is not None:
+            sess.last_poll_at = self.deps.now()
         return {
             "rev": self.rev,
             "items": items,
@@ -412,11 +421,30 @@ class WatchAlongService:
             "budget": d.budget.state(user).view(),
         }
 
+    async def vet_roles(self, roles: Any) -> None:
+        """A model alias a persona or a session names must be a local engine the gateway lists."""
+        if not isinstance(roles, dict):
+            return
+        for alias in roles.values():
+            if not isinstance(alias, str) or not alias:
+                continue
+            engine_class = await self.deps.engine.class_of(self.deps.roles.qualify(alias))
+            try:
+                Roles.refuse_cloud(alias, engine_class)
+            except RoleError as exc:
+                raise WatchRefused(403, str(exc)) from None
+            if engine_class == "unknown":
+                raise WatchRefused(400, "the model gateway does not list that model")
+
     async def set_role(
-        self, user: str, role: str, alias: str, scope: str, admin: bool
+        self, user: str, role: str, alias: str, scope: str, admin: bool, confirm: bool = False
     ) -> dict[str, Any]:
         if role not in ROLES:
             raise WatchRefused(404, "no such role")
+        if confirm is not True:
+            raise WatchRefused(
+                400, "a model switch needs confirm=true: say yes to the change first"
+            )
         if scope not in SCOPES:
             raise WatchRefused(400, "scope is session, persona or server")
         if scope == SCOPE_SERVER and not admin:
@@ -424,12 +452,7 @@ class WatchAlongService:
         if alias and not ALIAS_RE.fullmatch(alias):
             raise WatchRefused(400, "alias is a model name")
         if alias:
-            try:
-                Roles.refuse_cloud(
-                    alias, await self.deps.engine.class_of(self.deps.roles.qualify(alias))
-                )
-            except RoleError as exc:
-                raise WatchRefused(403, str(exc)) from None
+            await self.vet_roles({role: alias})
         sess = self.session_of(user)
         if scope == SCOPE_SESSION:
             if sess is None:

@@ -9,15 +9,28 @@ from typing import Any
 from ..config import Config
 from ..db import Database
 from ..llm import BACKGROUND, LLMBusyError, LLMClient, LLMError, Measured
-from ..userproviders import bind_call, unbind_call
+from ..userproviders import UserBudgetError, bind_call, unbind_call
 from .budget import ROLE_RESEARCHER, Budget
-from .roles import CLOUD_MARK, LOCAL, UNKNOWN, Resolved, Roles
+from .roles import (
+    CLOUD_FALLBACK_SUFFIX,
+    CLOUD_MARK,
+    LOCAL,
+    SRC_PERSONA,
+    SRC_SESSION,
+    UNKNOWN,
+    Resolved,
+    Roles,
+)
 
 CLASS_CACHE_S = 300.0
 
 
 class EngineBusy(RuntimeError):
     """The engine was busy; the caller pauses and does not try another engine."""
+
+
+class EngineRefused(LLMError):
+    """The alias is a cloud engine, or one the gateway does not list and nobody with authority named."""
 
 
 class BudgetExceeded(RuntimeError):
@@ -79,6 +92,15 @@ class Engine:
         self._classes = (now, found)
         return found
 
+    async def vet(self, resolved: Resolved) -> None:
+        """Every call, from any source: never a cloud engine; a session or persona choice must be one the gateway
+        lists (the server's own default and an admin's choice are trusted to be what they say)."""
+        engine_class = await self.class_of(resolved.alias)
+        if engine_class == CLOUD_MARK or resolved.alias.endswith(CLOUD_FALLBACK_SUFFIX):
+            raise EngineRefused("watch along runs on local engines only")
+        if engine_class == UNKNOWN and resolved.source in (SRC_SESSION, SRC_PERSONA):
+            raise EngineRefused("the model gateway does not list that model")
+
     # -- the call
 
     async def call(
@@ -95,6 +117,7 @@ class Engine:
         prefix_epoch: int | None = None,
         json_mode: bool = False,
     ) -> Measured:
+        await self.vet(resolved)
         if priority == BACKGROUND:
             if self.busy(user):
                 raise EngineBusy("the engine is busy")
@@ -115,7 +138,10 @@ class Engine:
                 feature=resolved.feature,
                 session_id=session_id,
                 json_mode=json_mode,
+                deadline_s=self.cfg.watchalong.call_deadline_s,
             )
+        except UserBudgetError:
+            raise BudgetExceeded("the daily budget of model calls") from None
         except LLMBusyError:
             self._record(
                 user, room_session_id, resolved, began, None, purpose, prefix_epoch, ok=False

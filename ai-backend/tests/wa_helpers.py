@@ -209,6 +209,11 @@ class Stage:
         self.script = Script().install(monkeypatch, env)
         self.voice = FakeVoice()
         self.wa.deps.voice = self.voice
+
+        async def local(alias):
+            return "cloud" if "cloud" in alias else "local"
+
+        self.wa.deps.engine.class_of = local
         self.wa.set_clock(clock)
         env.svc.screens.clock = clock
         self.tv_client = None
@@ -292,6 +297,7 @@ def cfg(cfg):
     cfg.watchalong.decision_min_new_chars = 20
     cfg.watchalong.decision_interval_s = 10
     cfg.watchalong.speech_wait_s = 0
+    cfg.watchalong.poll_idle_end_s = 10**7
     return cfg
 
 

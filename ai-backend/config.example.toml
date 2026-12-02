@@ -307,7 +307,7 @@ max_tokens = 2000
 # talker = 0.40
 
 # [research]                      # phone research: questions about what the TV shows, answered with sources and rich blocks
-# search_url = "http://192.168.1.198:8080/search"   # SearXNG JSON endpoint; this host is allowed at a private address
+# search_url = "http://searxng.example:8080/search"   # SearXNG JSON endpoint (placeholder); empty: no web search, answers use the screen context; this host is allowed at a private address
 # search_timeout_s = 15.0
 # search_max_bytes = 1048576
 # search_results = 6              # web results kept per query

@@ -760,6 +760,9 @@ async function start() {
   }
   if (app.features.watchalong) await along.boot();
   window.addEventListener("hashchange", applyRoute);
+  window.addEventListener("pagehide", (event) => {
+    if (!event.persisted) along.endOnLeave();
+  });
   applyRoute();
   loadHistory();
   screenLoop();

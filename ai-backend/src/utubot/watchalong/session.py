@@ -49,6 +49,7 @@ from .schedule import find_gap, speech_duration_s
 from .store import (
     DROP_BELOW,
     DROP_LATE,
+    DROP_QUIET,
     KIND_ANSWER,
     KIND_NOTE,
     KIND_QUESTION,
@@ -66,6 +67,7 @@ from .store import (
     STATE_SHOWN,
     STATE_TEXT,
 )
+from .watched import Watched
 
 log = logging.getLogger("utubot.watchalong")
 
@@ -93,6 +95,7 @@ PURPOSE_DECISION, PURPOSE_ANSWER, PURPOSE_FRAME, PURPOSE_PRIME, PURPOSE_REWRITE 
 )
 PRIME_TAIL = "Reply with one word: ok"
 ANSWER_EXPIRY_S = 3600
+BUDGET_USED_TEXT = "The budget for model calls is used up, so I cannot answer right now."
 
 
 @dataclass(frozen=True)
@@ -145,8 +148,13 @@ class WatchSession:
         self.quiet_until: float | None = row["quiet_until"]
         self.subject_key: str = row["subject_key"]
         self.video_id: str = row["video_id"]
-        self.seen_until_s: float = float(row["seen_until_s"])
-        self.skipped: list[list[float]] = json.loads(row["skipped_json"])
+        self.watched = Watched(json.loads(row["watched_json"]))
+        self.seen_until_s: float = max(float(row["seen_until_s"]), self.watched.end)
+        self.cursor: float | None = None
+        self.log_from_s = 0.0
+        self.last_poll_at = self.d.now()
+        self.probe_fails = 0
+        self.probe_failed_at = -math.inf
         self.roles: dict[str, str] = json.loads(row["roles_json"])
         self.started_at: float = float(row["started_at"])
         self.alive = True
@@ -159,7 +167,7 @@ class WatchSession:
         self.have_tv = False
         self.last_rev: int | None = None
         self.last_reported: tuple[float, float] | None = None
-        self.fed_until_s = self.seen_until_s
+        self._fed: set[int] = set()
         self.new_chars = 0
         self.last_frame_s: float | None = None
         self.last_decision_s: float | None = None
@@ -173,7 +181,6 @@ class WatchSession:
         self.gate_reason: str | None = None
         self._segments: list[tuple[float, float, str]] | None = None
         self._segments_checked: float = -math.inf
-        self._fed_index: int | None = None
         self._tasks: set[asyncio.Task] = set()
         self._talker = asyncio.Lock()
         self._probe_task: asyncio.Task | None = None
@@ -187,7 +194,7 @@ class WatchSession:
         self.d.db.execute(
             "UPDATE room_sessions SET persona_version=?,state=?,depth=?,strategy=?,strategy_used=?,"
             "strategy_reason=?,frame_s=?,talk_delta=?,threshold_bias=?,quiet_until=?,subject_key=?,video_id=?,"
-            "seen_until_s=?,skipped_json=?,roles_json=?,ended_at=? WHERE id=?",
+            "seen_until_s=?,skipped_json=?,watched_json=?,roles_json=?,ended_at=? WHERE id=?",
             [
                 self.persona_version,
                 self.state,
@@ -203,6 +210,7 @@ class WatchSession:
                 self.video_id,
                 self.seen_until_s,
                 json.dumps(self.skipped),
+                json.dumps(self.watched.to_json()),
                 json.dumps(self.roles),
                 None if self.alive else self.d.now(),
                 self.id,
@@ -210,6 +218,10 @@ class WatchSession:
         )
 
     # -- the pieces of a session
+
+    @property
+    def skipped(self) -> list[list[float]]:
+        return self.watched.skipped()
 
     @property
     def wa(self):
@@ -278,6 +290,8 @@ class WatchSession:
         if state.get("screen") != FRAME_STATE_SCREEN or not video:
             return None
         paused = bool(state.get("paused"))
+        if not paused and float(latest["age_s"]) > self.wa.tv_stale_s:
+            return None
         reported = float(state.get("position_s") or 0.0)
         age = min(float(latest["age_s"]), self.wa.extrapolate_max_s)
         position = reported if paused else reported + age
@@ -301,14 +315,15 @@ class WatchSession:
         self.subject_key = f"video:{ph.video_id}"
         self.title = ph.title
         self.duration_s = ph.duration_s
-        self.skipped = []
+        self.watched = Watched([[0.0, ph.position_s]])
         self._segments = None
         self._segments_checked = -math.inf
-        self._fed_index = None
+        self._fed = set()
         self.last_reported = None
         self.last_rev = None
+        self.cursor = ph.position_s
         self.seen_until_s = ph.position_s
-        self.fed_until_s = max(0.0, ph.position_s - self.wa.epoch_keep_s)
+        self.log_from_s = max(0.0, ph.position_s - self.wa.epoch_keep_s)
         self.last_frame_s = None
         self.last_decision_s = None
         self.last_remark_s = None
@@ -327,11 +342,17 @@ class WatchSession:
         keep_from = max(0.0, self.seen_until_s - self.wa.epoch_keep_s)
         for item in self.visible(kinds=[KIND_CAPTION, KIND_SCENE], since_s=keep_from):
             self.prefix.append(item.start_s, line_of(item))
-        self.fed_until_s = self.seen_until_s
-        self._fed_index = None
+        self.log_from_s = keep_from
+        self._fed = {
+            i
+            for i, (start, end, _) in enumerate(self.segments())
+            if self.watched.contains(start, end)
+        }
+        self.cursor = self.position_s
 
     def _advance(self, ph: Playhead) -> None:
-        """Move what the viewer has seen. A forward seek marks the skipped part: the persona did not watch it."""
+        """Move what the viewer has played. A seek (a report far from where playing would be) ends the played
+        part and starts another; a part jumped over is skipped until the viewer plays it."""
         wa = self.wa
         if ph.rev != self.last_rev:
             if self.last_reported is not None:
@@ -339,17 +360,18 @@ class WatchSession:
                 expected = (
                     prev_pos if self.paused else prev_pos + max(0.0, ph.received_at - prev_at)
                 )
-                if ph.reported_s - expected > wa.seek_jump_s:
-                    self.skipped.append([self.seen_until_s, ph.reported_s])
-                    self.seen_until_s = ph.reported_s
-                    self.fed_until_s = ph.reported_s
-                    self._fed_index = None
+                if abs(ph.reported_s - expected) > wa.seek_jump_s:
+                    self.cursor = ph.reported_s
             self.last_rev = ph.rev
             self.last_reported = (ph.reported_s, ph.received_at)
         self.paused = ph.paused
         self.position_s = ph.position_s
-        if ph.position_s > self.seen_until_s:
-            self.seen_until_s = ph.position_s
+        if self.cursor is None:
+            self.cursor = ph.position_s
+        if ph.position_s > self.cursor:
+            self.watched.add(self.cursor, ph.position_s)
+        self.cursor = ph.position_s
+        self.seen_until_s = self.watched.end
 
     # -- the loop body
 
@@ -359,6 +381,9 @@ class WatchSession:
         now = self.d.now()
         if self.state == QUIET_STATE and self.quiet_until is not None and now >= self.quiet_until:
             self.state, self.quiet_until = WATCHING, None
+        if now - self.last_poll_at > self.wa.poll_idle_end_s:
+            self.stop()
+            return
         ph = self.playhead()
         if ph is None:
             self.have_tv = False
@@ -425,13 +450,20 @@ class WatchSession:
     def _start_probe(self) -> None:
         if self._probe_task is not None and not self._probe_task.done():
             return
+        wait = min(
+            self.wa.probe_retry_max_s, self.wa.probe_retry_s * 2 ** max(0, self.probe_fails - 1)
+        )
+        if self.probe_fails and self.d.now() - self.probe_failed_at < wait:
+            return
         resolved = self.d.roles.resolve("talker", self.roles, self.persona["roles"])
 
         async def probe() -> None:
             try:
                 await self.d.prober.run(resolved, self.user, self.id)
+                self.probe_fails = 0
             except (EngineBusy, BudgetExceeded, LLMError):
-                return
+                self.probe_fails += 1
+                self.probe_failed_at = self.d.now()
             finally:
                 self.d.changed()
 
@@ -454,20 +486,14 @@ class WatchSession:
             self.new_chars += len(text)
 
     def _feed_captions(self) -> None:
-        segments = self.segments()
-        if self._fed_index is None:
-            self._fed_index = next(
-                (i for i, seg in enumerate(segments) if seg[0] >= self.fed_until_s), len(segments)
-            )
-        while self._fed_index < len(segments):
-            start, end, text = segments[self._fed_index]
-            if end > self.seen_until_s:
-                break
-            self._fed_index += 1
-            if any(a <= start < b for a, b in self.skipped):
+        """Every line the viewer has played through, once; the log only gets lines from `log_from_s` on."""
+        for index, (start, end, text) in enumerate(self.segments()):
+            if index in self._fed or not self.watched.contains(start, end):
                 continue
+            self._fed.add(index)
             self.d.ctx.add(self.subject_key, KIND_CAPTION, start, end, text, source=SOURCE_CAPTIONS)
-            self._log(start, f"[{clock(start)}] {' '.join(text.split())}")
+            if start >= self.log_from_s:
+                self._log(start, f"[{clock(start)}] {' '.join(text.split())}")
 
     def _maybe_frame(self) -> None:
         if not self.video_id or self.have_tv is False or self.paused:
@@ -475,9 +501,9 @@ class WatchSession:
         if self.effective_depth() != DEPTH_GLANCE:
             return
         step = self.d.cfg.screens.frame_position_step_s
-        position = math.floor(self.seen_until_s / step) * step
+        position = math.floor(self.position_s / step) * step
         every = self.frame_interval_s()
-        if self.last_frame_s is not None and position - self.last_frame_s < every:
+        if self.last_frame_s is not None and 0 <= position - self.last_frame_s < every:
             return
         if any(t for t in self._tasks if getattr(t, "kind", "") == PURPOSE_FRAME and not t.done()):
             return
@@ -649,6 +675,8 @@ class WatchSession:
 
     def _handle_decision(self, doc: dict[str, Any], position: float) -> None:
         wa = self.wa
+        if self.state != WATCHING:
+            return
         say = clean_say(doc.get("say"), wa.remark_max_chars)
         interest = doc.get("interest")
         interest = (
@@ -706,10 +734,12 @@ class WatchSession:
         research_task_id: int | None = None,
         reply_to: int | None = None,
         immediate: bool = False,
-    ) -> int:
+    ) -> int | None:
         """Put a remark where it does not talk over the video: in a gap between spoken lines (only their timings
         are looked at), at once when the video is paused, as text when there is no gap in time."""
         wa = self.wa
+        if self.state != WATCHING and reply_to is None:
+            return None
         duration = speech_duration_s(text, wa.chars_per_s)
         speak_at: float | None
         if immediate or self.paused:
@@ -770,6 +800,11 @@ class WatchSession:
         wa = self.wa
         for row in self.d.utter.scheduled(self.id):
             position = ph.position_s
+            if self.state != WATCHING and row["kind"] != KIND_ANSWER:
+                self.d.utter.release(
+                    self.user, int(row["id"]), STATE_DROPPED, drop_reason=DROP_QUIET
+                )
+                continue
             if position > float(row["expires_position"]):
                 self.d.utter.release(
                     self.user, int(row["id"]), STATE_DROPPED, drop_reason=DROP_LATE
@@ -784,6 +819,26 @@ class WatchSession:
             if waiting:
                 continue
             ready = row["speech_state"] in (SPEECH_READY, SPEECH_NONE)
+            if (
+                row["kind"] != KIND_ANSWER
+                and row["reply_to"] is None
+                and not self.paused
+                and position > float(row["speak_at_position"]) + wa.release_lead_s
+            ):
+                # the voice made it wait: the planned gap may be gone, so look at the dialogue again
+                gap = find_gap(
+                    self.timings(),
+                    position,
+                    speech_duration_s(row["text"], wa.chars_per_s),
+                    wa.gap_margin_s,
+                    wa.late_max_s,
+                )
+                if gap is None:
+                    self.d.utter.release(self.user, int(row["id"]), STATE_TEXT)
+                    continue
+                if gap > position + wa.release_lead_s:
+                    self.d.utter.reschedule(int(row["id"]), gap)
+                    continue
             self.d.utter.release(self.user, int(row["id"]), STATE_RELEASED if ready else STATE_TEXT)
 
     # -- prime
@@ -831,6 +886,8 @@ class WatchSession:
     def _start_research(
         self, query: str, position: float, *, reply_to: int | None, background: bool
     ) -> None:
+        if background and self.state != WATCHING:
+            return
         allowance = self.persona["research"]["per_hour"]
         used = self.d.utter.count_since(self.id, KIND_RESEARCH, self.d.now() - 3600)
         pending = self.d.db.one(
@@ -872,6 +929,8 @@ class WatchSession:
         if row is None or row["status"] != "done" or not row["answer"]:
             return
         self.d.engine.record_research(self.user, self.id, self.d.now() - began)
+        if self.state != WATCHING and reply_to is None:
+            return
         try:
             spoken = json.loads(row["answer"]).get("spoken") or ""
         except ValueError:
@@ -1003,7 +1062,9 @@ class WatchSession:
             doc = parse_json_object(got.text)
             say = clean_say(doc.get("say") if doc else got.text, wa.answer_max_chars)
             query = optional_text(doc.get("research"), wa.remark_max_chars) if doc else None
-        except (EngineBusy, BudgetExceeded, LLMError) as exc:
+        except BudgetExceeded:
+            say = BUDGET_USED_TEXT
+        except (EngineBusy, LLMError) as exc:
             log.warning("a watch-along answer failed: %s", type(exc).__name__)
         if not say:
             say = "Sorry, I could not answer that just now."

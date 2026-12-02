@@ -23,6 +23,7 @@ STATE_DROPPED = "dropped"
 STATE_SHOWN = "shown"
 DROP_BELOW = "below_threshold"
 DROP_LATE = "late"
+DROP_QUIET = "quiet"
 SPEECH_NONE, SPEECH_PENDING, SPEECH_READY, SPEECH_FAILED = "none", "pending", "ready", "failed"
 FEEDBACK = ("good", "bad", "late")
 DAY_S = 86400
@@ -122,6 +123,11 @@ class Utterances:
             [state, drop_reason, utterance_id],
         )
         self._publish(user, utterance_id)
+
+    def reschedule(self, utterance_id: int, speak_at: float) -> None:
+        self.db.execute(
+            "UPDATE utterances SET speak_at_position=? WHERE id=?", [speak_at, utterance_id]
+        )
 
     def set_speech(self, utterance_id: int, state: str) -> None:
         self.db.execute("UPDATE utterances SET speech_state=? WHERE id=?", [state, utterance_id])

@@ -113,6 +113,9 @@ MD_IMAGE_RE = re.compile(r"!\[([^\]\n]*)\]\(([^)\s]*)\)")
 HEADING_RE = re.compile(r"^#{1,6}\s")
 SECTION_HEADING = "## "
 CACHE_LOOKBACK = 5
+NO_SEARCH_TEXT = (
+    "Web search is not set up on this server, so this answer uses only what is on screen"
+)
 RESTARTED_TEXT = "Restarted after a server restart"
 FALLBACK_NOTE = "The answer could not be structured, so this is the plain text of it."
 
@@ -1329,7 +1332,11 @@ class ResearchService:
         description = None
         if _has_picture(state) and (not quick or is_visual(question)):
             description = await self._vision(task_id, state, question)
-        queries = await self._plan(task_id, user, question, context, description, quick)
+        queries = (
+            await self._plan(task_id, user, question, context, description, quick)
+            if rc.search_url
+            else []
+        )
         found = await self._search(task_id, queries)
         if not quick and rc.read_pages:
             await self._read(task_id, found)
@@ -1460,6 +1467,9 @@ class ResearchService:
     async def _search(self, task_id: int, queries: list[str]) -> Found:
         rc = self.cfg.research
         found = Found()
+        if not rc.search_url:
+            self.step(task_id, STEP_SEARCH, NO_SEARCH_TEXT)
+            return found
         seen: set[str] = set()
         calls = [self._searx(q, category) for q in queries for category in _categories(rc)]
         for batch in await asyncio.gather(*calls, return_exceptions=True):

@@ -153,8 +153,16 @@ class ContextStore:
     def forget(self, subject_key: str) -> int:
         return self.db.execute_rc("DELETE FROM context_items WHERE subject_key=?", [subject_key])
 
-    def sweep(self, older_than: float) -> int:
-        return self.db.execute_rc("DELETE FROM context_items WHERE created_at < ?", [older_than])
+    def sweep(self, older_than: float) -> list[str]:
+        """Forget every video whose newest note is older than `older_than`; returns the videos (so their jobs go too)."""
+        rows = self.db.all(
+            "SELECT subject_key FROM context_items GROUP BY subject_key HAVING MAX(created_at) < ?",
+            [older_than],
+        )
+        subjects = [r["subject_key"] for r in rows]
+        for subject in subjects:
+            self.forget(subject)
+        return subjects
 
 
 def line_of(item: Item) -> str:

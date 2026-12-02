@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS room_sessions(
   frame_s INTEGER NOT NULL DEFAULT 0, talk_delta INTEGER NOT NULL DEFAULT 0, threshold_bias REAL NOT NULL DEFAULT 0,
   quiet_until REAL, subject_key TEXT NOT NULL DEFAULT '', video_id TEXT NOT NULL DEFAULT '',
   seen_until_s REAL NOT NULL DEFAULT 0, skipped_json TEXT NOT NULL DEFAULT '[]',
+  watched_json TEXT NOT NULL DEFAULT '[]',
   roles_json TEXT NOT NULL DEFAULT '{}', depth_drop INTEGER NOT NULL DEFAULT 0,
   started_at REAL NOT NULL, ended_at REAL);
 CREATE INDEX IF NOT EXISTS room_sessions_user ON room_sessions(user, started_at);
