@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import secrets
+import shutil
 import tempfile
 import threading
 import time
@@ -98,6 +99,10 @@ ASK_TOO_LONG = "the answer took too long"
 ASK_FAILED_TEXT = "the answer could not be made"
 YOUTUBE_DOWN = "YouTube could not be reached just now"
 ASK_KEEP_DAYS_STATES = (ASK_DONE, ASK_FAILED)
+
+
+# The pre-seek film head cache (up to 1 GiB) of older builds; nothing sweeps it any more, so start removes it once.
+LEGACY_FILM_CACHE_DIR = "screen-films"
 
 
 class ScreenRefused(ValueError):
@@ -728,6 +733,7 @@ class ScreenFrames:
         self.cache = FrameCache(cfg.screens.frame_cache_mb * 1024 * 1024)
         self._inflight: dict[str, asyncio.Future[bytes]] = {}
         self._grabs = asyncio.Semaphore(cfg.screens.frame_max_concurrent)
+        shutil.rmtree(cfg.data_dir / LEGACY_FILM_CACHE_DIR, ignore_errors=True)
 
     async def frame(self, state: dict[str, Any], *, exact: bool = False) -> bytes:
         """The picture of `state`. `exact` (a research question on a film) takes the film at its exact position in
