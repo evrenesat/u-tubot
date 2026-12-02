@@ -1,3 +1,11 @@
+## 2026-12-02 (UTB-685: context menu from remote keys, remote key tester)
+
+- Owner report: the Philips remote (HDMI-CEC on the onn. 4K box) sends no long press on OK, so a card's menu could not be opened. LIST, green and yellow did nothing; red and blue are the TV's own functions and never reach the app.
+- Now: `ContextKeys` (common) holds the choices (LIST, MENU, yellow, green, TV media menu; all on by default, stored as `context_menu_keys`). `LeanbackActivity.dispatchKeyEvent` calls `performLongClick()` on the focused view once per press (repeats and releases are consumed), outside the player. Red, blue and INFO are never offered.
+- Settings → u·tubot → Remote: 'Context menu keys' (multi-select) and 'Test remote keys' (`UtubotRemoteTester`: the last 8 key events as name, code, down/up, repeat count, a 'long press' mark over 500 ms; BACK held 1 s closes). `RemoteKeyLog` formats the lines.
+- Tests: `ContextKeysTest`, `RemoteKeyLogTest`, `UtubotContextKeySettingsTest`, `UtubotRemoteTesterTest`, schema and setup-flow tests updated for the Remote category. The common and TV debug build pass.
+- Not verified on a device in this change: the onn. box run (coordinator).
+
 ## 2026-12-02 (plan: research answers from the video's own context)
 
 - Plan only, no code: `ai/RESEARCH_CONTEXT_PLAN.md` (owner part, then the agent plan). Cause of the owner's report (a focused card and "Just summarize" gave a thumbnail description and a news article): the TV sends only a card's id, title and thumbnail, and research has no step that opens the video; a focused card always triggered vision in Accurate mode and the planner could only search the title.
