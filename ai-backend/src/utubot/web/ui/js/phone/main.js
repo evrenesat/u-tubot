@@ -156,6 +156,14 @@ async function screenLoop() {
 
 // ---- asking --------------------------------------------------------------------------------------
 
+function leaveForAsk() {
+  if (app.route.view !== "home") {
+    app.route = parseRoute("");
+    shell.dataset.view = "home";
+    location.hash = "";
+  }
+}
+
 // `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
 async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null } = {}) {
   const text = questionText(question);
@@ -164,12 +172,6 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   if (app.route.view === "watch" && along.active()) {
     along.ask(text, onset);
     return;
-  }
-  stopAudio();
-  if (app.route.view !== "home") {
-    app.route = parseRoute("");
-    shell.dataset.view = "home";
-    location.hash = "";
   }
   let accepted;
   try {
@@ -181,10 +183,14 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
       toast(hint);
       return;
     }
+    stopAudio();
+    leaveForAsk();
     app.current = { id: null, question: text, mode: "accurate", status: "failed", error: err.message, steps: [], answer: null, speak: false };
     renderStage();
     return;
   }
+  stopAudio();
+  leaveForAsk();
   app.current = { id: accepted.id, question: text, mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice };
   renderStage();
   watch(accepted.id, true, true);

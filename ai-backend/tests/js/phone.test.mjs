@@ -2,6 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { readFileSync } from "node:fs";
+
 import "./dom-stub.mjs";
 import { renderBlocks, linksOf } from "../../src/utubot/web/ui/js/phone/blocks.js";
 import { install, speak, hasVoice, currentVoiceState } from "../../src/utubot/web/ui/js/phone/bridge.js";
@@ -234,6 +236,20 @@ test("ask() sends nothing and navigates nowhere for an empty or blank question",
   assert.equal(questionText(undefined), "");
   assert.equal(questionText(null), "");
   assert.equal(questionText("  who is this  "), "who is this");
+});
+
+test("ask() stops the audio and leaves the page only once the question is accepted", () => {
+  const source = readFileSync(new URL("../../src/utubot/web/ui/js/phone/main.js", import.meta.url), "utf8");
+  const body = source.slice(source.indexOf("async function ask("), source.indexOf("async function watch("));
+  const post = body.indexOf('api("/v1/me/research", { method: "POST"');
+  const hint = body.indexOf("toast(hint);");
+  const stop = body.indexOf("stopAudio();");
+  const leave = body.indexOf("leaveForAsk();");
+  assert.ok(post > 0 && hint > post);
+  assert.ok(stop > hint, "a refused question must return before the audio stops");
+  assert.ok(leave > hint, "a refused question must return before the page navigates");
+  assert.ok(!body.slice(0, post).includes("stopAudio();"), "no audio stop before the POST");
+  assert.ok(!body.slice(0, post).includes("location.hash"), "no navigation before the POST");
 });
 
 test("a recording shorter than 0.4 s by the recorder's clock is not uploaded", () => {
