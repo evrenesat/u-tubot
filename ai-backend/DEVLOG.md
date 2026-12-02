@@ -1,3 +1,8 @@
+## 2026-12-02 (research context 1.1: channel and video facts kept)
+
+- `extract_meta` keeps `subscriber_count`, `view_count`, `like_count`, `upload_date`, `channel_verified`, `chapters` (40 at most), `categories` and `tags` (15 at most) from the yt-dlp answer; the cache (`video_meta`) stores them. No caller changes: old keys and their values are as before.
+- Tests: `tests/test_transcript_flow.py` (extraction, caps, cache round trip), `tests/test_youtube_fixtures.py` (offline cassette serves the facts). Contract addendum in `ai/CONTRACT.md`.
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
@@ -228,3 +233,22 @@
 - `check_film_meta` accepts the canonical id and the ids older builds derived (`legacy_film_video_ids`: key stripped, key raw), and returns the id to use: a release whose facts are stored under an old id keeps it, so its cuts stay reachable (lookup by source key + release key through the stored facts). A refused id answers `... (got X, expected Y)`.
 - Known gap: `PUT /v1/videos/{id}/cut-choice` has no film facts, so for a release stored under an old id whose key has inner odd whitespace the choice is saved under the canonical id.
 
+
+## 2026-12-02 (research context pack: subject, intent, render, UTB-687, plan item 1.2)
+
+- `src/utubot/contextpack.py`: `Subject`, `Fact`, `Pack`, `subject_of` (player, film, card on browse/channel/search, menu, none), `intent_of` (patterns only, English and Turkish),
+  `build(db, user, state, intent, ...)` from the snapshot, `video_meta` and the user's `user_subscriptions` flag, `render(pack, audience)`. Not wired into research yet (item 1.4).
+- Owner's case: the focused card with its stored meta renders a creator line and no `Focused card:` line (`tests/test_contextpack.py`, 61 tests).
+- Contract addendum in `ai/CONTRACT.md`; tunables `pack_identity_max_chars` and `pack_others_max_chars` documented in `config.example.toml`.
+
+
+## 2026-12-02 (research context fetch: card and video resolved to metadata and transcript, UTB-688, plan item 1.3)
+
+- `src/utubot/contextfetch.py`: `ContextFetcher.resolve(subject, intent, mode)` for `card` and `video` subjects. Reads the cached transcript or fetches it once through
+  `TranscriptService.get` under `[research] resolve_timeout_s`; the metadata (missing row) is fetched in the same bounded wait. Long transcripts go through
+  `ContentService.condensed` under `condense_timeout_s`. Stale metadata (`meta_max_age_s`, or no subscriber count) is refreshed in the background through the gate, one per video per `meta_retry_s`.
+- Every failure becomes a gap with a fixed public text (no URL, no exception text): no captions, limited captions, too long, offline, the video's own refusal. Gap text is in `tests/test_contextfetch.py`.
+- `so_far` reads only the segments up to the playhead when they are kept. Not wired into research yet (item 1.4).
+- Tunables in `[research]` and `config.example.toml`: `resolve_timeout_s` (12), `condense_timeout_s` (120), `pack_body_quick_chars` (12000), `pack_body_accurate_chars` (48000), `meta_max_age_s` (604800).
+- Fixed in the context pack: the chapter renderer reads `start_s`, the key the metadata stores since item 1.1 (`UTB-686`); it read `start` and dropped every chapter.
+- Tests: `tests/test_contextfetch.py` (49 tests, fake transcript service, fake content service and fake gate; no network).

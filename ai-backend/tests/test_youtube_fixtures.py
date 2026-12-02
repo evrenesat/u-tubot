@@ -266,3 +266,27 @@ async def test_offline_mode_refuses_the_real_fetcher(tmp_path):
     _, svc = gate_svc(tmp_path, cfg, YoutubeFetcher(cfg, extract, None))
     with pytest.raises(YoutubeOffline):
         await svc.get(DEMO_ID)
+
+
+async def test_offline_fetcher_serves_channel_and_video_facts(tmp_path):
+    info = {
+        "id": "facts_video1",
+        "title": "Facts",
+        "channel": "Chan",
+        "duration": 300,
+        "channel_follower_count": 1_700_000,
+        "view_count": 42_000,
+        "upload_date": "20261101",
+        "channel_is_verified": True,
+        "chapters": [{"start_time": 0, "title": "Intro"}, {"start_time": 90, "title": "Main"}],
+    }
+    save_cassette(tmp_path, "facts_video1", info, None)
+    result = await OfflineYoutubeFetcher(Config(), tmp_path)("facts_video1")
+    assert result.meta["subscriber_count"] == 1_700_000
+    assert result.meta["view_count"] == 42_000
+    assert result.meta["upload_date"] == "20261101"
+    assert result.meta["channel_verified"] is True
+    assert result.meta["chapters"] == [
+        {"start_s": 0.0, "title": "Intro"},
+        {"start_s": 90.0, "title": "Main"},
+    ]
