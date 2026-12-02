@@ -353,6 +353,11 @@ class WatchSession:
         }
         self.cursor = self.position_s
 
+    def _focus_transcript(self, ph: Playhead) -> None:
+        """A seek: the speech-to-text job reads the new position first (its next piece is the one there)."""
+        if ph.video_id == self.video_id and self.d.jobs_focus is not None:
+            self.d.jobs_focus(ph.video_id, ph.reported_s)
+
     def _advance(self, ph: Playhead) -> None:
         """Move what the viewer has played. A seek (a report far from where playing would be) ends the played
         part and starts another; a part jumped over is skipped until the viewer plays it."""
@@ -365,6 +370,7 @@ class WatchSession:
                 )
                 if abs(ph.reported_s - expected) > wa.seek_jump_s:
                     self.cursor = ph.reported_s
+                    self._focus_transcript(ph)
             self.last_rev = ph.rev
             self.last_reported = (ph.reported_s, ph.received_at)
         self.paused = ph.paused

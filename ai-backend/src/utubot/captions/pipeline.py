@@ -57,8 +57,11 @@ from .asr import (
     transcode_wav,
     wav_duration,
 )
+from .chunking import plan_chunks, write_chunk
 from .diarize import Diarizer, assign_speakers, make_diarizer
+from .engines import thread_to_end
 from .formats import audio_selector, track_kind
+from .parts import PartStore, order_spans
 from .proofread import Proofreader
 from .reference import Check
 from .reference import check as check_reference
@@ -465,26 +468,17 @@ class CaptionPipeline:
             )
         )
 
-    async def _recognise(
+    async def _audio(
         self,
         video_id: str,
         requested: str | None,
         work: Path,
         progress: Progress,
         *,
-        priority: int = BACKGROUND,
-        want_words: bool = True,
-        optional_asr: bool = False,
-        klass: str = NORMAL,
-        yield_check: Callable[[], Awaitable[None]] | None = None,
-    ) -> tuple[ASRResult, Path]:
-        """Audio (from the archive, else a download that the archive keeps), 16 kHz WAV, ASR.
-
-        The WAV passes the optional vocal separation first. The ASR answer is cached per video and
-        audio hash (`StageCache`), so a retried job or a second job for the same video does not
-        transcribe the same audio twice. With `optional_asr` (the captions-improvement path) a
-        failing engine chain leaves the words empty instead of failing the job.
-        """
+        priority: int,
+        klass: str,
+    ) -> tuple[Path, str, float]:
+        """The audio of a video as a 16 kHz WAV in `work`: (wav, audio sha, seconds). Too long audio is refused."""
         c = self.cfg.captions
         progress(0.02)
         asked = time.monotonic()
@@ -558,6 +552,32 @@ class CaptionPipeline:
             st.set(**detail)
         if audio_s > c.max_duration_s:
             raise YoutubeVideoError(REASON_TOO_LONG)
+        return wav, audio_sha, audio_s
+
+    async def _recognise(
+        self,
+        video_id: str,
+        requested: str | None,
+        work: Path,
+        progress: Progress,
+        *,
+        priority: int = BACKGROUND,
+        want_words: bool = True,
+        optional_asr: bool = False,
+        klass: str = NORMAL,
+        yield_check: Callable[[], Awaitable[None]] | None = None,
+    ) -> tuple[ASRResult, Path]:
+        """Audio (from the archive, else a download that the archive keeps), 16 kHz WAV, ASR.
+
+        The WAV passes the optional vocal separation first. The ASR answer is cached per video and
+        audio hash (`StageCache`), so a retried job or a second job for the same video does not
+        transcribe the same audio twice. With `optional_asr` (the captions-improvement path) a
+        failing engine chain leaves the words empty instead of failing the job.
+        """
+        c = self.cfg.captions
+        wav, audio_sha, audio_s = await self._audio(
+            video_id, requested, work, progress, priority=priority, klass=klass
+        )
         # the ASR cache is keyed by the separation mode too: the answer depends on the audio that
         # went in, and a hit must skip the separation (demucs can take tens of minutes on CPU). The
         # strongest cached answer (with words) answers a segments-only ask too, so a transcript and
@@ -901,6 +921,60 @@ class CaptionPipeline:
             )
         finally:
             if not self.cfg.captions.keep_media and not _keep_for_archive(work):
+                shutil.rmtree(work, ignore_errors=True)
+
+    async def transcribe_parts(
+        self,
+        video_id: str,
+        progress: Progress,
+        *,
+        focus: Callable[[], float | None],
+        parts: PartStore,
+        priority: int = BACKGROUND,
+        language: str | None = None,
+        klass: str = NORMAL,
+        yield_check: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        """Speech to text piece by piece: each finished piece is stored at once (`transcript_parts`).
+
+        Pieces are ordered from `focus()` (the viewer's position, read before each piece) forward, then the
+        pieces before it. Pieces already stored are skipped, so a restart repeats only the piece in flight.
+        """
+        c = self.cfg.captions
+        work = self.cfg.media_dir / video_id
+        work.mkdir(parents=True, exist_ok=True)
+        try:
+            wav, audio_sha, audio_s = await self._audio(
+                video_id, language, work, progress, priority=priority, klass=klass
+            )
+            spans = plan_chunks(audio_s, c.asr_part_s, 0.0)
+            done = parts.starts(video_id)
+            todo = [span for span in spans if round(span.start, 3) not in done]
+            while todo:
+                if yield_check is not None:
+                    await yield_check()
+                focus_at = focus()
+                span = order_spans(todo, focus_at)[0]
+                todo.remove(span)
+                piece = work / f"part{span.index}.wav"
+                await thread_to_end(write_chunk, wav, span, piece)
+                result = await self._asr_stage(
+                    video_id,
+                    piece,
+                    language,
+                    progress,
+                    priority=priority,
+                    want_words=False,
+                    optional_asr=False,
+                    audio_sha=f"{audio_sha}:{round(span.start, 3)}",
+                    separation=c.separation,
+                    klass=klass,
+                    yield_check=yield_check,
+                )
+                parts.put(video_id, span, result, events.job_id())
+                progress(min(1.0, 1 - len(todo) / max(len(spans), 1)))
+        finally:
+            if not c.keep_media and not _keep_for_archive(work):
                 shutil.rmtree(work, ignore_errors=True)
 
     async def run(

@@ -29,12 +29,14 @@ from ..transcripts import (
     SOURCE_CAPTIONS,
     NoCaptions,
     TranscriptService,
+    segments_to_text,
 )
 from ..userproviders import UserProvider, bind_call, unbind_call
 from ..youtube import CLASS_MEDIA, FETCH_CLASSES, YoutubeDelayed, YoutubeVideoError
 from . import events
 from .asr import normalize_language
-from .pipeline import CaptionPipeline, PipelineError, sweep_media
+from .parts import PartStore
+from .pipeline import AsrTranscript, CaptionPipeline, PipelineError, sweep_media
 
 log = logging.getLogger("utubot.jobs")
 ACTIVE = ("queued", "running")
@@ -341,6 +343,16 @@ class JobQueue:
             [user, kind],
         )
         return int(row["n"])
+
+    def set_focus(self, video_id: str, position_s: float) -> bool:
+        """Move the active speech-to-text job's next piece to the viewer's position; True when a job was moved."""
+        return (
+            self.db.execute_rc(
+                "UPDATE jobs SET focus_s=?, updated_at=? WHERE kind=? AND video_id=? AND status IN ('queued','running')",
+                [position_s, time.time(), KIND_TRANSCRIPT, video_id],
+            )
+            > 0
+        )
 
     def transcript_job(self, video_id: str) -> dict[str, Any] | None:
         """The active ASR transcript job for a video, else its most recent failed one (if newest)."""
@@ -869,14 +881,18 @@ class JobQueue:
                 message="The caption or metadata endpoint of YouTube is limited right now; went straight to the audio.",
             )
         hint = normalize_language((self.transcripts.cached_meta(video_id) or {}).get("language"))
-        out = await self.pipeline.transcribe(
+        parts = PartStore(self.db)
+        await self.pipeline.transcribe_parts(
             video_id,
             lambda f: self._set_progress(job["id"], f),
+            focus=lambda: self._focus(job["id"]),
+            parts=parts,
             priority=priority,
             language=hint,
             klass=job.get("klass", NORMAL),
             yield_check=self._yield_to_prime(job),
         )
+        out = self._assembled(video_id, parts, hint)
         stored = self.transcripts.store_asr(
             video_id,
             out.text,
@@ -904,6 +920,27 @@ class JobQueue:
         )
         if self.transcripts.cached(video_id) is None:
             raise PipelineError("the transcript could not be stored")
+
+    def _focus(self, job_id: str) -> float | None:
+        row = self.db.one("SELECT focus_s FROM jobs WHERE id=?", [job_id])
+        return float(row["focus_s"]) if row and row["focus_s"] is not None else None
+
+    def _assembled(self, video_id: str, parts: PartStore, hint: str | None) -> AsrTranscript:
+        """The whole transcript from its stored pieces: the same shape a one-shot speech-to-text run returns."""
+        rows = parts.rows(video_id)
+        segments = parts.segments(video_id)
+        text = segments_to_text([(seg.start, seg.text) for seg in segments])
+        if not text:
+            raise PipelineError("ASR returned no text")
+        languages = {row["lang"] for row in rows if row["lang"]}
+        last = rows[-1] if rows else {}
+        return AsrTranscript(
+            text,
+            (languages.pop() if len(languages) == 1 else None) or hint,
+            segments,
+            last.get("engine"),
+            last.get("model"),
+        )
 
     async def _recheck_captions(self, video_id: str, priority: int) -> bool:
         """Ask once more whether captions exist; True when they do (and the audio is not needed)."""

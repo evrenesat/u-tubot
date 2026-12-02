@@ -91,6 +91,7 @@ class WatchAlongService:
             frames=frames,
             transcripts=transcripts,
             sources=TranscriptSources(cfg, db, transcripts, transcription, clock),
+            jobs_focus=transcription.jobs.set_focus,
             research=research,
             changed=self.changed,
             clock=clock,

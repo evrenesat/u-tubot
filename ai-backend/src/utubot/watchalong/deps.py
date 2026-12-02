@@ -38,6 +38,7 @@ class Deps:
     transcripts: Any
     sources: Any
     research: Any
+    jobs_focus: Any = None
     changed: Any = lambda: None
     clock: Any = time.time
 

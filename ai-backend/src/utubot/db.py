@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS transcript_requests(
   video_id TEXT PRIMARY KEY, user TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '',
   reason TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, captions_next_at REAL NOT NULL DEFAULT 0,
   next_at REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS transcript_parts(
+  video_id TEXT NOT NULL, start REAL NOT NULL, end REAL NOT NULL, lang TEXT, engine TEXT, model TEXT,
+  segments TEXT NOT NULL, job_id TEXT, PRIMARY KEY(video_id, start));
 CREATE TABLE IF NOT EXISTS no_captions(
   video_id TEXT PRIMARY KEY, checked_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS video_holds(
@@ -330,6 +333,7 @@ JOB_COLUMNS = {
     "priority": "INTEGER NOT NULL DEFAULT 1",
     "force": "INTEGER NOT NULL DEFAULT 0",
     "klass": "TEXT NOT NULL DEFAULT 'normal'",
+    "focus_s": "REAL",
 }
 POLICY_COLUMNS = {"version": "INTEGER NOT NULL DEFAULT 0", "updated_at": "REAL NOT NULL DEFAULT 0"}
 TRANSCRIPT_COLUMNS = {

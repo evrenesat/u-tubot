@@ -1000,6 +1000,8 @@ class CaptionsConfig(BaseModel):
     asr_warmup_retry_s: float = Field(default=3.0, gt=0)  # first pause; doubles each retry
     asr_warmup_max_step_s: float = Field(default=20.0, gt=0)  # longest single pause
     asr_chunk_overlap_s: float = 2.0
+    # a speech-to-text transcript is stored piece by piece: pieces of this many seconds of the video
+    asr_part_s: float = Field(600.0, gt=0)
     asr_backend: Literal["openai", "faster_whisper"] = ASR_KIND_OPENAI
     asr_url: str = "http://127.0.0.1:8000/v1/audio/transcriptions"
     asr_api_key_env: str = "UTUBOT_ASR_API_KEY"
