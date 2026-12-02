@@ -56,4 +56,26 @@ public class UtubotRemoteTesterTest {
         assertEquals(1000, UtubotRemoteTester.CLOSE_HOLD_MS);
         assertTrue(RemoteKeyLog.LONG_PRESS_MS == 500);
     }
+
+    @Test
+    public void theCloseByThreeBackPressesWithinTwoSecondsAndTheIdleCloseAreSet() {
+        assertEquals(3, UtubotRemoteTester.BACK_TRIPLE_COUNT);
+        assertEquals(2000, UtubotRemoteTester.BACK_TRIPLE_MS);
+        assertEquals(15_000, UtubotRemoteTester.IDLE_CLOSE_MS);
+    }
+
+    @Test
+    public void theDPadAndOkGoOnToTheDialogAndOtherKeysAreUsedByTheTester() {
+        assertTrue(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_DPAD_DOWN));
+        assertTrue(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_DPAD_CENTER));
+        assertTrue(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_ENTER));
+        assertFalse(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_BUTTON_1));
+        assertFalse(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_PROG_YELLOW));
+        assertFalse(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_BACK));
+    }
+
+    @Test
+    public void learnKeyCodeIsUnknownWhileTheTesterIsClosed() {
+        assertEquals(KeyEvent.KEYCODE_UNKNOWN, UtubotRemoteTester.learnKeyCode());
+    }
 }

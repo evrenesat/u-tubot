@@ -12,20 +12,31 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Settings → u·tubot → Remote → Test remote keys: shows the last key events the app receives, so the owner can see which keys
- * reach it from any remote. While it is open it takes every key; BACK held for a second closes it.
+ * reach it from any remote. The D-pad and OK go on to the dialog (so its button can be pressed); every other key is used here.
+ * BACK pressed three times within {@link #BACK_TRIPLE_MS} or held for {@link #CLOSE_HOLD_MS} closes it, and so does a
+ * stretch of {@link #IDLE_CLOSE_MS} without a key.
  */
 public final class UtubotRemoteTester {
     /** How long BACK is held before the tester closes */
     public static final long CLOSE_HOLD_MS = 1000;
+    /** Three BACK presses within this time close the tester */
+    public static final long BACK_TRIPLE_MS = 2000;
+    public static final int BACK_TRIPLE_COUNT = 3;
+    /** The tester closes after this long without a key */
+    public static final long IDLE_CLOSE_MS = 15_000;
     /** A key held past the long press time shows its mark: the text is shown again just after that */
     private static final long LONG_MARK_MS = RemoteKeyLog.LONG_PRESS_MS + 20;
     private static final Handler sHandler = new Handler(Looper.getMainLooper());
     private static Context sContext;
     private static RemoteKeyLog sLog;
     private static boolean sBackHeld;
+    private static int sBackCount;
+    private static long sFirstBackMs;
+    private static int sLearnKeyCode = KeyEvent.KEYCODE_UNKNOWN;
 
     private static final Runnable sRefresh = () -> {
         if (sLog != null) {
@@ -39,17 +50,23 @@ public final class UtubotRemoteTester {
         }
     };
 
+    private static final Runnable sCloseOnIdle = UtubotRemoteTester::close;
+
     private UtubotRemoteTester() {
     }
 
     public static boolean isShown() {
-        return sLog != null;
+        return sLog != null && isDialogOpen();
     }
 
     /**
      * Opens the tester: a text dialog that shows the key events as they come
      */
     public static void start(Context context) {
+        if (sLog != null && !isDialogOpen()) {
+            stop();
+        }
+
         if (sLog != null) {
             return;
         }
@@ -57,12 +74,15 @@ public final class UtubotRemoteTester {
         sContext = context;
         sLog = new RemoteKeyLog();
         sBackHeld = false;
+        resetBack();
+        sLearnKeyCode = KeyEvent.KEYCODE_UNKNOWN;
+        restartIdle();
         show();
     }
 
     /**
-     * Gets every key event before the dialog does while the tester is open. The key is logged and used; BACK held for
-     * {@link #CLOSE_HOLD_MS} closes the tester.
+     * Gets every key event before the dialog does while the tester is open. The D-pad and OK go on to the dialog; the other
+     * keys are logged and used here.
      *
      * @return true when the tester is open and the key is used by it
      */
@@ -71,23 +91,30 @@ public final class UtubotRemoteTester {
             return false;
         }
 
-        if (!AppDialogPresenter.instance(sContext).isDialogShown()) {
+        if (!isDialogOpen()) {
             stop();
             return false;
         }
 
         int keyCode = event.getKeyCode();
         int action = event.getAction();
-        sLog.record(keyCode, KeyEvent.keyCodeToString(keyCode), action, event.getRepeatCount(), SystemClock.uptimeMillis());
+        // The time of the event and the time the key went down: the held time is measured on the event clock, not on the dispatch
+        sLog.record(keyCode, KeyEvent.keyCodeToString(keyCode), action, event.getRepeatCount(), event.getEventTime(),
+                event.getDownTime());
+        restartIdle();
+
+        boolean passToDialog = isPassedToDialog(keyCode);
+
+        if (action == KeyEvent.ACTION_DOWN && ContextKeys.isLearnableKey(keyCode)) {
+            sLearnKeyCode = keyCode;
+        }
 
         if (UtubotKeys.isBackKey(keyCode)) {
-            if (action == KeyEvent.ACTION_DOWN && !sBackHeld) {
-                sBackHeld = true;
-                sHandler.postDelayed(sCloseOnHold, CLOSE_HOLD_MS);
-            } else if (action == KeyEvent.ACTION_UP) {
-                sBackHeld = false;
-                sHandler.removeCallbacks(sCloseOnHold);
-            }
+            onBack(event);
+        }
+
+        if (sLog == null) {
+            return true;
         }
 
         if (action == KeyEvent.ACTION_DOWN) {
@@ -98,7 +125,51 @@ public final class UtubotRemoteTester {
             show();
         }
 
-        return true;
+        return !passToDialog;
+    }
+
+    /**
+     * The keys the dialog takes: the D-pad and OK, so its button can be pressed
+     */
+    static boolean isPassedToDialog(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                || keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER;
+    }
+
+    private static void onBack(KeyEvent event) {
+        int action = event.getAction();
+
+        if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            long now = SystemClock.uptimeMillis();
+
+            if (sBackCount == 0 || now - sFirstBackMs > BACK_TRIPLE_MS) {
+                sBackCount = 0;
+                sFirstBackMs = now;
+            }
+
+            sBackCount++;
+
+            if (sBackCount >= BACK_TRIPLE_COUNT) {
+                close();
+                return;
+            }
+        }
+
+        if (action == KeyEvent.ACTION_DOWN && !sBackHeld) {
+            sBackHeld = true;
+            sHandler.postDelayed(sCloseOnHold, CLOSE_HOLD_MS);
+        } else if (action == KeyEvent.ACTION_UP) {
+            sBackHeld = false;
+            sHandler.removeCallbacks(sCloseOnHold);
+        }
+    }
+
+    /**
+     * The key the owner pressed last, for the button that makes it the menu key: only a learnable key counts
+     */
+    public static int learnKeyCode() {
+        return sLearnKeyCode;
     }
 
     /**
@@ -119,6 +190,10 @@ public final class UtubotRemoteTester {
         return lines;
     }
 
+    private static boolean isDialogOpen() {
+        return sContext != null && AppDialogPresenter.instance(sContext).isDialogShown();
+    }
+
     private static void show() {
         if (sContext == null || sLog == null) {
             return;
@@ -128,19 +203,49 @@ public final class UtubotRemoteTester {
         dialog.enableReplace(true);
         dialog.appendLongTextCategory(sContext.getString(R.string.utubot_remote_test_hint), UiOptionItem.from(
                 String.join("\n", lines(sLog, sContext, SystemClock.uptimeMillis()))), false);
+        dialog.appendSingleButton(UiOptionItem.from(sContext.getString(R.string.utubot_remote_learn), option -> learnKey()));
         dialog.showDialog(sContext.getString(R.string.utubot_remote_test_title));
     }
 
+    /**
+     * Makes the last learnable key pressed a context menu key (Settings → Remote lists it and removes it)
+     */
+    private static void learnKey() {
+        if (sContext == null || !ContextKeys.isLearnableKey(sLearnKeyCode)) {
+            return;
+        }
+
+        UtubotSettings settings = UtubotSettings.instance(sContext);
+        Set<Integer> keys = settings.getContextMenuKeys();
+        keys.add(sLearnKeyCode);
+        settings.setContextMenuKeys(keys);
+    }
+
+    private static void restartIdle() {
+        sHandler.removeCallbacks(sCloseOnIdle);
+        sHandler.postDelayed(sCloseOnIdle, IDLE_CLOSE_MS);
+    }
+
+    private static void resetBack() {
+        sBackCount = 0;
+        sFirstBackMs = 0;
+    }
+
     private static void close() {
-        AppDialogPresenter.instance(sContext).closeDialog();
+        if (sContext != null) {
+            AppDialogPresenter.instance(sContext).closeDialog();
+        }
         stop();
     }
 
     private static void stop() {
         sHandler.removeCallbacks(sRefresh);
         sHandler.removeCallbacks(sCloseOnHold);
+        sHandler.removeCallbacks(sCloseOnIdle);
         sLog = null;
         sBackHeld = false;
+        resetBack();
+        sLearnKeyCode = KeyEvent.KEYCODE_UNKNOWN;
         sContext = null;
     }
 }

@@ -80,25 +80,50 @@ public abstract class LeanbackActivity extends MotherActivity {
     }
 
     /**
-     * An enabled context menu key opens the menu of the focused card, as a long OK press does: once per press, repeats used
+     * An enabled context menu key opens the menu of the focused card, as a long OK press does: once per press, repeats used.
+     * The card's own handler runs even when the OK long press is turned off (the key then opens the menu of the card only
+     * through the card's key listener, see LongClickPresenter).
      */
     private boolean openContextMenuOfFocus(KeyEvent event) {
-        ContextKeys.Result result = ContextKeys.resolve(event.getKeyCode(), event.getAction(), event.getRepeatCount(),
+        int keyCode = event.getKeyCode();
+
+        if (!ContextKeys.mayBeContextKey(keyCode) || mUtubotPanel != null && mUtubotPanel.isSummaryViewOpen()) {
+            return false;
+        }
+
+        ContextKeys.Result result = ContextKeys.resolve(keyCode, event.getAction(), event.getRepeatCount(),
                 UtubotSettings.instance(this).getContextMenuKeys());
 
         if (result == ContextKeys.Result.NONE) {
             return false;
         }
 
-        if (result == ContextKeys.Result.OPEN) {
-            View focus = getCurrentFocus();
+        boolean opened = result == ContextKeys.Result.OPEN && openMenuOfFocus();
 
-            if (focus != null) {
-                focus.performLongClick();
-            }
+        if (!ContextKeys.isUsed(result, opened)) {
+            return false;
+        }
+
+        if (opened) {
+            getScreensaverManager().enable();
         }
 
         return true;
+    }
+
+    /**
+     * The focused card's long press handler, the same the OK long press runs. A text field is left alone (a long press selects text).
+     *
+     * @return the card opened its menu
+     */
+    private boolean openMenuOfFocus() {
+        View focus = getCurrentFocus();
+
+        if (focus == null || focus instanceof EditText) {
+            return false;
+        }
+
+        return focus.performLongClick();
     }
 
     private static boolean isPlainLetterDown(KeyEvent event) {
@@ -127,7 +152,7 @@ public abstract class LeanbackActivity extends MotherActivity {
             return true;
         }
 
-        if (isContextKeyScreen() && openContextMenuOfFocus(event)) {
+        if (isContextKeyScreen() && UtubotSettings.isBuiltIn() && openContextMenuOfFocus(event)) {
             return true;
         }
 

@@ -404,7 +404,11 @@ public class UtubotSettings {
 
         for (String code : stored) {
             try {
-                keys.add(Integer.parseInt(code));
+                int keyCode = Integer.parseInt(code);
+
+                if (ContextKeys.isValidContextKey(keyCode)) {
+                    keys.add(keyCode);
+                }
             } catch (NumberFormatException e) {
                 // Not a key code: ignored
             }
@@ -417,7 +421,7 @@ public class UtubotSettings {
         Set<String> stored = new HashSet<>();
 
         for (int keyCode : keys) {
-            if (ContextKeys.CHOICES.contains(keyCode)) {
+            if (ContextKeys.isValidContextKey(keyCode) && !ContextKeys.ALWAYS_ON.contains(keyCode)) {
                 stored.add(String.valueOf(keyCode));
             }
         }

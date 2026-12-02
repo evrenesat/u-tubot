@@ -34,13 +34,13 @@ public class UtubotContextKeySettingsTest {
     }
 
     @Test
-    public void allTheChoicesAreOnByDefault() {
+    public void theToggledChoicesAreOnByDefault() {
         assertEquals(ContextKeys.DEFAULT_KEYS, mSettings.getContextMenuKeys());
     }
 
     @Test
     public void aSavedSelectionIsReadBack() {
-        Set<Integer> keys = new HashSet<>(Arrays.asList(KeyEvent.KEYCODE_PROG_YELLOW, KeyEvent.KEYCODE_MENU));
+        Set<Integer> keys = new HashSet<>(Arrays.asList(KeyEvent.KEYCODE_PROG_YELLOW));
 
         mSettings.setContextMenuKeys(keys);
 
@@ -65,10 +65,47 @@ public class UtubotContextKeySettingsTest {
     }
 
     @Test
+    public void alwaysOnKeysAreNotStoredAsSettings() {
+        mSettings.setContextMenuKeys(new HashSet<>(Arrays.asList(KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_TV_CONTENTS_MENU)));
+
+        assertTrue(mSettings.getContextMenuKeys().isEmpty());
+    }
+
+    @Test
+    public void aLearnedKeyIsStoredAndReadBack() {
+        Set<Integer> keys = new HashSet<>(ContextKeys.DEFAULT_KEYS);
+        keys.add(KeyEvent.KEYCODE_BUTTON_1);
+
+        mSettings.setContextMenuKeys(keys);
+
+        assertEquals(keys, mSettings.getContextMenuKeys());
+        assertEquals(Arrays.asList(KeyEvent.KEYCODE_BUTTON_1), ContextKeys.learned(mSettings.getContextMenuKeys()));
+    }
+
+    @Test
+    public void aLearnedKeyThatIsNotValidIsDroppedWhenReadBack() {
+        mSettings.setContextMenuKeys(new HashSet<>(Arrays.asList(KeyEvent.KEYCODE_BUTTON_1, KeyEvent.KEYCODE_BACK)));
+
+        assertEquals(new HashSet<>(Arrays.asList(KeyEvent.KEYCODE_BUTTON_1)), mSettings.getContextMenuKeys());
+    }
+
+    @Test
+    public void removingALearnedKeyKeepsTheOthers() {
+        Set<Integer> keys = new HashSet<>(Arrays.asList(KeyEvent.KEYCODE_BUTTON_1, KeyEvent.KEYCODE_BUTTON_2, KeyEvent.KEYCODE_PROG_GREEN));
+        mSettings.setContextMenuKeys(keys);
+
+        keys.remove(KeyEvent.KEYCODE_BUTTON_1);
+        mSettings.setContextMenuKeys(keys);
+
+        assertEquals(new HashSet<>(Arrays.asList(KeyEvent.KEYCODE_BUTTON_2, KeyEvent.KEYCODE_PROG_GREEN)), mSettings.getContextMenuKeys());
+    }
+
+    @Test
     public void theSettingsRowShowsHowManyKeysAreOn() {
-        assertEquals("5 / 5", UtubotSettingsPresenter.formatContextKeys(mActivity, ContextKeys.DEFAULT_KEYS));
-        assertEquals("1 / 5", UtubotSettingsPresenter.formatContextKeys(mActivity,
-                new HashSet<>(Arrays.asList(KeyEvent.KEYCODE_MENU))));
+        assertEquals("6 on", UtubotSettingsPresenter.formatContextKeys(mActivity, ContextKeys.DEFAULT_KEYS));
+        assertEquals("4 on", UtubotSettingsPresenter.formatContextKeys(mActivity, new HashSet<>()));
+        assertEquals("5 on", UtubotSettingsPresenter.formatContextKeys(mActivity,
+                new HashSet<>(Arrays.asList(KeyEvent.KEYCODE_BUTTON_1))));
     }
 
     @Test
@@ -79,8 +116,19 @@ public class UtubotContextKeySettingsTest {
             names.add(UtubotSettingsPresenter.contextKeyName(mActivity, keyCode));
         }
 
-        assertEquals(ContextKeys.CHOICES.size(), names.size());
+        for (int keyCode : ContextKeys.ALWAYS_ON) {
+            names.add(UtubotSettingsPresenter.contextKeyName(mActivity, keyCode));
+        }
+
+        assertEquals(ContextKeys.CHOICES.size() + ContextKeys.ALWAYS_ON.size(), names.size());
         assertTrue(names.contains(mActivity.getString(R.string.utubot_context_key_list)));
         assertFalse(names.contains(""));
+    }
+
+    @Test
+    public void aLearnedKeyIsNamedByItsCode() {
+        String name = UtubotSettingsPresenter.contextKeyName(mActivity, KeyEvent.KEYCODE_BUTTON_1);
+
+        assertTrue(name.contains(String.valueOf(KeyEvent.KEYCODE_BUTTON_1)));
     }
 }

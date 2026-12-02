@@ -285,7 +285,7 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
         return String.format(Locale.ROOT, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0));
     }
 
-    /** Settings → AI features → Remote: the keys that open the context menu, and the remote key tester */
+    /** Settings → u·tubot → Remote: the keys that open the context menu, the learned keys, and the remote key tester */
     private void showRemote() {
         Context context = getContext();
         AppDialogPresenter dialog = AppDialogPresenter.instance(context);
@@ -298,6 +298,21 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
         }
 
         dialog.appendCategory(OptionCategory.checkedList(context.getString(R.string.utubot_context_keys), keys));
+        dialog.appendLongTextCategory(context.getString(R.string.utubot_context_keys_always), UiOptionItem.from(
+                String.join("\n", alwaysOnNames(context))), false);
+
+        List<Integer> learned = ContextKeys.learned(enabled);
+
+        if (learned.isEmpty()) {
+            dialog.appendLongTextCategory(context.getString(R.string.utubot_remote_learned), UiOptionItem.from(
+                    context.getString(R.string.utubot_remote_learned_none)), false);
+        }
+
+        for (int keyCode : learned) {
+            dialog.appendSingleButton(UiOptionItem.from(contextKeyName(context, keyCode) + " — "
+                    + context.getString(R.string.utubot_remote_learned_remove), option -> removeContextKey(keyCode)));
+        }
+
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_remote_test_title), option -> UtubotRemoteTester.start(context)));
         dialog.showDialog(context.getString(R.string.utubot_remote));
     }
@@ -314,6 +329,23 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
         mSettings.setContextMenuKeys(keys);
     }
 
+    private void removeContextKey(int keyCode) {
+        Set<Integer> keys = mSettings.getContextMenuKeys();
+        keys.remove(keyCode);
+        mSettings.setContextMenuKeys(keys);
+        showRemote();
+    }
+
+    private static List<String> alwaysOnNames(Context context) {
+        List<String> names = new ArrayList<>();
+
+        for (int keyCode : ContextKeys.ALWAYS_ON) {
+            names.add(contextKeyName(context, keyCode));
+        }
+
+        return names;
+    }
+
     static String contextKeyName(Context context, int keyCode) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_TV_CONTENTS_MENU:
@@ -324,13 +356,18 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
                 return context.getString(R.string.utubot_context_key_yellow);
             case KeyEvent.KEYCODE_PROG_GREEN:
                 return context.getString(R.string.utubot_context_key_green);
-            default:
+            case KeyEvent.KEYCODE_TV_MEDIA_CONTEXT_MENU:
                 return context.getString(R.string.utubot_context_key_tv_menu);
+            case KeyEvent.KEYCODE_INFO:
+                return context.getString(R.string.utubot_context_key_info);
+            default:
+                return KeyEvent.keyCodeToString(keyCode) + " (" + keyCode + ")";
         }
     }
 
     static String formatContextKeys(Context context, Set<Integer> enabled) {
-        return ContextKeys.ordered(enabled).size() + " / " + ContextKeys.CHOICES.size();
+        int on = ContextKeys.ordered(enabled).size() + ContextKeys.learned(enabled).size() + ContextKeys.ALWAYS_ON.size();
+        return on + " on";
     }
 
     private void showPanelDelays() {

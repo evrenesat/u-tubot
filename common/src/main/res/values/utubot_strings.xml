@@ -451,8 +451,15 @@
     <string name="utubot_context_key_yellow">Yellow</string>
     <string name="utubot_context_key_green">Green</string>
     <string name="utubot_context_key_tv_menu">TV menu</string>
+    <string name="utubot_context_key_info">INFO (always on)</string>
+    <string name="utubot_context_keys_always">Always on: LIST, Menu, TV menu and INFO open the menu of the focused card</string>
     <string name="utubot_remote_test">Remote keys</string>
     <string name="utubot_remote_test_hint">Press keys on your remote. BACK held for 1 second closes this.</string>
     <string name="utubot_remote_test_waiting">No key yet</string>
     <string name="utubot_remote_test_title">Test remote keys</string>
+    <string name="utubot_remote_learn">Use this key for the menu</string>
+    <string name="utubot_remote_learned">Learned keys</string>
+    <string name="utubot_remote_learned_remove">Remove</string>
+    <string name="utubot_remote_learned_none">None yet</string>
+    <string name="utubot_remote_key_invalid">This key cannot open the menu</string>
 </resources>

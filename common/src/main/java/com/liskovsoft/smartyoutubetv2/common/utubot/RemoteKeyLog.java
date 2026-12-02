@@ -53,6 +53,14 @@ public final class RemoteKeyLog {
      * @param timeMs the event time in milliseconds, the same clock for every event
      */
     public void record(int keyCode, String name, int action, int repeatCount, long timeMs) {
+        record(keyCode, name, action, repeatCount, timeMs, timeMs);
+    }
+
+    /**
+     * @param timeMs the event time of this event (KeyEvent.getEventTime), the clock of the held time
+     * @param downTimeMs the time the key went down (KeyEvent.getDownTime): the held time is up to the release from here
+     */
+    public void record(int keyCode, String name, int action, int repeatCount, long timeMs, long downTimeMs) {
         if (action == KeyEvent.ACTION_DOWN) {
             Entry open = findOpen(keyCode);
 
@@ -66,7 +74,7 @@ public final class RemoteKeyLog {
                 close(open, timeMs);
             }
 
-            mEntries.add(0, new Entry(name, keyCode, timeMs));
+            mEntries.add(0, new Entry(name, keyCode, downTimeMs));
 
             while (mEntries.size() > CAPACITY) {
                 mEntries.remove(mEntries.size() - 1);

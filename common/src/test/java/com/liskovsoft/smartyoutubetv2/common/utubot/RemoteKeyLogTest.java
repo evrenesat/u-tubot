@@ -113,4 +113,23 @@ public class RemoteKeyLogTest {
         assertFalse(entries.get(1).isDown());
         assertEquals(2000, entries.get(1).heldMs(9999));
     }
+
+    @Test
+    public void theHeldTimeIsMeasuredOnTheEventClockNotTheDispatchClock() {
+        RemoteKeyLog log = new RemoteKeyLog();
+        log.record(185, YELLOW, KeyEvent.ACTION_DOWN, 0, 1000, 1000);
+        log.record(185, YELLOW, KeyEvent.ACTION_UP, 0, 1040, 1000);
+
+        assertEquals(40, log.entries().get(0).heldMs(9999));
+        assertFalse(log.entries().get(0).isLongPress(9999));
+    }
+
+    @Test
+    public void aQuickTapQueuedBehindARedrawIsNotALongPress() {
+        RemoteKeyLog log = new RemoteKeyLog();
+        log.record(185, YELLOW, KeyEvent.ACTION_DOWN, 0, 1000, 1000);
+        log.record(185, YELLOW, KeyEvent.ACTION_UP, 0, 1080, 1000);
+
+        assertFalse(log.entries().get(0).isLongPress(90_000));
+    }
 }
