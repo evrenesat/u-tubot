@@ -517,6 +517,15 @@ class ReportsConfig(BaseModel):
     max_report_bytes: int = Field(2 * 1024 * 1024, ge=1024)
 
 
+SCREEN_HISTORY_KEEP_S = 2 * 60 * 60
+SCREEN_HISTORY_KEEP_BYTES = 8 * 1024 * 1024
+SCREEN_STALE_S = 150.0
+SCREEN_RESOLVE_SLACK_S = 0.75
+SCREEN_ONE_WAY_DELAY_S = 0.05
+SCREEN_AGO_MAX_MS = 600_000
+SCREEN_SEND_DELAY_DEFAULT_S = 1.0
+
+
 class ScreensConfig(BaseModel):
     """What the TV shows (`POST /v1/device/screen`, `GET /v1/me/screen`), its frame and the asks about it.
 
@@ -525,8 +534,17 @@ class ScreensConfig(BaseModel):
 
     # one state, refused past this size
     max_state_bytes: int = Field(32 * 1024, ge=1024)
-    # the last states kept per device for history
-    history_keep: int = Field(50, ge=1)
+    # the screen history keeps full rows, bounded by age and by bytes per device (never by count)
+    history_keep_s: int = Field(SCREEN_HISTORY_KEEP_S, ge=60)
+    history_keep_bytes: int = Field(SCREEN_HISTORY_KEEP_BYTES, ge=1024)
+    # a row older than this at the asked moment is "stale": the TV may have left the app
+    stale_s: float = Field(SCREEN_STALE_S, gt=0)
+    # a change reported just after the moment still counts (the TV's debounce, the network)
+    resolve_slack_s: float = Field(SCREEN_RESOLVE_SLACK_S, ge=0)
+    # the phone's onset is the request time minus onset_ago_ms minus this one-way delay
+    one_way_delay_s: float = Field(SCREEN_ONE_WAY_DELAY_S, ge=0)
+    # the age of a change assumed for a TV that does not say it
+    send_delay_default_s: float = Field(SCREEN_SEND_DELAY_DEFAULT_S, ge=0)
     long_poll_max_ms: int = Field(25000, ge=0)
     # a frame grabbed from a video or film, scaled to this width
     frame_width: int = Field(1280, ge=160)

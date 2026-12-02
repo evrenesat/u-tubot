@@ -378,6 +378,9 @@ tr:last-child td { border-bottom: 0; }
 .node.failed { border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
 .node strong { font-size: 15px; overflow-wrap: anywhere; }
 
+.about { margin: 4px 0 2px; font-size: 13px; line-height: 1.35; overflow-wrap: break-word; }
+.node .about { margin: 0; font-size: 12px; }
+.doc-hero .about { color: inherit; opacity: 0.9; margin-top: 8px; }
 .doc-hero .doc-q { margin-top: 8px; font-size: 13px; line-height: 1.35; opacity: 0.8; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* the page's mic is the only mic: one look tells the turn (idle, wake, recording, transcribing, thinking, speaking) */

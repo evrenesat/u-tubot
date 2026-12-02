@@ -15,7 +15,7 @@ from typing import Any
 
 from ..llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
 from ..research import ResearchRefused
-from ..screens import FrameUnavailable
+from ..screens import PLAYING_SCREENS, FrameUnavailable
 from ..youtube import YoutubeError
 from .budget import ROLE_TALKER, ROLE_WATCHER
 from .commands import LESS, MORE, QUIET, session_command
@@ -38,6 +38,7 @@ from .prefix import BOUNDARY, LOG_HEADER, Prefix
 from .probe import choose_strategy
 from .prompts import (
     ANSWER_TAIL,
+    ASKED_AT_LINE,
     DECISION_TAIL,
     FRAME_SYSTEM,
     REPAIR_TAIL,
@@ -974,13 +975,28 @@ class WatchSession:
 
     # -- questions
 
-    def ask(self, text: str, source: str) -> dict[str, Any]:
+    def _position_at_onset(self, onset_ago_ms: float | None) -> float | None:
+        """Where this video was when the viewer began to speak, or None when the TV did not show it then."""
+        found = self.d.screens.onset_state(self.user, self.device_id, onset_ago_ms, "page")
+        if found is None:
+            return None
+        state = found[0].state
+        if (
+            state.get("screen") not in PLAYING_SCREENS
+            or state.get("video_id") != self.video_id
+            or state.get("position_s") is None
+        ):
+            return None
+        return float(state["position_s"])
+
+    def ask(self, text: str, source: str, onset_ago_ms: float | None = None) -> dict[str, Any]:
         """Take a question. A short control phrase ("quiet", "more") is applied at once; anything else is answered
         from what the persona already knows, with one model call and no fetch first."""
         text = " ".join(text.split())
         command = session_command(text)
         if command:
             return self.control(command, from_text=text)
+        asked_at = self._position_at_onset(onset_ago_ms)
         qid = self.d.utter.add(
             self.user,
             self.id,
@@ -990,9 +1006,9 @@ class WatchSession:
             STATE_SHOWN,
             source=source,
             video_id=self.video_id,
-            position_s=self.position_s,
+            position_s=self.position_s if asked_at is None else asked_at,
         )
-        task = self._spawn(self._answer(qid, text), kind="ask")
+        task = self._spawn(self._answer(qid, text, asked_at), kind="ask")
         self._ask_tasks.add(task)
         return {"id": qid, "command": None}
 
@@ -1036,10 +1052,12 @@ class WatchSession:
         self.d.changed()
         return {"id": qid, "command": command}
 
-    async def _answer(self, qid: int, question: str) -> None:
+    async def _answer(self, qid: int, question: str, asked_at: float | None = None) -> None:
         wa = self.wa
         resolved = self.d.roles.resolve("talker", self.roles, self.persona["roles"])
-        tail = ANSWER_TAIL.format(
+        tail = (
+            ASKED_AT_LINE.format(position=clock(asked_at)) if asked_at is not None else ""
+        ) + ANSWER_TAIL.format(
             position=clock(self.position_s),
             question=json.dumps(question, ensure_ascii=False),
             max_chars=wa.answer_max_chars,

@@ -271,7 +271,11 @@ max_tokens = 2000
 
 # [screens]                       # what the TV shows: state, frame and asks about it
 # max_state_bytes = 32768         # one state report, refused past this size
-# history_keep = 50               # states kept per device for history
+# history_keep_s = 7200           # screen history kept per device by age ...
+# history_keep_bytes = 8388608    # ... and by bytes (full rows, never by count)
+# stale_s = 150.0                 # a state older than this at the asked moment is marked stale
+# resolve_slack_s = 0.75          # a change just after the asked moment still counts
+# one_way_delay_s = 0.05          # phone-to-server delay taken off an onset
 # long_poll_max_ms = 25000
 # frame_width = 1280              # a frame grabbed from a video or film
 # frame_max_age_s = 5

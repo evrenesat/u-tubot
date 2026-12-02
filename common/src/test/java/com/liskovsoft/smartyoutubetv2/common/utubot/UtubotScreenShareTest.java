@@ -84,6 +84,8 @@ public class UtubotScreenShareTest {
                             return 1_200_000L;
                         case "isPlaying":
                             return true;
+                        case "getSpeed":
+                            return 1.5f;
                         default:
                             return null;
                     }
@@ -98,6 +100,22 @@ public class UtubotScreenShareTest {
         assertEquals(1200, playback.durationS, 0.001);
         assertFalse(playback.paused);
         assertEquals("abcdefghijk", playback.videoId);
+        assertEquals(1.5, playback.speed, 0.0001);
+        assertTrue(UtubotScreenShare.snapshot().sampledAtMs >= 0);
+    }
+
+    @Test
+    public void awayClearsTheScreenAndThePlaybackAndTheNextScreenReplacesIt() {
+        UtubotScreenShare.setPlayback(new UtubotScreenState.Playback("abcdefghijk", "T", 5, 100, false, null), null);
+        UtubotScreenShare.setAway();
+
+        UtubotScreenReporter.Snapshot snapshot = UtubotScreenShare.snapshot();
+        assertEquals(UtubotScreenState.AWAY, snapshot.screen);
+        assertTrue(UtubotScreenShare.isAway());
+        assertNull(snapshot.playback);
+
+        UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
+        assertFalse(UtubotScreenShare.isAway());
     }
 
     @Test

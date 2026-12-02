@@ -60,7 +60,8 @@ public class UtubotScreenPlayer extends BasePlayerController {
                 player.getPositionMs() / MS_PER_S,
                 player.getDurationMs() / MS_PER_S,
                 !player.isPlaying(),
-                video.isFilm() ? video.film : null);
+                video.isFilm() ? video.film : null,
+                player.getSpeed());
 
         UtubotScreenShare.setPlayback(playback, player);
     }

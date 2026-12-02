@@ -94,6 +94,8 @@ public final class UtubotAppHooks {
 
                     // A cut or its failure that arrived while no screen was up is shown on this one
                     UtubotCutNotices.instance(activity).onScreenAvailable();
+                } else if (UtubotScreenShare.isAway()) {
+                    UtubotScreenShare.setScreen(UtubotScreenState.OTHER);
                 }
 
                 if (activity instanceof PlaybackActivity) {
@@ -119,6 +121,10 @@ public final class UtubotAppHooks {
                 }
 
                 UtubotScreen.onPaused(activity);
+
+                if (!UtubotScreen.isForeground()) {
+                    UtubotScreenShare.setAway();
+                }
 
                 UtubotBadgeController controller = mControllers.get(activity);
 

@@ -31,7 +31,7 @@ import yt_dlp
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
-from .config import Config, UserConfig
+from .config import SCREEN_AGO_MAX_MS, Config, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE
 from .prompts import TASK_SUMMARY
@@ -44,7 +44,17 @@ from .youtube import CLASS_MEDIA, YoutubeError, YoutubeGate, classify_failure
 
 log = logging.getLogger("utubot.screens")
 
-SCREENS = ("browse", "search", "channel", "player", "film", "settings", "other")
+SCREENS = ("browse", "search", "channel", "player", "film", "settings", "other", "away")
+AWAY = "away"
+PLAYING_SCREENS = ("player", "film")
+SPEED_MIN, SPEED_MAX = 0.1, 4.0
+DEFAULT_SPEED = 1.0
+MS_PER_S = 1000.0
+KIND_EXACT, KIND_STALE, KIND_LATEST, KIND_NONE = "exact", "stale", "latest", "none"
+TIMING_KEYS = ("changed_ago_ms", "sampled_ago_ms")
+ONSET_SOURCES = ("wake", "tap", "typed", "page", "voice")
+ABOUT_TEXT_MAX = 120
+ONSET_KEY = "_onset"
 VISIBLE_MAX = 30
 TEXT_MAX_CHARS = 300
 URL_MAX_CHARS = 4000
@@ -128,6 +138,50 @@ def _seconds(value: Any, name: str) -> float | None:
     return float(value)
 
 
+def _speed(value: Any) -> float | None:
+    if value is None:
+        return None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not math.isfinite(value)
+        or not (SPEED_MIN <= value <= SPEED_MAX)
+    ):
+        raise ScreenRefused(400, f"speed must be a number from {SPEED_MIN} to {SPEED_MAX}")
+    return float(value)
+
+
+def _ago_ms(value: Any, name: str) -> float | None:
+    if value is None:
+        return None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not math.isfinite(value)
+        or not (0 <= value <= SCREEN_AGO_MAX_MS)
+    ):
+        raise ScreenRefused(
+            400, f"{name} must be a number of milliseconds from 0 to {SCREEN_AGO_MAX_MS}"
+        )
+    return float(value)
+
+
+def onset_ago_ms(value: Any) -> float | None:
+    """The phone's `onset_ago_ms` when it is usable; a missing, negative, huge or odd value is ignored (no onset)."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not math.isfinite(value)
+        or not (0 <= value <= SCREEN_AGO_MAX_MS)
+    ):
+        return None
+    return float(value)
+
+
+def onset_source(value: Any) -> str:
+    return value if isinstance(value, str) and value in ONSET_SOURCES else "page"
+
+
 def validate_state(doc: Any) -> dict[str, Any]:
     """The state as stored: the known keys only, bounded fields, the screen from the closed list."""
     if not isinstance(doc, dict):
@@ -137,6 +191,9 @@ def validate_state(doc: Any) -> dict[str, Any]:
         raise ScreenRefused(400, "screen must be one of " + ", ".join(SCREENS))
     out: dict[str, Any] = {
         "screen": screen,
+        "speed": _speed(doc.get("speed")),
+        "changed_ago_ms": _ago_ms(doc.get("changed_ago_ms"), "changed_ago_ms"),
+        "sampled_ago_ms": _ago_ms(doc.get("sampled_ago_ms"), "sampled_ago_ms"),
         "title": _text(doc.get("title")),
         "video_id": _video_id(doc.get("video_id")),
         "position_s": _seconds(doc.get("position_s"), "position_s"),
@@ -180,17 +237,77 @@ def validate_state(doc: Any) -> dict[str, Any]:
     return {k: v for k, v in out.items() if v is not None}
 
 
+class Resolved(NamedTuple):
+    """The screen at one moment: `kind` is exact, stale (the TV may have left the app), latest (nothing was known at that
+    moment, so the newest state stands in) or none (nothing reported at all)."""
+
+    state: dict[str, Any]
+    rev: int | None
+    kind: str
+    age_s: float | None
+    device: str | None
+    extrapolated_s: float
+
+
+def digest(state: dict[str, Any]) -> str:
+    """One line saying what the screen was, or an empty string when nothing is known (never a guess)."""
+    if not state:
+        return ""
+    screen = state.get("screen")
+    if screen == AWAY:
+        return "The TV was not showing the app"
+    film = state.get("film") or {}
+    paused = " (paused)" if state.get("paused") else ""
+    if screen == "film" and (film.get("name") or film.get("id")):
+        name = film.get("name") or film.get("id")
+        return f'Film "{name}" at {clock_text(state.get("position_s"))}{paused}'
+    if screen == "player" and state.get("title"):
+        return f'Video "{state["title"]}" at {clock_text(state.get("position_s"))}{paused}'
+    head = str(screen or "screen").capitalize()
+    focused = (state.get("focused") or {}).get("title")
+    count = len(state.get("visible") or [])
+    text = head
+    if focused:
+        text += f" - focused: {focused}"
+    if count:
+        text += f" ({count} cards visible)"
+    return text[:ABOUT_TEXT_MAX]
+
+
+def about_of(state: dict[str, Any]) -> dict[str, Any] | None:
+    """What the answer is about, for the page: the digest of the screen at speech start. None when nothing is known."""
+    text = digest(state)
+    if not text:
+        return None
+    onset = state.get(ONSET_KEY) or {}
+    return {
+        "text": text,
+        "kind": onset.get("kind"),
+        "onset_at": onset.get("onset_at"),
+        "position_s": state.get("position_s"),
+        "device": onset.get("device"),
+    }
+
+
 class ScreenStore:
-    """The latest state per device (one row, overwritten) and the last `history_keep` per device."""
+    """The latest state per device (one row, overwritten) and the screen history: full rows bounded by age and bytes."""
 
     def __init__(self, cfg: Config, db: Database, clock=time.time):
         self.cfg, self.db, self.clock = cfg, db, clock
 
     def save(self, user: str, device_id: str, state: dict[str, Any]) -> int:
+        state = dict(state)
+        changed_ago = state.pop("changed_ago_ms", None)
+        sampled_ago = state.pop("sampled_ago_ms", None)
         body = json.dumps(state, separators=(",", ":"), ensure_ascii=False)
         if len(body.encode()) > self.cfg.screens.max_state_bytes:
             raise ScreenRefused(413, "the screen state is too large")
+        sc = self.cfg.screens
         now = self.clock()
+        changed_at = now - (
+            changed_ago / MS_PER_S if changed_ago is not None else sc.send_delay_default_s
+        )
+        sampled_at = now - (sampled_ago / MS_PER_S if sampled_ago is not None else 0.0)
         row = self.db.one("SELECT rev FROM screen_state WHERE device_id=?", [device_id])
         rev = (int(row["rev"]) if row else 0) + 1
         self.db.execute(
@@ -200,15 +317,101 @@ class ScreenStore:
             [device_id, user, rev, now, body],
         )
         self.db.execute(
-            "INSERT INTO screen_history(device_id,user,rev,received_at,body) VALUES(?,?,?,?,?)",
-            [device_id, user, rev, now, body],
+            "INSERT INTO screen_history(device_id,user,rev,received_at,body,changed_at,sampled_at)"
+            " VALUES(?,?,?,?,?,?,?)",
+            [device_id, user, rev, now, body, changed_at, sampled_at],
+        )
+        self._prune(device_id, now)
+        return rev
+
+    def _prune(self, device_id: str, now: float) -> None:
+        sc = self.cfg.screens
+        self.db.execute(
+            "DELETE FROM screen_history WHERE device_id=? AND received_at < ?",
+            [device_id, now - sc.history_keep_s],
         )
         self.db.execute(
-            "DELETE FROM screen_history WHERE device_id=? AND id <= ("
-            " SELECT id FROM screen_history WHERE device_id=? ORDER BY id DESC LIMIT 1 OFFSET ?)",
-            [device_id, device_id, self.cfg.screens.history_keep],
+            "DELETE FROM screen_history WHERE device_id=? AND id IN ("
+            " SELECT id FROM (SELECT id, SUM(LENGTH(CAST(body AS BLOB))) OVER (ORDER BY id DESC) AS run"
+            "  FROM screen_history WHERE device_id=?) WHERE run > ?"
+            " ) AND id < (SELECT MAX(id) FROM screen_history WHERE device_id=?)",
+            [device_id, device_id, sc.history_keep_bytes, device_id],
         )
-        return rev
+
+    def state_at(self, user: str, device: str | None, t: float) -> Resolved:
+        """The screen of a device at server time `t`: the newest row changed at or before `t` (plus a small slack),
+        its playback position moved on to `t` at the reported speed, and honestly marked when old or missing."""
+        sc = self.cfg.screens
+        now = self.clock()
+        if device is None:
+            newest = self.latest(user)
+            device = newest["device"] if newest else None
+        if device is None:
+            return Resolved({}, None, KIND_NONE, None, None, 0.0)
+        limit = min(t + sc.resolve_slack_s, now)
+        row = self.db.one(
+            "SELECT rev,received_at,sampled_at,body FROM screen_history WHERE user=? AND device_id=?"
+            " AND changed_at<=? AND received_at<=? ORDER BY changed_at DESC, id DESC LIMIT 1",
+            [user, device, limit, now],
+        )
+        if row is None:
+            fallback = self.latest(user, device)
+            if fallback is None:
+                return Resolved({}, None, KIND_NONE, None, device, 0.0)
+            return Resolved(
+                fallback["state"], fallback["rev"], KIND_LATEST, fallback["age_s"], device, 0.0
+            )
+        state = json.loads(row["body"])
+        seen = self.db.one(
+            "SELECT MAX(received_at) AS at FROM screen_history WHERE user=? AND device_id=?"
+            " AND received_at<=?",
+            [user, device, min(t, now)],
+        )
+        last_seen = max(
+            float(row["received_at"]), float(seen["at"]) if seen and seen["at"] else 0.0
+        )
+        age = max(0.0, t - last_seen)
+        kind = KIND_STALE if age > sc.stale_s or state.get("screen") == AWAY else KIND_EXACT
+        moved = 0.0
+        if (
+            state.get("screen") in PLAYING_SCREENS
+            and not state.get("paused")
+            and state.get("position_s") is not None
+        ):
+            sampled = float(
+                row["sampled_at"] if row["sampled_at"] is not None else row["received_at"]
+            )
+            dt = max(-sc.stale_s, min(sc.stale_s, t - sampled))
+            speed = float(state.get("speed") or DEFAULT_SPEED)
+            position = float(state["position_s"])
+            target = max(0.0, position + dt * speed)
+            if state.get("duration_s"):
+                target = min(target, float(state["duration_s"]))
+            moved = round(target - position, 3)
+            state = {**state, "position_s": round(target, 3)}
+        return Resolved(state, int(row["rev"]), kind, round(age, 1), device, moved)
+
+    def onset_state(
+        self, user: str, device: str | None, ago_ms: float | None, source: str
+    ) -> tuple[Resolved, float] | None:
+        """The screen when the owner started to speak, from an elapsed offset on the server clock; None when the offset
+        is missing or unusable (the caller then uses the latest state, as it always did). The state carries `_onset`."""
+        if ago_ms is None:
+            return None
+        sc = self.cfg.screens
+        onset_at = self.clock() - ago_ms / MS_PER_S - sc.one_way_delay_s
+        res = self.state_at(user, device, onset_at)
+        if res.kind == KIND_NONE:
+            return None
+        marker = {
+            "source": source,
+            "onset_at": round(onset_at, 3),
+            "kind": res.kind,
+            "age_s": res.age_s,
+            "extrapolated_s": res.extrapolated_s,
+            "device": res.device,
+        }
+        return res._replace(state={**res.state, ONSET_KEY: marker}), onset_at
 
     def latest(self, user: str, device: str | None = None) -> dict[str, Any] | None:
         """The user's most recent TV, or the named one of theirs."""
@@ -994,11 +1197,21 @@ def install_screen_routes(app: FastAPI, d: Any) -> None:
         question = body.get("question") or ""
         if not isinstance(question, str):
             raise HTTPException(400, "question must be a string")
-        answer = svc.screens.latest(user.name, chosen_device(user, body.get("device")))
+        chosen = chosen_device(user, body.get("device"))
+        answer = svc.screens.latest(user.name, chosen)
         if answer is None:
             raise HTTPException(404, "nothing reported yet")
+        device, state = answer["device"], answer["state"]
+        found = svc.screens.onset_state(
+            user.name,
+            chosen,
+            onset_ago_ms(body.get("onset_ago_ms")),
+            onset_source(body.get("onset_source")),
+        )
+        if found is not None:
+            device, state = found[0].device, found[0].state
         try:
-            return svc.screen_asks.submit(user.name, answer["device"], question, answer["state"])
+            return svc.screen_asks.submit(user.name, device, question, state)
         except ScreenRefused as exc:
             raise HTTPException(exc.status, exc.message) from None
 

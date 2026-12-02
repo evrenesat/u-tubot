@@ -339,7 +339,10 @@ TRANSCRIPT_COLUMNS = {
 }
 CAPTION_COLUMNS = {"job_id": "TEXT", "timing_version": "INTEGER", "timing": "TEXT"}
 ARCHIVE_COLUMNS = {"last_used_at": "REAL"}
+SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
 RESEARCH_COLUMNS = {
+    "onset_at": "REAL",
+    "onset_source": "TEXT",
     "mode_reason": "TEXT",
     "raw_question": "TEXT",
     "session_id": "INTEGER",
@@ -425,6 +428,13 @@ class Database:
         self._add_missing_columns("captions", CAPTION_COLUMNS)
         self._add_missing_columns("media_archive", ARCHIVE_COLUMNS)
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
+        self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)
+        self._conn.execute(
+            "UPDATE screen_history SET changed_at=received_at-1.0, sampled_at=received_at WHERE changed_at IS NULL"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS screen_history_changed ON screen_history(device_id, changed_at)"
+        )
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS research_tasks_session ON research_tasks(session_id, id)"
         )

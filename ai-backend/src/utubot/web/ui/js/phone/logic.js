@@ -185,6 +185,12 @@ export const VOICE_VIEWS = {
   error: { label: "Voice error", icon: "mic", disabled: false, cancel: false },
 };
 
+// The label of the wake view: names the phrase when the shell tells it, else the generic text.
+export function wakeLabel(phrase) {
+  const text = typeof phrase === "string" ? phrase.trim() : "";
+  return text ? `Say ${text} or tap the mic` : VOICE_VIEWS.wake.label;
+}
+
 // The view of the turn from what the shell reports (`native`: idle, listening = wake word on, recording, transcribing,
 // asking, speaking, error), whether the page's own audio plays and whether an answer is being worked out.
 // `playbackAware` is false for a shell without the playback calls: it reports `listening` without a wake word, so that is not shown.

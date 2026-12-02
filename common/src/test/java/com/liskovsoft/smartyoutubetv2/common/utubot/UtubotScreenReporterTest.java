@@ -57,7 +57,7 @@ public class UtubotScreenReporterTest {
         mPoster = new Recorder();
         mSnapshot = new UtubotScreenReporter.Snapshot(UtubotScreenState.BROWSE, null, null, Collections.emptyList(), null);
         mNetwork = Executors.newSingleThreadExecutor();
-        mReporter = new UtubotScreenReporter(mClock, () -> mSnapshot, mPoster, mSettings, mNetwork);
+        mReporter = new UtubotScreenReporter(mClock, () -> mSnapshot, mPoster, mSettings, mNetwork, mClock::now);
     }
 
     /** The network thread runs the posts; wait for it to go idle before the test looks at what was sent */
@@ -144,7 +144,7 @@ public class UtubotScreenReporterTest {
             public void refresh() {
                 position[0] += 30;
             }
-        }, mPoster, mSettings, mNetwork);
+        }, mPoster, mSettings, mNetwork, mClock::now);
 
         reporter.setPlaying(true);
         settle();
@@ -158,16 +158,115 @@ public class UtubotScreenReporterTest {
     }
 
     @Test
-    public void noHeartbeatAfterThePlayerStops() throws Exception {
+    public void afterThePlayerStopsTheHeartbeatSlowsToTheIdleOne() throws Exception {
         mReporter.setPlaying(true);
         mReporter.setPlaying(false);
         settle();
         int sent = mPoster.bodies.size();
 
-        mClock.advance(UtubotScreenReporter.HEARTBEAT_MS * 3);
+        mClock.advance(UtubotScreenReporter.HEARTBEAT_MS);
+        drain();
+        assertEquals(sent, mPoster.bodies.size());
+
+        mClock.advance(UtubotScreenReporter.IDLE_HEARTBEAT_MS - UtubotScreenReporter.HEARTBEAT_MS);
+        drain();
+        assertEquals(sent + 1, mPoster.bodies.size());
+    }
+
+    @Test
+    public void aStaticScreenStillSendsAnIdleHeartbeat() throws Exception {
+        mReporter.changed();
+        settle();
+        int sent = mPoster.bodies.size();
+
+        mClock.advance(UtubotScreenReporter.IDLE_HEARTBEAT_MS);
+        drain();
+        mClock.advance(UtubotScreenReporter.IDLE_HEARTBEAT_MS);
         drain();
 
-        assertEquals(sent, mPoster.bodies.size());
+        assertEquals(sent + 2, mPoster.bodies.size());
+    }
+
+    @Test
+    public void changesThatKeepArrivingStillSendThreeSecondsAfterTheFirst() throws Exception {
+        long first = mClock.now();
+        mReporter.changed();
+
+        while (mPoster.bodies.isEmpty() && mClock.now() - first <= 10_000) {
+            mClock.advance(800);
+            drain();
+
+            if (mPoster.bodies.isEmpty()) {
+                mReporter.changed();
+            }
+        }
+
+        assertEquals(1, mPoster.bodies.size());
+        // The fake clock moves in 800 ms steps, so the build sees the first change a little older than the forced limit
+        long ago = json(mPoster.bodies.get(0)).getLong("changed_ago_ms");
+        assertTrue(String.valueOf(ago), ago >= UtubotScreenReporter.MAX_DEBOUNCE_MS && ago < UtubotScreenReporter.MAX_DEBOUNCE_MS + 800);
+    }
+
+    @Test
+    public void changedAgoIsTheAgeOfTheFirstUnsentChangeNotTheLast() throws Exception {
+        mReporter.changed();
+        mClock.advance(700);
+        mReporter.changed();
+        mClock.advance(UtubotScreenReporter.DEBOUNCE_MS);
+        drain();
+
+        assertEquals(1, mPoster.bodies.size());
+        long ago = json(mPoster.bodies.get(0)).getLong("changed_ago_ms");
+        // The fake clock runs the send at 1700 ms, so the first change is that old
+        assertEquals(1_700, ago);
+    }
+
+    @Test
+    public void aHeartbeatReportsTheAgeOfTheLastChange() throws Exception {
+        mReporter.changed();
+        settle();
+        mClock.advance(UtubotScreenReporter.IDLE_HEARTBEAT_MS);
+        drain();
+
+        JSONObject beat = json(mPoster.bodies.get(mPoster.bodies.size() - 1));
+        // The network thread may read the fake clock before or after advance() finishes: the age is that of the change at 0
+        long ago = beat.getLong("changed_ago_ms");
+        assertTrue(String.valueOf(ago), ago >= UtubotScreenReporter.IDLE_HEARTBEAT_MS && ago <= UtubotScreenReporter.IDLE_HEARTBEAT_MS + UtubotScreenReporter.DEBOUNCE_MS);
+    }
+
+    @Test
+    public void theDocumentCarriesSpeedAndTheAgeOfThePositionRead() throws Exception {
+        long readAt = mClock.now();
+        mSnapshot = new UtubotScreenReporter.Snapshot(UtubotScreenState.PLAYER, null, null, Collections.emptyList(),
+                new UtubotScreenState.Playback("abcdefghijk", "T", 10, 100, false, null, 1.5), readAt);
+        mReporter.changed();
+        settle();
+
+        JSONObject doc = json(mPoster.bodies.get(0));
+        assertEquals(1.5, doc.getDouble("speed"), 0.0001);
+        assertEquals(UtubotScreenReporter.DEBOUNCE_MS, doc.getLong("sampled_ago_ms"));
+    }
+
+    @Test
+    public void aScreenWithoutPlaybackHasNoSampleAge() throws Exception {
+        mReporter.changed();
+        settle();
+
+        assertFalse(json(mPoster.bodies.get(0)).has("sampled_ago_ms"));
+    }
+
+    @Test
+    public void awayIsSentOnceAndThenTheHeartbeatStaysQuiet() throws Exception {
+        mSnapshot = new UtubotScreenReporter.Snapshot(UtubotScreenState.AWAY, null, null, Collections.emptyList(), null);
+        mReporter.changed();
+        settle();
+
+        assertEquals(1, mPoster.bodies.size());
+        assertEquals("away", json(mPoster.bodies.get(0)).getString("screen"));
+
+        mClock.advance(UtubotScreenReporter.IDLE_HEARTBEAT_MS * 3);
+        drain();
+        assertEquals(1, mPoster.bodies.size());
     }
 
     @Test
@@ -263,7 +362,7 @@ public class UtubotScreenReporterTest {
         UtubotScreenReporter reporter = new UtubotScreenReporter(mClock, () -> {
             threads.add(Thread.currentThread().getName());
             return mSnapshot;
-        }, mPoster, mSettings, mNetwork);
+        }, mPoster, mSettings, mNetwork, mClock::now);
 
         reporter.changed();
         settle();
@@ -277,5 +376,7 @@ public class UtubotScreenReporterTest {
     public void theDebounceAndHeartbeatHaveTheSpecifiedValues() {
         assertEquals(1_000, UtubotScreenReporter.DEBOUNCE_MS);
         assertEquals(30_000, UtubotScreenReporter.HEARTBEAT_MS);
+        assertEquals(60_000, UtubotScreenReporter.IDLE_HEARTBEAT_MS);
+        assertEquals(3_000, UtubotScreenReporter.MAX_DEBOUNCE_MS);
     }
 }

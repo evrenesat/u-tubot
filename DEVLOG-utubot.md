@@ -1,3 +1,13 @@
+## 2026-12-02 (F1a: the TV reports timing; answers use the screen at speech start)
+
+- Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
+  (old rows backfilled). `ScreenStore.state_at` resolves the screen at a server time (slack 0.75 s, `exact`/`stale`/`latest`/`none`, position moved on by `speed`).
+  Research, screen asks and watch-along accept `onset_ago_ms` (`onset_source`); the task stores the resolved snapshot with `_onset`, `onset_at`, `onset_source`; the view
+  and the session tree gain `about`. TV timing is elapsed offsets only (`changed_ago_ms`, `sampled_ago_ms`); `speed` and `away` are validated.
+- TV: the reporter forces a send 3 s after the first unsent change, reports `changed_ago_ms`, `sampled_ago_ms`, `speed`, `away`, and heartbeats on every screen (30 s player, 60 s idle).
+- Page: `onset.js` (native onset, mic tap, change to recording, first typed character), the About line, wake label from `wakePhrase()`, `setDuck`, `UtubotNative.spoke`.
+- Tests: `tests/test_screen_onset.py`, `tests/js/onset.test.mjs`, TV reporter, state, share and player tests. The menu walker (F1b) and `lastOnsetAgoMs` in the phone shell are not here.
+
 ## 2026-12-02 (plan: speech-start screen context and long listening)
 
 - Plan only, no code. `ai/LONG_LISTEN_OWNER.md` (owner version) and `ai/LONG_LISTEN_PLAN.md` (agent plan): F1 marks when the owner started talking and answers about the TV state at that moment (server history ring with time lookup, elapsed-time clocks instead of wall clocks, TV menus report every visible item); F2 is long listening with a start and a stop keyword, local VAD, spooled segment upload, a model split into items and research started per item.

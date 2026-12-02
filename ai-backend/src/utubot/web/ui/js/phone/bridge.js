@@ -1,6 +1,7 @@
 // The native shell's side of the page, all optional: `window.UtubotNative` (speak, stopSpeaking, startVoice, cancelVoice,
 // voiceState, playbackStarted, playbackEnded) is feature-detected; the shell calls `window.utubotPhone.ask(text, mode)`,
-// `.setVoiceState(state)` and `.setVoiceLevel(level, elapsedS)`.
+// `.setVoiceState(state)`, `.setVoiceLevel(level, elapsedS)` and `.setDuck(level)`. Newer shells also offer `lastOnsetAgoMs()` (see onset.js),
+// `wakePhrase()` (the wake phrase to show) and `spoke(text)` (what the page's audio is about to say, for the echo filter).
 
 export const VOICE_STATES = ["idle", "listening", "recording", "transcribing", "asking", "speaking", "error"];
 
@@ -33,6 +34,32 @@ export function startVoice() {
 export function hasPlaybackBridge() {
   const n = native();
   return !!(n && typeof n.playbackStarted === "function");
+}
+
+const WAKE_PHRASE_MAX = 40;
+
+// The phrase the shell listens for ("hey jarvis"), or null when it has none or is older.
+export function wakePhrase() {
+  const n = native();
+  try {
+    const value = n && typeof n.wakePhrase === "function" ? n.wakePhrase() : null;
+    const text = typeof value === "string" ? value.trim() : "";
+    return text && text.length <= WAKE_PHRASE_MAX ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+// Tells the shell what the page's audio is about to say, so its echo filter drops a transcript that matches. Older shells lack it.
+export function spoke(text) {
+  const n = native();
+  const value = String(text || "").trim();
+  if (!n || typeof n.spoke !== "function" || !value) return;
+  try {
+    n.spoke(value);
+  } catch {
+    // the echo filter is a help, never a reason to stop speaking
+  }
 }
 
 export function cancelVoice() {
@@ -95,8 +122,9 @@ export function install(handlers) {
   const waiting = [];
   let live = null;
   const api = {
-    ask(question, mode) {
-      const args = [String(question || ""), mode || "auto"];
+    // `meta` ({ onset_ago_ms, source }) is the shell's onset of the turn; an older page ignores it, an older shell omits it.
+    ask(question, mode, meta) {
+      const args = [String(question || ""), mode || "auto", meta && typeof meta === "object" ? { ...meta, received: performance.now() } : null];
       if (live) live.ask(...args);
       else waiting.push(args);
     },
@@ -108,16 +136,29 @@ export function install(handlers) {
     setVoiceLevel(level, elapsedS) {
       if (live && live.level) live.level(Number(level) || 0, Number(elapsedS) || 0);
     },
+    // The shell lowers the page's audio while it listens for a barge-in (about 0.7) and restores it with 1.
+    setDuck(level) {
+      if (live && live.duck) live.duck(level);
+      else api.pendingDuck = level;
+    },
     stopPlayback() {
       if (live && live.stopPlayback) live.stopPlayback();
     },
     pendingVoice: null,
+    pendingDuck: null,
     ready() {
       live = handlers;
       if (api.pendingVoice) live.voice(api.pendingVoice);
+      if (api.pendingDuck !== null && live.duck) live.duck(api.pendingDuck);
       for (const args of waiting.splice(0)) live.ask(...args);
     },
   };
   window.utubotPhone = api;
   return api;
+}
+
+// A volume from the shell: a number from 0 to 1; anything else restores full volume.
+export function duckLevel(level) {
+  const value = Number(level);
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 1;
 }

@@ -528,6 +528,7 @@ contract is built for both. Exceptions, each with its reason:
   already sends and speaks on the phone, so the TV app needs no change and no release; the extension reaches it by opening the phone page
   in a tab, and its row `watch-along` in the plan's parity matrix is the extension side. A persona that speaks on the TV and in the
   extension's tab is a later step.
+- Screen at speech start (F1a: `onset_ago_ms`, the history resolver, `changed_ago_ms`/`sampled_ago_ms`/`speed`/`away`, the About line): phone and TV app. The extension has no TV screen to describe and no phone microphone: not applicable (row `screen-at-speech-start` in the plan's parity matrix).
 - The browse cache: TV only. YouTube's site owns its own loading.
 - The 3-day disk cache of ready verdicts and summaries: TV only. It is scoped to the backend version; the extension
   keeps its caches in `storage.session`, which ends with the browser session, and does not keep failures either.
@@ -1506,10 +1507,11 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
 `src/utubot/screens.py`.
 
 - `POST /v1/device/screen` (paired TV token only; a browser session or config token is refused with 400) with the screen as JSON:
-  `screen` one of `browse|search|channel|player|film|settings|other` (required), `title`, `video_id`, `film` `{id,name,stream_url}`,
+  `screen` one of `browse|search|channel|player|film|settings|other|away` (required), `title`, `video_id`, `film` `{id,name,stream_url}`,
   `position_s`, `duration_s`, `paused`, `focused` `{video_id,title,thumbnail}`, `query`, `visible` (at most 30 `{video_id,title}`),
   `at`. Unknown keys are dropped; a bad value is 400. Above `[screens] max_state_bytes` (32 KiB) it is 413. Answers 204.
-  The latest state per device is one row (overwritten), and the last `history_keep` (50) per device are kept for history.
+  The latest state per device is one row (overwritten). The history keeps full rows per device, bounded by age (`history_keep_s`, 2 h)
+  and bytes (`history_keep_bytes`, 8 MiB), never by count (F1a, below).
 - `/v1/me/screen*` accept a user token, a browser session or the user's own paired device token (same user only: a device sees
   its owner's data and never another user's). `position_s`, `duration_s` and `at` must be finite numbers from 0 to 10^10, else 400.
 - `GET /v1/me/screen?device=&have=<rev>&wait_ms=<=25000` (user token or browser session) -> `{"rev","device","age_s","state"}` for the
@@ -1545,6 +1547,42 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
 - Restart: every ask left `working` is queued again at start (this process is the only worker) (their answer is cleared). Asks finished
   for longer than `ask_keep_days` (7) are deleted at start.
 - Tables `screen_state`, `screen_history`, `screen_asks` (additive; see `db.py`). Clients: TV and phone; see "Clients".
+
+### Screen at speech start (addendum, 2026-12-02, F1a of `ai/LONG_LISTEN_PLAN.md`)
+
+An answer is about what the TV showed when the owner started to talk, not when the transcript came back. No wall clock is compared
+between devices: each device sends elapsed offsets and the server uses its own clock only.
+
+- TV, new optional fields of `POST /v1/device/screen` (finite numbers, else 400): `changed_ago_ms` (0 to 600000: the age of the first
+  change that was not sent yet, on the TV's monotonic clock; a heartbeat sends the age of the last change), `sampled_ago_ms` (0 to
+  600000: the age of the playback read, only with a playing video or film), `speed` (0.1 to 4, `PlayerEngine.getSpeed()`) and the screen
+  kind `away` (the app is not in front; sent once, no heartbeat until it is back). `at` stays a log value and is never used for
+  ordering. A TV without the fields counts as `changed_ago_ms` 1000 and `sampled_ago_ms` 0. The two ages are stored as
+  `screen_history.changed_at` and `sampled_at` (`received_at` minus the age); they are not part of the stored state.
+- TV timing: a send is armed 1 s after a change and forced at most 3 s after the first unsent change, even when changes keep arriving.
+  A heartbeat runs on every screen: 30 s in the player, 60 s elsewhere.
+- Phone, `POST /v1/me/research`, `POST /v1/me/screen/ask` and `POST /v1/me/watch/ask` take optional `onset_ago_ms` (0 to 600000: when
+  the speech or typing started, before this request) and, on research and screen asks, `onset_source` (`wake|tap|typed|page|voice`).
+  A missing, negative, over-range or non-numeric value is ignored (the latest state is used as before; never an error).
+  `onset_at = now - onset_ago_ms/1000 - [screens] one_way_delay_s` (0.05).
+- Resolver `ScreenStore.state_at(user, device, t)`: the newest history row with `changed_at <= t + resolve_slack_s` (0.75), rows from the
+  future ignored. `kind` is `exact`, `stale` (the newest report seen by `t` is older than `stale_s` 150, or the row is `away`),
+  `latest` (nothing was known at `t`, the latest state stands in) or `none` (nothing reported at all: no onset state, latest as before).
+  A playing, unpaused `player` or `film` row has `position_s` moved to `t` by `(t - sampled_at) * speed`, within 0 and `duration_s`
+  (a pause or seek is a later row, so nothing is moved across it).
+- Research: the task stores the resolved state as its `screen`, with `_onset` `{source, onset_at, kind, age_s, extrapolated_s, device}`
+  and the columns `onset_at`, `onset_source`; the session join, the cache key, the frame (`vision`) and the model context use that state
+  ("At the moment you started speaking: ..." plus a note for `stale` and `latest`). A task never re-reads the history.
+- Watch-along: the question's stored `position_s` is the video position at onset when the TV showed that video then, and the prompt
+  says when it was spoken; the session's own position is untouched.
+- Task view and session tree nodes gain `about`: `{text, kind, onset_at, position_s, device}` or `null` (never a guess), `text` one line:
+  `Video "<title>" at 12:03`, `Film "<name>" at 1:12:40`, `(paused)`, else `Browse - focused: <card> (<n> cards visible)`.
+- Page (`phone/`): onset from the native `UtubotNative.lastOnsetAgoMs()` when the shell has it (also `ask(text, mode, meta)` with
+  `meta.onset_ago_ms`), else the page's own mark: the mic tap, the change to `recording`, or the first typed character. The answer shows
+  `About: <text>`. Also: `UtubotNative.wakePhrase()` names the wake phrase in the label; `utubotPhone.setDuck(level)` sets the volume of
+  the answer and the watch-along audio (1 restores); `UtubotNative.spoke(text)` is called with the spoken text when the page starts audio
+  (the shell's echo filter).
+- Clients: the phone and the TV app. The browser extension has no TV screen and no phone microphone: not applicable.
 
 ### Phone research (addendum, 2026-12-01, UTB-646)
 
