@@ -327,6 +327,7 @@ max_tokens = 2000
 # page_max_bytes = 1048576
 # page_max_chars = 4000           # page text given to the writer, per page
 # page_max_redirects = 3
+# quick_vision_timeout_s = 9.0   # quick mode waits this long for the picture description, then answers without it
 # image_timeout_s = 10.0
 # image_max_bytes = 5242880
 # image_cache_mb = 64

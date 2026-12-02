@@ -1656,25 +1656,40 @@ All routes take a user token or browser session (a state-changing call from a se
   `{"type":"links","items":[{"title","url","site","snippet"}]}` (the sources, numbered; at most one block), `{"type":"video","youtube_id","start_s","title"}`,
   `{"type":"timeline","items":[{"t","label"}]}`, `{"type":"quote","text","source_url"}`, `{"type":"table","columns","rows"}`.
   Clients render text as text (never as markup) and open `video` as a YouTube link.
-- Pipeline: context (screen state, transcript lines within `transcript_window_s` of the position, film name); vision (the frame from
-  `ScreenFrames`, accurate mode or a question like "who is this"); plan (1 query quick, up to `accurate_queries` 4); search (SearXNG
+- Pipeline: context (the screen state at speech start, transcript lines within `transcript_window_s` of the position, film name); vision (the frame from
+  `ScreenFrames`: every mode for accurate, quick only for a question that refers to the screen (`is_visual`); no frame adds a step saying so); plan (the planner searches only what the answer needs from outside the screen: no default
+  search for the title, season or episode; an empty list means `No web search is needed for this question` (a search step with that text, no query); up to `accurate_queries` 4 in accurate mode, 1 quick); search (SearXNG
   `format=json`, categories `general` and `images`); read (accurate: the top `read_pages` 3, main text by stdlib HTML parsing, `page_max_chars`);
   write (one model call returning `{"spoken","blocks"}`). The answer is validated: known block types and keys only, every links `url` must be a
-  source that was found, every image `url` a listed image, every `[n]` must exist, a links block is required when sources were found. One repair
+  source that was found, every image `url` a listed image, every `[n]` must exist, a links block is required when the writer cites `[n]` (no citation, no links block). The spoken first sentence may not name the title or film, nor open with "You are watching". One repair
   call names the problems; a second failure gives a single text block (tags stripped) plus the sources. Each stage appends a step.
 - Durable: the task row is written before any work, `working` tasks are queued again at start, finished ones are deleted after `keep_days`
   (7). Cache: a finished task of the same user with the same (normalized question, video or film and `position_bucket_s` (30 s) bucket, mode) answers
-  within `cache_ttl_s` (1 h) without any model call (`cached: true`).
+  within `cache_ttl_s` (1 h) without any model call (`cached: true`). The key includes `PROMPT_VERSION` (a hash of the prompt constants, `RULES_VERSION` and the validator rules, 12 hex), so answers of an older prompt are not reused. Bump `RULES_VERSION` in `research.py` whenever `opening_problem` or `validate_answer` change.
 - Tables `research_tasks`, `research_steps`, `research_urls` (additive, `db.py`). Clients: the phone page `/phone/` (static, sends `Origin`-checked
   session calls); the TV app has no UI for it (it is a phone feature); the extension row is `phone-research` in the parity matrix.
 - Page bridge for the native shell (all optional): `window.UtubotNative` `speak(text)`, `stopSpeaking()`, `startVoice()`, `voiceState()`; the shell
   calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
   The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
 
+### Phone research: the answer to the moment (addendum, 2026-12-02, UTB-669)
+
+- Writer: the first sentence answers the question asked, about the moment speech started (the screen snapshot, its position, the transcript
+  around it, the picture description). It never opens with what is playing and never restates title, season, episode or position unless asked;
+  no episode summary or encyclopedia entry unless asked; citations only for facts from outside the screen. `spoken` is 1 to 3 sentences.
+- Planner: searches only what the answer needs from outside the screen; no default search for the title, season or episode. A planner that
+  returns no queries shows the step `No web search is needed for this question` and searches nothing. A planner failure (LLM error, wrong key,
+  malformed JSON) on a screen question shows `The search plan failed, so no web search`; any other question searches the question.
+- Vision: accurate mode runs it whenever a picture exists; quick mode only for a screen question (`is_visual`, a lenient allowlist with the
+  Turkish stems). The name check of the spoken opening uses the title or film name of the player and film screens only (whole words, capitals kept), and is skipped for a question about the title. Quick mode gives the picture `quick_vision_timeout_s` (9 s), then answers without it: a stored frame says
+  `The picture took too long to describe` and is kept; no frame says the no-picture line. Without a frame the vision step says so:
+  `No picture and no screen state were available` with no TV state, the transcript line only when a transcript exists.
+- Clients: no wire change; the phone page shows the steps as before. The browser extension has no phone research (n/a).
+
 ### Phone research: documents, sessions, server speech (addendum, 2026-12-02)
 
-- Write step output: `{"spoken","blocks","document":{"title","subtitle","hero_image","markdown"}}`. `spoken` is 2-4 lively sentences as a friendly
-  person would say them (no lists, citations or URLs). `document` is the long-form article (accurate 400-900 words, quick 120-300): a lead paragraph,
+- Write step output: `{"spoken","blocks","document":{"title","subtitle","hero_image","markdown"}}`. `spoken` is 1 to 3 sentences, as short as the answer
+  allows, said as a friendly person would (no lists, citations or URLs). `document` is the long-form article (accurate at most 900 words, quick at most 300; no minimum): a lead paragraph,
   `##` sections, `[n]` citations into the links block, pictures only as `![caption](<listed image url>)`, no raw HTML. `hero_image` is a listed image
   url or the word `frame`. Validation like the blocks (citations must exist, pictures only from the task, at most `document_max_chars` 12000); one
   repair call, and when the second reply still has a bad document the document is built from the validated blocks (`document_from_blocks`).
