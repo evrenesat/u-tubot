@@ -141,6 +141,28 @@ class BridgeTest {
     }
 
     @Test
+    fun theBridgeTellsTheActivePhraseAndTheSpokenTextOnlyToTheServerPage() = runTest {
+        val spoke = mutableListOf<String>()
+        val trusted = NativeBridge({ true }, RecordingSpeaker(), this, { true }, {}, { VoiceState.Idle }, PlaybackGate { }, { "hey jarvis" }, { spoke += it })
+        assertEquals("hey jarvis", trusted.wakePhrase())
+        trusted.spoke("the page said this")
+        trusted.speak("and the phone said this")
+        advanceUntilIdle()
+        assertEquals(listOf("the page said this", "and the phone said this"), spoke)
+        val foreign = NativeBridge({ false }, RecordingSpeaker(), this, { true }, {}, { VoiceState.Idle }, PlaybackGate { }, { "hey jarvis" }, { spoke += it })
+        assertEquals("", foreign.wakePhrase())
+        foreign.spoke("nope")
+        assertEquals(2, spoke.size)
+    }
+
+    @Test
+    fun duckScriptIsFeatureDetected() {
+        val sent = mutableListOf<String>()
+        PagePort { sent += it }.duck(true)
+        assertEquals("window.utubotPhone && window.utubotPhone.setDuck && window.utubotPhone.setDuck(true)", sent.single())
+    }
+
+    @Test
     fun foreignPageGetsNothing() = runTest {
         val speaker = RecordingSpeaker()
         val started = mutableListOf<Int>()

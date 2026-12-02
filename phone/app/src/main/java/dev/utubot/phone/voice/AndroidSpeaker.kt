@@ -1,6 +1,7 @@
 package dev.utubot.phone.voice
 
 import android.content.Context
+import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import kotlinx.coroutines.CompletableDeferred
@@ -16,6 +17,7 @@ fun speakable(markdown: String): String = markdown.replace(MARKDOWN_NOISE, " ").
 /** Android TextToSpeech (offline engine, no Google speech recognition). */
 class AndroidSpeaker(context: Context) : Speaker {
     private val ready = CompletableDeferred<Boolean>()
+    @Volatile private var volume = 1f
     private val waiting = ConcurrentHashMap<String, () -> Unit>()
     private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
         ready.complete(status == TextToSpeech.SUCCESS)
@@ -46,12 +48,17 @@ class AndroidSpeaker(context: Context) : Speaker {
                 waiting.remove(id)
                 tts.stop()
             }
-            if (tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish(id)
+            val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume) }
+            if (tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, params, id) != TextToSpeech.SUCCESS) finish(id)
         }
     }
 
     override fun stop() {
         tts.stop()
+    }
+
+    override fun setVolume(volume: Float) {
+        this.volume = volume.coerceIn(0f, 1f)
     }
 
     fun shutdown() {

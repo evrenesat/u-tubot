@@ -27,6 +27,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+/** What `speech` throws when the server heard nothing; the loop counts a wake word prompt that ends this way as a false trigger. */
+const val NO_SPEECH_MESSAGE = "No speech heard"
+
 class ApiException(val status: Int?, message: String) : IOException(message)
 
 class UtubotApi(
@@ -98,6 +101,11 @@ class UtubotApi(
         bytes(request(path.removePrefix("/")).build())
     }
 
+    /** `POST /v1/device/reports` with a JSON report (a paired device only). */
+    override suspend fun uploadReport(json: String): Unit = withContext(Dispatchers.IO) {
+        call(request("v1/device/reports").post(json.toRequestBody(JSON)).build()) { }
+    }
+
     override suspend fun speech(wav: ByteArray, language: String?): String = withContext(Dispatchers.IO) {
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("audio", "recording.wav", wav.toRequestBody("audio/wav".toMediaType()))
@@ -112,7 +120,7 @@ class UtubotApi(
             } catch (e: Exception) {
                 null
             }
-            spoken?.trim().takeUnless { it.isNullOrEmpty() } ?: throw ApiException(response.code, "No speech heard")
+            spoken?.trim().takeUnless { it.isNullOrEmpty() } ?: throw ApiException(response.code, NO_SPEECH_MESSAGE)
         }
     }
 

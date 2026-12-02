@@ -30,6 +30,9 @@ object VoiceHub {
     /** Asks the page to stop everything it plays; set by the screen that holds the WebView. */
     @Volatile var stopPage: (() -> Unit)? = null
 
+    /** Asks the page to duck (true) or restore (false) its audio volume; set by the screen that holds the WebView. */
+    @Volatile var duckPage: ((Boolean) -> Unit)? = null
+
     fun setLevel(value: Int) {
         levelFlow.value = value
     }

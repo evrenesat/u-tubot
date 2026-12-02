@@ -129,7 +129,7 @@ val MIC_SIZE = 64.dp
 
 fun stateText(voice: VoiceStatus, wakeConfigured: Boolean): String = when (voice.state) {
     VoiceState.Idle -> "Tap the mic to ask"
-    VoiceState.Listening -> if (voice.wakeActive) "Say R2T4 or tap the mic" else "Tap the mic to ask"
+    VoiceState.Listening -> if (voice.wakeActive && voice.wakePhrase.isNotBlank()) "Say ${voice.wakePhrase} or tap the mic" else "Tap the mic to ask"
     VoiceState.Recording -> "Listening… ${voice.elapsedS}s, tap to send"
     VoiceState.Transcribing, VoiceState.Asking -> "Got it, transcribing…"
     VoiceState.Speaking -> "Speaking… tap to stop"

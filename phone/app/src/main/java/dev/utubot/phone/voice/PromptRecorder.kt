@@ -16,7 +16,7 @@ enum class EndReason { USER_DONE, USER_CANCEL, SILENCE, TIMEOUT }
 class PromptResult(val wav: ByteArray, val reason: EndReason, val durationMs: Long)
 
 /**
- * Prompt capture with R2T4's rules: energy VAD, 1.5 s of silence after speech ends it, a timeout caps it.
+ * Prompt capture: energy VAD, 1.5 s of silence after speech ends it, a timeout caps it.
  * Time is counted in samples, so it needs no clock.
  */
 class PromptRecorder(private val timeoutS: Int) {

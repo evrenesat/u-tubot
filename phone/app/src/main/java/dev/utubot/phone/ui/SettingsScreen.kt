@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,12 +28,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.utubot.phone.voice.MAX_PROMPT_TIMEOUT_S
 import dev.utubot.phone.voice.MIN_PROMPT_TIMEOUT_S
+import dev.utubot.phone.voice.Sensitivity
 import dev.utubot.phone.voice.VoiceSettings
+import dev.utubot.phone.voice.bundledWakePhrase
 import dev.utubot.phone.voice.clampTimeout
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -42,13 +46,15 @@ fun SettingsScreen(
     onForget: () -> Unit,
     onBack: () -> Unit,
 ) {
-    var key by remember { mutableStateOf(settings.porcupineAccessKey) }
+    val context = LocalContext.current
+    val phrase = remember { bundledWakePhrase(context) }
+    var sensitivity by remember { mutableStateOf(settings.sensitivity) }
     var wake by remember { mutableStateOf(settings.wakeWordEnabled) }
     var timeout by remember { mutableStateOf(settings.promptTimeoutS.toString()) }
     var aloud by remember { mutableStateOf(settings.readAloud) }
     var themeMode by remember { mutableStateOf(settings.themeMode) }
     fun save() = onSave(
-        VoiceSettings(key.trim(), wake, clampTimeout(timeout.toIntOrNull() ?: settings.promptTimeoutS), aloud, themeMode),
+        VoiceSettings(wake, sensitivity, clampTimeout(timeout.toIntOrNull() ?: settings.promptTimeoutS), aloud, themeMode),
     )
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -60,16 +66,20 @@ fun SettingsScreen(
         TextButton(onClick = onForget) { Text("Unpair this phone") }
         Spacer(Modifier.height(8.dp))
         Text("Voice", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(
-            value = key,
-            onValueChange = { key = it },
-            label = { Text("Picovoice access key") },
-            supportingText = { Text("Needed for the wake word. Without it, use the mic button.") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        ToggleRow("Wake word \"R2T4\"", wake) { wake = it }
+        ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", wake) { wake = it }
+        if (wake) {
+            Text("Sensitivity: ${sensitivity.label}", style = MaterialTheme.typography.bodyLarge)
+            Slider(
+                value = sensitivity.ordinal.toFloat(),
+                onValueChange = { sensitivity = Sensitivity.entries[it.roundToInt().coerceIn(0, Sensitivity.entries.lastIndex)] },
+                valueRange = 0f..Sensitivity.entries.lastIndex.toFloat(),
+                steps = Sensitivity.entries.size - 2,
+            )
+            Text(
+                "Higher wakes more easily, and wakes by mistake more often.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         OutlinedTextField(
             value = timeout,
             onValueChange = { timeout = it.filter(Char::isDigit).take(2) },
@@ -86,7 +96,7 @@ fun SettingsScreen(
                 Text(option.label, style = MaterialTheme.typography.bodyLarge)
             }
         }
-        Text("Wake word and key changes apply when listening is started again.", style = MaterialTheme.typography.bodySmall)
+        Text("A wake word on or off change applies when listening is started again.", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(
             onClick = { save(); onBack() },
             modifier = Modifier.fillMaxWidth().height(52.dp),

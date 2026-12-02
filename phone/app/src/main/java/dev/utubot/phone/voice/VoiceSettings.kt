@@ -18,20 +18,42 @@ const val DEFAULT_PROMPT_TIMEOUT_S = 15
 const val MIN_PROMPT_TIMEOUT_S = 5
 const val MAX_PROMPT_TIMEOUT_S = 60
 
+/** Wait after the app's own audio ends before the wake word listens again, so the tail of its voice is not scored. */
+private const val LEGACY_KEY_SUFFIX = "_access_key"
+
+const val PLAYBACK_HOLD_OFF_MS = 400L
+
+/** While the app speaks, the wake word only counts above this score (the app's own voice leaks into the microphone). */
+const val BARGE_IN_THRESHOLD = 0.85f
+
+/** The app's own volume (0 to 1) while a wake word listens through its speech, so a spoken wake word stands out. */
+const val BARGE_IN_DUCK_VOLUME = 0.4f
+
+/** How easily the wake word triggers; the model's meta file maps each level to a threshold. */
+enum class Sensitivity(val label: String) {
+    Low("Low"),
+    Medium("Medium"),
+    High("High");
+
+    companion object {
+        fun fromParam(value: String?): Sensitivity = entries.firstOrNull { it.name == value } ?: Medium
+    }
+}
+
 data class VoiceSettings(
-    val porcupineAccessKey: String = "",
     val wakeWordEnabled: Boolean = true,
+    val sensitivity: Sensitivity = Sensitivity.Medium,
     val promptTimeoutS: Int = DEFAULT_PROMPT_TIMEOUT_S,
     val readAloud: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.Auto,
 ) {
-    val wakeWordConfigured: Boolean get() = wakeWordEnabled && porcupineAccessKey.isNotBlank()
+    val wakeWordConfigured: Boolean get() = wakeWordEnabled
 }
 
 fun clampTimeout(seconds: Int): Int = seconds.coerceIn(MIN_PROMPT_TIMEOUT_S, MAX_PROMPT_TIMEOUT_S)
 
 class VoiceSettingsStore(private val context: Context) {
-    private val key = stringPreferencesKey("porcupine_access_key")
+    private val sensitivity = stringPreferencesKey("wake_sensitivity")
     private val wake = booleanPreferencesKey("wake_word_enabled")
     private val timeout = intPreferencesKey("prompt_timeout_s")
     private val aloud = booleanPreferencesKey("read_aloud")
@@ -40,18 +62,28 @@ class VoiceSettingsStore(private val context: Context) {
     val settings: Flow<VoiceSettings> = context.voiceStore.data.map { prefs ->
         val defaults = VoiceSettings()
         VoiceSettings(
-            porcupineAccessKey = prefs[key] ?: defaults.porcupineAccessKey,
             wakeWordEnabled = prefs[wake] ?: defaults.wakeWordEnabled,
+            sensitivity = Sensitivity.fromParam(prefs[sensitivity]),
             promptTimeoutS = clampTimeout(prefs[timeout] ?: defaults.promptTimeoutS),
             readAloud = prefs[aloud] ?: defaults.readAloud,
             themeMode = ThemeMode.fromParam(prefs[theme]),
         )
     }
 
+    /** The old wake word engine's access key is ignored; this removes it (and any key like it) from the store. */
+    suspend fun dropLegacyKey() {
+        context.voiceStore.edit { dropLegacyKeys(it) }
+    }
+
+    private fun dropLegacyKeys(prefs: androidx.datastore.preferences.core.MutablePreferences) {
+        prefs.asMap().keys.filter { it.name.endsWith(LEGACY_KEY_SUFFIX) }.forEach { prefs.remove(it) }
+    }
+
     suspend fun save(value: VoiceSettings) {
         context.voiceStore.edit {
-            it[key] = value.porcupineAccessKey.trim()
+            dropLegacyKeys(it)
             it[wake] = value.wakeWordEnabled
+            it[sensitivity] = value.sensitivity.name
             it[timeout] = clampTimeout(value.promptTimeoutS)
             it[aloud] = value.readAloud
             it[theme] = value.themeMode.param

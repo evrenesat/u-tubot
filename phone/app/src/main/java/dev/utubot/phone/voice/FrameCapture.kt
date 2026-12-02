@@ -5,18 +5,21 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.AudioEffect
-import android.media.audiofx.NoiseSuppressor
+import android.util.Log
 import dev.utubot.phone.audio.SAMPLE_RATE
 import java.io.IOException
 
-const val FRAME_SAMPLES = 512
+/** The capture reads one wake-word chunk (80 ms) at a time: fewer wake-ups of the CPU than small frames. */
+const val CAPTURE_SAMPLES = CHUNK_SAMPLES
 private const val BYTES_PER_SAMPLE = 2
 
+/** The recorder's own buffer is this many times the minimum, so a late read does not lose audio. */
+const val RECORD_BUFFER_MULTIPLIER = 4
+
 /**
- * Continuous 16 kHz mono capture in 512-sample frames (what Porcupine expects), as in R2T4's AudioRecorder.
- * It records from the voice-recognition source and adds echo cancelling and noise suppression where the phone has them,
- * as a second guard: the voice loop itself ignores frames while the app plays audio.
+ * Continuous 16 kHz mono capture in [CAPTURE_SAMPLES]-sample (80 ms) frames from the voice-recognition source.
+ * No echo canceller or noise suppressor is attached: they are unreliable on Samsung phones and AOSP discourages them for this
+ * source. The voice loop keeps the app's own audio out by gating (it plays, so no prompt is recorded) and by ducking.
  */
 class FrameCapture {
     @Volatile private var running = false
@@ -31,31 +34,30 @@ class FrameCapture {
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minBuffer * 2, SAMPLE_RATE * BYTES_PER_SAMPLE),
+            maxOf(minBuffer * RECORD_BUFFER_MULTIPLIER, CAPTURE_SAMPLES * BYTES_PER_SAMPLE * RECORD_BUFFER_MULTIPLIER),
         )
         if (record.state != AudioRecord.STATE_INITIALIZED) {
             record.release()
             throw IOException("Could not open the microphone")
         }
-        val effects = mutableListOf<AudioEffect>()
+        if (!echoLogged) {
+            echoLogged = true
+            Log.i(LOG_TAG, "AcousticEchoCanceler.isAvailable=${AcousticEchoCanceler.isAvailable()} (not attached)")
+        }
         try {
-            if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(record.audioSessionId)?.let { effects += it }
-            if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(record.audioSessionId)?.let { effects += it }
-            effects.forEach { runCatching { it.enabled = true } }
             record.startRecording()
         } catch (e: Exception) {
-            effects.forEach { runCatching { it.release() } }
             record.release()
             throw IOException(e.message ?: "Could not start the microphone")
         }
         running = true
         thread = Thread({
-            val frame = ShortArray(FRAME_SAMPLES)
+            val frame = ShortArray(CAPTURE_SAMPLES)
             try {
                 while (running) {
                     var filled = 0
-                    while (running && filled < FRAME_SAMPLES) {
-                        val read = record.read(frame, filled, FRAME_SAMPLES - filled)
+                    while (running && filled < CAPTURE_SAMPLES) {
+                        val read = record.read(frame, filled, CAPTURE_SAMPLES - filled)
                         if (read < 0) throw IOException("Microphone read failed")
                         filled += read
                     }
@@ -65,7 +67,6 @@ class FrameCapture {
                 if (running) onFailure(e.message ?: "Microphone stopped")
             } finally {
                 runCatching { record.stop() }
-                effects.forEach { runCatching { it.release() } }
                 record.release()
             }
         }, "voice-capture").also { it.start() }
@@ -79,5 +80,6 @@ class FrameCapture {
 
     private companion object {
         const val JOIN_MS = 1_000L
+        @Volatile var echoLogged = false
     }
 }

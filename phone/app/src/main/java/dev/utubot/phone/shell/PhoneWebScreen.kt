@@ -131,8 +131,10 @@ fun PhoneWebScreen(
     }
     DisposableEffect(holder) {
         VoiceHub.stopPage = { holder.port.stopPlayback() }
+        VoiceHub.duckPage = { on -> holder.port.duck(on) }
         onDispose {
             VoiceHub.stopPage = null
+            VoiceHub.duckPage = null
             VoiceHub.playback.end(PlaybackGate.PAGE)
         }
     }
@@ -166,6 +168,8 @@ fun PhoneWebScreen(
                         state = { currentVoice.state },
                         gate = VoiceHub.playback,
                         onCancelVoice = { VoiceHub.loop?.cancelPrompt() },
+                        phrase = { VoiceHub.status.value.wakePhrase },
+                        onSpoke = { VoiceHub.loop?.spoke(it) },
                     ),
                     BRIDGE_NAME,
                 )

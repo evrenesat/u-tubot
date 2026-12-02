@@ -12,11 +12,12 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-private val LOUD = ShortArray(FRAME_SAMPLES) { 3000 }
-private val QUIET = ShortArray(FRAME_SAMPLES)
+private val LOUD = ShortArray(TEST_FRAME_SAMPLES) { 3000 }
+private val QUIET = ShortArray(TEST_FRAME_SAMPLES)
 private const val SILENCE_FRAMES = 60
 
 private class FakeApi(private val answers: MutableList<String> = mutableListOf("working", "done")) : PhoneApi {
@@ -41,6 +42,8 @@ private class FakeApi(private val answers: MutableList<String> = mutableListOf("
 private class FakeSpeaker(private val hold: Boolean = false) : Speaker {
     val spoken = mutableListOf<String>()
     var stops = 0
+    var lastVolume = 1f
+    override fun setVolume(volume: Float) { lastVolume = volume }
     private var gate = CompletableDeferred<Unit>()
     override suspend fun speak(text: String) {
         spoken += text
@@ -62,7 +65,12 @@ private class FakeCue : Cue {
 
 private class FakeWake : WakeDetector {
     var fire = false
-    override fun detect(frame: ShortArray): Boolean = fire.also { fire = false }
+    var resets = 0
+    var detected = 0
+    var bargeOn = false
+    override fun setBargeIn(on: Boolean) { bargeOn = on }
+    override fun detect(frame: ShortArray): String? = (if (fire) KEYWORD_ASK else null).also { fire = false; detected++ }
+    override fun reset() { resets++ }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -195,21 +203,225 @@ class VoiceLoopTest {
     }
 
     @Test
-    fun playbackIsSpeakingAndFramesAreNeverRecordedOrDetectedOverIt() = runTest {
+    fun playbackIsSpeakingAndTheRecorderStaysOffWhileTheWakeWordListensThrough() = runTest {
         val api = FakeApi()
         val wake = FakeWake()
         val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 15 }, "en", {}, { error(it) })
         loop.start()
         loop.playbackStarted()
         assertEquals(VoiceState.Speaking, loop.state.value.state)
-        wake.fire = true
+        assertTrue("barge-in threshold on while the app speaks", wake.bargeOn)
         repeat(100) { loop.onFrame(LOUD) }
-        assertEquals("the phone's own voice is not a wake word and not a prompt", VoiceState.Speaking, loop.state.value.state)
-        assertTrue(wake.fire)
+        assertEquals("no recording over the app's voice", VoiceState.Speaking, loop.state.value.state)
+        assertEquals("the detector hears the frames", 100, wake.detected)
         testScheduler.runCurrent()
         assertEquals(0, api.speechCalls)
         loop.playbackEnded()
+        testScheduler.advanceTimeBy(PLAYBACK_HOLD_OFF_MS + 1)
+        testScheduler.runCurrent()
         assertEquals(VoiceState.Listening, loop.state.value.state)
+        assertFalse(wake.bargeOn)
+    }
+
+    @Test
+    fun aWakeWordWhileTheAppSpeaksStopsPlaybackAndStartsAPrompt() = runTest {
+        val wake = FakeWake()
+        val speaker = FakeSpeaker()
+        var stopAsked = 0
+        val loop = VoiceLoop(this, FakeApi(), wake, speaker, FakeCue(), { 15 }, "en", {}, { error(it) }, { stopAsked++ })
+        loop.start()
+        loop.playbackStarted()
+        val stops = speaker.stops
+        wake.fire = true
+        loop.onFrame(LOUD)
+        assertTrue(speaker.stops > stops)
+        assertEquals(1, stopAsked)
+        assertEquals("waits for the page to confirm the stop", VoiceState.Speaking, loop.state.value.state)
+        loop.playbackEnded()
+        assertEquals(VoiceState.Recording, loop.state.value.state)
+        assertEquals(1, loop.stats.drain().triggers)
+        loop.cancelPrompt()
+        assertEquals("a cancelled barge-in prompt is a false trigger", 1, loop.stats.drain().falseTriggers)
+        loop.stop()
+    }
+
+    @Test
+    fun theAppDucksItsVolumeOnlyWhileItSpeaksWithAWakeWord() = runTest {
+        val ducks = mutableListOf<Boolean>()
+        val speaker = FakeSpeaker()
+        val loop = VoiceLoop(this, FakeApi(), FakeWake(), speaker, FakeCue(), { 15 }, "en", {}, { error(it) }, onDuck = { ducks += it })
+        loop.start()
+        loop.playbackStarted()
+        assertEquals(listOf(true), ducks)
+        assertEquals(BARGE_IN_DUCK_VOLUME, speaker.lastVolume, 0f)
+        loop.playbackEnded()
+        testScheduler.advanceTimeBy(PLAYBACK_HOLD_OFF_MS + 1)
+        testScheduler.runCurrent()
+        assertEquals(listOf(true, false), ducks)
+        assertEquals(1f, speaker.lastVolume, 0f)
+        loop.stop()
+        val quiet = mutableListOf<Boolean>()
+        val none = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) }, onDuck = { quiet += it })
+        none.start()
+        none.playbackStarted()
+        assertTrue("no wake word, no barge-in, nothing to duck for", quiet.isEmpty())
+    }
+
+    @Test
+    fun aTranscriptThatRepeatsWhatTheAppSaidIsDropped() = runTest {
+        var now = 1_000L
+        val api = FakeApi().apply { speechText = "The film is about a lighthouse keeper" }
+        val transcripts = mutableListOf<String>()
+        val wake = FakeWake()
+        val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 15 }, "en", { transcripts += it }, { error(it) }, echo = SpokenEcho { now })
+        loop.start()
+        loop.spoke("The film is about a lighthouse keeper.")
+        wake.fire = true
+        loop.onFrame(LOUD)
+        speakAndFall(loop)
+        advanceUntilIdle()
+        assertTrue("the echo is not a question", transcripts.isEmpty())
+        assertEquals(1, loop.stats.drain().falseTriggers)
+        now += ECHO_WINDOW_MS + 1
+        loop.tap()
+        speakAndFall(loop)
+        advanceUntilIdle()
+        assertEquals("after the window the same words are a question", 1, transcripts.size)
+        loop.stop()
+    }
+
+    @Test
+    fun theWakeWordIsDeafForAMomentAfterThePlaybackEnded() = runTest {
+        val wake = FakeWake()
+        val loop = VoiceLoop(this, FakeApi(), wake, FakeSpeaker(), FakeCue(), { 15 }, "en", {}, { error(it) })
+        loop.start()
+        loop.playbackStarted()
+        loop.playbackEnded()
+        wake.fire = true
+        loop.onFrame(LOUD)
+        assertEquals("the tail of the app's voice is not scored", VoiceState.Speaking, loop.state.value.state)
+        assertEquals(0, wake.detected)
+        testScheduler.advanceTimeBy(PLAYBACK_HOLD_OFF_MS - 1)
+        testScheduler.runCurrent()
+        assertEquals(VoiceState.Speaking, loop.state.value.state)
+        testScheduler.advanceTimeBy(2)
+        testScheduler.runCurrent()
+        assertEquals(VoiceState.Listening, loop.state.value.state)
+        loop.onFrame(LOUD)
+        assertEquals(VoiceState.Recording, loop.state.value.state)
+        loop.stop()
+    }
+
+    @Test
+    fun newPlaybackDuringTheHoldOffKeepsTheLoopSpeaking() = runTest {
+        val loop = VoiceLoop(this, FakeApi(), FakeWake(), FakeSpeaker(), FakeCue(), { 15 }, "en", {}, { error(it) })
+        loop.start()
+        loop.playbackStarted()
+        loop.playbackEnded()
+        loop.playbackStarted()
+        testScheduler.advanceTimeBy(PLAYBACK_HOLD_OFF_MS * 3)
+        testScheduler.runCurrent()
+        assertEquals(VoiceState.Speaking, loop.state.value.state)
+        loop.stop()
+    }
+
+    @Test
+    fun everyEntryToListeningResetsTheDetector() = runTest {
+        val wake = FakeWake()
+        val loop = VoiceLoop(this, FakeApi(), wake, FakeSpeaker(), FakeCue(), { 15 }, "en", {}, { error(it) })
+        loop.start()
+        assertEquals("start", 1, wake.resets)
+        wake.fire = true
+        loop.onFrame(LOUD)
+        assertEquals(VoiceState.Recording, loop.state.value.state)
+        loop.cancelPrompt()
+        assertEquals(VoiceState.Listening, loop.state.value.state)
+        assertEquals("after a cancelled recording", 2, wake.resets)
+        wake.fire = true
+        loop.onFrame(LOUD)
+        speakAndFall(loop)
+        advanceUntilIdle()
+        assertEquals("after a transcribed turn", 3, wake.resets)
+        loop.playbackStarted()
+        assertEquals("playback starts: the buffers hold only the app's speech from here", 4, wake.resets)
+        loop.playbackEnded()
+        testScheduler.advanceTimeBy(PLAYBACK_HOLD_OFF_MS + 1)
+        testScheduler.runCurrent()
+        assertEquals("after playback", 5, wake.resets)
+        loop.stop()
+    }
+
+    @Test
+    fun listeningTimeAndTriggersAreCountedAndFalseOnesToo() = runTest {
+        val api = FakeApi()
+        val wake = FakeWake()
+        val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 15 }, "en", {}, {})
+        loop.start()
+        repeat(31) { loop.onFrame(QUIET) }
+        wake.fire = true
+        loop.onFrame(QUIET)
+        loop.cancelPrompt()
+        wake.fire = true
+        loop.onFrame(QUIET)
+        api.speechText = ""
+        speakAndFall(loop)
+        advanceUntilIdle()
+        wake.fire = true
+        loop.onFrame(QUIET)
+        api.speechText = "real question"
+        speakAndFall(loop)
+        advanceUntilIdle()
+        loop.tap()
+        speakAndFall(loop)
+        advanceUntilIdle()
+        val counts = loop.stats.drain(7)
+        assertEquals(3, counts.triggers)
+        assertEquals("a cancelled prompt and an empty transcript", 2, counts.falseTriggers)
+        assertEquals(7, counts.overruns)
+        assertEquals("34 frames of 512 samples while listening", 34 * 512 * 1000L / 16_000, counts.listeningMs)
+        loop.stop()
+    }
+
+    @Test
+    fun aTimeoutWithNoSpeechHeardIsAFalseTriggerToo() = runTest {
+        val api = object : PhoneApi by FakeApi() {
+            override suspend fun speech(wav: ByteArray, language: String?): String =
+                throw dev.utubot.phone.net.ApiException(200, dev.utubot.phone.net.NO_SPEECH_MESSAGE)
+        }
+        val wake = FakeWake()
+        val errors = mutableListOf<String>()
+        val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 5 }, "en", {}, { errors += it })
+        loop.start()
+        wake.fire = true
+        loop.onFrame(QUIET)
+        repeat(200) { loop.onFrame(QUIET) }
+        advanceUntilIdle()
+        assertEquals(1, loop.stats.drain().falseTriggers)
+        assertEquals(1, errors.size)
+        loop.stop()
+    }
+
+    @Test
+    fun theAudioBeforeATriggerIsHandedOverOnlyWhenAskedFor() = runTest {
+        val wake = FakeWake()
+        val clips = mutableListOf<ShortArray>()
+        val loop = VoiceLoop(this, FakeApi(), wake, FakeSpeaker(), FakeCue(), { 15 }, "en", {}, {}, onTriggerAudio = { clips += it })
+        loop.start()
+        repeat(200) { loop.onFrame(ShortArray(TEST_FRAME_SAMPLES) { 1 }) }
+        wake.fire = true
+        loop.onFrame(ShortArray(TEST_FRAME_SAMPLES) { 2 })
+        assertEquals(1, clips.size)
+        assertEquals(TRIGGER_CLIP_SECONDS * 16_000, clips[0].size)
+        assertEquals(2, clips[0].last().toInt())
+        loop.stop()
+    }
+
+    @Test
+    fun theStatusCarriesThePhraseOnlyWithAWakeWord() = runTest {
+        val with = VoiceLoop(this, FakeApi(), FakeWake(), FakeSpeaker(), FakeCue(), { 15 }, "en", {}, {}, wakePhrase = "hey jarvis")
+        val without = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, "en", {}, {}, wakePhrase = "hey jarvis")
+        assertEquals("hey jarvis", with.state.value.wakePhrase)
+        assertEquals("", without.state.value.wakePhrase)
     }
 
     @Test
