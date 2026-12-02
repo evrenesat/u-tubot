@@ -15,6 +15,8 @@ object VoiceHub {
     private val levelFlow = MutableStateFlow(0)
     private val errorFlow = MutableStateFlow<String?>(null)
     private val transcriptFlow = MutableSharedFlow<String>(extraBufferCapacity = ASK_BUFFER)
+    private val pauseReasons = linkedSetOf<String>()
+    private val pausedFlow = MutableStateFlow(false)
 
     /** The running voice loop, while the voice service runs. */
     @Volatile var loop: VoiceLoop? = null
@@ -38,6 +40,23 @@ object VoiceHub {
 
     /** Asks the page to duck (true) or restore (false) its audio volume; set by the screen that holds the WebView. */
     @Volatile var duckPage: ((Boolean) -> Unit)? = null
+
+    /** True while the microphone is given up: the page holds focus in a text field, or another app records (see [MicPauseControl]). */
+    val paused: StateFlow<Boolean> = pausedFlow.asStateFlow()
+
+    /** Gives the microphone up for [reason]; the loop rests in Idle until every reason is [resume]d. */
+    @Synchronized
+    fun pause(reason: String) {
+        if (!pauseReasons.add(reason)) return
+        pausedFlow.value = true
+    }
+
+    @Synchronized
+    fun resume(reason: String) {
+        if (!pauseReasons.remove(reason)) return
+        if (pauseReasons.isNotEmpty()) return
+        pausedFlow.value = false
+    }
 
     fun setLevel(value: Int) {
         levelFlow.value = value

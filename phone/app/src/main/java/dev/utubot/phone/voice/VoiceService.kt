@@ -8,6 +8,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.content.pm.ApplicationInfo
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -39,6 +42,8 @@ class VoiceService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loop: VoiceLoop? = null
     @Volatile private var capture: FrameCapture? = null
+    private var micControl: MicPauseControl? = null
+    private var recordingWatch: OtherAppRecording? = null
     @Volatile private var detector: OpenWakeWordDetector? = null
     private var counts: WakeCountStore? = null
     private var cue: AndroidCue? = null
@@ -143,6 +148,13 @@ class VoiceService : Service() {
         }
         voice.start()
         if (VoiceHub.playback.playing()) voice.playbackStarted()
+        val control = MicPauseControl(scope, mic, VoiceHub.paused) { on -> if (on) voice.pause() else voice.resume() }
+        micControl = control
+        control.start()
+        val manager = getSystemService(AudioManager::class.java)
+        val recording = OtherAppRecording(scope, { mic.isOpen }, { VoiceHub.pause(PAUSE_REASON_OTHER_APP) }, { VoiceHub.resume(PAUSE_REASON_OTHER_APP) })
+        manager.registerAudioRecordingCallback(recording, Handler(Looper.getMainLooper()))
+        recordingWatch = recording
     }
 
     /** Debug builds keep the audio before each trigger on the phone; release builds keep none. */
@@ -199,6 +211,10 @@ class VoiceService : Service() {
         loop = null
         VoiceHub.loop = null
         VoiceHub.meter = null
+        micControl?.stop()
+        micControl = null
+        recordingWatch?.let { getSystemService(AudioManager::class.java).unregisterAudioRecordingCallback(it) }
+        recordingWatch = null
         capture?.stop()
         capture = null
         VoiceHub.detector = null

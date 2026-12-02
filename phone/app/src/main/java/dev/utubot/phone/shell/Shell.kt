@@ -4,6 +4,8 @@ import dev.utubot.phone.ui.ThemeMode
 import dev.utubot.phone.voice.LEVEL_STEPS
 import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.Speaker
+import dev.utubot.phone.voice.PAUSE_REASON_PAGE
+import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -160,4 +162,15 @@ class NativeBridge(
 
     @android.webkit.JavascriptInterface
     fun voiceState(): String = if (trusted()) voiceStateName(state()) else ""
+
+    /** A text field on the page has focus: the voice service releases the microphone so keyboard dictation can use it. */
+    @android.webkit.JavascriptInterface
+    fun micPause() {
+        if (trusted()) VoiceHub.pause(PAUSE_REASON_PAGE)
+    }
+
+    @android.webkit.JavascriptInterface
+    fun micResume() {
+        if (trusted()) VoiceHub.resume(PAUSE_REASON_PAGE)
+    }
 }

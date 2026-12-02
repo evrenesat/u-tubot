@@ -59,6 +59,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import dev.utubot.phone.ui.stateText
+import dev.utubot.phone.voice.PAUSE_REASON_PAGE
 import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.TtsHolder
 import dev.utubot.phone.voice.VoiceHub
@@ -136,6 +137,7 @@ fun PhoneWebScreen(
             VoiceHub.stopPage = null
             VoiceHub.duckPage = null
             VoiceHub.playback.end(PlaybackGate.PAGE)
+            VoiceHub.resume(PAUSE_REASON_PAGE)
         }
     }
     LaunchedEffect(pairing) {
@@ -295,6 +297,7 @@ internal class ShellHolder {
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             currentUrl = url
             VoiceHub.playback.end(PlaybackGate.PAGE)
+            VoiceHub.resume(PAUSE_REASON_PAGE)
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {

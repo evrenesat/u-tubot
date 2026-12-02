@@ -15,6 +15,15 @@ private const val BYTES_PER_SAMPLE = 2
 /** The recorder's own buffer is this many times the minimum, so a late read does not lose audio. */
 const val RECORD_BUFFER_MULTIPLIER = 4
 
+/** A capture that can give the microphone back and take it again. */
+interface PausableCapture {
+    /** Releases the microphone. Calling it again is a no-op. */
+    fun pause()
+
+    /** Opens the microphone again after a [pause]; throws [IOException] while another client still holds it. A no-op when open. */
+    fun resume()
+}
+
 /**
  * The source that opens: [requested] when the device gives it, else [MicSource.VoiceRecognition]. Throws when the
  * fallback fails too (or when VoiceRecognition itself was requested and refused).
@@ -25,54 +34,99 @@ fun honouredSource(requested: MicSource, opens: (MicSource) -> Boolean): MicSour
     return MicSource.VoiceRecognition
 }
 
+/** The part of an open microphone that the capture uses: a fake stands in for it in unit tests. */
+interface MicRecorder {
+    fun startRecording()
+    fun read(samples: ShortArray, offset: Int, size: Int): Int
+    fun stop()
+    fun release()
+}
+
+/** Opens [source] or returns null when the device refuses it. */
+typealias MicOpener = (MicSource) -> MicRecorder?
+
 /**
  * Continuous 16 kHz mono capture in [CAPTURE_SAMPLES]-sample (80 ms) frames from the requested source.
  * No echo canceller or noise suppressor is attached: they are unreliable on Samsung phones and AOSP discourages them for this
  * source. The voice loop keeps the app's own audio out by gating (it plays, so no prompt is recorded) and by ducking.
  * A source the device refuses falls back to [MicSource.VoiceRecognition]; [honoured] is the source that really opened.
+ * [pause] releases the microphone (another app, or keyboard dictation, needs it); [resume] opens it again with the same callbacks.
  */
-class FrameCapture(val requested: MicSource = MicSource.VoiceRecognition) {
-    @Volatile private var running = false
+class FrameCapture(
+    val requested: MicSource = MicSource.VoiceRecognition,
+    private val opener: MicOpener = ::androidRecorder,
+    private val log: (String) -> Unit = { Log.i(LOG_TAG, it) },
+) : PausableCapture {
+    private class Session {
+        @Volatile var live = true
+    }
+
+    @Volatile private var session: Session? = null
     private var thread: Thread? = null
+    private var onFrame: ((ShortArray) -> Unit)? = null
+    private var onFailure: ((String) -> Unit)? = null
 
     /** The source the microphone opened: [requested], or VoiceRecognition after a fallback. */
     @Volatile var honoured: MicSource = requested
         private set
 
-    @SuppressLint("MissingPermission")
+    /** True while the microphone is open. */
+    val isOpen: Boolean get() = session?.live == true
+
     fun start(onFrame: (ShortArray) -> Unit, onFailure: (String) -> Unit) {
-        val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        if (minBuffer <= 0) throw IOException("No microphone available")
-        var record: AudioRecord? = null
-        honoured = honouredSource(requested) { source -> open(source, minBuffer)?.also { record = it } != null }
-        if (honoured != requested) Log.w(LOG_TAG, "Microphone source ${requested.name} is not available, using ${honoured.name}")
+        this.onFrame = onFrame
+        this.onFailure = onFailure
+        open()
+    }
+
+    @Synchronized
+    override fun pause() {
+        halt()
+    }
+
+    @Synchronized
+    override fun resume() {
+        if (isOpen || onFrame == null) return
+        open()
+    }
+
+    @Synchronized
+    fun stop() {
+        onFrame = null
+        onFailure = null
+        halt()
+    }
+
+    private fun open() {
+        val frames = onFrame ?: return
+        val failure = onFailure ?: return
+        var record: MicRecorder? = null
+        honoured = honouredSource(requested) { source -> opener(source)?.also { record = it } != null }
+        if (honoured != requested) log("Microphone source ${requested.name} is not available, using ${honoured.name}")
         val opened = record ?: throw IOException("Could not open the microphone")
-        Log.i(LOG_TAG, "Microphone source ${honoured.name} (${honoured.label}), $SAMPLE_RATE Hz, PCM16 mono")
-        if (!echoLogged) {
-            echoLogged = true
-            Log.i(LOG_TAG, "AcousticEchoCanceler.isAvailable=${AcousticEchoCanceler.isAvailable()} (not attached)")
-        }
+        log("Microphone source ${honoured.name} (${honoured.label}), $SAMPLE_RATE Hz, PCM16 mono")
         try {
             opened.startRecording()
         } catch (e: Exception) {
             opened.release()
             throw IOException(e.message ?: "Could not start the microphone")
         }
-        running = true
+        val mine = Session()
+        session = mine
         thread = Thread({
             val frame = ShortArray(CAPTURE_SAMPLES)
             try {
-                while (running) {
+                while (mine.live) {
                     var filled = 0
-                    while (running && filled < CAPTURE_SAMPLES) {
+                    while (mine.live && filled < CAPTURE_SAMPLES) {
                         val read = opened.read(frame, filled, CAPTURE_SAMPLES - filled)
                         if (read < 0) throw IOException("Microphone read failed")
                         filled += read
                     }
-                    if (running) onFrame(frame.copyOf())
+                    if (mine.live) frames(frame.copyOf())
                 }
             } catch (e: Exception) {
-                if (running) onFailure(e.message ?: "Microphone stopped")
+                if (mine.live) failure(e.message ?: "Microphone stopped")
             } finally {
                 runCatching { opened.stop() }
                 opened.release()
@@ -80,31 +134,45 @@ class FrameCapture(val requested: MicSource = MicSource.VoiceRecognition) {
         }, "voice-capture").also { it.start() }
     }
 
-    private fun open(source: MicSource, minBuffer: Int): AudioRecord? {
-        val record = runCatching {
-            AudioRecord(
-                source.audioSource,
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                maxOf(minBuffer * RECORD_BUFFER_MULTIPLIER, CAPTURE_SAMPLES * BYTES_PER_SAMPLE * RECORD_BUFFER_MULTIPLIER),
-            )
-        }.getOrNull() ?: return null
-        if (record.state != AudioRecord.STATE_INITIALIZED) {
-            record.release()
-            return null
-        }
-        return record
-    }
-
-    fun stop() {
-        running = false
+    private fun halt() {
+        session?.live = false
+        session = null
         thread?.join(JOIN_MS)
         thread = null
     }
 
     private companion object {
         const val JOIN_MS = 1_000L
-        @Volatile var echoLogged = false
+    }
+}
+
+private var echoLogged = false
+
+@SuppressLint("MissingPermission")
+private fun androidRecorder(source: MicSource): MicRecorder? {
+    val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+    if (minBuffer <= 0) return null
+    val record = runCatching {
+        AudioRecord(
+            source.audioSource,
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            maxOf(minBuffer * RECORD_BUFFER_MULTIPLIER, CAPTURE_SAMPLES * BYTES_PER_SAMPLE * RECORD_BUFFER_MULTIPLIER),
+        )
+    }.getOrNull() ?: return null
+    if (record.state != AudioRecord.STATE_INITIALIZED) {
+        record.release()
+        return null
+    }
+    if (!echoLogged) {
+        echoLogged = true
+        Log.i(LOG_TAG, "AcousticEchoCanceler.isAvailable=${AcousticEchoCanceler.isAvailable()} (not attached)")
+    }
+    return object : MicRecorder {
+        override fun startRecording() = record.startRecording()
+        override fun read(samples: ShortArray, offset: Int, size: Int): Int = record.read(samples, offset, size)
+        override fun stop() = record.stop()
+        override fun release() = record.release()
     }
 }
