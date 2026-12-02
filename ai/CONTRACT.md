@@ -550,6 +550,12 @@ contract is built for both. Exceptions, each with its reason:
   and until then its row `voice-control` in the parity matrix is the exception. The live server is the plan's `realtime/`.
 - What the TV shows (`POST /v1/device/screen`, `GET /v1/me/screen`, the frame and the asks): TV and phone only. The extension has no
   TV player to report and nothing on its page is a screen the owner asks about; its row `screen-state` is in the plan's parity matrix.
+- The phone app (`phone/`, the second screen; epic #189, part C): a client of the pairing and screen routes below, not of
+  the TV's features. It pairs with a 6-digit code (`POST /v1/pair`) or from the QR of the web admin's "Link a TV" (`GET /enroll/<token>`,
+  the device token in the reply), shows "Now on TV" (`GET /v1/me/screen?wait_ms=25000`, `GET /v1/me/screen/frame`) and asks
+  (`POST /v1/me/screen/ask`, `GET /v1/me/screen/asks`); an ask's frame is its `frame_url`, fetched on the same
+  `GET /v1/me/screen/frame` route. The extension has no second-screen
+  view yet; its side is the parity matrix row `phone-screen` in `ai/BROWSER_EXTENSION_PLAN.md`.
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
 - Update interval and development mode (offering the install at once when idle): TV only, the extension is updated by Firefox.
 - "What's new" after an app update: TV only (the extension's own version history is the add-on's). The two lists of `GET /v1/changelog`
@@ -1502,6 +1508,19 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
 - The TV sends (`ReportUploader`) only while nothing plays: a minute after the app starts, 30 s after the player closes and every 6 hours,
   with a doubling wait (1 min up to 1 h) after a failure; what the server confirmed is deleted on the TV. Clients: TV only; the browser
   extension has no player to log (`ai/BROWSER_EXTENSION_PLAN.md`, parity matrix).
+
+### Phone wake word counters and bridge (addendum, 2026-12-02, UTB-650)
+
+- The phone app (`phone/`, paired device token) sends the same `POST /v1/device/reports` with an extra object `wake`:
+  `{"phrase","model_version","sensitivity","listening_s","triggers","false_triggers","overruns","barge_in_triggers","barge_in_false_triggers","period_start_ms","period_end_ms"}`
+  next to the usual `schema`, `app` (`flavor` `phone`), `device`, `failures` (empty) and `events` (empty). Counters only, no audio and no
+  text. A trigger is false when its prompt was cancelled, its transcript was empty, or (wake-started prompts only, at least 4 words) it repeated what the app had just said. A wake word heard while the app was speaking is a barge-in: counted in `barge_in_triggers` and `barge_in_false_triggers`, never in the per-listening-hour numbers. The phone
+  sends at the start of the voice service and every 6 hours, and keeps what the server did not confirm. The server stores the report as it came.
+- Native bridge `UtubotNative` (server origin only) gains `wakePhrase()` (the active phrase, empty without a wake word) and `spoke(text)`
+  (the text of the page's own audio, so the phone drops a transcript that repeats it). The page may define `utubotPhone.setDuck(on)`
+  (lower or restore its audio while the phone listens for the wake word through it); the phone calls it only if it exists.
+  The page's wake label reads `wakePhrase()` when present and keeps its generic text otherwise.
+- Clients: phone only. The TV has no wake word and the extension has no microphone loop; not an AI feature of either.
 
 ### Screen state, frame and asks (addendum, 2026-12-01, issue 425 part A)
 
