@@ -14,8 +14,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
+from ..playback import KIND_FILM, PlaybackSubject, subject_of
 from ..research import ResearchRefused
-from ..screens import PLAYING_SCREENS, FrameUnavailable
+from ..screens import FrameUnavailable
 from ..youtube import YoutubeError
 from .budget import ROLE_TALKER, ROLE_WATCHER
 from .commands import LESS, MORE, QUIET, session_command
@@ -75,7 +76,6 @@ log = logging.getLogger("utubot.watchalong")
 WATCHING, QUIET_STATE, OFF = "watching", "quiet", "off"
 DEPTH_LISTEN, DEPTH_GLANCE = "listen", "glance"
 LIVE, PREWATCH = "live", "prewatch"
-FRAME_STATE_SCREEN = "player"
 INTEREST_MAX = 1.0
 NOTE_MAX = 120
 RECENT_REMARKS = 3
@@ -101,14 +101,11 @@ BUDGET_USED_TEXT = "The budget for model calls is used up, so I cannot answer ri
 
 @dataclass(frozen=True)
 class Playhead:
-    video_id: str
+    subject: PlaybackSubject
     position_s: float
     reported_s: float
-    paused: bool
     rev: int
     received_at: float
-    duration_s: float | None
-    title: str
 
 
 def parse_json_object(text: str) -> dict[str, Any] | None:
@@ -149,6 +146,7 @@ class WatchSession:
         self.quiet_until: float | None = row["quiet_until"]
         self.subject_key: str = row["subject_key"]
         self.video_id: str = row["video_id"]
+        self.subject_kind: str = self.subject_key.partition(":")[0]
         self.watched = Watched(json.loads(row["watched_json"]))
         self.seen_until_s: float = max(float(row["seen_until_s"]), self.watched.end)
         self.cursor: float | None = None
@@ -286,36 +284,27 @@ class WatchSession:
         latest = self.d.screens.latest(self.user, self.device_id)
         if latest is None:
             return None
-        state = latest["state"]
-        video = state.get("video_id")
-        if state.get("screen") != FRAME_STATE_SCREEN or not video:
+        subject = subject_of(latest["state"])
+        if subject is None:
             return None
-        paused = bool(state.get("paused"))
+        paused = subject.paused
         if not paused and float(latest["age_s"]) > self.wa.tv_stale_s:
             return None
-        reported = float(state.get("position_s") or 0.0)
+        reported = subject.position_s
         age = min(float(latest["age_s"]), self.wa.extrapolate_max_s)
         position = reported if paused else reported + age
-        duration = state.get("duration_s")
-        if duration:
-            position = min(position, float(duration))
+        if subject.duration_s:
+            position = min(position, subject.duration_s)
         received = self.d.screens.clock() - float(latest["age_s"])
-        return Playhead(
-            video,
-            position,
-            reported,
-            paused,
-            int(latest["rev"]),
-            received,
-            float(duration) if duration else None,
-            str(state.get("title") or ""),
-        )
+        return Playhead(subject, position, reported, int(latest["rev"]), received)
 
     def _new_subject(self, ph: Playhead) -> None:
-        self.video_id = ph.video_id
-        self.subject_key = f"video:{ph.video_id}"
-        self.title = ph.title
-        self.duration_s = ph.duration_s
+        subject = ph.subject
+        self.subject_key = subject.context_key
+        self.video_id = subject.media_id or ""
+        self.subject_kind = subject.kind
+        self.title = subject.title
+        self.duration_s = subject.duration_s
         self.watched = Watched([[0.0, ph.position_s]])
         self._segments = None
         self._segments_checked = -math.inf
@@ -365,7 +354,7 @@ class WatchSession:
                     self.cursor = ph.reported_s
             self.last_rev = ph.rev
             self.last_reported = (ph.reported_s, ph.received_at)
-        self.paused = ph.paused
+        self.paused = ph.subject.paused
         self.position_s = ph.position_s
         if self.cursor is None:
             self.cursor = ph.position_s
@@ -393,9 +382,9 @@ class WatchSession:
             return
         self.have_tv = True
         self.last_seen_tv_at = now
-        self.title = self.title or ph.title
-        self.duration_s = ph.duration_s or self.duration_s
-        if ph.video_id != self.video_id:
+        self.title = self.title or ph.subject.title
+        self.duration_s = ph.subject.duration_s or self.duration_s
+        if ph.subject.context_key != self.subject_key:
             self._new_subject(ph)
         if self.prefix is None:
             self._restore_prefix()
@@ -512,7 +501,7 @@ class WatchSession:
         self._spawn(self._describe_frame(position, self.subject_key), kind=PURPOSE_FRAME)
 
     async def _describe_frame(self, position: float, subject: str) -> None:
-        state = {"screen": FRAME_STATE_SCREEN, "video_id": self.video_id, "position_s": position}
+        state = self.frame_state(position)
         try:
             jpeg = await self.d.frames.frame(state)
         except (FrameUnavailable, YoutubeError):
@@ -555,6 +544,11 @@ class WatchSession:
         self.d.ctx.add(subject, KIND_SCENE, position, position, text, source=SOURCE_FRAME)
         if not any(a <= position < b for a, b in self.skipped):
             self._log(position, f"[{clock(position)}] (on screen) {text}")
+
+    def frame_state(self, position: float) -> dict[str, Any]:
+        if self.subject_kind == KIND_FILM:
+            return {"screen": "film", "film": {"id": self.video_id}, "position_s": position}
+        return {"screen": "player", "video_id": self.video_id, "position_s": position}
 
     def _vision_failed(self) -> None:
         self.vision_failures += 1
@@ -980,14 +974,10 @@ class WatchSession:
         found = self.d.screens.onset_state(self.user, self.device_id, onset_ago_ms, "page")
         if found is None:
             return None
-        state = found[0].state
-        if (
-            state.get("screen") not in PLAYING_SCREENS
-            or state.get("video_id") != self.video_id
-            or state.get("position_s") is None
-        ):
+        subject = subject_of(found[0].state)
+        if subject is None or subject.context_key != self.subject_key:
             return None
-        return float(state["position_s"])
+        return subject.position_s
 
     def ask(self, text: str, source: str, onset_ago_ms: float | None = None) -> dict[str, Any]:
         """Take a question. A short control phrase ("quiet", "more") is applied at once; anything else is answered
