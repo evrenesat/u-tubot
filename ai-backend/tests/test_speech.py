@@ -248,7 +248,7 @@ async def test_backends_falls_back_to_the_alias_in_use_when_modelgate_cannot_lis
     assert body["backends"] == [{"id": "stt", "targets": []}]
 
 
-def _wav(seconds: int, rate: int = 8000) -> bytes:
+def _wav(seconds: float, rate: int = 8000, sample: bytes = b"\x00\x10") -> bytes:
     import io
     import wave
 
@@ -257,7 +257,7 @@ def _wav(seconds: int, rate: int = 8000) -> bytes:
         dst.setnchannels(1)
         dst.setsampwidth(2)
         dst.setframerate(rate)
-        dst.writeframes(b"\x10\x00" * (seconds * rate))
+        dst.writeframes(sample * int(seconds * rate))
     return out.getvalue()
 
 
@@ -295,3 +295,82 @@ async def test_a_long_description_is_transcribed_in_pieces_and_joined(env):
     assert r.status_code == 200, r.text
     assert len(env.llm.audio_calls) == 3
     assert r.json()["text"] == " ".join([env.llm.audio_text] * 3)
+
+
+async def test_a_recording_shorter_than_the_minimum_is_no_speech_and_calls_nothing(env):
+    speech_cfg(env)
+
+    r = await env.client.post("/v1/speech", files={"audio": ("clip.wav", _wav(0.3), "audio/wav")})
+
+    assert r.status_code == 422
+    assert r.json() == {"error": "no_speech"}
+    assert env.llm.audio_calls == []
+
+
+async def test_a_silent_recording_is_no_speech_and_calls_nothing(env):
+    speech_cfg(env)
+
+    r = await env.client.post(
+        "/v1/speech",
+        files={"audio": ("clip.wav", _wav(2, sample=b"\x02\x00"), "audio/wav")},
+    )
+
+    assert r.status_code == 422
+    assert r.json() == {"error": "no_speech"}
+    assert env.llm.audio_calls == []
+
+
+async def test_a_transcript_of_filler_is_no_speech(env):
+    speech_cfg(env)
+    env.llm.audio_text = " Um, a a. "
+
+    r = await env.client.post("/v1/speech", files={"audio": ("clip.wav", _wav(2), "audio/wav")})
+
+    assert r.status_code == 422
+    assert r.json() == {"error": "no_speech"}
+    assert len(env.llm.audio_calls) == 1
+
+
+async def test_a_transcript_with_one_letter_is_no_speech(env):
+    speech_cfg(env)
+    env.llm.audio_text = "?"
+
+    r = await env.client.post("/v1/speech", files={"audio": ("clip.wav", _wav(2), "audio/wav")})
+
+    assert r.status_code == 422
+    assert r.json() == {"error": "no_speech"}
+
+
+async def test_a_compressed_recording_is_not_measured_and_goes_to_the_engine(env):
+    speech_cfg(env)
+
+    r = await env.client.post(
+        "/v1/speech", files={"audio": ("clip.webm", b"\x1aE\xdf\xa3 bytes", "audio/webm")}
+    )
+
+    assert r.status_code == 200, r.text
+    assert len(env.llm.audio_calls) == 1
+
+
+async def test_a_normal_recording_with_words_is_unchanged(env):
+    speech_cfg(env)
+
+    r = await env.client.post("/v1/speech", files={"audio": ("clip.wav", _wav(2), "audio/wav")})
+
+    assert r.status_code == 200, r.text
+    assert r.json() == {"text": env.llm.audio_text}
+
+
+def test_the_silence_and_word_rules_are_plain_functions():
+    from utubot.speech import has_words, is_silent_or_short
+
+    assert is_silent_or_short(_wav(0.39))
+    assert not is_silent_or_short(_wav(0.4))
+    assert is_silent_or_short(_wav(1, sample=b"\x00\x00"))
+    assert not is_silent_or_short(_wav(1, sample=b"\x00\x10"))
+    assert not is_silent_or_short(b"not a wav")
+    assert has_words("who is this")
+    assert has_words("uh, what is it")
+    assert not has_words("um a")
+    assert not has_words("...")
+    assert not has_words("")

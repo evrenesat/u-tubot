@@ -1,5 +1,5 @@
 import { builtinPresetsCard } from "../builtin_presets.js";
-import { api, upload } from "../api.js";
+import { ApiError, api, upload } from "../api.js";
 import { h, icon, mount } from "../dom.js";
 import {
   button,
@@ -19,6 +19,7 @@ import {
   toast,
 } from "../components.js";
 import { youtubeHref } from "../dom.js";
+import { NO_SPEECH_HINT, NO_SPEECH_HINT_MS } from "../phone/logic.js";
 
 // Director's cuts: the Cuts tab is the phone queue; #/cuts/{id} is the cut sheet a TV request
 // opens on (the QR code points here). A card never shows a bare video id: the thumbnail comes
@@ -520,6 +521,9 @@ function pickMime() {
 // waiting state; it stops the recorder without uploading and releases the microphone.
 function micButton(box) {
   const btn = h("button", { type: "button", class: "btn sec mic", text: "Speak" });
+  const hint = h("p", { class: "muted small mic-hint", role: "status", "aria-live": "polite" });
+  hint.hidden = true;
+  let hintTimer = null;
   let recorder = null;
   let chunks = [];
   let stream = null;
@@ -541,6 +545,19 @@ function micButton(box) {
     btn.textContent = starting ? "Listening…" : uploading ? "Uploading…" : "Speak";
     btn.classList.remove("on");
     btn.disabled = starting || uploading;
+  }
+
+  // A recording the server heard no speech in (`no_speech`) is not a task: say so under the
+  // mic for a few seconds, then clear it.
+  function showNoSpeech() {
+    if (hintTimer) clearTimeout(hintTimer);
+    hint.textContent = NO_SPEECH_HINT;
+    hint.hidden = false;
+    hintTimer = setTimeout(() => {
+      hint.hidden = true;
+      hint.textContent = "";
+      hintTimer = null;
+    }, NO_SPEECH_HINT_MS);
   }
 
   function releaseStream() {
@@ -595,7 +612,8 @@ function micButton(box) {
       box.setSelectionRange(end, end);
       toast("Speech added; edit it if needed.");
     } catch (err) {
-      toast(errorText(err), "bad");
+      if (err instanceof ApiError && err.body && err.body.error === "no_speech") showNoSpeech();
+      else toast(errorText(err), "bad");
     } finally {
       uploading = false;
       resetButton();
@@ -684,7 +702,7 @@ function micButton(box) {
       else void startRecording();
     }
   });
-  return { btn, cancel };
+  return { btn, hint, cancel };
 }
 
 async function sheet(view, requestId) {
@@ -708,6 +726,11 @@ async function sheet(view, requestId) {
   let sheetMode = null;
   // The model picked on this sheet; null follows the request's own (server-resolved) model.
   let sheetModel = null;
+
+  function micControl() {
+    if (!mic) mic = micButton(box);
+    return mic;
+  }
 
   function stopMic() {
     if (mic) {
@@ -936,7 +959,8 @@ async function sheet(view, requestId) {
           button("Save as preset", () => savePreset(), { kind: "sec", full: true }),
           sheetActions(
             req,
-            speech && speech.speech ? (mic || (mic = micButton(box))).btn : null,
+            speech && speech.speech ? micControl().btn : null,
+            speech && speech.speech ? micControl().hint : null,
             button("Build cut", () => fill(req, box), { kind: "primary" }),
           ),
         ),

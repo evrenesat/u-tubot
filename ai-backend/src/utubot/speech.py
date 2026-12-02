@@ -25,6 +25,33 @@ MSG_BUSY = "Speech service is busy, try again or type it."
 MSG_FAILED = "Speech could not be transcribed, try again or type it."
 MSG_EMPTY = "The recording was empty; try again or type it."
 MSG_TOO_LARGE = "The recording is too long or too large; try again or type it."
+NO_SPEECH = "no_speech"
+
+# A recording shorter than this (16 kHz PCM is 12800 bytes of samples) or quieter than this RMS
+# (int16 units, about -43 dBFS) is not a question; it is not sent to the speech engine.
+MIN_SPEECH_S = 0.4
+SILENCE_RMS = 200.0
+# Words a speech engine writes for noise or hesitation; a transcript of only these is no speech.
+FILLER_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "uh",
+        "um",
+        "umm",
+        "uhm",
+        "er",
+        "erm",
+        "eh",
+        "ah",
+        "ahh",
+        "hmm",
+        "mm",
+        "mhm",
+        "oh",
+    }
+)
 
 # OpenAI-compatible STT servers often pick the decoder from the filename extension. The phone
 # sends `recording.webm`/`recording.m4a`, but a client that sends a bare name gets one here.
@@ -107,6 +134,42 @@ def split_wav(audio: bytes, chunk_s: int) -> list[bytes]:
         dst.writeframes(frames[start * frame_bytes :])
     pieces.append(out.getvalue())
     return pieces
+
+
+def _pcm16_frames(audio: bytes) -> tuple[int, array] | None:
+    """(sample rate, samples) of a 16-bit PCM WAV; None for anything else (compressed uploads)."""
+    try:
+        with wave.open(io.BytesIO(audio)) as src:
+            if src.getsampwidth() != _PCM16_WIDTH or src.getframerate() <= 0:
+                return None
+            samples = array("h")
+            samples.frombytes(src.readframes(src.getnframes()))
+            return src.getframerate(), samples
+    except (wave.Error, EOFError):
+        return None
+
+
+def is_silent_or_short(audio: bytes) -> bool:
+    """True when a PCM WAV recording is shorter than `MIN_SPEECH_S` or its RMS energy is under
+    `SILENCE_RMS`. Compressed recordings cannot be measured here and are never rejected by it."""
+    pcm = _pcm16_frames(audio)
+    if pcm is None:
+        return False
+    rate, samples = pcm
+    if len(samples) / rate < MIN_SPEECH_S:
+        return True
+    if not samples:
+        return True
+    mean_square = sum(v * v for v in samples) / len(samples)
+    return mean_square**0.5 < SILENCE_RMS
+
+
+def has_words(text: str) -> bool:
+    """Whether the text holds at least two letters outside the filler words."""
+    if sum(1 for ch in text if ch.isalpha()) < 2:
+        return False
+    words = [w.strip(".,!?;:'\"()-").lower() for w in text.split()]
+    return any(w and w not in FILLER_WORDS for w in words)
 
 
 class SpeechError(RuntimeError):
@@ -224,12 +287,17 @@ class SpeechService:
             raise SpeechError(MSG_EMPTY, status=400)
         if len(audio) > speech.max_upload_bytes:
             raise SpeechError(MSG_TOO_LARGE, status=413)
+        if is_silent_or_short(audio):
+            raise SpeechError(NO_SPEECH, status=422)
         pieces = split_wav(audio, speech.chunk_s)
         texts = [
             await self._transcribe_piece(piece, filename, content_type, language, alias)
             for piece in pieces
         ]
-        return " ".join(t for t in texts if t)
+        text = " ".join(t for t in texts if t)
+        if not has_words(text):
+            raise SpeechError(NO_SPEECH, status=422)
+        return text
 
     async def _transcribe_piece(
         self, audio: bytes, filename: str, content_type: str, language: str | None, alias: str

@@ -3,7 +3,9 @@
 export const QUICK = "quick";
 export const ACCURATE = "accurate";
 export const AUTO = "auto";
-export const DEFAULT_QUESTION = "What am I seeing?";
+export const NO_SPEECH_HINT = "I didn't catch that";
+export const NO_QUESTION_HINT = "What do you want to know?";
+export const NO_SPEECH_HINT_MS = 3000;
 
 // The same cues as the backend (`research.detect_mode`); the backend is the judge, this only decides which toggle
 // value to send so a typed cue wins over the toggle. Several-word cues count anywhere; a bare word only at the start
@@ -230,4 +232,11 @@ export function meterBars(level, bars = 5) {
 // A spoken item that became ready while the user had the turn: play it after (`play`), or only show it (`text`) when it waited too long.
 export function heldSpeechPlan(heldMs, maxMs = HOLD_MAX_MS) {
   return heldMs > maxMs ? "text" : "play";
+}
+
+// The hint for a refused speech or research request: the server's `no_speech` / `no_question` codes.
+export function refusalHint(code) {
+  if (code === "no_speech") return NO_SPEECH_HINT;
+  if (code === "no_question") return NO_QUESTION_HINT;
+  return null;
 }

@@ -338,5 +338,7 @@ async def test_a_retry_copies_the_screen_of_the_failed_task(env, world):  # noqa
     retry = await ask(env, "Who?", mode="quick", snapshot_of=first["id"])
     view = await finished(env, retry["id"])
     assert view["screen"]["title"] == "First" and view["screen"]["_onset"]["source"] == "tap"
-    other = await env.client.post("/v1/me/research", json={"question": "x", "snapshot_of": "99999"})
+    other = await env.client.post(
+        "/v1/me/research", json={"question": "who is this?", "snapshot_of": "99999"}
+    )
     assert other.status_code == 404
