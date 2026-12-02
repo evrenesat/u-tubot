@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import httpx
@@ -13,6 +14,9 @@ SENTENCE_RE = re.compile(r"(?<=[.!?…])\s+")
 HTTP_OK = 200
 HTTP_BUSY = 429
 SPEECH_FORMAT = "mp3"
+SPEECH_CONCURRENCY = 2
+FIRST_SEGMENT_MAX = 120
+CLAUSE_MARKS = (",", ";", ":")
 
 
 MP3_BITRATES = {
@@ -34,8 +38,18 @@ class SpeechFailed(RuntimeError):
     pass
 
 
-def split_sentences(text: str, limit: int) -> list[str]:
-    """Sentences, each at most `limit` characters (a longer one is cut at spaces)."""
+def first_clause(sentence: str, limit: int) -> list[str]:
+    """A first sentence longer than `limit` is cut after its last comma, semicolon or colon within `limit`, so sound starts sooner."""
+    if len(sentence) <= limit:
+        return [sentence]
+    cut = max(sentence.rfind(mark, 0, limit) for mark in CLAUSE_MARKS)
+    if cut <= 0:
+        return [sentence]
+    return [sentence[: cut + 1].strip(), sentence[cut + 1 :].strip()]
+
+
+def split_sentences(text: str, limit: int, first: int | None = None) -> list[str]:
+    """Sentences, each at most `limit` characters (a longer one is cut at spaces); `first` splits a long first sentence at a clause."""
     out: list[str] = []
     for sentence in SENTENCE_RE.split(" ".join(text.split())):
         sentence = sentence.strip()
@@ -46,6 +60,8 @@ def split_sentences(text: str, limit: int) -> list[str]:
             sentence = sentence[cut:].strip()
         if sentence:
             out.append(sentence)
+    if first is not None and out:
+        out[:1] = [part for part in first_clause(out[0], first) if part]
     return out
 
 
@@ -54,6 +70,67 @@ def read_key(path: str) -> str | None:
         return Path(path).read_text(encoding="utf-8").strip() or None
     except OSError:
         return None
+
+
+async def _say(client: httpx.AsyncClient, url: str, body: dict, retry_wait_s: float) -> bytes:
+    """One sentence's MP3; a busy service (429) is asked once more after a short wait."""
+    for attempt in range(2):
+        try:
+            resp = await client.post(url.rstrip("/") + "/audio/speech", json=body)
+        except httpx.HTTPError as exc:
+            raise SpeechFailed(type(exc).__name__) from None
+        if resp.status_code == HTTP_BUSY and attempt == 0:
+            await asyncio.sleep(retry_wait_s)
+            continue
+        break
+    if resp.status_code != HTTP_OK or not resp.content:
+        raise SpeechFailed(f"status {resp.status_code}")
+    return resp.content
+
+
+async def synthesize_sentences(
+    sentences: list[str],
+    *,
+    url: str,
+    model: str,
+    voice: str,
+    speed: float,
+    key: str | None,
+    timeout_s: float,
+    retry_wait_s: float,
+    gate: asyncio.Semaphore,
+    on_segment: Callable[[int, bytes], Awaitable[None]] | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> bytes:
+    """One MP3 of the sentences, in their order. Each request takes a slot of `gate`; `on_segment(index, mp3)` runs as each
+    sentence is ready (in any order), so a caller can play the first one before the rest are made."""
+    if not sentences:
+        raise SpeechFailed("nothing to say")
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+
+    async def one(index: int, sentence: str) -> bytes:
+        body = {
+            "model": model,
+            "input": sentence,
+            "voice": voice,
+            "response_format": SPEECH_FORMAT,
+            "speed": speed,
+        }
+        async with gate:
+            piece = await _say(client, url, body, retry_wait_s)
+        if on_segment is not None:
+            await on_segment(index, piece)
+        return piece
+
+    async with httpx.AsyncClient(timeout=timeout_s, transport=transport, headers=headers) as client:
+        tasks = [asyncio.ensure_future(one(i, sentence)) for i, sentence in enumerate(sentences)]
+        try:
+            pieces = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            raise
+    return join_mp3(list(pieces))
 
 
 async def synthesize(
@@ -67,35 +144,22 @@ async def synthesize(
     timeout_s: float,
     sentence_max: int,
     retry_wait_s: float,
+    gate: asyncio.Semaphore,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> bytes:
-    """One MP3 of `text`; a busy service (429) is asked once more after a short wait."""
-    parts: list[bytes] = []
-    headers = {"Authorization": f"Bearer {key}"} if key else {}
-    async with httpx.AsyncClient(timeout=timeout_s, transport=transport, headers=headers) as client:
-        for sentence in split_sentences(text, sentence_max):
-            body = {
-                "model": model,
-                "input": sentence,
-                "voice": voice,
-                "response_format": SPEECH_FORMAT,
-                "speed": speed,
-            }
-            for attempt in range(2):
-                try:
-                    resp = await client.post(url.rstrip("/") + "/audio/speech", json=body)
-                except httpx.HTTPError as exc:
-                    raise SpeechFailed(type(exc).__name__) from None
-                if resp.status_code == HTTP_BUSY and attempt == 0:
-                    await asyncio.sleep(retry_wait_s)
-                    continue
-                break
-            if resp.status_code != HTTP_OK or not resp.content:
-                raise SpeechFailed(f"status {resp.status_code}")
-            parts.append(resp.content)
-    if not parts:
-        raise SpeechFailed("nothing to say")
-    return join_mp3(parts)
+    """One MP3 of `text`, sentence by sentence; every request takes a slot of `gate` (shared, see `SPEECH_CONCURRENCY`)."""
+    return await synthesize_sentences(
+        split_sentences(text, sentence_max),
+        url=url,
+        model=model,
+        voice=voice,
+        speed=speed,
+        key=key,
+        timeout_s=timeout_s,
+        retry_wait_s=retry_wait_s,
+        gate=gate,
+        transport=transport,
+    )
 
 
 def _id3_length(data: bytes) -> int:

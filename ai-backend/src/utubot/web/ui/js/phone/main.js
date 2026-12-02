@@ -8,6 +8,7 @@ import { linksOf, renderBlocks } from "./blocks.js";
 import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
+import { createSegmentPlayer, segmentsUrl } from "./segments.js";
 import { WATCH_HASH } from "./watchlogic.js";
 import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
 
@@ -48,7 +49,6 @@ const SPEECH_POLL_MS = 1_000;
 const SPEECH_POLLS = 45;
 const SESSION_REFRESH_MS = 3_000;
 const audio = new Audio();
-playback.track(audio, "answer");
 const onsets = createOnsetTracker();
 playback.listen(() => refreshVoice());
 let duck = 1;
@@ -330,9 +330,12 @@ async function loadHistory(more = false) {
 // ---- the spoken answer -----------------------------------------------------------------------------
 
 const speechUrl = (id) => "/v1/me/research/" + encodeURIComponent(id) + "/speech";
+let segmentPlayer = null;
 
 function stopAudio() {
   app.speechToken += 1;
+  if (segmentPlayer) segmentPlayer.stop();
+  segmentPlayer = null;
   audio.pause();
   playback.end("answer");
   app.audioId = null;
@@ -363,11 +366,75 @@ async function untilUserDone(mine) {
   return mine === app.speechToken;
 }
 
+function startSegments(id, spoken, mine) {
+  segmentPlayer = createSegmentPlayer({
+    audio,
+    id,
+    prefetch: (url) => {
+      const preload = new Audio();
+      preload.preload = "auto";
+      preload.src = url;
+    },
+    onStart: () => {
+      app.audioId = id;
+      playback.start("answer");
+      spoke(spoken);
+    },
+    onEnd: () => {
+      segmentPlayer = null;
+      playback.end("answer");
+      if (app.audioId === id) app.audioId = null;
+      updatePlayers();
+    },
+    onFail: () => {
+      segmentPlayer = null;
+      app.speech[id] = "failed";
+      if (mine === app.speechToken) speak(spoken);
+      updatePlayers();
+    },
+  });
+  return segmentPlayer;
+}
+
 async function speakAnswer(id, spoken, state) {
   const mine = ++app.speechToken;
   app.speech[id] = state || "none";
-  for (let i = 0; i < SPEECH_POLLS && mine === app.speechToken; i += 1) {
-    if (app.speech[id] === "ready") {
+  let segmented = true;
+  let player = null;
+  for (let i = 0; mine === app.speechToken && (i < SPEECH_POLLS || (player && !player.finished())); i += 1) {
+    if (segmented) {
+      let view = null;
+      try {
+        view = await api(segmentsUrl(id));
+      } catch (err) {
+        if (!(err instanceof ApiError && err.status === 404)) break;
+        segmented = false;
+      }
+      if (view && view.state === "failed") {
+        if (player) player.stop();
+        app.speech[id] = "failed";
+        updatePlayers();
+        break;
+      }
+      if (view) {
+        if (!player && view.ready.length) {
+          updatePlayers();
+          if (!(await untilUserDone(mine))) return;
+          player = startSegments(id, spoken, mine);
+        }
+        if (player) {
+          player.load(view);
+          app.speech[id] = view.done ? "ready" : "partial";
+          updatePlayers();
+          if (view.done) return;
+        } else if (view.done) {
+          segmented = false;
+          app.speech[id] = "ready";
+        }
+      }
+    }
+    const now = app.speech[id];
+    if (!player && !segmented && now === "ready") {
       updatePlayers();
       if (!(await untilUserDone(mine))) return;
       try {
@@ -378,26 +445,41 @@ async function speakAnswer(id, spoken, state) {
       }
       return;
     }
-    if (app.speech[id] !== "pending") break;
+    if (player && player.finished()) return;
+    if (now !== "pending" && now !== "partial" && now !== "ready") break;
     updatePlayers();
     await sleep(SPEECH_POLL_MS);
-    try {
-      app.speech[id] = (await api("/v1/me/research/" + encodeURIComponent(id))).speech;
-    } catch {
-      break;
+    if (!segmented) {
+      try {
+        app.speech[id] = (await api("/v1/me/research/" + encodeURIComponent(id))).speech;
+      } catch {
+        break;
+      }
     }
   }
-  if (mine === app.speechToken) {
+  if (!player && mine === app.speechToken) {
     updatePlayers();
     if (await untilUserDone(mine)) speak(spoken);
   }
 }
 
 audio.addEventListener("play", () => updatePlayers());
-audio.addEventListener("pause", () => updatePlayers());
-audio.addEventListener("ended", () => updatePlayers());
+audio.addEventListener("pause", () => {
+  if (!segmentPlayer) playback.end("answer");
+  updatePlayers();
+});
+audio.addEventListener("ended", () => {
+  if (segmentPlayer) segmentPlayer.ended();
+  else playback.end("answer");
+  updatePlayers();
+});
 audio.addEventListener("timeupdate", () => updatePlayers());
 audio.addEventListener("error", () => {
+  if (segmentPlayer) {
+    segmentPlayer.fail();
+    updatePlayers();
+    return;
+  }
   const id = app.audioId;
   if (id) {
     app.speech[id] = "failed";
@@ -412,13 +494,13 @@ function updatePlayers() {
     const state = app.speech[id] || "none";
     const active = app.audioId === id;
     const playing = active && !audio.paused && !audio.ended;
-    node.classList.toggle("pending", state === "pending");
-    node.hidden = !(state === "pending" || state === "ready");
+    node.classList.toggle("pending", state === "pending" || state === "partial");
+    node.hidden = !(state === "pending" || state === "partial" || state === "ready");
     const button = node.querySelector("button");
-    button.disabled = state !== "ready";
+    button.disabled = !(state === "ready" || (state === "partial" && active));
     button.setAttribute("aria-label", playing ? "Pause" : "Play the answer");
     button.replaceChildren(icon(playing ? "pause" : "play"));
-    node.querySelector(".player-text").textContent = state === "pending" ? "Preparing the voice" : playing ? "Playing" : "Listen to the answer";
+    node.querySelector(".player-text").textContent = state === "pending" || (state === "partial" && !active) ? "Preparing the voice" : playing ? "Playing" : "Listen to the answer";
     const fraction = active && audio.duration ? audio.currentTime / audio.duration : 0;
     node.querySelector(".fill").style.setProperty("--p", String(Math.max(0, Math.min(1, fraction))));
   }
@@ -428,7 +510,7 @@ function renderPlayer(cur) {
   const node = h(
     "div",
     { class: "player", dataset: { id: cur.id } },
-    h("button", { type: "button", class: "play-btn", onclick: () => (userHasTurn(currentView()) ? null : app.audioId === cur.id && !audio.paused ? audio.pause() : playSpeech(cur.id).catch(() => {})) }),
+    h("button", { type: "button", class: "play-btn", onclick: () => (userHasTurn(currentView()) ? null : app.audioId === cur.id && !audio.paused ? audio.pause() : app.audioId === cur.id && segmentPlayer ? audio.play().catch(() => {}) : playSpeech(cur.id).catch(() => {})) }),
     h("div", { class: "player-body" }, h("span", { class: "player-text" }), h("span", { class: "bar" }, h("span", { class: "fill" }))),
   );
   if (cur.speech && !(cur.id in app.speech)) app.speech[cur.id] = cur.speech;

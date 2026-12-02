@@ -348,6 +348,7 @@ RESEARCH_COLUMNS = {
     "session_id": "INTEGER",
     "parent_id": "INTEGER",
     "speech_state": "TEXT",
+    "speech_count": "INTEGER",
     "no_future": "INTEGER NOT NULL DEFAULT 0",
     "background": "INTEGER NOT NULL DEFAULT 0",
 }

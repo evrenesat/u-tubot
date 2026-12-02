@@ -29,7 +29,14 @@ from .config import Config, ResearchConfig, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
 from .research_sessions import SessionStore
-from .research_speech import SpeechFailed, read_key, synthesize
+from .research_speech import (
+    FIRST_SEGMENT_MAX,
+    SPEECH_CONCURRENCY,
+    SpeechFailed,
+    read_key,
+    split_sentences,
+    synthesize_sentences,
+)
 from .screens import (
     ONSET_KEY,
     FrameCache,
@@ -106,6 +113,7 @@ CALL_PRIORITY: ContextVar[int] = ContextVar("research_call_priority", default=IN
 NO_FUTURE_KEY_SUFFIX = ":wa"
 SPEECH_DIR = "research-speech"
 SPEECH_PENDING = "pending"
+SPEECH_PARTIAL = "partial"
 SPEECH_READY = "ready"
 SPEECH_FAILED = "failed"
 SUMMARY_CHARS = 500
@@ -944,7 +952,7 @@ class ResearchService:
         self.sessions = SessionStore(db, clock)
         self._tasks: list[asyncio.Task] = []
         self._speech_jobs: set[asyncio.Task] = set()
-        self._tts_gate = asyncio.Semaphore(1)
+        self._tts_gate = asyncio.Semaphore(SPEECH_CONCURRENCY)
         self._queue: asyncio.Queue[int] | None = None
         self._changed = asyncio.Event()
 
@@ -1096,7 +1104,7 @@ class ResearchService:
             for table in ("research_steps", "research_urls"):
                 self.db.execute(f"DELETE FROM {table} WHERE task_id=?", [task_id])
             self.db.execute("DELETE FROM research_tasks WHERE id=?", [task_id])
-            self._speech_path(task_id).unlink(missing_ok=True)
+            self._drop_speech(task_id)
         self.db.execute(
             "DELETE FROM research_sessions WHERE id NOT IN"
             " (SELECT session_id FROM research_tasks WHERE session_id IS NOT NULL)"
@@ -1121,8 +1129,8 @@ class ResearchService:
     def resume_speech(self) -> None:
         """A voice that was being made when the server stopped is made again, so no player waits for ever."""
         for row in self.db.all(
-            "SELECT id, answer FROM research_tasks WHERE speech_state=? AND status=?",
-            [SPEECH_PENDING, DONE],
+            "SELECT id, answer FROM research_tasks WHERE speech_state IN (?,?) AND status=?",
+            [SPEECH_PENDING, SPEECH_PARTIAL, DONE],
         ):
             task_id = int(row["id"])
             try:
@@ -1134,8 +1142,8 @@ class ResearchService:
             else:
                 self._start_speech(task_id, spoken)
         self.db.execute(
-            "UPDATE research_tasks SET speech_state=? WHERE speech_state=? AND status<>?",
-            [SPEECH_FAILED, SPEECH_PENDING, DONE],
+            "UPDATE research_tasks SET speech_state=? WHERE speech_state IN (?,?) AND status<>?",
+            [SPEECH_FAILED, SPEECH_PENDING, SPEECH_PARTIAL, DONE],
         )
 
     async def stop(self) -> None:
@@ -1244,16 +1252,34 @@ class ResearchService:
     def _speech_path(self, task_id: int):
         return self.cfg.data_dir / SPEECH_DIR / f"{task_id}.mp3"
 
+    def _segment_path(self, task_id: int, index: int):
+        return self.cfg.data_dir / SPEECH_DIR / f"{task_id}-{index}.mp3"
+
+    def _drop_speech(self, task_id: int) -> None:
+        self._speech_path(task_id).unlink(missing_ok=True)
+        for path in (self.cfg.data_dir / SPEECH_DIR).glob(f"{task_id}-*.mp3"):
+            path.unlink(missing_ok=True)
+
     def _copy_speech(self, source: int, state: str | None, target: int) -> bool:
-        """A cached answer has the same words: its voice file is copied, not made again."""
+        """A cached answer has the same words: its voice files are copied, not made again."""
         if state != SPEECH_READY or not self._speech_path(source).is_file():
             return False
+        folder = self.cfg.data_dir / SPEECH_DIR
         try:
-            self._speech_path(target).parent.mkdir(parents=True, exist_ok=True)
+            folder.mkdir(parents=True, exist_ok=True)
+            for path in folder.glob(f"{source}-*.mp3"):
+                index = path.stem.split("-", 1)[1]
+                shutil.copyfile(path, self._segment_path(target, int(index)))
             shutil.copyfile(self._speech_path(source), self._speech_path(target))
-        except OSError:
+        except (OSError, ValueError):
             return False
-        self._set(target, DONE, speech_state=SPEECH_READY)
+        count = self.db.one("SELECT speech_count FROM research_tasks WHERE id=?", [source])
+        self._set(
+            target,
+            DONE,
+            speech_state=SPEECH_READY,
+            speech_count=count["speech_count"] if count else None,
+        )
         return True
 
     def _speech_on(self) -> bool:
@@ -1265,15 +1291,28 @@ class ResearchService:
         rc = self.cfg.research
         if not self._speech_on() or not spoken.strip() or self._queue is None:
             return
-        self._set(task_id, DONE, speech_state=SPEECH_PENDING)
+        self._set(task_id, DONE, speech_state=SPEECH_PENDING, speech_count=None)
         job = asyncio.create_task(self._speak(task_id, spoken[: rc.tts_max_chars]))
         self._speech_jobs.add(job)
         job.add_done_callback(self._speech_jobs.discard)
 
     async def _speak(self, task_id: int, spoken: str) -> None:
+        rc = self.cfg.research
         try:
-            async with self._tts_gate:
-                audio = await self._synthesize(spoken)
+            sentences = split_sentences(spoken, rc.tts_sentence_max_chars, FIRST_SEGMENT_MAX)
+            self._set(task_id, DONE, speech_count=len(sentences))
+
+            async def segment(index: int, piece: bytes) -> None:
+                path = self._segment_path(task_id, index)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(piece)
+                self.db.execute(
+                    "UPDATE research_tasks SET speech_state=? WHERE id=? AND speech_state=?",
+                    [SPEECH_PARTIAL, task_id, SPEECH_PENDING],
+                )
+                self._notify()
+
+            audio = await self._synthesize(sentences, segment)
             path = self._speech_path(task_id)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(audio)
@@ -1287,24 +1326,25 @@ class ResearchService:
             log.warning("the spoken answer could not be stored: %s", type(exc).__name__)
             self._set(task_id, DONE, speech_state=SPEECH_FAILED)
 
-    async def _synthesize(self, spoken: str) -> bytes:
+    async def _synthesize(self, sentences: list[str], on_segment=None) -> bytes:
         rc = self.cfg.research
-        return await synthesize(
-            spoken,
+        return await synthesize_sentences(
+            sentences,
             url=rc.tts_url,
             model=rc.tts_model,
             voice=rc.tts_voice,
             speed=rc.tts_speed,
             key=read_key(rc.tts_key_file),
             timeout_s=rc.tts_timeout_s,
-            sentence_max=rc.tts_sentence_max_chars,
             retry_wait_s=rc.tts_retry_wait_s,
+            gate=self._tts_gate,
+            on_segment=on_segment,
             transport=self.speech_transport,
         )
 
     @property
     def tts_gate(self) -> asyncio.Semaphore:
-        """The one-at-a-time lock of the speech service, shared with watch along."""
+        """The slots of the speech service (`SPEECH_CONCURRENCY`), shared with watch along."""
         return self._tts_gate
 
     def speech_of(self, user: str, task_id: int) -> bytes | None:
@@ -1317,6 +1357,38 @@ class ResearchService:
             return self._speech_path(task_id).read_bytes()
         except OSError:
             return None
+
+    def segment_of(self, user: str, task_id: int, index: int) -> bytes | None:
+        row = self.db.one(
+            "SELECT speech_state FROM research_tasks WHERE id=? AND user=?", [task_id, user]
+        )
+        if row is None or row["speech_state"] not in (SPEECH_PARTIAL, SPEECH_READY):
+            return None
+        try:
+            return self._segment_path(task_id, index).read_bytes()
+        except OSError:
+            return None
+
+    def segments_of(self, user: str, task_id: int) -> dict[str, Any] | None:
+        """The sentences of the spoken answer as they are made: `count` (None until known), `ready` (the indexes
+        whose MP3 exists, in order), `done` (the joined MP3 exists) and `state`."""
+        row = self.db.one(
+            "SELECT speech_state, speech_count FROM research_tasks WHERE id=? AND user=?",
+            [task_id, user],
+        )
+        if row is None:
+            return None
+        state = row["speech_state"] or "none"
+        count = row["speech_count"]
+        ready = []
+        if state in (SPEECH_PARTIAL, SPEECH_READY) and count:
+            ready = [i for i in range(count) if self._segment_path(task_id, i).is_file()]
+        return {
+            "count": count,
+            "ready": ready,
+            "done": state == SPEECH_READY,
+            "state": state,
+        }
 
     # -- conversation
 
