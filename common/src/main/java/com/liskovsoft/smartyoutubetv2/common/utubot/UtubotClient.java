@@ -73,6 +73,7 @@ public class UtubotClient {
     private static final int DEFAULT_READ_TIMEOUT_SEC = 15;
     /** A recording uploads fast, but the backend's speech-to-text can take a while (its own timeout) */
     private static final int SPEECH_TIMEOUT_MS = 120_000;
+    private static final String NO_SPEECH_ERROR = "no_speech";
     private static final int SCREEN_TIMEOUT_MS = 5_000;
     private static final int HTTP_UNAUTHORIZED = 401;
     private static final int HTTP_SERVER_ERROR = 500;
@@ -1403,7 +1404,8 @@ public class UtubotClient {
 
     /**
      * The backend's own error text for a failed speech upload (`{"error":"..."}`), stripped of the
-     * "HTTP <code>:" prefix, so the owner sees the plain reason instead of the JSON wrapper.
+     * "HTTP <code>:" prefix, so the owner sees the plain reason instead of the JSON wrapper. The
+     * `no_speech` answer (silence, too short or filler only) is the same friendly message as an empty transcript.
      */
     private static String speechError(HttpException error) {
         String message = error.getMessage();
@@ -1412,6 +1414,11 @@ public class UtubotClient {
 
         try {
             String speechError = new JSONObject(json).optString("error");
+
+            if (NO_SPEECH_ERROR.equals(speechError)) {
+                return UtubotSpeechInput.ERROR_EMPTY;
+            }
+
             return !speechError.isEmpty() ? speechError : message;
         } catch (JSONException e) {
             return message;

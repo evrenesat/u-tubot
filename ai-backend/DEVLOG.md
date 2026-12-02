@@ -7,6 +7,27 @@
 - Drop texts: `held back: below your talkativeness`, `dropped: late`, `dropped: you asked for quiet`, `shown as text: no quiet gap in the dialogue`.
 - Fixes from review of PR 465: the blocked text was an epoch as a clock; `heard` now has its own waiting text when captions exist without a spoken line yet; the placement assertions (speak at the playhead, not over a line) are back; `transcript` rows count as prompt context.
 
+## 2026-12-02 (UTB-723: review fixes on PR 464, phone wake word diagnostics)
+
+- Phone: the Settings window starts at its first tick; the log line reads the live detector gain; the mic source reset is its own write (a failed write is logged, the listening goes on); "Back" replaces "Back without saving" (the sliders save as they move).
+- Refactors with tests: `honouredSource` (fallback and VoiceRecognition failure), `applySliders`, `levelsLogLine`; `theDetectorGainLeavesTheCapturedFrameAndTheRecorderRaw` now runs the recorder on the same frame.
+
+## 2026-12-02 (UTB-709: review fixes on wake word diagnostics)
+
+- Phone: sliders apply live to the running detector and are saved on release (the Settings line reacts while dragged). The best score on the Settings line is held for 3 s; with the wake word off it shows "Wake word off" and the 5 s log is skipped. The 5 s log names the source that opened (a refused source falls back to VoiceRecognition and the stored value is reset). A settings change made while the model loads is applied when the detector is ready.
+- Reading the scores (review): Medium (0.4) sits 0.01 under the look-alike clip's peak (0.41 on a chunk; patience 2 of 3 saves it) and High (0.25) fires on the look-alike. hey jarvis still scores about 1.0 at 1/16 amplitude even with gain 4, so a quiet microphone is an unlikely cause and the diagnostics are the useful part.
+- Tests: `WakeMeterHoldTest`, `VoiceSettingsStoreTest` (round trip of mic source and gain, slider settings reach the detector), gain reaches the scorer 3x larger while the recorder stays raw.
+
+## 2026-12-02 (UTB-675: wake word diagnostics, real sensitivity, microphone source)
+
+- Phone: sensitivity thresholds are now 0.6 / 0.4 / 0.25 (meta file). The 5 s log line `wake levels` (rms, peak, best score) and the 2 Hz Settings
+  line show what the microphone and the detector hear. Input gain 0.5x to 4x is applied to the int16-scale floats before the detector;
+  a hidden microphone source picker (debug builds) is used on the next start.
+- Reading the scores: the committed clips score hey jarvis at about 0.999 and the look-alike at 0.41, so a threshold never explained "no trigger";
+  the device log decides between a quiet microphone and a wrong input scale.
+- Tests: `WakeMeterTest`, `WakeInputTest` (sine of known amplitude through the chunker), `MicSourceTest`, live sensitivity and meta threshold tests.
+- Contract: "Phone wake word diagnostics and input" addendum.
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
