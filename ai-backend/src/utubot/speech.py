@@ -18,7 +18,7 @@ from array import array
 
 import httpx
 
-from .config import Config
+from .config import Config, SpeechConfig
 
 log = logging.getLogger("utubot.speech")
 
@@ -29,15 +29,11 @@ MSG_EMPTY = "The recording was empty; try again or type it."
 MSG_TOO_LARGE = "The recording is too long or too large; try again or type it."
 NO_SPEECH = "no_speech"
 
-# A recording shorter than this (16 kHz PCM is 12800 bytes of samples) or without voice is not a
-# question; it is not sent to the speech engine. Voice is judged per 50 ms frame of the recording
-# with its mean removed (a DC offset is not voice): a frame whose RMS (int16 units, about -56 dBFS)
-# is above ACTIVE_FRAME_RMS is active, and at least MIN_ACTIVE_FRAMES active frames are needed.
-# The TV keeps recordings above 15 (UtubotSpeechProbe.USABLE_RMS_FLOOR); the floor is about 3x that.
-MIN_SPEECH_S = 0.4
+# A recording shorter than `[speech] min_speech_s` (16 kHz PCM is 12800 bytes of samples) or without voice is
+# not a question; it is not sent to the speech engine. Voice is judged per FRAME_S frame of the recording with
+# its mean removed (a DC offset is not voice): a frame whose RMS is above `[speech] active_frame_rms` is active,
+# and at least `[speech] min_active_frames` active frames are needed.
 FRAME_S = 0.05
-ACTIVE_FRAME_RMS = 50.0
-MIN_ACTIVE_FRAMES = 3
 # Words a speech engine writes for noise or hesitation; a transcript of only these is no speech.
 FILLER_WORDS = frozenset(
     {
@@ -184,13 +180,13 @@ def _pcm16_frames(audio: bytes) -> tuple[int, int, bool, array] | None:
     return rate, channels, streamed, samples
 
 
-def _active_frames(samples: array, rate: int, channels: int) -> int:
-    """How many FRAME_S frames of the recording are above ACTIVE_FRAME_RMS once its mean is removed."""
+def _active_frames(samples: array, rate: int, channels: int, active_frame_rms: float) -> int:
+    """How many FRAME_S frames of the recording are above `active_frame_rms` once its mean is removed."""
     if not samples:
         return 0
     mean = sum(samples) / len(samples)
     size = max(int(FRAME_S * rate), 1) * channels
-    limit = ACTIVE_FRAME_RMS * ACTIVE_FRAME_RMS
+    limit = active_frame_rms * active_frame_rms
     active = 0
     for start in range(0, len(samples) - size + 1, size):
         frame = samples[start : start + size]
@@ -199,18 +195,21 @@ def _active_frames(samples: array, rate: int, channels: int) -> int:
     return active
 
 
-def is_silent_or_short(audio: bytes) -> bool:
-    """True when a PCM WAV recording is shorter than `MIN_SPEECH_S` (its length counted over all
+def is_silent_or_short(audio: bytes, speech_cfg: SpeechConfig) -> bool:
+    """True when a PCM WAV recording is shorter than `speech_cfg.min_speech_s` (its length counted over all
     channels; a streamed header with no size is not measured that way) or has fewer than
-    `MIN_ACTIVE_FRAMES` frames with voice in them. Compressed recordings cannot be measured here
+    `speech_cfg.min_active_frames` frames with voice in them. Compressed recordings cannot be measured here
     and are never rejected by it."""
     pcm = _pcm16_frames(audio)
     if pcm is None:
         return False
     rate, channels, streamed, samples = pcm
-    if not streamed and len(samples) / (rate * channels) < MIN_SPEECH_S:
+    if not streamed and len(samples) / (rate * channels) < speech_cfg.min_speech_s:
         return True
-    return _active_frames(samples, rate, channels) < MIN_ACTIVE_FRAMES
+    return (
+        _active_frames(samples, rate, channels, speech_cfg.active_frame_rms)
+        < speech_cfg.min_active_frames
+    )
 
 
 def _words(text: str) -> list[str]:
@@ -218,11 +217,22 @@ def _words(text: str) -> list[str]:
     return [w for w in _WORD_BREAK_RE.split(cleaned) if w]
 
 
+_SINGLE_CHAR_SCRIPTS_RE = re.compile(
+    r"[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]"
+)
+
+
+def _is_single_script_word(ch: str) -> bool:
+    """One CJK, kana or hangul character is a word on its own (谁?)."""
+    return _SINGLE_CHAR_SCRIPTS_RE.fullmatch(ch) is not None
+
+
 def has_words(text: str) -> bool:
     """Whether the text holds at least two letters outside the filler words and is not a phrase
     a speech engine writes for silence. Annotations ([Music], (silence)) and punctuation do not count."""
     words = _words(text)
-    if sum(1 for w in words for ch in w if ch.isalpha()) < 2:
+    chars = [ch for w in words for ch in w if ch.isalnum()]
+    if len(chars) < 2 and not any(ch.isdigit() or _is_single_script_word(ch) for ch in chars):
         return False
     if " ".join(words) in HALLUCINATIONS:
         return False
@@ -344,7 +354,7 @@ class SpeechService:
             raise SpeechError(MSG_EMPTY, status=400)
         if len(audio) > speech.max_upload_bytes:
             raise SpeechError(MSG_TOO_LARGE, status=413)
-        if is_silent_or_short(audio):
+        if is_silent_or_short(audio, speech):
             raise SpeechError(NO_SPEECH, status=422)
         pieces = split_wav(audio, speech.chunk_s)
         texts = [

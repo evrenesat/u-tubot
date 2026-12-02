@@ -4,12 +4,7 @@
 - `has_words` drops `[..]`, `(..)` and music-note annotations, Unicode punctuation and the engine's silence phrases; repeated-letter hesitations (`Mmm`, `Hmmm`, `Uhh`) are filler. One-word questions (`who?`, `why`, `ok`, `ne?`) still pass; a cue-only question is no question.
 - Page: the mic refuses a recording shorter than 0.4 s by the recorder's clock or without voice (WebAudio decode) and shows the hint under the button for every empty path; `ask()` returns before stopping audio or navigating for an empty question; `refusalHint` no longer maps `no_speech`.
 - Tests: `tests/test_speech.py` (per-frame, stereo, streamed, odd-length, truncated, hallucination and filler tokens), `tests/test_research.py` (one-word questions, cue-only refused), `tests/js/phone.test.mjs` (voice frames, recording length, mic group wiring).
-
-## 2026-12-02 (fix/speech: reject silence and empty questions)
-
-- Server: `POST /v1/speech` answers `422 {"error":"no_speech"}` for PCM WAV audio under 0.4 s or with RMS under 200 (the engine is not called) and for a transcript with under two letters or only filler words. `POST /v1/me/research` has no default question; an empty or content-free question is `422 {"error":"no_question"}`.
-- Page: the cut sheet mic shows "I didn't catch that" for 3 s on `no_speech`; the phone shows "What do you want to know?" on `no_question`. `refusalHint()` in `phone/logic.js` maps the codes.
-- Tests: `tests/test_speech.py`, `tests/test_research.py`, `tests/js/phone.test.mjs`.
+- Review fixes (PR 460): the silence tunables are `[speech] min_speech_s`, `active_frame_rms` (20, above the TV floor of 15) and `min_active_frames`; `has_words` counts `isalnum` characters and accepts one digit or CJK/kana/hangul character (`7?`, `2+2?`, `谁?`); the phone app maps `no_speech` to "No speech heard" and counts a silent wake as a false trigger.
 
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 

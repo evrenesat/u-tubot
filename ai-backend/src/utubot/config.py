@@ -901,6 +901,14 @@ class SpeechConfig(BaseModel):
     per_user_per_min: int = 10
     timeout_s: float = 60.0
     language: str | None = None
+    # A recording shorter than this (seconds, over all channels) is not sent to the engine.
+    min_speech_s: float = 0.4
+    # A 50 ms frame (mean removed) whose RMS, in int16 units (about -56 dBFS at 50), is above this is voice.
+    # 20 sits above the TV's own floor (UtubotSpeechProbe.USABLE_RMS_FLOOR = 15), so a recording the TV
+    # keeps as usable is not refused here for being too quiet, and far enough above room noise to stay quiet.
+    active_frame_rms: float = 20.0
+    # Active frames needed before the recording counts as speech.
+    min_active_frames: int = 3
 
 
 class SettingsSyncConfig(BaseModel):
