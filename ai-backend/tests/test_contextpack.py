@@ -56,7 +56,7 @@ OWNER_META = {
     "subscriber_count": 1_700_000,
     "upload_date": "20261104",
     "views": "1.2M views",
-    "chapters": [{"title": "Intro", "start": 0}, {"title": "The argument", "start": 95}],
+    "chapters": [{"title": "Intro", "start_s": 0.0}, {"title": "The argument", "start_s": 95.0}],
     "description": "A short look at why the argument fails.",
 }
 
@@ -378,7 +378,7 @@ def test_description_is_trimmed_and_whitespace_collapsed(db):
 def test_chapters_skip_malformed_entries(db):
     meta = {
         **OWNER_META,
-        "chapters": [{"title": "Ok", "start": 5}, {"title": "bad"}, "junk", {"start": 9}],
+        "chapters": [{"title": "Ok", "start_s": 5.0}, {"title": "bad"}, "junk", {"start_s": 9.0}],
     }
     _meta(db, meta)
     fact = next(f for f in _pack(db, OWNER_SNAPSHOT, "Just summarize").facts if f.key == "chapters")

@@ -382,7 +382,7 @@ def _chapters_text(chapters: Any) -> str:
     for chapter in chapters[:CHAPTERS_MAX]:
         if not isinstance(chapter, dict) or not chapter.get("title"):
             continue
-        start = chapter.get("start")
+        start = chapter.get("start_s")
         if isinstance(start, bool) or not isinstance(start, int | float):
             continue
         parts.append(f"{_clock(start)} {chapter['title']}")
