@@ -34,15 +34,22 @@ async def test_a_high_interest_remark_is_spoken_in_a_gap_and_a_low_one_is_held_b
     assert not any(s < at + 3 and e > at for s, e, _ in talk(0, 80, step=6, length=2))
 
 
-async def test_a_remark_with_no_gap_is_shown_as_text_and_a_late_one_is_dropped(env, stage):
+async def test_a_remark_with_no_gap_is_shown_as_text_when_the_persona_says_so(env, stage):
     captions(env, VIDEO, talk(0, 60, step=6, length=6))  # continuous speech
     stage.script.replies["decision"] = [HIGH]
+    await set_no_gap_mode(env, "text")
     await stage.tv(position=0)
     await stage.start(depth="listen", strategy="live")
     await stage.play(30)
     items = (await stage.events())["items"]
     assert [i["state"] for i in items if i["kind"] == "remark"] == ["text"]
     assert items[0]["speech"] == "none"
+    assert items[0]["drop_reason"] == "no_gap_text"
+
+
+async def set_no_gap_mode(env, mode: str) -> None:
+    res = await env.client.put("/v1/me/personas/mira", json={"no_gap_mode": mode})
+    assert res.status_code == 200, res.text
 
 
 async def test_a_scheduled_remark_that_waits_too_long_is_dropped_as_late(env, stage):
