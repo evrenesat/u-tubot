@@ -759,6 +759,8 @@ class WatchAlongConfig(BaseModel):
     digest_max_tokens: int = Field(700, ge=100)
     digest_input_chars: int = Field(9000, ge=500)
     prewatch_lead_s: int = Field(300, ge=0)
+    # pre-watch waits this long for captions before it stops (it starts again when they arrive)
+    prewatch_caption_wait_s: float = Field(600.0, gt=0)
     prewatch_commit_s: int = Field(120, ge=0)
     scene_line_max_chars: int = Field(300, ge=20)
     # research and fact-check remarks (a persona's own allowance applies as well)

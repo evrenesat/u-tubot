@@ -47,6 +47,7 @@ FACT_MAX = 6
 MOMENT_MAX = 6
 TEXT_MAX = 400
 WHY_MAX = 120
+NO_CAPTIONS_ERROR = "no captions yet: pre-watch stops and starts again when they arrive"
 PURPOSE_DIGEST = "digest"
 PURPOSE_COMPACT = "compact"
 
@@ -302,10 +303,22 @@ class PreWatch:
         sub = session.subject_key
         depth = session.depth_setting or "glance"
         failures = 0
+        waiting_since: float | None = None
         self._save(sub, depth, state=STATE_RUNNING, stage=STAGE_CAPTIONS, error=None)
         while session.alive and session.subject_key == sub and session.strategy_used == "prewatch":
             segments = session.segments()
             if not segments:
+                if waiting_since is None:
+                    waiting_since = self.d.now()
+                if self.d.now() - waiting_since >= wa.prewatch_caption_wait_s:
+                    self._save(
+                        sub,
+                        depth,
+                        state=STATE_FAILED,
+                        stage=STAGE_CAPTIONS,
+                        error=NO_CAPTIONS_ERROR,
+                    )
+                    return
                 self._save(
                     sub,
                     depth,
@@ -315,6 +328,7 @@ class PreWatch:
                 )
                 await asyncio.sleep(wa.caption_retry_s)
                 continue
+            waiting_since = None
             total = max(segments[-1][1], session.duration_s or 0.0)
             self.load_captions(session, segments)
             self._save(sub, depth, stage=STAGE_SCENES)

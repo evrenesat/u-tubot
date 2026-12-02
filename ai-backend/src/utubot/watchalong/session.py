@@ -53,6 +53,7 @@ from .hearing import (
     threshold_words,
 )
 from .prefix import BOUNDARY, LOG_HEADER, Prefix
+from .prewatch import NO_CAPTIONS_ERROR
 from .probe import choose_strategy
 from .prompts import (
     ANSWER_TAIL,
@@ -97,6 +98,8 @@ RECENT_REMARKS = 3
 TALK_DELTA_LIMIT = 100
 FRAME_PROMPT = "Describe this picture."
 NO_NOTES = "(nothing has happened yet)"
+NO_NOTES_LATER = "(no notes for this part yet)"
+NO_LINES_LATER = "(nothing was said in the last minutes)"
 SPOKEN_FORMS = {
     QUIET: "Okay, I will keep quiet.",
     MORE: "Okay, I will say more.",
@@ -112,6 +115,8 @@ PURPOSE_DECISION, PURPOSE_ANSWER, PURPOSE_FRAME, PURPOSE_PRIME, PURPOSE_REWRITE 
 PRIME_TAIL = "Reply with one word: ok"
 ANSWER_EXPIRY_S = 3600
 NO_GAP_SPEAK = "speak"
+TEXT_NO_TRANSCRIPT, TEXT_NO_GAP = "no_transcript", "no_gap"
+TEXT_VOICE_FAILED, TEXT_VOICE_LATE = "voice_failed", "voice_late"
 RELOAD_NOTICE_S = 300
 BUDGET_USED_TEXT = "The budget for model calls is used up, so I cannot answer right now."
 
@@ -534,7 +539,9 @@ class WatchSession:
             return
         if self._prewatch_task is None or self._prewatch_task.done():
             job = self.prewatch.view(self.subject_key, self.depth_setting or DEPTH_GLANCE)
-            if job is not None and job["state"] in ("done", "failed"):
+            if job is not None and job["state"] == "done":
+                return
+            if job is not None and job["state"] == "failed" and job["error"] != NO_CAPTIONS_ERROR:
                 return
             self._prewatch_task = self._spawn(self.prewatch.run(self), kind="prewatch")
 
@@ -634,9 +641,12 @@ class WatchSession:
             kinds=[KIND_CAPTION, KIND_SCENE], since_s=max(0.0, self.seen_until_s - wa.epoch_keep_s)
         )
         lines = [line_of(i) for i in notes]
-        body = "Summary of what has happened so far:\n" + ("\n".join(lines) if lines else NO_NOTES)
+        at_start = self.seen_until_s < wa.epoch_keep_s
+        empty_notes = NO_NOTES if at_start else NO_NOTES_LATER
+        empty_recent = NO_NOTES if at_start else NO_LINES_LATER
+        body = "Summary of what has happened so far:\n" + ("\n".join(lines) if lines else empty_notes)
         body += "\n\nThe last minutes:\n" + (
-            "\n".join(line_of(i) for i in recent) if recent else NO_NOTES
+            "\n".join(line_of(i) for i in recent) if recent else empty_recent
         )
         for a, b in self.skipped:
             body += "\n" + skipped_note(a, b)
@@ -804,10 +814,12 @@ class WatchSession:
         duration = speech_duration_s(text, wa.chars_per_s)
         speak_at: float | None
         drop: str | None = None
+        reason: str | None = None
         if immediate or self.paused:
             speak_at = position
         elif not self.timings():
             speak_at = None
+            reason = TEXT_NO_TRANSCRIPT
         else:
             speak_at = find_gap(
                 self.timings(),
@@ -820,6 +832,7 @@ class WatchSession:
                 speak_at = position
             if speak_at is None:
                 drop = DROP_NO_GAP_TEXT
+                reason = TEXT_NO_GAP
         speech_on = self.d.voice.available()
         if speak_at is None:
             state = STATE_TEXT
@@ -847,6 +860,7 @@ class WatchSession:
             research_task_id=research_task_id,
             reply_to=reply_to,
             drop_reason=drop if state == STATE_TEXT else None,
+            text_reason=reason if state == STATE_TEXT else None,
         )
         if speech_on and state != STATE_TEXT:
             self._spawn(self._speak(uid, text, publish=immediate), kind="speech")
@@ -910,13 +924,26 @@ class WatchSession:
                     gap = position
                 if gap is None:
                     self.d.utter.release(
-                        self.user, int(row["id"]), STATE_TEXT, drop_reason=DROP_NO_GAP_TEXT
+                        self.user,
+                        int(row["id"]),
+                        STATE_TEXT,
+                        drop_reason=DROP_NO_GAP_TEXT,
+                        text_reason=TEXT_NO_GAP,
                     )
                     continue
                 if gap > position + wa.release_lead_s:
                     self.d.utter.reschedule(int(row["id"]), gap)
                     continue
-            self.d.utter.release(self.user, int(row["id"]), STATE_RELEASED if ready else STATE_TEXT)
+            if ready:
+                self.d.utter.release(self.user, int(row["id"]), STATE_RELEASED)
+            else:
+                late = row["speech_state"] == SPEECH_PENDING
+                self.d.utter.release(
+                    self.user,
+                    int(row["id"]),
+                    STATE_TEXT,
+                    text_reason=TEXT_VOICE_LATE if late else TEXT_VOICE_FAILED,
+                )
 
     # -- prime
 

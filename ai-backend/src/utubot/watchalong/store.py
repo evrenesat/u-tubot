@@ -35,6 +35,7 @@ def view(row) -> dict[str, Any]:
         "text": row["text"],
         "state": row["state"],
         "drop_reason": row["drop_reason"],
+        "text_reason": row["text_reason"],
         "position_s": row["position_s"],
         "interest": row["interest"],
         "note": row["note"],
@@ -68,6 +69,7 @@ class Utterances:
         interest: float | None = None,
         note: str | None = None,
         drop_reason: str | None = None,
+        text_reason: str | None = None,
         speak_at: float | None = None,
         expires: float | None = None,
         speech_state: str = SPEECH_NONE,
@@ -76,8 +78,8 @@ class Utterances:
     ) -> int:
         new_id = self.db.execute_id(
             "INSERT INTO utterances(user,room_session_id,at,role,kind,source,text,persona_id,persona_version,video_id,"
-            "position_s,interest,note,state,drop_reason,speak_at_position,expires_position,speech_state,"
-            "research_task_id,reply_to) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "position_s,interest,note,state,drop_reason,text_reason,speak_at_position,expires_position,speech_state,"
+            "research_task_id,reply_to) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 user,
                 session_id,
@@ -94,6 +96,7 @@ class Utterances:
                 note,
                 state,
                 drop_reason,
+                text_reason,
                 speak_at,
                 expires,
                 speech_state,
@@ -113,11 +116,18 @@ class Utterances:
         self.on_change()
 
     def release(
-        self, user: str, utterance_id: int, state: str, *, drop_reason: str | None = None
+        self,
+        user: str,
+        utterance_id: int,
+        state: str,
+        *,
+        drop_reason: str | None = None,
+        text_reason: str | None = None,
     ) -> None:
         self.db.execute(
-            "UPDATE utterances SET state=?, drop_reason=COALESCE(?, drop_reason) WHERE id=?",
-            [state, drop_reason, utterance_id],
+            "UPDATE utterances SET state=?, drop_reason=COALESCE(?, drop_reason),"
+            " text_reason=COALESCE(?, text_reason) WHERE id=?",
+            [state, drop_reason, text_reason, utterance_id],
         )
         self._publish(user, utterance_id)
 

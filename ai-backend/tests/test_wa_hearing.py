@@ -145,3 +145,51 @@ async def test_the_view_carries_the_transcript_line_the_persona_version_and_the_
     assert view["persona"]["language"] == "English"
     assert view["persona"]["rules"]["threshold"].startswith("remarks need interest ")
     assert view["persona"]["rules"]["gap"].startswith("at most one remark every ")
+
+
+async def test_every_text_remark_stores_one_reason_and_the_view_carries_it(env, stage):
+    captions(env, VIDEO, talk(0, 60, step=6, length=6))  # continuous speech: no gap
+    stage.script.replies["decision"] = [HIGH]
+    await env.client.put("/v1/me/personas/mira", json={"no_gap_mode": "text"})
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(30)
+    items = (await stage.events())["items"]
+    shown = [i for i in items if i["state"] == "text"]
+    assert shown and all(i["text_reason"] == "no_gap" for i in shown)
+    row = env.svc.db.one("SELECT state, text_reason FROM utterances WHERE id=?", [shown[0]["id"]])
+    assert (row["state"], row["text_reason"]) == ("text", "no_gap")
+
+
+async def test_a_released_remark_has_no_text_reason(env, stage):
+    captions(env, VIDEO, talk(0, 80, step=6, length=2))
+    stage.script.replies["decision"] = [HIGH]
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(30)
+    items = (await stage.events())["items"]
+    released = [i for i in items if i["state"] == "released"]
+    assert released and all(i["text_reason"] is None for i in released)
+
+
+def test_each_text_reason_has_its_plain_words():
+    from utubot.watchalong.hearing import text_reason_text
+
+    assert text_reason_text("no_transcript") == "Shown, not spoken: no transcript of this part"
+    assert text_reason_text("voice_failed") == "Shown, not spoken: the voice failed"
+    assert text_reason_text(None) == "Shown, not spoken"
+
+
+async def test_a_remark_whose_voice_fails_is_shown_with_the_voice_failed_reason(env, stage):
+    captions(env, VIDEO, talk(0, 80, step=6, length=2))
+    stage.script.replies["decision"] = [HIGH]
+    stage.voice.fail = True
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(30)
+    items = (await stage.events())["items"]
+    failed = [i for i in items if i["speech"] == "failed"]
+    assert failed and all(
+        (i["state"], i["text_reason"]) == ("text", "voice_failed") for i in failed
+    )
+    stage.voice.fail = False

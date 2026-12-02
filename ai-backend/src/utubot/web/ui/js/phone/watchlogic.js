@@ -126,9 +126,19 @@ export function playPlan(item, hasNativeVoice) {
   return "none";
 }
 
+export const TEXT_REASONS = {
+  no_transcript: "Shown, not spoken: no transcript of this part",
+  no_gap: "Shown, not spoken: no quiet gap in the dialogue",
+  voice_failed: "Shown, not spoken: the voice failed",
+  voice_late: "Shown, not spoken: the voice was not ready in time",
+};
+
 export function dropText(item) {
   if (item.state === "dropped") return item.drop_reason === "late" ? "dropped: late" : "held back: below your talkativeness";
-  if (item.state === "text") return item.drop_reason === "no_gap_text" ? "shown as text: no quiet gap in the dialogue" : "Shown, not spoken";
+  if (item.state === "text") {
+    if (item.text_reason) return TEXT_REASONS[item.text_reason] || "Shown, not spoken";
+    return item.drop_reason === "no_gap_text" ? "shown as text: no quiet gap in the dialogue" : "Shown, not spoken";
+  }
   return "";
 }
 

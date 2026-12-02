@@ -116,6 +116,18 @@ def heard_state(
     return Heard(HEARD_NONE, None, REASON_NO_TRANSCRIPT, "Listening to the video: no transcript")
 
 
+TEXT_REASON_TEXT = {
+    "no_transcript": "Shown, not spoken: no transcript of this part",
+    "no_gap": "Shown, not spoken: no quiet gap in the dialogue",
+    "voice_failed": "Shown, not spoken: the voice failed",
+    "voice_late": "Shown, not spoken: the voice was not ready in time",
+}
+
+
+def text_reason_text(text_reason: str | None) -> str:
+    return TEXT_REASON_TEXT.get(text_reason or "", "Shown, not spoken")
+
+
 def gate_text(reason: str | None) -> str:
     if reason is None:
         return ""

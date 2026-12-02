@@ -110,6 +110,10 @@ test("what the page does with a remark", () => {
   assert.equal(dropText({ state: "dropped", drop_reason: "late" }), "dropped: late");
   assert.equal(dropText({ state: "dropped", drop_reason: "below_threshold" }), "held back: below your talkativeness");
   assert.equal(dropText({ state: "text" }), "Shown, not spoken");
+  assert.equal(dropText({ state: "text", text_reason: "voice_late" }), "Shown, not spoken: the voice was not ready in time");
+  assert.equal(dropText({ state: "text", text_reason: "no_gap" }), "Shown, not spoken: no quiet gap in the dialogue");
+  assert.equal(dropText({ state: "text", text_reason: "no_transcript" }), "Shown, not spoken: no transcript of this part");
+  assert.equal(dropText({ state: "text", text_reason: "voice_failed" }), "Shown, not spoken: the voice failed");
   assert.equal(dropText({ state: "released" }), "");
 });
 

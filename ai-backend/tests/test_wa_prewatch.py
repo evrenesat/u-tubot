@@ -191,3 +191,41 @@ async def test_key_moments_and_facts_are_stored_inside_their_chunk(env, stage):
         ("key_moment", "joke: pun"),
     ]
     assert all(r["knows_until_s"] == 90 for r in rows)
+
+
+async def test_pre_watch_without_captions_stops_after_the_wait_and_says_why(env, stage):
+    env.svc.cfg.watchalong.tick_s = 0.01
+    env.svc.cfg.watchalong.caption_retry_s = 0.01
+    env.svc.cfg.watchalong.prewatch_caption_wait_s = 3
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="prewatch")
+    job = None
+    for _ in range(200):
+        stage.clock.advance(1)
+        await stage.wa.tick_all()
+        await asyncio.sleep(0.01)
+        job = (await env.client.get("/v1/me/watch")).json()["session"]["prewatch"]
+        if job["state"] == "failed":
+            break
+    assert job["state"] == "failed" and job["error"].startswith("no captions yet")
+    assert job["stage"] == "captions"
+
+
+async def test_pre_watch_starts_again_when_the_captions_arrive(env, stage):
+    env.svc.cfg.watchalong.tick_s = 0.01
+    env.svc.cfg.watchalong.caption_retry_s = 0.01
+    env.svc.cfg.watchalong.prewatch_caption_wait_s = 2
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="prewatch")
+    for _ in range(40):
+        await stage.play(stage.current + 1, step=1)
+        view = (await env.client.get("/v1/me/watch")).json()["session"]
+        if view["prewatch"]["state"] == "failed":
+            break
+    assert view["prewatch"]["state"] == "failed"
+    captions(env, VIDEO, talk(0, 100, step=6, length=2))
+    await stage.play(20, step=1)
+    job = await settle_job(env, stage, rounds=200)
+    print("DBG", job, stage.wa.session_of("owner").segments()[:1], stage.wa.session_of("owner").alive)
+    assert job["state"] == "done" and job["chunks_done"] == job["chunks_total"] == 7
+
