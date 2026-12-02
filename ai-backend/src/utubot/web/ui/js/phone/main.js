@@ -178,7 +178,7 @@ async function screenLoop(mine) {
     try {
       const query = { wait_ms: LONG_POLL_MS, ...deviceQuery(app.choice) };
       // a revision counts per device: naming the device lets the server answer at once when Auto moved to another TV
-      if (have !== undefined) Object.assign(query, { have, have_device: haveDevice });
+      if (have !== undefined) Object.assign(query, { have }, haveDevice ? { have_device: haveDevice } : {});
       const reply = await api("/v1/me/screen", { query });
       if (mine !== app.loop) return;
       app.tv = reply.state ? reply : null;

@@ -37,6 +37,7 @@ globalThis.Audio = class {
   pause() {}
 };
 const { createWatchAlong } = await import("../../src/utubot/web/ui/js/phone/watchalong.js");
+const { askDevice } = await import("../../src/utubot/web/ui/js/phone/tvlogic.js");
 
 function* walk(node) {
   yield node;
@@ -227,7 +228,9 @@ function fakeServer({ session = null, items = [] } = {}) {
 
 function mountView(options = {}) {
   const toasts = [];
-  const view = createWatchAlong({ canPlay: options.canPlay, voiceControls: options.voiceControls, getTv: () => ({ device: "dev1", state: { screen: "player", video_id: "abcdefghijk" } }), getDevice: () => options.device, toast: (m) => toasts.push(m), back: () => {}, changed: () => {} });
+  const tv = { device: "dev1", state: { screen: "player", video_id: "abcdefghijk" } };
+  const getDevice = options.choice === undefined ? () => options.device : () => askDevice(options.choice, tv);
+  const view = createWatchAlong({ canPlay: options.canPlay, voiceControls: options.voiceControls, getTv: () => tv, getDevice, toast: (m) => toasts.push(m), back: () => {}, changed: () => {} });
   return { view, toasts, ...options };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -261,14 +264,14 @@ test("starting sends the persona, the chosen TV and the chosen options and shows
   view.leave();
 });
 
-test("starting with Auto sends no TV, so the server picks", async () => {
+test("starting under Auto names the TV the strip shows, so the session stays on the TV the user saw", async () => {
   const calls = fakeServer();
-  const { view } = mountView();
+  const { view } = mountView({ choice: null });
   await view.enter();
   buttons(view.root, "Watch along with Mira")[0].dispatch("click");
   await settle();
   const start = calls.find((c) => c.method === "POST" && c.path === "/v1/me/watch");
-  assert.ok(!("device" in start.body));
+  assert.equal(start.body.device, "dev1");
   view.leave();
 });
 

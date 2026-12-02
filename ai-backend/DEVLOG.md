@@ -1,3 +1,14 @@
+## 2026-12-02 (UTB-670: TV selector review fixes, replaces #444)
+
+- Auto: the server ranks TVs active and not `away` first, then playing and not paused, then the newest report (`ScreenStore._auto_pick`); a
+  revoked TV is never followed (the state join and the revoke delete). Heartbeats no longer make Auto alternate.
+- The page pins the TV the strip shows for every ask (`askDevice`: choice, else the answered TV) while the screen poll stays unpinned under Auto.
+  The long poll sends `have_device`; `have` is compared per device. Quiet TVs say `No report for N min` with the thumbnail in colour; `/tvs` failures
+  keep the notice only for a list at most `TVS_STALE_MS` (60 s) old; watch-along `playingVideo` reads the session's own TV.
+- Tests: `tests/test_screen_tvs.py` (ranking, revoke, `have_device`), `tests/js/tvselect.test.mjs` (ask device, quiet line, away, stale list),
+  `tests/js/watchalong.test.mjs` (Auto start names the displayed TV). The WIP commit 435b8cbf had left `tvselect.test.mjs` importing renamed helpers.
+- Known: `tests/test_research.py` has two failures (session ordering and per-video sessions) that also fail on the branch before these changes.
+
 ## 2026-12-02 (phone: choose which TV the phone follows)
 
 - Owner report (2 Dec): the phone page could not pick a TV, so a second TV or another room was not handled; the server picked the most recently active one.

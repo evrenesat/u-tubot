@@ -1605,18 +1605,22 @@ user's list, and a device of another user is 404 on every call that takes `devic
   - `screen`: the screen kind of its latest state. `title`: one short line of what it shows, at most 80 characters: the video title, the film name,
     `Search: <query>`, the channel title, else `Menu` (browse), `Search`, `Channel`, `Settings`, `In the app` (other), `Not in the app` (away).
 - Calls that take a device: `GET /v1/me/screen?device=`, `GET /v1/me/screen/frame?device=`, `POST /v1/me/screen/ask {"device"}`,
-  `POST /v1/me/research {"device"}` and `POST /v1/me/watch {"device"}`. No `device` means the most recently active TV, resolved by the server per
-  call. `GET /v1/me/screen/asks` lists the user's asks of every TV (each names its `device`) and takes none.
+  `POST /v1/me/research {"device"}` and `POST /v1/me/watch {"device"}`. No `device` means the TV Auto follows, resolved by the server per call:
+  rank = active and not `away` first, then playing and not paused, then the newest report (ties by device id), so heartbeats do not make it alternate.
+  A revoked TV is never followed (its screen row goes with the token). `GET /v1/me/screen?have=&have_device=` ends the wait at once when the answer
+  names another TV than `have_device`. `GET /v1/me/screen/asks` lists the user's asks of every TV (each names its `device`) and takes none.
 - Phone page (`phone/`): the "Now on TV" strip shows a button with the followed TV's name and a chevron; it opens a list (`aria-expanded`, `ul`/`li`,
   Escape and arrow keys) with "Auto (most recently active)" and each TV with what it shows and how fresh it is (`playing now`, `on now`, `idle 5 min`,
   `off for 2 h`). One TV (or none) hides the chevron and the list. The choice is a device id in `localStorage` (`utubot_phone_tv`; a missing or
   throwing storage means the choice lasts for the visit); Auto removes it and is the default. A choice applies at once: the screen poll restarts for
-  the new device and every call above sends it. Under Auto the page sends no `device` at all (the poll, the frame, research and the watch-along
-  start) and the strip names the TV the server answered for.
+  the new device and every call above sends it. Under Auto the screen poll sends no `device` (the server picks the TV and the answer names it), but
+  the frame, research and the watch-along start name the TV the strip shows (`askDevice`: the choice, else the answered TV), so an answer is about
+  what the strip showed. A poll with `have` also sends `have_device` (the revision counts per TV), so a switch of TV ends the wait at once.
 - The list is read at start, every 20 s, when the list is opened, and when a poll answers for a device the page does not know. A stored choice
-  that is no longer listed (revoked) falls back to Auto with a short message. A TV is shown as offline after 15 minutes without a report
-  (`age_s >= 900`, a page constant): the strip says `Offline` and offers "Switch to <the active TV>" when another TV is active; the page never
-  switches by itself. A watch-along session keeps the TV it started on; a new choice applies to the next session.
+  that is no longer listed (revoked) falls back to Auto with a short message. A TV with no report for 15 minutes (`age_s >= 900`, a page constant)
+  shows `No report for N min` in the strip, its thumbnail stays in colour (an older TV app reports only while it plays, so a paused TV looks quiet),
+  and the strip offers "Switch to <the active TV>" when another TV is active (never an `away` one); the page never switches by itself. A list older than
+  60 s (`TVS_STALE_MS`) shows no such notice when `/tvs` fails. A watch-along session keeps the TV it started on; a new choice applies to the next session.
 - Clients: the phone page. Not applicable to the TV app (it is the screen) and to the extension (row `tv-selector` in the parity matrix).
 
 ### Phone research (addendum, 2026-12-01, UTB-646)

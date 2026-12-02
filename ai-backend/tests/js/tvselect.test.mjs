@@ -1,4 +1,4 @@
-// Frontend tests for the TV choice of the phone page: the stored choice, the labels, the freshness words and the offline hint.
+// Frontend tests for the TV choice of the phone page: the stored choice, the labels, the freshness words and the quiet notice.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -6,14 +6,15 @@ import {
   AUTO_LABEL,
   CHOICE_KEY,
   OFF_AFTER_S,
+  TVS_STALE_MS,
   ageNow,
-  deviceField,
+  askDevice,
   deviceQuery,
   duration,
   followText,
   freshness,
-  offlineLine,
   pickerModel,
+  quietLine,
   readChoice,
   resolveChoice,
   saveChoice,
@@ -62,12 +63,17 @@ test("storage that is missing or throws never breaks the page", () => {
   assert.equal(readChoice(undefined), null);
 });
 
-test("Auto sends no device, a choice sends it", () => {
+test("the screen poll sends no device under Auto, the choice when there is one", () => {
   assert.deepEqual(deviceQuery(null), {});
   assert.deepEqual(deviceQuery("den"), { device: "den" });
-  assert.equal(deviceField(null), undefined);
-  assert.equal(deviceField("den"), "den");
-  assert.equal(JSON.stringify({ device: deviceField(null), q: 1 }), '{"q":1}');
+});
+
+test("an ask names the choice, or under Auto the TV the strip shows, never nothing while a TV is shown", () => {
+  assert.equal(askDevice("bed", DEN), "bed");
+  assert.equal(askDevice(null, { device: "den" }), "den");
+  assert.equal(askDevice(null, null), undefined);
+  assert.equal(askDevice(null, { device: "" }), undefined);
+  assert.equal(JSON.stringify({ device: askDevice(null, { device: "den" }), q: 1 }), '{"device":"den","q":1}');
 });
 
 test("a stored TV that is not listed any more falls back to Auto, but only for a list that loaded", () => {
@@ -160,7 +166,7 @@ test("one TV, or none, shows no menu", () => {
   assert.equal(none.interactive, false);
   assert.equal(none.count, 0);
   assert.equal(none.label, "");
-  assert.equal(none.offline, null);
+  assert.equal(none.quiet, null);
   assert.equal(none.items.length, 1);
 });
 
@@ -172,35 +178,45 @@ test("freshness in the menu moves on with the clock", () => {
   assert.equal(gone.items[1].fresh, "off for 2 h");
 });
 
-test("a chosen TV that went quiet is offline and offers the active one, never switching by itself", () => {
+test("a chosen TV that went quiet says so and offers the active one, never switching by itself", () => {
   const quiet = { ...DEN, active: false, age_s: 2 * HOUR };
   const m = model({ tvs: [BED, quiet], choice: "den", followed: "den" });
-  assert.deepEqual(m.offline, { name: "Den TV", ago: "2 h", switchTo: { device: "bed", name: "Bedroom TV" } });
+  assert.deepEqual(m.quiet, { name: "Den TV", ago: "2 h", switchTo: { device: "bed", name: "Bedroom TV" } });
   assert.equal(m.auto, false);
   assert.equal(m.label, "Den TV");
-  assert.equal(offlineLine(m.offline), "Offline · last report 2 h ago");
+  assert.equal(quietLine(m.quiet), "No report for 2 h");
 });
 
-test("an offline TV with no active one to offer has no hint", () => {
+test("a quiet TV with no active one to offer has no hint", () => {
   const quiet = { ...DEN, active: false, age_s: 2 * HOUR };
   const other = { ...BED, active: false, age_s: 3 * HOUR };
-  assert.equal(model({ tvs: [quiet, other], choice: "den" }).offline.switchTo, null);
+  assert.equal(model({ tvs: [quiet, other], choice: "den" }).quiet.switchTo, null);
   const auto = model({ tvs: [quiet], choice: null, followed: "den" });
-  assert.equal(auto.offline.switchTo, null);
-  assert.equal(auto.offline.name, "Den TV");
+  assert.equal(auto.quiet.switchTo, null);
+  assert.equal(auto.quiet.name, "Den TV");
 });
 
-test("a TV that is live or only idle is not offline", () => {
-  assert.equal(model({ choice: "den" }).offline, null);
+test("a TV that is live or only idle is not quiet", () => {
+  assert.equal(model({ choice: "den" }).quiet, null);
   const idle = { ...DEN, active: false, age_s: 5 * MIN };
-  assert.equal(model({ tvs: [BED, idle], choice: "den" }).offline, null);
+  assert.equal(model({ tvs: [BED, idle], choice: "den" }).quiet, null);
 });
 
-test("an old list turns a TV that was active into an offline one", () => {
-  const m = model({ tvs: [{ ...DEN, active: true, age_s: 100 }, BED], choice: "den", fetchedAt: 1000, now: 1000 + (OFF_AFTER_S + 5) * 1000 });
-  assert.equal(m.items[1].level, "off");
-  assert.equal(m.offline.name, "Den TV");
-  assert.equal(m.offline.switchTo, null);
+test("a TV that left the app is never the one to switch to", () => {
+  const away = { ...BED, active: true, screen: "away", age_s: 5 };
+  const quiet = { ...DEN, active: false, age_s: 2 * HOUR };
+  const m = model({ tvs: [away, quiet], choice: "den", followed: "den" });
+  assert.equal(m.quiet.switchTo, null);
+  assert.equal(tier(away, 5), "idle");
+});
+
+test("when the list is older than the stale limit no quiet notice is shown", () => {
+  assert.equal(TVS_STALE_MS, 60_000);
+  const young = model({ tvs: [{ ...DEN, active: false, age_s: OFF_AFTER_S + 5 }, BED], choice: "den", fetchedAt: 1000, now: 1000 + TVS_STALE_MS });
+  assert.equal(young.quiet.name, "Den TV");
+  const old = model({ tvs: [{ ...DEN, active: true, age_s: 100 }, BED], choice: "den", fetchedAt: 1000, now: 1000 + (OFF_AFTER_S + 5) * 1000 });
+  assert.equal(old.quiet, null);
+  assert.equal(old.items[1].level, "off");
 });
 
 test("the words said after a choice", () => {

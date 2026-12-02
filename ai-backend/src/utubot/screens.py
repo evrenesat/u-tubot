@@ -471,7 +471,10 @@ class ScreenStore:
 
     def present(self, age_s: float, state: dict[str, Any]) -> bool:
         """A TV counts as active while it reported within `ACTIVE_HEARTBEATS` heartbeats and is in the app (not `away`)."""
-        return age_s <= ACTIVE_HEARTBEATS * self.cfg.screens.heartbeat_s and state.get("screen") != AWAY
+        return (
+            age_s <= ACTIVE_HEARTBEATS * self.cfg.screens.heartbeat_s
+            and state.get("screen") != AWAY
+        )
 
     def _auto_pick(self, user: str):
         """The TV Auto follows: one that is active and in the app first, then one playing and not paused, then the newest
