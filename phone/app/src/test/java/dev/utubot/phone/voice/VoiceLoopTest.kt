@@ -642,7 +642,6 @@ class VoiceLoopTest {
             assertEquals("keep=$keep parent=$parent", VoiceState.Idle, denied.state.value.state)
             denied.stop()
         }
-
     }
 
     @Test

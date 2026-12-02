@@ -1728,7 +1728,13 @@ All routes take a user token or browser session (a state-changing call from a se
   marks the open answer (`followup.js`) and starts listening with the same states and label as the home mic. The transcript becomes a
   follow-up (`parent_id` of that answer) only when it arrives less than 60 s after the tap and the same answer is still the open page;
   otherwise it is a new question. The mark is cleared after use, on cancel and on any route change. No wire change.
-- Phone app, checkpoint 2 (see below): "Keep listening after an answer" in Settings, `keep_listening_s` (default 8, 0 = off, at most 30).
+- Phone app, checkpoint 2: "Keep listening after an answer" in Settings, `keep_listening_s` (default 8, 0 = off, at most 30). When the
+  app finishes speaking an answer (`playbackEnded`) and that answer's page is still open, the voice loop opens one recording without the
+  wake word, for at most that many seconds of waiting for speech (same start beep as a mic tap). No speech returns silently to
+  wake-word listening. Speech is sent as a follow-up of that answer (`parent_id`), never as a new question. The window never opens while
+  the phone speaks, on any page but an open answer, in watch-along, or with the setting at 0. The shell reports the open answer through
+  `answerOpen(id)` (null off an answer page); `followUp(text, parentId)` hands the transcript to the page, which asks it only while that
+  answer is still open.
 - Clients: phone only (no microphone on the TV or in the extension): not applicable.
 
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
