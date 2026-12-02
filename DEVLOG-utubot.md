@@ -1,3 +1,8 @@
+## 2026-12-02 (TV: friendly message for no_speech)
+
+- TV: `UtubotClient.speech` maps the `422 {"error":"no_speech"}` answer to the empty-recording message (`UtubotSpeechInput.ERROR_EMPTY`), so the toast and the cut sheet no longer show the raw code. 4xx is not retried; the cut sheet's error state keeps its "Record again" action.
+- Tests: `UtubotSpeechClientTest` (mapping, single call), `UtubotSpeechInputTest` (listener gets the friendly text). No backend code changed here.
+
 ## 2026-12-02 (review: watch along, do the options do what they say)
 
 - Review only, no code: `ai/WATCH_ALONG_REVIEW.md` (owner part, findings, option audit of 40 controls, plan of 22 small tasks in four waves, test plan). Cause of the owner's report (a Turkish film, gauge at 100%, every remark "shown, not spoken", empty remarks):
