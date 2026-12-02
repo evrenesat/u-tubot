@@ -555,6 +555,7 @@ contract is built for both. Exceptions, each with its reason:
   `GET /v1/me/screen/frame` route. The extension has no second-screen
   view yet; its side is the parity matrix row `phone-screen` in `ai/BROWSER_EXTENSION_PLAN.md`.
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
+- Phone updates: see "Phone updates" below (the phone is not the TV; `GET /app/phone.json` is its feed).
 - Update interval and development mode (offering the install at once when idle): TV only, the extension is updated by Firefox.
 - "What's new" after an app update: TV only (the extension's own version history is the add-on's). The two lists of `GET /v1/changelog`
   (app versions, backend deploys) are in the extension options page too; until the options page exists, that is row `whats-new` of the
@@ -1935,3 +1936,26 @@ columns nullable: a fresh override has no `from`, a reset has no `to`).
 
 Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
 `Referrer-Policy: no-referrer`; `/v1/*` answers are `Cache-Control: no-store`.
+
+## Phone updates (addendum, 2026-12-02, UTB-750)
+
+- Feed: `GET /app/phone.json`, public, no auth, `Cache-Control: no-cache`. Shape:
+  `{"package":"dev.utubot.phone","versionCode":11,"versionName":"0.3.8","file":"utubot-phone-0.3.8.apk","sha256":"<64 lower hex>","size":31316901}`.
+  The server validates it on every read: package equals `dev.utubot.phone`, `versionCode` an int > 0, `file` matches the APK name
+  pattern (no path), `sha256` 64 lower hex, `size` an int > 0. Anything else, or a missing file, answers `404 {"error":"not found"}`.
+- The APK is `GET /app/<file>` (same route as the other APKs). All phone builds are signed with the same key, so Android accepts
+  them as updates of each other.
+- The phone checks the feed through its paired server (the URL is `<server>/app/phone.json`; never logged with a query or token),
+  compares `versionCode` with its own, downloads the APK to `cacheDir/updates/`, checks size and sha256 against the feed before
+  use, and deletes older downloads.
+- Install: `PackageInstaller` session. On Android 12+ `setRequireUserAction(USER_ACTION_NOT_REQUIRED)` is set, so an update of the
+  app itself needs no tap when the install is ours; otherwise Android shows its prompt. Without "install unknown apps" for the app
+  the Settings row says "Allow installs from this app" and opens that system page. Results (success, failure text, signature
+  mismatch) show in the Settings row, never spoken.
+- Schedule: periodic check every 6 h (WorkManager; connected network, unmetered when "Only on Wi-Fi" is on) plus one check 60 s
+  after app start; "Check now" runs it at once.
+- Settings: "Update automatically" (default on), "Only on Wi-Fi" (default on). Automatic: download in the background; install only when
+  the voice loop is idle (no recording, transcribing, asking, speaking or capturing), retry in 10 minutes otherwise, and never before the
+  app has been in the background for 30 s. Manual: one notification "Update X available" (channel `updates`, low importance, once per
+  version); its tap downloads and installs.
+- Parity: not applicable (phone only).
