@@ -354,6 +354,10 @@ class JobQueue:
             > 0
         )
 
+    def transcript_active(self, video_id: str) -> bool:
+        job = self.transcript_job(video_id)
+        return job is not None and job["status"] in ACTIVE
+
     def transcript_job(self, video_id: str) -> dict[str, Any] | None:
         """The active ASR transcript job for a video, else its most recent failed one (if newest)."""
         row = self.db.one(

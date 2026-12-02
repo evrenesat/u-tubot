@@ -93,6 +93,7 @@ class WatchAlongService:
             transcripts=transcripts,
             sources=TranscriptSources(cfg, db, transcripts, transcription, clock),
             jobs_focus=transcription.jobs.set_focus,
+            jobs_active=transcription.jobs.transcript_active,
             parts=PartStore(db),
             research=research,
             changed=self.changed,

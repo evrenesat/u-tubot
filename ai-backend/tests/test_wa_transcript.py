@@ -82,13 +82,51 @@ async def test_a_stored_piece_gives_the_session_its_timed_lines_before_the_whole
     assert sess.timings()[0] == (10.0, 12.0)
 
 
+def _piece(lines, start: float, end: float):
+    from utubot.captions.asr import ASRResult
+    from utubot.captions.chunking import Span
+    from utubot.captions.types import Segment
+
+    return Span(0, start, end), ASRResult(
+        words=[],
+        language="tr",
+        segments=[Segment(s, e, t) for s, e, t in lines],
+        engine="mac",
+    )
+
+
+async def test_a_later_piece_is_heard_when_it_is_stored_after_the_session_started(env, stage):
+    from utubot.captions.parts import PartStore
+
+    env.fetcher.text = None
+    parts = PartStore(env.svc.db)
+    span, result = _piece([(10.0, 12.0, "birinci")], 0.0, 600.0)
+    parts.put(VIDEO, span, result, None)
+    await stage.tv(position=0, duration=3000.0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(20)
+    span, result = _piece([(610.0, 612.0, "ikinci")], 600.0, 1200.0)
+    parts.put(VIDEO, span, result, None)
+    await stage.play(700)
+    sess = env.svc.watchalong.session_of("owner")
+    assert sess.timings()[-1][0] >= 600.0
+
+
+async def test_the_transcript_job_starts_from_the_playhead_when_the_session_resolves(env, stage):
+    env.fetcher.text = None
+    await stage.tv(position=2400, duration=3000.0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(2410, start=2400)
+    row = env.svc.db.one("SELECT focus_s FROM jobs WHERE kind='transcript' AND video_id=?", [VIDEO])
+    assert row is not None and row["focus_s"] == 2410.0
+
+
 async def test_a_seek_moves_the_running_transcript_job_to_the_new_position(env, stage):
     env.fetcher.text = None
     await stage.tv(position=0)
     await stage.start(depth="listen", strategy="live")
     await stage.play(10)
-    focused: list[tuple[str, float]] = []
-    env.svc.watchalong.deps.jobs_focus = lambda video, at: focused.append((video, at)) or True
-    sess = env.svc.watchalong.session_of("owner")
-    sess._focus_transcript(type("P", (), {"video_id": VIDEO, "reported_s": 1500.0})())
-    assert focused == [(VIDEO, 1500.0)]
+    await stage.tv(position=1500)
+    await stage.wa.tick_all()
+    row = env.svc.db.one("SELECT focus_s FROM jobs WHERE kind='transcript' AND video_id=?", [VIDEO])
+    assert row["focus_s"] == 1500.0

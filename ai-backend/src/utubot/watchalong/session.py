@@ -179,7 +179,7 @@ class WatchSession:
         self.have_tv = False
         self.last_rev: int | None = None
         self.last_reported: tuple[float, float] | None = None
-        self._fed: set[int] = set()
+        self._fed: set[tuple[float, float]] = set()
         self.new_chars = 0
         self.last_frame_s: float | None = None
         self.last_decision_s: float | None = None
@@ -192,6 +192,7 @@ class WatchSession:
         self.depth_note = ""
         self.gate_reason: str | None = None
         self._segments: list[tuple[float, float, str]] | None = None
+        self._segments_from_parts = False
         self._segments_checked: float = -math.inf
         self._tasks: set[asyncio.Task] = set()
         self._talker = asyncio.Lock()
@@ -283,17 +284,25 @@ class WatchSession:
     def segments(self) -> list[tuple[float, float, str]]:
         """Timed transcript lines of the video, from the cache only (looked at again after `caption_retry_s`)."""
         now = self.d.now()
-        if self._segments is None and now - self._segments_checked >= self.wa.caption_retry_s:
+        if self._reload_due() and now - self._segments_checked >= self.wa.caption_retry_s:
             self._segments_checked = now
             found = self.d.transcripts.cached(self.video_id) if self.video_id else None
-            lines = found.segments if found is not None and found.segments else []
-            lines = lines or (self.d.parts.lines(self.video_id) if self.video_id else [])
+            full = found.segments if found is not None and found.segments else []
+            lines = full or (self.d.parts.lines(self.video_id) if self.video_id else [])
             if lines:
                 self._segments = sorted(
                     ((float(s), max(float(e), float(s)), str(t)) for s, e, t in lines),
                     key=lambda seg: seg[0],
                 )
+                self._segments_from_parts = not full
         return self._segments or []
+
+    def _reload_due(self) -> bool:
+        """Lines are read again while there are none, while they are only pieces (the rest comes later), and while
+        the video's transcript job runs."""
+        if self._segments is None or self._segments_from_parts:
+            return True
+        return bool(self.video_id) and bool(self.d.jobs_active) and self.d.jobs_active(self.video_id)
 
     def timings(self) -> list[tuple[float, float]]:
         return [(s, e) for s, e, _ in self.segments()]
@@ -319,6 +328,10 @@ class WatchSession:
         """What the persona has heard up to the playhead (`hearing.py`). Caption and transcript rows only, as numbers."""
         wa = self.wa
         until = self.d.ctx.heard_until(self.subject_key, position_s) if self.subject_key else None
+        if self.video_id and self.d.parts is not None:
+            cover = self.d.parts.coverage(self.video_id)
+            if cover.covers(position_s):
+                until = max(until or 0.0, cover.covered_until(position_s))
         blocked_for_s, no_captions = self.caption_block()
         have_segments = bool(self.segments())
         return heard_state(
@@ -370,6 +383,7 @@ class WatchSession:
         self.duration_s = ph.duration_s
         self.watched = Watched([[0.0, ph.position_s]])
         self._segments = None
+        self._segments_from_parts = False
         self._segments_checked = -math.inf
         self._fed = set()
         self.last_reported = None
@@ -399,8 +413,8 @@ class WatchSession:
             self.prefix.append(item.start_s, line_of(item))
         self.log_from_s = keep_from
         self._fed = {
-            i
-            for i, (start, end, _) in enumerate(self.segments())
+            (start, end)
+            for start, end, _ in self.segments()
             if self.watched.contains(start, end)
         }
         self.cursor = self.position_s
@@ -562,6 +576,8 @@ class WatchSession:
 
     async def _resolve(self, video_id: str) -> None:
         await self.d.sources.ensure(video_id, self.user, tv_playing=self.have_tv)
+        if self.d.jobs_focus is not None:
+            self.d.jobs_focus(video_id, self.position_s)
         self._segments_checked = -math.inf
         if self.segments():
             self.d.changed()
@@ -575,10 +591,10 @@ class WatchSession:
 
     def _feed_captions(self) -> None:
         """Every line the viewer has played through, once; the log only gets lines from `log_from_s` on."""
-        for index, (start, end, text) in enumerate(self.segments()):
-            if index in self._fed or not self.watched.contains(start, end):
+        for start, end, text in self.segments():
+            if (start, end) in self._fed or not self.watched.contains(start, end):
                 continue
-            self._fed.add(index)
+            self._fed.add((start, end))
             self.d.ctx.add(self.subject_key, KIND_CAPTION, start, end, text, source=SOURCE_CAPTIONS)
             if start >= self.log_from_s:
                 self._log(start, f"[{clock(start)}] {' '.join(text.split())}")
