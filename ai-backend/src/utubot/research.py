@@ -121,6 +121,8 @@ NO_SEARCH_TEXT = (
 )
 RESTARTED_TEXT = "Restarted after a server restart"
 FALLBACK_NOTE = "The answer could not be structured, so this is the plain text of it."
+NO_FRAME_TEXT = "No picture of the screen is available, so the answer uses the transcript and the screen details"
+NO_SEARCH_NEEDED_TEXT = "No web search is needed for this question"
 
 # Cues of several words count anywhere. A bare word ("quick", "fast", ...) counts only at the start or end of the
 # question or set off by punctuation, and not before a conjunction at the start, so titles such as "Fast and Furious"
@@ -141,18 +143,82 @@ CUE_BEFORE = ",;:!?.-("
 CUE_AFTER = ",;:!?.-)"
 TITLE_JOINERS = frozenset({"and", "ve", "the", "&", "or", "of", "a", "an", "ile"})
 VISUAL_RE = re.compile(
-    r"\b(?:who(?:'s|\s+is|\s+are)?\s+(?:this|that|he|she|they|the)|what(?:'s|\s+is|\s+are)\s+(?:this|that|these|those|it)"
-    r"|where(?:'s|\s+is|\s+was)\s+(?:this|that|it)|which\s+(?:one|film|movie|show|place|car|brand)"
-    r"|identify|what\s+am\s+i\s+seeing|what\s+is\s+happening|what's\s+happening|kim\s+bu|bu\s+kim|bu\s+ne|nerede)\b",
+    r"\b(?:who|this|these|those|here|identify|what\s+am\s+i\s+seeing|what(?:'s|\s+is)\s+happening"
+    r"|what\s+(?:is|are|was)\s+(?:he|she|they|this|that)\s+(?:holding|wearing|doing)|where\s+(?:is|was)\s+(?:this|that)"
+    r"|why\s+(?:does|is|do|are)|kim|bu|nerede)\b",
     re.IGNORECASE,
+)
+NO_SUBJECT_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "do",
+        "does",
+        "did",
+        "you",
+        "i",
+        "me",
+        "my",
+        "can",
+        "could",
+        "would",
+        "tell",
+        "say",
+        "know",
+        "what",
+        "which",
+        "how",
+        "when",
+        "why",
+        "about",
+        "of",
+        "to",
+        "for",
+        "on",
+        "in",
+        "at",
+        "and",
+        "or",
+        "so",
+        "please",
+        "just",
+        "it",
+        "this",
+        "that",
+        "mi",
+        "ve",
+        "bir",
+        "şey",
+        "bana",
+        "söyle",
+        "anlat",
+        "nedir",
+        "ne",
+        "bu",
+        "kim",
+        "nerede",
+        "mı",
+        "mu",
+        "mü",
+    }
 )
 CITATION_RE = re.compile(r"\[(\d{1,3})\]")
 WORD_RE = re.compile(r"\w+", re.UNICODE)
 
 PLAN_SYSTEM = (
-    "You write web search queries that answer a question about what a viewer sees on a TV. The context says what is on"
-    " the screen. Write queries that find the answer, each self-contained (name the title, person or place, never"
-    ' "this" or "it"). Reply with JSON only: {"queries":["..."]} with at most {count} queries.'
+    "You decide what web search a viewer's question needs. The context says what the TV showed at the moment he started"
+    " speaking. Write queries only for facts the answer needs from outside the screen (a person's career, a place's"
+    " history, a product's price). Do not search for the title, season or episode of what is playing, nor for a summary"
+    " of it, unless the question asks for that. Do not search for what the screen itself shows (what someone wears or"
+    " holds, where the camera is). Each query is self-contained: name the subject from the picture or the context, never"
+    ' "this" or "it". Reply with JSON only: {"queries":["..."]} with at most {count} queries; an empty list when no web'
+    " search is needed."
 )
 VISION_SYSTEM = (
     "You look at one frame of what a viewer sees on a TV and describe what matters for their question: who or what is"
@@ -160,12 +226,18 @@ VISION_SYSTEM = (
     " 'unknown' for what the picture does not show."
 )
 WRITE_SYSTEM = (
-    "You answer a viewer's question about what is on their TV, for a phone screen. Use only the context, the frame"
-    " description and the numbered sources; say so when they do not tell. Reply with JSON only, no prose:\n"
+    "You answer a viewer's question about what is on their TV, for a phone screen, the way a knowledgeable friend sitting"
+    " beside him would. The context is the moment he started speaking: what the TV showed, its position and the"
+    " transcript around it. The picture description, when there is one, shows that same moment. Use only the context,"
+    " the picture description and the numbered sources; say so when they do not tell. Reply with JSON only, no prose:\n"
     '{"spoken":"...","blocks":[...],"document":{...}}\n'
-    "spoken is what a friendly, knowledgeable person would say out loud to a friend who asked: 2 to 4 natural"
-    " sentences with a varied rhythm, warm and lively, in the language of the question. No lists, no markdown, no"
-    " citation markers, no URLs, no spelled-out symbols; write numbers and years the way they are spoken.\n"
+    "Answer the question he asked, about that moment, in the first sentence. Never open with what he is watching and never"
+    " restate the title, season, episode or position unless the question asks for them. Do not summarise the episode or"
+    " add an encyclopedia entry unless the question asks for that. Cite sources only when the answer depends on facts from"
+    " outside the screen.\n"
+    "spoken is only the answer, said out loud to a friend: 1 to 3 natural sentences, the first one answering, warm and"
+    " lively, in the language of the question. No lists, no markdown, no citation markers, no URLs, no spelled-out"
+    " symbols; write numbers and years the way they are spoken.\n"
     "Block types, in the order they should be shown (all optional):\n"
     '{"type":"text","markdown":"short paragraphs; **bold**, lists and [1] citations allowed"}\n'
     '{"type":"heading","text":"..."}\n'
@@ -179,10 +251,10 @@ WRITE_SYSTEM = (
     '{"type":"quote","text":"...","source_url":"<source url>"}\n'
     '{"type":"table","columns":["..."],"rows":[["..."]]}\n'
     'document: {"title":"...","subtitle":"one line","hero_image":"<one of the listed image urls, or the word frame>",'
-    '"markdown":"..."} is the long-form article the viewer reads on a page. {document_style} Markdown only: a short lead'
-    " paragraph, then sections with ## headings (for example What you're seeing, Background, Key facts as a table or"
-    " list, People or places involved, Why it matters, Related to watch next; use the ones that fit), [n] citations,"
-    " pictures only as ![caption](<listed image url>), never HTML.\n"
+    '"markdown":"..."} is the long-form article the viewer reads on a page, and it answers the same question first. '
+    "{document_style} Markdown only: a short lead paragraph with the answer, then ## sections only where the question"
+    " needs them (for example Key facts as a table or list, People or places involved); no episode summary and no"
+    " background unless asked. [n] citations, pictures only as ![caption](<listed image url>), never HTML.\n"
     "Rules: every fact from outside the screen context cites its source in the text as [n], where n is the position of"
     " the source in your links block, and there is one links block with the sources you cited. Use only urls from the"
     " list below, copied exactly. Never put HTML in any field. Answer in the language of the question. {style}"
@@ -248,7 +320,11 @@ def resolve_mode(question: str, mode: str) -> tuple[str, str, str]:
 
 
 def is_visual(question: str) -> bool:
-    return bool(VISUAL_RE.search(question))
+    """A question that refers to the screen: a pointing or a who/where/why word, or no subject of its own."""
+    if VISUAL_RE.search(question):
+        return True
+    subjects = [w for w in WORD_RE.findall(question.casefold()) if w not in NO_SUBJECT_WORDS]
+    return not subjects
 
 
 def normal_question(question: str) -> str:
@@ -1359,8 +1435,11 @@ class ResearchService:
         if earlier:
             context = f"{context}\n\n{earlier}"
         description = None
-        if _has_picture(state) and (not quick or is_visual(question)):
+        visual = is_visual(question)
+        if visual and _has_picture(state):
             description = await self._vision(task_id, state, question)
+        elif visual:
+            self.step(task_id, STEP_VISION, NO_FRAME_TEXT)
         queries = (
             await self._plan(task_id, user, question, context, description, quick)
             if rc.search_url
@@ -1442,7 +1521,7 @@ class ResearchService:
         try:
             jpeg = await self.frames.frame(state)
         except (FrameUnavailable, YoutubeError):
-            self.step(task_id, STEP_VISION, "No picture of the screen is available")
+            self.step(task_id, STEP_VISION, NO_FRAME_TEXT)
             return None
         self.db.execute("UPDATE research_tasks SET frame=? WHERE id=?", [jpeg, task_id])
         self.step(task_id, STEP_VISION, "Looking at the picture")
@@ -1481,7 +1560,6 @@ class ResearchService:
             {"role": "system", "content": PLAN_SYSTEM.replace("{count}", str(count))},
             {"role": "user", "content": "\n\n".join(parts)},
         ]
-        queries: list[str] = []
         try:
             raw = await self.llm.chat(
                 self.cfg.llm.summary,
@@ -1495,9 +1573,12 @@ class ResearchService:
             listed = doc.get("queries") if isinstance(doc, dict) else None
             queries = [q.strip() for q in listed or [] if isinstance(q, str) and q.strip()]
         except (LLMError, ValueError):
-            queries = []
-        queries = (queries or [question])[:count]
-        self.step(task_id, STEP_SEARCH, "Searching: " + "; ".join(queries))
+            queries = [] if is_visual(question) else [question]
+        queries = queries[:count]
+        if queries:
+            self.step(task_id, STEP_SEARCH, "Searching: " + "; ".join(queries))
+        else:
+            self.step(task_id, STEP_SEARCH, NO_SEARCH_NEEDED_TEXT)
         return queries
 
     async def _search(self, task_id: int, queries: list[str]) -> Found:
@@ -1505,6 +1586,8 @@ class ResearchService:
         found = Found()
         if not rc.search_url:
             self.step(task_id, STEP_SEARCH, NO_SEARCH_TEXT)
+            return found
+        if not queries:
             return found
         seen: set[str] = set()
         calls = [self._searx(q, category) for q in queries for category in _categories(rc)]
@@ -1898,7 +1981,9 @@ def _write_prompt(question: str, context: str, description: str | None, found: F
                 lines.append("Page text: " + source.text)
         parts.append("Sources (numbered; copy urls exactly):\n" + "\n".join(lines))
     else:
-        parts.append("Sources: none were found; answer from the context only and say so.")
+        parts.append(
+            "Sources: none; answer from the context and the picture description, and do not cite."
+        )
     if found.images:
         parts.append(
             "Images you may use (copy urls exactly):\n"

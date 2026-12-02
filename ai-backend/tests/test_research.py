@@ -79,6 +79,7 @@ class World:
         self.search_results = None
         self.no_image_search = False
         self.speech: list[dict] = []
+        self.plan_prompts: list[list[dict]] = []
         self.speech_codes: list[int] = []
         env.svc.research.speech_transport = httpx.MockTransport(self.handle_speech)
         env.svc.cfg.research.tts_enabled = True
@@ -152,8 +153,9 @@ class World:
 
     async def chat(self, task, messages, **kwargs):
         system = messages[0]["content"]
-        if system.startswith("You write web search queries"):
+        if system.startswith("You decide what web search"):
             kind = "plan"
+            self.plan_prompts.append(messages)
             reply = json.dumps({"queries": self.queries})
         elif system.startswith("You look at one frame"):
             kind = "vision"
@@ -306,7 +308,7 @@ async def test_each_mode_uses_its_configured_model(env, world):
     env.cfg.research.accurate_model = "smart-alias"
     env.cfg.research.vision_model = "eyes"
     await finished(env, (await ask(env, "be quick x"))["id"])
-    await finished(env, (await ask(env, "y z"))["id"])
+    await finished(env, (await ask(env, "who is this"))["id"])
     models = [(k, json.loads(m)) for k, m in world.calls if k != "plan"]
     assert (
         ("write", "fast-alias") in models
@@ -1130,7 +1132,7 @@ async def test_a_failing_speech_service_leaves_the_answer_and_marks_the_speech_f
 async def test_speech_is_private_to_its_user_and_the_writer_is_told_how_to_sound(env, world):
     task = (await ask(env, "quick: private"))["id"]
     await speech_ready(env, task)
-    assert "friendly, knowledgeable person" in world.last_messages[0]["content"]
+    assert "knowledgeable friend" in world.last_messages[0]["content"]
     other = anon_client(env)
     assert (await other.get(f"/v1/me/research/{task}/speech")).status_code in (401, 403)
 
@@ -1495,3 +1497,90 @@ async def test_without_a_search_address_the_answer_uses_the_screen_and_says_so(e
 
 def test_the_search_address_has_no_personal_default():
     assert ResearchConfig().search_url == ""
+
+
+@pytest.mark.parametrize(
+    "question,visual",
+    [
+        ("Who built this bridge?", True),
+        ("who is this", True),
+        ("what is he holding", True),
+        ("where is this", True),
+        ("why does the sky look red", True),
+        ("what am I seeing", True),
+        ("", True),
+        ("Bu kim?", True),
+        ("What is the capital of France?", False),
+        ("how long is the film", False),
+        ("Is Fast and Furious real?", False),
+    ],
+)
+def test_a_question_that_refers_to_the_screen_is_visual(question, visual):
+    assert research.is_visual(question) is visual
+
+
+async def test_a_screen_question_runs_vision_even_in_accurate_mode_and_a_plain_one_does_not(
+    env, world
+):
+    await with_tv(env)
+    await finished(env, (await ask(env, "who is this"))["id"])
+    assert "vision" in world.kinds()
+    world.calls.clear()
+    await finished(env, (await ask(env, "What is the capital of France?"))["id"])
+    assert "vision" not in world.kinds()
+
+
+async def test_a_screen_question_without_a_frame_says_so_and_answers_from_the_transcript(
+    env, world
+):
+    view = await finished(env, (await ask(env, "who is this"))["id"])
+    assert view["status"] == "done"
+    assert research.NO_FRAME_TEXT in [s["text"] for s in view["steps"] if s["kind"] == "vision"]
+    assert "vision" not in world.kinds()
+
+
+async def test_the_vision_description_reaches_the_writer(env, world):
+    await with_tv(env)
+    await finished(env, (await ask(env, "what is he holding"))["id"])
+    write_prompt = world.last_messages[1]["content"]
+    assert "What the picture shows:\nA suspension bridge at dusk." in write_prompt
+
+
+@pytest.mark.parametrize(
+    "question,must",
+    [
+        ("What is the capital of France?", "Position: 1:13 of 10:00"),
+        ("What is the capital of France?", "Title: A video"),
+        ("When was the bridge opened?", "Screen: player"),
+    ],
+)
+async def test_the_writer_gets_the_snapshot_at_speech_start_and_no_preamble(
+    env, world, question, must
+):
+    await with_tv(env)
+    await finished(env, (await ask(env, question))["id"])
+    system, user = world.last_messages[0]["content"], world.last_messages[1]["content"]
+    assert must in user
+    assert "You are watching" not in system and "You are watching" not in user
+    assert "Never open with what he is watching" in system
+    assert "Answer the question he asked" in system
+
+
+@pytest.mark.parametrize(
+    "question,queries,searched",
+    [
+        ("What is the capital of France?", [], False),
+        ("Who built this bridge?", [], False),
+        ("When was the bridge opened?", ["bridge opening year"], True),
+    ],
+)
+async def test_the_planner_searches_only_what_the_question_needs(
+    env, world, question, queries, searched
+):
+    await with_tv(env)
+    world.queries = queries
+    await finished(env, (await ask(env, question))["id"])
+    plan = world.plan_prompts[-1]
+    assert "Do not search for the title, season or episode" in plan[0]["content"]
+    assert ("/search" in " ".join(world.requests)) is searched
+    assert not any("wikipedia" in r.lower() for r in world.requests)

@@ -1620,8 +1620,10 @@ All routes take a user token or browser session (a state-changing call from a se
   `{"type":"links","items":[{"title","url","site","snippet"}]}` (the sources, numbered; at most one block), `{"type":"video","youtube_id","start_s","title"}`,
   `{"type":"timeline","items":[{"t","label"}]}`, `{"type":"quote","text","source_url"}`, `{"type":"table","columns","rows"}`.
   Clients render text as text (never as markup) and open `video` as a YouTube link.
-- Pipeline: context (screen state, transcript lines within `transcript_window_s` of the position, film name); vision (the frame from
-  `ScreenFrames`, accurate mode or a question like "who is this"); plan (1 query quick, up to `accurate_queries` 4); search (SearXNG
+- Pipeline: context (the screen state at speech start, transcript lines within `transcript_window_s` of the position, film name); vision (the frame from
+  `ScreenFrames`, for any question that refers to the screen: who/what/where/why words, "this/he/they", or no subject of its own, in any mode; no frame
+  adds a step saying so and the answer uses the transcript); plan (the planner searches only what the answer needs from outside the screen: no default
+  search for the title, season or episode; an empty list means no search step; up to `accurate_queries` 4 in accurate mode, 1 quick); search (SearXNG
   `format=json`, categories `general` and `images`); read (accurate: the top `read_pages` 3, main text by stdlib HTML parsing, `page_max_chars`);
   write (one model call returning `{"spoken","blocks"}`). The answer is validated: known block types and keys only, every links `url` must be a
   source that was found, every image `url` a listed image, every `[n]` must exist, a links block is required when sources were found. One repair
@@ -1634,6 +1636,18 @@ All routes take a user token or browser session (a state-changing call from a se
 - Page bridge for the native shell (all optional): `window.UtubotNative` `speak(text)`, `stopSpeaking()`, `startVoice()`, `voiceState()`; the shell
   calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
   The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
+
+### Phone research: the answer to the moment (addendum, 2026-12-02, UTB-669)
+
+- Writer: the first sentence answers the question asked, about the moment speech started (the screen snapshot, its position, the transcript
+  around it, the picture description). It never opens with what is playing and never restates title, season, episode or position unless asked;
+  no episode summary or encyclopedia entry unless asked; citations only for facts from outside the screen. `spoken` is 1 to 3 sentences.
+- Planner: searches only what the answer needs from outside the screen; no default search for the title, season or episode. A planner that
+  returns no queries means no search step (`No web search is needed for this question`); a planner failure searches the question, unless it
+  refers to the screen.
+- Vision: runs for every question that refers to the screen (`is_visual`), in any mode. Without a frame the vision step says so and the writer
+  answers from the transcript and the screen details.
+- Clients: no wire change; the phone page shows the steps as before. The browser extension has no phone research (n/a).
 
 ### Phone research: documents, sessions, server speech (addendum, 2026-12-02)
 

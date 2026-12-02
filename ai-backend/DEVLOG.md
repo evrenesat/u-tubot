@@ -1,3 +1,11 @@
+## 2026-12-02 (UTB-669: research answers the question about the moment)
+
+- Writer prompt: the first sentence answers the question at speech start; no "You are watching", no episode summary or encyclopedia entry unless asked; `spoken` is 1 to 3 sentences.
+- Planner: no default search for the title or episode; no queries means no search step. A planner failure searches the question unless it refers to the screen.
+- Vision: any screen-referring question runs it in every mode (`is_visual`: who/this/he/why/no subject); without a frame a step says so.
+- Tests: table-driven `is_visual`, the prompt contents, the planner's search need, vision on/off, no-frame step.
+- Not done here: live check against the local engines (no engines reachable from this checkout).
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
