@@ -1,0 +1,85 @@
+package dev.utubot.phone.update
+
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import okio.Buffer
+import java.io.IOException
+import java.security.MessageDigest
+
+class UpdateDownloaderTest {
+    @get:Rule val folder = TemporaryFolder()
+    private lateinit var server: MockWebServer
+    private val payload = "not really an apk, just bytes".toByteArray()
+    private val hash = MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    private fun feed(sha: String = hash, size: Long = payload.size.toLong()) =
+        UpdateFeed(12, "0.3.9", "utubot-phone-0.3.9.apk", sha, size)
+
+    private fun base() = server.url("/").toString().toHttpUrl()
+
+    @Test
+    fun matchingDownloadIsKeptAndOlderFilesRemoved() {
+        val dir = folder.newFolder("updates")
+        java.io.File(dir, "utubot-phone-0.3.7.apk").writeText("old")
+        server.enqueue(MockResponse().setBody(Buffer().write(payload)))
+        val file = UpdateDownloader(OkHttpClient()).download(base(), feed(), dir) {}
+        assertArrayEquals(payload, file.readBytes())
+        assertEquals(listOf("utubot-phone-0.3.9.apk"), dir.list()!!.toList())
+        assertEquals("/app/utubot-phone-0.3.9.apk", server.takeRequest().path)
+    }
+
+    @Test
+    fun shaMismatchIsRejectedAndTheFileDeleted() {
+        val dir = folder.newFolder("updates")
+        server.enqueue(MockResponse().setBody(Buffer().write(payload)))
+        val wrong = feed(sha = "0".repeat(64))
+        assertThrows(IOException::class.java) { UpdateDownloader(OkHttpClient()).download(base(), wrong, dir) {} }
+        assertTrue(dir.list().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun sizeMismatchIsRejectedAndTheFileDeleted() {
+        val dir = folder.newFolder("updates")
+        server.enqueue(MockResponse().setBody(Buffer().write(payload)))
+        assertThrows(IOException::class.java) { UpdateDownloader(OkHttpClient()).download(base(), feed(size = 5L), dir) {} }
+        assertTrue(dir.list().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun cachedFileIsReusedOnlyWhenItMatches() {
+        val dir = folder.newFolder("updates")
+        java.io.File(dir, "utubot-phone-0.3.9.apk").writeBytes(payload)
+        assertTrue(UpdateDownloader(OkHttpClient()).cached(dir, feed()) != null)
+        assertFalse(UpdateDownloader(OkHttpClient()).cached(dir, feed(sha = "0".repeat(64))) != null)
+    }
+
+    @Test
+    fun verifyNamesTheReason() {
+        val file = folder.newFile("x.apk").apply { writeBytes(payload) }
+        assertEquals(null, UpdateDownloader.verify(file, feed()))
+        assertEquals("download size does not match the feed", UpdateDownloader.verify(file, feed(size = 3L)))
+    }
+}

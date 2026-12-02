@@ -1,0 +1,47 @@
+package dev.utubot.phone.update
+
+import androidx.work.NetworkType
+import dev.utubot.phone.voice.VoiceState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UpdatePolicyTest {
+    private val feed = UpdateFeed(12, "0.3.9", "utubot-phone-0.3.9.apk", "a".repeat(64), 10L)
+
+    @Test
+    fun busyStatesDeferTheInstall() {
+        assertTrue(loopBusy(VoiceState.Recording))
+        assertTrue(loopBusy(VoiceState.Transcribing))
+        assertTrue(loopBusy(VoiceState.Asking))
+        assertTrue(loopBusy(VoiceState.Speaking))
+        assertFalse(loopBusy(VoiceState.Idle))
+        assertFalse(loopBusy(VoiceState.Listening))
+    }
+
+    @Test
+    fun installWaitsForIdleLoopAndThirtySecondsInBackground() {
+        assertFalse(canInstallNow(loopBusy = true, backgroundMs = 60_000L))
+        assertFalse(canInstallNow(loopBusy = false, backgroundMs = 29_999L))
+        assertTrue(canInstallNow(loopBusy = false, backgroundMs = 30_000L))
+    }
+
+    @Test
+    fun retryIsTenMinutesLater() {
+        assertEquals(10 * 60_000L, INSTALL_RETRY_MS)
+    }
+
+    @Test
+    fun wifiSettingChoosesTheNetworkConstraint() {
+        assertEquals(NetworkType.UNMETERED, networkFor(wifiOnly = true))
+        assertEquals(NetworkType.CONNECTED, networkFor(wifiOnly = false))
+    }
+
+    @Test
+    fun notifiesOncePerVersion() {
+        assertTrue(shouldNotify(notifiedCode = 11, feed = feed))
+        assertFalse(shouldNotify(notifiedCode = 12, feed = feed))
+        assertFalse(shouldNotify(notifiedCode = 13, feed = feed))
+    }
+}

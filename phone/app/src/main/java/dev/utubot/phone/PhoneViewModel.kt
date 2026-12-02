@@ -14,6 +14,8 @@ import dev.utubot.phone.qr.readQrFromImage
 import dev.utubot.phone.state.PhoneModel
 import dev.utubot.phone.state.PhoneUi
 import dev.utubot.phone.state.errorLine
+import dev.utubot.phone.update.UpdateHub
+import dev.utubot.phone.update.UpdateScheduler
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceService
 import dev.utubot.phone.voice.VoiceSettings
@@ -35,6 +37,7 @@ import kotlinx.coroutines.withContext
 class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private val pairingStore = PairingStore(application)
     private val askStore = AskStore(application)
+    private val voiceStore = VoiceSettingsStore(application)
     private val model = PhoneModel(viewModelScope, { UtubotApi(it.baseUrl(), it.token) })
 
     val ui: StateFlow<PhoneUi> = model.ui
@@ -53,6 +56,11 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             model.setAsks(askStore.asks.first())
             model.ui.map { it.asks }.distinctUntilChanged().collect { askStore.save(it) }
+        }
+        viewModelScope.launch {
+            val wifi = voiceStore.settings.first().wifiOnly
+            UpdateScheduler.schedulePeriodic(getApplication(), wifi)
+            UpdateScheduler.scheduleFirstCheck(getApplication())
         }
         viewModelScope.launch {
             val saved = pairingStore.pairing.first()
@@ -120,15 +128,25 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private val voiceStore = VoiceSettingsStore(application)
     val voiceSettings: StateFlow<VoiceSettings> = voiceStore.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, VoiceSettings())
     val voice: StateFlow<VoiceStatus> = VoiceHub.status
     val voiceError: StateFlow<String?> = VoiceHub.error
 
     fun saveVoiceSettings(value: VoiceSettings) {
-        viewModelScope.launch { voiceStore.save(value) }
+        viewModelScope.launch {
+            voiceStore.save(value)
+            UpdateScheduler.schedulePeriodic(getApplication(), value.wifiOnly)
+        }
     }
+
+    fun checkUpdates() = UpdateScheduler.checkNow(getApplication())
+
+    fun installUpdate() = UpdateScheduler.checkNow(getApplication(), installNow = true)
+
+    fun backgrounded() = UpdateHub.backgrounded(System.currentTimeMillis())
+
+    fun foregrounded() = UpdateHub.foregrounded()
 
     fun startListening() = VoiceService.start(getApplication())
 

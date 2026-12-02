@@ -27,6 +27,14 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".update.UpdateActionReceiver"
+            android:exported="false" />
+
         <service
             android:name=".voice.VoiceService"
             android:exported="false"

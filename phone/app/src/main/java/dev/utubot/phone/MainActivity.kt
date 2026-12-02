@@ -67,6 +67,8 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
             when (event) {
                 Lifecycle.Event.ON_RESUME -> vm.resume()
                 Lifecycle.Event.ON_PAUSE -> vm.pause()
+                Lifecycle.Event.ON_START -> vm.foregrounded()
+                Lifecycle.Event.ON_STOP -> vm.backgrounded()
                 else -> Unit
             }
         }
@@ -109,6 +111,8 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                         onSave = vm::saveVoiceSettings,
                         onForget = { showSettings = false; vm.forget() },
                         onBack = { showSettings = false },
+                        onCheckUpdates = vm::checkUpdates,
+                        onInstallUpdate = vm::installUpdate,
                     )
                 }
             }
