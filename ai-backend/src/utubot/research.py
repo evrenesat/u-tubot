@@ -159,6 +159,11 @@ VISION_SYSTEM = (
     " shown, readable text, the setting, anything that names it. Be factual and short (at most 6 sentences). Say"
     " 'unknown' for what the picture does not show."
 )
+NO_PICTURE_SAID = "i could not get the picture from the film"
+FILM_NO_PICTURE = (
+    "The picture of the film at the moment the viewer spoke could not be taken. Do not describe, name or guess who is"
+    " shown. The spoken answer must say in one plain sentence: I could not get the picture from the film."
+)
 WRITE_SYSTEM = (
     "You answer a viewer's question about what is on their TV, for a phone screen. Use only the context, the frame"
     " description and the numbered sources; say so when they do not tell. Reply with JSON only, no prose:\n"
@@ -1102,6 +1107,27 @@ class ResearchService:
             " (SELECT session_id FROM research_tasks WHERE session_id IS NOT NULL)"
         )
 
+    def prune_frames(self) -> int:
+        """Clears the stored picture of tasks older than `[research] frame_keep_days`; the answer stays. Returns the rows cleared."""
+        cutoff = self.clock() - self.cfg.research.frame_keep_days * SECONDS_PER_DAY
+        rows = self.db.all(
+            "SELECT id FROM research_tasks WHERE created_at<? AND frame IS NOT NULL", [cutoff]
+        )
+        if rows:
+            self.db.execute(
+                "UPDATE research_tasks SET frame=NULL WHERE created_at<? AND frame IS NOT NULL",
+                [cutoff],
+            )
+        return len(rows)
+
+    async def prune_frames_loop(self) -> None:
+        while True:
+            try:
+                self.prune_frames()
+            except Exception:
+                log.exception("the research frames could not be pruned")
+            await asyncio.sleep(SECONDS_PER_DAY)
+
     def start(self) -> None:
         if self._queue is not None:
             return
@@ -1440,8 +1466,13 @@ class ResearchService:
     async def _vision(self, task_id: int, state: dict[str, Any], question: str) -> str | None:
         rc = self.cfg.research
         try:
-            jpeg = await self.frames.frame(state)
+            jpeg = await self.frames.frame(state, exact=True)
         except (FrameUnavailable, YoutubeError):
+            if (state.get("screen") or "") == "film" and (state.get("film") or {}).get(
+                "stream_url"
+            ):
+                self.step(task_id, STEP_VISION, "The picture of the film could not be taken")
+                return FILM_NO_PICTURE
             self.step(task_id, STEP_VISION, "No picture of the screen is available")
             return None
         self.db.execute("UPDATE research_tasks SET frame=? WHERE id=?", [jpeg, task_id])
@@ -1704,6 +1735,9 @@ class ResearchService:
                 answer, problems = None, ["the reply was not valid JSON"]
             except (TypeError, AttributeError, KeyError):
                 answer, problems = None, ["the reply had the wrong shape"]
+            if answer is not None and description == FILM_NO_PICTURE:
+                if NO_PICTURE_SAID not in str(answer.get("spoken", "")).casefold():
+                    answer, problems = None, ["say: I could not get the picture from the film"]
             if answer is not None:
                 return answer
             if attempt == 0:
