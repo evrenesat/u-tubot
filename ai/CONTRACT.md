@@ -1556,7 +1556,8 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
 - `GET /v1/me/screen/frame?device=` -> a JPEG of what is on screen, `Cache-Control: max-age=5`:
   - `player` with a `video_id`: the stream address through yt-dlp (`YoutubeGate.run`, class `media`, paced like every YouTube request),
     one frame at `position_s` rounded down to 5 s, scaled to `[screens] frame_width` (1280) px by ffmpeg.
-  - `film` with a `stream_url`: one frame at `position_s` rounded down to 5 s, taken by ffmpeg that SEEKS the film over HTTP range
+  - `film` with a `stream_url`: one frame at `position_s` rounded down to 5 s (a research question on a film takes it at the exact
+    position instead: see "Film frames at the exact onset" below), taken by ffmpeg that SEEKS the film over HTTP range
     requests and never downloads it. The server starts a loopback proxy (`FilmSeekProxy`, `127.0.0.1`, a random path per grab);
     ffmpeg reads `-ss <position>` from it. Each range ffmpeg asks for is one request of the film download's guarded client (the
     address pinned, every redirect hop checked, the host rule `[cuts.watched] film_stream_hosts`, the public-address rule otherwise).
@@ -1566,7 +1567,7 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
     `[screens] frame_max_bytes` (8 MiB). The frame is cached per film (its `film.id`, or the address when the id is missing, so a
     re-signed address of the same film shares it) and 5 s bucket. One frame is given up after `frame_total_timeout_s` (180 s).
     A seek that fails, a missing ffmpeg, a refused origin or a frame over the cap: 404 `the frame could not be grabbed`; the research
-    vision step then says `No picture of the screen is available`.
+    vision step then says `The picture of the film could not be taken` for a film (see below) and `No picture of the screen is available` otherwise.
   - any other screen with a `focused.video_id`: that card's YouTube thumbnail.
   - anything else, or a frame that cannot be grabbed: 404 with a fixed reason. Offline: 404.
   Frames are cached by source and position bucket, least recently used first, in at most `frame_cache_mb` (64) MB; a hit runs no
@@ -1660,6 +1661,13 @@ All routes take a user token or browser session (a state-changing call from a se
   `{"type":"links","items":[{"title","url","site","snippet"}]}` (the sources, numbered; at most one block), `{"type":"video","youtube_id","start_s","title"}`,
   `{"type":"timeline","items":[{"t","label"}]}`, `{"type":"quote","text","source_url"}`, `{"type":"table","columns","rows"}`.
   Clients render text as text (never as markup) and open `video` as a YouTube link.
+- Film frames at the exact onset (UTB-736): a research question on a `film` screen takes its frame at the exact playback position of
+  the onset (`_onset`, the moment the user started speaking), not rounded to `frame_position_step_s`. The cache key of such a frame is
+  the film and the 0.5 s bucket of the position (`@exact<bucket>`), so it never shares an entry with the rounded watch-along frame.
+  When that frame cannot be taken (no ffmpeg, an origin that ignores ranges, a timeout), `research_tasks.frame` stays empty, the vision
+  step says so, and the writer is told the picture is missing: its spoken answer must contain the sentence "I could not get the picture
+  from the film." and must not name or guess the person shown (a reply without it gets one repair call). Frames are kept for
+  `[research] frame_keep_days` (7): a daily job sets `research_tasks.frame` to NULL for tasks created before that; the answer stays.
 - Pipeline: context (screen state, transcript lines within `transcript_window_s` of the position, film name); vision (the frame from
   `ScreenFrames`, accurate mode or a question like "who is this"); plan (1 query quick, up to `accurate_queries` 4); search (SearXNG
   `format=json`, categories `general` and `images`); read (accurate: the top `read_pages` 3, main text by stdlib HTML parsing, `page_max_chars`);
