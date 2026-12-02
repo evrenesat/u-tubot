@@ -302,6 +302,9 @@ max_tokens = 2000
 # engine_s_per_hour = 600          # engine time per viewer and hour; pre-watch stops first, then pictures, then remarks (questions always pass)
 # glance_frame_s = 30              # one picture about every this many seconds of watching
 # cooldown_s = 90                  # default pause between two remarks (a persona's own value wins)
+# gap_tolerance_s = 20.0          # no remark while the playhead is this far past the last line heard (no transcript: no remark)
+# gap_wait_s = 4.0                # a quiet gap is looked for this long; none: the persona's no_gap_mode (speak or text)
+# reload_notice_s = 300.0         # "Updated to vN" stays on the page this long after a persona changed mid-watch
 # live_ttft_ms = 4000              # automatic strategy: live only when the talker answers within this on a warm prefix
 # busy_queue_ms = 8000             # a longer queue wait, or a busy answer, pauses background work for busy_pause_s
 # [watchalong.roles]               # model aliases, local engines only; a bare name runs on `provider`
