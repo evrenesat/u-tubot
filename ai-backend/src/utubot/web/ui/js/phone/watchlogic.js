@@ -141,7 +141,18 @@ export function reloadNotice(session) {
 }
 
 export function heardText(session) {
-  return session.heard ? session.heard.text : "";
+  if (!session.heard) return "";
+  return session.heard.line || session.heard.text || "";
+}
+
+export function rulesText(session) {
+  const persona = session.persona || {};
+  const rules = persona.rules || {};
+  const parts = [];
+  if (persona.language) parts.push("Remarks in " + persona.language);
+  if (rules.threshold) parts.push(rules.threshold);
+  if (rules.gap) parts.push(rules.gap);
+  return parts.join(" · ");
 }
 
 export const NO_GAP_MODES = [

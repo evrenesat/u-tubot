@@ -98,3 +98,50 @@ async def test_a_quiet_gap_within_the_wait_is_used_before_no_gap_mode_applies(en
     remarks = [i for i in items if i["kind"] == "remark"]
     assert remarks and all(i["drop_reason"] != "no_gap_text" for i in remarks)
     assert [i["state"] for i in remarks] == ["released"]
+
+
+def test_the_status_line_names_the_source_language_and_how_far_the_transcript_reaches():
+    from utubot.watchalong.hearing import heard_kind, heard_line
+
+    assert heard_line(*heard_kind("youtube_captions", "auto", None), "tr", None) == (
+        "Hearing the video: captions (Turkish, automatic)"
+    )
+    assert heard_line(*heard_kind("youtube_captions", "manual", None), "en", None) == (
+        "Hearing the video: captions (English, manual)"
+    )
+    assert heard_line(*heard_kind("youtube_captions", "auto", "client"), "tr", None) == (
+        "Hearing the video: captions from the TV (Turkish, automatic)"
+    )
+    assert heard_line(*heard_kind("asr", None, None), "tr", 750.0) == (
+        "Listening to the video: transcribed until 12:30 (Turkish, speech to text)"
+    )
+
+
+def test_catching_up_says_how_far_the_transcript_reaches_and_that_it_is_quiet():
+    from utubot.watchalong.hearing import catching_up_line
+
+    assert catching_up_line(2460.0, 2590.0) == (
+        "Catching up: transcribed until 41:00, you are at 43:10. Quiet until then."
+    )
+
+
+def test_the_threshold_and_the_gap_are_in_words_from_the_gate_values():
+    from utubot.watchalong.hearing import gap_words, threshold_words
+
+    assert threshold_words(0.4) == "remarks need interest 0.40 or more"
+    assert gap_words(89.6) == "at most one remark every 90 s of video"
+    assert gap_words(0) == "no pause needed between remarks"
+
+
+async def test_the_view_carries_the_transcript_line_the_persona_version_and_the_rules(env, stage):
+    captions(env, VIDEO, talk(0, 80, step=6, length=2))
+    stage.script.replies["decision"] = [HIGH]
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(16)
+    view = (await env.client.get("/v1/me/watch")).json()["session"]
+    assert view["heard"]["line"] == "Hearing the video: captions from the TV (English, automatic)"
+    assert view["persona"]["version"] >= 1
+    assert view["persona"]["language"] == "English"
+    assert view["persona"]["rules"]["threshold"].startswith("remarks need interest ")
+    assert view["persona"]["rules"]["gap"].startswith("at most one remark every ")
