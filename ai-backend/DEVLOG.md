@@ -1,3 +1,10 @@
+## 2026-12-02 (UTB-680: plan, all configuration through one registry and an MCP server)
+
+- Plan only, no code: `ai/MCP_CONFIG_PLAN.md` (inventory of 42 schema keys, 721 config leaves, the app settings, layers, audit,
+  undo, tiers, MCP auth, phases 1 to 4 and the 9 manual changes of 2 December as acceptance). `ai/WATCH_ALONG_PLAN.md` sections 8
+  and 9 now point there; `dev_request` and the self-modification wording are removed. `ai/CONTRACT.md` has a pointer section.
+- Config counts are the leaf fields of `Config` (721, 32 top-level sections), generated from the pydantic models, not hand counted.
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
