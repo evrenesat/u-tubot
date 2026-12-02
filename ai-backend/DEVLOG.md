@@ -55,6 +55,15 @@
 - Phone: the Settings window starts at its first tick; the log line reads the live detector gain; the mic source reset is its own write (a failed write is logged, the listening goes on); "Back" replaces "Back without saving" (the sliders save as they move).
 - Refactors with tests: `honouredSource` (fallback and VoiceRecognition failure), `applySliders`, `levelsLogLine`; `theDetectorGainLeavesTheCapturedFrameAndTheRecorderRaw` now runs the recorder on the same frame.
 
+## 2026-12-02 (UTB-701: status line: what has been heard, persona version, remark language)
+
+- Session view: `heard.line` (the transcript's source, language and how far it reaches, from the cached transcript row) reads
+  `Catching up` while the playhead is past the heard point; `persona.language` (name), `persona.rules` (threshold and gap in words, the same gate values).
+- `hearing.py`: `heard_kind`, `heard_line`, `catching_up_line`, `threshold_words`, `gap_words`, `language_name` (the language table of `captions/asr.py`).
+- Page: `heardText` prefers the server's line; `rulesText` prints the remark language and the rules under the status line.
+- Tests: `tests/test_wa_hearing.py` (every line, the view fields); `tests/js/watchalong.test.mjs` (`rulesText`, the line preference). Full suite 2472 passed.
+- Not yet: the sources of tasks 2 to 4 (server caption request, speech to text pieces, the relay). The line shows what the cache holds today.
+
 ## 2026-12-02 (UTB-709: review fixes on wake word diagnostics)
 
 - Phone: sliders apply live to the running detector and are saved on release (the Settings line reacts while dragged). The best score on the Settings line is held for 3 s; with the wake word off it shows "Wake word off" and the 5 s log is skipped. The 5 s log names the source that opened (a refused source falls back to VoiceRecognition and the stored value is reset). A settings change made while the model loads is applied when the detector is ready.

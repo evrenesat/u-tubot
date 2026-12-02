@@ -7,6 +7,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..captions.asr import LANGUAGE_NAMES
+from ..transcripts import CAPTION_MANUAL, ORIGIN_CLIENT, SOURCE_ASR
+
 HEARD_NONE = "none"
 HEARD_WAITING = "waiting"
 HEARD_PARTIAL = "partial"
@@ -123,3 +126,52 @@ def gate_text(reason: str | None) -> str:
     if reason is None:
         return ""
     return GATE_TEXT.get(reason, reason)
+
+
+HEARD_CAPTIONS = "captions"
+HEARD_SPEECH = "speech"
+HEARD_TV = "tv"
+
+
+def heard_kind(source: str, caption_kind: str | None, origin: str | None) -> tuple[str, str]:
+    """(how the transcript was made, which captions) of a cached transcript, from its stored fields."""
+    if source == SOURCE_ASR:
+        return HEARD_SPEECH, ""
+    which = "manual" if caption_kind == CAPTION_MANUAL else "automatic"
+    if origin == ORIGIN_CLIENT:
+        return HEARD_TV, which
+    return HEARD_CAPTIONS, which
+
+
+def language_name(code: str | None) -> str:
+    if not code:
+        return "unknown language"
+    base = code.split("-")[0].lower()
+    return LANGUAGE_NAMES.get(base, base)
+
+
+def heard_line(kind: str, which: str, language: str | None, until_s: float | None) -> str:
+    """The status line of 2.4 for a transcript the playhead is inside: what is heard, in which language."""
+    lang = language_name(language)
+    if kind == HEARD_SPEECH:
+        return f"Listening to the video: transcribed until {clock_short(until_s or 0)} ({lang}, speech to text)"
+    if kind == HEARD_TV:
+        return f"Hearing the video: captions from the TV ({lang}, {which})"
+    return f"Hearing the video: captions ({lang}, {which})"
+
+
+def catching_up_line(until_s: float, position_s: float) -> str:
+    return (
+        f"Catching up: transcribed until {clock_short(until_s)}, you are at {clock_short(position_s)}. "
+        "Quiet until then."
+    )
+
+
+def threshold_words(threshold: float) -> str:
+    return f"remarks need interest {threshold:.2f} or more"
+
+
+def gap_words(cooldown_s: float) -> str:
+    if cooldown_s <= 0:
+        return "no pause needed between remarks"
+    return f"at most one remark every {round(cooldown_s)} s of video"

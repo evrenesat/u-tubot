@@ -14,6 +14,7 @@ import {
   dropText,
   heardText,
   gateText,
+  rulesText,
   NO_GAP_MODES,
   personaHeader,
   reloadNotice,
@@ -431,6 +432,14 @@ test("the persona header carries the version, and a reload notice shows the new 
   assert.equal(personaHeader(session), "Mira v2");
   assert.equal(reloadNotice(session), "Updated to v3");
   assert.equal(reloadNotice({ persona: { name: "Mira", version: 2 } }), "");
+});
+
+test("the status line prefers the server's heard line and the rules read in words", () => {
+  const session = { heard: { state: "ready", text: "Heard up to 00:25", line: "Hearing the video: captions (Turkish, automatic)" }, persona: { language: "Turkish", rules: { threshold: "remarks need interest 0.40 or more", gap: "at most one remark every 90 s of video" } } };
+  assert.equal(heardText(session), "Hearing the video: captions (Turkish, automatic)");
+  assert.equal(heardText({ heard: { text: "Heard up to 00:25" } }), "Heard up to 00:25");
+  assert.equal(rulesText(session), "Remarks in Turkish · remarks need interest 0.40 or more · at most one remark every 90 s of video");
+  assert.equal(rulesText({ persona: {} }), "");
 });
 
 test("the heard line is the server's text, and the no-gap drop reads as shown as text", () => {

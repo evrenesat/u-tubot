@@ -41,11 +41,18 @@ from .hearing import (
     DROP_NO_GAP_TEXT,
     DROP_QUIET,
     HEARD_NONE,
+    HEARD_PARTIAL,
     HEARD_READY,
     REASON_NO_TRANSCRIPT,
     Heard,
+    catching_up_line,
+    gap_words,
     gate_text,
+    heard_kind,
+    heard_line,
     heard_state,
+    language_name,
+    threshold_words,
 )
 from .prefix import BOUNDARY, LOG_HEADER, Prefix
 from .probe import choose_strategy
@@ -1301,6 +1308,29 @@ class WatchSession:
             return None
         return f"Updated to v{self.persona_version}"
 
+    def rules_view(self) -> dict[str, str]:
+        """How often the persona talks, in words: the same threshold and gap the gate uses."""
+        p = self.persona
+        bar = threshold(
+            p["talkativeness"],
+            self.talk_delta,
+            self.bias,
+            self.wa.threshold_high,
+            self.wa.threshold_low,
+        )
+        return {"threshold": threshold_words(bar), "gap": gap_words(float(p["cooldown_s"]))}
+
+    def heard_status(self) -> str:
+        """The 2.4 status line: what is heard, from the cached transcript and the playhead."""
+        found = self.d.transcripts.cached(self.video_id) if self.video_id else None
+        until = self.heard.heard_until_s
+        if found is None or until is None:
+            return self.heard.text
+        if self.heard.state == HEARD_PARTIAL:
+            return catching_up_line(until, self.position_s)
+        kind, which = heard_kind(found.source, found.caption_kind, found.origin)
+        return heard_line(kind, which, found.lang, until)
+
     def view(self) -> dict[str, Any]:
         budget = self.d.budget.state(self.user)
         job = (
@@ -1317,6 +1347,8 @@ class WatchSession:
                 "name": self.persona["name"],
                 "version": self.persona_version,
                 "notice": self.reload_notice(),
+                "language": language_name(self.persona["language"]),
+                "rules": self.rules_view(),
             },
             "heard": {
                 "state": self.heard.state,
@@ -1324,6 +1356,7 @@ class WatchSession:
                 "reason": self.heard.reason,
                 "text": self.heard.text,
                 "gate_text": gate_text(self.gate_reason),
+                "line": self.heard_status(),
             },
             "video": {
                 "id": self.video_id,

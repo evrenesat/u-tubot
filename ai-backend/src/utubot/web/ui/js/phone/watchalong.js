@@ -30,6 +30,7 @@ import {
   percentText,
   gateText,
   heardText,
+  rulesText,
   NO_GAP_MODES,
   noGapLabel,
   personaFromForm,
@@ -532,6 +533,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
       reloadNotice(s) ? h("p", { class: "muted small", text: reloadNotice(s) }) : null,
       heardText(s) ? h("p", { class: "muted small", text: heardText(s) }) : null,
       gateText(s) ? h("p", { class: "muted small", text: gateText(s) }) : null,
+      rulesText(s) ? h("p", { class: "muted small", text: rulesText(s) }) : null,
       h(
         "div",
         { class: "wa-controls" },

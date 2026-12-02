@@ -1868,6 +1868,11 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
   `nothing_new`, `budget`, `busy`. A text remark has `drop_reason` `no_gap_text`; a waiting remark `late`, a held one `below_threshold`.
   Persona version changes take effect at the next tick and the view shows `persona.notice` (`Updated to vN`) for `watchalong.reload_notice_s`
   (300 s), then the page drops it.
+- **Status line (UTB-701).** `heard.line` is the 2.4 line from the cached transcript: `Hearing the video: captions (Turkish, automatic)`,
+  `Hearing the video: captions from the TV (...)` (client upload), `Listening to the video: transcribed until 12:30 (Turkish, speech to text)`,
+  and `Catching up: transcribed until 41:00, you are at 43:10. Quiet until then.` when the playhead is past the heard point. `heard.text`
+  stays the short reason text. `persona.language` is the language name; `persona.rules` {`threshold`, `gap`} are the gate's threshold and
+  gap in words (`remarks need interest 0.40 or more`, `at most one remark every 90 s of video`). The page prints both under the status line.
 - **Remarks.** Gate (quiet, paused, cooldown, interval, nothing new, budget, busy) then one talker decision `{"interest","say","note",
   "research","fact_check"}` (one repair). It speaks when `interest >= threshold`, linear from 0.95 (talkativeness 0) to 0.35 (100), moved by
   More/Less (15 each) and by `bad`/`late` feedback. A weaker remark is stored `dropped` (shown under "Held back"). A remark is placed in a
