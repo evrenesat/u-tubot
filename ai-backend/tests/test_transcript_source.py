@@ -119,12 +119,13 @@ class Archive:
 
 
 @pytest.fixture
-def world(tmp_path):
+def world(tmp_path, monkeypatch):
     cfg = Config()
     cfg.server.data_dir = str(tmp_path / "data")
     cfg.youtube.min_interval_s = 0.0
     cfg.youtube.jitter_s = 0.0
     clock = Clock()
+    monkeypatch.setattr("utubot.transcripts.time.time", clock)
     db = Database(":memory:")
     fetcher = CountingFetcher()
     gate = YoutubeGate(cfg.youtube, db, clock)
@@ -175,7 +176,7 @@ async def test_no_captions_go_to_speech_to_text_in_the_background_with_the_watch
     assert world.fetcher.calls == [VID]
     [req] = world.transcription.requests
     assert req["trigger"] == TRIGGER == {"kind": "watchalong"}
-    assert req["user"] == "owner" and req["force"] is True
+    assert req["user"] == "owner" and req["force"] is False
     row = world.db.one("SELECT * FROM transcript_requests WHERE video_id=?", [VID])
     assert row["state"] == STATE_TRANSCRIBING and row["source"] == SOURCE_DOWNLOAD
 
@@ -207,11 +208,12 @@ async def test_a_delayed_caption_request_is_not_repeated_before_its_retry_time(w
     assert world.sources.row(VID)["captions_next_at"] == pytest.approx(
         world.clock.t + world.cfg.watchalong.transcript_retry_s
     )
-    world.transcription.jobs.job = None
     world.clock.t += world.cfg.watchalong.transcript_retry_s - 1
+    world.transcription.jobs.job = None
     await world.sources.ensure(VID, "owner")
     assert world.fetcher.calls == [VID]
     world.clock.t += 2
+    world.transcription.jobs.job = None
     await world.sources.ensure(VID, "owner")
     assert world.fetcher.calls == [VID, VID]
 
@@ -223,11 +225,12 @@ async def test_a_no_captions_video_is_not_asked_again_before_the_no_captions_ttl
     assert world.sources.row(VID)["captions_next_at"] == pytest.approx(
         world.clock.t + world.cfg.transcripts.no_captions_ttl_s
     )
-    world.transcription.jobs.job = None
     world.clock.t += world.cfg.transcripts.no_captions_ttl_s - 1
+    world.transcription.jobs.job = None
     await world.sources.ensure(VID, "owner")
     assert world.fetcher.calls == [VID]
     world.clock.t += 2
+    world.transcription.jobs.job = None
     await world.sources.ensure(VID, "owner")
     assert world.fetcher.calls == [VID, VID]
 
@@ -236,12 +239,12 @@ async def test_a_captions_without_timings_are_not_asked_again_before_the_no_capt
     world.fetcher.text_only = True
     await world.sources.ensure(VID, "owner")
     assert world.fetcher.calls == [VID]
-    assert world.sources.row(VID)["captions_next_at"] == pytest.approx(
-        world.clock.t + world.cfg.transcripts.no_captions_ttl_s
-    )
+    first = world.sources.row(VID)["captions_next_at"]
+    assert first == pytest.approx(world.clock.t + world.cfg.transcripts.no_captions_ttl_s)
     world.transcription.jobs.job = None
     world.clock.t += world.cfg.transcripts.no_captions_ttl_s - 1
     await world.sources.ensure(VID, "owner")
+    assert world.sources.row(VID)["captions_next_at"] == first
     assert world.fetcher.calls == [VID]
 
 
@@ -256,6 +259,7 @@ async def test_a_private_video_asks_once_and_then_waits_out_the_hold(world):
     await world.sources.ensure(VID, "owner")
     assert world.fetcher.calls == [VID]
     world.clock.t += world.cfg.transcripts.video_failure_ttl_s + 1
+    world.transcription.jobs.job = None
     await world.sources.ensure(VID, "owner")
     assert world.fetcher.calls == [VID, VID]
 
