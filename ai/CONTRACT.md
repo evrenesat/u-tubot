@@ -1621,8 +1621,7 @@ All routes take a user token or browser session (a state-changing call from a se
   `{"type":"timeline","items":[{"t","label"}]}`, `{"type":"quote","text","source_url"}`, `{"type":"table","columns","rows"}`.
   Clients render text as text (never as markup) and open `video` as a YouTube link.
 - Pipeline: context (the screen state at speech start, transcript lines within `transcript_window_s` of the position, film name); vision (the frame from
-  `ScreenFrames`, for any question that refers to the screen: who/what/where/why words, "this/he/they", or no subject of its own, in any mode; no frame
-  adds a step saying so and the answer uses the transcript); plan (the planner searches only what the answer needs from outside the screen: no default
+  `ScreenFrames`: every mode for accurate, quick only for a question that refers to the screen (`is_visual`); no frame adds a step saying so); plan (the planner searches only what the answer needs from outside the screen: no default
   search for the title, season or episode; an empty list means `No web search is needed for this question` (a search step with that text, no query); up to `accurate_queries` 4 in accurate mode, 1 quick); search (SearXNG
   `format=json`, categories `general` and `images`); read (accurate: the top `read_pages` 3, main text by stdlib HTML parsing, `page_max_chars`);
   write (one model call returning `{"spoken","blocks"}`). The answer is validated: known block types and keys only, every links `url` must be a
