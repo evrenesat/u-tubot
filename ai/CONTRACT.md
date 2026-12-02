@@ -1565,7 +1565,7 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
     silently reads from byte 0. A playlist (HLS or DASH, by path, content type) is refused (404). ffmpeg gets
     `-protocol_whitelist http,tcp -format_whitelist mov,matroska,mpegts,avi`, so it can open nothing but the proxy. The JPEG is capped at
     `[screens] frame_max_bytes` (8 MiB). The frame is cached per film (its `film.id`, or the address when the id is missing, so a
-    re-signed address of the same film shares it) and 5 s bucket. One frame is given up after `frame_total_timeout_s` (180 s).
+    re-signed address of the same film shares it) and 5 s bucket. One frame is given up after `frame_total_timeout_s` (180 s), also when the origin sends its headers and then stalls; no ffmpeg is left running. Start removes the old `screen-films` head cache under the data dir once.
     A seek that fails, a missing ffmpeg, a refused origin or a frame over the cap: 404 `the frame could not be grabbed`; the research
     vision step then says `The picture of the film could not be taken` for a film (see below) and `No picture of the screen is available` otherwise.
   - any other screen with a `focused.video_id`: that card's YouTube thumbnail.

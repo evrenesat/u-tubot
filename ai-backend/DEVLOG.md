@@ -279,3 +279,7 @@
 - `check_film_meta` accepts the canonical id and the ids older builds derived (`legacy_film_video_ids`: key stripped, key raw), and returns the id to use: a release whose facts are stored under an old id keeps it, so its cuts stay reachable (lookup by source key + release key through the stored facts). A refused id answers `... (got X, expected Y)`.
 - Known gap: `PUT /v1/videos/{id}/cut-choice` has no film facts, so for a release stored under an old id whose key has inner odd whitespace the choice is saved under the canonical id.
 
+## 2026-12-02 (frames follow-up: old film cache removed, stall and real-ffmpeg tests, UTB-749)
+
+- `ScreenFrames.__init__` removes the pre-seek `<data_dir>/screen-films` head cache (up to 1 GiB) once; nothing else sweeps it.
+- Tests in `tests/test_screen_film_frames.py`: the legacy cache is removed once and other data dirs are kept; an origin that stalls after its headers is given up at `frame_total_timeout_s` with no ffmpeg left; a real ffmpeg clip (skipped without ffmpeg) is grabbed at its seek position through the film path. `ai/CONTRACT.md` (frames) updated.
