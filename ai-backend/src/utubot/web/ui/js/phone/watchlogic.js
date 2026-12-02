@@ -127,9 +127,38 @@ export function playPlan(item, hasNativeVoice) {
 }
 
 export function dropText(item) {
-  if (item.state === "dropped") return item.drop_reason === "late" ? "Too late to say" : "Not interesting enough to say";
-  if (item.state === "text") return "Shown, not spoken";
+  if (item.state === "dropped") {
+    if (item.drop_reason === "late") return "dropped: late";
+    if (item.drop_reason === "quiet") return "dropped: you asked for quiet";
+    return "held back: below your talkativeness";
+  }
+  if (item.state === "text") return item.drop_reason === "no_gap_text" ? "shown as text: no quiet gap in the dialogue" : "Shown, not spoken";
   return "";
+}
+
+export function personaHeader(session) {
+  return session.persona.name + " v" + session.persona.version;
+}
+
+export function reloadNotice(session) {
+  return session.persona.notice || "";
+}
+
+export function heardText(session) {
+  return session.heard ? session.heard.text : "";
+}
+
+export function gateText(session) {
+  return session.heard ? session.heard.gate_text || "" : "";
+}
+
+export const NO_GAP_MODES = [
+  { id: "speak", label: "Speak anyway" },
+  { id: "text", label: "Show as text" },
+];
+
+export function noGapLabel() {
+  return "When there is no quiet gap";
 }
 
 // New items into the list: one entry for each id, in the order the server released them.
@@ -161,6 +190,7 @@ export function emptyForm(voices) {
     category: "",
     description: "",
     system_prompt: "",
+    no_gap_mode: "speak",
     traits: { humor: 50, skepticism: 50, warmth: 50, formality: 50 },
     expertise: "",
     catchphrases: "",
@@ -184,6 +214,7 @@ export function formFromPersona(p) {
     category: p.category || "",
     description: p.description || "",
     system_prompt: p.system_prompt,
+    no_gap_mode: p.no_gap_mode || "speak",
     traits: {
       humor: traits.humor ?? 50,
       skepticism: traits.skepticism ?? 50,
@@ -235,6 +266,7 @@ export function personaFromForm(form) {
     category: String(form.category || "").trim(),
     description: String(form.description || "").trim(),
     system_prompt: String(form.system_prompt).trim(),
+    no_gap_mode: form.no_gap_mode === "text" ? "text" : "speak",
     traits: {
       humor: Number(form.traits.humor),
       skepticism: Number(form.traits.skepticism),

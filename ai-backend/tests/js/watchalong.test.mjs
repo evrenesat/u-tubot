@@ -12,6 +12,11 @@ import {
   confirmText,
   depthText,
   dropText,
+  heardText,
+  gateText,
+  NO_GAP_MODES,
+  personaHeader,
+  reloadNotice,
   emptyForm,
   formErrors,
   formFromPersona,
@@ -102,8 +107,8 @@ test("what the page does with a remark", () => {
   assert.equal(playPlan(item({ state: "dropped" }), true), "none");
   assert.equal(playPlan(item({ kind: "question" }), true), "none");
   assert.equal(playPlan(item({ kind: "answer" }), false), "audio");
-  assert.equal(dropText({ state: "dropped", drop_reason: "late" }), "Too late to say");
-  assert.equal(dropText({ state: "dropped", drop_reason: "below_threshold" }), "Not interesting enough to say");
+  assert.equal(dropText({ state: "dropped", drop_reason: "late" }), "dropped: late");
+  assert.equal(dropText({ state: "dropped", drop_reason: "below_threshold" }), "held back: below your talkativeness");
   assert.equal(dropText({ state: "text" }), "Shown, not spoken");
   assert.equal(dropText({ state: "released" }), "");
 });
@@ -300,7 +305,7 @@ test("the conversation shows remarks newest first and keeps the held back ones f
   assert.ok(!text(view.root).includes("Hmm."));
   const folded = buttons(view.root, "Held back (1)")[0];
   folded.dispatch("click");
-  assert.ok(text(view.root).includes("Hmm.") && text(view.root).includes("Not interesting enough to say"));
+  assert.ok(text(view.root).includes("Hmm.") && text(view.root).includes("held back: below your talkativeness"));
   assert.ok(buttons(view.root, "Too late").length >= 1);
   view.leave();
 });
@@ -419,4 +424,32 @@ test("the watch view's mic is the shared turn control (state, label row and clic
   view.leave();
   view.silence();
   delete globalThis.window.UtubotNative;
+});
+
+test("the persona header carries the version, and a reload notice shows the new one", () => {
+  const session = { persona: { name: "Mira", version: 2, notice: "Updated to v3" } };
+  assert.equal(personaHeader(session), "Mira v2");
+  assert.equal(reloadNotice(session), "Updated to v3");
+  assert.equal(reloadNotice({ persona: { name: "Mira", version: 2 } }), "");
+});
+
+test("the heard line is the server's text, and the no-gap drop reads as shown as text", () => {
+  assert.equal(heardText({ heard: { state: "partial", text: "Heard up to 12:30" } }), "Heard up to 12:30");
+  assert.equal(heardText({}), "");
+  assert.equal(dropText({ state: "text", drop_reason: "no_gap_text" }), "shown as text: no quiet gap in the dialogue");
+});
+
+test("a quiet drop says the viewer asked for quiet, and the gate reason is shown under the heard line", () => {
+  assert.equal(dropText({ state: "dropped", drop_reason: "quiet" }), "dropped: you asked for quiet");
+  assert.equal(gateText({ heard: { state: "partial", text: "Heard up to 12:30", gate_text: "Not commenting: I have not heard this part yet" } }), "Not commenting: I have not heard this part yet");
+  assert.equal(gateText({}), "");
+});
+
+test("no_gap_mode round-trips through the persona form and defaults to speak", () => {
+  assert.deepEqual(NO_GAP_MODES.map((m) => m.id), ["speak", "text"]);
+  const form = formFromPersona({ id: 1, name: "Mira", system_prompt: "x", traits: {} });
+  assert.equal(form.no_gap_mode, "speak");
+  form.no_gap_mode = "text";
+  assert.equal(personaFromForm(form).no_gap_mode, "text");
+  assert.equal(personaFromForm({ ...form, no_gap_mode: "bogus" }).no_gap_mode, "speak");
 });
