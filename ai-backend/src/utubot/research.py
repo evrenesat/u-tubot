@@ -25,6 +25,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from .browser_headers import ACCEPT_LANGUAGE, browser_headers
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
@@ -61,16 +62,11 @@ STEP_CONTEXT, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
 )
 BLOCK_TYPES = ("text", "heading", "image", "card", "links", "video", "timeline", "quote", "table")
 DEFAULT_QUESTION = "What am I seeing?"
-BROWSER_USER_AGENT = (
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/124.0.0.0 Safari/537.36"
-)
 WIKIMEDIA_USER_AGENT = "u-tubot/1.0 (personal research assistant)"
 WIKIMEDIA_DOMAINS = ("wikipedia.org", "wikimedia.org")
 PAGE_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 IMAGE_ACCEPT = "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5"
 JSON_ACCEPT = "application/json"
-ACCEPT_LANGUAGE = "en-US,en;q=0.9"
 WIKI_PATH_PREFIX = "/wiki/"
 WIKI_SUMMARY_URL = "https://{host}/api/rest_v1/page/summary/{title}"
 WRITE_IMAGES_MAX = 4
@@ -160,6 +156,8 @@ VISION_SYSTEM = (
     " 'unknown' for what the picture does not show."
 )
 NO_PICTURE_SAID = "i could not get the picture from the film"
+FILM_NO_PICTURE_STEP = "The picture of the film could not be taken"
+FILM_HOST_REFUSED_STEP = " (the film host refused the request)"
 FILM_NO_PICTURE = (
     "The picture of the film at the moment the viewer spoke could not be taken. Do not describe, name or guess who is"
     " shown. The spoken answer must say in one plain sentence: I could not get the picture from the film."
@@ -321,8 +319,13 @@ def is_wikimedia(host: str) -> bool:
 
 def browse_headers(url: str, accept: str) -> dict[str, str]:
     """The request headers for a page or picture on the open web: a descriptive agent for Wikimedia, a browser's elsewhere."""
-    agent = WIKIMEDIA_USER_AGENT if is_wikimedia(httpx.URL(url).host) else BROWSER_USER_AGENT
-    return {"User-Agent": agent, "Accept": accept, "Accept-Language": ACCEPT_LANGUAGE}
+    if is_wikimedia(httpx.URL(url).host):
+        return {
+            "User-Agent": WIKIMEDIA_USER_AGENT,
+            "Accept": accept,
+            "Accept-Language": ACCEPT_LANGUAGE,
+        }
+    return browser_headers(accept)
 
 
 def wikipedia_summary_url(url: str) -> str | None:
@@ -1467,11 +1470,15 @@ class ResearchService:
         rc = self.cfg.research
         try:
             jpeg = await self.frames.frame(state, exact=True)
-        except (FrameUnavailable, YoutubeError):
+        except (FrameUnavailable, YoutubeError) as exc:
             if (state.get("screen") or "") == "film" and (state.get("film") or {}).get(
                 "stream_url"
             ):
-                self.step(task_id, STEP_VISION, "The picture of the film could not be taken")
+                reason = getattr(exc, "reason", None)
+                text = FILM_NO_PICTURE_STEP
+                if reason:
+                    text += FILM_HOST_REFUSED_STEP
+                self.step(task_id, STEP_VISION, text)
                 return FILM_NO_PICTURE
             self.step(task_id, STEP_VISION, "No picture of the screen is available")
             return None

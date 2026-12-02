@@ -1,3 +1,12 @@
+## 2026-12-02 (UTB-757: browser headers to the film host, and the reason a frame was refused)
+
+- Root cause: the film host (behind Cloudflare) answered 403 to every request without a browser User-Agent, so `FilmSeekProxy` got 403 and ffmpeg 404 within 0.1 s. The proxy now sends browser headers (`browser_headers.py`: the User-Agent shared with research, `Accept: */*`, `Accept-Language`) plus the ffmpeg `Range` on every hop. The TV's headers and cookies are never forwarded.
+- Other server-side fetches of a film or stream address: the film download (`watch/film.py`, `download_film`) now sends the same browser headers. The subtitle fetch goes to the add-on service, not the film host, and keeps its headers. Research and the frame thumbnail were already covered or go to other hosts.
+- Reason codes on `FrameUnavailable.reason`: `origin_403`, `origin_not_range`, `origin_timeout`, `origin_refused_host`, `not_media`. Logged once per grab with the host name only. The research step says "The picture of the film could not be taken (the film host refused the request)" when a code is known.
+- `scripts/try_film_frame.py state.json [--exact]` runs the grab for a stored state and prints the reason and the JPEG size (not in CI).
+- Tests: `tests/test_screen_film_frames.py` (origin that needs a browser agent, header and cookie checks, reason codes, real ffmpeg grab skipped without ffmpeg), `tests/test_research_frames.py` (step text with a reason).
+- Contract ("Screen state, frame and asks") updated.
+
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
 - Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).
