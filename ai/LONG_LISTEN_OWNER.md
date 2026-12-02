@@ -1,14 +1,12 @@
 # Speech-start screen context and long listening: owner plan
 
-1. First release (small): when you ask something, the phone marks the moment you STARTED talking. The server looks up what the TV showed at that moment and answers about that, not about what is on screen when you finish.
-2. A film or video: the answer uses the video and the playing position at that moment. A menu or list: it uses everything visible, with titles and what was in focus. No screenshot.
-3. Every answer on the phone page shows "About: ..." so you can see what it thought you meant.
-4. The TV app is updated so menus and lists report everything you can see, not only video cards.
-5. Second release: Long listening. You say a start phrase. The phone listens as long as you talk (the screen can be off, a power bank is fine). You say a stop phrase.
-6. After the stop phrase, the server turns what you said into items: questions, research requests, notes and tasks. Each item knows what the TV showed when you said it. Research items start by themselves. Notes are stored.
-7. Items show as cards on the page. You can dismiss or redo any card. A tap on the phone also stops listening, and a cancel button throws it all away.
-8. The ask phrase and push-to-talk stay as they are. The wake word stays on all the time, also while you talk, to hear the stop phrase.
-9. Until we train your own phrases, the start and stop phrases are two ready-made English phrases from the wake-word kit. We train real ones later with the same one-command tool.
-10. Battery: the phone does not stream audio. It records on the phone, skips silence, and sends short pieces about once a minute.
-11. Later, not now: live transcription while you talk, and "on the TV now" marks inside a long talk.
-12. Done when: F1 answers match the screen at speech start on the XCover7 and the page shows it. F2 turns a 5-minute talk into correct cards, the stop phrase works with the TV on, and a 1-hour test costs little battery.
+1. First release: when you ask something, the phone notes when you STARTED talking. The answer is about what the TV showed then, not when you finished. For a video or film it uses the video and the position at that moment.
+2. Every answer on the phone page shows "About: ..." so you can see what it thought you meant.
+3. Second release: the TV also reports every menu item you can see (titles, rows, what is in focus), so menu questions know the whole list. No screenshot.
+4. Third release: long listening. You say a start phrase, talk as long as you want (up to 2 hours, screen off, power bank fine), then say a stop phrase. A tap on the phone also stops it, and Cancel throws it all away.
+5. When you stop, the server turns the transcript into cards: questions, research requests, notes, tasks. Each card knows what the TV showed when you said it. Research starts by itself; notes go to the page and the inbox.
+6. If a talk ends any other way (timeout, full disk, app restart), the cards wait for your tap before any work starts. A false start word can never start work.
+7. The phone records and skips silence on the phone, and sends short pieces during the talk. The server keeps the text of long talks for 30 days, never the audio. The ask phrase and push-to-talk stay as they are.
+8. Phrases for now: start "hey mycroft", stop "hey rhasspy" (ready-made). Later "hey notebook" and "notebook done". You can rename them any time with the training tool.
+9. Later, not now: live transcription while you talk, and "on the TV now" marks inside a long talk.
+10. Done when: answers match the screen at speech start on the XCover7 (18 of 20 trials) and show it. A 5-minute talk with the TV on gives correct cards and at most 1 card from TV speech per 5 minutes. With the TV on and nobody talking for 4 hours, no session starts work.
