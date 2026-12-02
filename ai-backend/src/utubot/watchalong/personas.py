@@ -329,7 +329,7 @@ class PersonaStore:
     ) -> list[dict[str, Any]]:
         self.ensure_seeded(user)
         rows = self.db.all(
-            "SELECT * FROM personas WHERE user=? AND (archived_at IS NOT NULL) = ? ORDER BY builtin DESC, created_at, name",
+            "SELECT * FROM personas WHERE user=? AND (archived_at IS NOT NULL) = ? ORDER BY builtin DESC, created_at, rowid",
             [user, int(archived)],
         )
         out = [view(r) for r in rows]

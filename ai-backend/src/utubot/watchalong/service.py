@@ -375,7 +375,7 @@ class WatchAlongService:
             "p90_ms": round(p90) if p90 is not None else None,
             "ttft_ms": round(ttft) if ttft is not None else None,
             "queue_ms": round(queue) if queue is not None else None,
-            "cache_share": round(cached / prompt, 3) if prompt else None,
+            "cache_share": round(min(1.0, cached / prompt), 3) if prompt else None,
             "tokens": sum(r["prompt_tokens"] + r["completion_tokens"] for r in good),
             "engine_s": round(sum(r["total_ms"] for r in hour) / 1000, 1),
             "cost_hour": money(hour),

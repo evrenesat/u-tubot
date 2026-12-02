@@ -92,6 +92,7 @@ PURPOSE_DECISION, PURPOSE_ANSWER, PURPOSE_FRAME, PURPOSE_PRIME, PURPOSE_REWRITE 
     "rewrite",
 )
 PRIME_TAIL = "Reply with one word: ok"
+ANSWER_EXPIRY_S = 3600
 
 
 @dataclass(frozen=True)
@@ -720,7 +721,7 @@ class WatchSession:
         speech_on = self.d.voice.available()
         if speak_at is None:
             state = STATE_TEXT
-        elif immediate:
+        elif immediate and not speech_on:
             state = STATE_RELEASED
         else:
             state = STATE_SCHEDULED
@@ -739,16 +740,18 @@ class WatchSession:
             interest=interest,
             note=note,
             speak_at=speak_at,
-            expires=position + wa.late_max_s,
+            expires=position + (ANSWER_EXPIRY_S if immediate else wa.late_max_s),
             speech_state=SPEECH_PENDING if speech_on and state != STATE_TEXT else SPEECH_NONE,
             research_task_id=research_task_id,
             reply_to=reply_to,
         )
         if speech_on and state != STATE_TEXT:
-            self._spawn(self._speak(uid, text), kind="speech")
+            self._spawn(self._speak(uid, text, publish=immediate), kind="speech")
         return uid
 
-    async def _speak(self, uid: int, text: str) -> None:
+    async def _speak(self, uid: int, text: str, *, publish: bool = False) -> None:
+        """Make the voice. An answer is published when its voice is ready (or has failed), so a page never meets an
+        answer whose audio is still on its way."""
         try:
             audio = await self.d.voice.speak(
                 text, self.persona["voice_id"], self.persona["language"]
@@ -760,6 +763,8 @@ class WatchSession:
         except Exception as exc:
             log.warning("watch-along speech failed: %s", type(exc).__name__)
             self.d.utter.set_speech(uid, SPEECH_FAILED)
+        if publish:
+            self.d.utter.release(self.user, uid, STATE_RELEASED)
 
     def _release_scheduled(self, ph: Playhead) -> None:
         wa = self.wa
@@ -1010,17 +1015,19 @@ class WatchSession:
             ROLE_PERSONA,
             KIND_ANSWER,
             say,
-            STATE_RELEASED,
+            STATE_SCHEDULED if speech_on else STATE_RELEASED,
             source=self.strategy_used,
             persona_id=self.persona["id"],
             persona_version=self.persona_version,
             video_id=self.video_id,
             position_s=self.position_s,
+            speak_at=self.position_s,
+            expires=self.position_s + ANSWER_EXPIRY_S,
             speech_state=SPEECH_PENDING if speech_on else SPEECH_NONE,
             reply_to=qid,
         )
         if speech_on:
-            self._spawn(self._speak(uid, say), kind="speech")
+            self._spawn(self._speak(uid, say, publish=True), kind="speech")
         if query:
             self._start_research(query, self.position_s, reply_to=qid, background=False)
 

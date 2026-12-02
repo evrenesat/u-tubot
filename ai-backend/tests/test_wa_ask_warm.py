@@ -130,3 +130,24 @@ async def test_too_many_unanswered_questions_are_refused(env, stage):
         )
     res = await env.client.post("/v1/me/watch/ask", json={"text": "one more", "source": "text"})
     assert res.status_code == 429
+
+
+async def test_an_answer_is_published_only_when_its_voice_is_ready(env, stage):
+    import asyncio
+
+    await warm_session(env, stage, strategy="live")
+    gate = asyncio.Event()
+    real = stage.voice.speak
+
+    async def slow(text, voice, language):
+        await gate.wait()
+        return await real(text, voice, language)
+
+    stage.voice.speak = slow
+    await ask(env)
+    await asyncio.sleep(0.05)
+    assert not [i for i in (await stage.events())["items"] if i["kind"] == "answer"]
+    gate.set()
+    await stage.wa.settle()
+    answer = next(i for i in (await stage.events())["items"] if i["kind"] == "answer")
+    assert answer["speech"] == "ready" and answer["state"] == "released"
