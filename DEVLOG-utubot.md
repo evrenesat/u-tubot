@@ -1,3 +1,11 @@
+## 2026-12-02 (phone 0.3.6: review fixes for the wake word, UTB-650)
+
+- Barge-in and ducking now follow the state on every transition (a prompt that interrupts playback used to leave the raised threshold and the lowered volume behind). The duck is 0.7 for the whole playback.
+- The detector keeps its feature buffers across Listening entry: the loop feeds frames to it while recording, transcribing and in the hold-off, `reset()` only forgets the patience history and ignores 5 chunks, and the full refill (25 chunks) happens only on a cold start. A follow-up "hey jarvis" 0.6 s after an answer and a barge-in early in playback both work (tests on the real models).
+- Echo filter only for wake-started prompts and at least 4 words; a dropped transcript shows "Sounded like my own voice, ignored". Barge-ins are counted apart (`barge_in_triggers`, `barge_in_false_triggers`).
+- CI no longer uploads the phone debug APK (it holds the NC models). Model fetch: cache in the Gradle user home, 3 tries with backoff, atomic move; CI caches it keyed on `models.lock.json`.
+- Hot path allocates 4.7 KB per chunk (was 31.7 KB): direct buffers and input tensors made once, rings for mel and embeddings, reused chunk arrays. Lock order fixed: the playback gate's reset runs outside the loop's lock. Native library stored compressed (`useLegacyPackaging`). A reduced-operator ONNX Runtime build is later work.
+
 ## 2026-12-02 (phone 0.3.5: open-source wake word, Picovoice removed, UTB-650 phase 1)
 
 - Plan: `ai/WAKEWORD_PLAN.md` phase 1 (PR 440), owner decision: no Picovoice code, open source instead. The phone listens with openWakeWord ("hey jarvis", pretrained) on onnxruntime, offline. Pins, licences and sha256: `phone/THIRD_PARTY.md`, `phone/wakeword/models.lock.json`. The three models are CC BY-NC-SA or of unconfirmed licence, so they are not committed: `fetchWakewordModels` downloads them by pinned URL, checks the hash and adds them to the generated assets.

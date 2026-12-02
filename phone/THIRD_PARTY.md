@@ -8,7 +8,7 @@
   Python package 0.6.0 (`openwakeword/utils.py`, `model.py`); `OpenWakeWordDetector.kt` is our own code and copies none of it.
 - The models below are **never committed**. `./gradlew fetchWakewordModels` (run by every build and every unit test)
   downloads them by the pinned URL, checks the sha256 and puts them into the app's generated assets. The pins are in
-  `phone/wakeword/models.lock.json`; the cache is `phone/app/build/wakeword-cache` (gitignored; `-PwakewordCache=DIR` shares one).
+  `phone/wakeword/models.lock.json`; the cache is `wakeword-cache` in the Gradle user home, outside the repository (`-PwakewordCache=DIR` overrides it; CI caches that folder keyed on the lock file).
 
 | File | Licence | Pinned URL (release `v0.5.1`) | sha256 |
 |---|---|---|---|

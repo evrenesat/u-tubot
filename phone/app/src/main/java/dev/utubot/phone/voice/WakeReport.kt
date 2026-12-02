@@ -38,6 +38,8 @@ class PrefsWakeCountStore(context: Context, private val clock: () -> Long = Syst
         triggers = prefs.getInt(TRIGGERS, 0),
         falseTriggers = prefs.getInt(FALSE_TRIGGERS, 0),
         overruns = prefs.getInt(OVERRUNS, 0),
+        bargeInTriggers = prefs.getInt(BARGE_IN_TRIGGERS, 0),
+        bargeInFalseTriggers = prefs.getInt(BARGE_IN_FALSE_TRIGGERS, 0),
     )
 
     @Synchronized
@@ -48,6 +50,8 @@ class PrefsWakeCountStore(context: Context, private val clock: () -> Long = Syst
             (now.triggers - uploaded.triggers).coerceAtLeast(0),
             (now.falseTriggers - uploaded.falseTriggers).coerceAtLeast(0),
             (now.overruns - uploaded.overruns).coerceAtLeast(0),
+            (now.bargeInTriggers - uploaded.bargeInTriggers).coerceAtLeast(0),
+            (now.bargeInFalseTriggers - uploaded.bargeInFalseTriggers).coerceAtLeast(0),
         )
         write(rest, clock())
     }
@@ -60,6 +64,8 @@ class PrefsWakeCountStore(context: Context, private val clock: () -> Long = Syst
             .putInt(TRIGGERS, counts.triggers)
             .putInt(FALSE_TRIGGERS, counts.falseTriggers)
             .putInt(OVERRUNS, counts.overruns)
+            .putInt(BARGE_IN_TRIGGERS, counts.bargeInTriggers)
+            .putInt(BARGE_IN_FALSE_TRIGGERS, counts.bargeInFalseTriggers)
             .putLong(PERIOD_START, periodStart)
             .apply()
     }
@@ -69,6 +75,8 @@ class PrefsWakeCountStore(context: Context, private val clock: () -> Long = Syst
         const val TRIGGERS = "triggers"
         const val FALSE_TRIGGERS = "false_triggers"
         const val OVERRUNS = "overruns"
+        const val BARGE_IN_TRIGGERS = "barge_in_triggers"
+        const val BARGE_IN_FALSE_TRIGGERS = "barge_in_false_triggers"
         const val PERIOD_START = "period_start_ms"
     }
 }
@@ -107,6 +115,8 @@ fun wakeReportBody(context: ReportContext, counts: WakeCounts, periodStartMs: Lo
             put("triggers", counts.triggers)
             put("false_triggers", counts.falseTriggers)
             put("overruns", counts.overruns)
+            put("barge_in_triggers", counts.bargeInTriggers)
+            put("barge_in_false_triggers", counts.bargeInFalseTriggers)
             put("period_start_ms", periodStartMs)
             put("period_end_ms", periodEndMs)
         }

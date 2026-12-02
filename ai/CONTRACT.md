@@ -1493,9 +1493,9 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
 ### Phone wake word counters and bridge (addendum, 2026-12-02, UTB-650)
 
 - The phone app (`phone/`, paired device token) sends the same `POST /v1/device/reports` with an extra object `wake`:
-  `{"phrase","model_version","sensitivity","listening_s","triggers","false_triggers","overruns","period_start_ms","period_end_ms"}`
+  `{"phrase","model_version","sensitivity","listening_s","triggers","false_triggers","overruns","barge_in_triggers","barge_in_false_triggers","period_start_ms","period_end_ms"}`
   next to the usual `schema`, `app` (`flavor` `phone`), `device`, `failures` (empty) and `events` (empty). Counters only, no audio and no
-  text. A trigger is false when its prompt was cancelled, its transcript was empty, or it repeated what the app had just said. The phone
+  text. A trigger is false when its prompt was cancelled, its transcript was empty, or (wake-started prompts only, at least 4 words) it repeated what the app had just said. A wake word heard while the app was speaking is a barge-in: counted in `barge_in_triggers` and `barge_in_false_triggers`, never in the per-listening-hour numbers. The phone
   sends at the start of the voice service and every 6 hours, and keeps what the server did not confirm. The server stores the report as it came.
 - Native bridge `UtubotNative` (server origin only) gains `wakePhrase()` (the active phrase, empty without a wake word) and `spoke(text)`
   (the text of the page's own audio, so the phone drops a transcript that repeats it). The page may define `utubotPhone.setDuck(on)`

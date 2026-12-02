@@ -10,12 +10,17 @@ data class WakeCounts(
     val triggers: Int = 0,
     val falseTriggers: Int = 0,
     val overruns: Int = 0,
+    /** Wake words heard while the app was speaking: counted apart, never part of the per-listening-hour numbers. */
+    val bargeInTriggers: Int = 0,
+    val bargeInFalseTriggers: Int = 0,
 ) {
     operator fun plus(other: WakeCounts) = WakeCounts(
         listeningMs + other.listeningMs,
         triggers + other.triggers,
         falseTriggers + other.falseTriggers,
         overruns + other.overruns,
+        bargeInTriggers + other.bargeInTriggers,
+        bargeInFalseTriggers + other.bargeInFalseTriggers,
     )
 
     val isEmpty: Boolean get() = this == WakeCounts()
@@ -30,6 +35,8 @@ class WakeStats {
     private var triggers = 0
     private var falseTriggers = 0
     private var seenOverruns = 0
+    private var bargeInTriggers = 0
+    private var bargeInFalseTriggers = 0
 
     @Synchronized
     fun listened(samples: Int) {
@@ -46,6 +53,16 @@ class WakeStats {
         falseTriggers++
     }
 
+    @Synchronized
+    fun bargeInTrigger() {
+        bargeInTriggers++
+    }
+
+    @Synchronized
+    fun bargeInFalseTrigger() {
+        bargeInFalseTriggers++
+    }
+
     /** [totalOverruns] is the detector's running total; only the growth since the last drain is reported. */
     @Synchronized
     fun drain(totalOverruns: Int = seenOverruns): WakeCounts {
@@ -54,10 +71,14 @@ class WakeStats {
             triggers = triggers,
             falseTriggers = falseTriggers,
             overruns = totalOverruns - seenOverruns,
+            bargeInTriggers = bargeInTriggers,
+            bargeInFalseTriggers = bargeInFalseTriggers,
         )
         listeningSamples = listeningSamples % (SAMPLE_RATE / MS_PER_SECOND)
         triggers = 0
         falseTriggers = 0
+        bargeInTriggers = 0
+        bargeInFalseTriggers = 0
         seenOverruns = totalOverruns
         return counts
     }

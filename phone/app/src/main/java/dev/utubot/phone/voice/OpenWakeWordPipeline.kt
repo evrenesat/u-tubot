@@ -4,6 +4,8 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 const val MEL_BANDS = 32
@@ -12,8 +14,6 @@ const val EMBEDDING_SIZE = 96
 /** Mel frames the embedding model reads, and the stride between its windows (one 80 ms chunk adds this many mel frames). */
 const val EMBEDDING_MEL_FRAMES = 76
 const val MEL_FRAMES_PER_CHUNK = 8
-private const val MEL_BUFFER_FRAMES = 970
-private const val EMBEDDING_BUFFER_FRAMES = 120
 private const val MEL_OFFSET = 2f
 private const val MEL_SCALE = 10f
 
@@ -29,8 +29,20 @@ interface ChunkScorer {
     val chunksSinceReset: Int
     fun reset()
 
-    /** One score (0 to 1) per classifier for this chunk; zero for the first [ZEROED_PREDICTIONS] chunks after a reset. */
+    /**
+     * One score (0 to 1) per classifier for this chunk; zero for the first [ZEROED_PREDICTIONS] chunks after a reset.
+     * The returned array is reused by the next call.
+     */
     fun score(chunk: FloatArray): FloatArray
+}
+
+/** A direct float buffer given to onnxruntime without a copy, and a second view to write it through. */
+private class Input(env: OrtEnvironment, vararg dims: Long) : AutoCloseable {
+    private val buffer: FloatBuffer =
+        ByteBuffer.allocateDirect(dims.fold(1L) { a, b -> a * b }.toInt() * Float.SIZE_BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    val writer: FloatBuffer = buffer.duplicate()
+    val tensor: OnnxTensor = OnnxTensor.createTensor(env, buffer, dims)
+    override fun close() = tensor.close()
 }
 
 /**
@@ -38,23 +50,30 @@ interface ChunkScorer {
  * left context) -> `melspectrogram.onnx` -> `x / 10 + 2` -> the last 76 mel frames -> `embedding_model.onnx` (96 values) ->
  * the last N embeddings -> a classifier, with N read from that classifier's own input shape.
  * The mel and embedding features are computed once per chunk and shared by every classifier (one per keyword).
+ * The input tensors, the mel and embedding rings and the score array are allocated once: a chunk allocates only what
+ * onnxruntime itself returns.
  */
 class OpenWakeWordPipeline(
     private val env: OrtEnvironment,
     private val mel: OrtSession,
     private val embedding: OrtSession,
     private val classifiers: List<OrtSession>,
-) : ChunkScorer {
+) : ChunkScorer, AutoCloseable {
     /** How many embeddings each classifier reads. */
     val windows: List<Int>
 
     private val melName = mel.inputNames.first()
     private val embeddingName = embedding.inputNames.first()
     private val classifierNames = classifiers.map { it.inputNames.first() }
-    private val melFrames = ArrayDeque<FloatArray>()
-    private val embeddings = ArrayDeque<FloatArray>()
+    private val melRing = Array(EMBEDDING_MEL_FRAMES) { FloatArray(MEL_BANDS) }
+    private var melHead = 0
+    private val embeddingRing: Array<FloatArray>
+    private var embeddingHead = 0
     private var predictions = 0
-    private val embeddingKeep: Int
+    private val melInputs = HashMap<Int, Input>()
+    private val embeddingInput = Input(env, 1, EMBEDDING_MEL_FRAMES.toLong(), MEL_BANDS.toLong(), 1)
+    private val classifierInputs: List<Input>
+    private val scores: FloatArray
 
     init {
         require(classifiers.isNotEmpty()) { "At least one classifier is needed" }
@@ -65,7 +84,9 @@ class OpenWakeWordPipeline(
             }
             shape[1].toInt()
         }
-        embeddingKeep = maxOf(EMBEDDING_BUFFER_FRAMES, windows.max())
+        embeddingRing = Array(windows.max()) { FloatArray(EMBEDDING_SIZE) }
+        classifierInputs = windows.map { Input(env, 1, it.toLong(), EMBEDDING_SIZE.toLong()) }
+        scores = FloatArray(classifiers.size)
         reset()
     }
 
@@ -78,10 +99,10 @@ class OpenWakeWordPipeline(
     override val chunksSinceReset: Int get() = predictions
 
     override fun reset() {
-        melFrames.clear()
-        repeat(EMBEDDING_MEL_FRAMES) { melFrames.addLast(FloatArray(MEL_BANDS) { 1f }) }
-        embeddings.clear()
-        repeat(windows.max()) { embeddings.addLast(FloatArray(EMBEDDING_SIZE)) }
+        melRing.forEach { it.fill(1f) }
+        melHead = 0
+        embeddingRing.forEach { it.fill(0f) }
+        embeddingHead = 0
         predictions = 0
     }
 
@@ -89,51 +110,53 @@ class OpenWakeWordPipeline(
         appendMel(chunk)
         appendEmbedding()
         predictions++
-        if (predictions <= ZEROED_PREDICTIONS) return FloatArray(classifiers.size)
-        return FloatArray(classifiers.size) { classify(it) }
+        if (predictions <= ZEROED_PREDICTIONS) {
+            scores.fill(0f)
+        } else {
+            for (i in scores.indices) scores[i] = classify(i)
+        }
+        return scores
     }
 
     private fun appendMel(chunk: FloatArray) {
-        OnnxTensor.createTensor(env, FloatBuffer.wrap(chunk), longArrayOf(1, chunk.size.toLong())).use { input ->
-            mel.run(mapOf(melName to input)).use { result ->
-                val tensor = result[0] as OnnxTensor
-                val frames = tensor.info.shape.let { it[it.size - 2].toInt() }
-                val flat = tensor.floatBuffer
-                repeat(frames) {
-                    val row = FloatArray(MEL_BANDS)
-                    for (b in 0 until MEL_BANDS) row[b] = flat.get() / MEL_SCALE + MEL_OFFSET
-                    melFrames.addLast(row)
-                }
+        val input = melInputs.getOrPut(chunk.size) { Input(env, 1, chunk.size.toLong()) }
+        input.writer.clear()
+        input.writer.put(chunk)
+        mel.run(mapOf(melName to input.tensor)).use { result ->
+            val tensor = result[0] as OnnxTensor
+            val frames = tensor.info.shape.let { it[it.size - 2].toInt() }
+            val flat = tensor.floatBuffer
+            repeat(frames) {
+                val row = melRing[melHead]
+                for (b in 0 until MEL_BANDS) row[b] = flat.get() / MEL_SCALE + MEL_OFFSET
+                melHead = (melHead + 1) % EMBEDDING_MEL_FRAMES
             }
         }
-        while (melFrames.size > MEL_BUFFER_FRAMES) melFrames.removeFirst()
     }
 
     private fun appendEmbedding() {
-        val flat = FloatArray(EMBEDDING_MEL_FRAMES * MEL_BANDS)
-        val start = melFrames.size - EMBEDDING_MEL_FRAMES
-        for (i in 0 until EMBEDDING_MEL_FRAMES) System.arraycopy(melFrames[start + i], 0, flat, i * MEL_BANDS, MEL_BANDS)
-        val shape = longArrayOf(1, EMBEDDING_MEL_FRAMES.toLong(), MEL_BANDS.toLong(), 1)
-        OnnxTensor.createTensor(env, FloatBuffer.wrap(flat), shape).use { input ->
-            embedding.run(mapOf(embeddingName to input)).use { result ->
-                val out = FloatArray(EMBEDDING_SIZE)
-                (result[0] as OnnxTensor).floatBuffer.get(out)
-                embeddings.addLast(out)
-            }
+        val writer = embeddingInput.writer
+        writer.clear()
+        for (i in 0 until EMBEDDING_MEL_FRAMES) writer.put(melRing[(melHead + i) % EMBEDDING_MEL_FRAMES])
+        embedding.run(mapOf(embeddingName to embeddingInput.tensor)).use { result ->
+            (result[0] as OnnxTensor).floatBuffer.get(embeddingRing[embeddingHead])
+            embeddingHead = (embeddingHead + 1) % embeddingRing.size
         }
-        while (embeddings.size > embeddingKeep) embeddings.removeFirst()
     }
 
     private fun classify(index: Int): Float {
         val window = windows[index]
-        val flat = FloatArray(window * EMBEDDING_SIZE)
-        val start = embeddings.size - window
-        for (i in 0 until window) System.arraycopy(embeddings[start + i], 0, flat, i * EMBEDDING_SIZE, EMBEDDING_SIZE)
-        val shape = longArrayOf(1, window.toLong(), EMBEDDING_SIZE.toLong())
-        OnnxTensor.createTensor(env, FloatBuffer.wrap(flat), shape).use { input ->
-            classifiers[index].run(mapOf(classifierNames[index] to input)).use { result ->
-                return (result[0] as OnnxTensor).floatBuffer.get(0)
-            }
+        val input = classifierInputs[index]
+        input.writer.clear()
+        for (i in 0 until window) input.writer.put(embeddingRing[(embeddingHead - window + i + embeddingRing.size) % embeddingRing.size])
+        classifiers[index].run(mapOf(classifierNames[index] to input.tensor)).use { result ->
+            return (result[0] as OnnxTensor).floatBuffer.get(0)
         }
+    }
+
+    override fun close() {
+        melInputs.values.forEach { it.close() }
+        embeddingInput.close()
+        classifierInputs.forEach { it.close() }
     }
 }

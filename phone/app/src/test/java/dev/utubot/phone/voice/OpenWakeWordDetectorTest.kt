@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-private class ScriptedScorer(var scores: ArrayDeque<Float>, val refill: Int = 0, val second: ArrayDeque<Float>? = null) : ChunkScorer {
+internal class ScriptedScorer(var scores: ArrayDeque<Float>, val refill: Int = 0, val second: ArrayDeque<Float>? = null) : ChunkScorer {
     override var chunksSinceReset = 0
     var resets = 0
     override val classifierCount: Int get() = if (second == null) 1 else 2
@@ -68,14 +68,64 @@ class OpenWakeWordDetectorTest {
     }
 
     @Test
-    fun resetClearsTheScorerAndTheDecisionHistory() {
+    fun resetForgetsTheHistoryAndIgnoresTheNextFewChunksButKeepsTheBuffers() {
         val scorer = ScriptedScorer(ArrayDeque(listOf(high)))
         val detector = OpenWakeWordDetector(scorer, meta)
         assertNull(detector.detect(chunk))
         detector.reset()
-        assertEquals(1, scorer.resets)
+        assertEquals("the audio buffers are not emptied", 0, scorer.resets)
+        scorer.scores = ArrayDeque(List(ZEROED_PREDICTIONS + 1) { high })
+        repeat(ZEROED_PREDICTIONS) { assertNull("ignored right after a reset", detector.detect(chunk)) }
+        assertNull("the high score before the reset does not count: one is not enough", detector.detect(chunk))
         scorer.scores = ArrayDeque(listOf(high))
-        assertNull("the high score before the reset does not count", detector.detect(chunk))
+        assertEquals("two real ones in a row fire", KEYWORD_ASK, detector.detect(chunk))
+    }
+
+    @Test
+    fun aFollowUpRightAfterAResetFiresAfterOnlyTheShortSuppression() {
+        val scorer = ScriptedScorer(ArrayDeque(), refill = 25)
+        val detector = OpenWakeWordDetector(scorer, meta)
+        repeat(30) { detector.feed(chunk) }
+        detector.reset()
+        scorer.scores = ArrayDeque(List(ZEROED_PREDICTIONS + 2) { high })
+        val fired = List(ZEROED_PREDICTIONS + 2) { detector.detect(chunk) }
+        assertEquals("no 25-chunk wait: it fires on the seventh chunk", ZEROED_PREDICTIONS + 1, fired.indexOfFirst { it != null })
+    }
+
+    @Test
+    fun aColdResetEmptiesTheBuffersAndWaitsForTheFullRefill() {
+        val scorer = ScriptedScorer(ArrayDeque(), refill = 25)
+        val detector = OpenWakeWordDetector(scorer, meta)
+        repeat(30) { detector.feed(chunk) }
+        detector.coldReset()
+        assertEquals(1, scorer.resets)
+        scorer.scores = ArrayDeque(List(30) { high })
+        val fired = List(30) { detector.detect(chunk) }
+        assertEquals(listOf(26), listOf(fired.indexOfFirst { it != null }))
+    }
+
+    @Test
+    fun feedKeepsTheBuffersCurrentButNeverFires() {
+        val scorer = ScriptedScorer(ArrayDeque(List(10) { high }))
+        val detector = OpenWakeWordDetector(scorer, meta)
+        repeat(10) { detector.feed(chunk) }
+        assertEquals(10L, detector.chunks)
+        assertEquals(10, scorer.chunksSinceReset)
+        scorer.scores = ArrayDeque(listOf(high))
+        assertNull("what was fed left no patience history", detector.detect(chunk))
+    }
+
+    @Test
+    fun theRefractoryPeriodRunsDuringFeedAndSurvivesAReset() {
+        val refractory = meta.refractoryMs / CHUNK_BUDGET_MS.toInt()
+        val scorer = ScriptedScorer(ArrayDeque(listOf(high, high)))
+        val detector = OpenWakeWordDetector(scorer, meta)
+        detector.detect(chunk)
+        assertEquals(KEYWORD_ASK, detector.detect(chunk))
+        detector.reset()
+        scorer.scores = ArrayDeque(List(refractory + 20) { high })
+        val fired = List(refractory + 20) { detector.detect(chunk) }
+        assertTrue("quiet for the 2 s since the trigger, then the 5 suppressed ones", fired.indexOfFirst { it != null } >= refractory - 1)
     }
 
     @Test

@@ -9,13 +9,15 @@ const val CONTEXT_SAMPLES = 480
 /**
  * Builds [CHUNK_SAMPLES]-sample chunks out of capture frames of any size. Every chunk handed to the callback is the
  * chunk preceded by up to [CONTEXT_SAMPLES] samples of the audio before it (none for the first chunk after a reset),
- * as floats holding the PCM16 values, which is what the mel model takes.
+ * as floats holding the PCM16 values, which is what the mel model takes. The array is reused: read it inside the callback.
  */
 class AudioChunker {
     private val pending = ShortArray(CHUNK_SAMPLES)
     private var filled = 0
     private val history = ShortArray(CONTEXT_SAMPLES)
     private var historyLength = 0
+    private val first = FloatArray(CHUNK_SAMPLES)
+    private val withContext = FloatArray(CONTEXT_SAMPLES + CHUNK_SAMPLES)
 
     fun push(frame: ShortArray, count: Int = frame.size, onChunk: (FloatArray, Int) -> Unit) {
         var offset = 0
@@ -37,18 +39,11 @@ class AudioChunker {
     }
 
     private fun emit(onChunk: (FloatArray, Int) -> Unit) {
-        val out = FloatArray(historyLength + CHUNK_SAMPLES)
+        val out = if (historyLength == 0) first else withContext
         for (i in 0 until historyLength) out[i] = history[i].toFloat()
         for (i in 0 until CHUNK_SAMPLES) out[historyLength + i] = pending[i].toFloat()
         onChunk(out, historyLength)
-        val total = historyLength + CHUNK_SAMPLES
-        val keep = minOf(CONTEXT_SAMPLES, total)
-        val merged = ShortArray(keep)
-        for (i in 0 until keep) {
-            val index = total - keep + i
-            merged[i] = if (index < historyLength) history[index] else pending[index - historyLength]
-        }
-        System.arraycopy(merged, 0, history, 0, keep)
-        historyLength = keep
+        System.arraycopy(pending, CHUNK_SAMPLES - CONTEXT_SAMPLES, history, 0, CONTEXT_SAMPLES)
+        historyLength = CONTEXT_SAMPLES
     }
 }

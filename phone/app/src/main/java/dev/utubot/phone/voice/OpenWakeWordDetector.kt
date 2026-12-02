@@ -20,13 +20,15 @@ class KeywordModel(val meta: WakeWordMeta, val classifier: ByteArray)
  * Wake word detection with openWakeWord on onnxruntime. Frames of any size go in; the mel and embedding features of each
  * 80 ms chunk are computed once and read by one classifier per keyword. A keyword fires on its own patience
  * (`required` of the last `window` chunks at or over the sensitivity's threshold), then has a refractory period without one.
- * Scores stay suppressed after every [reset] until the pipeline's buffers hold real audio only. Inference runs on the
- * caller's thread and [overruns] counts the chunks that took longer than [CHUNK_BUDGET_MS]; no chunk is dropped.
+ * The feature buffers are kept across a [reset] (the loop keeps feeding audio through [feed] while it records, transcribes or
+ * waits): a reset only forgets the patience history and ignores the next [ZEROED_PREDICTIONS] chunks. Only a cold start
+ * ([coldReset], or a new detector) waits until the buffers hold real audio only. Inference runs on the caller's thread and
+ * [overruns] counts the chunks that took longer than [CHUNK_BUDGET_MS]; no chunk is dropped.
  */
 class OpenWakeWordDetector(
     private val pipeline: ChunkScorer,
     val keywords: List<WakeKeyword>,
-    var sensitivity: Sensitivity = Sensitivity.Medium,
+    sensitivity: Sensitivity = Sensitivity.Medium,
     private val nanoClock: () -> Long = System::nanoTime,
     private val bargeInThreshold: Float = BARGE_IN_THRESHOLD,
     private val closer: () -> Unit = {},
@@ -40,6 +42,8 @@ class OpenWakeWordDetector(
         closer: () -> Unit = {},
     ) : this(pipeline, listOf(WakeKeyword(meta)), sensitivity, nanoClock, BARGE_IN_THRESHOLD, closer)
 
+    @Volatile var sensitivity: Sensitivity = sensitivity
+
     private class Decision {
         val recent = ArrayDeque<Boolean>()
         var quietChunks = 0
@@ -51,7 +55,8 @@ class OpenWakeWordDetector(
 
     private val chunker = AudioChunker()
     private val decisions = keywords.map { Decision() }
-    private val refractory = keywords.map { (it.meta.refractoryMs.toLong() + CHUNK_BUDGET_MS - 1).toInt() / CHUNK_BUDGET_MS.toInt() }
+    private var suppressChunks = 0
+    private val refractoryChunks = keywords.map { (it.meta.refractoryMs.toLong() + CHUNK_BUDGET_MS - 1).toInt() / CHUNK_BUDGET_MS.toInt() }
 
     /** The first keyword's meta (the phrase the phone shows). */
     val meta: WakeWordMeta get() = keywords.first().meta
@@ -78,21 +83,35 @@ class OpenWakeWordDetector(
     @Synchronized
     override fun detect(frame: ShortArray): String? {
         var fired: String? = null
-        chunker.push(frame) { chunk, _ -> onChunk(chunk)?.let { if (fired == null) fired = it } }
+        chunker.push(frame) { chunk, _ -> onChunk(chunk, decide = true)?.let { if (fired == null) fired = it } }
         return fired
     }
 
     @Synchronized
+    override fun feed(frame: ShortArray) {
+        chunker.push(frame) { chunk, _ -> onChunk(chunk, decide = false) }
+    }
+
+    /** Forgets the patience history and ignores the next [ZEROED_PREDICTIONS] chunks; the refractory period and the buffers go on. */
+    @Synchronized
     override fun reset() {
+        decisions.forEach { it.recent.clear() }
+        suppressChunks = ZEROED_PREDICTIONS
+    }
+
+    /** A cold start: the audio buffers are emptied and no keyword can fire until they hold real audio again. */
+    @Synchronized
+    fun coldReset() {
         chunker.reset()
         pipeline.reset()
         decisions.forEach {
             it.recent.clear()
             it.quietChunks = 0
         }
+        suppressChunks = 0
     }
 
-    private fun onChunk(chunk: FloatArray): String? {
+    private fun onChunk(chunk: FloatArray, decide: Boolean): String? {
         val started = nanoClock()
         val scores = pipeline.score(chunk)
         val tookMs = (nanoClock() - started) / NANOS_PER_MS
@@ -100,30 +119,31 @@ class OpenWakeWordDetector(
         if (tookMs > slowestChunkMs) slowestChunkMs = tookMs
         if (tookMs > CHUNK_BUDGET_MS) overruns++
         lastScore = scores[0]
+        val suppressed = suppressChunks > 0
+        if (suppressed) suppressChunks--
         var fired: String? = null
         for (i in keywords.indices) {
-            if (decide(i, scores[i]) && fired == null) fired = keywords[i].id
+            if (decide(i, scores[i], decide && !suppressed) && fired == null) fired = keywords[i].id
         }
         return fired
     }
 
-    private fun decide(index: Int, score: Float): Boolean {
+    private fun decide(index: Int, score: Float, active: Boolean): Boolean {
         val meta = keywords[index].meta
         val state = decisions[index]
-        if (pipeline.chunksSinceReset <= pipeline.refillChunks(index)) return false
-        if (state.quietChunks > 0) {
-            state.quietChunks--
-            return false
-        }
+        val refractory = state.quietChunks > 0
+        if (refractory) state.quietChunks--
+        if (!active || refractory || pipeline.chunksSinceReset <= pipeline.refillChunks(index)) return false
         val threshold = meta.thresholds.of(sensitivity).let { if (bargeIn) maxOf(it, bargeInThreshold) else it }
         state.recent.addLast(score >= threshold)
         while (state.recent.size > meta.patience.window) state.recent.removeFirst()
         if (state.recent.count { it } < meta.patience.required) return false
         state.recent.clear()
-        state.quietChunks = refractory[index]
+        state.quietChunks = refractoryChunks[index]
         return true
     }
 
+    @Synchronized
     override fun close() {
         closer()
     }
@@ -166,6 +186,7 @@ class OpenWakeWordDetector(
                     }
                 }
                 return OpenWakeWordDetector(pipeline, models.map { WakeKeyword(it.meta) }, sensitivity, closer = {
+                    pipeline.close()
                     sessions.forEach { runCatching { it.close() } }
                     options.close()
                 })

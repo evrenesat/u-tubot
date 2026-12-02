@@ -1,4 +1,6 @@
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 plugins {
@@ -15,8 +17,8 @@ android {
         applicationId = "dev.utubot.phone"
         minSdk = 26
         targetSdk = 37
-        versionCode = 8
-        versionName = "0.3.5"
+        versionCode = 9
+        versionName = "0.3.6"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -25,6 +27,11 @@ android {
         release {
             isMinifyEnabled = false
         }
+    }
+
+    packaging {
+        // Stored compressed in the APK (the ONNX Runtime library is 36 MB); the system unpacks it at install time.
+        jniLibs { useLegacyPackaging = true }
     }
 
     compileOptions {
@@ -71,7 +78,7 @@ dependencies {
 /**
  * Downloads the openWakeWord models listed in `wakeword/models.lock.json` by their pinned URL, checks each sha256 and
  * copies them into a generated assets folder. The models are CC-BY-NC-SA or of unconfirmed licence, so they are never
- * committed: the download cache lives in the build directory (gitignored), or in `-PwakewordCache=DIR` to share it.
+ * committed: the download cache lives in the Gradle user home (outside the repository), or in `-PwakewordCache=DIR`.
  */
 abstract class FetchWakewordModels : DefaultTask() {
     @get:InputFile
@@ -98,19 +105,35 @@ abstract class FetchWakewordModels : DefaultTask() {
             val cached = cache.resolve("$sha-$file")
             if (!cached.isFile || sha256(cached) != sha) {
                 val partial = cache.resolve("$sha-$file.part")
-                logger.lifecycle("Downloading $file")
-                val connection = URI(model["url"] as String).toURL().openConnection()
-                connection.connectTimeout = TIMEOUT_MS
-                connection.readTimeout = TIMEOUT_MS
-                connection.getInputStream().use { input -> partial.outputStream().use { input.copyTo(it) } }
+                download(model["url"] as String, partial, file)
                 val actual = sha256(partial)
                 if (actual != sha) {
                     partial.delete()
                     throw GradleException("$file: sha256 $actual does not match the pinned $sha")
                 }
-                partial.renameTo(cached)
+                Files.move(partial.toPath(), cached.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
             cached.copyTo(target.resolve(file), overwrite = true)
+        }
+    }
+
+    /** Three tries with a growing wait; a download that keeps failing stops the build with the last error. */
+    private fun download(url: String, target: File, name: String) {
+        var wait = RETRY_WAIT_MS
+        for (attempt in 1..ATTEMPTS) {
+            try {
+                logger.lifecycle("Downloading $name (try $attempt of $ATTEMPTS)")
+                val connection = URI(url).toURL().openConnection()
+                connection.connectTimeout = TIMEOUT_MS
+                connection.readTimeout = TIMEOUT_MS
+                connection.getInputStream().use { input -> target.outputStream().use { input.copyTo(it) } }
+                return
+            } catch (e: java.io.IOException) {
+                target.delete()
+                if (attempt == ATTEMPTS) throw GradleException("$name: download failed after $ATTEMPTS tries: ${e.message}", e)
+                Thread.sleep(wait)
+                wait *= 2
+            }
         }
     }
 
@@ -119,6 +142,8 @@ abstract class FetchWakewordModels : DefaultTask() {
 
     private companion object {
         const val TIMEOUT_MS = 30_000
+        const val ATTEMPTS = 3
+        const val RETRY_WAIT_MS = 2_000L
     }
 }
 
@@ -126,7 +151,7 @@ val fetchWakewordModels = tasks.register<FetchWakewordModels>("fetchWakewordMode
     lockFile.set(rootProject.layout.projectDirectory.file("wakeword/models.lock.json"))
     cacheDir.set(
         providers.gradleProperty("wakewordCache").map { layout.projectDirectory.dir(it) }
-            .orElse(layout.buildDirectory.dir("wakeword-cache")),
+            .orElse(layout.dir(providers.provider { gradle.gradleUserHomeDir.resolve("wakeword-cache") })),
     )
     outputDir.set(layout.buildDirectory.dir("generated/wakeword-assets"))
 }

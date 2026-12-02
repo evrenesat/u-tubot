@@ -36,8 +36,14 @@ interface WakeDetector {
     /** The id of the keyword that fired on this frame ([KEYWORD_ASK] starts a prompt), or null. */
     fun detect(frame: ShortArray): String?
 
-    /** Called on every entry to Listening: forget the audio heard so far, so nothing before it counts. */
+    /**
+     * Called on every entry to Listening: forget what was decided so far (the detector keeps its audio buffers, because the
+     * loop keeps feeding it through [feed]) and ignore the next few chunks.
+     */
     fun reset() = Unit
+
+    /** Audio heard while no keyword may fire (recording, transcribing, the hold-off): keeps the detector's buffers current. */
+    fun feed(frame: ShortArray) = Unit
 
     /** On while the app speaks: only a clearly spoken wake word counts then. */
     fun setBargeIn(on: Boolean) = Unit
@@ -60,6 +66,12 @@ interface Cue {
 }
 
 private const val MS_PER_SECOND = 1000
+
+/** Shown when a wake-started prompt turned out to be the app's own voice. */
+const val ECHO_HINT = "Sounded like my own voice, ignored"
+
+/** What started a prompt by voice: the wake word while listening, or while the app was speaking. */
+private enum class Trigger { Wake, BargeIn }
 
 private fun isNoSpeech(e: Exception) = e is ApiException && e.message == NO_SPEECH_MESSAGE
 
@@ -98,8 +110,8 @@ class VoiceLoop(
     /** Listening time, triggers and false triggers; [WakeStats.drain] hands them to the device report. */
     val stats = WakeStats()
     private val preTrigger = PreTriggerBuffer()
-    private var wakePrompt = false
-    private var pendingWake = false
+    private var wakePrompt: Trigger? = null
+    private var pendingWake: Trigger? = null
     private var ducked = false
     private var holdOff: Job? = null
     val state: StateFlow<VoiceStatus> = status.asStateFlow()
@@ -162,9 +174,12 @@ class VoiceLoop(
         when {
             promptAfterStop -> beginPrompt()
             wake == null -> rest()
-            else -> holdOff = scope.launch {
-                delay(holdOffMs)
-                holdOffOver()
+            else -> {
+                holdOff?.cancel()
+                holdOff = scope.launch {
+                    delay(holdOffMs)
+                    holdOffOver()
+                }
             }
         }
     }
@@ -174,19 +189,24 @@ class VoiceLoop(
         if (!appPlaying && status.value.state == VoiceState.Speaking) rest()
     }
 
-    @Synchronized
+    /**
+     * The page never ended its audio. [onPlaybackStuck] resets the playback gate, which calls back into this loop, so it runs
+     * outside the loop's lock: the gate's callbacks take the gate's lock and then the loop's, never the other way round.
+     */
     private fun playbackStuck() {
-        if (!appPlaying) return
+        if (!synchronized(this) { appPlaying }) return
         onPlaybackStuck()
         playbackEnded()
     }
 
-    @Synchronized
     private fun stopWaitOver() {
-        if (!promptAfterStop) return
+        if (!synchronized(this) { promptAfterStop }) return
         onPlaybackStuck()
-        appPlaying = false
-        beginPrompt()
+        synchronized(this) {
+            if (!promptAfterStop) return
+            appPlaying = false
+            beginPrompt()
+        }
     }
 
     @Synchronized
@@ -198,8 +218,8 @@ class VoiceLoop(
         watchdog?.cancel()
         stopWait?.cancel()
         holdOff?.cancel()
-        wakePrompt = false
-        pendingWake = false
+        wakePrompt = null
+        pendingWake = null
         appPlaying = false
         promptAfterStop = false
         set(VoiceState.Idle)
@@ -255,6 +275,7 @@ class VoiceLoop(
                         lastLevelAtMs = rec.elapsedMs
                         levelFlow.value = (rec.level * LEVEL_STEPS).toInt().coerceIn(0, LEVEL_STEPS)
                     }
+                    wake?.feed(frame)
                 }
             }
             VoiceState.Listening -> {
@@ -263,20 +284,23 @@ class VoiceLoop(
                 if (wake != null && vad.isSpeech(frame, count) && wake.detect(frame) == KEYWORD_ASK) {
                     stats.trigger()
                     onTriggerAudio?.invoke(preTrigger.snapshot())
-                    pendingWake = true
+                    pendingWake = Trigger.Wake
                     beginPrompt()
                 }
             }
             VoiceState.Speaking -> {
                 if (onTriggerAudio != null) preTrigger.push(frame, count)
-                if (wake != null && appPlaying && vad.isSpeech(frame, count) && wake.detect(frame) == KEYWORD_ASK) {
-                    stats.trigger()
+                if (wake == null) return
+                if (!appPlaying) {
+                    wake.feed(frame)
+                } else if (vad.isSpeech(frame, count) && wake.detect(frame) == KEYWORD_ASK) {
+                    stats.bargeInTrigger()
                     onTriggerAudio?.invoke(preTrigger.snapshot())
-                    pendingWake = true
+                    pendingWake = Trigger.BargeIn
                     stopAndPrompt()
                 }
             }
-            else -> Unit
+            else -> wake?.feed(frame)
         }
     }
 
@@ -287,22 +311,21 @@ class VoiceLoop(
         holdOff?.cancel()
         promptAfterStop = false
         wakePrompt = pendingWake
-        pendingWake = false
+        pendingWake = null
         speaker.stop()
         cue.heard()
         recorder = PromptRecorder(timeoutS())
         lastLevelAtMs = -LEVEL_INTERVAL_MS
-        levelFlow.value = 0
-        status.value = status.value.copy(state = VoiceState.Recording, elapsedS = 0)
+        set(VoiceState.Recording)
     }
 
     private fun handle(result: PromptResult) {
         recorder = null
         cue.finished()
         val fromWake = wakePrompt
-        wakePrompt = false
+        wakePrompt = null
         if (result.reason == EndReason.USER_CANCEL) {
-            if (fromWake) stats.falseTrigger()
+            fromWake?.let(::falseTrigger)
             rest()
             return
         }
@@ -310,16 +333,17 @@ class VoiceLoop(
         job = scope.launch {
             try {
                 val text = api.speech(result.wav, language)
-                if (echo.isEcho(text)) {
-                    if (fromWake) stats.falseTrigger()
+                if (fromWake != null && echo.isEcho(text)) {
+                    falseTrigger(fromWake)
+                    onError(ECHO_HINT)
                 } else {
-                    if (fromWake && text.isBlank()) stats.falseTrigger()
+                    if (fromWake != null && text.isBlank()) falseTrigger(fromWake)
                     onTranscript(text)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (fromWake && isNoSpeech(e)) stats.falseTrigger()
+                if (fromWake != null && isNoSpeech(e)) falseTrigger(fromWake)
                 onError(errorLine(e))
             } finally {
                 backToListening()
@@ -333,14 +357,16 @@ class VoiceLoop(
         if (s == VoiceState.Transcribing || s == VoiceState.Asking) rest()
     }
 
+    private fun falseTrigger(kind: Trigger) = when (kind) {
+        Trigger.Wake -> stats.falseTrigger()
+        Trigger.BargeIn -> stats.bargeInFalseTrigger()
+    }
+
+    /** Every state change goes through here, so the barge-in threshold and the ducked volume follow the state and nothing else. */
     private fun set(state: VoiceState) {
-        val was = status.value.state
-        if (wake != null && state == VoiceState.Speaking && was != VoiceState.Speaking) {
-            wake.reset()
-            wake.setBargeIn(true)
-        }
-        if (wake != null && state != VoiceState.Speaking && was == VoiceState.Speaking) wake.setBargeIn(false)
-        duck(wake != null && state == VoiceState.Speaking)
+        val speakingWithWake = wake != null && state == VoiceState.Speaking
+        wake?.setBargeIn(speakingWithWake)
+        duck(speakingWithWake)
         levelFlow.value = 0
         status.value = status.value.copy(state = state, elapsedS = 0)
     }

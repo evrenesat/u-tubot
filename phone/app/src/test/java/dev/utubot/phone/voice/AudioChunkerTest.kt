@@ -15,7 +15,7 @@ class AudioChunkerTest {
         val chunks = mutableListOf<FloatArray>()
         var next = 0
         repeat(5) {
-            chunker.push(ShortArray(TEST_FRAME_SAMPLES) { (next++).toShort() }) { chunk, _ -> chunks += chunk }
+            chunker.push(ShortArray(TEST_FRAME_SAMPLES) { (next++).toShort() }) { chunk, _ -> chunks += chunk.copyOf() }
         }
         assertEquals("2560 samples in, two chunks out", 2, chunks.size)
         assertEquals("the first chunk has no context", CHUNK_SAMPLES, chunks[0].size)
@@ -29,7 +29,7 @@ class AudioChunkerTest {
         val chunks = mutableListOf<Pair<FloatArray, Int>>()
         var next = 0
         repeat(10) {
-            chunker.push(ShortArray(TEST_FRAME_SAMPLES) { (next++).toShort() }) { chunk, context -> chunks += chunk to context }
+            chunker.push(ShortArray(TEST_FRAME_SAMPLES) { (next++).toShort() }) { chunk, context -> chunks += chunk.copyOf() to context }
         }
         assertEquals(4, chunks.size)
         val (second, context) = chunks[1]

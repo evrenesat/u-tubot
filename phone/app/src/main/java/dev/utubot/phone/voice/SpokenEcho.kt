@@ -6,6 +6,9 @@ const val ECHO_WINDOW_MS = 30_000L
 /** Token overlap (Jaccard) from which a transcript counts as the app's own speech. */
 const val ECHO_SIMILARITY = 0.6
 
+/** A transcript shorter than this many words is never taken for an echo (a short real question could match by chance). */
+const val ECHO_MIN_TOKENS = 4
+
 /** Spoken texts kept for the comparison. */
 private const val ECHO_HISTORY = 8
 private val NOT_A_WORD = Regex("[^\\p{L}\\p{N}]+")
@@ -36,6 +39,7 @@ class SpokenEcho(private val clockMs: () -> Long = System::currentTimeMillis) {
         val now = clockMs()
         while (spoken.isNotEmpty() && now - spoken.first().first > ECHO_WINDOW_MS) spoken.removeFirst()
         val heard = echoTokens(transcript)
+        if (heard.size < ECHO_MIN_TOKENS) return false
         return spoken.any { echoSimilarity(heard, it.second) >= ECHO_SIMILARITY }
     }
 }

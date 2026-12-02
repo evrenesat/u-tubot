@@ -39,7 +39,7 @@ class VoiceService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loop: VoiceLoop? = null
     private var capture: FrameCapture? = null
-    private var detector: OpenWakeWordDetector? = null
+    @Volatile private var detector: OpenWakeWordDetector? = null
     private var counts: WakeCountStore? = null
     private var cue: AndroidCue? = null
     private var starting: Job? = null

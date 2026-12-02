@@ -18,16 +18,16 @@ const val DEFAULT_PROMPT_TIMEOUT_S = 15
 const val MIN_PROMPT_TIMEOUT_S = 5
 const val MAX_PROMPT_TIMEOUT_S = 60
 
-/** Wait after the app's own audio ends before the wake word listens again, so the tail of its voice is not scored. */
 private const val LEGACY_KEY_SUFFIX = "_access_key"
 
+/** Wait after the app's own audio ends before the wake word listens again, so the tail of its voice is not scored. */
 const val PLAYBACK_HOLD_OFF_MS = 400L
 
 /** While the app speaks, the wake word only counts above this score (the app's own voice leaks into the microphone). */
 const val BARGE_IN_THRESHOLD = 0.85f
 
-/** The app's own volume (0 to 1) while a wake word listens through its speech, so a spoken wake word stands out. */
-const val BARGE_IN_DUCK_VOLUME = 0.4f
+/** The app's own volume (0 to 1) for the whole of its playback while a wake word listens through it, so a spoken wake word stands out. */
+const val BARGE_IN_DUCK_VOLUME = 0.7f
 
 /** How easily the wake word triggers; the model's meta file maps each level to a threshold. */
 enum class Sensitivity(val label: String) {

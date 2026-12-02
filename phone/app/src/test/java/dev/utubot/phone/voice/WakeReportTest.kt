@@ -24,6 +24,8 @@ private class MemoryStore : WakeCountStore {
             counts.triggers - uploaded.triggers,
             counts.falseTriggers - uploaded.falseTriggers,
             counts.overruns - uploaded.overruns,
+            counts.bargeInTriggers - uploaded.bargeInTriggers,
+            counts.bargeInFalseTriggers - uploaded.bargeInFalseTriggers,
         )
     }
     override fun periodStartMs() = 1_000L
@@ -47,7 +49,7 @@ class WakeReportTest {
 
     @Test
     fun theReportIsTheDeviceReportWithAWakeObjectOfCountersOnly() {
-        val body = wakeReportBody(context, WakeCounts(7_200_000, 5, 2, 1), 1_000, 9_000)
+        val body = wakeReportBody(context, WakeCounts(7_200_000, 5, 2, 1, 4, 3), 1_000, 9_000)
         val doc = Json.parseToJsonElement(body).jsonObject
         assertEquals(1, doc["schema"]!!.jsonPrimitive.int)
         assertEquals("phone", doc["app"]!!.jsonObject["flavor"]!!.jsonPrimitive.content)
@@ -56,8 +58,10 @@ class WakeReportTest {
         assertEquals(7200, wake["listening_s"]!!.jsonPrimitive.int)
         assertEquals(5, wake["triggers"]!!.jsonPrimitive.int)
         assertEquals(2, wake["false_triggers"]!!.jsonPrimitive.int)
+        assertEquals("barge-ins are reported apart", 4, wake["barge_in_triggers"]!!.jsonPrimitive.int)
+        assertEquals(3, wake["barge_in_false_triggers"]!!.jsonPrimitive.int)
         assertEquals("hey jarvis", wake["phrase"]!!.jsonPrimitive.content)
-        assertEquals(setOf("phrase", "model_version", "sensitivity", "listening_s", "triggers", "false_triggers", "overruns", "period_start_ms", "period_end_ms"), wake.keys)
+        assertEquals(setOf("phrase", "model_version", "sensitivity", "listening_s", "triggers", "false_triggers", "overruns", "barge_in_triggers", "barge_in_false_triggers", "period_start_ms", "period_end_ms"), wake.keys)
     }
 
     @Test
