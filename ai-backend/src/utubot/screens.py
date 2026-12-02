@@ -341,7 +341,9 @@ class ScreenStore:
             changed_ago / MS_PER_S if changed_ago is not None else sc.send_delay_default_s
         )
         sampled_at = now - (sampled_ago / MS_PER_S if sampled_ago is not None else 0.0)
-        row = self.db.one("SELECT rev, body, changed_at FROM screen_state WHERE device_id=?", [device_id])
+        row = self.db.one(
+            "SELECT rev, body, changed_at FROM screen_state WHERE device_id=?", [device_id]
+        )
         rev = (int(row["rev"]) if row else 0) + 1
         if row is None or _screen_identity(json.loads(row["body"])) != _screen_identity(state):
             last_change = changed_at
@@ -500,7 +502,11 @@ class ScreenStore:
             state = json.loads(row["body"])
             active = self.present(max(0.0, now - float(row["received_at"])), state)
             playing = active and state.get("screen") in PLAYING_SCREENS and not state.get("paused")
-            changed = float(row["changed_at"]) if row["changed_at"] is not None else float(row["received_at"])
+            changed = (
+                float(row["changed_at"])
+                if row["changed_at"] is not None
+                else float(row["received_at"])
+            )
             return (not active, not playing, -changed, row["device_id"] != prefer, row["device_id"])
 
         return min(rows, key=rank, default=None)

@@ -431,7 +431,9 @@ class Database:
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
         self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)
         self._add_missing_columns("screen_state", SCREEN_STATE_COLUMNS)
-        self._conn.execute("UPDATE screen_state SET changed_at=received_at WHERE changed_at IS NULL")
+        self._conn.execute(
+            "UPDATE screen_state SET changed_at=received_at WHERE changed_at IS NULL"
+        )
         self._conn.execute(
             "UPDATE screen_history SET changed_at=received_at-1.0, sampled_at=received_at WHERE changed_at IS NULL"
         )

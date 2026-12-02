@@ -1,3 +1,18 @@
+## 2026-12-02 (UTB-678: TV selector review fixes, replaces #447)
+
+- Blocks: `tests/test_research.py` failed two session tests because `with_tv()` paired a new TV each call and the new Auto ranking kept the earlier
+  playing TV over a newer menu TV, so the 'four' ask joined the wrong session. Each test now uses one TV and posts the screens to it, so a session groups
+  by subject (video/film/other) as intended.
+- Auto no longer flips in a tie (`screens.py` `_auto_pick`): third rank is the TV's last real change (`changed_at`, not the heartbeat), and a full tie goes
+  to the TV the client already follows (`have_device`), then device id. `playing` now requires the TV to be active, so a switched-off player ranks below a menu
+  TV. Tie tests added for the two-on-menu, two-playing and two-paused cases.
+- Page: `main.js` keeps the last answered device after switching to Auto so the first ask is pinned; it reloads the list when a poll answers while the strip
+  is quiet and does not extrapolate 'off' from a list older than `TVS_STALE_MS` (60 s). `/tvs` now carries `paused`, and `tvlogic.js` treats a paused player as
+  not playing in the Auto row and the freshness line.
+- Tests: `tests/js/tvpicker.test.mjs` (open/close, keyboard, `aria-expanded`; the DOM stub gained `querySelectorAll`/`querySelector`/`replaceChildren` and a shared
+  focus state), `tests/js/watchalong.test.mjs` (`playingVideo` follows the session's TV, not the strip's). Contract and both DEVLOGs updated; the label is
+  "Auto (follows the active TV)". No Android change. Parity row `tv-selector` (not applicable).
+
 ## 2026-12-02 (phone: choose which TV the phone follows)
 
 - Owner report (2 Dec): the phone page could not pick a TV, so a second TV or another room was not handled; the server picked the most recently active one.

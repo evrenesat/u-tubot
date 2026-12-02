@@ -363,12 +363,16 @@ async def test_on_a_full_tie_the_tv_the_client_follows_wins(env, box):
     same = {"screen": "browse"}
     await den.post("/v1/device/screen", json=same)
     await bed.post("/v1/device/screen", json=same)
-    assert (await env.client.get("/v1/me/screen", params={"have": 0, "have_device": den_id, "wait_ms": 1})).json()[
-        "device"
-    ] == den_id
-    assert (await env.client.get("/v1/me/screen", params={"have": 0, "have_device": bed_id, "wait_ms": 1})).json()[
-        "device"
-    ] == bed_id
+    assert (
+        await env.client.get(
+            "/v1/me/screen", params={"have": 0, "have_device": den_id, "wait_ms": 1}
+        )
+    ).json()["device"] == den_id
+    assert (
+        await env.client.get(
+            "/v1/me/screen", params={"have": 0, "have_device": bed_id, "wait_ms": 1}
+        )
+    ).json()["device"] == bed_id
 
 
 async def test_the_list_says_whether_a_playing_tv_is_paused(env, box):

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import "./dom-stub.mjs";
+import { focusState } from "./dom-stub.mjs";
 const { createTvPicker } = await import("../../src/utubot/web/ui/js/phone/tvpicker.js");
 const { pickerModel } = await import("../../src/utubot/web/ui/js/phone/tvlogic.js");
 
@@ -21,8 +21,14 @@ const buttonsIn = (node) => all(node).filter((n) => n.tagName === "BUTTON");
 
 function fakeDocument() {
   const listeners = {};
+  focusState.node = null;
   const doc = {
-    activeElement: null,
+    get activeElement() {
+      return focusState.node;
+    },
+    set activeElement(node) {
+      focusState.node = node;
+    },
     addEventListener: (type, fn) => {
       (listeners[type] = listeners[type] || []).push(fn);
     },
@@ -70,7 +76,7 @@ test("the trigger opens the list, asks the page to refresh it and sets aria-expa
   assert.equal(picker.isOpen(), true);
   assert.equal(trigger.attributes["aria-expanded"], "true");
   assert.equal(opened(), 1);
-  assert.equal(doc.activeElement.dataset.id, "den");
+  assert.equal(doc.activeElement, byClass(picker.root, "tv-item")[0]);
   trigger.dispatch("click");
   assert.equal(picker.isOpen(), false);
   assert.equal(trigger.attributes["aria-expanded"], "false");

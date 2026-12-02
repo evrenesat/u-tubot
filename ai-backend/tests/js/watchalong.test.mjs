@@ -446,6 +446,18 @@ test("while a session runs, the label follows the session's TV, not the one the 
   view.leave();
 });
 
+test("while the session is on the menu, the label waits even when the strip shows a player, so playingVideo follows the session's TV", async () => {
+  fakeServer({ session: { ...SESSION, video: null } });
+  const tv = { device: "dev1", state: { screen: "player", video_id: "abcdefghijk" } };
+  const { createWatchAlong: create } = await import("../../src/utubot/web/ui/js/phone/watchalong.js");
+  const view = create({ getTv: () => tv, getDevice: () => "dev1", toast: () => {}, back: () => {}, changed: () => {} });
+  await view.enter();
+  await settle();
+  assert.ok(text(view.root).includes("Waiting for a video on the TV"));
+  assert.ok(!text(view.root).includes("Watching"));
+  view.leave();
+});
+
 test("with no session the label follows the TV the strip shows", async () => {
   fakeServer({ session: null });
   const tv = { device: "dev1", state: { screen: "browse" } };

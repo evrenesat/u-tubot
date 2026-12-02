@@ -1,6 +1,10 @@
 // A minimal DOM stand-in so the web UI's ES modules can render under `node --test` without a browser.
 // Only the surface the pages actually use is implemented; it is not a DOM and not a test of one.
 
+// The focused node is shared across nodes and documents: a node created after the page mounts (a list item, an answer
+// row) still moves focus, and `fakeDocument`'s `activeElement` reflects it, like a real document.
+let focused = null;
+
 class Node {
   constructor(tag) {
     this.tagName = String(tag).toUpperCase();
@@ -72,6 +76,48 @@ class Node {
     if (fn) fn(event);
   }
 
+  focus() {
+    focused = this;
+  }
+
+  contains(other) {
+    return other === this || [...this.descendants()].includes(other);
+  }
+
+  // All descendants in document order (pre-order), like a real subtree walk.
+  *descendants() {
+    for (const child of this.children) {
+      yield child;
+      if (child && typeof child.descendants === "function") yield* child.descendants();
+    }
+  }
+
+  // A real selector is more than the stub needs: `.class` and a tag name are enough for the phone pages and their tests.
+  matches(selector) {
+    if (!selector) return false;
+    if (selector[0] === ".") {
+      const name = selector.slice(1);
+      return this.className.split(" ").includes(name);
+    }
+    return this.tagName.toLowerCase() === selector.toLowerCase();
+  }
+
+  querySelectorAll(selector) {
+    return [...this.descendants()].filter((node) => node.matches(selector));
+  }
+
+  querySelector(selector) {
+    return this.descendants().find((node) => node.matches(selector)) || null;
+  }
+
+  replaceChildren(...kids) {
+    this.children = [];
+    for (const kid of kids) {
+      if (kid === null || kid === undefined || kid === false) continue;
+      this.appendChild(kid);
+    }
+  }
+
   remove() {
     if (this._parent) this._parent.removeChild(this);
   }
@@ -100,6 +146,7 @@ const document = {
     return n;
   },
   getElementById: () => null,
+  querySelectorAll: () => [],
 };
 
 const window = {
@@ -111,5 +158,16 @@ globalThis.Node = Node;
 globalThis.document = document;
 globalThis.window = window;
 globalThis.CustomEvent = CustomEvent;
+
+// The focused node lives here so a node created after the picker mounts (a list item) moves the same focus state the
+// tests read back through `doc.activeElement`; each fake document resets it on creation.
+export const focusState = {
+  get node() {
+    return focused;
+  },
+  set node(node) {
+    focused = node;
+  },
+};
 
 export { Node };

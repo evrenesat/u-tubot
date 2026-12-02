@@ -88,7 +88,7 @@ export function createTvPicker({ host, onChoose, onOpen = () => {}, doc = docume
 
   trigger.addEventListener("click", () => (open ? close(true) : show()));
 
-  menu.addEventListener("keydown", (event) => {
+  root.addEventListener("keydown", (event) => {
     const all = items();
     const at = all.indexOf(doc.activeElement);
     const go = (index) => {

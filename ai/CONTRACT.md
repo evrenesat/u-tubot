@@ -1594,23 +1594,25 @@ between devices: each device sends elapsed offsets and the server uses its own c
 ### Which TV the phone follows (addendum, 2026-12-02)
 
 A user can have several paired TVs (another room, a second TV). The server keeps one screen state per device; without a `device` it answers
-for the user's most recently active TV. The phone page lets the owner pick one. Screens are per user: another person's TV is never in this
+for the TV Auto follows, the one the server ranks first below. The phone page lets the owner pick one. Screens are per user: another person's TV is never in this
 user's list, and a device of another user is 404 on every call that takes `device`.
 
-- `GET /v1/me/screen/tvs` (user token or browser session) -> `{"tvs":[{"device","name","age_s","active","screen","title"}]}`, newest report first
+- `GET /v1/me/screen/tvs` (user token or browser session) -> `{"tvs":[{"device","name","age_s","active","screen","paused","title"}]}`, newest report first
   (`no-store`). Only this user's devices that reported a screen are listed (a paired TV that never reported, or a revoked one, is not).
   - `device`: the device id to send as `device`. `name`: the device's pairing name.
   - `age_s`: seconds since its last report, on the server clock (one decimal).
-  - `active`: `age_s <= 2 x [screens] heartbeat_s` (120 s with the default 60).
-  - `screen`: the screen kind of its latest state. `title`: one short line of what it shows, at most 80 characters: the video title, the film name,
+  - `active`: the TV is in the app (not `away`) and reported within `2 x [screens] heartbeat_s` (120 s with the default 60).
+  - `screen`: the screen kind of its latest state. `paused`: whether a playing state is paused (a paused player is `active` but not `playing`). `title`: one short line of what it shows, at most 80 characters: the video title, the film name,
     `Search: <query>`, the channel title, else `Menu` (browse), `Search`, `Channel`, `Settings`, `In the app` (other), `Not in the app` (away).
 - Calls that take a device: `GET /v1/me/screen?device=`, `GET /v1/me/screen/frame?device=`, `POST /v1/me/screen/ask {"device"}`,
   `POST /v1/me/research {"device"}` and `POST /v1/me/watch {"device"}`. No `device` means the TV Auto follows, resolved by the server per call:
-  rank = active and not `away` first, then playing and not paused, then the newest report (ties by device id), so heartbeats do not make it alternate.
-  A revoked TV is never followed (its screen row goes with the token). `GET /v1/me/screen?have=&have_device=` ends the wait at once when the answer
-  names another TV than `have_device`. `GET /v1/me/screen/asks` lists the user's asks of every TV (each names its `device`) and takes none.
+  rank = active and not `away` first, then playing and not paused (an inactive TV that is playing ranks below a menu TV), then the one whose
+  screen last actually changed (not its last heartbeat, so heartbeats do not make it alternate); on a full tie the TV the client already follows
+  wins, then device id. A revoked TV is never followed (its screen row goes with the token). `GET /v1/me/screen?have=&have_device=` ends the wait
+  at once when the answer names another TV than `have_device`. `GET /v1/me/screen/asks` lists the user's asks of every TV (each names its `device`)
+  and takes none.
 - Phone page (`phone/`): the "Now on TV" strip shows a button with the followed TV's name and a chevron; it opens a list (`aria-expanded`, `ul`/`li`,
-  Escape and arrow keys) with "Auto (most recently active)" and each TV with what it shows and how fresh it is (`playing now`, `on now`, `idle 5 min`,
+  Escape and arrow keys) with "Auto (follows the active TV)" and each TV with what it shows and how fresh it is (`playing now`, `on now`, `idle 5 min`,
   `off for 2 h`). One TV (or none) hides the chevron and the list. The choice is a device id in `localStorage` (`utubot_phone_tv`; a missing or
   throwing storage means the choice lasts for the visit); Auto removes it and is the default. A choice applies at once: the screen poll restarts for
   the new device and every call above sends it. Under Auto the screen poll sends no `device` (the server picks the TV and the answer names it), but
