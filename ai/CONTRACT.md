@@ -1639,25 +1639,40 @@ All routes take a user token or browser session (a state-changing call from a se
   `{"type":"links","items":[{"title","url","site","snippet"}]}` (the sources, numbered; at most one block), `{"type":"video","youtube_id","start_s","title"}`,
   `{"type":"timeline","items":[{"t","label"}]}`, `{"type":"quote","text","source_url"}`, `{"type":"table","columns","rows"}`.
   Clients render text as text (never as markup) and open `video` as a YouTube link.
-- Pipeline: context (screen state, transcript lines within `transcript_window_s` of the position, film name); vision (the frame from
-  `ScreenFrames`, accurate mode or a question like "who is this"); plan (1 query quick, up to `accurate_queries` 4); search (SearXNG
+- Pipeline: context (the screen state at speech start, transcript lines within `transcript_window_s` of the position, film name); vision (the frame from
+  `ScreenFrames`: every mode for accurate, quick only for a question that refers to the screen (`is_visual`); no frame adds a step saying so); plan (the planner searches only what the answer needs from outside the screen: no default
+  search for the title, season or episode; an empty list means `No web search is needed for this question` (a search step with that text, no query); up to `accurate_queries` 4 in accurate mode, 1 quick); search (SearXNG
   `format=json`, categories `general` and `images`); read (accurate: the top `read_pages` 3, main text by stdlib HTML parsing, `page_max_chars`);
   write (one model call returning `{"spoken","blocks"}`). The answer is validated: known block types and keys only, every links `url` must be a
-  source that was found, every image `url` a listed image, every `[n]` must exist, a links block is required when sources were found. One repair
+  source that was found, every image `url` a listed image, every `[n]` must exist, a links block is required when the writer cites `[n]` (no citation, no links block). The spoken first sentence may not name the title or film, nor open with "You are watching". One repair
   call names the problems; a second failure gives a single text block (tags stripped) plus the sources. Each stage appends a step.
 - Durable: the task row is written before any work, `working` tasks are queued again at start, finished ones are deleted after `keep_days`
   (7). Cache: a finished task of the same user with the same (normalized question, video or film and `position_bucket_s` (30 s) bucket, mode) answers
-  within `cache_ttl_s` (1 h) without any model call (`cached: true`).
+  within `cache_ttl_s` (1 h) without any model call (`cached: true`). The key includes `PROMPT_VERSION` (`UTB-669-r2`), so answers of an older prompt are not reused.
 - Tables `research_tasks`, `research_steps`, `research_urls` (additive, `db.py`). Clients: the phone page `/phone/` (static, sends `Origin`-checked
   session calls); the TV app has no UI for it (it is a phone feature); the extension row is `phone-research` in the parity matrix.
 - Page bridge for the native shell (all optional): `window.UtubotNative` `speak(text)`, `stopSpeaking()`, `startVoice()`, `voiceState()`; the shell
   calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
   The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
 
+### Phone research: the answer to the moment (addendum, 2026-12-02, UTB-669)
+
+- Writer: the first sentence answers the question asked, about the moment speech started (the screen snapshot, its position, the transcript
+  around it, the picture description). It never opens with what is playing and never restates title, season, episode or position unless asked;
+  no episode summary or encyclopedia entry unless asked; citations only for facts from outside the screen. `spoken` is 1 to 3 sentences.
+- Planner: searches only what the answer needs from outside the screen; no default search for the title, season or episode. A planner that
+  returns no queries shows the step `No web search is needed for this question` and searches nothing. A planner reply without a usable `queries`
+  list (wrong key, malformed JSON) searches the question; an LLM failure searches the question, or for a screen question shows
+  `The search plan failed, so no web search`.
+- Vision: accurate mode runs it whenever a picture exists; quick mode only for a screen question (`is_visual`, a lenient allowlist with the
+  Turkish stems). Quick mode gives the picture `quick_vision_timeout_s` (9 s), then answers without it. Without a frame the vision step says so:
+  `No picture and no screen state were available` with no TV state, the transcript line only when a transcript exists.
+- Clients: no wire change; the phone page shows the steps as before. The browser extension has no phone research (n/a).
+
 ### Phone research: documents, sessions, server speech (addendum, 2026-12-02)
 
-- Write step output: `{"spoken","blocks","document":{"title","subtitle","hero_image","markdown"}}`. `spoken` is 2-4 lively sentences as a friendly
-  person would say them (no lists, citations or URLs). `document` is the long-form article (accurate 400-900 words, quick 120-300): a lead paragraph,
+- Write step output: `{"spoken","blocks","document":{"title","subtitle","hero_image","markdown"}}`. `spoken` is 1 to 3 sentences, as short as the answer
+  allows, said as a friendly person would (no lists, citations or URLs). `document` is the long-form article (accurate at most 900 words, quick at most 300; no minimum): a lead paragraph,
   `##` sections, `[n]` citations into the links block, pictures only as `![caption](<listed image url>)`, no raw HTML. `hero_image` is a listed image
   url or the word `frame`. Validation like the blocks (citations must exist, pictures only from the task, at most `document_max_chars` 12000); one
   repair call, and when the second reply still has a bad document the document is built from the validated blocks (`document_from_blocks`).
@@ -1893,3 +1908,45 @@ columns nullable: a fresh override has no `from`, a reset has no `to`).
 
 Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
 `Referrer-Policy: no-referrer`; `/v1/*` answers are `Cache-Control: no-store`.
+
+### Research context pack (addendum, 2026-12-02, UTB-687, plan `ai/RESEARCH_CONTEXT_PLAN.md` item 1.2)
+
+- Server only, no wire change yet: `src/utubot/contextpack.py` builds the pack a question is answered from. `subject_of(state)` names what the question is
+  about (`video` on the player, `card` on browse/channel/search with a focused video, `film`, `menu` on settings/other, else `none`). `intent_of(question, subject)`
+  is pattern-only (English and Turkish): `summarize`, `so_far`, `creator` (cards only), `visual`, `pick`, `fact`, `menu`; an empty question on a content
+  subject is `summarize`.
+- `build(db, user, state, intent, identity_max_chars, others_max_chars, gaps)` joins the screen snapshot, the stored `video_meta` row (`cached_meta`) and
+  the user's `user_subscriptions` flag. Only a stored `true` yields the "subscribed" fact (private); absent or false says nothing. Facts are ranked; the
+  budget drops the lowest rank first and never title or creator.
+- `render(pack, audience)` for `planner|writer|vision|watchalong`: one line per fact with its source tag (`tv_card`, `youtube`, `subscription`, `screen`), the
+  gaps, the other visible titles (pick only) and the body under a heading that names its kind. Private facts reach `writer` and `watchalong` only; the body
+  reaches text audiences only.
+- Pack JSON (stored later on the task, version 1): `{version, subject{kind,role,id,title,position_s}, intent, facts[{key,text,source,rank,private}], body, others, gaps}`.
+- Config: `[research]` tunables `pack_identity_max_chars` (1200) and `pack_others_max_chars` (800) in `config.example.toml`.
+
+### Research context fetch (addendum, 2026-12-02, UTB-688, plan `ai/RESEARCH_CONTEXT_PLAN.md` item 1.3)
+
+- Server only, no wire change: `src/utubot/contextfetch.py` `ContextFetcher.resolve(subject, intent, mode)` resolves a `card` or `video` subject to its metadata and
+  its transcript body. Every network wait is bounded by `[research] resolve_timeout_s` (transcript and metadata, in parallel) and `condense_timeout_s` (condensed text).
+- Body kinds: `transcript` (whole video), `transcript_window` (`so_far`, up to the playhead, needs kept segments), `condensed` (over `pack_body_quick_chars`, or `pack_body_accurate_chars` in accurate mode).
+- Failures are gaps `{what, reason}` with fixed text: no captions, limited captions, too long, the video's own refusal, offline. Never a URL or exception text.
+- Stale or incomplete metadata (no subscriber count, or older than `meta_max_age_s`) is refreshed in the background, through the gate, never awaited.
+- Tunables: `resolve_timeout_s` (12), `condense_timeout_s` (120), `pack_body_quick_chars` (12000), `pack_body_accurate_chars` (48000), `meta_max_age_s` (604800); see `config.example.toml`.
+
+### Research pipeline on the focused video (addendum, 2026-12-02, UTB-689, plan `ai/RESEARCH_CONTEXT_PLAN.md` item 1.4)
+
+- Order of a task: context (the snapshot, `context` step), resolve (`resolve` step: the transcript and metadata of the subject, or the fixed gap text), vision only when the
+  intent needs the picture (`visual`, or a `fact` question that points at the screen), plan and search only when the intent needs them, then write. Intents `summarize`
+  and `so_far` make no plan and no search (their step says no search is needed).
+- Writer context: the rendered pack (subject, facts with their source tags, gaps, body under its heading). An empty question on a content subject becomes "Summarize this
+  video." for the writer. A `summarize` with no body gets one plain note: say in one sentence that the video could not be read, give the reason and offer to transcribe.
+  It never summarises from the title, the channel or the description.
+- Tasks store `intent` and `pack` (the pack JSON, version 1). The cache key carries the intent and `PACK_VERSION`, with `PROMPT_VERSION` `UTB-689-r1`.
+- Step kind `resolve` is new (`context|resolve|vision|search|read|write`); its text is `Reading the video: captions, 15 minutes, en` or `Could not read the video: <reasons>`.
+- `ResearchService` receives the `ContentService` (`app.py`), used to condense a long transcript (over `pack_body_quick_chars`, or `pack_body_accurate_chars` in accurate mode).
+- Vision rule: accurate mode no longer sends every picture; a plain question gets no vision call. Quick mode keeps its rule (`is_visual`, `quick_vision_timeout_s`).
+
+## Video facts in the metadata cache (addendum, UTB-686, research 1.1)
+
+- `video_meta` rows written from yt-dlp (`extract_meta`) keep, beside the older keys, `subscriber_count` (channel followers), `view_count`, `like_count`, `upload_date` (`YYYYMMDD`), `channel_verified`, `chapters` (`[{start_s, title}]`, at most 40), `categories` and `tags` (at most 15 each). A key yt-dlp did not return is null or absent.
+- Server-only: no endpoint returns these keys yet. The research pack (`research-context` plan, phases 1 and 2) reads them; the wire shapes stay as above until then.
