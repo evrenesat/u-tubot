@@ -1520,6 +1520,17 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   The page's wake label reads `wakePhrase()` when present and keeps its generic text otherwise.
 - Clients: phone only. The TV has no wake word and the extension has no microphone loop; not an AI feature of either.
 
+### Phone wake word diagnostics and input (addendum, 2026-12-02, UTB-675)
+
+- Phone only, on device: no wire change. Thresholds per level are `low 0.6`, `medium 0.4`, `high 0.25` in the model's meta file;
+  the slider changes the live detector threshold without a restart. The Settings screen shows `Wake word diagnostics: rms, peak,
+  best score` at 2 Hz while open; the log (tag `UtubotVoice`) gets one `wake levels (5 s)` line every 5 s. Levels are raw PCM16,
+  before the input gain; the score is the wake word's best score in the window.
+- Input: the models take the PCM16 values as float32 on the int16 scale (not divided by 32768). A user gain (0.5x to 4x, default
+  1x, clamped to the PCM16 range) is applied to those values before the detector. A hidden microphone source (`VoiceRecognition`
+  default, `Mic`, `Unprocessed`) is read by the capture on the next start and logged; its picker shows in debug builds only.
+- Clients: phone only (the TV has no wake word, the extension has no microphone loop); not an AI feature of either.
+
 ### Screen state, frame and asks (addendum, 2026-12-01, issue 425 part A)
 
 What the owner's TV shows, a picture of it and questions about it. Settings in `[screens]` (`docs/server.md`). Built in

@@ -84,8 +84,11 @@ class VoiceService : Service() {
             store.settings.collect {
                 settings = it
                 detector?.sensitivity = it.sensitivity
+                detector?.gain = it.inputGain
             }
         }
+        val levels = WakeMeter()
+        VoiceHub.meter = levels
         detector = if (settings.wakeWordConfigured) {
             runCatching { loadWakeDetector(this, settings.sensitivity) }
                 .onSuccess { Log.i(LOG_TAG, "Wake word \"${it.meta.phrase}\" ${it.meta.version} loaded, window ${it.meta.inputShape}") }
@@ -94,6 +97,10 @@ class VoiceService : Service() {
                     VoiceHub.fail("Wake word off: ${wakeWordErrorText(it)}")
                 }
                 .getOrNull()
+                ?.also {
+                    it.gain = settings.inputGain
+                    it.meter = levels
+                }
         } else {
             null
         }
@@ -122,10 +129,11 @@ class VoiceService : Service() {
         scope.launch { voice.level.collect { VoiceHub.setLevel(it) } }
         val countStore = PrefsWakeCountStore(this).also { counts = it }
         scope.launch { keepCounts(voice, countStore) }
+        scope.launch { logLevels(levels) }
         scope.launch { uploadCounts(countStore, UtubotApi(server, pairing.token)) }
         try {
-            val mic = FrameCapture().also { capture = it }
-            mic.start({ frame -> voice.onFrame(frame) }, { message -> VoiceHub.fail(message); shutdown() })
+            val mic = FrameCapture(settings.micSource).also { capture = it }
+            mic.start({ frame -> levels.frame(frame); voice.onFrame(frame) }, { message -> VoiceHub.fail(message); shutdown() })
         } catch (e: Exception) {
             VoiceHub.fail(errorLine(e))
             shutdown()
@@ -148,6 +156,13 @@ class VoiceService : Service() {
             val d = detector
             store.add(voice.stats.drain(d?.overruns ?: 0))
             if (d != null) Log.i(LOG_TAG, "wake: ${d.chunks} chunks, slowest ${d.slowestChunkMs} ms, ${d.overruns} over ${CHUNK_BUDGET_MS} ms")
+        }
+    }
+
+    private suspend fun logLevels(levels: WakeMeter) {
+        while (true) {
+            delay(LEVEL_LOG_INTERVAL_MS)
+            Log.i(LOG_TAG, "wake levels (5 s): ${wakeLevelsText(levels.logWindow())}, gain ${settings.inputGain}, source ${settings.micSource.name}")
         }
     }
 
@@ -179,6 +194,7 @@ class VoiceService : Service() {
         loop?.stop()
         loop = null
         VoiceHub.loop = null
+        VoiceHub.meter = null
         capture?.stop()
         capture = null
         detector?.close()
@@ -214,6 +230,7 @@ class VoiceService : Service() {
 
     companion object {
         private const val COUNT_INTERVAL_MS = 60_000L
+        private const val LEVEL_LOG_INTERVAL_MS = 5_000L
         private const val REPORT_INTERVAL_MS = 6 * 60 * 60 * 1000L
         private const val ACTION_START = "dev.utubot.phone.voice.START"
         private const val ACTION_STOP = "dev.utubot.phone.voice.STOP"

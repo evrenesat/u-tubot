@@ -1,3 +1,13 @@
+## 2026-12-02 (UTB-675: wake word diagnostics, real sensitivity, microphone source)
+
+- Phone: sensitivity thresholds are now 0.6 / 0.4 / 0.25 (meta file). The 5 s log line `wake levels` (rms, peak, best score) and the 2 Hz Settings
+  line show what the microphone and the detector hear. Input gain 0.5x to 4x is applied to the int16-scale floats before the detector;
+  a hidden microphone source picker (debug builds) is used on the next start.
+- Reading the scores: the committed clips score hey jarvis at about 0.999 and the look-alike at 0.41, so a threshold never explained "no trigger";
+  the device log decides between a quiet microphone and a wrong input scale.
+- Tests: `WakeMeterTest`, `WakeInputTest` (sine of known amplitude through the chunker), `MicSourceTest`, live sensitivity and meta threshold tests.
+- Contract: "Phone wake word diagnostics and input" addendum.
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
