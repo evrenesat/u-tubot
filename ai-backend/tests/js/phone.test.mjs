@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import "./dom-stub.mjs";
 import { renderBlocks, linksOf } from "../../src/utubot/web/ui/js/phone/blocks.js";
 import { install, speak, hasVoice, currentVoiceState } from "../../src/utubot/web/ui/js/phone/bridge.js";
-import { clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { NO_SPEECH_HINT, NO_SPEECH_HINT_MS, clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, refusalHint, sessionHash, stateLine, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { galleryImages, inlineImages, renderArticle, renderSources } from "../../src/utubot/web/ui/js/phone/article.js";
 import { renderMarkdown } from "../../src/utubot/web/ui/js/phone/markdown.js";
 
@@ -217,4 +217,13 @@ test("sources are a numbered list with initials, and the gallery skips what the 
   const answer = { blocks: [{ type: "image", url: p("a"), caption: "A" }, { type: "card", title: "C", image: p("b") }, { type: "image", url: p("a") }, { type: "image", url: "https://evil/x.png" }] };
   assert.deepEqual(galleryImages(answer, [p("b")]).map((g) => g.url), [p("a")]);
   assert.deepEqual(inlineImages("x ![c](" + p("z") + ") y"), [p("z")]);
+});
+
+test("a refused question or recording shows its hint: no question asks, no speech says I did not catch it", () => {
+  assert.equal(refusalHint("no_question"), "What do you want to know?");
+  assert.equal(refusalHint("no_speech"), "I didn't catch that");
+  assert.equal(NO_SPEECH_HINT, "I didn't catch that");
+  assert.equal(NO_SPEECH_HINT_MS, 3000);
+  assert.equal(refusalHint("rate limited"), null);
+  assert.equal(refusalHint(undefined), null);
 });

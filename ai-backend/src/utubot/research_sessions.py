@@ -13,7 +13,7 @@ from typing import Any
 from .db import Database
 from .screens import about_of
 
-DEFAULT_QUESTION = "What am I seeing?"
+LEGACY_BLANK_QUESTION = "What am I seeing?"
 KIND_VIDEO = "video"
 KIND_FILM = "film"
 KIND_OTHER = "other"
@@ -81,7 +81,7 @@ class SessionStore:
     def backfill(self) -> int:
         """Give every task made before sessions existed the session of its stored screen snapshot."""
         self.db.execute(
-            "UPDATE research_tasks SET question=? WHERE trim(question)=''", [DEFAULT_QUESTION]
+            "UPDATE research_tasks SET question=? WHERE trim(question)=''", [LEGACY_BLANK_QUESTION]
         )
         done = 0
         while True:
