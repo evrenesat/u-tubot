@@ -228,3 +228,10 @@
 - `check_film_meta` accepts the canonical id and the ids older builds derived (`legacy_film_video_ids`: key stripped, key raw), and returns the id to use: a release whose facts are stored under an old id keeps it, so its cuts stay reachable (lookup by source key + release key through the stored facts). A refused id answers `... (got X, expected Y)`.
 - Known gap: `PUT /v1/videos/{id}/cut-choice` has no film facts, so for a release stored under an old id whose key has inner odd whitespace the choice is saved under the canonical id.
 
+
+## 2026-12-02 (research context pack: subject, intent, render, UTB-687, plan item 1.2)
+
+- `src/utubot/contextpack.py`: `Subject`, `Fact`, `Pack`, `subject_of` (player, film, card on browse/channel/search, menu, none), `intent_of` (patterns only, English and Turkish),
+  `build(db, user, state, intent, ...)` from the snapshot, `video_meta` and the user's `user_subscriptions` flag, `render(pack, audience)`. Not wired into research yet (item 1.4).
+- Owner's case: the focused card with its stored meta renders a creator line and no `Focused card:` line (`tests/test_contextpack.py`, 60 tests).
+- Contract addendum in `ai/CONTRACT.md`; tunables `pack_identity_max_chars` and `pack_others_max_chars` documented in `config.example.toml`.

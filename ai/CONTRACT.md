@@ -1893,3 +1893,18 @@ columns nullable: a fresh override has no `from`, a reset has no `to`).
 
 Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
 `Referrer-Policy: no-referrer`; `/v1/*` answers are `Cache-Control: no-store`.
+
+### Research context pack (addendum, 2026-12-02, UTB-687, plan `ai/RESEARCH_CONTEXT_PLAN.md` item 1.2)
+
+- Server only, no wire change yet: `src/utubot/contextpack.py` builds the pack a question is answered from. `subject_of(state)` names what the question is
+  about (`video` on the player, `card` on browse/channel/search with a focused video, `film`, `menu` on settings/other, else `none`). `intent_of(question, subject)`
+  is pattern-only (English and Turkish): `summarize`, `so_far`, `creator` (cards only), `visual`, `pick`, `fact`, `menu`; an empty question on a content
+  subject is `summarize`.
+- `build(db, user, state, intent, identity_max_chars, others_max_chars, gaps)` joins the screen snapshot, the stored `video_meta` row (`cached_meta`) and
+  the user's `user_subscriptions` flag. Only a stored `true` yields the "subscribed" fact (private); absent or false says nothing. Facts are ranked; the
+  budget drops the lowest rank first and never title or creator.
+- `render(pack, audience)` for `planner|writer|vision|watchalong`: one line per fact with its source tag (`tv_card`, `youtube`, `subscription`, `screen`), the
+  gaps, the other visible titles (pick only) and the body under a heading that names its kind. Private facts reach `writer` and `watchalong` only; the body
+  reaches text audiences only.
+- Pack JSON (stored later on the task, version 1): `{version, subject{kind,role,id,title,position_s}, intent, facts[{key,text,source,rank,private}], body, others, gaps}`.
+- Config: `[research]` tunables `pack_identity_max_chars` (1200) and `pack_others_max_chars` (800) in `config.example.toml`.
