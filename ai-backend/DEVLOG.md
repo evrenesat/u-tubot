@@ -1,3 +1,16 @@
+## 2026-12-02 (phone turns: review fixes)
+
+- One mic control for the ask bar and the watch view (`voiceui.js`), the live text changes only with the turn; audio counts as playing from the `play()` call;
+  a tap stops all sound first; recording or transcribing pauses sound and keeps waiting remarks; the manual play buttons wait for the turn; the wake view needs a shell with the playback calls.
+
+## 2026-12-02 (phone: clear push-to-talk turns, never record playback)
+
+- Owner report: the mic always said Listening and the phone recorded its own voice. Cause: the page played the server voice in the WebView while the native loop
+  did not know, a tap during playback recorded over it, and the loop went back to Listening with no wake word.
+- Page: turn views (`logic.js`: `turnView`, `micAction`, `userHasTurn`, `heldSpeechPlan`), label, timer, level meter and cancel on the ask bar, mic states in `phone.css`;
+  `bridge.js` playback tracker tells the shell `playbackStarted/Ended`; answer voice and watch-along remarks are held while the user records or waits for the transcript.
+- Tests: `tests/js/turns.test.mjs`, a hold test in `tests/js/watchalong.test.mjs`. Contract: "Phone push to talk" addendum.
+
 ## 2026-12-02 (watch along review fixes)
 
 - Engine vets every alias (cloud never, unlisted never from a session or persona); persona roles checked on save and restore; model switch needs `confirm: true`.

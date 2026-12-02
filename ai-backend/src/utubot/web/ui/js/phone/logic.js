@@ -169,3 +169,59 @@ export function initials(site) {
   const word = String(site || "").replace(/^www\./, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   return (word.slice(0, 1) || "?").toUpperCase();
 }
+
+// ---- the push-to-talk turn -----------------------------------------------------------------------------
+// One look tells whose turn it is: idle (tap to ask), recording (you speak), transcribing, thinking, speaking.
+
+export const HOLD_MAX_MS = 30_000;
+
+export const VOICE_VIEWS = {
+  idle: { label: "Tap the mic to ask", icon: "mic", disabled: false, cancel: false },
+  wake: { label: "Say R2T4 or tap the mic", icon: "mic", disabled: false, cancel: false },
+  recording: { label: "Listening… tap to send", icon: "stop", disabled: false, cancel: true },
+  transcribing: { label: "Got it, transcribing…", icon: "spinner", disabled: true, cancel: false },
+  thinking: { label: "Thinking…", icon: "mic", disabled: false, cancel: false },
+  speaking: { label: "Speaking… tap to stop", icon: "stop", disabled: false, cancel: false },
+  error: { label: "Voice error", icon: "mic", disabled: false, cancel: false },
+};
+
+// The view of the turn from what the shell reports (`native`: idle, listening = wake word on, recording, transcribing,
+// asking, speaking, error), whether the page's own audio plays and whether an answer is being worked out.
+// `playbackAware` is false for a shell without the playback calls: it reports `listening` without a wake word, so that is not shown.
+export function turnView({ native = "idle", playing = false, thinking = false, playbackAware = true } = {}) {
+  if (native === "error") return "error";
+  if (native === "recording") return "recording";
+  if (native === "transcribing" || native === "asking") return "transcribing";
+  if (playing || native === "speaking") return "speaking";
+  if (thinking) return "thinking";
+  return native === "listening" && playbackAware ? "wake" : "idle";
+}
+
+// What the mic button does in a view. `interrupt` stops all playback first, then asks the shell to record.
+export function micAction(view) {
+  if (view === "recording") return "send";
+  if (view === "speaking") return "interrupt";
+  if (view === "transcribing") return "none";
+  return "start";
+}
+
+// While the user records or waits for the transcript, nothing of ours may play.
+export function userHasTurn(view) {
+  return view === "recording" || view === "transcribing";
+}
+
+export function recordingText(elapsedS) {
+  const s = Math.max(0, Math.floor(Number(elapsedS) || 0));
+  return `${s}s`;
+}
+
+// A level from 0 to 1 as a count of lit meter bars.
+export function meterBars(level, bars = 5) {
+  const value = Math.min(1, Math.max(0, Number(level) || 0));
+  return Math.round(value * bars);
+}
+
+// A spoken item that became ready while the user had the turn: play it after (`play`), or only show it (`text`) when it waited too long.
+export function heldSpeechPlan(heldMs, maxMs = HOLD_MAX_MS) {
+  return heldMs > maxMs ? "text" : "play";
+}
