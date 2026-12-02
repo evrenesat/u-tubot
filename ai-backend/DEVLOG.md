@@ -1,3 +1,18 @@
+## 2026-12-02 (phone: choose which TV the phone follows)
+
+- Owner report (2 Dec): the phone page could not pick a TV, so a second TV or another room was not handled; the server picked the most recently active one.
+- Server: `GET /v1/me/screen/tvs` -> `{"tvs":[{device,name,age_s,active,screen,title}]}`, newest report first, only this user's devices that reported a screen
+  (`ScreenStore.tvs`, `tv_title`); `active` is a report within `ACTIVE_HEARTBEATS` (2) x `[screens] heartbeat_s`.
+- Page: the "Now on TV" eyebrow is a button with the TV's name and a chevron (`tvpicker.js`), a list of TVs with what each shows and how fresh it is, "Auto (most
+  recently active)" first and the default; one TV hides the chevron and the list. Pure logic in `tvlogic.js` (stored choice, labels, freshness, offline hint).
+- The choice (`localStorage` `utubot_phone_tv`, in a try/catch) restarts the screen loop and goes out as `device` on the poll, the frame, research and the watch-along
+  start; Auto sends none, so the server picks. A choice that is no longer listed falls back to Auto; a TV quiet for 15 min shows Offline with a one-tap
+  "Switch to <active TV>" (never switched silently); a running watch-along session keeps its TV.
+- Known edges: under Auto with two TVs reporting at once the server's "most recent" can alternate between them (pick one to pin); `GET /v1/me/screen/asks` takes no
+  `device` (it lists the user's asks of every TV) and the page does not call the ask routes.
+- Tests: `tests/test_screen_tvs.py`, `tests/js/tvselect.test.mjs`, the watch-along start test (`getDevice`). Checked in Chromium at 390 px, dark and light, with a stubbed API
+  (keyboard, aria, storage blocked, revoked TV, offline hint); no Android change. Contract: "Which TV the phone follows"; parity row `tv-selector` (not applicable).
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`

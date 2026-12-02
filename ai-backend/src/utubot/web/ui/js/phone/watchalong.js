@@ -54,7 +54,7 @@ function bar(share, thin) {
 
 // `canPlay` says whether the phone may make a sound now (false while the user records or waits for the transcript).
 // `voiceControls` gives the page's mic (the same turn logic as the ask bar); the ask bar is hidden in this view.
-export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => true, voiceControls = () => null }) {
+export function createWatchAlong({ getTv, getDevice = () => undefined, toast, back, changed, canPlay = () => true, voiceControls = () => null }) {
   const state = {
     entered: false,
     enabled: false,
@@ -315,8 +315,8 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
     state.busy = true;
     render();
     const body = { persona: persona.id };
-    const tv = getTv();
-    if (tv && tv.device) body.device = tv.device;
+    const device = getDevice();
+    if (device) body.device = device;
     for (const key of ["depth", "strategy"]) if (state.options[key]) body[key] = state.options[key];
     if (state.options.frame_s) body.frame_s = state.options.frame_s;
     const view = await guarded(() => api(WATCH_API, { method: "POST", body }), "Could not start");

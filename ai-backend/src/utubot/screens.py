@@ -54,6 +54,17 @@ KIND_EXACT, KIND_STALE, KIND_LATEST, KIND_NONE = "exact", "stale", "latest", "no
 TIMING_KEYS = ("changed_ago_ms", "sampled_ago_ms")
 ONSET_SOURCES = ("wake", "tap", "typed", "page", "voice")
 ABOUT_TEXT_MAX = 120
+TV_TITLE_MAX = 80
+# a TV counts as active while its newest report is at most this many heartbeats old
+ACTIVE_HEARTBEATS = 2
+TV_SCREEN_TITLES = {
+    "browse": "Menu",
+    "search": "Search",
+    "channel": "Channel",
+    "settings": "Settings",
+    "other": "In the app",
+    AWAY: "Not in the app",
+}
 ONSET_KEY = "_onset"
 VISIBLE_MAX = 30
 TEXT_MAX_CHARS = 300
@@ -273,6 +284,24 @@ def digest(state: dict[str, Any]) -> str:
     return text[:ABOUT_TEXT_MAX]
 
 
+def tv_title(state: dict[str, Any]) -> str:
+    """A short summary of what a TV shows for the TV list: the video or film title, "Menu", "Settings"."""
+    screen = state.get("screen")
+    film = state.get("film") or {}
+    if screen == "film":
+        title = film.get("name") or state.get("title") or "Film"
+    elif screen == "player":
+        title = state.get("title") or "Video"
+    elif screen == "search" and state.get("query"):
+        title = f"Search: {state['query']}"
+    elif screen == "channel" and state.get("title"):
+        title = state["title"]
+    else:
+        title = TV_SCREEN_TITLES.get(screen, "In the app")
+    title = " ".join(str(title).split())
+    return title if len(title) <= TV_TITLE_MAX else title[: TV_TITLE_MAX - 1].rstrip() + "\u2026"
+
+
 def about_of(state: dict[str, Any]) -> dict[str, Any] | None:
     """What the answer is about, for the page: the digest of the screen at speech start. None when nothing is known."""
     text = digest(state)
@@ -458,6 +487,32 @@ class ScreenStore:
             "age_s": max(0.0, round(self.clock() - float(row["received_at"]), 1)),
             "state": json.loads(row["body"]),
         }
+
+    def tvs(self, user: str) -> list[dict[str, Any]]:
+        """The user's devices that reported a screen, newest report first (a revoked device is not listed)."""
+        now = self.clock()
+        window = ACTIVE_HEARTBEATS * self.cfg.screens.heartbeat_s
+        rows = self.db.all(
+            "SELECT s.device_id, s.received_at, s.body, d.device AS name"
+            " FROM screen_state s JOIN device_tokens d ON d.id = s.device_id"
+            " WHERE s.user=? AND d.user=? ORDER BY s.received_at DESC, s.device_id",
+            [user, user],
+        )
+        out = []
+        for row in rows:
+            age = max(0.0, now - float(row["received_at"]))
+            state = json.loads(row["body"])
+            out.append(
+                {
+                    "device": row["device_id"],
+                    "name": row["name"],
+                    "age_s": round(age, 1),
+                    "active": age <= window,
+                    "screen": state.get("screen"),
+                    "title": tv_title(state),
+                }
+            )
+        return out
 
     def history(self, device_id: str, limit: int) -> list[dict[str, Any]]:
         """The device's last states, newest first."""
@@ -1193,6 +1248,12 @@ def install_screen_routes(app: FastAPI, d: Any) -> None:
         wait_s = min(wait_ms or 0, cfg.screens.long_poll_max_ms) / 1000.0
         answer = await svc.screens.wait(user.name, chosen, have, wait_s, request.is_disconnected)
         resp = JSONResponse(answer if answer is not None else {"state": None})
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.get("/v1/me/screen/tvs")
+    async def me_screen_tvs(user: UserConfig = Depends(current_user)):
+        resp = JSONResponse({"tvs": svc.screens.tvs(user.name)})
         resp.headers["Cache-Control"] = "no-store"
         return resp
 

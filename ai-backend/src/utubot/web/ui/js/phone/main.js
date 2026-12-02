@@ -7,6 +7,8 @@ import { galleryImages, inlineImages, renderArticle, renderGallery, renderSource
 import { linksOf, renderBlocks } from "./blocks.js";
 import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
+import { TVS_MIN_GAP_MS, TVS_REFRESH_MS, deviceField, deviceQuery, followText, offlineLine, pickerModel, readChoice, resolveChoice, saveChoice } from "./tvlogic.js";
+import { createTvPicker } from "./tvpicker.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
 import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
@@ -42,6 +44,13 @@ const app = {
   route: parseRoute(""),
   inApp: false,
   features: {},
+  choice: readChoice(pageStorage()),
+  tvs: [],
+  tvsAt: 0,
+  tvsLoaded: false,
+  tvsBusy: false,
+  tvsTried: 0,
+  loop: 0,
 };
 
 const SPEECH_POLL_MS = 1_000;
@@ -52,9 +61,19 @@ playback.track(audio, "answer");
 const onsets = createOnsetTracker();
 playback.listen(() => refreshVoice());
 let duck = 1;
-const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
+const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, getDevice: () => deviceField(app.choice), toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
+const picker = createTvPicker({ host: strip, onChoose: (device) => chooseTv(device), onOpen: () => loadTvs(true) });
 const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// localStorage can be missing or throw (a private window, blocked site data): the choice then lasts for this visit only.
+function pageStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 // ---- session -------------------------------------------------------------------------------------
 
@@ -78,11 +97,18 @@ window.addEventListener("utubot:signed-out", onSignedOut);
 
 // ---- TV strip ------------------------------------------------------------------------------------
 
+// The frame follows the choice like every other call: the chosen device, nothing for Auto (the server picks). The key still names
+// the TV of the state shown, so a new TV never reuses the picture of the old one.
 function frameSrc(tv) {
   const state = tv && tv.state;
   if (!state) return null;
   const key = [tv.device, state.video_id || (state.focused && state.focused.video_id) || state.screen, Math.floor((state.position_s || 0) / FRAME_STEP_S)].join("|");
-  return { key, url: "/v1/me/screen/frame?device=" + encodeURIComponent(tv.device) + "&r=" + encodeURIComponent(key) };
+  const chosen = deviceField(app.choice);
+  return { key, url: "/v1/me/screen/frame?" + (chosen ? "device=" + encodeURIComponent(chosen) + "&" : "") + "r=" + encodeURIComponent(key) };
+}
+
+function currentModel() {
+  return pickerModel({ tvs: app.tvs, choice: app.choice, followed: app.tv && app.tv.device, fetchedAt: app.tvsAt, now: Date.now() });
 }
 
 // The video's own picture shows until the live frame arrives (YouTube's thumbnail host is allowed by the page's policy).
@@ -103,7 +129,7 @@ function renderStrip() {
     const poster = h("img", { class: "poster", alt: "", decoding: "async", referrerpolicy: "no-referrer" });
     thumb = h("div", { class: "thumb nopic" }, poster, img, h("span", { class: "bar" }, h("span", { class: "fill" })));
     strip.appendChild(thumb);
-    strip.appendChild(h("div", { class: "now" }, h("span", { class: "eyebrow", text: "Now on TV" }), h("strong", { class: "now-title" }), h("span", { class: "now-line" }), h("button", { class: "wa-pill", type: "button", hidden: true, onclick: openWatch })));
+    strip.appendChild(h("div", { class: "now" }, picker.root, h("strong", { class: "now-title" }), h("span", { class: "now-line" }), picker.hint, h("button", { class: "wa-pill", type: "button", hidden: true, onclick: openWatch })));
   }
   const img = thumb.querySelector(".frame");
   const poster = thumb.querySelector(".poster");
@@ -120,10 +146,13 @@ function renderStrip() {
   const fill = thumb.querySelector(".fill");
   const fraction = progress(state);
   if (fill.style && fill.style.setProperty) fill.style.setProperty("--p", String(fraction));
+  const model = currentModel();
+  picker.update(model);
   strip.classList.toggle("idle", !state);
-  strip.classList.toggle("paused", !!(state && state.paused));
+  strip.classList.toggle("paused", !!(state && state.paused) && !model.offline);
+  strip.classList.toggle("offline", !!model.offline);
   strip.querySelector(".now-title").textContent = onScreenTitle(state) || (app.tv ? "Nothing playing" : "Waiting for the TV");
-  strip.querySelector(".now-line").textContent = stateLine(state);
+  strip.querySelector(".now-line").textContent = model.offline ? offlineLine(model.offline) : stateLine(state);
   const pill = strip.querySelector(".wa-pill");
   const live = along.state.session;
   pill.hidden = !(live && app.route.view !== "watch");
@@ -135,23 +164,75 @@ function openWatch() {
   location.hash = WATCH_HASH;
 }
 
-async function screenLoop() {
+// One loop per choice: a new choice starts a new loop and the old one ends when its pending call returns.
+function startScreenLoop() {
+  app.loop += 1;
+  screenLoop(app.loop);
+}
+
+async function screenLoop(mine) {
   let have;
-  while (!app.signedOut) {
+  while (!app.signedOut && mine === app.loop) {
     try {
-      const query = { wait_ms: LONG_POLL_MS };
+      const query = { wait_ms: LONG_POLL_MS, ...deviceQuery(app.choice) };
       if (have !== undefined) query.have = have;
       const reply = await api("/v1/me/screen", { query });
+      if (mine !== app.loop) return;
       app.tv = reply.state ? reply : null;
       have = reply.rev;
+      if (reply.device && !app.tvs.some((tv) => tv.device === reply.device)) loadTvs();
       renderStrip();
       renderChips();
       if (!app.current && app.route.view === "home") renderStage();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
-      await sleep(RETRY_MS);
+      if (mine !== app.loop) return;
+      // "no such device": the chosen TV was removed; the list shows it and the choice falls back to Auto
+      if (err instanceof ApiError && err.status === 404 && app.choice) await loadTvs(true);
+      if (mine === app.loop) await sleep(RETRY_MS);
     }
   }
+}
+
+// ---- which TV ------------------------------------------------------------------------------------
+
+async function loadTvs(force = false) {
+  const now = Date.now();
+  if (app.tvsBusy || app.signedOut || (!force && now - app.tvsTried < TVS_MIN_GAP_MS)) return;
+  app.tvsBusy = true;
+  app.tvsTried = now;
+  try {
+    const reply = await api("/v1/me/screen/tvs");
+    app.tvs = Array.isArray(reply.tvs) ? reply.tvs : [];
+    app.tvsAt = Date.now();
+    app.tvsLoaded = true;
+  } catch {
+    return;
+  } finally {
+    app.tvsBusy = false;
+  }
+  if (resolveChoice(app.choice, app.tvs, app.tvsLoaded).dropped) {
+    chooseTv(null, "That TV is not available any more. Following the most recently active TV.");
+    return;
+  }
+  renderStrip();
+}
+
+// Applies a choice at once: stored, the strip cleared until the chosen TV answers, a new screen loop. `device` null is Auto.
+function chooseTv(device, message) {
+  const next = device || null;
+  if (next === app.choice) return;
+  const name = next ? (currentModel().items.find((item) => item.id === next) || {}).name : "";
+  app.choice = next;
+  saveChoice(pageStorage(), next);
+  app.tv = null;
+  app.frameKey = "";
+  renderStrip();
+  renderChips();
+  if (!app.current && app.route.view === "home") renderStage();
+  startScreenLoop();
+  const kept = along.state.session ? " Watch along keeps the TV it started on." : "";
+  toast((message || followText(name)) + kept);
 }
 
 // ---- asking --------------------------------------------------------------------------------------
@@ -173,7 +254,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   }
   let accepted;
   try {
-    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, ...onset } });
+    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: deviceField(app.choice), parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, ...onset } });
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
     app.current = { id: null, question: text || "What am I seeing?", mode: "accurate", status: "failed", error: err.message, steps: [], answer: null, speak: false };
@@ -864,7 +945,10 @@ async function start() {
   });
   applyRoute();
   loadHistory();
-  screenLoop();
+  loadTvs(true);
+  startScreenLoop();
+  setInterval(() => !document.hidden && loadTvs(true), TVS_REFRESH_MS);
+  document.addEventListener("visibilitychange", () => !document.hidden && loadTvs(true));
 }
 
 start();
