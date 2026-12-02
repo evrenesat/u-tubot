@@ -11,6 +11,7 @@ REASON_BUSY = "busy"
 REASON_PAUSED = "paused"
 REASON_OFF = "off"
 REASON_INTERVAL = "interval"
+REASON_SILENT = "no_captions_or_picture"
 
 
 def decide_gate(

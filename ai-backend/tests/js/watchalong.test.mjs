@@ -21,6 +21,8 @@ import {
   parseWatchRoute,
   percentText,
   personaFromForm,
+  followingText,
+  playingSubject,
   playPlan,
   prewatchShare,
   splitItems,
@@ -57,6 +59,18 @@ test("the watch route and the labels", () => {
   assert.equal(stateLabel({ state: "quiet", tv: true }, true), "Quiet");
   assert.equal(stateLabel({ state: "watching", tv: false }, false), "Waiting for a video on the TV");
   assert.equal(stateLabel({ state: "watching", tv: true }, true), "Watching");
+});
+
+test("the page follows a video, a film or episode and any other player, and not a menu", () => {
+  assert.equal(playingSubject({ screen: "player", video_id: "abcdefghijk", title: "A video", position_s: 4 }), "A video");
+  assert.equal(playingSubject({ screen: "film", film: { id: "f1", name: "Farscape S04E13" }, position_s: 1506 }), "Farscape S04E13");
+  assert.equal(playingSubject({ screen: "film", film: { id: "f1" }, position_s: 3 }), "f1");
+  assert.equal(playingSubject({ screen: "other", title: "Live stream", position_s: 9, duration_s: 60 }), "Live stream");
+  assert.equal(playingSubject({ screen: "browse", visible: [], position_s: undefined }), null);
+  assert.equal(playingSubject({ screen: "away", title: "x", position_s: 3, duration_s: 9 }), null);
+  assert.equal(playingSubject(null), null);
+  assert.equal(followingText("Farscape S04E13", 1506), "Following: Farscape S04E13 at 25:06");
+  assert.equal(followingText(null, 5), "");
 });
 
 test("numbers read the way the Engines card shows them", () => {

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
-from ..playback import KIND_FILM, PlaybackSubject, subject_of
+from ..playback import KIND_FILM, KIND_VIDEO, PlaybackSubject, subject_of
 from ..research import ResearchRefused
 from ..screens import FrameUnavailable
 from ..youtube import YoutubeError
@@ -34,7 +34,7 @@ from .context import (
 )
 from .deps import Deps
 from .engine import BudgetExceeded, EngineBusy
-from .gate import decide_gate, threshold
+from .gate import REASON_SILENT, decide_gate, threshold
 from .prefix import BOUNDARY, LOG_HEADER, Prefix
 from .probe import choose_strategy
 from .prompts import (
@@ -45,6 +45,7 @@ from .prompts import (
     REPAIR_TAIL,
     REWRITE_TAIL,
     RULES,
+    SPOILER_GUARD,
     render_traits,
 )
 from .schedule import find_gap, speech_duration_s
@@ -81,6 +82,7 @@ NOTE_MAX = 120
 RECENT_REMARKS = 3
 TALK_DELTA_LIMIT = 100
 FRAME_PROMPT = "Describe this picture."
+SILENT_NOTE = "No captions or picture for this title yet, so I only react when you ask"
 NO_NOTES = "(nothing has happened yet)"
 SPOKEN_FORMS = {
     QUIET: "Okay, I will keep quiet.",
@@ -176,6 +178,7 @@ class WatchSession:
         self.decision_running = False
         self.vision_failures = 0
         self.vision_off = False
+        self.picture_seen = False
         self.depth_note = ""
         self.gate_reason: str | None = None
         self._segments: list[tuple[float, float, str]] | None = None
@@ -257,6 +260,8 @@ class WatchSession:
         title = self.title or "(unknown)"
         length = f", {clock(self.duration_s)} long" if self.duration_s else ""
         parts.append(f"The video is titled: {json.dumps(title, ensure_ascii=False)}{length}.")
+        if self.subject_kind != KIND_VIDEO:
+            parts.append(SPOILER_GUARD)
         return "\n\n".join(x for x in parts if x)
 
     def new_prefix(self) -> Prefix:
@@ -541,6 +546,7 @@ class WatchSession:
         if not text or subject != self.subject_key:
             return
         self.vision_failures = 0
+        self.picture_seen = True
         self.d.ctx.add(subject, KIND_SCENE, position, position, text, source=SOURCE_FRAME)
         if not any(a <= position < b for a, b in self.skipped):
             self._log(position, f"[{clock(position)}] (on screen) {text}")
@@ -606,9 +612,15 @@ class WatchSession:
             engine_busy=self.d.engine.busy(self.user),
             video_paused=self.paused,
         )
+        if self.gate_reason is None and self.silent_subject():
+            self.gate_reason = REASON_SILENT
         if self.gate_reason is None and self.prefix is not None:
             self.decision_running = True
             self._spawn(self._decide(), kind=PURPOSE_DECISION)
+
+    def silent_subject(self) -> bool:
+        """Nothing to go on yet: no captions, no picture (cut scenes or a frame). The persona stays quiet unless asked."""
+        return not self.timings() and not self.visible(kinds=[KIND_SCENE]) and not self.picture_seen
 
     async def _decide(self) -> None:
         wa = self.wa
@@ -1185,6 +1197,8 @@ class WatchSession:
                 "title": self.title,
                 "position_s": round(self.position_s, 1),
             },
+            "subject": {"kind": self.subject_kind, "title": self.title},
+            "note": SILENT_NOTE if self.silent_subject() and self.have_tv else "",
             "tv": self.have_tv,
             "seen_until_s": round(self.seen_until_s, 1),
             "skipped": self.skipped,

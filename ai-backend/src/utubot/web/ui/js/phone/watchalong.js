@@ -23,12 +23,14 @@ import {
   dropText,
   emptyForm,
   formErrors,
+  followingText,
   formFromPersona,
   mergeItems,
   moneyText,
   msText,
   percentText,
   personaFromForm,
+  playingSubject,
   playPlan,
   prewatchShare,
   splitItems,
@@ -99,10 +101,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
     }
   });
 
-  const playingVideo = () => {
-    const tv = getTv();
-    return !!(tv && tv.state && tv.state.screen === "player" && tv.state.video_id);
-  };
+  const playingVideo = () => !!playingSubject(getTv()?.state);
 
   // ---- calls -------------------------------------------------------------------------------------------------
 
@@ -505,7 +504,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
         : null,
       h("div", { class: "field-row" }, h("span", { class: "label", text: "How it keeps up" }), seg(STRATEGIES, strategy, (id) => ((state.options.strategy = id), render()), "Strategy")),
       h("button", { type: "button", class: "btn big", disabled: !persona || state.busy, onclick: begin }, icon("eye"), persona ? `Watch along with ${persona.name}` : "Pick a persona"),
-      waiting ? h("p", { class: "muted small", text: "Nothing is playing on the TV yet. The persona starts when a YouTube video does." }) : null,
+      waiting ? h("p", { class: "muted small", text: "Nothing is playing on the TV yet. The persona starts when something plays on it." }) : null,
       state.error ? h("p", { class: "muted small", text: state.error }) : null,
     );
   }
@@ -520,7 +519,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
         "div",
         { class: "wa-head" },
         h("span", { class: "avatar", text: s.persona.name.slice(0, 1).toUpperCase() }),
-        h("div", { class: "wa-who" }, h("strong", { text: s.persona.name }), h("span", { class: "muted", text: stateLabel(s, playingVideo()) + (s.video && s.video.title ? " · " + s.video.title : "") })),
+        h("div", { class: "wa-who" }, h("strong", { text: s.persona.name }), h("span", { class: "muted", text: stateLabel(s, playingVideo()) + (s.video && s.video.title ? " · " + s.video.title : "") }), s.video && s.video.title ? h("span", { class: "muted small", text: followingText(s.video.title, s.video.position_s) }) : null, s.note ? h("span", { class: "muted small", text: s.note }) : null),
         h("button", { type: "button", class: "mini danger", "aria-label": "Stop watching along", onclick: finish }, icon("close")),
       ),
       h(

@@ -233,6 +233,7 @@ class Stage:
         paused: bool = False,
         title: str = "A video",
         duration: float = 600.0,
+        film: dict[str, Any] | None = None,
     ) -> int:
         if self.tv_client is None:
             self.device_id, token = await pair_device(self.env)
@@ -245,6 +246,14 @@ class Stage:
             "duration_s": duration,
             "paused": paused,
         }
+        if film is not None:
+            state = {
+                "screen": "film",
+                "film": film,
+                "position_s": position,
+                "duration_s": duration,
+                "paused": paused,
+            }
         res = await self.tv_client.post("/v1/device/screen", json=state)
         assert res.status_code in (200, 202, 204), res.text
         return position
