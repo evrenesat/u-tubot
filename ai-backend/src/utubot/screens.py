@@ -54,6 +54,7 @@ TIMING_KEYS = ("changed_ago_ms", "sampled_ago_ms")
 ONSET_SOURCES = ("wake", "tap", "typed", "page", "voice")
 ABOUT_TEXT_MAX = 120
 ONSET_KEY = "_onset"
+FILM_EXACT_BUCKET_S = 0.5
 VISIBLE_MAX = 30
 TEXT_MAX_CHARS = 300
 URL_MAX_CHARS = 4000
@@ -519,6 +520,11 @@ def bucket_of(position_s: float, step_s: int) -> float:
     return float(int(position_s // step_s) * step_s)
 
 
+def exact_bucket_of(position_s: float) -> float:
+    """The start of the 0.5 s bucket holding `position_s`: the exact moment, never rounded to a step."""
+    return max(0.0, math.floor(position_s / FILM_EXACT_BUCKET_S) * FILM_EXACT_BUCKET_S)
+
+
 class StreamSource(NamedTuple):
     """A direct media address and the request headers its server expects."""
 
@@ -723,7 +729,9 @@ class ScreenFrames:
         self._inflight: dict[str, asyncio.Future[bytes]] = {}
         self._grabs = asyncio.Semaphore(cfg.screens.frame_max_concurrent)
 
-    async def frame(self, state: dict[str, Any]) -> bytes:
+    async def frame(self, state: dict[str, Any], *, exact: bool = False) -> bytes:
+        """The picture of `state`. `exact` (a research question on a film) takes the film at its exact position in
+        `FILM_EXACT_BUCKET_S` buckets; otherwise the position is rounded to `frame_position_step_s` (watch-along, the TV)."""
         screens = self.cfg.screens
         step = screens.frame_position_step_s
         position = state.get("position_s") or 0.0
@@ -734,7 +742,7 @@ class ScreenFrames:
             source = film["stream_url"]
             identity = film.get("id") or source
             key = "film:" + hashlib.sha256(identity.encode()).hexdigest()
-            return await self._film(key, source, position, step)
+            return await self._film(key, source, position, step, exact=exact)
         focused = (state.get("focused") or {}).get("video_id")
         if focused:
             return await self._thumbnail(focused)
@@ -815,9 +823,15 @@ class ScreenFrames:
 
         return await self._shared(key, make)
 
-    async def _film(self, source_key: str, source: str, position: float, step: int) -> bytes:
-        bucket = bucket_of(position, step)
-        key = f"{source_key}@{bucket}"
+    async def _film(
+        self, source_key: str, source: str, position: float, step: int, *, exact: bool = False
+    ) -> bytes:
+        if exact:
+            at = round(max(0.0, position), 3)
+            key = f"{source_key}@exact{exact_bucket_of(position):.1f}"
+        else:
+            at = bucket_of(position, step)
+            key = f"{source_key}@{at}"
         cached = self.cache.get(key)
         if cached is not None:
             return cached
@@ -827,7 +841,7 @@ class ScreenFrames:
         async def make() -> bytes:
             async with self._grabs:
                 async with FilmSeekProxy(source, self.cfg.cuts.watched, self.resolver) as proxy:
-                    return await self._run_grab(proxy.url, bucket, film=True)
+                    return await self._run_grab(proxy.url, at, film=True)
 
         return await self._shared(key, make)
 

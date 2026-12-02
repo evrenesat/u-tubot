@@ -219,7 +219,7 @@ class Stage:
         self.tv_client = None
         self.frames: list[float] = []
 
-        async def frame(state):
+        async def frame(state, *, exact=False):
             self.frames.append(state["position_s"])
             return JPEG
 

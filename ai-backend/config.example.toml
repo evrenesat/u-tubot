@@ -344,6 +344,7 @@ max_tokens = 2000
 # timeout_s = 240.0               # one question fails past this; every one left working is queued again at start
 # workers = 2
 # max_active = 4                  # queued and working questions one user may have
+# frame_keep_days = 7           # the picture a question looked at is cleared after this many days (the answer stays)
 # keep_days = 7
 # question_max_chars = 1000
 # long_poll_max_ms = 25000

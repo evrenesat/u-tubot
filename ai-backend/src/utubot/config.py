@@ -624,6 +624,8 @@ class ResearchConfig(BaseModel):
     # queued and working questions one user may have at once
     max_active: int = Field(4, ge=1)
     keep_days: int = Field(7, ge=1)
+    # the picture a question looked at (`research_tasks.frame`) is cleared after this many days; the answer stays
+    frame_keep_days: int = Field(7, ge=1)
     question_max_chars: int = Field(1000, ge=1)
     long_poll_max_ms: int = Field(25000, ge=0)
     history_max: int = Field(100, ge=1)
