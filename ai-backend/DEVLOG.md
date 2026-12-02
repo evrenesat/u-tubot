@@ -1,3 +1,7 @@
+## 2026-12-02 (UTB-685: context menu key preference)
+
+- TV only: `context_menu_keys` (the TV's remote keys that open a card's menu) is a device preference, listed in `DEVICE_ONLY` in `tests/test_settings_schema.py`. No server change.
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
