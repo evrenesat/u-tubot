@@ -29,6 +29,12 @@ export function startVoice() {
   if (n && typeof n.startVoice === "function") n.startVoice();
 }
 
+// True for a shell that reports playback and only says `listening` while a wake word is on.
+export function hasPlaybackBridge() {
+  const n = native();
+  return !!(n && typeof n.playbackStarted === "function");
+}
+
 export function cancelVoice() {
   const n = native();
   if (n && typeof n.cancelVoice === "function") n.cancelVoice();
@@ -66,8 +72,8 @@ export function createPlayback(notify = tellPlayback) {
     },
     // Wire an <audio> element: playing, paused, ended and failed map to start and end.
     track(audio, source) {
-      audio.addEventListener("playing", () => change(source, true));
-      for (const name of ["pause", "ended", "error", "emptied", "abort"]) audio.addEventListener(name, () => change(source, false));
+      for (const name of ["play", "playing"]) audio.addEventListener(name, () => change(source, true));
+      for (const name of ["pause", "ended", "error"]) audio.addEventListener(name, () => change(source, false));
     },
   };
 }

@@ -227,7 +227,7 @@ function fakeServer({ session = null, items = [] } = {}) {
 
 function mountView(options = {}) {
   const toasts = [];
-  const view = createWatchAlong({ canPlay: options.canPlay, getTv: () => ({ device: "dev1", state: { screen: "player", video_id: "abcdefghijk" } }), toast: (m) => toasts.push(m), back: () => {}, changed: () => {} });
+  const view = createWatchAlong({ canPlay: options.canPlay, voiceControls: options.voiceControls, getTv: () => ({ device: "dev1", state: { screen: "player", video_id: "abcdefghijk" } }), toast: (m) => toasts.push(m), back: () => {}, changed: () => {} });
   return { view, toasts, ...options };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -393,6 +393,29 @@ test("a remark that is ready while the user has the turn is held, then spoken af
   free = true;
   await new Promise((resolve) => setTimeout(resolve, 400));
   assert.deepEqual(said, ["Look at the cables."]);
+  view.leave();
+  view.silence();
+  delete globalThis.window.UtubotNative;
+});
+
+test("the watch view's mic is the shared turn control (state, label row and click)", async () => {
+  const said = [];
+  globalThis.window = globalThis.window || {};
+  globalThis.window.UtubotNative = { speak: (t) => said.push(t), startVoice() {}, stopSpeaking() {} };
+  const { createVoiceControls } = await import("../../src/utubot/web/ui/js/phone/voiceui.js");
+  const clicks = [];
+  const controls = createVoiceControls({ onMic: () => clicks.push("mic"), onCancel: () => {} });
+  fakeServer({ session: SESSION, items: [] });
+  const { view } = mountView({ voiceControls: () => controls });
+  await view.enter();
+  const mics = byTag(view.root, "BUTTON").filter((b) => b.className.includes("mic"));
+  assert.equal(mics.length, 1);
+  assert.equal(mics[0], controls.mic);
+  controls.update("recording", 2, 0.5);
+  assert.ok(mics[0].className.includes("recording"));
+  mics[0].dispatch("click");
+  assert.deepEqual(clicks, ["mic"]);
+  assert.ok(byClass(view.root, "voice-row").length === 1);
   view.leave();
   view.silence();
   delete globalThis.window.UtubotNative;

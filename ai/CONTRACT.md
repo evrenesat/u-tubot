@@ -1637,6 +1637,9 @@ All routes take a user token or browser session (a state-changing call from a se
   recording without sending it. The shell maps playback (and its own TTS) to `speaking`; in `speaking` it ignores audio frames (no recording, no voice
   detector, no wake word), and `startVoice()` there only stops playback.
 - Tapping the mic while speaking: the page stops all playback (`<audio>` and `stopSpeaking()`), tells the shell, and only then calls `startVoice()`.
+- Shell `stopPlayback` call: when a tap arrives while the shell is speaking it calls `window.utubotPhone.stopPlayback()` and begins recording when
+  `playbackEnded()` arrives (after 1.5 s anyway); a shell that is told nothing for 3 minutes stops being `speaking`. The page shows `wake` only for a
+  shell that has `playbackStarted` (an older shell says `listening` without a wake word). The watch-along view has the same mic and label.
 - The page never starts a sound while the user records or waits for the transcript: an answer's voice or a watch-along remark that becomes ready is held
   and played after the turn; after 30 s of waiting it stays text only.
 

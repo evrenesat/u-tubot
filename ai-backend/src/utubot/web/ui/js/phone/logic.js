@@ -187,13 +187,14 @@ export const VOICE_VIEWS = {
 
 // The view of the turn from what the shell reports (`native`: idle, listening = wake word on, recording, transcribing,
 // asking, speaking, error), whether the page's own audio plays and whether an answer is being worked out.
-export function turnView({ native = "idle", playing = false, thinking = false } = {}) {
+// `playbackAware` is false for a shell without the playback calls: it reports `listening` without a wake word, so that is not shown.
+export function turnView({ native = "idle", playing = false, thinking = false, playbackAware = true } = {}) {
   if (native === "error") return "error";
   if (native === "recording") return "recording";
   if (native === "transcribing" || native === "asking") return "transcribing";
   if (playing || native === "speaking") return "speaking";
   if (thinking) return "thinking";
-  return native === "listening" ? "wake" : "idle";
+  return native === "listening" && playbackAware ? "wake" : "idle";
 }
 
 // What the mic button does in a view. `interrupt` stops all playback first, then asks the shell to record.

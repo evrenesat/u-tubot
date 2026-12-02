@@ -1,19 +1,19 @@
 import { ApiError, api, loadSession } from "../api.js";
 import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
-import { cancelVoice, currentVoiceState, hasVoice, install, playback, speak, startVoice, stopSpeaking } from "./bridge.js";
+import { cancelVoice, currentVoiceState, hasPlaybackBridge, hasVoice, install, playback, speak, startVoice, stopSpeaking } from "./bridge.js";
 import { galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
 import { linksOf, renderBlocks } from "./blocks.js";
 import { applyPhoneTheme } from "./theme.js";
+import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, VOICE_VIEWS, docHash, meterBars, micAction, recordingText, turnView, userHasTurn, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, docHash, micAction, turnView, userHasTurn, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
 
 const LONG_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
 const FRAME_STEP_S = 5;
 const HISTORY_LIMIT = 20;
-const METER_BARS = 5;
 const HOLD_POLL_MS = 300;
 
 const strip = document.getElementById("strip");
@@ -49,7 +49,7 @@ const SESSION_REFRESH_MS = 3_000;
 const audio = new Audio();
 playback.track(audio, "answer");
 playback.listen(() => refreshVoice());
-const along = createWatchAlong({ canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
+const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
 const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -340,7 +340,11 @@ function playSpeech(id) {
     audio.src = speechUrl(id);
     app.audioId = id;
   }
-  return audio.play();
+  playback.start("answer");
+  return audio.play().catch((err) => {
+    playback.end("answer");
+    throw err;
+  });
 }
 
 // The server makes the voice a moment after the answer; play it when it is ready, the phone's own voice only if not.
@@ -418,7 +422,7 @@ function renderPlayer(cur) {
   const node = h(
     "div",
     { class: "player", dataset: { id: cur.id } },
-    h("button", { type: "button", class: "play-btn", onclick: () => (app.audioId === cur.id && !audio.paused ? audio.pause() : playSpeech(cur.id).catch(() => {})) }),
+    h("button", { type: "button", class: "play-btn", onclick: () => (userHasTurn(currentView()) ? null : app.audioId === cur.id && !audio.paused ? audio.pause() : playSpeech(cur.id).catch(() => {})) }),
     h("div", { class: "player-body" }, h("span", { class: "player-text" }), h("span", { class: "bar" }, h("span", { class: "fill" }))),
   );
   if (cur.speech && !(cur.id in app.speech)) app.speech[cur.id] = cur.speech;
@@ -690,9 +694,8 @@ function drawStage() {
 let input;
 let chipRow;
 let modeButtons;
-let micButton;
-let voiceLabel;
-let cancelButton;
+let askControls = null;
+let watchControls = null;
 
 function submit(text, fromVoice = false) {
   const value = String(text || "").trim();
@@ -725,12 +728,13 @@ function setToggle(mode) {
 function currentView() {
   const run = app.current;
   const thinking = !!(run && run.speak && run.status !== "done" && run.status !== "failed");
-  return turnView({ native: app.voice, playing: playback.active(), thinking });
+  return turnView({ native: app.voice, playing: playback.active(), thinking, playbackAware: hasPlaybackBridge() });
 }
 
 function setVoice(state) {
   app.voice = state;
   if (state !== "recording") Object.assign(app, { level: 0, elapsed: 0 });
+  if (state === "recording" || state === "transcribing") pauseSound();
   refreshVoice();
 }
 
@@ -740,34 +744,32 @@ function setLevel(level, elapsed) {
   refreshVoice();
 }
 
-// The mic button and the label always show whose turn it is.
+// The mic button and the label always show whose turn it is, in the ask bar and in the watch view.
 function refreshVoice() {
-  if (!micButton) return;
   const view = currentView();
-  const spec = VOICE_VIEWS[view];
-  micButton.className = "mic " + view;
-  micButton.disabled = spec.disabled;
   askbar.dataset.voice = view;
-  micButton.setAttribute("aria-label", spec.label);
-  micButton.replaceChildren(icon(spec.icon));
-  const kids = [h("span", { class: "voice-text", text: spec.label })];
-  if (view === "recording") {
-    kids.push(h("span", { class: "voice-time", text: recordingText(app.elapsed) }));
-    const lit = meterBars(app.level, METER_BARS);
-    kids.push(h("span", { class: "meter", "aria-hidden": "true" }, Array.from({ length: METER_BARS }, (_, i) => h("i", { class: i < lit ? "on" : "" }))));
-  }
-  voiceLabel.replaceChildren(...kids);
-  cancelButton.hidden = !spec.cancel;
+  for (const controls of [askControls, watchControls]) if (controls) controls.update(view, app.elapsed, app.level);
+}
+
+// Everything the page plays stops, and what was waiting is dropped (a new turn, a tap to interrupt).
+function silenceAll() {
+  stopAudio();
+  along.silence();
+  playback.clear();
+}
+
+// The user has the turn: sound stops now; an answer or remark that is waiting stays waiting and plays after the turn.
+function pauseSound() {
+  audio.pause();
+  playback.end("answer");
+  along.pause();
+  stopSpeaking();
 }
 
 function onMic() {
   const action = micAction(currentView());
   if (action === "none") return;
-  if (action === "interrupt") {
-    stopAudio();
-    along.silence();
-    playback.clear();
-  }
+  if (action !== "send") silenceAll();
   startVoice();
 }
 
@@ -786,11 +788,12 @@ function buildAskbar() {
     [ACCURATE, h("button", { type: "button", class: "seg", onclick: () => setToggle(ACCURATE) }, "Accurate")],
   ];
   const toggle = h("div", { class: "toggle", role: "group", "aria-label": "Mode" }, modeButtons.map(([, b]) => b));
-  voiceLabel = h("span", { class: "voice-label", role: "status", "aria-live": "polite" });
-  cancelButton = h("button", { type: "button", class: "cancel-voice", "aria-label": "Cancel recording", hidden: true, onclick: () => cancelVoice() }, icon("close"));
-  micButton = hasVoice() ? h("button", { type: "button", class: "mic idle", "aria-label": "Speak", onclick: onMic }, icon("mic")) : null;
+  if (hasVoice()) {
+    askControls = createVoiceControls({ onMic, onCancel: () => cancelVoice() });
+    watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice() });
+  }
   const send = h("button", { type: "button", class: "send", "aria-label": "Send", onclick: () => submit(input.value) }, icon("chevron"));
-  mount(askbar, chipRow, h("div", { class: "row" }, toggle), micButton ? h("div", { class: "voice-row" }, voiceLabel, cancelButton) : null, h("div", { class: "compose" }, input, micButton, send));
+  mount(askbar, chipRow, h("div", { class: "row" }, toggle), askControls ? askControls.row : null, h("div", { class: "compose" }, input, askControls ? askControls.mic : null, send));
   setToggle(ACCURATE);
   renderChips();
   refreshVoice();
@@ -804,7 +807,7 @@ async function start() {
   buildAskbar();
   renderStrip();
   renderStage();
-  const bridge = install({ ask: (text, mode) => ask(text, mode, true), voice: setVoice, level: setLevel, stopPlayback: stopAudio });
+  const bridge = install({ ask: (text, mode) => ask(text, mode, true), voice: setVoice, level: setLevel, stopPlayback: silenceAll });
   if (hasVoice()) setVoice(currentVoiceState());
   let signedIn = false;
   try {

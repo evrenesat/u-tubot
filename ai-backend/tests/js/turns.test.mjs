@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
 import { HOLD_MAX_MS, VOICE_VIEWS, heldSpeechPlan, meterBars, micAction, recordingText, turnView, userHasTurn } from "../../src/utubot/web/ui/js/phone/logic.js";
-import { createPlayback, install } from "../../src/utubot/web/ui/js/phone/bridge.js";
+import { createPlayback, hasPlaybackBridge, install } from "../../src/utubot/web/ui/js/phone/bridge.js";
+import { createVoiceControls } from "../../src/utubot/web/ui/js/phone/voiceui.js";
 
 test("every view has its own label and the five turns read as the owner asked", () => {
   assert.equal(VOICE_VIEWS.idle.label, "Tap the mic to ask");
@@ -80,17 +81,54 @@ test("the page tells the shell once when its audio starts and when the last one 
   assert.deepEqual(told, [true, false, true, false]);
 });
 
-test("audio elements map their events to playback, and a blocked play never counts", () => {
+test("audio elements map play, pause and end to playback; the play call itself marks it, so a tap in the fetch window sees speaking", () => {
   const told = [];
   const playback = createPlayback((on) => told.push(on));
   const handlers = {};
   playback.track({ addEventListener: (name, fn) => (handlers[name] = fn) }, "answer");
-  handlers.playing();
+  handlers.play();
+  assert.ok(playback.active());
   handlers.pause();
   assert.deepEqual(told, [true, false]);
   handlers.playing();
   handlers.ended();
   assert.deepEqual(told, [true, false, true, false]);
+  assert.equal(turnView({ playing: true }), "speaking");
+});
+
+test("a shell without the playback calls never shows the wake view", () => {
+  delete globalThis.window.UtubotNative;
+  assert.ok(!hasPlaybackBridge());
+  globalThis.window.UtubotNative = { startVoice() {} };
+  assert.ok(!hasPlaybackBridge());
+  assert.equal(turnView({ native: "listening", playbackAware: hasPlaybackBridge() }), "idle");
+  globalThis.window.UtubotNative = { startVoice() {}, playbackStarted() {} };
+  assert.ok(hasPlaybackBridge());
+  assert.equal(turnView({ native: "listening", playbackAware: hasPlaybackBridge() }), "wake");
+  delete globalThis.window.UtubotNative;
+});
+
+test("the voice controls change their live text only when the turn changes, not with the level", () => {
+  const clicks = [];
+  const c = createVoiceControls({ onMic: () => clicks.push("mic"), onCancel: () => clicks.push("cancel") });
+  const text = c.row.children[0].children[0];
+  assert.equal(text.textContent, "Tap the mic to ask");
+  c.update("recording", 3, 0.2);
+  assert.equal(text.textContent, "Listening… tap to send");
+  assert.ok(c.mic.className.includes("recording"));
+  assert.ok(!c.row.children[1].hidden);
+  let writes = 0;
+  const original = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(text), "textContent");
+  Object.defineProperty(text, "textContent", { get: () => original.get.call(text), set: (v) => { writes += 1; original.set.call(text, v); } });
+  for (let i = 0; i < 30; i += 1) c.update("recording", 3 + i / 10, (i % 5) / 5);
+  assert.equal(writes, 0);
+  c.update("transcribing");
+  assert.ok(c.mic.disabled && c.row.children[1].hidden);
+  c.update("speaking");
+  assert.equal(c.row.dataset.voice, "speaking");
+  c.mic.dispatch("click");
+  c.row.children[1].dispatch("click");
+  assert.deepEqual(clicks, ["mic", "cancel"]);
 });
 
 test("the shell calls are feature-detected: an older shell without playback calls keeps working", async () => {

@@ -3,7 +3,7 @@
 
 import { ApiError, api, session } from "../api.js";
 import { clear, h, icon, mount } from "../dom.js";
-import { hasVoice, playback, speak, startVoice, stopSpeaking } from "./bridge.js";
+import { hasVoice, playback, speak, stopSpeaking } from "./bridge.js";
 import { heldSpeechPlan } from "./logic.js";
 import {
   DEPTHS,
@@ -52,7 +52,8 @@ function bar(share, thin) {
 }
 
 // `canPlay` says whether the phone may make a sound now (false while the user records or waits for the transcript).
-export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => true }) {
+// `voiceControls` gives the page's mic (the same turn logic as the ask bar); the ask bar is hidden in this view.
+export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => true, voiceControls = () => null }) {
   const state = {
     entered: false,
     enabled: false,
@@ -248,11 +249,13 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
       return;
     }
     audio.src = `${WATCH_API}/utterances/${encodeURIComponent(next.id)}/speech`;
+    playback.start("watch");
     audio.play().then(
       () => {
         state.soundBlocked = false;
       },
       (err) => {
+        playback.end("watch");
         if (err && err.name === "NotAllowedError") {
           state.soundBlocked = true;
           queue.unshift(next);
@@ -280,6 +283,16 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
     audio.pause();
     playback.end("watch");
     stopSpeaking();
+  }
+
+  // The user has the turn: stop the sound now, keep what waits (it plays after the turn or shows as text).
+  function pauseSound() {
+    if (playing) queue.unshift(playing);
+    playing = null;
+    audio.pause();
+    playback.end("watch");
+    stopSpeaking();
+    if (queue.length) hold();
   }
 
   function allowSound() {
@@ -531,7 +544,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
     if (item.kind === "research") meta.push(h("span", { class: "pill accurate", text: "Checked" }));
     const hear = playPlan(item, hasVoice());
     const actions = [];
-    if (hear === "audio") actions.push(h("button", { type: "button", class: "mini", "aria-label": "Play again", onclick: () => ((queue.unshift({ id: item.id, plan: "audio", text: item.text })), !playing && playNext()) }, icon("play")));
+    if (hear === "audio") actions.push(h("button", { type: "button", class: "mini", "aria-label": "Play again", onclick: () => (canPlay() ? ((queue.unshift({ id: item.id, plan: "audio", text: item.text, at: Date.now() })), !playing && playNext()) : null) }, icon("play")));
     if (item.kind === "remark" && item.state !== "dropped" && !item.feedback) {
       actions.push(h("button", { type: "button", class: "mini text", onclick: () => feedback(item, "late") }, "Too late"));
       actions.push(h("button", { type: "button", class: "mini text", onclick: () => feedback(item, "bad") }, "Not useful"));
@@ -563,9 +576,14 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
     return h(
       "section",
       { class: "wa-ask" },
-      askField,
-      hasVoice() ? h("button", { type: "button", class: "mic idle", "aria-label": "Speak", onclick: startVoice }, icon("mic")) : null,
-      h("button", { type: "button", class: "send", "aria-label": "Ask", onclick: () => sendAsk() }, icon("chevron")),
+      voiceControls() ? voiceControls().row : null,
+      h(
+        "div",
+        { class: "wa-compose" },
+        askField,
+        voiceControls() ? voiceControls().mic : null,
+        h("button", { type: "button", class: "send", "aria-label": "Ask", onclick: () => sendAsk() }, icon("chevron")),
+      ),
     );
   }
 
@@ -759,6 +777,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
     },
     ask: (text) => sendAsk(text),
     silence: stopAudio,
+    pause: pauseSound,
     render,
     state,
     quiet,
