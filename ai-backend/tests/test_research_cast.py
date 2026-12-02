@@ -402,7 +402,9 @@ async def test_an_old_frame_is_cleared_after_frame_keep_days_and_the_answer_stay
     cfg = env.svc.cfg.research
     assert cfg.frame_keep_days < cfg.keep_days
     old = env.svc.research.clock() - (cfg.frame_keep_days + 1) * 86400
-    env.svc.db.execute("UPDATE research_tasks SET updated_at=? WHERE id=?", [old, int(accepted["id"])])
+    env.svc.db.execute(
+        "UPDATE research_tasks SET updated_at=? WHERE id=?", [old, int(accepted["id"])]
+    )
     env.svc.research.prune()
     row = env.svc.db.one(
         "SELECT frame, answer FROM research_tasks WHERE id=?", [int(accepted["id"])]
