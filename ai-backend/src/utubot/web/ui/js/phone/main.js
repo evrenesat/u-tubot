@@ -35,6 +35,7 @@ const app = {
   speechToken: 0,
   voice: "idle",
   level: 0,
+  speechHeard: false,
   elapsed: 0,
   signedOut: false,
   token: 0,
@@ -751,14 +752,15 @@ function currentView() {
 function setVoice(state) {
   app.voice = state;
   onsets.voiceState(state);
-  if (state !== "recording") Object.assign(app, { level: 0, elapsed: 0 });
+  if (state !== "recording") Object.assign(app, { level: 0, elapsed: 0, speechHeard: false });
   if (state === "recording" || state === "transcribing") pauseSound();
   refreshVoice();
 }
 
-function setLevel(level, elapsed) {
+function setLevel(level, elapsed, speechHeard) {
   app.level = level;
   app.elapsed = elapsed;
+  app.speechHeard = !!speechHeard;
   refreshVoice();
 }
 
@@ -766,7 +768,7 @@ function setLevel(level, elapsed) {
 function refreshVoice() {
   const view = currentView();
   askbar.dataset.voice = view;
-  for (const controls of [askControls, watchControls]) if (controls) controls.update(view, app.elapsed, app.level);
+  for (const controls of [askControls, watchControls]) if (controls) controls.update(view, app.elapsed, app.level, app.speechHeard);
 }
 
 // Everything the page plays stops, and what was waiting is dropped (a new turn, a tap to interrupt).
