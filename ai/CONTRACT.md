@@ -1933,6 +1933,19 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - Stale or incomplete metadata (no subscriber count, or older than `meta_max_age_s`) is refreshed in the background, through the gate, never awaited.
 - Tunables: `resolve_timeout_s` (12), `condense_timeout_s` (120), `pack_body_quick_chars` (12000), `pack_body_accurate_chars` (48000), `meta_max_age_s` (604800); see `config.example.toml`.
 
+### Research pipeline on the focused video (addendum, 2026-12-02, UTB-689, plan `ai/RESEARCH_CONTEXT_PLAN.md` item 1.4)
+
+- Order of a task: context (the snapshot, `context` step), resolve (`resolve` step: the transcript and metadata of the subject, or the fixed gap text), vision only when the
+  intent needs the picture (`visual`, or a `fact` question that points at the screen), plan and search only when the intent needs them, then write. Intents `summarize`
+  and `so_far` make no plan and no search (their step says no search is needed).
+- Writer context: the rendered pack (subject, facts with their source tags, gaps, body under its heading). An empty question on a content subject becomes "Summarize this
+  video." for the writer. A `summarize` with no body gets one plain note: say in one sentence that the video could not be read, give the reason and offer to transcribe.
+  It never summarises from the title, the channel or the description.
+- Tasks store `intent` and `pack` (the pack JSON, version 1). The cache key carries the intent and `PACK_VERSION`, with `PROMPT_VERSION` `UTB-689-r1`.
+- Step kind `resolve` is new (`context|resolve|vision|search|read|write`); its text is `Reading the video: captions, 15 minutes, en` or `Could not read the video: <reasons>`.
+- `ResearchService` receives the `ContentService` (`app.py`), used to condense a long transcript (over `pack_body_quick_chars`, or `pack_body_accurate_chars` in accurate mode).
+- Vision rule: accurate mode no longer sends every picture; a plain question gets no vision call. Quick mode keeps its rule (`is_visual`, `quick_vision_timeout_s`).
+
 ## Video facts in the metadata cache (addendum, UTB-686, research 1.1)
 
 - `video_meta` rows written from yt-dlp (`extract_meta`) keep, beside the older keys, `subscriber_count` (channel followers), `view_count`, `like_count`, `upload_date` (`YYYYMMDD`), `channel_verified`, `chapters` (`[{start_s, title}]`, at most 40), `categories` and `tags` (at most 15 each). A key yt-dlp did not return is null or absent.

@@ -1,3 +1,11 @@
+## 2026-12-02 (research context 1.4: the focused video pipeline, UTB-689)
+
+- `research.py` `_pipeline` runs subject and intent, then resolve (`ContextFetcher.resolve`), then the picture only for a visual question, then plan and search only for intents that need them, then write. `summarize` and `so_far` make no plan and no search; a summary of a video with no transcript gets the one-sentence "could not read" note and no summary.
+- The writer gets the rendered pack; a long transcript is condensed through `ContentService.condensed` (`app.py` passes `content` into `ResearchService`).
+- `db.py`: `research_tasks.intent` and `research_tasks.pack` (additive, nullable). `cache_key` adds the intent and `PACK_VERSION`.
+- Tests: `tests/test_research.py` (the owner's "Just summarize" on a card: transcript and creator in the write prompt, no vision, no search, stored intent and pack; long transcript condensed; no transcript; visual question still uses vision; so_far; a fact still searches; cache key), `tests/test_db_migrations.py` (old table gains intent and pack).
+- Behaviour change: accurate mode no longer sends every picture to vision (plan 3.3); the existing tests were updated to the intent rule.
+
 ## 2026-12-02 (research context 1.1: channel and video facts kept)
 
 - `extract_meta` keeps `subscriber_count`, `view_count`, `like_count`, `upload_date`, `channel_verified`, `chapters` (40 at most), `categories` and `tags` (15 at most) from the yt-dlp answer; the cache (`video_meta`) stores them. No caller changes: old keys and their values are as before.
