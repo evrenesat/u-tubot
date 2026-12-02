@@ -249,15 +249,15 @@ async def test_an_empty_question_asks_what_am_i_seeing_and_a_bad_mode_is_refused
 
 async def test_a_quick_question_searches_without_reading_pages_and_skips_vision(env, world):
     await with_tv(env)
-    accepted = await ask(env, "be quick, how long is it?")
+    accepted = await ask(env, "be quick, how long is the film?")
     assert accepted["mode"] == "quick"
     view = await finished(env, accepted["id"])
-    assert view["status"] == "done" and view["question"] == "how long is it?"
+    assert view["status"] == "done" and view["question"] == "how long is the film?"
     assert world.kinds() == ["plan", "write"]
     assert not any(r.startswith(PAGE_URL) for r in world.requests)
     assert [s["kind"] for s in view["steps"]] == ["context", "search", "search", "write"]
     assert (
-        view["steps"][0]["text"] == 'Asked: "be quick, how long is it?". On screen: A video'
+        view["steps"][0]["text"] == 'Asked: "be quick, how long is the film?". On screen: A video'
         and view["screen"]["video_id"] == "abcdefghijk"
     )
     assert view["answer"]["spoken"].startswith("It is the harbour bridge")
@@ -1801,3 +1801,153 @@ async def test_an_accurate_frame_is_not_cut_short_by_the_quick_timeout(env, worl
     monkeypatch.setattr(env.svc.research.frames, "frame", slow_frame)
     await finished(env, (await ask(env, "who is this"))["id"])
     assert "vision" in world.kinds()
+
+
+@pytest.mark.parametrize(
+    "question,visual",
+    [
+        ("What is the man holding?", True),
+        ("Who's the guy in the red shirt?", True),
+        ("What song is playing?", True),
+        ("What color is her dress?", True),
+        ("Who plays him?", True),
+        ("Where are we?", True),
+        ("Who is it?", True),
+        ("Is it real?", True),
+        ("What’s that?", True),
+        ("Bu adam kim?", True),
+        ("Bu kimdir?", True),
+        ("Bu hangi film?", True),
+        ("Bu nerede çekildi?", True),
+        ("Bunun adı ne?", True),
+        ("What is this year?", False),
+        ("Is it true that the bridge is old?", False),
+        ("Who is O'Brien?", False),
+        ("Who is O.J. Simpson?", False),
+    ],
+)
+def test_the_screen_rule_covers_pronouns_persons_and_turkish_bu(question, visual):
+    assert research.is_visual(question) is visual
+
+
+def test_opening_names_are_whole_words_with_their_capitals():
+    names = ("Her", "Heat")
+    assert research.opening_problem("Her is the film about a lonely writer.", names)
+    assert research.opening_problem("Heat is the film with the chase.", names)
+    assert research.opening_problem("Whether it is a film is open.", names) is None
+    assert research.opening_problem("Those heat waves were long.", names) is None
+    assert research.opening_problem("Yes, her friend is here.", names) is None
+
+
+def test_the_names_come_only_from_the_player_and_film_screens():
+    home = {"screen": "browse", "title": "Home"}
+    assert research._names_for(home, "Who is he?") == ()
+    player = {"screen": "player", "title": "Severance"}
+    assert research._names_for(player, "What is he holding?") == ("Severance",)
+    film = {"screen": "film", "title": "Home", "film": {"name": "Heat"}}
+    assert research._names_for(film, "Who is he?") == ("Heat", "Home")
+
+
+def test_a_question_about_the_title_or_naming_it_skips_the_name_check():
+    player = {"screen": "player", "title": "A video"}
+    assert research._names_for(player, "What is this video called?") == ()
+    assert research._names_for(player, "When was A video published?") == ()
+    assert research._names_for(player, "What is the capital of France?") == ("A video",)
+    assert research._names_for(player, "Is A video about cats?") == ()
+
+
+async def test_a_title_question_is_not_forced_to_the_fallback(env, world):
+    await with_tv(env)
+    world.replies = [json.dumps({**GOOD, "spoken": "The title is A video."})]
+    view = await finished(env, (await ask(env, "What is this video called?"))["id"])
+    assert world.kinds().count("write") == 1
+    assert "fallback" not in view["answer"]
+    assert view["answer"]["spoken"] == "The title is A video."
+
+
+async def test_a_second_answer_whose_only_problem_is_the_opening_is_kept(env, world):
+    await with_tv(env)
+    bad = {**GOOD, "spoken": "You are watching A video, and the bridge opened in 1932."}
+    world.replies = [json.dumps(bad), json.dumps(bad)]
+    view = await finished(env, (await ask(env, "quick: what is that?"))["id"])
+    assert world.kinds().count("write") == 2
+    assert view["answer"].get("fallback") is None
+    assert view["answer"]["spoken"] == bad["spoken"]
+    assert view["answer"]["blocks"][0] == GOOD["blocks"][0]
+
+
+async def test_a_slow_vision_model_keeps_the_frame_and_says_the_picture_was_slow(
+    env, world, monkeypatch
+):
+    await with_tv(env)
+    env.cfg.research.quick_vision_timeout_s = 0.05
+    real = world.chat
+
+    async def slow_vision(task, messages, **kwargs):
+        if messages[0]["content"].startswith("You look at one frame"):
+            await asyncio.sleep(5)
+        return await real(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.research.llm, "chat", slow_vision)
+    view = await finished(env, (await ask(env, "be quick, who is this?"))["id"])
+    assert view["status"] == "done"
+    texts = [s["text"] for s in view["steps"] if s["kind"] == "vision"]
+    assert (
+        texts[-1] == research.TOO_LONG_PICTURE_TEXT and research.NO_FRAME_SCREEN_TEXT not in texts
+    )
+    assert view["frame_url"] is not None
+
+
+async def test_a_planner_with_the_wrong_key_on_a_screen_question_says_the_plan_failed(env, world):
+    await with_tv(env)
+    world.plan_reply = json.dumps({"query": "who is this"})
+    view = await finished(env, (await ask(env, "who is this"))["id"])
+    texts = [s["text"] for s in view["steps"] if s["kind"] == "search"]
+    assert texts == [research.SEARCH_PLAN_FAILED_TEXT]
+    assert not [u for u in world.requests if "/search" in u]
+
+
+async def test_a_planner_with_malformed_json_on_a_screen_question_searches_nothing(
+    env, world, monkeypatch
+):
+    await with_tv(env)
+    real = world.chat
+
+    async def plan_junk(task, messages, **kwargs):
+        if messages[0]["content"].startswith("You decide what web search"):
+            return "not json at all"
+        return await real(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.research.llm, "chat", plan_junk)
+    view = await finished(env, (await ask(env, "who is this"))["id"])
+    texts = [s["text"] for s in view["steps"] if s["kind"] == "search"]
+    assert texts == [research.SEARCH_PLAN_FAILED_TEXT]
+    assert not [u for u in world.requests if "/search" in u]
+
+
+def test_changing_a_prompt_constant_changes_the_prompt_version(monkeypatch):
+    before = research.prompt_version()
+    assert len(before) == 12 and int(before, 16) >= 0
+    assert before == research.PROMPT_VERSION
+    monkeypatch.setattr(research, "PLAN_SYSTEM", research.PLAN_SYSTEM + " ")
+    assert research.prompt_version() != before
+    monkeypatch.setattr(research, "PLAN_SYSTEM", research.PLAN_SYSTEM.rstrip())
+    monkeypatch.setattr(research, "REPAIR_NOTE", research.REPAIR_NOTE + " ")
+    assert research.prompt_version() != before
+
+
+async def test_a_screen_question_with_a_transcript_and_no_frame_names_the_transcript(
+    env, world, monkeypatch
+):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+    env.svc.transcripts.store_asr(PLAYER["video_id"], "The bridge opened in 1932.", "en")
+
+    async def no_frame(state):
+        raise research.FrameUnavailable("no picture")
+
+    monkeypatch.setattr(env.svc.research.frames, "frame", no_frame)
+    view = await finished(env, (await ask(env, "be quick, who is this"))["id"])
+    texts = [s["text"] for s in view["steps"] if s["kind"] == "vision"]
+    assert texts == [research.NO_FRAME_TEXT]
+    assert "vision" not in world.kinds()

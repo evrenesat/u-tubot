@@ -97,6 +97,7 @@ IMAGE_MAGIC = (
 )
 MAX_ACTIVE_ERROR = "too many research questions are running; wait for one to finish"
 FAILED_TEXT = "the research could not be completed"
+TOO_LONG_PICTURE_TEXT = "The picture took too long to describe"
 TOO_LONG_TEXT = "the research took too long"
 MODEL_DOWN_TEXT = "the answer model did not respond"
 FALLBACK_KEY = "fallback"
@@ -128,7 +129,6 @@ NO_FRAME_SCREEN_TEXT = (
 NO_STATE_TEXT = "No picture and no screen state were available"
 NO_SEARCH_NEEDED_TEXT = "No web search is needed for this question"
 SEARCH_PLAN_FAILED_TEXT = "The search plan failed, so no web search"
-PROMPT_VERSION = "UTB-669-r2"
 
 # Cues of several words count anywhere. A bare word ("quick", "fast", ...) counts only at the start or end of the
 # question or set off by punctuation, and not before a conjunction at the start, so titles such as "Fast and Furious"
@@ -149,9 +149,17 @@ CUE_BEFORE = ",;:!?.-("
 CUE_AFTER = ",;:!?.-)"
 TITLE_JOINERS = frozenset({"and", "ve", "the", "&", "or", "of", "a", "an", "ile"})
 VISUAL_RE = re.compile(
-    r"\b(?:this|these|those|that|he|she|they|identify|what\s+am\s+i\s+seeing|what\s+is\s+happening"
+    r"\b(?:these|those|he|she|they|him|her|his|we|identify|what\s+am\s+i\s+seeing|what\s+is\s+happening"
     r"|what\s+is\s+going\s+on)\b"
-    r"|\bbura\w*|\bneres\w*|\b\u015fu\b|\bo\b|\bbu\s+kim\b|\b(?:ne|neden)\s+\w*yor\b",
+    r"|\bthis\b(?!\s+(?:year|month|week|day|morning|evening|afternoon|night|time|summer|winter|spring|autumn"
+    r"|weekend|century|decade)\b)"
+    r"|(?<!true\s)(?<!so\s)(?<!sure\s)\bthat\b"
+    r"|\bit\b(?!\s+(?:true|possible|likely|correct)\b)"
+    r"|\bthe\s+(?:man|woman|guy|girl|boy|person|lady|kid|car|dress|shirt|jacket|hat|building|house|room)\b"
+    r"|\b(?:song|music|tune)\s+(?:is\s+)?playing\b"
+    r"|(?<![\w'\u2019])o(?![\w'\u2019.])"
+    r"|^\s*bu(?:n\w*)?\b"
+    r"|\bbura\w*|\bneres\w*|\b\u015fu\b|\bbu\s+kim\b|\b(?:ne|neden)\s+\w*yor\b",
     re.IGNORECASE,
 )
 NO_SUBJECT_WORDS = frozenset(
@@ -587,17 +595,79 @@ OPENING_RE = re.compile(
     r"^(?:you(?:['\u2019]|\s+a)re\s+watching|this\s+is\s+(?:the\s+)?(?:episode|video|film))",
     re.IGNORECASE,
 )
+OPENING_PROBLEM = "spoken must answer the question first and not name what is playing; drop the title and 'you are watching'"
+IDENTITY_RE = re.compile(r"\b(?:title|called|name|named|identity)\b")
 MIN_NAME_CHARS = 3
 
 
+def _whole_word(word: str, text: str, *, exact_case: bool = False) -> bool:
+    flags = 0 if exact_case else re.IGNORECASE
+    return re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text, flags) is not None
+
+
 def opening_problem(spoken: str, names: tuple[str, ...]) -> str | None:
-    """A spoken answer whose first sentence names what is playing, or opens with a stock "you are watching"."""
-    first = re.split(r"(?<=[.!?])\s", spoken.strip(), maxsplit=1)[0].casefold()
+    """A spoken answer whose first sentence names what is playing, or opens with a stock "you are watching".
+    A name is a whole word in the first sentence and keeps its capitals ("Her" is the title, "her" the pronoun)."""
+    first = re.split(r"(?<=[.!?])\s", spoken.strip(), maxsplit=1)[0]
     if OPENING_RE.match(spoken.strip()) or any(
-        len(name) >= MIN_NAME_CHARS and name.casefold() in first for name in names
+        len(name) >= MIN_NAME_CHARS and _whole_word(name, first, exact_case=True) for name in names
     ):
-        return "spoken must answer the question first and not name what is playing; drop the title and 'you are watching'"
+        return OPENING_PROBLEM
     return None
+
+
+def _names_for(state: dict[str, Any], question: str) -> tuple[str, ...]:
+    """The title or film name that a spoken opening may not name. Only the player and film screens carry one (a browse
+    screen's title is its name, "Home"), and nothing is checked when the question asks for the title or names it itself."""
+    if state.get("screen") == "player":
+        names = [state.get("title")]
+    elif state.get("screen") == "film":
+        names = [(state.get("film") or {}).get("name"), state.get("title")]
+    else:
+        return ()
+    asked = normal_question(question)
+    if IDENTITY_RE.search(asked):
+        return ()
+    found = []
+    for name in names:
+        if not isinstance(name, str) or not normal_question(name):
+            continue
+        if not _whole_word(normal_question(name), asked):
+            found.append(name.strip())
+    return tuple(found)
+
+
+PROMPT_PARTS = (
+    "PLAN_SYSTEM",
+    "VISION_SYSTEM",
+    "WRITE_SYSTEM",
+    "QUICK_STYLE",
+    "ACCURATE_STYLE",
+    "QUICK_DOCUMENT_STYLE",
+    "ACCURATE_DOCUMENT_STYLE",
+    "REPAIR_NOTE",
+    "OPENING_RE",
+    "OPENING_PROBLEM",
+    "VISUAL_RE",
+    "NO_SUBJECT_WORDS",
+)
+
+
+def prompt_version() -> str:
+    """A hash of the prompt constants and the validator rules, so an answer of an older prompt is never reused."""
+    parts = []
+    for name in PROMPT_PARTS:
+        value = globals()[name]
+        if isinstance(value, re.Pattern):
+            parts.append(value.pattern)
+        elif isinstance(value, frozenset):
+            parts.append(repr(sorted(value)))
+        else:
+            parts.append(value)
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:12]
+
+
+PROMPT_VERSION = prompt_version()
 
 
 def validate_answer(
@@ -607,6 +677,7 @@ def validate_answer(
     question: str = "",
     strict_document: bool = True,
     names: tuple[str, ...] = (),
+    check_opening: bool = True,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """`(answer, [])` for a valid reply, else `(None, problems)`. Only known keys are kept; urls must come from
     the sources and images the writer was given; citations must point at a links item."""
@@ -649,7 +720,7 @@ def validate_answer(
     if spoken is None:
         first = next((b["markdown"] for b in blocks if b["type"] == "text"), "")
         spoken = speakable(first, cfg.spoken_max_chars)
-    if spoken_problem := opening_problem(spoken, names):
+    if check_opening and (spoken_problem := opening_problem(spoken, names)):
         problems.append(spoken_problem)
     if problems:
         return None, problems
@@ -1488,7 +1559,7 @@ class ResearchService:
         if not quick and rc.read_pages:
             await self._read(task_id, found)
         answer = await self._write(
-            task_id, user, question, context, description, found, quick, _screen_names(state)
+            task_id, user, question, context, description, found, quick, _names_for(state, question)
         )
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
@@ -1575,7 +1646,11 @@ class ResearchService:
             async with asyncio.timeout(self.cfg.research.quick_vision_timeout_s):
                 return await self._vision(task_id, state, question, no_future)
         except TimeoutError:
-            self.step(task_id, STEP_VISION, self._no_frame_text(state, bool(no_future)))
+            kept = self.db.one("SELECT frame FROM research_tasks WHERE id=?", [task_id])
+            if kept is not None and kept["frame"]:
+                self.step(task_id, STEP_VISION, TOO_LONG_PICTURE_TEXT)
+            else:
+                self.step(task_id, STEP_VISION, self._no_frame_text(state, bool(no_future)))
             return None
 
     async def _vision(
@@ -1624,6 +1699,7 @@ class ResearchService:
             {"role": "system", "content": PLAN_SYSTEM.replace("{count}", str(count))},
             {"role": "user", "content": "\n\n".join(parts)},
         ]
+        queries: list[str] | None = None
         try:
             raw = await self.llm.chat(
                 self.cfg.llm.summary,
@@ -1635,17 +1711,14 @@ class ResearchService:
             )
             doc = extract_json(raw)
             listed = doc.get("queries") if isinstance(doc, dict) else None
-            queries = (
-                [q.strip() for q in listed if isinstance(q, str) and q.strip()]
-                if isinstance(listed, list)
-                else [question]
-            )
-        except LLMError:
+            if isinstance(listed, list):
+                queries = [q.strip() for q in listed if isinstance(q, str) and q.strip()]
+        except (LLMError, ValueError):
+            queries = None
+        if queries is None:
             if is_visual(question):
                 self.step(task_id, STEP_SEARCH, SEARCH_PLAN_FAILED_TEXT)
                 return []
-            queries = [question]
-        except ValueError:
             queries = [question]
         queries = queries[:count]
         if queries:
@@ -1868,6 +1941,7 @@ class ResearchService:
                     question,
                     strict_document=attempt == 0,
                     names=names,
+                    check_opening=attempt == 0,
                 )
             except ValueError:
                 answer, problems = None, ["the reply was not valid JSON"]
@@ -2053,12 +2127,6 @@ def _context_step(state: dict[str, Any], raw: str | None = None) -> str:
         return asked + "The TV has reported nothing; answering from the question alone"
     title = state.get("title") or (state.get("film") or {}).get("name") or state.get("screen")
     return f"{asked}On screen: {title}"
-
-
-def _screen_names(state: dict[str, Any]) -> tuple[str, ...]:
-    """The title and film name on the snapshot: the spoken first sentence must not name them."""
-    names = [state.get("title"), (state.get("film") or {}).get("name")]
-    return tuple(n.strip() for n in names if isinstance(n, str) and n.strip())
 
 
 def _write_prompt(question: str, context: str, description: str | None, found: Found) -> str:

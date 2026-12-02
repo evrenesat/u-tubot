@@ -1,3 +1,14 @@
+## 2026-12-02 (UTB-694: research answers, round 3 review fixes)
+
+- Opening check: the title or film name is checked only on the player and film screens (never `Home`), as a whole word with its capitals, and not when the question asks for the title or names it. On the second attempt an answer whose only problem is the opening is kept.
+- Vision rule: adds the man/woman/guy/girl/person/car/dress patterns, her/him/his/we/it, Turkish `bu` + noun at the start of a question, and the curly apostrophe; `o` no longer matches O'Brien or O.J.; `this year` and `is it true that` do not fire.
+- Quick vision timeout: a step `The picture took too long to describe` when the frame was stored; the frame is kept.
+- Planner: the ValueError and wrong-key paths apply the screen rule as the LLM-failure path does.
+- `PROMPT_VERSION` is a hash of the prompt constants, the validator rules and the visual rule (12 hex), so it changes by itself.
+- Docs: the DEVLOG line on vision, `docs/server.md` (quick vision timeout, planner, vision rule).
+- Tests: title and naming questions, whole-word names, Home, second-attempt opening, slow vision model, planner fallbacks, prompt hash, transcript no-frame step.
+- Replaces PR #450 (same branch lineage, UTB-679).
+
 ## 2026-12-02 (UTB-679: review fixes for the research answers, take 2)
 
 - Vision: accurate mode looks at any picture; `is_visual` gates quick mode only. The rule is a lenient allowlist (this/that/he/she/they, Turkish bura/neres/şu/o/bu kim/ne ...yor), `'s` reads as "is", and bare who/why/kim do not match. Quick mode waits `quick_vision_timeout_s` (9 s) for the picture, then continues without it.
@@ -12,7 +23,7 @@
 
 - Writer prompt: the first sentence answers the question at speech start; no "You are watching", no episode summary or encyclopedia entry unless asked; `spoken` is 1 to 3 sentences.
 - Planner: no default search for the title or episode; no queries means no search step. A planner failure searches the question unless it refers to the screen.
-- Vision: any screen-referring question runs it in every mode (`is_visual`: who/this/he/why/no subject); without a frame a step says so.
+- Vision: accurate mode runs it for any question; quick mode for a screen-referring question (`is_visual`); without a frame a step says so.
 - Tests: table-driven `is_visual`, the prompt contents, the planner's search need, vision on/off, no-frame step.
 - Not done here: live check against the local engines (no engines reachable from this checkout).
 

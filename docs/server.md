@@ -800,8 +800,10 @@ address, every redirect checked; playlists refused) and ffmpeg reads only that l
 Plan: `ai/CONTRACT.md` ("Phone research"). The phone page (`/phone/`, static, signs in with the session cookie like the control page) asks a question
 about what the TV shows (`POST /v1/me/research`) and shows the answer as rich blocks (card, text with numbered sources, pictures, timeline, table).
 Each question is a durable task (`research_tasks`, stored before any work, queued again at a restart) that runs a fixed pipeline: screen context
-(and the transcript lines near the position), the frame described by the vision model (accurate mode, or a question like "who is this"), one model
-call that writes the search queries (1 quick, up to 4 accurate), SearXNG at `[research] search_url`, the top pages read (accurate only), and one
+(and the transcript lines near the position), the frame described by the vision model (accurate mode for any question; quick mode only for a question
+that refers to the screen, such as "who is this"; quick mode waits `quick_vision_timeout_s` (9 s) and then answers without the picture, keeping the frame),
+one model call that plans the search queries (only what the answer needs from outside the screen: 1 quick, up to 4 accurate; an empty list searches
+nothing), SearXNG at `[research] search_url`, the top pages read (accurate only), and one
 model call that writes the answer as JSON. The JSON is checked against the block schema (every link must be a source that was found, every outside
 fact must cite a links item), repaired once, and otherwise shown as one text block. Search, pages and pictures are fetched only through the guarded
 client (public addresses only, redirects checked, byte caps, timeouts); the search host alone may be private. Pictures reach the phone only through
@@ -809,7 +811,7 @@ client (public addresses only, redirects checked, byte caps, timeouts); the sear
 
 Models: quick mode uses `[research] quick_model` (empty: the `[llm.summary]` model), accurate mode `accurate_model` (empty: `[llm.answer]`), the
 queries `plan_model` (empty: `[llm.summary]`) and the frame `vision_model` (empty: `[llm.cuts_vision]` when set, else `[llm.summary]`). Set them to
-modelgate aliases. Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video or film and 30 s position bucket, and the mode match.
+modelgate aliases. Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video or film and 30 s position bucket, and the mode match. The cache key carries a hash of the prompt constants and validator rules, so an answer of an older prompt is not reused.
 Tables `research_tasks`, `research_steps`, `research_urls` and `research_sessions` are `CREATE IF NOT EXISTS`, and the new task columns (`session_id`,
 `parent_id`, `mode_reason`, `raw_question`, `speech_state`) are additive: a rollback needs no database step.
 
