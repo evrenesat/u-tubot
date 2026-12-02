@@ -1722,6 +1722,15 @@ All routes take a user token or browser session (a state-changing call from a se
 - The page never starts a sound while the user records or waits for the transcript: an answer's voice or a watch-along remark that becomes ready is held
   and played after the turn; after 30 s of waiting it stays text only.
 
+### Phone follow-up by voice (addendum, 2026-12-02, UTB-729)
+
+- Phone page, checkpoint 1: the answer page's follow-up box has a mic next to the send button (shown only with the shell's voice). A tap
+  marks the open answer (`followup.js`) and starts listening with the same states and label as the home mic. The transcript becomes a
+  follow-up (`parent_id` of that answer) only when it arrives less than 60 s after the tap and the same answer is still the open page;
+  otherwise it is a new question. The mark is cleared after use, on cancel and on any route change. No wire change.
+- Phone app, checkpoint 2 (see below): "Keep listening after an answer" in Settings, `keep_listening_s` (default 8, 0 = off, at most 30).
+- Clients: phone only (no microphone on the TV or in the extension): not applicable.
+
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
 
 - `GET /v1/films/subtitles?source_key=imdb:tt..[:S1E2]&file_name=<stream file>&size=<bytes>&lang=<viewer language>` -> `{"subtitles":[{"id",
