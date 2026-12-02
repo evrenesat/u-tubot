@@ -8,10 +8,12 @@ import org.junit.Test
 internal class ScriptedScorer(var scores: ArrayDeque<Float>, val refill: Int = 0, val second: ArrayDeque<Float>? = null) : ChunkScorer {
     override var chunksSinceReset = 0
     var resets = 0
+    val seen = mutableListOf<FloatArray>()
     override val classifierCount: Int get() = if (second == null) 1 else 2
     override fun refillChunks(classifier: Int) = refill
     override fun reset() { chunksSinceReset = 0; resets++ }
     override fun score(chunk: FloatArray): FloatArray {
+        seen += chunk.copyOf()
         chunksSinceReset++
         val first = scores.removeFirstOrNull() ?: 0f
         return if (second == null) floatArrayOf(first) else floatArrayOf(first, second.removeFirstOrNull() ?: 0f)

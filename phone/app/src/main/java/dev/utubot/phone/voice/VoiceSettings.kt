@@ -62,7 +62,15 @@ fun clampTimeout(seconds: Int): Int = seconds.coerceIn(MIN_PROMPT_TIMEOUT_S, MAX
 
 fun clampInputGain(gain: Float): Float = gain.coerceIn(MIN_INPUT_GAIN, MAX_INPUT_GAIN)
 
-class VoiceSettingsStore(private val context: Context) {
+/** Applies the settings the running detector reads; a null detector (not loaded yet, or wake word off) takes them later. */
+fun applyVoiceSettings(detector: OpenWakeWordDetector?, value: VoiceSettings) {
+    detector?.sensitivity = value.sensitivity
+    detector?.gain = value.inputGain
+}
+
+class VoiceSettingsStore internal constructor(private val store: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.voiceStore)
+
     private val sensitivity = stringPreferencesKey("wake_sensitivity")
     private val wake = booleanPreferencesKey("wake_word_enabled")
     private val timeout = intPreferencesKey("prompt_timeout_s")
@@ -71,7 +79,7 @@ class VoiceSettingsStore(private val context: Context) {
     private val source = stringPreferencesKey("mic_source")
     private val gain = floatPreferencesKey("input_gain")
 
-    val settings: Flow<VoiceSettings> = context.voiceStore.data.map { prefs ->
+    val settings: Flow<VoiceSettings> = store.data.map { prefs ->
         val defaults = VoiceSettings()
         VoiceSettings(
             wakeWordEnabled = prefs[wake] ?: defaults.wakeWordEnabled,
@@ -86,7 +94,7 @@ class VoiceSettingsStore(private val context: Context) {
 
     /** The old wake word engine's access key is ignored; this removes it (and any key like it) from the store. */
     suspend fun dropLegacyKey() {
-        context.voiceStore.edit { dropLegacyKeys(it) }
+        store.edit { dropLegacyKeys(it) }
     }
 
     private fun dropLegacyKeys(prefs: androidx.datastore.preferences.core.MutablePreferences) {
@@ -94,7 +102,7 @@ class VoiceSettingsStore(private val context: Context) {
     }
 
     suspend fun save(value: VoiceSettings) {
-        context.voiceStore.edit {
+        store.edit {
             dropLegacyKeys(it)
             it[wake] = value.wakeWordEnabled
             it[sensitivity] = value.sensitivity.name

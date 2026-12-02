@@ -71,3 +71,41 @@ class WakeMeterTest {
         assertEquals(0.6f, meter.logWindow().bestScore, 0f)
     }
 }
+
+class WakeMeterHoldTest {
+    private var now = 0L
+    private val meter = WakeMeter { now }
+    private fun ms(v: Long) = v * 1_000_000L
+
+    @Test
+    fun aFlashOfTheWakeWordStaysReadableForThreeSeconds() {
+        now = ms(0)
+        meter.score(0.6f)
+        now = ms(400)
+        assertEquals(0.6f, meter.tick().bestScore, 0f)
+        now = ms(2_900)
+        assertEquals(0.6f, meter.tick().bestScore, 0f)
+        now = ms(3_100)
+        assertEquals("after the hold the line shows no score", 0f, meter.tick().bestScore, 0f)
+    }
+
+    @Test
+    fun aHigherScoreRestartsTheHold() {
+        now = ms(0)
+        meter.score(0.3f)
+        now = ms(2_000)
+        meter.score(0.5f)
+        now = ms(4_000)
+        assertEquals(0.5f, meter.tick().bestScore, 0f)
+    }
+
+    @Test
+    fun aLowerScoreDoesNotReplaceTheHeldBest() {
+        now = ms(0)
+        meter.score(0.7f)
+        now = ms(1_000)
+        meter.score(0.2f)
+        now = ms(2_500)
+        assertEquals(0.7f, meter.tick().bestScore, 0f)
+    }
+}

@@ -1,3 +1,9 @@
+## 2026-12-02 (UTB-709: review fixes on wake word diagnostics)
+
+- Phone: sliders apply live to the running detector and are saved on release (the Settings line reacts while dragged). The best score on the Settings line is held for 3 s; with the wake word off it shows "Wake word off" and the 5 s log is skipped. The 5 s log names the source that opened (a refused source falls back to VoiceRecognition and the stored value is reset). A settings change made while the model loads is applied when the detector is ready.
+- Reading the scores (review): Medium (0.4) sits 0.01 under the look-alike clip's peak (0.41 on a chunk; patience 2 of 3 saves it) and High (0.25) fires on the look-alike. hey jarvis still scores about 1.0 at 1/16 amplitude even with gain 4, so a quiet microphone is an unlikely cause and the diagnostics are the useful part.
+- Tests: `WakeMeterHoldTest`, `VoiceSettingsStoreTest` (round trip of mic source and gain, slider settings reach the detector), gain reaches the scorer 3x larger while the recorder stays raw.
+
 ## 2026-12-02 (UTB-675: wake word diagnostics, real sensitivity, microphone source)
 
 - Phone: sensitivity thresholds are now 0.6 / 0.4 / 0.25 (meta file). The 5 s log line `wake levels` (rms, peak, best score) and the 2 Hz Settings

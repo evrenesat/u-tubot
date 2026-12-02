@@ -30,6 +30,9 @@ object VoiceHub {
     /** The microphone and wake score counts while the voice service listens; the Settings line reads them. */
     @Volatile var meter: WakeMeter? = null
 
+    /** The wake word detector while it is loaded and the voice service listens (null when the wake word is off or failed). */
+    @Volatile var detector: OpenWakeWordDetector? = null
+
     /** Asks the page to stop everything it plays; set by the screen that holds the WebView. */
     @Volatile var stopPage: (() -> Unit)? = null
 

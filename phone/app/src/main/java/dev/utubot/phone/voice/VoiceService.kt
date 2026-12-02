@@ -39,6 +39,7 @@ class VoiceService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loop: VoiceLoop? = null
     private var capture: FrameCapture? = null
+    @Volatile private var activeSource = MicSource.VoiceRecognition
     @Volatile private var detector: OpenWakeWordDetector? = null
     private var counts: WakeCountStore? = null
     private var cue: AndroidCue? = null
@@ -83,8 +84,7 @@ class VoiceService : Service() {
         scope.launch {
             store.settings.collect {
                 settings = it
-                detector?.sensitivity = it.sensitivity
-                detector?.gain = it.inputGain
+                applyVoiceSettings(detector, it)
             }
         }
         val levels = WakeMeter()
@@ -97,13 +97,12 @@ class VoiceService : Service() {
                     VoiceHub.fail("Wake word off: ${wakeWordErrorText(it)}")
                 }
                 .getOrNull()
-                ?.also {
-                    it.gain = settings.inputGain
-                    it.meter = levels
-                }
+                ?.also { it.meter = levels }
         } else {
             null
         }
+        VoiceHub.detector = detector
+        applyVoiceSettings(detector, settings)
         val speaker = TtsHolder.get(this)
         val cue = AndroidCue(this).also { this.cue = it }
         val voice = VoiceLoop(
@@ -132,8 +131,9 @@ class VoiceService : Service() {
         scope.launch { logLevels(levels) }
         scope.launch { uploadCounts(countStore, UtubotApi(server, pairing.token)) }
         try {
-            val mic = FrameCapture(settings.micSource).also { capture = it }
+            val mic = FrameCapture(settings.micSource).also { capture = it; activeSource = it.requested }
             mic.start({ frame -> levels.frame(frame); voice.onFrame(frame) }, { message -> VoiceHub.fail(message); shutdown() })
+            if (mic.honoured != mic.requested) store.save(settings.copy(micSource = mic.honoured))
         } catch (e: Exception) {
             VoiceHub.fail(errorLine(e))
             shutdown()
@@ -162,7 +162,9 @@ class VoiceService : Service() {
     private suspend fun logLevels(levels: WakeMeter) {
         while (true) {
             delay(LEVEL_LOG_INTERVAL_MS)
-            Log.i(LOG_TAG, "wake levels (5 s): ${wakeLevelsText(levels.logWindow())}, gain ${settings.inputGain}, source ${settings.micSource.name}")
+            if (detector == null) continue
+            val source = capture?.honoured ?: activeSource
+            Log.i(LOG_TAG, "wake levels (5 s): ${wakeLevelsText(levels.logWindow())}, gain ${settings.inputGain}, source ${source.name}")
         }
     }
 
@@ -197,6 +199,7 @@ class VoiceService : Service() {
         VoiceHub.meter = null
         capture?.stop()
         capture = null
+        VoiceHub.detector = null
         detector?.close()
         detector = null
         cue?.release()

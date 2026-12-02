@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.unit.dp
 import dev.utubot.phone.voice.DEFAULT_INPUT_GAIN
 import dev.utubot.phone.voice.MAX_INPUT_GAIN
@@ -51,6 +55,7 @@ import kotlin.math.roundToInt
 /** How often the diagnostics line reads the microphone and score counts while the screen is open. */
 private const val DIAGNOSTICS_INTERVAL_MS = 500L
 private const val GAIN_STEPS = 6
+private const val WAKE_OFF = "Wake word off"
 
 @Composable
 fun SettingsScreen(
@@ -70,18 +75,24 @@ fun SettingsScreen(
     var gain by remember { mutableStateOf(settings.inputGain) }
     var source by remember { mutableStateOf(settings.micSource) }
     val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-    var diagnostics by remember { mutableStateOf("Wake word diagnostics: not listening") }
-    LaunchedEffect(Unit) {
-        while (true) {
-            val meter = VoiceHub.meter
-            diagnostics = if (meter == null) {
-                "Wake word diagnostics: not listening"
-            } else {
-                "Wake word diagnostics: ${wakeLevelsText(meter.tick())}"
+    var diagnostics by remember { mutableStateOf(WAKE_OFF) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(wake, lifecycle) {
+        if (!wake) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val meter = VoiceHub.meter
+                diagnostics = if (VoiceHub.detector == null || meter == null) {
+                    WAKE_OFF
+                } else {
+                    "Wake word diagnostics: ${wakeLevelsText(meter.tick())}"
+                }
+                delay(DIAGNOSTICS_INTERVAL_MS)
             }
-            delay(DIAGNOSTICS_INTERVAL_MS)
         }
     }
+    val currentSettings by rememberUpdatedState(settings)
+    fun persistSliders() = onSave(currentSettings.copy(sensitivity = sensitivity, inputGain = clampInputGain(gain)))
     fun save() = onSave(
         VoiceSettings(
             wakeWordEnabled = wake,
@@ -108,7 +119,11 @@ fun SettingsScreen(
             Text("Sensitivity: ${sensitivity.label}", style = MaterialTheme.typography.bodyLarge)
             Slider(
                 value = sensitivity.ordinal.toFloat(),
-                onValueChange = { sensitivity = Sensitivity.entries[it.roundToInt().coerceIn(0, Sensitivity.entries.lastIndex)] },
+                onValueChange = {
+                    sensitivity = Sensitivity.entries[it.roundToInt().coerceIn(0, Sensitivity.entries.lastIndex)]
+                    VoiceHub.detector?.sensitivity = sensitivity
+                },
+                onValueChangeFinished = { persistSliders() },
                 valueRange = 0f..Sensitivity.entries.lastIndex.toFloat(),
                 steps = Sensitivity.entries.size - 2,
             )
@@ -119,7 +134,11 @@ fun SettingsScreen(
             Text("Input gain: ${"%.1f".format(gain)}x", style = MaterialTheme.typography.bodyLarge)
             Slider(
                 value = gain,
-                onValueChange = { gain = clampInputGain(it) },
+                onValueChange = {
+                    gain = clampInputGain(it)
+                    VoiceHub.detector?.gain = gain
+                },
+                onValueChangeFinished = { persistSliders() },
                 valueRange = MIN_INPUT_GAIN..MAX_INPUT_GAIN,
                 steps = GAIN_STEPS,
             )

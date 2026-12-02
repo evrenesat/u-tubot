@@ -1,5 +1,6 @@
 package dev.utubot.phone.voice
 
+import dev.utubot.phone.audio.WAV_HEADER_BYTES
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -68,11 +69,34 @@ class WakeInputTest {
     }
 
     @Test
-    fun aGainOfTheDetectorReachesTheChunker() {
-        val scorer = ScriptedScorer(ArrayDeque())
+    fun aGainOfTheDetectorReachesTheScorerThreeTimesLarger() {
+        val scorer = ScriptedScorer(ArrayDeque(listOf(0f)))
         val detector = OpenWakeWordDetector(scorer, WakeWordFixtures.meta)
         detector.gain = 3f
         assertEquals(3f, detector.gain, 0f)
+        val pcm = sine(CHUNK_SAMPLES)
+        detector.detect(pcm)
+        val chunk = scorer.seen.single()
+        for (i in 0 until CHUNK_SAMPLES) assertEquals(pcm[i] * 3f, chunk[i], 0f)
+        detector.close()
+    }
+
+    @Test
+    fun theDetectorGainLeavesTheCapturedFrameAndTheRecorderRaw() {
+        val scorer = ScriptedScorer(ArrayDeque(listOf(0f)))
+        val detector = OpenWakeWordDetector(scorer, WakeWordFixtures.meta)
+        detector.gain = 4f
+        val pcm = sine(CHUNK_SAMPLES)
+        val frame = pcm.copyOf()
+        detector.feed(frame)
+        assertTrue("the frame the recorder and the upload read stays raw", frame.contentEquals(pcm))
+        val recorder = PromptRecorder(timeoutS = 5)
+        recorder.processFrame(frame)
+        val wav = recorder.finish(EndReason.USER_DONE).wav
+        for (i in 0 until CHUNK_SAMPLES) {
+            val at = WAV_HEADER_BYTES + 2 * i
+            assertEquals(pcm[i], ((wav[at].toInt() and 0xFF) or (wav[at + 1].toInt() shl 8)).toShort())
+        }
         detector.close()
     }
 }

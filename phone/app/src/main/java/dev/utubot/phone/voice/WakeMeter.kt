@@ -4,6 +4,9 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sqrt
 
+/** The Settings line holds the best wake score this long, so a short "hey jarvis" flash can still be read. */
+const val SCORE_HOLD_NS = 3_000_000_000L
+
 /** What the microphone and the wake word did over a window: RMS and peak of the raw PCM16 samples, and the best wake score. */
 data class WakeLevels(val rms: Double, val peak: Int, val bestScore: Float, val samples: Long)
 
@@ -41,9 +44,11 @@ private class LevelWindow {
  * Counts the microphone level and the best wake score in two independent windows: [tick] hands out the window the
  * Settings line shows (about 2 Hz), [logWindow] the one the device log reports every few seconds. Raw samples only, before any gain.
  */
-class WakeMeter {
+class WakeMeter(private val nanoClock: () -> Long = System::nanoTime) {
     private val screen = LevelWindow()
     private val log = LevelWindow()
+    private var heldBest = 0f
+    private var heldAt = 0L
 
     @Synchronized
     fun frame(frame: ShortArray, count: Int = frame.size) {
@@ -53,12 +58,24 @@ class WakeMeter {
 
     @Synchronized
     fun score(value: Float) {
+        val now = nanoClock()
+        if (value >= heldBest || !heldFresh(now)) {
+            heldBest = value
+            heldAt = now
+        }
         screen.score(value)
         log.score(value)
     }
 
+    /** The levels since the last tick; the best score is held for [SCORE_HOLD_NS] after it was reached (0 once it has passed). */
     @Synchronized
-    fun tick(): WakeLevels = screen.take()
+    fun tick(): WakeLevels {
+        val now = nanoClock()
+        val best = if (heldFresh(now)) heldBest else 0f
+        return screen.take().copy(bestScore = best)
+    }
+
+    private fun heldFresh(now: Long) = now - heldAt < SCORE_HOLD_NS
 
     @Synchronized
     fun logWindow(): WakeLevels = log.take()
