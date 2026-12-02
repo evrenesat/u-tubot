@@ -599,6 +599,7 @@ async def test_a_running_normal_caption_job_yields_to_a_prime_job(env, monkeypat
         )
 
     monkeypatch.setattr(env.svc.jobs.pipeline, "transcribe_parts", transcribe_parts)
+    monkeypatch.setattr(env.svc.jobs, "_in_pieces", lambda video_id: True)
     queue = env.svc.jobs
     await queue.stop()  # drive the one worker by hand so a blocked worker cannot claim the prime
     normal = queue.enqueue_transcript("owner", VID, "t", INTERACTIVE)

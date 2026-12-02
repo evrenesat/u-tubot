@@ -9,7 +9,14 @@
 - Task 3 (wait for the TV first): while a TV plays the video the resolver waits `[watchalong] client_captions_wait_s` (120) for the TV's own
   caption upload (`TranscriptService.wait_for_client_captions`, same arrival event as a running fetch) before it asks YouTube. The caption
   request is skipped while the captions class is open or probing (`interactive_ok`), so no server caption request goes out while blocked.
-- Not yet: pieces and coverage (task 4), page lines (task 5).
+- Task 4 (pieces and coverage): speech to text of a video is stored piece by piece in `transcript_parts` (video, start, end, lang, engine,
+  model, segments; one row per `[captions] asr_part_s` (600) of the video, written when the piece finishes). The job orders the pieces from
+  the viewer's position forward (`jobs.focus_s`, set by `JobQueue.set_focus` on a seek, read before each piece), then the pieces before it,
+  and skips pieces already stored, so a restart repeats only the piece in flight. The full `transcripts` row is assembled from the pieces when
+  all are done, so research and cuts read it as before. `session.segments()` reads the parts when the full row has no timed lines.
+  `captions/pipeline.py` `_audio` (the archive or download, WAV, duration check) is split out of `_recognise`; `transcribe_parts` is the piece loop.
+  Code: `captions/parts.py` (`PartStore`, `Coverage`, `order_spans`). Tests: `tests/test_transcript_parts.py`, `tests/test_wa_transcript.py`.
+  Coverage gates remarks in task 1 (not yet landed on this branch).
 
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 

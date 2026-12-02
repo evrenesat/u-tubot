@@ -272,9 +272,11 @@ class WatchSession:
         if self._segments is None and now - self._segments_checked >= self.wa.caption_retry_s:
             self._segments_checked = now
             found = self.d.transcripts.cached(self.video_id) if self.video_id else None
-            if found is not None and found.segments:
+            lines = found.segments if found is not None and found.segments else []
+            lines = lines or (self.d.parts.lines(self.video_id) if self.video_id else [])
+            if lines:
                 self._segments = sorted(
-                    ((float(s), max(float(e), float(s)), str(t)) for s, e, t in found.segments),
+                    ((float(s), max(float(e), float(s)), str(t)) for s, e, t in lines),
                     key=lambda seg: seg[0],
                 )
         return self._segments or []

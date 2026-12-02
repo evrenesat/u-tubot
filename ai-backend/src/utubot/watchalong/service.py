@@ -8,6 +8,7 @@ import time
 import uuid
 from typing import Any
 
+from ..captions.parts import PartStore
 from ..config import Config
 from ..db import Database
 from ..feature import median_p90
@@ -92,6 +93,7 @@ class WatchAlongService:
             transcripts=transcripts,
             sources=TranscriptSources(cfg, db, transcripts, transcription, clock),
             jobs_focus=transcription.jobs.set_focus,
+            parts=PartStore(db),
             research=research,
             changed=self.changed,
             clock=clock,

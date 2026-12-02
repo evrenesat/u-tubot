@@ -56,3 +56,39 @@ async def test_speech_to_text_gives_timed_lines_without_any_user_step(env, stage
     found = env.svc.transcripts.cached(VIDEO)
     assert found is not None and found.source == "asr" and found.segments
     assert env.fetcher.calls == [VIDEO]
+
+
+async def test_a_stored_piece_gives_the_session_its_timed_lines_before_the_whole_transcript(
+    env, stage
+):
+    from utubot.captions.asr import ASRResult
+    from utubot.captions.chunking import Span
+    from utubot.captions.types import Segment
+
+    env.fetcher.text = None
+    from utubot.captions.parts import PartStore
+
+    PartStore(env.svc.db).put(
+        VIDEO,
+        Span(0, 0.0, 600.0),
+        ASRResult(words=[], language="tr", segments=[Segment(10.0, 12.0, "merhaba")], engine="mac"),
+        None,
+    )
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(20)
+    sess = env.svc.watchalong.session_of("owner")
+    assert sess is not None
+    assert sess.timings()[0] == (10.0, 12.0)
+
+
+async def test_a_seek_moves_the_running_transcript_job_to_the_new_position(env, stage):
+    env.fetcher.text = None
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(10)
+    focused: list[tuple[str, float]] = []
+    env.svc.watchalong.deps.jobs_focus = lambda video, at: focused.append((video, at)) or True
+    sess = env.svc.watchalong.session_of("owner")
+    sess._focus_transcript(type("P", (), {"video_id": VIDEO, "reported_s": 1500.0})())
+    assert focused == [(VIDEO, 1500.0)]

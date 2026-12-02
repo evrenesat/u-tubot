@@ -881,18 +881,28 @@ class JobQueue:
                 message="The caption or metadata endpoint of YouTube is limited right now; went straight to the audio.",
             )
         hint = normalize_language((self.transcripts.cached_meta(video_id) or {}).get("language"))
-        parts = PartStore(self.db)
-        await self.pipeline.transcribe_parts(
-            video_id,
-            lambda f: self._set_progress(job["id"], f),
-            focus=lambda: self._focus(job["id"]),
-            parts=parts,
-            priority=priority,
-            language=hint,
-            klass=job.get("klass", NORMAL),
-            yield_check=self._yield_to_prime(job),
-        )
-        out = self._assembled(video_id, parts, hint)
+        if self._in_pieces(video_id):
+            parts = PartStore(self.db)
+            await self.pipeline.transcribe_parts(
+                video_id,
+                lambda f: self._set_progress(job["id"], f),
+                focus=lambda: self._focus(job["id"]),
+                parts=parts,
+                priority=priority,
+                language=hint,
+                klass=job.get("klass", NORMAL),
+                yield_check=self._yield_to_prime(job),
+            )
+            out = self._assembled(video_id, parts, hint)
+        else:
+            out = await self.pipeline.transcribe(
+                video_id,
+                lambda f: self._set_progress(job["id"], f),
+                priority=priority,
+                language=hint,
+                klass=job.get("klass", NORMAL),
+                yield_check=self._yield_to_prime(job),
+            )
         stored = self.transcripts.store_asr(
             video_id,
             out.text,
@@ -920,6 +930,12 @@ class JobQueue:
         )
         if self.transcripts.cached(video_id) is None:
             raise PipelineError("the transcript could not be stored")
+
+    def _in_pieces(self, video_id: str) -> bool:
+        """Long video: speech to text runs piece by piece. Shorter videos keep the one run that captions reuse
+        (`asr_part_min_s` on the length from the metadata; unknown length: one run)."""
+        length = (self.transcripts.cached_meta(video_id) or {}).get("duration_s")
+        return bool(length) and float(length) > self.cfg.captions.asr_part_min_s
 
     def _focus(self, job_id: str) -> float | None:
         row = self.db.one("SELECT focus_s FROM jobs WHERE id=?", [job_id])
