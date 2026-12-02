@@ -112,7 +112,6 @@ def test_the_writer_prompt_carries_the_background_and_chatter_rules():
 
 
 async def test_a_test_remark_with_a_film_on_screen_gets_one_sentence_and_no_search(env, world):  # noqa: F811
-    env.svc.research.transport = None
     await env.client.post("/v1/device/screen", json=FILM)
     accepted = await ask(env, LOOP)
     view = await finished(env, accepted["id"])
