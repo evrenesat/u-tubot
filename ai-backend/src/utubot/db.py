@@ -315,6 +315,8 @@ CREATE TABLE IF NOT EXISTS research_steps(
 CREATE TABLE IF NOT EXISTS research_urls(
   user TEXT NOT NULL, url TEXT NOT NULL, task_id INTEGER NOT NULL, PRIMARY KEY(user, url));
 CREATE INDEX IF NOT EXISTS research_urls_task ON research_urls(task_id);
+CREATE TABLE IF NOT EXISTS cast_cache(
+  key TEXT PRIMARY KEY, json TEXT NOT NULL, created_at REAL NOT NULL);
 """
 
 JOB_COLUMNS = {

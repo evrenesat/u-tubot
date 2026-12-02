@@ -1,0 +1,4 @@
+{"entities": {"Q1190564": {"id": "Q1190564", "claims": {"P161": [
+  {"mainsnak": {"datavalue": {"value": {"id": "Q224123"}, "type": "wikibase-entityid"}}},
+  {"mainsnak": {"datavalue": {"value": {"id": "Q242303"}, "type": "wikibase-entityid"}}}
+]}}}}

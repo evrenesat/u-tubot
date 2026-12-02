@@ -651,6 +651,13 @@ class ResearchConfig(BaseModel):
     tts_sentence_max_chars: int = Field(400, ge=20, le=5000)
     tts_max_chars: int = Field(2000, ge=20)
     tts_enabled: bool = False
+    # the cast of a film or episode (`castlist.py`): TMDB key read from this variable (empty skips TMDB; the key is never logged)
+    tmdb_key_env: str = "UTUBOT_TMDB_KEY"
+    cast_timeout_s: float = Field(10.0, gt=0)
+    # a resolved cast list is kept per title for this many days
+    cast_cache_days: int = Field(30, ge=1)
+    # the frame of an answer is kept this many days (pruned with the answer; the frame column is cleared, the answer stays)
+    frame_keep_days: int = Field(7, ge=1)
 
 
 class WatchAlongRoles(BaseModel):
@@ -1587,6 +1594,11 @@ class Config(BaseModel):
     def realtime_secret(self) -> str | None:
         """The shared secret the live server sends with `X-Utubot-Client: realtime`; unset means no separate bucket."""
         env = self.security.realtime_secret_env
+        return (os.environ.get(env) or None) if env else None
+
+    def research_tmdb_key(self) -> str | None:
+        """The TMDB key of the cast lookup, read from the variable named in `[research] tmdb_key_env`; unset or empty is None."""
+        env = self.research.tmdb_key_env
         return (os.environ.get(env) or None) if env else None
 
     def api_key(self, provider: str) -> str | None:

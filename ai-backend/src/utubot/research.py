@@ -25,6 +25,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from .castlist import CastList, CastLookup, CastPerson, parse_title
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
@@ -60,6 +61,25 @@ STEP_CONTEXT, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
     "write",
 )
 BLOCK_TYPES = ("text", "heading", "image", "card", "links", "video", "timeline", "quote", "table")
+CAST_BLOCK = "cast_compare"
+CAST_PEOPLE_MAX = 8
+CAST_CONTEXT_MAX = 30
+CAST_SENTENCE_MATCH = "Here is the picture next to the credited cast; it looks like {name}."
+CAST_SENTENCE_UNSURE = "I can't tell from the picture; here is the credited cast."
+CAST_RULE = (
+    " A credited cast list of this episode is in the context: name only people on that list, and never name anyone"
+    " from the picture or from a face."
+)
+CAST_NAME_RE = re.compile(r"\b([A-Z][a-z]+(?:[-'][A-Za-z]+)?)\s+([A-Z][a-z]+(?:[-'][A-Za-z]+)?)\b")
+CAST_STOP_WORDS = frozenset(
+    "the this that these those here there it its he she they we you i in on at for from with and but or if when what"
+    " who which where why how yes no not cast guest star stars picture credited screen frame episode season film"
+    " the one some all any can".split()
+)
+SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+CAST_TEXT_SKIP = frozenset(
+    {"type", "url", "image", "source_url", "youtube_id", "start_s", "hero_image"}
+)
 DEFAULT_QUESTION = "What am I seeing?"
 BROWSER_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -144,6 +164,11 @@ VISUAL_RE = re.compile(
     r"\b(?:who(?:'s|\s+is|\s+are)?\s+(?:this|that|he|she|they|the)|what(?:'s|\s+is|\s+are)\s+(?:this|that|these|those|it)"
     r"|where(?:'s|\s+is|\s+was)\s+(?:this|that|it)|which\s+(?:one|film|movie|show|place|car|brand)"
     r"|identify|what\s+am\s+i\s+seeing|what\s+is\s+happening|what's\s+happening|kim\s+bu|bu\s+kim|bu\s+ne|nerede)\b",
+    re.IGNORECASE,
+)
+WHO_RE = re.compile(
+    r"\bwho\s+(?:is|was|are|plays?|played|voices?|voiced|stars?|starred)\b"
+    r"|\bguest\s+stars?\b|\bwhich\s+actor\b|\bthe\s+actor\b",
     re.IGNORECASE,
 )
 CITATION_RE = re.compile(r"\[(\d{1,3})\]")
@@ -249,6 +274,11 @@ def resolve_mode(question: str, mode: str) -> tuple[str, str, str]:
 
 def is_visual(question: str) -> bool:
     return bool(VISUAL_RE.search(question))
+
+
+def is_who(question: str) -> bool:
+    """A question about who a person on screen is (an actor, a guest star, the one who plays a character)."""
+    return bool(WHO_RE.search(question))
 
 
 def normal_question(question: str) -> str:
@@ -553,6 +583,79 @@ def validate_answer(
         document = document_from_blocks(answer, found, question)
     answer[DOCUMENT_KEY] = document
     return answer, []
+
+
+def cast_names(cast: CastList) -> set[str]:
+    names = {p.name.casefold() for p in cast.people}
+    names |= {p.character.casefold() for p in cast.people if p.character}
+    return names
+
+
+def unlisted_names(texts: list[str], cast: CastList, context_words: set[str]) -> list[str]:
+    """Two capitalised words that name no one on the cast list (or a character) and are not in the context or the
+    question. A conservative check: a name it misses is still caught by the rule in the writer's prompt."""
+    listed = cast_names(cast)
+    found: list[str] = []
+    for text in texts:
+        for first, second in CAST_NAME_RE.findall(text):
+            pair = f"{first} {second}"
+            if pair.casefold() in listed or any(pair.casefold() in n for n in listed):
+                continue
+            if first.casefold() in CAST_STOP_WORDS or second.casefold() in CAST_STOP_WORDS:
+                continue
+            if first.casefold() in context_words and second.casefold() in context_words:
+                continue
+            if pair not in found:
+                found.append(pair)
+    return found[:CAST_CONTEXT_MAX]
+
+
+def answer_texts(answer: dict[str, Any]) -> list[str]:
+    """Every sentence the viewer reads or hears in an answer (spoken, text, cards, quotes, the article), not links."""
+    texts = [answer.get("spoken") or ""]
+
+    def walk(value: Any) -> None:
+        if isinstance(value, str):
+            texts.append(value)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if key not in CAST_TEXT_SKIP:
+                    walk(item)
+
+    for block in answer.get("blocks", []):
+        if block.get("type") != "links":
+            walk(block)
+    document = answer.get(DOCUMENT_KEY) or {}
+    walk(document.get("markdown") or "")
+    walk(document.get("title") or "")
+    return texts
+
+
+def without_names(answer: dict[str, Any], offenders: list[str]) -> dict[str, Any]:
+    """The answer with every sentence that names an offender removed (spoken, text blocks and the article)."""
+    if not offenders:
+        return answer
+
+    def clean(text: str) -> str:
+        pieces = SENTENCE_SPLIT_RE.split(text)
+        kept = [p for p in pieces if not any(name in p for name in offenders)]
+        return " ".join(" ".join(kept).split())
+
+    blocks = []
+    for block in answer["blocks"]:
+        if block["type"] == "text":
+            block = {**block, "markdown": clean(block["markdown"])}
+        blocks.append(block)
+    document = answer.get(DOCUMENT_KEY)
+    if document:
+        document = {**document, "markdown": clean(document["markdown"]) or document["markdown"]}
+    out = {**answer, "spoken": clean(answer["spoken"]) or answer["spoken"], "blocks": blocks}
+    if document:
+        out[DOCUMENT_KEY] = document
+    return out
 
 
 def validate_document(
@@ -903,6 +1006,9 @@ def client_answer(
             block["url"] = proxied(block["url"])
         elif block["type"] == "card":
             block["image"] = proxied(block.get("image"))
+        elif block["type"] == CAST_BLOCK:
+            block["frame"] = frame_url if block.get("frame") == HERO_FRAME else None
+            block["people"] = [{**p, "image": proxied(p["image"])} for p in block["people"]]
         blocks.append(block)
     out: dict[str, Any] = {"spoken": answer["spoken"], "blocks": blocks}
     if answer.get(DOCUMENT_KEY):
@@ -941,6 +1047,7 @@ class ResearchService:
         self.clock, self.transport, self.resolver = clock, transport, resolver
         self.speech_transport: httpx.AsyncBaseTransport | None = None
         self.images = FrameCache(cfg.research.image_cache_mb * 1024 * 1024)
+        self.cast_lookup = CastLookup(cfg, db, transport=transport, resolver=resolver, clock=clock)
         self.sessions = SessionStore(db, clock)
         self._tasks: list[asyncio.Task] = []
         self._speech_jobs: set[asyncio.Task] = set()
@@ -1084,7 +1191,13 @@ class ResearchService:
         return len(rows)
 
     def prune(self) -> None:
-        cutoff = self.clock() - self.cfg.research.keep_days * SECONDS_PER_DAY
+        now = self.clock()
+        self.db.execute(
+            "UPDATE research_tasks SET frame=NULL WHERE frame IS NOT NULL AND updated_at<?",
+            [now - self.cfg.research.frame_keep_days * SECONDS_PER_DAY],
+        )
+        self.cast_lookup.prune()
+        cutoff = now - self.cfg.research.keep_days * SECONDS_PER_DAY
         old = [
             int(r["id"])
             for r in self.db.all(
@@ -1358,6 +1471,11 @@ class ResearchService:
         earlier = self.conversation(row)
         if earlier:
             context = f"{context}\n\n{earlier}"
+        cast = None
+        if is_who(question):
+            cast = await self._cast(task_id, state)
+            if cast is not None:
+                context = f"{context}\n\n{_cast_context(cast)}"
         description = None
         if _has_picture(state) and (not quick or is_visual(question)):
             description = await self._vision(task_id, state, question)
@@ -1369,9 +1487,74 @@ class ResearchService:
         found = await self._search(task_id, queries)
         if not quick and rc.read_pages:
             await self._read(task_id, found)
-        answer = await self._write(task_id, user, question, context, description, found, quick)
+        answer = await self._write(
+            task_id, user, question, context, description, found, quick, cast
+        )
         fill_card_images(answer, found)
+        if cast is not None:
+            answer = self._with_cast_card(task_id, answer, cast, state, description)
         self._remember_urls(user.name, task_id, found, answer)
+        return answer
+
+    async def _cast(self, task_id: int, state: dict[str, Any]) -> CastList | None:
+        """The credited cast of the film or episode on screen; never for YouTube, a title that does not parse, or a
+        screen that is not a film."""
+        if state.get("screen") != "film":
+            return None
+        film = state.get("film") or {}
+        info = parse_title(film.get("name"))
+        if info is None:
+            return None
+        self.step(task_id, STEP_READ, "Looking up the credited cast")
+        try:
+            cast = await self.cast_lookup.resolve(info)
+        except Exception as exc:
+            log.warning("the cast lookup failed: %s", type(exc).__name__)
+            return None
+        if cast is None or not cast.people:
+            return None
+        return cast
+
+    def _with_cast_card(
+        self,
+        task_id: int,
+        answer: dict[str, Any],
+        cast: CastList,
+        state: dict[str, Any],
+        description: str | None,
+    ) -> dict[str, Any]:
+        rc = self.cfg.research
+        people = [p for p in cast.people if p.photo][:CAST_PEOPLE_MAX]
+        if not people:
+            return answer
+        frame = bool(
+            self.db.one(
+                "SELECT 1 AS x FROM research_tasks WHERE id=? AND frame IS NOT NULL", [task_id]
+            )
+        )
+        card = {
+            "type": CAST_BLOCK,
+            "title": cast.title,
+            "frame": HERO_FRAME if frame else None,
+            "people": [
+                {
+                    "name": p.name,
+                    "character": p.character,
+                    "kind": p.kind,
+                    "image": p.photo,
+                    "credit": p.credit or "",
+                }
+                for p in people
+            ],
+        }
+        sentence = CAST_SENTENCE_UNSURE
+        if description and frame:
+            match = _single_character_match(description, cast)
+            if match is not None:
+                sentence = CAST_SENTENCE_MATCH.format(name=match.name)
+        spoken = " ".join([sentence, answer.get("spoken") or ""]).strip()
+        answer["spoken"] = spoken[: rc.spoken_max_chars]
+        answer["blocks"] = [card, *answer["blocks"]]
         return answer
 
     def _context(
@@ -1667,7 +1850,15 @@ class ResearchService:
         return None
 
     async def _write(
-        self, task_id, user, question, context, description, found: Found, quick: bool
+        self,
+        task_id,
+        user,
+        question,
+        context,
+        description,
+        found: Found,
+        quick: bool,
+        cast: CastList | None = None,
     ):
         rc = self.cfg.research
         task = (self.cfg.llm.summary if quick else self.cfg.llm.answer).model_copy(
@@ -1678,6 +1869,8 @@ class ResearchService:
         system = WRITE_SYSTEM.replace("{style}", QUICK_STYLE if quick else ACCURATE_STYLE).replace(
             "{document_style}", QUICK_DOCUMENT_STYLE if quick else ACCURATE_DOCUMENT_STYLE
         )
+        if cast is not None:
+            system += CAST_RULE
         messages = [
             {"role": "system", "content": system},
             {"role": "user", "content": _write_prompt(question, context, description, found)},
@@ -1704,6 +1897,18 @@ class ResearchService:
                 answer, problems = None, ["the reply was not valid JSON"]
             except (TypeError, AttributeError, KeyError):
                 answer, problems = None, ["the reply had the wrong shape"]
+            if answer is not None and cast is not None:
+                offenders = unlisted_names(
+                    answer_texts(answer), cast, _context_words(context, question)
+                )
+                if offenders and attempt == 0:
+                    answer = None
+                    problems = [
+                        f"do not name {name}: only people of the credited cast list"
+                        for name in offenders
+                    ]
+                elif offenders:
+                    answer = without_names(answer, offenders)
             if answer is not None:
                 return answer
             if attempt == 0:
@@ -1728,6 +1933,8 @@ class ResearchService:
                 urls.add(block["url"])
             elif block["type"] == "card" and block.get("image"):
                 urls.add(block["image"])
+            elif block["type"] == CAST_BLOCK:
+                urls.update(p["image"] for p in block["people"])
         document = answer.get(DOCUMENT_KEY) or {}
         urls.update(url for _caption, url in MD_IMAGE_RE.findall(document.get("markdown") or ""))
         if document.get("hero_image") and document["hero_image"] != HERO_FRAME:
@@ -1884,6 +2091,27 @@ def _context_step(state: dict[str, Any], raw: str | None = None) -> str:
         return asked + "The TV has reported nothing; answering from the question alone"
     title = state.get("title") or (state.get("film") or {}).get("name") or state.get("screen")
     return f"{asked}On screen: {title}"
+
+
+def _cast_context(cast: CastList) -> str:
+    lines = [
+        f"Credited cast of {cast.title} (name only these people; {cast.scope} list, source {cast.source}):"
+    ]
+    for person in cast.people[:CAST_CONTEXT_MAX]:
+        role = f" as {person.character}" if person.character else ""
+        lines.append(f"- {person.name}{role} ({person.kind})")
+    return "\n".join(lines)
+
+
+def _context_words(context: str, question: str) -> set[str]:
+    return {w.casefold() for w in WORD_RE.findall(context + " " + question)}
+
+
+def _single_character_match(description: str, cast: CastList) -> CastPerson | None:
+    """The one person whose character the vision description names, or None. A text match only, never a face."""
+    words = {w.casefold() for w in WORD_RE.findall(description)}
+    hits = [p for p in cast.people if p.character and p.character.casefold() in words]
+    return hits[0] if len(hits) == 1 else None
 
 
 def _write_prompt(question: str, context: str, description: str | None, found: Found) -> str:
