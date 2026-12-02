@@ -1,3 +1,11 @@
+## 2026-12-02 (research: start speaking after the first sentence)
+
+- Server speech: sentences are made two at a time and each is stored as its own segment (`research-speech/<id>-<n>.mp3`); the joined MP3 is still made at the end.
+  New state `partial` between the first segment and the joined file; `count` is the sentence count. `GET .../speech/segments` lists the ready indexes; `.../segments/{n}` is one sentence.
+  A first sentence over 120 characters is cut at a clause so sound starts sooner (`FIRST_SEGMENT_MAX`). Time to first sound no longer waits for the whole answer.
+- Page: `phone/segments.js` plays the segments in order with one shell playback start and end; the joined file is the fallback when the route is missing.
+- Tests: `tests/test_research.py` (ordering, partial state, slow first sentence, clause split), `tests/js/segments.test.mjs` (queue, slow second segment, stop, failure).
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
