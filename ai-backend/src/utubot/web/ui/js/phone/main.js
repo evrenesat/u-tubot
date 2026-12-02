@@ -9,7 +9,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
+import { ACCURATE, HOLD_MAX_MS, questionText, refusalHint, QUICK, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
 
 const LONG_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
@@ -53,7 +53,7 @@ const onsets = createOnsetTracker();
 playback.listen(() => refreshVoice());
 let duck = 1;
 const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
-const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
+const asked = (question) => String(question || "").trim();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ---- session -------------------------------------------------------------------------------------
@@ -156,31 +156,42 @@ async function screenLoop() {
 
 // ---- asking --------------------------------------------------------------------------------------
 
-// `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
-async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null } = {}) {
-  const text = String(question || "").trim();
-  if (app.signedOut) return;
-  const onset = snapshotOf ? {} : fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {};
-  if (app.route.view === "watch" && along.active()) {
-    along.ask(text, onset);
-    return;
-  }
-  stopAudio();
+function leaveForAsk() {
   if (app.route.view !== "home") {
     app.route = parseRoute("");
     shell.dataset.view = "home";
     location.hash = "";
+  }
+}
+
+// `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
+async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null } = {}) {
+  const text = questionText(question);
+  if (!text || app.signedOut) return;
+  const onset = snapshotOf ? {} : fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {};
+  if (app.route.view === "watch" && along.active()) {
+    along.ask(text, onset);
+    return;
   }
   let accepted;
   try {
     accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, ...onset } });
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
-    app.current = { id: null, question: text || "What am I seeing?", mode: "accurate", status: "failed", error: err.message, steps: [], answer: null, speak: false };
+    const hint = err instanceof ApiError ? refusalHint(err.body && err.body.error) : null;
+    if (hint) {
+      toast(hint);
+      return;
+    }
+    stopAudio();
+    leaveForAsk();
+    app.current = { id: null, question: text, mode: "accurate", status: "failed", error: err.message, steps: [], answer: null, speak: false };
     renderStage();
     return;
   }
-  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice };
+  stopAudio();
+  leaveForAsk();
+  app.current = { id: accepted.id, question: text, mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice };
   renderStage();
   watch(accepted.id, true, true);
 }

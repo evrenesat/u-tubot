@@ -1,3 +1,11 @@
+## 2026-12-02 (fix/speech: reject silence and empty questions, review fixes, UTB-692)
+
+- Review of PR #449 (UTB-668): this replaces it. Silence is judged per 50 ms frame with the mean removed (`ACTIVE_FRAME_RMS` 50, `MIN_ACTIVE_FRAMES` 3), not the whole-file RMS 200; the length is over all channels; a streamed WAV (data size 0) is not called short; a truncated or odd-length WAV is read as far as it goes (no 500).
+- `has_words` drops `[..]`, `(..)` and music-note annotations, Unicode punctuation and the engine's silence phrases; repeated-letter hesitations (`Mmm`, `Hmmm`, `Uhh`) are filler. One-word questions (`who?`, `why`, `ok`, `ne?`) still pass; a cue-only question is no question.
+- Page: the mic refuses a recording shorter than 0.4 s by the recorder's clock or without voice (WebAudio decode) and shows the hint under the button for every empty path; `ask()` returns before stopping audio or navigating for an empty question; `refusalHint` no longer maps `no_speech`.
+- Tests: `tests/test_speech.py` (per-frame, stereo, streamed, odd-length, truncated, hallucination and filler tokens), `tests/test_research.py` (one-word questions, cue-only refused), `tests/js/phone.test.mjs` (voice frames, recording length, mic group wiring).
+- Review fixes (PR 460): the silence tunables are `[speech] min_speech_s`, `active_frame_rms` (20, above the TV floor of 15) and `min_active_frames`; `has_words` counts `isalnum` characters and accepts one digit or CJK/kana/hangul character (`7?`, `2+2?`, `谁?`); the phone app maps `no_speech` to "No speech heard" and counts a silent wake as a false trigger.
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`

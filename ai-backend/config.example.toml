@@ -492,6 +492,10 @@ max_tokens = 2000
 # timeout_s = 60.0
 # language = "en"                # optional hint for the transcriber; a client's `language` form field
                                  # (the TV sends its UI language) overrides it per request
+# min_speech_s = 0.4             # a shorter recording is no speech and is not sent to the engine
+# active_frame_rms = 20.0        # a 50 ms frame above this RMS (int16 units, mean removed) is voice;
+                                 # above the TV's own floor of 15 (UtubotSpeechProbe.USABLE_RMS_FLOOR)
+# min_active_frames = 3          # voice frames needed before the recording counts as speech
 
 # Voice control (ai/VOICE_CONTROL_PLAN.md, checkpoint 1: consent, history, setup address). Off: the voice
 # routes answer 404 and clients see nothing new. Switching it on also needs the live server behind the proxy.

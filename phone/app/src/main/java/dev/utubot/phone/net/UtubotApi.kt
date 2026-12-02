@@ -30,6 +30,8 @@ import java.util.concurrent.TimeUnit
 /** What `speech` throws when the server heard nothing; the loop counts a wake word prompt that ends this way as a false trigger. */
 const val NO_SPEECH_MESSAGE = "No speech heard"
 
+private const val NO_SPEECH_ERROR = "no_speech"
+
 class ApiException(val status: Int?, message: String) : IOException(message)
 
 class UtubotApi(
@@ -127,6 +129,7 @@ class UtubotApi(
     private fun speechError(code: Int, text: String): String {
         if (code == 401) return errorText(code, text)
         val json = runCatching { json.parseToJsonElement(text).jsonObject.errorField() }.getOrNull()
+        if (json == NO_SPEECH_ERROR) return NO_SPEECH_MESSAGE
         val plain = json ?: text.trim()
         return plain.lineSequence().firstOrNull().orEmpty().take(200).ifBlank { "Server error (HTTP $code)" }
     }

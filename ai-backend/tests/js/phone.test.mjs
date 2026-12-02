@@ -2,10 +2,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { readFileSync } from "node:fs";
+
 import "./dom-stub.mjs";
 import { renderBlocks, linksOf } from "../../src/utubot/web/ui/js/phone/blocks.js";
 import { install, speak, hasVoice, currentVoiceState } from "../../src/utubot/web/ui/js/phone/bridge.js";
-import { clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { NO_SPEECH_HINT, NO_SPEECH_HINT_MS, MIN_RECORDING_MS, clock, docHash, effectiveTheme, externalHref, hasSpeedCue, hasSpokenVoice, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, questionText, recordingTooShort, refusalHint, sessionHash, stateLine, suggestions, themeFromSearch, voiceFrames, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { micButton } from "../../src/utubot/web/ui/js/pages/cuts.js";
 import { galleryImages, inlineImages, renderArticle, renderSources } from "../../src/utubot/web/ui/js/phone/article.js";
 import { renderMarkdown } from "../../src/utubot/web/ui/js/phone/markdown.js";
 
@@ -217,4 +220,70 @@ test("sources are a numbered list with initials, and the gallery skips what the 
   const answer = { blocks: [{ type: "image", url: p("a"), caption: "A" }, { type: "card", title: "C", image: p("b") }, { type: "image", url: p("a") }, { type: "image", url: "https://evil/x.png" }] };
   assert.deepEqual(galleryImages(answer, [p("b")]).map((g) => g.url), [p("a")]);
   assert.deepEqual(inlineImages("x ![c](" + p("z") + ") y"), [p("z")]);
+});
+
+test("a refused question shows its hint; a refused recording says I did not catch it, never a question hint", () => {
+  assert.equal(refusalHint("no_question"), "What do you want to know?");
+  assert.equal(refusalHint("no_speech"), null);
+  assert.equal(refusalHint("rate limited"), null);
+  assert.equal(refusalHint(undefined), null);
+  assert.equal(NO_SPEECH_HINT, "I didn't catch that");
+  assert.equal(NO_SPEECH_HINT_MS, 3000);
+});
+
+test("ask() sends nothing and navigates nowhere for an empty or blank question", () => {
+  assert.equal(questionText("   "), "");
+  assert.equal(questionText(undefined), "");
+  assert.equal(questionText(null), "");
+  assert.equal(questionText("  who is this  "), "who is this");
+});
+
+test("ask() stops the audio and leaves the page only once the question is accepted", () => {
+  const source = readFileSync(new URL("../../src/utubot/web/ui/js/phone/main.js", import.meta.url), "utf8");
+  const body = source.slice(source.indexOf("async function ask("), source.indexOf("async function watch("));
+  const post = body.indexOf('api("/v1/me/research", { method: "POST"');
+  const hint = body.indexOf("toast(hint);");
+  const stop = body.indexOf("stopAudio();");
+  const leave = body.indexOf("leaveForAsk();");
+  assert.ok(post > 0 && hint > post);
+  assert.ok(stop > hint, "a refused question must return before the audio stops");
+  assert.ok(leave > hint, "a refused question must return before the page navigates");
+  assert.ok(!body.slice(0, post).includes("stopAudio();"), "no audio stop before the POST");
+  assert.ok(!body.slice(0, post).includes("location.hash"), "no navigation before the POST");
+});
+
+test("a recording shorter than 0.4 s by the recorder's clock is not uploaded", () => {
+  assert.equal(MIN_RECORDING_MS, 400);
+  assert.ok(recordingTooShort(399));
+  assert.ok(recordingTooShort(NaN));
+  assert.ok(recordingTooShort(undefined));
+  assert.ok(!recordingTooShort(400));
+});
+
+test("voice is a 50 ms frame above a small floor after the mean is removed", () => {
+  const rate = 8000;
+  const tone = (n, a) => Array.from({ length: n }, (_, i) => a * Math.sin((2 * Math.PI * 220 * i) / rate));
+  const quiet = new Float32Array(rate * 3);
+  assert.equal(voiceFrames(quiet, rate), 0);
+  assert.ok(!hasSpokenVoice(quiet, rate));
+  const dc = new Float32Array(rate * 2).fill(0.4);
+  assert.ok(!hasSpokenVoice(dc, rate), "a DC offset is not voice");
+  const voice = Float32Array.from([...new Float32Array(rate * 3), ...tone(rate, 0.05)]);
+  assert.ok(hasSpokenVoice(voice, rate));
+  const faint = Float32Array.from([...new Float32Array(rate * 3), ...tone(rate, 0.0005)]);
+  assert.ok(!hasSpokenVoice(faint, rate));
+  assert.equal(voiceFrames([], rate), 0);
+  assert.equal(voiceFrames(voice, 0), 0);
+});
+
+test("the cut sheet's mic group holds the button and then the hint, so the hint sits under the button", () => {
+  const box = { value: "" };
+  const mic = micButton(box);
+  assert.equal(mic.group.tagName, "DIV");
+  assert.deepEqual(mic.group.children.map((n) => n.tagName), ["BUTTON", "P"]);
+  assert.equal(mic.group.children[0], mic.btn);
+  assert.equal(mic.group.children[1], mic.hint);
+  assert.equal(mic.hint.hidden, true);
+  assert.ok(mic.hint.className.includes("mic-hint"));
+  mic.cancel();
 });

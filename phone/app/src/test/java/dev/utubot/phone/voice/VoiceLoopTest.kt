@@ -485,6 +485,36 @@ class VoiceLoopTest {
     }
 
     @Test
+    fun aSilentWakeAnsweredByTheServerIsAFalseTriggerAndTheErrorIsTheNoSpeechMessage() = runTest {
+        val server = okhttp3.mockwebserver.MockWebServer()
+        server.start()
+        try {
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(422).setBody("""{"error":"no_speech"}"""))
+            val api = object : PhoneApi by FakeApi() {
+                private val real = dev.utubot.phone.net.UtubotApi(server.url("/"), "utb_phone")
+                override suspend fun speech(wav: ByteArray, language: String?): String = real.speech(wav, language)
+            }
+            val wake = FakeWake()
+            val errors = mutableListOf<String>()
+            val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 5 }, "en", {}, { errors += it })
+            loop.start()
+            wake.fire = true
+            loop.onFrame(QUIET)
+            repeat(200) { loop.onFrame(QUIET) }
+            val deadline = System.currentTimeMillis() + 5_000
+            while (errors.isEmpty() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(5)
+                advanceUntilIdle()
+            }
+            assertEquals(1, loop.stats.drain().falseTriggers)
+            assertEquals(listOf(dev.utubot.phone.net.NO_SPEECH_MESSAGE), errors)
+            loop.stop()
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun theAudioBeforeATriggerIsHandedOverOnlyWhenAskedFor() = runTest {
         val wake = FakeWake()
         val clips = mutableListOf<ShortArray>()

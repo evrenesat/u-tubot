@@ -210,4 +210,16 @@ class UtubotApiTest {
         }
         Unit
     }
+
+    @Test
+    fun speechWithNoVoiceIsTheNoSpeechMessage() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(422).setBody("""{"error":"no_speech"}"""))
+        try {
+            api().speech(byteArrayOf(1, 2), null)
+            fail("expected error")
+        } catch (e: ApiException) {
+            assertEquals(422, e.status)
+            assertEquals(NO_SPEECH_MESSAGE, e.message)
+        }
+    }
 }

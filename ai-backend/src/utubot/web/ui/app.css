@@ -167,6 +167,8 @@ small { font-size: 13px; }
 .stack > .card { margin: 0; }
 .inset { padding: 10px 0 0; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mic-group { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.mic-group .mic-hint { margin: 0; }
 .row.between { justify-content: space-between; }
 .row.nowrap { flex-wrap: nowrap; }
 .row.nowrap > input { flex: 1 1 auto; min-width: 0; }

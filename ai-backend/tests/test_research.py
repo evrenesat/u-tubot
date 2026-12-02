@@ -228,11 +228,31 @@ def test_the_mode_comes_from_the_toggle_or_a_speed_cue(question, mode, expected)
     assert detect_mode(question, mode) == expected
 
 
-async def test_an_empty_question_asks_what_am_i_seeing_and_a_bad_mode_is_refused(env, world):
-    accepted = await ask(env, "  ")
+async def test_an_empty_or_content_free_question_is_refused(env, world):
+    for empty in (
+        "  ",
+        "",
+        "?!",
+        "a",
+        "uh um",
+        "...",
+        "be quick",
+        "Mmm.",
+        "[Music]",
+        "Thank you.",
+        "um…",
+    ):
+        res = await env.client.post("/v1/me/research", json={"question": empty})
+        assert res.status_code == 422 and res.json() == {"error": "no_question"}, empty
+    for one_word in ("who?", "why", "ok", "ne?"):
+        res = await env.client.post("/v1/me/research", json={"question": one_word})
+        assert res.status_code == 202 or res.status_code == 200, one_word
+    accepted = await ask(env, "what is happening?")
     view = await finished(env, accepted["id"])
-    assert view["question"] == research.DEFAULT_QUESTION and accepted["mode"] == "accurate"
-    bad = await env.client.post("/v1/me/research", json={"question": "q", "mode": "turbo"})
+    assert view["question"] == "what is happening?" and accepted["mode"] == "accurate"
+    bad = await env.client.post(
+        "/v1/me/research", json={"question": "what is the plot?", "mode": "turbo"}
+    )
     assert bad.status_code == 400
     env.cfg.research.question_max_chars = 5
     assert (
@@ -305,7 +325,7 @@ async def test_each_mode_uses_its_configured_model(env, world):
     env.cfg.research.quick_model = "fast-alias"
     env.cfg.research.accurate_model = "smart-alias"
     env.cfg.research.vision_model = "eyes"
-    await finished(env, (await ask(env, "be quick x"))["id"])
+    await finished(env, (await ask(env, "be quick who is this"))["id"])
     await finished(env, (await ask(env, "y z"))["id"])
     models = [(k, json.loads(m)) for k, m in world.calls if k != "plan"]
     assert (
@@ -359,7 +379,7 @@ async def test_a_film_stream_address_never_reaches_a_client(env, world):
             "position_s": 5,
         },
     )
-    view = await finished(env, (await ask(env, "quick: plot"))["id"])
+    view = await finished(env, (await ask(env, "quick: what is the plot?"))["id"])
     assert "stream_url" not in json.dumps(view) and view["screen"]["film"]["name"] == "A Film"
 
 
@@ -369,7 +389,7 @@ async def test_a_film_stream_address_never_reaches_a_client(env, world):
 async def test_an_invalid_reply_is_repaired_once(env, world):
     bad = {"spoken": "x", "blocks": [{"type": "text", "markdown": "Fact without a source."}]}
     world.replies = [json.dumps(bad), json.dumps(GOOD)]
-    view = await finished(env, (await ask(env, "quick: q"))["id"])
+    view = await finished(env, (await ask(env, "quick: what is the plot?"))["id"])
     assert world.kinds().count("write") == 2
     assert "links block" in world.last_messages[-1]["content"]
     assert [b["type"] for b in view["answer"]["blocks"]][0] == "text" and view["answer"]["blocks"][
@@ -380,7 +400,7 @@ async def test_an_invalid_reply_is_repaired_once(env, world):
 
 async def test_two_invalid_replies_fall_back_to_a_text_block_with_the_sources(env, world):
     world.replies = ["Plain prose with <b>html</b>, no JSON."]
-    view = await finished(env, (await ask(env, "quick: q"))["id"])
+    view = await finished(env, (await ask(env, "quick: what is the plot?"))["id"])
     assert world.kinds().count("write") == 2
     blocks = view["answer"]["blocks"]
     assert blocks[0] == {"type": "text", "markdown": "Plain prose with html, no JSON."}
@@ -483,7 +503,7 @@ async def test_the_task_is_stored_before_work_and_requeued_after_a_restart(env, 
         return None
 
     monkeypatch.setattr(svc.research, "run_one", hold)
-    accepted = await ask(env, "quick: q")
+    accepted = await ask(env, "quick: what is the plot?")
     row = svc.db.one("SELECT status, screen FROM research_tasks WHERE id=?", [int(accepted["id"])])
     assert row["status"] == "queued" and json.loads(row["screen"])["title"] == "A video"
     svc.db.execute("UPDATE research_tasks SET status='working' WHERE id=?", [int(accepted["id"])])
@@ -510,7 +530,7 @@ async def test_the_long_poll_wakes_on_a_new_step_and_on_the_answer(env, world, m
         return await original(task, messages, **kwargs)
 
     monkeypatch.setattr(env.svc.research.llm, "chat", slow)
-    accepted = await ask(env, "quick: q")
+    accepted = await ask(env, "quick: what is the plot?")
     started = time.monotonic()
     first = (
         await env.client.get(
@@ -567,15 +587,15 @@ async def test_an_identical_question_in_the_same_bucket_is_answered_from_the_cac
 async def test_another_position_bucket_or_mode_is_not_a_hit(env, world):
     _, client = await tv(env)
     await client.post("/v1/device/screen", json=PLAYER)
-    await finished(env, (await ask(env, "quick: q"))["id"])
+    await finished(env, (await ask(env, "quick: what is the plot?"))["id"])
     calls = len(world.calls)
     await client.post("/v1/device/screen", json={**PLAYER, "position_s": 300})
-    await finished(env, (await ask(env, "quick: q"))["id"])
+    await finished(env, (await ask(env, "quick: what is the plot?"))["id"])
     assert len(world.calls) > calls
 
 
 async def test_history_lists_newest_first_with_the_first_picture(env, world):
-    ids = [(await ask(env, f"quick: q{n}"))["id"] for n in range(3)]
+    ids = [(await ask(env, f"quick: what is the plot number {n}?"))["id"] for n in range(3)]
     for task_id in ids:
         await finished(env, task_id)
     items = (await env.client.get("/v1/me/research", params={"limit": 2})).json()["items"]
@@ -587,7 +607,7 @@ async def test_history_lists_newest_first_with_the_first_picture(env, world):
 
 
 async def test_a_task_is_private_to_its_user_and_needs_a_login(env, world):
-    task_id = (await ask(env, "quick: q"))["id"]
+    task_id = (await ask(env, "quick: what is the plot?"))["id"]
     other = anon_client(env)
     other.headers["Authorization"] = f"Bearer {OTHER_TOKEN}"
     assert (await other.get(f"/v1/me/research/{task_id}")).status_code == 404
@@ -602,15 +622,17 @@ async def test_one_user_cannot_flood_the_queue(env, world, monkeypatch):
 
     monkeypatch.setattr(env.svc.research, "run_one", hold)
     for _ in range(env.cfg.research.max_active):
-        await ask(env, "quick: q")
-    assert (await env.client.post("/v1/me/research", json={"question": "q"})).status_code == 429
+        await ask(env, "quick: what is the plot?")
+    assert (
+        await env.client.post("/v1/me/research", json={"question": "what is the plot?"})
+    ).status_code == 429
 
 
 # ---- the image proxy -----------------------------------------------------------------------------
 
 
 async def test_the_proxy_serves_only_pictures_that_appeared_in_this_users_results(env, world):
-    await finished(env, (await ask(env, "quick: q"))["id"])
+    await finished(env, (await ask(env, "quick: what is the plot?"))["id"])
     proxy = "/v1/me/research/image"
     got = await env.client.get(proxy, params={"u": IMG_URL})
     assert (
@@ -634,7 +656,7 @@ async def test_the_proxy_serves_only_pictures_that_appeared_in_this_users_result
     "why", ["not an image", "svg", "too big", "private address", "server error"]
 )
 async def test_the_proxy_refuses_what_is_not_a_small_picture_at_a_public_address(env, world, why):
-    await finished(env, (await ask(env, "quick: q"))["id"])
+    await finished(env, (await ask(env, "quick: what is the plot?"))["id"])
     proxy = "/v1/me/research/image"
     if why == "not an image":
         world.images[IMG_URL] = b"<html>no</html>"
@@ -717,21 +739,21 @@ async def test_a_model_outage_fails_the_task_and_is_never_cached(env, world, mon
         return await World.chat(world, task, messages, **kwargs)
 
     monkeypatch.setattr(env.svc.research.llm, "chat", down)
-    view = await finished(env, (await ask(env, "quick: q"))["id"])
+    view = await finished(env, (await ask(env, "quick: what is the plot?"))["id"])
     assert view["status"] == "failed" and view["error"] == research.MODEL_DOWN_TEXT
     monkeypatch.setattr(env.svc.research.llm, "chat", world.chat)
-    again = await finished(env, (await ask(env, "quick: q"))["id"])
+    again = await finished(env, (await ask(env, "quick: what is the plot?"))["id"])
     assert again["status"] == "done" and again["cached"] is False
 
 
 async def test_a_fallback_answer_is_not_served_from_the_cache(env, world):
     world.replies = ["Plain prose, no JSON."]
-    first = await finished(env, (await ask(env, "quick: q"))["id"])
+    first = await finished(env, (await ask(env, "quick: what is the plot?"))["id"])
     assert first["status"] == "done" and first["answer"]["blocks"][0]["type"] == "text"
     world.replies = [json.dumps(GOOD)]
-    second = await finished(env, (await ask(env, "quick: q"))["id"])
+    second = await finished(env, (await ask(env, "quick: what is the plot?"))["id"])
     assert second["cached"] is False and second["answer"]["blocks"][-1]["type"] == "links"
-    third = await finished(env, (await ask(env, "quick: q"))["id"])
+    third = await finished(env, (await ask(env, "quick: what is the plot?"))["id"])
     assert third["cached"] is True and third["answer"] == second["answer"]
 
 
@@ -761,7 +783,7 @@ async def test_a_malformed_result_url_does_not_fail_the_task_and_the_image_route
         return base(request)
 
     env.svc.research.transport = httpx.MockTransport(handle)
-    view = await finished(env, (await ask(env, "quick: q"))["id"])
+    view = await finished(env, (await ask(env, "quick: what is the plot?"))["id"])
     assert view["status"] == "done"
     assert (
         await env.client.get("/v1/me/research/image", params={"u": "http://[bad"})
@@ -822,7 +844,7 @@ async def test_the_task_view_does_not_read_the_frame_blob_and_a_cache_error_fail
         raise RuntimeError("db hiccup")
 
     monkeypatch.setattr(env.svc.research, "_reuse", broken)
-    failed = await finished(env, (await ask(env, "quick: other"))["id"])
+    failed = await finished(env, (await ask(env, "quick: what is other?"))["id"])
     assert failed["status"] == "failed" and failed["error"] == research.FAILED_TEXT
 
 
@@ -1004,12 +1026,12 @@ async def test_a_quick_document_asks_for_a_short_article_and_the_frame_hero_reso
 async def test_a_bad_document_is_repaired_once_then_built_from_the_blocks(env, world):
     bad = {**GOOD, "document": {**DOC, "markdown": "<b>html</b> [1]"}}
     world.replies = [json.dumps(bad), json.dumps(GOOD)]
-    view = await finished(env, (await ask(env, "quick: doc one"))["id"])
+    view = await finished(env, (await ask(env, "quick: what is document one?"))["id"])
     assert world.kinds().count("write") == 2 and "document" in world.last_messages[-1]["content"]
     assert view["answer"]["document"]["title"] == DOC["title"]
     world.calls.clear()
     world.replies = [json.dumps(bad)]
-    view = await finished(env, (await ask(env, "quick: doc two"))["id"])
+    view = await finished(env, (await ask(env, "quick: what is document two?"))["id"])
     assert world.kinds().count("write") == 2 and view["status"] == "done"
     doc = view["answer"]["document"]
     assert "<b>" not in doc["markdown"] and "## Harbour Bridge" in doc["markdown"]
@@ -1018,7 +1040,7 @@ async def test_a_bad_document_is_repaired_once_then_built_from_the_blocks(env, w
 
 async def test_a_plain_text_fallback_still_has_a_document(env, world):
     world.replies = ["Plain prose, no JSON."]
-    view = await finished(env, (await ask(env, "quick: fb"))["id"])
+    view = await finished(env, (await ask(env, "quick: what is feedback?"))["id"])
     assert "Plain prose" in view["answer"]["document"]["markdown"]
 
 
@@ -1084,7 +1106,7 @@ async def speech_ready(env, task_id, seconds=5.0):
 
 
 async def test_the_spoken_answer_is_made_on_the_server_and_served_as_mp3(env, world):
-    task = (await ask(env, "quick: q"))["id"]
+    task = (await ask(env, "quick: what is the plot?"))["id"]
     view = await finished(env, task)
     assert view["status"] == "done"
     view = await speech_ready(env, task)
@@ -1106,7 +1128,7 @@ async def test_the_spoken_answer_is_made_on_the_server_and_served_as_mp3(env, wo
 async def test_speech_is_sentence_by_sentence_and_retries_a_busy_service(env, world):
     world.replies = [json.dumps({**GOOD, "spoken": "First one. Second one! Third?"})]
     world.speech_codes = [429]
-    task = (await ask(env, "quick: speech"))["id"]
+    task = (await ask(env, "quick: what is speech?"))["id"]
     view = await speech_ready(env, task)
     assert view["speech"] == "ready"
     assert [r["input"] for r in world.speech] == [
@@ -1146,7 +1168,12 @@ async def test_questions_about_one_video_share_a_session_and_other_subjects_get_
     env, world
 ):
     ids = []
-    for state, q in ((VIDEO_A, "one"), (VIDEO_A, "two"), (VIDEO_B, "three"), (BROWSE, "four")):
+    for state, q in (
+        (VIDEO_A, "what is one?"),
+        (VIDEO_A, "what is two?"),
+        (VIDEO_B, "what is three?"),
+        (BROWSE, "what is four?"),
+    ):
         await with_tv(env, state)
         accepted = await ask(env, q)
         ids.append(accepted["session_id"])
@@ -1155,7 +1182,11 @@ async def test_questions_about_one_video_share_a_session_and_other_subjects_get_
     assert [s["id"] for s in listing] == [ids[3], ids[2], ids[0]]
     first = listing[2]
     assert first["subject_kind"] == "video" and first["subject_id"] == "aaaaaaaaaaa"
-    assert first["count"] == 2 and first["last_question"] == "two" and first["title"] == "Video A"
+    assert (
+        first["count"] == 2
+        and first["last_question"] == "what is two?"
+        and first["title"] == "Video A"
+    )
     assert first["thumbnail"].endswith("/aaaaaaaaaaa/mqdefault.jpg")
     assert listing[0]["subject_kind"] == "other" and listing[0]["thumbnail"] is None
 
@@ -1193,7 +1224,9 @@ async def test_a_follow_up_joins_the_session_of_its_parent_and_is_validated(env,
         ({"parent_id": "x"}, 400),
         ({"parent_id": int(root["id"]), "session_id": 99999}, 400),
     ):
-        res = await env.client.post("/v1/me/research", json={"question": "q", **bad})
+        res = await env.client.post(
+            "/v1/me/research", json={"question": "what is the plot?", **bad}
+        )
         assert res.status_code == status, bad
 
 
@@ -1201,7 +1234,7 @@ async def test_another_users_task_cannot_be_followed(env, world):
     root = await ask(env, "mine")
     env.svc.db.execute("UPDATE research_tasks SET user='intruder' WHERE id=?", [int(root["id"])])
     res = await env.client.post(
-        "/v1/me/research", json={"question": "q", "parent_id": int(root["id"])}
+        "/v1/me/research", json={"question": "what is the plot?", "parent_id": int(root["id"])}
     )
     assert res.status_code == 404
 
@@ -1327,7 +1360,7 @@ def test_no_personal_host_is_a_default_and_speech_is_off_until_configured():
 async def test_speech_is_skipped_when_disabled_or_the_url_is_empty(env, world):
     for enabled, url in ((False, "http://tts.example/v1"), (True, "")):
         env.svc.cfg.research.tts_enabled, env.svc.cfg.research.tts_url = enabled, url
-        task = (await ask(env, f"quick: off {enabled}{url}"))["id"]
+        task = (await ask(env, f"quick: what is off {enabled}{url}?"))["id"]
         view = await finished(env, task)
         await asyncio.sleep(0.1)
         view = (await env.client.get(f"/v1/me/research/{task}")).json()
@@ -1362,9 +1395,9 @@ async def test_sessions_are_ordered_by_last_activity_and_paged_with_a_cursor(env
     ids = []
     for state in (VIDEO_A, VIDEO_B, BROWSE):
         await with_tv(env, state)
-        ids.append((await ask(env, "q"))["session_id"])
+        ids.append((await ask(env, "what is the plot?"))["session_id"])
     await with_tv(env, VIDEO_A)
-    await ask(env, "again")
+    await ask(env, "what is again?")
     first = (await env.client.get("/v1/me/research/sessions", params={"limit": 2})).json()
     assert [s["id"] for s in first["items"]] == [ids[0], ids[2]] and first["next"]
     rest = (
@@ -1415,7 +1448,7 @@ async def test_the_tts_service_gets_one_request_at_a_time_and_a_cached_voice_is_
             return httpx.Response(200, content=b"MP3[x]")
 
     env.svc.research.speech_transport = Slow()
-    tasks = [(await ask(env, f"quick: gate {n}"))["id"] for n in range(3)]
+    tasks = [(await ask(env, f"quick: what is the plot gate {n}?"))["id"] for n in range(3)]
     for task in tasks:
         await speech_ready(env, task, 10)
     assert peak == 1
@@ -1474,12 +1507,14 @@ def test_the_other_session_follows_the_users_time_zone():
 
 async def test_an_offset_is_validated_and_a_session_id_alone_is_refused(env, world):
     for body in (
-        {"question": "q", "session_id": 1},
-        {"question": "q", "utc_offset_min": 5000},
-        {"question": "q", "utc_offset_min": "x"},
+        {"question": "what is the plot?", "session_id": 1},
+        {"question": "what is the plot?", "utc_offset_min": 5000},
+        {"question": "what is the plot?", "utc_offset_min": "x"},
     ):
         assert (await env.client.post("/v1/me/research", json=body)).status_code == 400, body
-    ok = await env.client.post("/v1/me/research", json={"question": "q", "utc_offset_min": 120})
+    ok = await env.client.post(
+        "/v1/me/research", json={"question": "what is the plot?", "utc_offset_min": 120}
+    )
     assert ok.status_code == 202
 
 

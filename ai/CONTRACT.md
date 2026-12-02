@@ -974,6 +974,7 @@ and `GET /v1/me` features carries `"speech": false`.
   transcribed, try again or type it."` (other upstream refusals), `"The recording was empty; try
   again or type it."` (empty upload, `400`), `"The recording is too long or too large; try again
   or type it."` (upstream `413`).
+- `422 {"error":"no_speech"}`: a 16-bit PCM WAV shorter than 0.4 s (its length over all channels; a streamed header with data size 0 is not measured that way), or with fewer than 3 frames of 50 ms that are above RMS 20 (`[speech] active_frame_rms`, above the TV floor of 15) once the mean is removed (a DC offset is not voice; the engine is not called); a truncated or odd-length WAV is read as far as it goes and never a 500; or a transcript with under two letters or digits (one digit or one CJK, kana or hangul character is a word: `7?`, `谁?`), only filler words (`a`, `the`, `um`, `Mmm`, `Hmmm`, `Uhh`, `huh`...; repeated letters count), or only an engine's silence phrase (`Thank you.`, `you`, `Thanks for watching!`, `Subtitles by the Amara.org community`) once annotations (`[BLANK_AUDIO]`, `(silence)`, `[Music]`, music notes) and Unicode punctuation are dropped. The phone page checks the recording itself too: a recording shorter than 0.4 s by the recorder's clock or without voice in it (WebAudio) is not uploaded. The cut sheet shows "I didn't catch that" under the mic for 3 s for every such case (empty recording, empty text, `no_speech`) and creates no task. The phone app (`phone/`) shows the empty-recording message and 'Record again'; it does not retry.
 - The forwarded file part keeps a decoder-friendly extension: the phone sends `recording.webm` or
   `recording.m4a`, the TV `recording.wav` (16 kHz mono PCM muxed on the device), and a bare client filename gets an extension from the content type.
 - `GET /v1/me` features adds `"speech":bool` and `"speech_max_s":int` (default 50) and `"speech_long_s":int` (default 120, the TV's describe-a-cut recording; a WAV over `[speech] chunk_s` is cut at quiet points and transcribed in pieces), the phone's
@@ -1617,7 +1618,8 @@ All routes take a user token or browser session (a state-changing call from a se
 - `POST /v1/me/research` `{"question","mode":"auto|quick|accurate","device"?}` -> `202 {"id","mode","status":"queued"}`. `mode` defaults to `auto`:
   quick when the question asks for speed (`be quick`, `quick`, `quickly`, `fast`, `short answer`, `briefly`, `in one line`, Turkish `hızlı`, `kısaca`;
   any case), else accurate; the cue is removed from the question. `quick` and `accurate` are kept as asked. The returned `mode` is the one used. An
-  empty question is "What am I seeing?". The screen state of the user's latest TV (or the named `device`) is stored with the task before any work
+  empty or content-free question (no letters beyond filler words) is `422 {"error":"no_question"}`; there is no default question. The page shows
+  "What do you want to know?". The screen state of the user's latest TV (or the named `device`) is stored with the task before any work
   (a task without a reported screen is allowed). 400 for a bad mode or a question over `question_max_chars` (1000); 404 for a device that is not
   theirs; 429 past `max_active` (4) queued or working tasks of one user.
 - `GET /v1/me/research/{id}?after=<seq>&wait_ms=<=25000` (long poll) -> `{"id","question","mode","status":"queued|working|done|failed","error",
