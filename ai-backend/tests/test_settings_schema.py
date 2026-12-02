@@ -38,6 +38,7 @@ DEVICE_ONLY = {
     "films_show_disliked",
     "film_cache",
     "film_cache_gb",
+    "context_menu_keys",
 }
 
 
