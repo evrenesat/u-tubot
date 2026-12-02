@@ -3,6 +3,7 @@ package dev.utubot.phone.shell
 import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.net.ApiException
 import dev.utubot.phone.voice.Speaker
+import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.VoiceState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -115,6 +116,31 @@ class BridgeTest {
     }
 
     @Test
+    fun pagePlaybackAndNativeSpeechTellTheGateAndForeignPagesCannot() = runTest {
+        val told = mutableListOf<Boolean>()
+        val gate = PlaybackGate { told += it }
+        val cancels = mutableListOf<Int>()
+        val speaker = RecordingSpeaker()
+        val b = NativeBridge({ true }, speaker, this, { true }, {}, { VoiceState.Idle }, gate) { cancels += 1 }
+        b.playbackStarted()
+        b.playbackEnded()
+        b.speak("hello")
+        b.stopSpeaking()
+        advanceUntilIdle()
+        b.cancelVoice()
+        assertEquals(listOf(true, false, true, false), told)
+        assertEquals(1, cancels.size)
+
+        val foreign = mutableListOf<Boolean>()
+        val g2 = PlaybackGate { foreign += it }
+        val f = NativeBridge({ false }, speaker, this, { true }, {}, { VoiceState.Idle }, g2) { cancels += 1 }
+        f.playbackStarted()
+        f.cancelVoice()
+        assertTrue(foreign.isEmpty())
+        assertEquals(1, cancels.size)
+    }
+
+    @Test
     fun foreignPageGetsNothing() = runTest {
         val speaker = RecordingSpeaker()
         val started = mutableListOf<Int>()
@@ -152,6 +178,22 @@ class PageHandOffTest {
     fun injectedQuestionCannotBreakOutOfTheString() {
         val evil = "\"); alert(1); (\""
         assertEquals("window.utubotPhone && window.utubotPhone.ask(\"\\\"); alert(1); (\\\"\", \"auto\")", askScript(evil))
+    }
+
+    @Test
+    fun levelReachesThePageOnlyWhenItChanges() {
+        val scripts = mutableListOf<String>()
+        val port = PagePort { scripts += it }
+        port.level(4, 1)
+        port.level(4, 1)
+        port.level(8, 1)
+        assertEquals(
+            listOf(
+                "window.utubotPhone && window.utubotPhone.setVoiceLevel && window.utubotPhone.setVoiceLevel(0.5, 1)",
+                "window.utubotPhone && window.utubotPhone.setVoiceLevel && window.utubotPhone.setVoiceLevel(1.0, 1)",
+            ),
+            scripts,
+        )
     }
 
     @Test

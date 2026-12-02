@@ -118,6 +118,9 @@ fun PhoneWebScreen(
     }
 
     LaunchedEffect(voice.state) { holder.port.voiceState(voice.state) }
+    LaunchedEffect(voice.level, voice.elapsedS) {
+        if (voice.state == VoiceState.Recording) holder.port.level(voice.level, voice.elapsedS)
+    }
     LaunchedEffect(pairing) {
         VoiceHub.transcripts.collect {
             holder.port.transcript(it)
@@ -146,6 +149,8 @@ fun PhoneWebScreen(
                         canSpeak = canSpeak,
                         onStartVoice = { withMic(onMic) },
                         state = { currentVoice.state },
+                        gate = VoiceHub.playback,
+                        onCancelVoice = { VoiceHub.loop?.cancelPrompt() },
                     ),
                     BRIDGE_NAME,
                 )
@@ -176,7 +181,7 @@ fun PhoneWebScreen(
             }
         }
         val shownError = errorLine?.takeIf { it != dismissed }
-        if (shownError != null || voice.state != VoiceState.Idle) {
+        if (shownError != null) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = if (shownError != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
@@ -270,6 +275,7 @@ internal class ShellHolder {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             currentUrl = url
+            VoiceHub.playback.reset()
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {

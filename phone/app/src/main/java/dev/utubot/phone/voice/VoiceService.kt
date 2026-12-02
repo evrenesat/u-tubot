@@ -98,6 +98,7 @@ class VoiceService : Service() {
             onError = VoiceHub::fail,
         )
         loop = voice
+        VoiceHub.loop = voice
         scope.launch { voice.state.collect { VoiceHub.publish(it) } }
         try {
             val mic = FrameCapture().also { capture = it }
@@ -108,11 +109,13 @@ class VoiceService : Service() {
             return
         }
         voice.start()
+        if (VoiceHub.playback.playing()) voice.playbackStarted()
     }
 
     private fun shutdown() {
         loop?.stop()
         loop = null
+        VoiceHub.loop = null
         capture?.stop()
         capture = null
         detector?.release()
@@ -137,8 +140,8 @@ class VoiceService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, intent(this, ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("u·tubot is listening")
-            .setContentText("Say the wake word or tap the mic")
+            .setContentTitle("u·tubot voice is ready")
+            .setContentText(if (settings.wakeWordConfigured) "Say the wake word or tap the mic" else "Tap the mic to ask")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(open)
             .addAction(0, "Stop", stop)

@@ -128,12 +128,11 @@ fun PairScreen(
 val MIC_SIZE = 64.dp
 
 fun stateText(voice: VoiceStatus, wakeConfigured: Boolean): String = when (voice.state) {
-    VoiceState.Idle -> "Voice is off"
-    VoiceState.Listening -> if (voice.wakeActive) "Listening for \"R2T4\"" else if (wakeConfigured) "Listening (push to talk, wake word failed)" else "Listening (push to talk)"
-    VoiceState.Recording -> "Recording… ${voice.elapsedS}s. Tap the mic to send."
-    VoiceState.Transcribing -> "Transcribing…"
-    VoiceState.Asking -> "Asking…"
-    VoiceState.Speaking -> "Reading the answer. Tap the mic to ask again."
+    VoiceState.Idle -> "Tap the mic to ask"
+    VoiceState.Listening -> if (voice.wakeActive) "Say R2T4 or tap the mic" else "Tap the mic to ask"
+    VoiceState.Recording -> "Listening… ${voice.elapsedS}s, tap to send"
+    VoiceState.Transcribing, VoiceState.Asking -> "Got it, transcribing…"
+    VoiceState.Speaking -> "Speaking… tap to stop"
 }
 
 @Composable

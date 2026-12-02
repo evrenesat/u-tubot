@@ -15,6 +15,14 @@ object VoiceHub {
     private val errorFlow = MutableStateFlow<String?>(null)
     private val transcriptFlow = MutableSharedFlow<String>(extraBufferCapacity = ASK_BUFFER)
 
+    /** The running voice loop, while the voice service runs. */
+    @Volatile var loop: VoiceLoop? = null
+
+    /** Every sound the app makes goes through here, so the loop knows when it must not record. */
+    val playback = PlaybackGate { playing ->
+        loop?.let { if (playing) it.playbackStarted() else it.playbackEnded() }
+    }
+
     val status: StateFlow<VoiceStatus> = statusFlow.asStateFlow()
     val error: StateFlow<String?> = errorFlow.asStateFlow()
     val transcripts: SharedFlow<String> = transcriptFlow.asSharedFlow()

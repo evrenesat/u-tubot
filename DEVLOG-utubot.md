@@ -1,3 +1,11 @@
+## 2026-12-02 (phone 0.3.3: clear push-to-talk turns, never record playback)
+
+- Owner report: the mic always said Listening and the phone recorded its own voice. The voice loop did not know the page was playing audio, and went back to Listening with no wake word.
+- `VoiceLoop`: rest state is Listening only with a wake word, Idle otherwise; `playbackStarted()/playbackEnded()` map app audio to Speaking, where frames are ignored (no recording, no VAD, no wake word); a tap there only stops playback; live input level in `VoiceStatus`.
+- `PlaybackGate` joins the page's audio (`UtubotNative.playbackStarted/playbackEnded`, new) and the phone's own TTS; reset on every page load. `UtubotNative.cancelVoice()` and `utubotPhone.setVoiceLevel(level, s)` added; the native status pill now only shows errors (the page shows the turn).
+- `FrameCapture` records from `VOICE_RECOGNITION` and attaches `AcousticEchoCanceler` and `NoiseSuppressor` when the phone has them.
+- Tests: 76 unit tests pass (loop turns, playback gate, bridge calls, level hand-off). Page side: branch `fix/phone-turns`.
+
 ## 2026-12-01 (phone 0.3.0: web-view shell around the research page, UTB-646)
 
 - The phone's main screen is now a full-screen WebView of `${server}/phone/`. Sign-in: `UtubotApi.webSession()` posts the paired bearer token to `/v1/web-login`, opens `/web-login/<token>` without following the redirect and copies its Set-Cookie lines into the WebView CookieManager, then loads `/phone/`. A 401/403 or a page outside `/phone` redoes the sign-in once; other failures show a native error view with Retry. Back walks WebView history, pull-to-refresh reloads, links to other origins open in the browser.

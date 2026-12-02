@@ -1,6 +1,8 @@
 package dev.utubot.phone.shell
 
 import dev.utubot.phone.ui.ThemeMode
+import dev.utubot.phone.voice.LEVEL_STEPS
+import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.Speaker
 import dev.utubot.phone.voice.VoiceState
 import kotlinx.coroutines.CoroutineScope
@@ -36,11 +38,15 @@ fun askScript(text: String, mode: String = "auto"): String =
 fun voiceStateScript(state: String): String =
     "window.utubotPhone && window.utubotPhone.setVoiceState(${jsString(state)})"
 
+fun voiceLevelScript(level: Float, elapsedS: Int): String =
+    "window.utubotPhone && window.utubotPhone.setVoiceLevel && window.utubotPhone.setVoiceLevel($level, $elapsedS)"
+
 fun voiceStateName(state: VoiceState): String = state.name.lowercase()
 
 /** Hands native voice events to the page. [run] must evaluate on the WebView's main thread. */
 class PagePort(private val run: (String) -> Unit) {
     private var lastState: String? = null
+    private var lastLevel = -1 to -1
 
     fun transcript(text: String) {
         if (text.isNotBlank()) run(askScript(text.trim()))
@@ -53,9 +59,17 @@ class PagePort(private val run: (String) -> Unit) {
         run(voiceStateScript(name))
     }
 
+    /** The live input level (0..[LEVEL_STEPS]) and the seconds recorded so far; only changes are sent. */
+    fun level(step: Int, elapsedS: Int) {
+        if (step to elapsedS == lastLevel) return
+        lastLevel = step to elapsedS
+        run(voiceLevelScript(step.toFloat() / LEVEL_STEPS, elapsedS))
+    }
+
     /** After a page load the page has forgotten the state. */
     fun resend() {
         lastState = null
+        lastLevel = -1 to -1
     }
 }
 
@@ -67,21 +81,51 @@ class NativeBridge(
     private val canSpeak: () -> Boolean,
     private val onStartVoice: () -> Unit,
     private val state: () -> VoiceState,
+    private val gate: PlaybackGate = PlaybackGate { },
+    private val onCancelVoice: () -> Unit = { },
 ) {
     private var speaking: Job? = null
+    private var generation = 0
 
     @android.webkit.JavascriptInterface
     fun speak(text: String?) {
         if (!trusted() || text.isNullOrBlank() || !canSpeak()) return
         speaking?.cancel()
-        speaking = scope.launch { speaker.speak(text) }
+        val mine = ++generation
+        gate.start(PlaybackGate.TTS)
+        speaking = scope.launch {
+            try {
+                speaker.speak(text)
+            } finally {
+                if (mine == generation) gate.end(PlaybackGate.TTS)
+            }
+        }
     }
 
     @android.webkit.JavascriptInterface
     fun stopSpeaking() {
         if (!trusted()) return
         speaking?.cancel()
+        generation += 1
         speaker.stop()
+        gate.end(PlaybackGate.TTS)
+    }
+
+    /** The page's own audio (the server's voice) starts: from now on the voice loop must not record. */
+    @android.webkit.JavascriptInterface
+    fun playbackStarted() {
+        if (trusted()) gate.start(PlaybackGate.PAGE)
+    }
+
+    @android.webkit.JavascriptInterface
+    fun playbackEnded() {
+        if (trusted()) gate.end(PlaybackGate.PAGE)
+    }
+
+    /** The cancel control next to the recording label. */
+    @android.webkit.JavascriptInterface
+    fun cancelVoice() {
+        if (trusted()) onCancelVoice()
     }
 
     @android.webkit.JavascriptInterface
