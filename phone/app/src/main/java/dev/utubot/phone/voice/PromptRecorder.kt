@@ -11,7 +11,7 @@ private const val MIN_SPEECH_MS = 500L
 private const val MS_PER_SECOND = 1000L
 private const val LEVEL_FULL_SCALE = 6
 
-enum class EndReason { USER_DONE, USER_CANCEL, SILENCE, TIMEOUT }
+enum class EndReason { USER_DONE, USER_CANCEL, SILENCE, TIMEOUT, NO_SPEECH }
 
 class PromptResult(val wav: ByteArray, val reason: EndReason, val durationMs: Long)
 
@@ -19,7 +19,7 @@ class PromptResult(val wav: ByteArray, val reason: EndReason, val durationMs: Lo
  * Prompt capture: energy VAD, 1.5 s of silence after speech ends it, a timeout caps it.
  * Time is counted in samples, so it needs no clock.
  */
-class PromptRecorder(private val timeoutS: Int) {
+class PromptRecorder(private val timeoutS: Int, private val noSpeechAfterMs: Long? = null) {
     private val pcm = ByteArrayOutputStream()
     private var samples = 0L
     private var lastSpeechMs = 0L
@@ -46,6 +46,7 @@ class PromptRecorder(private val timeoutS: Int) {
         if (speaking && now > MIN_SPEECH_MS && now - lastSpeechMs > SILENCE_DURATION_MS) {
             return finish(EndReason.SILENCE)
         }
+        if (!speaking && noSpeechAfterMs != null && now >= noSpeechAfterMs) return finish(EndReason.NO_SPEECH)
         for (i in 0 until count) {
             pcm.write(frame[i].toInt() and 0xFF)
             pcm.write(frame[i].toInt() shr 8 and 0xFF)

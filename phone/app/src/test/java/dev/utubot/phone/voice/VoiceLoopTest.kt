@@ -606,4 +606,95 @@ class VoiceLoopTest {
         assertTrue("about two seconds of frames gave ${levels.size} updates", levels.size <= 22)
         loop.stop()
     }
+
+    private fun followUpLoop(
+        scope: kotlinx.coroutines.CoroutineScope,
+        api: FakeApi,
+        wake: WakeDetector?,
+        keep: Int,
+        parent: String?,
+        followUps: MutableList<Pair<String, String>>,
+        transcripts: MutableList<String>,
+    ) = VoiceLoop(
+        scope, api, wake, FakeSpeaker(), FakeCue(), { 15 }, "en", { transcripts += it }, { error(it) },
+        holdOffMs = 0,
+        keepListeningS = { keep },
+        followUpParent = { parent },
+        onFollowUp = { text, id -> followUps += text to id },
+    )
+
+    @Test
+    fun theFollowUpWindowOpensAfterPlaybackEndsOnlyWhenAllowed() = runTest {
+        val allowed = followUpLoop(this, FakeApi(), null, 8, "r1", mutableListOf(), mutableListOf())
+        allowed.start()
+        allowed.playbackStarted()
+        allowed.playbackEnded()
+        advanceUntilIdle()
+        assertEquals(VoiceState.Recording, allowed.state.value.state)
+        allowed.stop()
+
+        for ((keep, parent) in listOf(0 to "r1", 8 to null)) {
+            val denied = followUpLoop(this, FakeApi(), null, keep, parent, mutableListOf(), mutableListOf())
+            denied.start()
+            denied.playbackStarted()
+            denied.playbackEnded()
+            advanceUntilIdle()
+            assertEquals("keep=$keep parent=$parent", VoiceState.Idle, denied.state.value.state)
+            denied.stop()
+        }
+    }
+
+    @Test
+    fun noSpeechInTheWindowReturnsToListeningSilently() = runTest {
+        val followUps = mutableListOf<Pair<String, String>>()
+        val transcripts = mutableListOf<String>()
+        val cue = FakeCue()
+        val wake = FakeWake()
+        val loop = VoiceLoop(
+            this, FakeApi(), wake, FakeSpeaker(), cue, { 15 }, "en", { transcripts += it }, { error(it) },
+            holdOffMs = 0, keepListeningS = { 2 }, followUpParent = { "r1" }, onFollowUp = { t, id -> followUps += t to id },
+        )
+        loop.start()
+        loop.playbackStarted()
+        loop.playbackEnded()
+        advanceUntilIdle()
+        assertEquals(VoiceState.Recording, loop.state.value.state)
+        repeat(64) { loop.onFrame(QUIET) }
+        assertEquals("no speech: back to wake-word listening", VoiceState.Listening, loop.state.value.state)
+        assertEquals("no cue for a window that heard nothing", 1, cue.heard)
+        assertEquals(0, cue.finished)
+        assertTrue(followUps.isEmpty())
+        assertTrue(transcripts.isEmpty())
+        loop.stop()
+    }
+
+    @Test
+    fun speechInTheWindowIsSentAsAFollowUpOfThatResearch() = runTest {
+        val api = FakeApi().apply { speechText = "and who directed it" }
+        val followUps = mutableListOf<Pair<String, String>>()
+        val transcripts = mutableListOf<String>()
+        val loop = followUpLoop(this, api, null, 8, "r1", followUps, transcripts)
+        loop.start()
+        loop.playbackStarted()
+        loop.playbackEnded()
+        advanceUntilIdle()
+        speakAndFall(loop)
+        advanceUntilIdle()
+        assertEquals(listOf("and who directed it" to "r1"), followUps)
+        assertTrue("not a new question", transcripts.isEmpty())
+        assertEquals(VoiceState.Idle, loop.state.value.state)
+        loop.stop()
+    }
+
+    @Test
+    fun aWindowNeverInterruptsARecordingTurn() = runTest {
+        val loop = followUpLoop(this, FakeApi(), null, 8, null, mutableListOf(), mutableListOf())
+        loop.start()
+        loop.tap()
+        loop.playbackStarted()
+        loop.playbackEnded()
+        advanceUntilIdle()
+        assertEquals(VoiceState.Recording, loop.state.value.state)
+        loop.stop()
+    }
 }

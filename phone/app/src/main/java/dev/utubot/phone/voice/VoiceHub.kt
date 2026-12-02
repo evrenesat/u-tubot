@@ -15,6 +15,7 @@ object VoiceHub {
     private val levelFlow = MutableStateFlow(0)
     private val errorFlow = MutableStateFlow<String?>(null)
     private val transcriptFlow = MutableSharedFlow<String>(extraBufferCapacity = ASK_BUFFER)
+    private val followUpFlow = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = ASK_BUFFER)
 
     /** The running voice loop, while the voice service runs. */
     @Volatile var loop: VoiceLoop? = null
@@ -33,6 +34,9 @@ object VoiceHub {
     /** The wake word detector while it is loaded and the voice service listens (null when the wake word is off or failed). */
     @Volatile var detector: OpenWakeWordDetector? = null
 
+    /** The answer the page shows (its research id), or null on any other page; the follow-up window needs it. */
+    @Volatile var openAnswer: String? = null
+
     /** Asks the page to stop everything it plays; set by the screen that holds the WebView. */
     @Volatile var stopPage: (() -> Unit)? = null
 
@@ -47,6 +51,9 @@ object VoiceHub {
     val error: StateFlow<String?> = errorFlow.asStateFlow()
     val transcripts: SharedFlow<String> = transcriptFlow.asSharedFlow()
 
+    /** A spoken follow-up (text, the research it follows), from the follow-up window after an answer. */
+    val followUps: SharedFlow<Pair<String, String>> = followUpFlow.asSharedFlow()
+
     fun publish(value: VoiceStatus) {
         statusFlow.value = value
     }
@@ -57,5 +64,9 @@ object VoiceHub {
 
     fun transcribed(text: String) {
         transcriptFlow.tryEmit(text)
+    }
+
+    fun followUp(text: String, parentId: String) {
+        followUpFlow.tryEmit(text to parentId)
     }
 }

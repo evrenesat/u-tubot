@@ -144,6 +144,9 @@ fun PhoneWebScreen(
             onTranscript()
         }
     }
+    LaunchedEffect(pairing) {
+        VoiceHub.followUps.collect { (text, parent) -> holder.port.followUp(text, parent) }
+    }
     LaunchedEffect(themeMode) { holder.reloadForTheme() }
 
     BackHandler(enabled = canGoBack) { holder.webView?.goBack() }
@@ -170,6 +173,7 @@ fun PhoneWebScreen(
                         onCancelVoice = { VoiceHub.loop?.cancelPrompt() },
                         phrase = { VoiceHub.status.value.wakePhrase },
                         onSpoke = { VoiceHub.loop?.spoke(it) },
+                        onAnswerOpen = { VoiceHub.openAnswer = it },
                     ),
                     BRIDGE_NAME,
                 )
@@ -294,6 +298,7 @@ internal class ShellHolder {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             currentUrl = url
+            VoiceHub.openAnswer = null
             VoiceHub.playback.end(PlaybackGate.PAGE)
         }
 

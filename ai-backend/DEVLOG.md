@@ -1,3 +1,9 @@
+## 2026-12-02 (UTB-729: speak a follow-up on the answer page)
+
+- Phone page: a mic next to the follow-up send button (`voiceui.js`, same states as the home mic). A tap marks the open answer; a transcript within 60 s on that same page is its follow-up (`parent_id`), anything else is a new question (`js/phone/followup.js`, `tests/js/followup.test.mjs`).
+- Contract: `ai/CONTRACT.md` "Phone follow-up by voice".
+- Phone app: "Keep listening after an answer" (`keep_listening_s`, default 8, 0 = off). After a spoken answer on its open page the voice loop waits that long for speech without the wake word; the transcript is a follow-up of that answer (`VoiceLoop`, `PromptRecorder` NO_SPEECH, `VoiceHub.followUps`). Tests in `VoiceLoopTest`, `ShellTest` (named `onCancelVoice` after the new `onAnswerOpen` parameter).
+
 ## 2026-12-02 (UTB-723: review fixes on PR 464, phone wake word diagnostics)
 
 - Phone: the Settings window starts at its first tick; the log line reads the live detector gain; the mic source reset is its own write (a failed write is logged, the listening goes on); "Back" replaces "Back without saving" (the sliders save as they move).

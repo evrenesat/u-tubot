@@ -47,6 +47,8 @@ import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.bundledWakePhrase
 import dev.utubot.phone.voice.clampInputGain
+import dev.utubot.phone.voice.MAX_KEEP_LISTENING_S
+import dev.utubot.phone.voice.clampKeepListening
 import dev.utubot.phone.voice.clampTimeout
 import dev.utubot.phone.voice.wakeLevelsText
 import android.content.pm.ApplicationInfo
@@ -75,6 +77,7 @@ fun SettingsScreen(
     var themeMode by remember { mutableStateOf(settings.themeMode) }
     var gain by remember { mutableStateOf(settings.inputGain) }
     var source by remember { mutableStateOf(settings.micSource) }
+    var keepListening by remember { mutableStateOf(settings.keepListeningS.toString()) }
     val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     var diagnostics by remember { mutableStateOf(WAKE_OFF) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -104,6 +107,7 @@ fun SettingsScreen(
             themeMode = themeMode,
             micSource = source,
             inputGain = clampInputGain(gain),
+            keepListeningS = clampKeepListening(keepListening.toIntOrNull() ?: settings.keepListeningS),
         ),
     )
     Column(
@@ -163,6 +167,14 @@ fun SettingsScreen(
             value = timeout,
             onValueChange = { timeout = it.filter(Char::isDigit).take(2) },
             label = { Text("Prompt timeout (seconds, $MIN_PROMPT_TIMEOUT_S to $MAX_PROMPT_TIMEOUT_S)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = keepListening,
+            onValueChange = { keepListening = it.filter(Char::isDigit).take(2) },
+            label = { Text("Keep listening after an answer (seconds, 0 for off, up to $MAX_KEEP_LISTENING_S)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),

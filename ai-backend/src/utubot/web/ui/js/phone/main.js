@@ -1,7 +1,8 @@
 import { ApiError, api, loadSession } from "../api.js";
 import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
-import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, wakePhrase } from "./bridge.js";
+import { answerOpen, cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, wakePhrase } from "./bridge.js";
+import { createFollowUp } from "./followup.js";
 import { aboutLine, createOnsetTracker } from "./onset.js";
 import { galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
 import { linksOf, renderBlocks } from "./blocks.js";
@@ -50,6 +51,7 @@ const SESSION_REFRESH_MS = 3_000;
 const audio = new Audio();
 playback.track(audio, "answer");
 const onsets = createOnsetTracker();
+const followUp = createFollowUp();
 playback.listen(() => refreshVoice());
 let duck = 1;
 const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
@@ -270,6 +272,7 @@ async function showSession(id) {
 }
 
 function applyRoute() {
+  followUp.clear();
   app.route = parseRoute(location.hash);
   shell.dataset.view = app.route.view;
   if (app.route.view === "watch") {
@@ -667,18 +670,27 @@ function renderFollowUp(cur) {
     const value = field.value.trim();
     if (value) ask(value, modeToSend(app.toggle, value), false, cur.id);
   };
+  const mic = hasVoice() ? createVoiceControls({ onMic: () => onFollowUpMic(cur), onCancel: () => { followUp.clear(); cancelVoice(); } }) : null;
+  followUpControls = mic;
   field.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       send();
     }
   });
-  return h("section", { class: "followup" }, h("h2", { text: "Ask a follow-up" }), h("div", { class: "compose" }, field, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
+  return h("section", { class: "followup" }, h("h2", { text: "Ask a follow-up" }), h("div", { class: "compose" }, field, mic ? mic.mic : null, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
 }
+
+let reportedAnswer = null;
 
 function renderStage() {
   drawStage();
   refreshVoice();
+  const open = openAnswerId();
+  if (open !== reportedAnswer) {
+    reportedAnswer = open;
+    answerOpen(open);
+  }
 }
 
 function drawStage() {
@@ -709,6 +721,7 @@ let chipRow;
 let modeButtons;
 let askControls = null;
 let watchControls = null;
+let followUpControls = null;
 
 // `fromField` is a question typed in the ask field: its text, mark and field go; a chip leaves a draft in the field alone.
 function submit(text, fromVoice = false, fromField = false) {
@@ -766,7 +779,7 @@ function setLevel(level, elapsed) {
 function refreshVoice() {
   const view = currentView();
   askbar.dataset.voice = view;
-  for (const controls of [askControls, watchControls]) if (controls) controls.update(view, app.elapsed, app.level);
+  for (const controls of [askControls, watchControls, followUpControls]) if (controls) controls.update(view, app.elapsed, app.level);
 }
 
 // Everything the page plays stops, and what was waiting is dropped (a new turn, a tap to interrupt).
@@ -801,6 +814,19 @@ function onMic() {
   startVoice();
 }
 
+// The follow-up mic marks the answer on screen before it starts listening; the transcript is its follow-up (see followup.js).
+function onFollowUpMic(cur) {
+  const action = micAction(currentView());
+  if (action === "none") return;
+  if (action !== "send" && cur.id) followUp.mark(cur.id);
+  onMic();
+}
+
+// The id of the answer on screen, or null on any other page.
+function openAnswerId() {
+  return app.route.view === "doc" && app.current && app.current.status === "done" ? app.current.id : null;
+}
+
 function buildAskbar() {
   input = h("textarea", { class: "field", rows: 1, placeholder: "Ask about the TV", enterkeyhint: "send", "aria-label": "Question", autocomplete: "off" });
   input.addEventListener("input", () => {
@@ -821,7 +847,7 @@ function buildAskbar() {
   const toggle = h("div", { class: "toggle", role: "group", "aria-label": "Mode" }, modeButtons.map(([, b]) => b));
   if (hasVoice()) {
     const wakeText = () => wakeLabel(wakePhrase());
-    askControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText });
+    askControls = createVoiceControls({ onMic, onCancel: () => { followUp.clear(); cancelVoice(); }, wakeText });
     watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText });
   }
   const send = h("button", { type: "button", class: "send", "aria-label": "Send", onclick: () => submit(input.value, false, true) }, icon("chevron"));
@@ -839,7 +865,14 @@ async function start() {
   buildAskbar();
   renderStrip();
   renderStage();
-  const bridge = install({ ask: (text, mode, meta) => ask(text, mode, true, null, meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck });
+  const bridge = install({
+    ask: (text, mode, meta) => ask(text, mode, true, followUp.take(openAnswerId()), meta),
+    followUp: (text, parentId) => ask(text, modeToSend(app.toggle, text), true, parentId && parentId === openAnswerId() ? parentId : null),
+    voice: setVoice,
+    level: setLevel,
+    stopPlayback: silenceAll,
+    duck: setDuck,
+  });
   if (hasVoice()) setVoice(currentVoiceState());
   let signedIn = false;
   try {

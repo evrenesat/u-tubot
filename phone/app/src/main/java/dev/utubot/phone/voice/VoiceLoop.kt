@@ -104,6 +104,9 @@ class VoiceLoop(
     private val onDuck: (Boolean) -> Unit = {},
     private val vad: Vad = Vad.AlwaysOn,
     private val echo: SpokenEcho = SpokenEcho(),
+    private val keepListeningS: () -> Int = { 0 },
+    private val followUpParent: () -> String? = { null },
+    private val onFollowUp: (String, String) -> Unit = { text, _ -> onTranscript(text) },
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -112,6 +115,8 @@ class VoiceLoop(
     private val preTrigger = PreTriggerBuffer()
     private var wakePrompt: Trigger? = null
     private var pendingWake: Trigger? = null
+    private var pendingWindow: String? = null
+    private var promptParent: String? = null
     private var ducked = false
     private var holdOff: Job? = null
     val state: StateFlow<VoiceStatus> = status.asStateFlow()
@@ -150,6 +155,7 @@ class VoiceLoop(
     @Synchronized
     fun playbackStarted() {
         holdOff?.cancel()
+        pendingWindow = null
         if (!appPlaying) {
             appPlaying = true
             watchdog?.cancel()
@@ -173,20 +179,28 @@ class VoiceLoop(
         }
         when {
             promptAfterStop -> beginPrompt()
-            wake == null -> rest()
             else -> {
-                holdOff?.cancel()
-                holdOff = scope.launch {
-                    delay(holdOffMs)
-                    holdOffOver()
+                pendingWindow = followUpParent()?.takeIf { keepListeningS() > 0 }
+                if (wake == null && pendingWindow == null) {
+                    rest()
+                } else {
+                    holdOff?.cancel()
+                    holdOff = scope.launch {
+                        delay(holdOffMs)
+                        holdOffOver()
+                    }
                 }
             }
         }
     }
 
+    /** The hold-off is over: a follow-up window opens if one was due, else the loop rests. */
     @Synchronized
     private fun holdOffOver() {
-        if (!appPlaying && status.value.state == VoiceState.Speaking) rest()
+        if (appPlaying || status.value.state != VoiceState.Speaking) return
+        val parent = pendingWindow
+        pendingWindow = null
+        if (parent != null) beginPrompt(parent) else rest()
     }
 
     /**
@@ -220,6 +234,8 @@ class VoiceLoop(
         holdOff?.cancel()
         wakePrompt = null
         pendingWake = null
+        pendingWindow = null
+        promptParent = null
         appPlaying = false
         promptAfterStop = false
         set(VoiceState.Idle)
@@ -304,7 +320,8 @@ class VoiceLoop(
         }
     }
 
-    private fun beginPrompt() {
+    /** [followUpOf] is the answer a window after a spoken answer follows; its transcript goes to [onFollowUp]. */
+    private fun beginPrompt(followUpOf: String? = null) {
         job?.cancel()
         job = null
         stopWait?.cancel()
@@ -312,18 +329,26 @@ class VoiceLoop(
         promptAfterStop = false
         wakePrompt = pendingWake
         pendingWake = null
+        pendingWindow = null
+        promptParent = followUpOf
         speaker.stop()
         cue.heard()
-        recorder = PromptRecorder(timeoutS())
+        recorder = PromptRecorder(timeoutS(), followUpOf?.let { keepListeningS() * MS_PER_SECOND.toLong() })
         lastLevelAtMs = -LEVEL_INTERVAL_MS
         set(VoiceState.Recording)
     }
 
     private fun handle(result: PromptResult) {
         recorder = null
-        cue.finished()
+        val parent = promptParent
+        promptParent = null
         val fromWake = wakePrompt
         wakePrompt = null
+        if (result.reason == EndReason.NO_SPEECH) {
+            rest()
+            return
+        }
+        cue.finished()
         if (result.reason == EndReason.USER_CANCEL) {
             fromWake?.let(::falseTrigger)
             rest()
@@ -333,9 +358,11 @@ class VoiceLoop(
         job = scope.launch {
             try {
                 val text = api.speech(result.wav, language)
-                if (fromWake != null && echo.isEcho(text)) {
-                    falseTrigger(fromWake)
+                if ((fromWake != null || parent != null) && echo.isEcho(text)) {
+                    fromWake?.let(::falseTrigger)
                     onError(ECHO_HINT)
+                } else if (parent != null) {
+                    if (text.isNotBlank()) onFollowUp(text, parent)
                 } else {
                     if (fromWake != null && text.isBlank()) falseTrigger(fromWake)
                     onTranscript(text)

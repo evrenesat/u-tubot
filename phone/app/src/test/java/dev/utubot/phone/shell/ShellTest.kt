@@ -121,7 +121,7 @@ class BridgeTest {
         val gate = PlaybackGate { told += it }
         val cancels = mutableListOf<Int>()
         val speaker = RecordingSpeaker()
-        val b = NativeBridge({ true }, speaker, this, { true }, {}, { VoiceState.Idle }, gate) { cancels += 1 }
+        val b = NativeBridge({ true }, speaker, this, { true }, {}, { VoiceState.Idle }, gate, onCancelVoice = { cancels += 1 })
         b.playbackStarted()
         b.playbackEnded()
         b.speak("hello")
@@ -133,7 +133,7 @@ class BridgeTest {
 
         val foreign = mutableListOf<Boolean>()
         val g2 = PlaybackGate { foreign += it }
-        val f = NativeBridge({ false }, speaker, this, { true }, {}, { VoiceState.Idle }, g2) { cancels += 1 }
+        val f = NativeBridge({ false }, speaker, this, { true }, {}, { VoiceState.Idle }, g2, onCancelVoice = { cancels += 1 })
         f.playbackStarted()
         f.cancelVoice()
         assertTrue(foreign.isEmpty())
