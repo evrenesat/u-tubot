@@ -19,6 +19,10 @@ CREATE TABLE IF NOT EXISTS transcripts(
   video_id TEXT PRIMARY KEY, lang TEXT, source TEXT NOT NULL, text TEXT NOT NULL,
   fetched_at REAL NOT NULL, engine TEXT, model TEXT, segments TEXT, job_id TEXT);
 CREATE INDEX IF NOT EXISTS transcripts_fetched ON transcripts(fetched_at);
+CREATE TABLE IF NOT EXISTS transcript_requests(
+  video_id TEXT PRIMARY KEY, user TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, captions_next_at REAL NOT NULL DEFAULT 0,
+  next_at REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS no_captions(
   video_id TEXT PRIMARY KEY, checked_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS video_holds(

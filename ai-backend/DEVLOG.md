@@ -1,3 +1,13 @@
+## 2026-12-02 (watch along: transcript resolver, UTB-698)
+
+- `transcript_source.py`: `TranscriptSources.ensure` walks the cache, one YouTube caption request (only while the metadata and caption classes are
+  healthy), then speech to text queued in the background with trigger `watchalong` (archive when kept, else download). The session asks it once per
+  `caption_retry_s` while it has no timed lines. `WatchAlongService` takes `Transcription`. Table `transcript_requests` (additive).
+- Config: `[watchalong] transcript_retry_s` (900). Captions without timings never count as a transcript; speech to text replaces them.
+- Tests: `tests/test_transcript_source.py` (fake fetcher, fake job service), `tests/test_wa_transcript.py` (session on the stage: one caption request,
+  no request with cached lines, a background job without a user step).
+- Not yet: TV-first waiting (task 3), pieces and coverage (task 4), page lines (task 5).
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
