@@ -1705,6 +1705,20 @@ All routes take a user token or browser session (a state-changing call from a se
 - The page never starts a sound while the user records or waits for the transcript: an answer's voice or a watch-along remark that becomes ready is held
   and played after the turn; after 30 s of waiting it stays text only.
 
+### Phone push to talk: waits for the user (addendum, 2026-12-02, UTB-673)
+
+- A prompt starts with a tap, a wake word or a barge-in, and ends only on the user's tap (`USER_DONE`), a cancel, 1.8 s of silence
+  after speech (`SILENCE`), or the prompt timeout. Silence counts only after speech has started; a prompt with no speech for 10 s
+  (`NO_SPEECH`) or with less than 0.4 s of speech is cancelled quietly with the hint "I didn't hear anything" and is never sent to
+  `POST /v1/speech`. The phone keeps 300 ms of audio from before the speech.
+- The speech threshold is the room's noise floor measured over the first 400 ms, times 3, and at least 300 (energy, not a fixed 500).
+- A second tap within 400 ms of a prompt starting is a double dispatch: ignored. Every tap, state change and recording end is logged
+  under `UtubotVoice` on the phone (peak and rms once a second while recording).
+- The page label while recording: "Waiting for you to speak…" until speech starts, then "I hear you…". The level bar is shown in both.
+- `setVoiceLevel(level, elapsedS, speechHeard)`: the third argument is new (a shell without it keeps working). While the wake word
+  listens the shell sends the level about four times a second, and the page shows a small calm indicator next to "Say ... or tap the
+  mic". Phone app and the browser extension: the extension has no microphone (not applicable).
+
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
 
 - `GET /v1/films/subtitles?source_key=imdb:tt..[:S1E2]&file_name=<stream file>&size=<bytes>&lang=<viewer language>` -> `{"subtitles":[{"id",

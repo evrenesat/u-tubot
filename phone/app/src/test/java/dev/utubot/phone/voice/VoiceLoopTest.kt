@@ -178,6 +178,88 @@ class VoiceLoopTest {
     }
 
     @Test
+    fun aDoubleTapWithinTheDebounceStartsOnePromptAndDoesNotEndIt() = runTest {
+        val api = FakeApi()
+        val clock = TestClock()
+        val cue = FakeCue()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), cue, { 15 }, null, {}, { error(it) }, clockMs = { clock.ms })
+        loop.tap("page bridge")
+        clock.ms += 50
+        loop.tap("service intent")
+        assertEquals("one prompt, not ended by its own double dispatch", VoiceState.Recording, loop.state.value.state)
+        assertEquals(1, cue.heard)
+        assertEquals(0, api.speechCalls)
+        loop.stop()
+    }
+
+    @Test
+    fun aTapLaterThanTheDebounceEndsThePrompt() = runTest {
+        val api = FakeApi()
+        val clock = TestClock()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) }, clockMs = { clock.ms })
+        loop.tap()
+        loop.quietLead()
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
+        clock.ms += TAP_DEBOUNCE_MS
+        loop.tap()
+        advanceUntilIdle()
+        assertEquals(1, api.speechCalls)
+        loop.stop()
+    }
+
+    @Test
+    fun aPromptWithNoSpeechGivesTheHintAndNeverAsksForATranscript() = runTest {
+        val api = FakeApi()
+        val errors = mutableListOf<String>()
+        val transcripts = mutableListOf<String>()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, { transcripts += it }, { errors += it })
+        loop.tap()
+        repeat(400) { loop.onFrame(QUIET) }
+        advanceUntilIdle()
+        assertEquals(0, api.speechCalls)
+        assertEquals(listOf(NO_SPEECH_HINT), errors)
+        assertTrue(transcripts.isEmpty())
+        assertEquals(VoiceState.Idle, loop.state.value.state)
+    }
+
+    @Test
+    fun aPromptWithTooLittleSpeechIsNotSent() = runTest {
+        val api = FakeApi()
+        val errors = mutableListOf<String>()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { errors += it })
+        loop.tap()
+        loop.quietLead()
+        repeat(3) { loop.onFrame(LOUD) }
+        repeat(SILENCE_FRAMES) { loop.onFrame(QUIET) }
+        advanceUntilIdle()
+        assertEquals(0, api.speechCalls)
+        assertEquals(listOf(NO_SPEECH_HINT), errors)
+    }
+
+    @Test
+    fun theWakeWordListeningPublishesALiveLevelAndTheSpeechFlagFollowsTheRecording() = runTest {
+        val wake = FakeWake()
+        val clock = TestClock()
+        val loop = VoiceLoop(this, FakeApi(), wake, FakeSpeaker(), FakeCue(), { 15 }, "en", {}, { error(it) }, clockMs = { clock.ms })
+        val levels = mutableListOf<Int>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { loop.level.collect { levels += it } }
+        loop.start()
+        repeat(62) { loop.onFrame(LOUD) }
+        assertTrue("the wake view shows a live level", levels.any { it in 1..LEVEL_STEPS })
+        assertTrue("about two seconds of frames gave ${levels.size} updates", levels.size <= 22)
+        assertFalse(loop.speechHeard.value)
+        wake.fire = true
+        loop.onFrame(QUIET)
+        assertEquals(VoiceState.Recording, loop.state.value.state)
+        loop.quietLead()
+        repeat(LOUD_FRAMES) { loop.onFrame(LOUD) }
+        assertTrue("the page says I hear you once speech starts", loop.speechHeard.value)
+        loop.cancelPrompt()
+        assertFalse(loop.speechHeard.value)
+        loop.stop()
+    }
+
+    @Test
     fun stopReturnsToIdle() = runTest {
         val speaker = FakeSpeaker()
         val loop = VoiceLoop(this, FakeApi(), null, speaker, FakeCue(), { 15 }, null, {}, { error(it) })

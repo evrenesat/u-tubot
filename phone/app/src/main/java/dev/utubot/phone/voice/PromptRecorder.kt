@@ -37,6 +37,15 @@ enum class EndReason { USER_DONE, USER_CANCEL, SILENCE, TIMEOUT, NO_SPEECH }
 
 class PromptResult(val wav: ByteArray, val reason: EndReason, val durationMs: Long)
 
+/** The rms of a frame relative to [MIN_THRESHOLD] times the meter's full scale, from 0 to 1 (the page's level meter). */
+fun frameLevel(frame: ShortArray, count: Int): Float {
+    if (count <= 0) return 0f
+    var sumSquares = 0L
+    for (i in 0 until count) sumSquares += frame[i].toLong() * frame[i]
+    val energy = sqrt(sumSquares.toDouble() / count).toFloat()
+    return (energy / (MIN_THRESHOLD * LEVEL_FULL_SCALE)).coerceIn(0f, 1f)
+}
+
 /** Peak and rms of the frames since the last [PromptRecorder.takeMeter]. */
 data class Meter(val peak: Int, val rms: Int)
 

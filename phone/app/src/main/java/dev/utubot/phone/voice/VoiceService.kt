@@ -121,6 +121,7 @@ class VoiceService : Service() {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
         scope.launch { voice.state.collect { VoiceHub.publish(it) } }
         scope.launch { voice.level.collect { VoiceHub.setLevel(it) } }
+        scope.launch { voice.speechHeard.collect { VoiceHub.setSpeech(it) } }
         val countStore = PrefsWakeCountStore(this).also { counts = it }
         scope.launch { keepCounts(voice, countStore) }
         scope.launch { uploadCounts(countStore, UtubotApi(server, pairing.token)) }

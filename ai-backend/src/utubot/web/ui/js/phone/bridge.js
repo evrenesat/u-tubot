@@ -2,6 +2,7 @@
 // voiceState, playbackStarted, playbackEnded) is feature-detected; the shell calls `window.utubotPhone.ask(text, mode)`,
 // `.setVoiceState(state)`, `.setVoiceLevel(level, elapsedS)` and `.setDuck(level)`. Newer shells also offer `lastOnsetAgoMs()` (see onset.js),
 // `wakePhrase()` (the wake phrase to show) and `spoke(text)` (what the page's audio is about to say, for the echo filter).
+// `setVoiceLevel(level, elapsedS, speechHeard)` also runs while the wake word listens (the wake view's live indicator).
 
 export const VOICE_STATES = ["idle", "listening", "recording", "transcribing", "asking", "speaking", "error"];
 
@@ -133,8 +134,9 @@ export function install(handlers) {
       if (live) live.voice(value);
       else api.pendingVoice = value;
     },
-    setVoiceLevel(level, elapsedS) {
-      if (live && live.level) live.level(Number(level) || 0, Number(elapsedS) || 0);
+    // `speechHeard` (a newer shell) says whether the user's speech has started; an older shell omits it.
+    setVoiceLevel(level, elapsedS, speechHeard) {
+      if (live && live.level) live.level(Number(level) || 0, Number(elapsedS) || 0, speechHeard === true);
     },
     // The shell lowers the page's audio while it listens for a barge-in (about 0.7) and restores it with 1.
     setDuck(level) {

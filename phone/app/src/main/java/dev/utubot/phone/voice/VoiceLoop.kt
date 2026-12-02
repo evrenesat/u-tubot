@@ -1,5 +1,6 @@
 package dev.utubot.phone.voice
 
+import dev.utubot.phone.audio.SAMPLE_RATE
 import dev.utubot.phone.net.ApiException
 import dev.utubot.phone.net.NO_SPEECH_MESSAGE
 import dev.utubot.phone.net.PhoneApi
@@ -124,6 +125,13 @@ class VoiceLoop(
 
     private val levelFlow = MutableStateFlow(0)
     val level: StateFlow<Int> = levelFlow.asStateFlow()
+
+    /** Whether the user's speech has started in the running prompt (the page says "I hear you"). */
+    private val speechFlow = MutableStateFlow(false)
+    val speechHeard: StateFlow<Boolean> = speechFlow.asStateFlow()
+
+    private var listenLevelAtMs = -LEVEL_INTERVAL_MS
+    private var listenFrames = 0L
 
     private var recorder: PromptRecorder? = null
     private var job: Job? = null
@@ -297,12 +305,14 @@ class VoiceLoop(
                     if (rec.elapsedMs - lastLevelAtMs >= LEVEL_INTERVAL_MS) {
                         lastLevelAtMs = rec.elapsedMs
                         levelFlow.value = (rec.level * LEVEL_STEPS).toInt().coerceIn(0, LEVEL_STEPS)
+                        speechFlow.value = rec.speechStarted
                     }
                     wake?.feed(frame)
                 }
             }
             VoiceState.Listening -> {
                 stats.listened(count)
+                listenLevel(frame, count)
                 if (onTriggerAudio != null) preTrigger.push(frame, count)
                 if (wake != null && vad.isSpeech(frame, count) && wake.detect(frame) == KEYWORD_ASK) {
                     stats.trigger()
@@ -326,6 +336,15 @@ class VoiceLoop(
             }
             else -> wake?.feed(frame)
         }
+    }
+
+    /** The wake word's own live level, a few times a second: the ambient indicator on the page. */
+    private fun listenLevel(frame: ShortArray, count: Int) {
+        listenFrames += count
+        val ms = listenFrames * MS_PER_SECOND / SAMPLE_RATE
+        if (ms - listenLevelAtMs < LEVEL_INTERVAL_MS) return
+        listenLevelAtMs = ms
+        levelFlow.value = (frameLevel(frame, count) * LEVEL_STEPS).toInt().coerceIn(0, LEVEL_STEPS)
     }
 
     private fun beginPrompt(reason: String) {
@@ -401,6 +420,7 @@ class VoiceLoop(
         wake?.setBargeIn(speakingWithWake)
         duck(speakingWithWake)
         levelFlow.value = 0
+        speechFlow.value = false
         if (state != status.value.state) log("state ${status.value.state} -> $state ($reason)")
         status.value = status.value.copy(state = state, elapsedS = 0)
     }

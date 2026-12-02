@@ -123,12 +123,14 @@ fun PhoneWebScreen(
 
     LaunchedEffect(voice.state) { holder.port.voiceState(voice.state) }
     LaunchedEffect(voice.elapsedS, voice.state) {
-        if (voice.state == VoiceState.Recording) holder.port.level(VoiceHub.level.value, voice.elapsedS)
+        if (voice.state == VoiceState.Recording) holder.port.level(VoiceHub.level.value, voice.elapsedS, VoiceHub.speech.value)
     }
     LaunchedEffect(Unit) {
         VoiceHub.level.collect { step ->
             val status = VoiceHub.status.value
-            if (status.state == VoiceState.Recording) holder.port.level(step, status.elapsedS)
+            if (status.state == VoiceState.Recording || status.state == VoiceState.Listening) {
+                holder.port.level(step, status.elapsedS, VoiceHub.speech.value)
+            }
         }
     }
     DisposableEffect(holder) {
