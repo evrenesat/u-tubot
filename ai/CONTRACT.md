@@ -1873,6 +1873,9 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
   and `Catching up: transcribed until 41:00, you are at 43:10. Quiet until then.` when the playhead is past the heard point. `heard.text`
   stays the short reason text. `persona.language` is the language name; `persona.rules` {`threshold`, `gap`} are the gate's threshold and
   gap in words (`remarks need interest 0.40 or more`, `at most one remark every 90 s of video`). The page prints both under the status line.
+  While pieces arrive the line reads from the stored piece (speech to text, its language). The view reads no database: the source of the lines
+  is kept when they load and the resolver's `transcript_requests` row once per run. Its states give `Getting the captions from the TV` (waiting
+  for the TV), `Cannot hear this video yet: <reason>. No remarks.` (unavailable) and `Could not hear this video: <reason>. Remarks pause there.` (failed).
 - **Remarks.** Gate (quiet, paused, cooldown, interval, nothing new, budget, busy) then one talker decision `{"interest","say","note",
   "research","fact_check"}` (one repair). It speaks when `interest >= threshold`, linear from 0.95 (talkativeness 0) to 0.35 (100), moved by
   More/Less (15 each) and by `bad`/`late` feedback. A weaker remark is stored `dropped` (shown under "Held back"). A remark is placed in a

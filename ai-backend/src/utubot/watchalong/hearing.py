@@ -175,3 +175,15 @@ def gap_words(cooldown_s: float) -> str:
     if cooldown_s <= 0:
         return "no pause needed between remarks"
     return f"at most one remark every {round(cooldown_s)} s of video"
+
+
+TV_WAIT_LINE = "Getting the captions from the TV"
+
+
+def resolver_line(state: str | None, reason: str | None) -> str:
+    """The line of a transcript request that has no timed lines yet, from its state (empty when none applies)."""
+    if state == "unavailable":
+        return f"Cannot hear this video yet: {reason or 'no transcript'}. No remarks."
+    if state == "failed":
+        return f"Could not hear this video: {reason or 'the job failed'}. Remarks pause there."
+    return ""

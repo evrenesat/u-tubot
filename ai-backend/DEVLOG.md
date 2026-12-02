@@ -1,3 +1,13 @@
+## 2026-12-02 (UTB-744: status line on pieces, no database read in the view, resolver lines)
+
+- `WatchSession.segments()` keeps the source of the loaded lines (`_heard_source`: source, caption kind, origin, language); a stored piece
+  (`transcript_parts`) reads as speech to text in the piece's language, so the line is "Listening to the video: transcribed until 12:30 (Turkish, speech to text)" while pieces arrive.
+- `heard_status()` and `view()` read no database: the source is remembered from the reload, and the resolver's `transcript_requests` row is read once
+  per run (`_resolve`, kept as `transcript_row` with the resolution's state and reason).
+- Resolver lines (`hearing.resolver_line`, `TV_WAIT_LINE`): "Getting the captions from the TV" while the TV is asked, "Cannot hear this video yet:
+  <reason>. No remarks." for `unavailable`, "Could not hear this video: <reason>. Remarks pause there." for `failed`.
+- Tests: `tests/test_wa_transcript.py` (one stored piece, no transcript read in the view, one row read per run, the resolver lines).
+
 ## 2026-12-02 (watch along: transcript resolver, UTB-698)
 
 - `transcript_source.py`: `TranscriptSources.ensure` walks the cache, one YouTube caption request (only while the metadata and caption classes are

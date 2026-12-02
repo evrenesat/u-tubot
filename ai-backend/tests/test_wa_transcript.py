@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from tests.wa_helpers import VIDEO, captions, cfg, stage, talk  # noqa: F401
-from utubot.transcript_source import STATE_TRANSCRIBING
+from utubot.transcript_source import STATE_TRANSCRIBING, STATE_UNAVAILABLE
 
 
 async def test_a_session_on_a_video_without_captions_starts_speech_to_text_once(env, stage):
@@ -130,3 +130,116 @@ async def test_a_seek_moves_the_running_transcript_job_to_the_new_position(env, 
     await stage.wa.tick_all()
     row = env.svc.db.one("SELECT focus_s FROM jobs WHERE kind='transcript' AND video_id=?", [VIDEO])
     assert row["focus_s"] == 1500.0
+
+
+async def test_one_stored_piece_is_heard_with_its_language_and_speech_to_text(env, stage):
+    from utubot.captions.parts import PartStore
+
+    env.fetcher.text = None
+    span, result = _piece([(10.0, 750.0, "birinci")], 0.0, 750.0)
+    PartStore(env.svc.db).put(VIDEO, span, result, None)
+    await stage.tv(position=0, duration=3000.0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(20)
+    view = (await env.client.get("/v1/me/watch")).json()["session"]
+    assert view["heard"]["line"] == (
+        "Listening to the video: transcribed until 12:30 (Turkish, speech to text)"
+    )
+
+
+async def test_the_status_line_reads_no_transcript_while_the_view_is_built(env, stage, monkeypatch):
+    from utubot.captions.parts import PartStore
+
+    env.fetcher.text = None
+    span, result = _piece([(10.0, 750.0, "birinci")], 0.0, 750.0)
+    PartStore(env.svc.db).put(VIDEO, span, result, None)
+    await stage.tv(position=0, duration=3000.0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(20)
+    sess = env.svc.watchalong.session_of("owner")
+    reads: list[str] = []
+    real_cached = env.svc.transcripts.cached
+    monkeypatch.setattr(
+        env.svc.transcripts, "cached", lambda vid: (reads.append(vid), real_cached(vid))[1]
+    )
+    sess.heard_status()
+    sess.view()
+    assert reads == []
+
+
+async def test_the_resolver_row_is_read_once_per_run_not_per_view(env, stage):
+    env.fetcher.text = None
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(10)
+    sess = env.svc.watchalong.session_of("owner")
+    sources = env.svc.watchalong.deps.sources
+    reads: list[str] = []
+    real_row = sources.row
+    sources.row = lambda vid: (reads.append(vid), real_row(vid))[1]
+    try:
+        for _ in range(5):
+            sess.view()
+    finally:
+        sources.row = real_row
+    assert reads == []
+    assert sess.transcript_row.get("state") == STATE_TRANSCRIBING
+
+
+async def test_a_video_that_cannot_be_heard_says_so_from_the_resolver_row(env, stage):
+    env.fetcher.text = None
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(10)
+    await _settle(env)
+    env.svc.db.execute(
+        "UPDATE transcript_requests SET state=?, reason=? WHERE video_id=?",
+        [STATE_UNAVAILABLE, "queue full", VIDEO],
+    )
+    sess = env.svc.watchalong.session_of("owner")
+    sess.transcript_row = {**env.svc.watchalong.deps.sources.row(VIDEO), "state": STATE_UNAVAILABLE}
+    view = (await env.client.get("/v1/me/watch")).json()["session"]
+    assert view["heard"]["line"] == "Cannot hear this video yet: queue full. No remarks."
+
+
+async def test_a_failed_piece_says_so_from_the_resolver_row(env, stage):
+    from utubot.transcript_source import STATE_FAILED
+
+    env.fetcher.text = None
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(10)
+    sources = env.svc.watchalong.deps.sources
+    env.svc.db.execute(
+        "UPDATE transcript_requests SET state=?, reason=? WHERE video_id=?",
+        [STATE_FAILED, "the speech to text job failed", VIDEO],
+    )
+    sess = env.svc.watchalong.session_of("owner")
+    sess.transcript_row = {**sources.row(VIDEO), "state": STATE_FAILED}
+    view = sess.view()
+    assert view["heard"]["line"] == (
+        "Could not hear this video: the speech to text job failed. Remarks pause there."
+    )
+
+
+async def test_while_the_tv_is_asked_for_its_captions_the_line_says_so(env, stage):
+    env.fetcher.text = None
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(10)
+    sess = env.svc.watchalong.session_of("owner")
+    sess._resolve_task = asyncio.get_running_loop().create_future()
+    sess.have_tv = True
+    sess._segments = None
+    sess.heard = sess.hear(sess.position_s)
+    assert sess.heard_status() == "Getting the captions from the TV"
+    sess._resolve_task.cancel()
+
+
+async def _settle(env) -> None:
+    sess = env.svc.watchalong.session_of("owner")
+    for _ in range(50):
+        task = sess._resolve_task if sess is not None else None
+        if task is None or task.done():
+            return
+        await asyncio.sleep(0.01)

@@ -16,6 +16,7 @@ from typing import Any
 from ..llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
 from ..research import ResearchRefused
 from ..screens import PLAYING_SCREENS, FrameUnavailable
+from ..transcripts import SOURCE_ASR
 from ..youtube import YoutubeError
 from .budget import ROLE_TALKER, ROLE_WATCHER
 from .commands import LESS, MORE, QUIET, session_command
@@ -44,6 +45,7 @@ from .hearing import (
     HEARD_PARTIAL,
     HEARD_READY,
     REASON_NO_TRANSCRIPT,
+    TV_WAIT_LINE,
     Heard,
     catching_up_line,
     gap_words,
@@ -52,6 +54,7 @@ from .hearing import (
     heard_line,
     heard_state,
     language_name,
+    resolver_line,
     threshold_words,
 )
 from .prefix import BOUNDARY, LOG_HEADER, Prefix
@@ -200,6 +203,8 @@ class WatchSession:
         self.gate_reason: str | None = None
         self._segments: list[tuple[float, float, str]] | None = None
         self._segments_from_parts = False
+        self._heard_source: tuple[str, str | None, str | None, str | None] | None = None
+        self.transcript_row: dict[str, Any] = {}
         self._segments_checked: float = -math.inf
         self._tasks: set[asyncio.Task] = set()
         self._talker = asyncio.Lock()
@@ -302,7 +307,16 @@ class WatchSession:
                     key=lambda seg: seg[0],
                 )
                 self._segments_from_parts = not full
+                self._heard_source = (
+                    (found.source, found.caption_kind, found.origin, found.lang)
+                    if full
+                    else (SOURCE_ASR, None, None, self._parts_lang())
+                )
         return self._segments or []
+
+    def _parts_lang(self) -> str | None:
+        rows = self.d.parts.rows(self.video_id)
+        return rows[-1]["lang"] if rows else None
 
     def _reload_due(self) -> bool:
         """Lines are read again while there are none, while they are only pieces (the rest comes later), and while
@@ -393,6 +407,8 @@ class WatchSession:
         self.watched = Watched([[0.0, ph.position_s]])
         self._segments = None
         self._segments_from_parts = False
+        self._heard_source = None
+        self.transcript_row = {}
         self._segments_checked = -math.inf
         self._fed = set()
         self.last_reported = None
@@ -574,15 +590,18 @@ class WatchSession:
         if not self.video_id or self.segments():
             return
         now = self.d.now()
-        if now < self._resolve_at or (
-            self._resolve_task is not None and not self._resolve_task.done()
-        ):
+        if now < self._resolve_at or self._resolving():
             return
         self._resolve_at = now + self.wa.caption_retry_s
         self._resolve_task = self._spawn(self._resolve(self.video_id), kind="transcript")
 
     async def _resolve(self, video_id: str) -> None:
-        await self.d.sources.ensure(video_id, self.user, tv_playing=self.have_tv)
+        resolution = await self.d.sources.ensure(video_id, self.user, tv_playing=self.have_tv)
+        self.transcript_row = {
+            **self.d.sources.row(video_id),
+            "state": resolution.state,
+            "reason": resolution.reason,
+        }
         if self.d.jobs_focus is not None:
             self.d.jobs_focus(video_id, self.position_s)
         self._segments_checked = -math.inf
@@ -1321,15 +1340,27 @@ class WatchSession:
         return {"threshold": threshold_words(bar), "gap": gap_words(float(p["cooldown_s"]))}
 
     def heard_status(self) -> str:
-        """The 2.4 status line: what is heard, from the cached transcript and the playhead."""
-        found = self.d.transcripts.cached(self.video_id) if self.video_id else None
+        """The 2.4 status line: what is heard, from the remembered source of the lines and the playhead. Reads no
+        database: the source is kept when the lines are loaded, the resolver's row once per run."""
         until = self.heard.heard_until_s
-        if found is None or until is None:
-            return self.heard.text
-        if self.heard.state == HEARD_PARTIAL:
+        if until is not None and self.heard.state == HEARD_PARTIAL:
             return catching_up_line(until, self.position_s)
-        kind, which = heard_kind(found.source, found.caption_kind, found.origin)
-        return heard_line(kind, which, found.lang, until)
+        if until is not None and self._heard_source is not None:
+            source, caption_kind, origin, lang = self._heard_source
+            kind, which = heard_kind(source, caption_kind, origin)
+            return heard_line(kind, which, lang, until)
+        if self.video_id and not self._segments:
+            if self._resolving() and self.have_tv:
+                return TV_WAIT_LINE
+            line = resolver_line(
+                self.transcript_row.get("state"), self.transcript_row.get("reason")
+            )
+            if line:
+                return line
+        return self.heard.text
+
+    def _resolving(self) -> bool:
+        return self._resolve_task is not None and not self._resolve_task.done()
 
     def view(self) -> dict[str, Any]:
         budget = self.d.budget.state(self.user)
