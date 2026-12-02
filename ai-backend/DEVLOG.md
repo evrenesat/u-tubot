@@ -240,3 +240,15 @@
   `build(db, user, state, intent, ...)` from the snapshot, `video_meta` and the user's `user_subscriptions` flag, `render(pack, audience)`. Not wired into research yet (item 1.4).
 - Owner's case: the focused card with its stored meta renders a creator line and no `Focused card:` line (`tests/test_contextpack.py`, 61 tests).
 - Contract addendum in `ai/CONTRACT.md`; tunables `pack_identity_max_chars` and `pack_others_max_chars` documented in `config.example.toml`.
+
+
+## 2026-12-02 (research context fetch: card and video resolved to metadata and transcript, UTB-688, plan item 1.3)
+
+- `src/utubot/contextfetch.py`: `ContextFetcher.resolve(subject, intent, mode)` for `card` and `video` subjects. Reads the cached transcript or fetches it once through
+  `TranscriptService.get` under `[research] resolve_timeout_s`; the metadata (missing row) is fetched in the same bounded wait. Long transcripts go through
+  `ContentService.condensed` under `condense_timeout_s`. Stale metadata (`meta_max_age_s`, or no subscriber count) is refreshed in the background through the gate, one per video per `meta_retry_s`.
+- Every failure becomes a gap with a fixed public text (no URL, no exception text): no captions, limited captions, too long, offline, the video's own refusal. Gap text is in `tests/test_contextfetch.py`.
+- `so_far` reads only the segments up to the playhead when they are kept. Not wired into research yet (item 1.4).
+- Tunables in `[research]` and `config.example.toml`: `resolve_timeout_s` (12), `condense_timeout_s` (120), `pack_body_quick_chars` (12000), `pack_body_accurate_chars` (48000), `meta_max_age_s` (604800).
+- Fixed in the context pack: the chapter renderer reads `start_s`, the key the metadata stores since item 1.1 (`UTB-686`); it read `start` and dropped every chapter.
+- Tests: `tests/test_contextfetch.py` (49 tests, fake transcript service, fake content service and fake gate; no network).
