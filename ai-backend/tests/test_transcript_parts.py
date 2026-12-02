@@ -194,3 +194,12 @@ def env_jobs(tmp_path, cfg):
     transcripts = TranscriptService(cfg, db, fetcher=None)
     pipeline = CaptionPipeline(cfg, db, asr=None)
     return JobQueue(cfg, db, pipeline, transcripts)
+
+
+def test_set_focus_moves_the_queued_transcript_job_and_nothing_else(env_jobs):
+    jobs = env_jobs
+    job = jobs.enqueue_transcript("owner", VID, "t")
+    assert jobs.db.one("SELECT focus_s FROM jobs WHERE id=?", [job["id"]])["focus_s"] is None
+    assert jobs.set_focus(VID, 1500.0) is True
+    assert jobs.db.one("SELECT focus_s FROM jobs WHERE id=?", [job["id"]])["focus_s"] == 1500.0
+    assert jobs.set_focus("otherotherot", 10.0) is False

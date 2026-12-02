@@ -181,3 +181,25 @@ async def test_a_transcript_line_the_viewer_has_lived_through_reaches_the_prompt
         source="transcript",
     )
     assert "a spoken line from the transcript" in session.assembled_context()
+
+
+async def test_a_piece_whose_last_line_ends_early_still_counts_as_heard_while_the_playhead_is_inside_it(
+    env, stage
+):
+    from utubot.captions.asr import ASRResult
+    from utubot.captions.chunking import Span
+    from utubot.captions.types import Segment
+
+    env.fetcher.text = None
+    await stage.tv(position=0, duration=3000.0)
+    await stage.start(depth="listen", strategy="live")
+    result = ASRResult(
+        words=[],
+        language="tr",
+        segments=[Segment(10.0, 12.0, "birinci")],
+        engine="mac",
+    )
+    env.svc.watchalong.deps.parts.put(VIDEO, Span(0, 0.0, 600.0), result, None)
+    await stage.play(20)
+    h = stage.session().hear(590.0)
+    assert h.state == "ready" and h.heard_until_s == 600.0

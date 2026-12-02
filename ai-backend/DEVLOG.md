@@ -301,3 +301,10 @@
 - `check_film_meta` accepts the canonical id and the ids older builds derived (`legacy_film_video_ids`: key stripped, key raw), and returns the id to use: a release whose facts are stored under an old id keeps it, so its cuts stay reachable (lookup by source key + release key through the stored facts). A refused id answers `... (got X, expected Y)`.
 - Known gap: `PUT /v1/videos/{id}/cut-choice` has no film facts, so for a release stored under an old id whose key has inner odd whitespace the choice is saved under the canonical id.
 
+## 2026-12-02 (watch along: pieces reload, focus, coverage review, UTB-743)
+
+- Session reloads the timed lines while they came from the stored pieces or the video's transcript job is active (`_reload_due`, `jobs.transcript_active`); the reload stops once the full row is read. `Deps.jobs_active` is wired by `WatchAlongService`.
+- `_resolve` sets the job's `focus_s` to the playhead after the resolver ensures the job, so a viewer resuming at 40:00 is served from there.
+- Coverage gates the hearing (`hear()`): a playhead inside a covered piece is heard even when its last line ends earlier.
+- Test fixes: `play()` keeps the duration set by `tv()`; the caption check of the transcript job is a second YouTube request by design (recheck), so the tests expect two calls.
+- Tests: `tests/test_wa_transcript.py` (later piece reload, focus on resolve, seek through the TV), `tests/test_wa_hearing.py` (coverage gate), `tests/test_transcript_parts.py` (`set_focus`).

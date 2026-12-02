@@ -302,7 +302,9 @@ class WatchSession:
         the video's transcript job runs."""
         if self._segments is None or self._segments_from_parts:
             return True
-        return bool(self.video_id) and bool(self.d.jobs_active) and self.d.jobs_active(self.video_id)
+        return (
+            bool(self.video_id) and bool(self.d.jobs_active) and self.d.jobs_active(self.video_id)
+        )
 
     def timings(self) -> list[tuple[float, float]]:
         return [(s, e) for s, e, _ in self.segments()]
@@ -413,9 +415,7 @@ class WatchSession:
             self.prefix.append(item.start_s, line_of(item))
         self.log_from_s = keep_from
         self._fed = {
-            (start, end)
-            for start, end, _ in self.segments()
-            if self.watched.contains(start, end)
+            (start, end) for start, end, _ in self.segments() if self.watched.contains(start, end)
         }
         self.cursor = self.position_s
 

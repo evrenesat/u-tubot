@@ -1914,6 +1914,7 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
   additive). A piece is stored when it finishes; the pieces are done from the viewer's position forward (a seek sets the running job's `focus_s`),
   then the pieces before it. The whole transcript (`transcripts`, source `asr`) is written when every piece exists, as before. A watch-along session
   reads the stored pieces while the whole transcript has no timed lines. Nothing about pieces is returned to the page yet (task 5).
+  A video over `asr_part_min_s` asked for HQ captions later does not reuse the pieces: the whole speech to text runs again (pieces use `want_words=False` and per-piece cache keys, so the word-timed run of the HQ captions is not made from them).
 - Configuration changes are explicit actions (the form's Save, the Switch confirmation, PUTs); no model call changes a setting.
 
 ### Feature models (admin only)
