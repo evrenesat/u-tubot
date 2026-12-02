@@ -614,11 +614,24 @@ class ResearchConfig(BaseModel):
     vision_model: str = ""
     plan_max_tokens: int = Field(400, ge=50)
     vision_max_tokens: int = Field(500, ge=50)
+    # quick mode waits this long for the picture's description, then answers without it
+    quick_vision_timeout_s: float = Field(9.0, gt=0)
     write_max_tokens: int = Field(6000, ge=200)
     # transcript lines this far either side of the position go into the context
     transcript_window_s: int = Field(90, ge=1)
     transcript_max_chars: int = Field(3000, ge=100)
     context_max_chars: int = Field(6000, ge=500)
+    # the context pack: identity facts (title, creator, length...) and the other visible titles of a pick question
+    pack_identity_max_chars: int = Field(1200, ge=200)
+    pack_others_max_chars: int = Field(800, ge=0)
+    # the context fetch: how long a question waits for the transcript and for the metadata, and for a condensed transcript
+    resolve_timeout_s: float = Field(12.0, gt=0)
+    condense_timeout_s: float = Field(120.0, gt=0)
+    # the transcript text a question gets (longer ones are condensed first), quick and accurate
+    pack_body_quick_chars: int = Field(12000, ge=500)
+    pack_body_accurate_chars: int = Field(48000, ge=500)
+    # stored metadata older than this is refreshed (subscriber count, likes, description)
+    meta_max_age_s: int = Field(604800, ge=0)
     # answers are reused for this long when the question, the screen position bucket and the mode match
     cache_ttl_s: int = Field(3600, ge=0)
     position_bucket_s: int = Field(30, ge=1)
@@ -631,6 +644,8 @@ class ResearchConfig(BaseModel):
     long_poll_max_ms: int = Field(25000, ge=0)
     history_max: int = Field(100, ge=1)
     spoken_max_chars: int = Field(400, ge=50)
+    # the words the spoken answer may have at the normal length (the style rule checks it); the cap in characters stays
+    spoken_words_normal: int = Field(60, ge=10)
     text_max_chars: int = Field(3000, ge=100)
     blocks_max: int = Field(14, ge=1)
     items_max: int = Field(10, ge=1)

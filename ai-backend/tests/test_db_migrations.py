@@ -62,3 +62,35 @@ def test_an_old_cut_requests_table_gains_refetch_additively(tmp_path):
     database = db.Database(str(path))
     assert database.one("SELECT refetch FROM cut_requests WHERE id='r'")["refetch"] == 0
     database.close()
+
+
+def test_an_old_research_tasks_table_gains_intent_and_pack_additively(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old-research.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE research_tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL,"
+        " device_id TEXT, question TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL,"
+        " screen TEXT NOT NULL, answer TEXT, error TEXT, frame BLOB, cache_key TEXT NOT NULL,"
+        " cached INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, updated_at REAL NOT NULL,"
+        " finished_at REAL)"
+    )
+    conn.execute(
+        "INSERT INTO research_tasks(user,question,mode,status,screen,cache_key,created_at,updated_at)"
+        " VALUES('u','q','quick','done','{}','k',0,0)"
+    )
+    conn.commit()
+    conn.close()
+    database = db.Database(str(path))
+    row = database.one("SELECT intent, pack FROM research_tasks WHERE id=1")
+    assert row["intent"] is None and row["pack"] is None
+    database.execute(
+        "INSERT INTO research_tasks(user,question,mode,status,screen,cache_key,created_at,updated_at,intent)"
+        " VALUES('u','q','quick','done','{}','k2',0,0,'summarize')"
+    )
+    assert (
+        database.one("SELECT intent FROM research_tasks WHERE cache_key='k2'")["intent"]
+        == "summarize"
+    )
+    database.close()

@@ -308,6 +308,26 @@ def degraded_tracks(info: dict[str, Any]) -> bool:
     return False
 
 
+META_CHAPTERS_MAX = 40
+META_TAGS_MAX = 15
+META_CHAPTER_TITLE_MAX_CHARS = 200
+
+
+def _chapters_of(info: dict[str, Any]) -> list[dict[str, Any]] | None:
+    chapters: list[dict[str, Any]] = []
+    for chapter in info.get("chapters") or []:
+        if not isinstance(chapter, dict):
+            continue
+        start, title = chapter.get("start_time"), chapter.get("title")
+        if isinstance(start, int | float) and isinstance(title, str):
+            chapters.append(
+                {"start_s": float(start), "title": title[:META_CHAPTER_TITLE_MAX_CHARS]}
+            )
+        if len(chapters) == META_CHAPTERS_MAX:
+            break
+    return chapters or None
+
+
 def extract_meta(info: dict[str, Any]) -> dict[str, Any]:
     return {
         "video_id": info.get("id"),
@@ -318,6 +338,14 @@ def extract_meta(info: dict[str, Any]) -> dict[str, Any]:
         "description": (info.get("description") or "")[:2000],
         "language": info.get("language"),
         "is_live": bool(info.get("is_live")),
+        "subscriber_count": info.get("channel_follower_count"),
+        "view_count": info.get("view_count"),
+        "like_count": info.get("like_count"),
+        "upload_date": info.get("upload_date"),
+        "channel_verified": info.get("channel_is_verified"),
+        "chapters": _chapters_of(info),
+        "categories": list(info.get("categories") or [])[:META_TAGS_MAX] or None,
+        "tags": list(info.get("tags") or [])[:META_TAGS_MAX] or None,
     }
 
 
