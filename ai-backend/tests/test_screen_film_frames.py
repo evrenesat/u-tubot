@@ -7,12 +7,16 @@ the range of the position it was given, and writes what came back as the frame. 
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
+import shutil
 import stat
+import subprocess
 import sys
 import textwrap
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -194,6 +198,60 @@ async def test_the_proxy_never_downloads_the_whole_film(env, fake_ffmpeg):
     assert all(int(r.split("-")[1]) - int(r[6:].split("-")[0]) < FRAME_SIZE for r in origin.ranges)
 
 
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+async def test_a_real_ffmpeg_frame_is_grabbed_at_its_position_through_the_film_path(env, tmp_path):
+    from PIL import Image
+
+    clip = tmp_path / "clip.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=160x90:r=10:d=5",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=160x90:r=10:d=5",
+            "-filter_complex",
+            "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+            "-map",
+            "[v]",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(clip),
+        ],
+        check=True,
+        timeout=120,
+    )
+    _, client = await tv(env)
+    allow(env)
+    with RangeServer(clip.read_bytes()) as origin:
+        await client.post("/v1/device/screen", json=film_state(origin.url, position=7))
+        resp = await film_frame(env)
+    assert resp.status_code == 200
+    image = Image.open(io.BytesIO(resp.content)).convert("RGB")
+    red, _, blue = image.resize((1, 1)).getpixel((0, 0))
+    assert blue > 150 and red < 100
+
+
+def test_the_old_film_head_cache_is_removed_once_at_start(env, cfg):
+    legacy = cfg.data_dir / screens.LEGACY_FILM_CACHE_DIR
+    legacy.mkdir(parents=True)
+    (legacy / "head.mp4").write_bytes(b"x" * 1024)
+    screens.ScreenFrames(cfg, gate=None, store=None)
+    assert not legacy.exists()
+    keep = cfg.data_dir / "other"
+    keep.mkdir()
+    screens.ScreenFrames(cfg, gate=None, store=None)
+    assert keep.is_dir()
+
+
 async def test_the_frame_cache_is_keyed_by_film_id_and_five_second_bucket(env, fake_ffmpeg):
     _, client = await tv(env)
     allow(env)
@@ -365,3 +423,86 @@ def test_a_timed_out_or_missing_ffmpeg_is_the_frame_failed_answer(monkeypatch):
     with pytest.raises(FrameUnavailable) as caught:
         grab_frame("http://127.0.0.1:1/t/x.mp4", 1.0, 320, 5.0, film=True)
     assert str(caught.value) == screens.FRAME_FAILED
+
+
+class StallingOrigin:
+    """A loopback origin that sends its headers for a range and then never sends a byte of the body."""
+
+    def __init__(self):
+        self.release = threading.Event()
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def do_GET(self):
+                self.send_response(206)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(FRAME_SIZE))
+                self.send_header("Content-Range", f"bytes 0-{FRAME_SIZE - 1}/{len(FILM_BYTES)}")
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+                self.wfile.flush()
+                outer.release.wait(20)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/a.mp4"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.release.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+
+STALLING_FFMPEG = textwrap.dedent(
+    """\
+    import os, sys, urllib.request
+
+    with open(os.environ["FAKE_FFMPEG_PID"], "w") as fh:
+        fh.write(str(os.getpid()))
+    src = sys.argv[sys.argv.index("-i") + 1]
+    with urllib.request.urlopen(src) as resp:
+        resp.read()
+    """
+)
+
+
+async def test_an_origin_that_stalls_after_its_headers_is_given_up_at_the_deadline(
+    env, monkeypatch, tmp_path
+):
+    _, client = await tv(env)
+    allow(env)
+    script = tmp_path / "bin" / "ffmpeg"
+    script.parent.mkdir()
+    script.write_text(f"#!{sys.executable}\n" + STALLING_FFMPEG)
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    pid_file = tmp_path / "ffmpeg.pid"
+    monkeypatch.setenv("PATH", f"{script.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_FFMPEG_PID", str(pid_file))
+    env.cfg.screens.frame_total_timeout_s = 1.0
+    env.cfg.screens.frame_timeout_s = 30.0
+    env.cfg.cuts.watched.film_timeout_s = 30.0
+    with StallingOrigin() as origin:
+        await client.post("/v1/device/screen", json=film_state(origin.url))
+        started = time.monotonic()
+        resp = await asyncio.wait_for(film_frame(env), 15)
+        elapsed = time.monotonic() - started
+    assert resp.status_code == 404
+    assert screens.FRAME_FAILED in resp.text
+    assert elapsed < 10
+    pid = int(pid_file.read_text())
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        await asyncio.sleep(0.1)
+    else:
+        pytest.fail("the ffmpeg process is still running")
