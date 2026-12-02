@@ -136,7 +136,9 @@ SINGLE_CUE_RE = re.compile(
     re.IGNORECASE,
 )
 # A question may say how much to hear back; the cue overrides the user's setting for that question only.
-SPOKEN_CUE_RE = re.compile(r"(?<!\w)(?:be\s+brief|tell\s+me\s+more)(?!\w)[\s,.;:!?-]*", re.IGNORECASE)
+SPOKEN_CUE_RE = re.compile(
+    r"(?<!\w)(?:be\s+brief|tell\s+me\s+more)(?!\w)[\s,.;:!?-]*", re.IGNORECASE
+)
 SPOKEN_CUE_DETAIL = {"be brief": SPOKEN_BRIEF, "tell me more": SPOKEN_FULL}
 REASON_TOGGLE = "toggle"
 REASON_DEFAULT = "default"

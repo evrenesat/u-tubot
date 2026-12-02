@@ -1146,7 +1146,11 @@ async def test_speech_is_private_to_its_user_and_the_writer_is_told_how_to_sound
         ("who built this", "off", ("off", "who built this", "")),
         ("who built this", "full", ("full", "who built this", "")),
         ("be  brief, who built this", "full", ("brief", "who built this", "be brief")),
-        ("tell me more about the Be Brief Band", "normal", ("full", "about the Be Brief Band", "tell me more")),
+        (
+            "tell me more about the Be Brief Band",
+            "normal",
+            ("full", "about the Be Brief Band", "tell me more"),
+        ),
     ],
 )
 def test_a_spoken_length_cue_overrides_the_setting_for_one_question(question, detail, expected):
@@ -1176,7 +1180,8 @@ def test_the_writer_is_told_the_length_of_the_spoken_answer_per_setting():
 async def test_the_setting_reaches_the_writer_and_a_cue_overrides_it(env, world):
     version = (await env.client.get("/v1/me/settings")).json()["version"]
     r = await env.client.put(
-        "/v1/me/settings", json={"version": version, "settings": {"voice": {"spoken_detail": "brief"}}}
+        "/v1/me/settings",
+        json={"version": version, "settings": {"voice": {"spoken_detail": "brief"}}},
     )
     assert r.status_code == 200, r.text
     task = (await ask(env, "who built this bridge?"))["id"]
@@ -1185,9 +1190,13 @@ async def test_the_setting_reaches_the_writer_and_a_cue_overrides_it(env, world)
     other = (await ask(env, "tell me more, who built this bridge?"))["id"]
     await finished(env, other)
     assert "asked: 1 to 3 natural sentences, a summary" in world.last_messages[0]["content"]
-    row = env.svc.db.one("SELECT spoken_detail, question FROM research_tasks WHERE id=?", [int(other)])
+    row = env.svc.db.one(
+        "SELECT spoken_detail, question FROM research_tasks WHERE id=?", [int(other)]
+    )
     assert row["spoken_detail"] == "full" and row["question"] == "who built this bridge?"
-    assert (await env.client.get("/v1/me/settings")).json()["settings"]["voice"]["spoken_detail"] == "brief"
+    assert (await env.client.get("/v1/me/settings")).json()["settings"]["voice"][
+        "spoken_detail"
+    ] == "brief"
     assert (await env.client.get("/v1/me/settings")).json()["choices"]["spoken_detail"] == [
         "off",
         "brief",
@@ -1200,7 +1209,8 @@ async def test_off_makes_no_speech_task_but_the_page_still_has_the_answer(env, w
     env.svc.cfg.research.tts_enabled = True
     version = (await env.client.get("/v1/me/settings")).json()["version"]
     await env.client.put(
-        "/v1/me/settings", json={"version": version, "settings": {"voice": {"spoken_detail": "off"}}}
+        "/v1/me/settings",
+        json={"version": version, "settings": {"voice": {"spoken_detail": "off"}}},
     )
     task = (await ask(env, "who built this bridge?"))["id"]
     view = await finished(env, task)
@@ -1223,7 +1233,11 @@ async def test_full_reads_the_whole_article_in_segments_up_to_the_named_cap(env,
     view = await speech_ready(env, task)
     assert view["speech"] == "ready"
     spoke = "".join(r["input"] + " " for r in world.speech).split()
-    assert "Short" not in " ".join(spoke) and "harbour" in " ".join(spoke) or "bridge" in " ".join(spoke)
+    assert (
+        "Short" not in " ".join(spoke)
+        and "harbour" in " ".join(spoke)
+        or "bridge" in " ".join(spoke)
+    )
     assert sum(len(r["input"]) for r in world.speech) <= 120 + len(world.speech)
     assert all("[" not in r["input"] for r in world.speech)
 
