@@ -110,6 +110,7 @@ class VoiceService : Service() {
             onTranscript = VoiceHub::transcribed,
             onError = VoiceHub::fail,
             onStopPlayback = { VoiceHub.stopPage?.invoke() },
+            onPromptStart = { VoiceHub.fail(null) },
             onPlaybackStuck = { VoiceHub.playback.reset() },
             wakePhrase = detector?.meta?.phrase.orEmpty(),
             onTriggerAudio = triggerClipSink(),
@@ -120,8 +121,7 @@ class VoiceService : Service() {
         VoiceHub.loop = voice
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
         scope.launch { voice.state.collect { VoiceHub.publish(it) } }
-        scope.launch { voice.level.collect { VoiceHub.setLevel(it) } }
-        scope.launch { voice.speechHeard.collect { VoiceHub.setSpeech(it) } }
+        scope.launch { voice.mic.collect { VoiceHub.setMic(it) } }
         val countStore = PrefsWakeCountStore(this).also { counts = it }
         scope.launch { keepCounts(voice, countStore) }
         scope.launch { uploadCounts(countStore, UtubotApi(server, pairing.token)) }

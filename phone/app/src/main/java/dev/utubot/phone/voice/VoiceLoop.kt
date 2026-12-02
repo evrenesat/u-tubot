@@ -23,9 +23,13 @@ data class VoiceStatus(
     val wakePhrase: String = "",
 )
 
-/** The live input level while recording is in this many steps, and refreshed at most every [LEVEL_INTERVAL_MS]. */
+/** The live input level is in this many steps. While recording it is refreshed at most every [LEVEL_INTERVAL_MS]; while the wake word listens, every [LISTEN_LEVEL_INTERVAL_MS]. */
 const val LEVEL_STEPS = 8
 const val LEVEL_INTERVAL_MS = 100L
+const val LISTEN_LEVEL_INTERVAL_MS = 250L
+
+/** The live input level and whether the user's speech has started: one state, so the page's meter and "I hear you" never lag apart. */
+data class MicLevel(val level: Int = 0, val speech: Boolean = false)
 
 /** How long a tap on a speaking app waits for the page to confirm its audio stopped before it records anyway. */
 const val STOP_WAIT_MS = 1_500L
@@ -111,6 +115,7 @@ class VoiceLoop(
     private val echo: SpokenEcho = SpokenEcho(),
     private val log: (String) -> Unit = {},
     private val clockMs: () -> Long = { System.nanoTime() / NANOS_PER_MS },
+    private val onPromptStart: () -> Unit = {},
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -123,14 +128,10 @@ class VoiceLoop(
     private var holdOff: Job? = null
     val state: StateFlow<VoiceStatus> = status.asStateFlow()
 
-    private val levelFlow = MutableStateFlow(0)
-    val level: StateFlow<Int> = levelFlow.asStateFlow()
+    private val micFlow = MutableStateFlow(MicLevel())
+    val mic: StateFlow<MicLevel> = micFlow.asStateFlow()
 
-    /** Whether the user's speech has started in the running prompt (the page says "I hear you"). */
-    private val speechFlow = MutableStateFlow(false)
-    val speechHeard: StateFlow<Boolean> = speechFlow.asStateFlow()
-
-    private var listenLevelAtMs = -LEVEL_INTERVAL_MS
+    private var listenLevelAtMs = -LISTEN_LEVEL_INTERVAL_MS
     private var listenFrames = 0L
 
     private var recorder: PromptRecorder? = null
@@ -304,8 +305,7 @@ class VoiceLoop(
                     if (seconds != status.value.elapsedS) status.value = status.value.copy(elapsedS = seconds)
                     if (rec.elapsedMs - lastLevelAtMs >= LEVEL_INTERVAL_MS) {
                         lastLevelAtMs = rec.elapsedMs
-                        levelFlow.value = (rec.level * LEVEL_STEPS).toInt().coerceIn(0, LEVEL_STEPS)
-                        speechFlow.value = rec.speechStarted
+                        micFlow.value = MicLevel((rec.level * LEVEL_STEPS).toInt().coerceIn(0, LEVEL_STEPS), rec.speechStarted)
                     }
                     wake?.feed(frame)
                 }
@@ -342,9 +342,9 @@ class VoiceLoop(
     private fun listenLevel(frame: ShortArray, count: Int) {
         listenFrames += count
         val ms = listenFrames * MS_PER_SECOND / SAMPLE_RATE
-        if (ms - listenLevelAtMs < LEVEL_INTERVAL_MS) return
+        if (ms - listenLevelAtMs < LISTEN_LEVEL_INTERVAL_MS) return
         listenLevelAtMs = ms
-        levelFlow.value = (frameLevel(frame, count) * LEVEL_STEPS).toInt().coerceIn(0, LEVEL_STEPS)
+        micFlow.value = MicLevel((frameLevel(frame, count) * LEVEL_STEPS).toInt().coerceIn(0, LEVEL_STEPS))
     }
 
     private fun beginPrompt(reason: String) {
@@ -356,6 +356,7 @@ class VoiceLoop(
         wakePrompt = pendingWake
         pendingWake = null
         speaker.stop()
+        onPromptStart()
         cue.heard()
         recorder = PromptRecorder(timeoutS())
         recordingStartedMs = clockMs()
@@ -366,7 +367,7 @@ class VoiceLoop(
 
     private fun handle(result: PromptResult) {
         recorder = null
-        cue.finished()
+        if (result.reason != EndReason.NO_SPEECH) cue.finished()
         val fromWake = wakePrompt
         wakePrompt = null
         log("recording ended: ${result.reason}, ${result.durationMs} ms, ${result.wav.size} bytes")
@@ -419,8 +420,7 @@ class VoiceLoop(
         val speakingWithWake = wake != null && state == VoiceState.Speaking
         wake?.setBargeIn(speakingWithWake)
         duck(speakingWithWake)
-        levelFlow.value = 0
-        speechFlow.value = false
+        micFlow.value = MicLevel()
         if (state != status.value.state) log("state ${status.value.state} -> $state ($reason)")
         status.value = status.value.copy(state = state, elapsedS = 0)
     }

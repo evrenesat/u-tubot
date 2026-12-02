@@ -1,3 +1,16 @@
+## 2026-12-02 (phone push to talk: review fixes, UTB-691)
+
+- Cause, corrected: the page does not double-dispatch (`onMic` is the only caller of `startVoice`, once per click); the debounce stays as a
+  guard. The real cause was the app's own start cue: `VoiceLoop.beginPrompt` plays a 120 ms tone and a 60 ms buzz, the microphone heard it,
+  the fixed energy threshold read it as speech, and 1.5 s later the prompt ended and sent beep and silence.
+- Phone: the floor is measured from 250 ms to 800 ms (the cue dies down first), taken as the 20th percentile and capped at 2000; speech needs
+  200 ms of voiced audio; a silence end under 250 ms of voiced span goes back to waiting; the minimum counts the span, not the voiced time;
+  pre-roll covers the floor window plus confirm (1 s); a quiet NO_SPEECH cancel plays no ACK. The hint re-arms on each prompt start (`VoiceHub.fail(null)`).
+- Mic indicator: one `MicLevel` state (level and speech flag together); idle listening every 250 ms, recording every 100 ms; the screen
+  collects it only while resumed (`repeatOnLifecycle`).
+- Tests: `PromptRecorderTest` on 80 ms frames (cue before the floor, speaking at once, noisy room, click, blip then speech, quiet floor,
+  cap), `VoiceLoopTest` (hint per prompt, quiet cancel plays no done tone, idle level <= 10 in 2 s, level and speech in one state).
+
 ## 2026-12-02 (phone push to talk: waits for the user, never sends silence, visible mic)
 
 - Owner report: the prompt ended about a second after the tap and sent empty silence. Cause: a fixed energy threshold (500) with a 1.5 s
