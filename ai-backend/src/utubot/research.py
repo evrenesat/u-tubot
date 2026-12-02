@@ -166,7 +166,7 @@ SCREEN_BACKGROUND_RULE = (
 )
 CHATTER_RULE = (
     "When the user's text is not a question or request (a test, a greeting, a remark such as \"I'm just testing\" or"
-    " \"can you hear me\"), the answer is one short sentence that acknowledges it, for example: "
+    ' "can you hear me"), the answer is one short sentence that acknowledges it, for example: '
     + CHATTER_ANSWER
     + " It has no search, no screen description, no cards, no links, and spoken equals that sentence."
 )
@@ -217,9 +217,7 @@ WRITE_SYSTEM = (
     " list below, copied exactly. Never put HTML in any field. Answer in the language of the question. "
     + SCREEN_BACKGROUND_RULE
     + " The document title and subtitle come from the question or its answer, never from the screen context unless the"
-    " question asks about the screen. "
-    + CHATTER_RULE
-    + " {style}"
+    " question asks about the screen. " + CHATTER_RULE + " {style}"
 )
 QUICK_STYLE = "Be brief: one short text block, at most one card or image."
 ACCURATE_STYLE = "Be thorough but compact: lead with the answer, then the useful detail."
@@ -373,14 +371,18 @@ def clean_question(text: str) -> str:
     if len(out) > 1:
         last = _word(out[-1])
         earlier = [_word(token) for token in out[:-1]]
-        if len(last) >= 2 and last not in earlier and any(len(w) > len(last) and w.startswith(last) for w in earlier):
+        if (
+            len(last) >= 2
+            and last not in earlier
+            and any(len(w) > len(last) and w.startswith(last) for w in earlier)
+        ):
             out.pop()
     return " ".join(out).strip(" ,;:-")
 
 
 def is_chatter(text: str, phrases: list[str]) -> bool:
-    """True when the whole text is made of the chatter phrases (greetings, tests, "can you hear me")."""
-    keys = _keys(text)
+    """True when the cleaned text is made only of the chatter phrases (greetings, tests, "can you hear me")."""
+    keys = _keys(clean_question(text))
     if not keys:
         return False
     options = [tuple(_keys(phrase)) for phrase in phrases]
@@ -1518,15 +1520,18 @@ class ResearchService:
         question, quick = row["question"], row["mode"] == QUICK
         CALL_PRIORITY.set(BACKGROUND if row["background"] else INTERACTIVE)
         if is_chatter(question, rc.chatter_phrases):
-            self.step(task_id, STEP_CONTEXT, f'Asked: "{row["raw_question"] or question}". Only a remark, no search')
+            self.step(
+                task_id,
+                STEP_CONTEXT,
+                f'Asked: "{row["raw_question"] or question}". Only a remark, no search',
+            )
             return chatter_answer()
-        context = self._context(
+        screen = self._context(
             task_id, state, row["raw_question"], no_future=bool(row["no_future"])
         )
         earlier = self.conversation(row)
-        if earlier:
-            context = f"{context}\n\n{earlier}"
         about_screen = refers_to_screen(question) or is_visual(question)
+        context = "\n\n".join(part for part in (screen if about_screen else "", earlier) if part)
         description = None
         if _has_picture(state) and about_screen and (not quick or is_visual(question)):
             description = await self._vision(task_id, state, question)
@@ -2076,7 +2081,9 @@ def chatter_answer() -> dict[str, Any]:
 
 
 def _write_prompt(question: str, context: str, description: str | None, found: Found) -> str:
-    parts = [f"Question: {question}", f"Context:\n{context}"]
+    parts = [f"Question: {question}"]
+    if context:
+        parts.append(f"Context:\n{context}")
     if description:
         parts.append(f"What the picture shows:\n{description}")
     if found.sources:

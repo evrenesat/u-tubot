@@ -9,7 +9,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, answerTitle, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
 
 const LONG_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
@@ -503,10 +503,10 @@ function renderSteps(cur) {
   );
 }
 
-// "About: <what the TV showed when the question started>", under the question; nothing when it is not known.
+// "Context: <what the TV showed when the question started>", collapsed under the question; nothing when it is not known.
 function aboutNode(about) {
   const text = aboutLine(about);
-  return text ? h("p", { class: "about muted", text }) : null;
+  return text ? h("details", { class: "about muted" }, h("summary", { text })) : null;
 }
 
 function renderAnswer(cur) {
@@ -519,7 +519,7 @@ function renderAnswer(cur) {
   return h(
     "article",
     { class: "answer" },
-    h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: dismissAnswer }, icon("back")), h("div", { class: "answer-title" }, h("h1", { class: "q", text: asked(cur.question) }), aboutNode(cur.about), h("div", { class: "meta" }, meta))),
+    h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: dismissAnswer }, icon("back")), h("div", { class: "answer-title" }, h("h1", { class: "q", text: answerTitle(cur.question, cur.answer) }), asked(cur.question) !== answerTitle(cur.question, cur.answer) ? h("p", { class: "doc-q", text: asked(cur.question) }) : null, aboutNode(cur.about), h("div", { class: "meta" }, meta))),
     failed ? h("div", { class: "fail rise" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")) : null,
     !done && !failed ? renderSteps(cur) : null,
     done ? h("div", { class: "blocks" }, renderBlocks(cur.answer && cur.answer.blocks, ctx)) : null,
@@ -595,7 +595,7 @@ function renderDocument(cur) {
   const answer = cur.answer || {};
   const doc = answer.document;
   const links = linksOf(answer.blocks);
-  const title = (doc && doc.title) || asked(cur.question);
+  const title = answerTitle(cur.question, answer);
   const hero = doc && doc.hero_image;
   const bar = h(
     "div",

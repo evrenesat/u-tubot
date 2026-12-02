@@ -42,6 +42,14 @@ export function clock(seconds) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
 }
 
+// The title of an answer: the document's title, else the question (a short acknowledgement has no document). Never the screen.
+export function answerTitle(question, answer) {
+  const doc = answer && answer.document;
+  const title = doc && typeof doc.title === "string" ? doc.title.trim() : "";
+  const asked = String(question || "").trim();
+  return title || asked || DEFAULT_QUESTION;
+}
+
 export function onScreenTitle(state) {
   if (!state) return "";
   return state.title || (state.film && state.film.name) || (state.focused && state.focused.title) || "";

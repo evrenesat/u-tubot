@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import "./dom-stub.mjs";
 import { renderBlocks, linksOf } from "../../src/utubot/web/ui/js/phone/blocks.js";
 import { install, speak, hasVoice, currentVoiceState } from "../../src/utubot/web/ui/js/phone/bridge.js";
-import { clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { answerTitle, clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { galleryImages, inlineImages, renderArticle, renderSources } from "../../src/utubot/web/ui/js/phone/article.js";
 import { renderMarkdown } from "../../src/utubot/web/ui/js/phone/markdown.js";
 
@@ -217,4 +217,13 @@ test("sources are a numbered list with initials, and the gallery skips what the 
   const answer = { blocks: [{ type: "image", url: p("a"), caption: "A" }, { type: "card", title: "C", image: p("b") }, { type: "image", url: p("a") }, { type: "image", url: "https://evil/x.png" }] };
   assert.deepEqual(galleryImages(answer, [p("b")]).map((g) => g.url), [p("a")]);
   assert.deepEqual(inlineImages("x ![c](" + p("z") + ") y"), [p("z")]);
+});
+
+test("the answer title is the document title, else the question, never the screen", () => {
+  assert.equal(answerTitle("who plays him", { document: { title: "Blade Runner 2099 cast" } }), "Blade Runner 2099 cast");
+  assert.equal(answerTitle("I'm just testing", { spoken: "I hear you.", blocks: [] }), "I'm just testing");
+  assert.equal(answerTitle("I'm just testing", { document: { title: "  " } }), "I'm just testing");
+  assert.equal(answerTitle("", null), "What am I seeing?");
+  assert.equal(answerTitle("  ", { document: { title: "" } }), "What am I seeing?");
+  assert.equal(answerTitle("what is the capital of France", null), "what is the capital of France");
 });

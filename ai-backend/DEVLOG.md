@@ -1,3 +1,17 @@
+## 2026-12-02 (UTB-758: the words lead, chatter gets one line, transcripts are cleaned)
+
+- Cause: the planner searched the screen for a question without a screen reference ("I'm just testing" with a film on, the film's
+  episode was searched and described); the writer got the screen context for every question.
+- `clean_question` / `is_asr_loop` (repeats, trailing "...", filler, cut-off word) and `is_chatter` (the cleaned text made only of
+  `[research] chatter_phrases`) in `research.py`; the chatter short-circuit answers one sentence with no model call. `asr_loop` is an additive
+  column on `research_tasks`.
+- The screen (context and picture) goes to the planner and the writer only when `refers_to_screen` / `is_visual` says the question refers to it;
+  the planner returns no queries for a question that needs no search and then no search runs. The writer prompt has the background rule.
+- Page: the answer title is the document title or the question (`answerTitle`); the screen line is "Context", collapsed under the question.
+- Tests: `tests/test_research_chatter.py` (cleaning, loops, chatter, screen references, planner and writer inputs, Turkish), `tests/js/phone.test.mjs`
+  (answer title), `tests/js/onset.test.mjs` (Context line). `tests/fixtures/intent_cases.json` does not exist yet (UTB-751), so it is not extended.
+- Contract ("Phone research: the words lead, chatter, clean transcripts") and `docs/server.md` updated.
+
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
 - Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).
