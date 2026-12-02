@@ -1184,7 +1184,7 @@ async def test_the_setting_reaches_the_writer_and_a_cue_overrides_it(env, world)
     assert "asked: one natural sentence with" in world.last_messages[0]["content"]
     other = (await ask(env, "tell me more, who built this bridge?"))["id"]
     await finished(env, other)
-    assert "asked: 1 to 3 natural sentences with" in world.last_messages[0]["content"]
+    assert "asked: 1 to 3 natural sentences, a summary" in world.last_messages[0]["content"]
     row = env.svc.db.one("SELECT spoken_detail, question FROM research_tasks WHERE id=?", [int(other)])
     assert row["spoken_detail"] == "full" and row["question"] == "who built this bridge?"
     assert (await env.client.get("/v1/me/settings")).json()["settings"]["voice"]["spoken_detail"] == "brief"
