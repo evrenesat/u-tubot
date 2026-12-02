@@ -1,3 +1,28 @@
+## 2026-12-02 (UTB-726: review fixes on PR 471, context fetch and visual rule)
+
+- `contextfetch.resolve`: a transcript read that timed out no longer starts the metadata request, so one question waits one `resolve_timeout_s` bound (was two).
+- `contextpack` uses `research.is_visual` instead of its own copy of the visual pattern (finding 7); the copy is removed.
+- Tests: `test_both_reads_hanging_stay_within_one_bound` asserts one gap and no metadata request.
+
+## 2026-12-02 (research context pack: subject, intent, render, UTB-687, plan item 1.2)
+
+- `src/utubot/contextpack.py`: `Subject`, `Fact`, `Pack`, `subject_of` (player, film, card on browse/channel/search, menu, none), `intent_of` (patterns only, English and Turkish),
+  `build(db, user, state, intent, ...)` from the snapshot, `video_meta` and the user's `user_subscriptions` flag, `render(pack, audience)`. Not wired into research yet (item 1.4).
+- Owner's case: the focused card with its stored meta renders a creator line and no `Focused card:` line (`tests/test_contextpack.py`, 61 tests).
+- Contract addendum in `ai/CONTRACT.md`; tunables `pack_identity_max_chars` and `pack_others_max_chars` documented in `config.example.toml`.
+
+## 2026-12-02 (research context fetch: card and video resolved to metadata and transcript, UTB-688, plan item 1.3)
+
+- `src/utubot/contextfetch.py`: `ContextFetcher.resolve(subject, intent, mode)` for `card` and `video` subjects. Reads the cached transcript or fetches it once through
+  `TranscriptService.get` under `[research] resolve_timeout_s`; the metadata comes from that same fetch; a separate metadata request runs only when the row is still empty afterwards. Long transcripts go through
+  `ContentService.condensed` under `condense_timeout_s` (30 s); the condensing task is shared per video and goes on in the background, so the next question finds the stored text.
+  `so_far` without timings is a gap (`the captions have no timings`), never the whole transcript. Log lines carry the exception type only. Stale metadata (`meta_max_age_s`, or no subscriber count) is refreshed in the background through the gate, one per video per `meta_retry_s`.
+- Every failure becomes a gap with a fixed public text (no URL, no exception text): no captions, limited captions, too long, offline, the video's own refusal. Gap text is in `tests/test_contextfetch.py`.
+- `so_far` reads only the segments up to the playhead when they are kept. Not wired into research yet (item 1.4).
+- Tunables in `[research]` and `config.example.toml`: `resolve_timeout_s` (12), `condense_timeout_s` (120), `pack_body_quick_chars` (12000), `pack_body_accurate_chars` (48000), `meta_max_age_s` (604800).
+- Fixed in the context pack: the chapter renderer reads `start_s`, the key the metadata stores since item 1.1 (`UTB-686`); it read `start` and dropped every chapter.
+- Tests: `tests/test_contextfetch.py` (49 tests, fake transcript service, fake content service and fake gate; no network).
+
 ## 2026-12-02 (UTB-723: review fixes on PR 464, phone wake word diagnostics)
 
 - Phone: the Settings window starts at its first tick; the log line reads the live detector gain; the mic source reset is its own write (a failed write is logged, the listening goes on); "Back" replaces "Back without saving" (the sliders save as they move).
@@ -170,6 +195,7 @@
 - `GET/PUT/DELETE /v1/cut-presets/builtin[/{id}]`: each built-in shows its effective instruction, the shipped one, an `edited` flag and the shared editor rules (read-only). An edit is a per-user override stored as a prompt with the built-in's id in the user's `cut-presets` set (`PromptStore.set_builtin_cut_override`); `cut_prompts` already let it win, so cut building uses it. Reset removes it; the shipped text counts as no override. Saved presets (`own_cut_presets`, delete) ignore the override rows.
 - Cut identity is unchanged code: `CutService._version` hashes the effective instruction, so default cuts keep their key (no rebuild) and an edited prompt gets its own. `cutbench` still reads the shipped defaults.
 - Web: `js/builtin_presets.js` card on the Prompts and Cuts pages (edit, Save, Reset to default, "edited" mark). Tests: `tests/test_builtin_presets.py`, `tests/test_webui.py`.
+
 ## 2026-11-30 (automatic cuts: a film's Trailer and channel rules, UTB-521)
 
 - `cut-trailer` ("Trailer"): a built-in film-only preset (`prompts.py`, listed for films, a YouTube video is not offered it and a request for it is `409`). Target 180 s (`[cuts] preset_target_s`); the model picks only from the first `[cuts.auto] trailer_story_frac` (0.7) of the film's units (`CutService._story_units`), so the ending cannot be shown whatever it answers. It is an ordinary built-in, so the editable-presets work (UTB-520) picks it up with the others.
@@ -184,6 +210,7 @@
 - Quick cut builds (watched builds have their own single slot) now take one place in a server-wide line (`[cuts] model_slots`, default 1) before their model work; a wait never fails. The card (and a preset's state) carries `ahead` and stage `queued` while it waits; contract in `../ai/CONTRACT.md`.
 - Cut model calls use `[cuts] model_deadline_s` (1800) and `model_read_timeout_s` (900); read/write/pool timeouts are retried like connection errors (`llm.RETRYABLE_TRANSPORT`), and a call that stays busy is retried `model_busy_retries` times with doubling `model_busy_backoff_s`. A hard failure still fails with its reason.
 - Tests in `tests/test_cuts_queue.py` (mock model with a slot count).
+
 ## 2026-11-30 (Watch it for films, #403)
 
 - `watch/film.py`: one guarded download of the release into `<media_dir>/film_watch/` (bounded by `film_max_bytes`, free space, `film_cache_bytes`, `film_cache_hours`), reused by later presets; the stream address (`stream_url` of the cut request) lives in memory only (`CutService._film_streams`) and never reaches a log, event, row or answer.
@@ -197,6 +224,7 @@
 - `cuts.ranked_tail_in_time_order` / `is_non_selection` / `choose_problem`: an answer is "not chosen" when it keeps more than `non_selection_factor` (2.5) times the target or maximum, or when its distinct ranks follow video order over `rank_tail_min` (6) parts while the total is over the asked amount plus the band. Tied ranks are not a judgement and never count.
 - One-pass, reduce and map excerpts re-ask once with "choose about N s (M min) ... rank only the parts you keep". If trimming is still needed, `spread_select` splits the video into windows of half `max_skip_s` (600) and trims inside each window by rank, so no stretch the trim removes exceeds `max_skip_s` (a gap the model itself left stays). Used by `select_for_target` and `trim_to_cap` for non-selection answers only; normal answers trim as before.
 - Tests: `tests/test_cuts_rank_trim.py` (a recorded answer shaped like the half cut, no real model; detection, spread, the re-ask once, a normal answer asked once).
+
 ## 2026-11-27 (UTB-319, review r2 fixes for UTB-295)
 
 - Worker safety on secret rotation: `_bind_user` in `src/utubot/captions/jobs.py` now runs inside `run_one`'s `try` (with
@@ -236,6 +264,7 @@
 
 - `[speech] long_record_s` (120) is announced as `speech_long_s` in `GET /v1/me` for the TV's describe-a-cut recording. `SpeechService.transcribe` splits a 16-bit PCM WAV longer than `[speech] chunk_s` (45) at the quietest 100 ms window in the last 5 s of each piece, transcribes the pieces one after the other and joins the text with spaces; other formats go through whole as before. `max_upload_bytes` default 8 MiB.
 - Tests in `tests/test_speech.py`; `docs/server.md`, `ai/CONTRACT.md`, `config.example.toml` updated.
+
 ## 2026-11-29 (own cuts: one entry per described cut, rename, build several, #379 part 2)
 
 - `GET /v1/own-cuts[?video_id=]`: without a video, one entry per description with its newest request; with a video, `cuts` (tried on it, with the state there) and `elsewhere` (descriptions of other titles that can be used on it). Entries carry name, prompt, state, request id, kept seconds, part count and the cut. `PUT /v1/own-cuts/{key}` renames (empty returns to the name from the first five words, table `cut_names`). `POST /v1/videos/{id}/own-cuts` `{keys}` queues several descriptions on a video; each keeps its own request, an identical active one is returned as it is, a refusal (queue cap) is reported per key.
@@ -248,4 +277,3 @@
 - `films.normalize_release_key` (NFC, runs of an explicit whitespace set to one space, trim, lone surrogate to U+FFFD) is now the key every film id and stored `release_key` uses; the TV does the same. Shared vectors: `ai/film_id_vectors.json` (`tests/test_film_id_vectors.py`; `UtubotFilmIdVectorsTest` on the TV).
 - `check_film_meta` accepts the canonical id and the ids older builds derived (`legacy_film_video_ids`: key stripped, key raw), and returns the id to use: a release whose facts are stored under an old id keeps it, so its cuts stay reachable (lookup by source key + release key through the stored facts). A refused id answers `... (got X, expected Y)`.
 - Known gap: `PUT /v1/videos/{id}/cut-choice` has no film facts, so for a release stored under an old id whose key has inner odd whitespace the choice is saved under the canonical id.
-
