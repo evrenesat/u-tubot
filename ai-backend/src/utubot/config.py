@@ -567,11 +567,8 @@ class ScreensConfig(BaseModel):
     frame_max_concurrent: int = Field(2, ge=1)
     # one frame (download, lookup and grab together) is given up after this long
     frame_total_timeout_s: float = Field(180.0, gt=0)
-    # downloaded film heads kept on disk (under the data dir) for later positions: at most this many files and bytes
-    frame_film_cache_files: int = Field(4, ge=1)
-    frame_film_cache_bytes: int = Field(1024**3, ge=1024)
-    # a film frame is grabbed from the first this many bytes of the stream, downloaded to a scratch file
-    frame_film_max_bytes: int = Field(256 * 1024**2, ge=1024)
+    # a frame is one JPEG; a larger output is refused (a film's ffmpeg seeks ranges, it never downloads the film)
+    frame_max_bytes: int = Field(8 * 1024**2, ge=1024)
     # an ask fails past this; every ask left `working` is queued again when the server starts
     ask_timeout_s: float = Field(300.0, gt=0)
     ask_workers: int = Field(1, ge=1)

@@ -1539,13 +1539,17 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
 - `GET /v1/me/screen/frame?device=` -> a JPEG of what is on screen, `Cache-Control: max-age=5`:
   - `player` with a `video_id`: the stream address through yt-dlp (`YoutubeGate.run`, class `media`, paced like every YouTube request),
     one frame at `position_s` rounded down to 5 s, scaled to `[screens] frame_width` (1280) px by ffmpeg.
-  - `film` with a `stream_url`: the first `[screens] frame_film_max_bytes` (256 MiB) of that address are downloaded to a scratch file
-    with the film download's guarded client (host rule `[cuts.watched] film_stream_hosts`, the public-address rule otherwise; the
-    address is pinned and every redirect hop is checked) and ffmpeg reads only that local file. A playlist (HLS or DASH, by path,
-    content type or first bytes) is refused (404). Only the first `frame_film_max_bytes` of the stream are read, so a position beyond
-    that (or an MP4 with its index at the end) returns 404. The head is kept on disk per address (`frame_film_cache_files` 4,
-    `frame_film_cache_bytes` 1 GiB, least recently used evicted) and one frame is given up after `frame_total_timeout_s` (180 s).
-    ffmpeg opens it with `-protocol_whitelist file -format_whitelist mov,matroska,mpegts,avi`; a YouTube stream gets no `file` protocol.
+  - `film` with a `stream_url`: one frame at `position_s` rounded down to 5 s, taken by ffmpeg that SEEKS the film over HTTP range
+    requests and never downloads it. The server starts a loopback proxy (`FilmSeekProxy`, `127.0.0.1`, a random path per grab);
+    ffmpeg reads `-ss <position>` from it. Each range ffmpeg asks for is one request of the film download's guarded client (the
+    address pinned, every redirect hop checked, the host rule `[cuts.watched] film_stream_hosts`, the public-address rule otherwise).
+    The proxy forwards only the range ffmpeg asked for (`206`); an origin that ignores the range (`200`) is refused, so a seek never
+    silently reads from byte 0. A playlist (HLS or DASH, by path, content type) is refused (404). ffmpeg gets
+    `-protocol_whitelist http,tcp -format_whitelist mov,matroska,mpegts,avi`, so it can open nothing but the proxy. The JPEG is capped at
+    `[screens] frame_max_bytes` (8 MiB). The frame is cached per film (its `film.id`, or the address when the id is missing, so a
+    re-signed address of the same film shares it) and 5 s bucket. One frame is given up after `frame_total_timeout_s` (180 s).
+    A seek that fails, a missing ffmpeg, a refused origin or a frame over the cap: 404 `the frame could not be grabbed`; the research
+    vision step then says `No picture of the screen is available`.
   - any other screen with a `focused.video_id`: that card's YouTube thumbnail.
   - anything else, or a frame that cannot be grabbed: 404 with a fixed reason. Offline: 404.
   Frames are cached by source and position bucket, least recently used first, in at most `frame_cache_mb` (64) MB; a hit runs no
