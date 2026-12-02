@@ -19,6 +19,9 @@ const val DEFAULT_PROMPT_TIMEOUT_S = 15
 const val MIN_PROMPT_TIMEOUT_S = 5
 const val MAX_PROMPT_TIMEOUT_S = 60
 
+const val DEFAULT_KEEP_LISTENING_S = 8
+const val MAX_KEEP_LISTENING_S = 30
+
 private const val LEGACY_KEY_SUFFIX = "_access_key"
 
 /** Wait after the app's own audio ends before the wake word listens again, so the tail of its voice is not scored. */
@@ -54,6 +57,7 @@ data class VoiceSettings(
     val themeMode: ThemeMode = ThemeMode.Auto,
     val micSource: MicSource = MicSource.VoiceRecognition,
     val inputGain: Float = DEFAULT_INPUT_GAIN,
+    val keepListeningS: Int = DEFAULT_KEEP_LISTENING_S,
 ) {
     val wakeWordConfigured: Boolean get() = wakeWordEnabled
 }
@@ -61,6 +65,9 @@ data class VoiceSettings(
 fun clampTimeout(seconds: Int): Int = seconds.coerceIn(MIN_PROMPT_TIMEOUT_S, MAX_PROMPT_TIMEOUT_S)
 
 fun clampInputGain(gain: Float): Float = gain.coerceIn(MIN_INPUT_GAIN, MAX_INPUT_GAIN)
+
+/** Seconds the phone listens for a follow-up after a spoken answer; 0 turns the window off. */
+fun clampKeepListening(seconds: Int): Int = seconds.coerceIn(0, MAX_KEEP_LISTENING_S)
 
 /** Applies the settings the running detector reads; a null detector (not loaded yet, or wake word off) takes them later. */
 fun applyVoiceSettings(detector: OpenWakeWordDetector?, value: VoiceSettings) =
@@ -82,6 +89,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
     private val theme = stringPreferencesKey("theme_mode")
     private val sourceKey = stringPreferencesKey("mic_source")
     private val gain = floatPreferencesKey("input_gain")
+    private val keepListening = intPreferencesKey("keep_listening_s")
 
     val settings: Flow<VoiceSettings> = store.data.map { prefs ->
         val defaults = VoiceSettings()
@@ -93,6 +101,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             themeMode = ThemeMode.fromParam(prefs[theme]),
             micSource = MicSource.fromParam(prefs[sourceKey]),
             inputGain = clampInputGain(prefs[gain] ?: defaults.inputGain),
+            keepListeningS = clampKeepListening(prefs[keepListening] ?: defaults.keepListeningS),
         )
     }
 
@@ -119,6 +128,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             it[theme] = value.themeMode.param
             it[sourceKey] = value.micSource.name
             it[gain] = clampInputGain(value.inputGain)
+            it[keepListening] = clampKeepListening(value.keepListeningS)
         }
     }
 }

@@ -67,6 +67,19 @@ export function cancelVoice() {
   if (n && typeof n.cancelVoice === "function") n.cancelVoice();
 }
 
+// Tells the shell which answer the page shows (its research id, or null), so a spoken follow-up in the window after an answer
+// is asked as that answer's follow-up. Older shells lack it.
+export function answerOpen(id) {
+  const n = native();
+  if (n && typeof n.answerOpen === "function") {
+    try {
+      n.answerOpen(id || null);
+    } catch {
+      // the follow-up window is a help, never a reason to fail the page
+    }
+  }
+}
+
 // Tells the shell when the page's own audio runs, so its voice loop never records the phone talking.
 // An older shell has no such calls; the page then relies on its own state alone.
 function tellPlayback(playing) {
@@ -144,13 +157,22 @@ export function install(handlers) {
     stopPlayback() {
       if (live && live.stopPlayback) live.stopPlayback();
     },
+    // A spoken follow-up from the shell's window after an answer: `parentId` is the answer it follows.
+    followUp(text, parentId) {
+      const args = [String(text || ""), String(parentId || "")];
+      if (live && live.followUp) live.followUp(...args);
+      else waiting.push(["followUp", ...args]);
+    },
     pendingVoice: null,
     pendingDuck: null,
     ready() {
       live = handlers;
       if (api.pendingVoice) live.voice(api.pendingVoice);
       if (api.pendingDuck !== null && live.duck) live.duck(api.pendingDuck);
-      for (const args of waiting.splice(0)) live.ask(...args);
+      for (const args of waiting.splice(0)) {
+        if (args[0] === "followUp") live.followUp(args[1], args[2]);
+        else live.ask(...args);
+      }
     },
   };
   window.utubotPhone = api;

@@ -1,7 +1,7 @@
 import { ApiError, api, loadSession } from "../api.js";
 import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
-import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, wakePhrase } from "./bridge.js";
+import { answerOpen, cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, wakePhrase } from "./bridge.js";
 import { createFollowUp } from "./followup.js";
 import { aboutLine, createOnsetTracker } from "./onset.js";
 import { galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
@@ -681,9 +681,16 @@ function renderFollowUp(cur) {
   return h("section", { class: "followup" }, h("h2", { text: "Ask a follow-up" }), h("div", { class: "compose" }, field, mic ? mic.mic : null, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
 }
 
+let reportedAnswer = null;
+
 function renderStage() {
   drawStage();
   refreshVoice();
+  const open = openAnswerId();
+  if (open !== reportedAnswer) {
+    reportedAnswer = open;
+    answerOpen(open);
+  }
 }
 
 function drawStage() {
@@ -858,7 +865,14 @@ async function start() {
   buildAskbar();
   renderStrip();
   renderStage();
-  const bridge = install({ ask: (text, mode, meta) => ask(text, mode, true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck });
+  const bridge = install({
+    ask: (text, mode, meta) => ask(text, mode, true, followUp.take(openAnswerId()), meta),
+    followUp: (text, parentId) => ask(text, modeToSend(app.toggle, text), true, parentId && parentId === openAnswerId() ? parentId : null),
+    voice: setVoice,
+    level: setLevel,
+    stopPlayback: silenceAll,
+    duck: setDuck,
+  });
   if (hasVoice()) setVoice(currentVoiceState());
   let signedIn = false;
   try {

@@ -119,6 +119,9 @@ class VoiceService : Service() {
             wakePhrase = detector?.meta?.phrase.orEmpty(),
             onTriggerAudio = triggerClipSink(),
             onDuck = { VoiceHub.duckPage?.invoke(it) },
+            keepListeningS = { settings.keepListeningS },
+            followUpParent = { VoiceHub.openAnswer },
+            onFollowUp = VoiceHub::followUp,
         )
         loop = voice
         VoiceHub.loop = voice

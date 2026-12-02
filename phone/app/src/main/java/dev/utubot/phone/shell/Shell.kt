@@ -18,6 +18,7 @@ private const val LINE_SEPARATOR = " "
 private const val PARAGRAPH_SEPARATOR = " "
 
 const val THEME_QUERY = "theme"
+private const val MAX_ANSWER_ID = 64
 
 fun phoneUrl(server: HttpUrl, theme: ThemeMode = ThemeMode.Auto): HttpUrl =
     server.newBuilder().addPathSegments(PHONE_PATH).addQueryParameter(THEME_QUERY, theme.param).build()
@@ -47,6 +48,10 @@ fun duckScript(on: Boolean): String =
 
 const val STOP_PLAYBACK_SCRIPT = "window.utubotPhone && window.utubotPhone.stopPlayback && window.utubotPhone.stopPlayback()"
 
+/** A spoken follow-up for the page: it asks the answer it follows only while that answer is still open there. */
+fun followUpScript(text: String, parentId: String): String =
+    "window.utubotPhone && window.utubotPhone.followUp && window.utubotPhone.followUp(${jsString(text)}, ${jsString(parentId)})"
+
 fun voiceStateName(state: VoiceState): String = state.name.lowercase()
 
 /** Hands native voice events to the page. [run] must evaluate on the WebView's main thread. */
@@ -56,6 +61,10 @@ class PagePort(private val run: (String) -> Unit) {
 
     fun transcript(text: String) {
         if (text.isNotBlank()) run(askScript(text.trim()))
+    }
+
+    fun followUp(text: String, parentId: String) {
+        if (text.isNotBlank()) run(followUpScript(text.trim(), parentId))
     }
 
     fun voiceState(state: VoiceState) {
@@ -95,6 +104,7 @@ class NativeBridge(
     private val phrase: () -> String = { "" },
     private val onSpoke: (String) -> Unit = { },
     private val onCancelVoice: () -> Unit = { },
+    private val onAnswerOpen: (String?) -> Unit = { },
 ) {
     @Volatile private var speaking: Job? = null
     private val generation = java.util.concurrent.atomic.AtomicInteger()
@@ -157,6 +167,12 @@ class NativeBridge(
     /** The phrase that wakes the phone ("hey jarvis"), or an empty text when no wake word is active. */
     @android.webkit.JavascriptInterface
     fun wakePhrase(): String = if (trusted()) phrase() else ""
+
+    /** The research id of the answer the page shows, or null when it shows no answer (the follow-up window needs it). */
+    @android.webkit.JavascriptInterface
+    fun answerOpen(id: String?) {
+        if (trusted()) onAnswerOpen(id?.takeIf { it.isNotBlank() && it.length <= MAX_ANSWER_ID })
+    }
 
     @android.webkit.JavascriptInterface
     fun voiceState(): String = if (trusted()) voiceStateName(state()) else ""
