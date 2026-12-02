@@ -1,10 +1,10 @@
-# Wake word "R2T4" without Picovoice: owner plan
+# Open-source wake word for the phone: owner plan
 
-1. The phone will answer to "R2T4" with our own small model. No account, no key, no fee. It runs on the phone, offline.
-2. The Picovoice key field goes away once the new one works. The mic button keeps working the whole time.
-3. We train the model on computer-made voices plus lots of TV, film and YouTube-style speech, so the TV should not wake it. We do the training on the Mac Studio, not on p100.
-4. What you do (optional, but it helps): say "R2T4" about 20 times into the phone in the app, a few near, a few from the sofa, some with the TV on. We first use them only to test the model; later they can make it fit your voice better.
-5. What you do (needed once): leave the phone on the sofa listening for about 3 hours while the TV plays your usual shows. We use that recording to count false triggers.
-6. You test the first build for a day. If it wakes up too often or too rarely, you move one Sensitivity slider.
-7. If this model fails our test (more than 1 false trigger per 2 hours of TV, or it misses more than 1 in 4 of your clips with the TV on), we switch to the fallback engine (sherpa-onnx) and tell you.
-8. It is done when: it hears you from the sofa with the TV on, it has at most 1 false trigger per 2 hours of TV, the battery cost is small, and Picovoice is gone from the app.
+1. The first new build has no Picovoice code, no key field and no account. The phone listens with an open-source model that runs on the phone, offline.
+2. It starts with the ready-made word "hey jarvis", so the new engine is proven before we train anything.
+3. After that, one command trains any word you choose (it does not have to be R2T4). It builds fake voices, TV-like noise and look-alike words, and refuses to finish if the false-trigger test fails.
+4. The server hands the new word to the phone. No reinstall, and the old word keeps working if the download fails.
+5. You record nothing. Optional, once: say the new word about 10 times so we get a real-voice number.
+6. You use the build for a day. The app counts how often it woke up wrongly (a prompt cancelled or empty). A Sensitivity slider is there if it needs tuning.
+7. If the model fails the test, we switch to the fallback engine (sherpa-onnx) and tell you.
+8. Done when: Picovoice is gone, the word works from the sofa with the TV on, at most 1 wrong wake-up per 2 hours, and the battery cost is small.
