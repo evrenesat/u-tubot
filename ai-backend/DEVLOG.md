@@ -6,6 +6,10 @@
 - Tests: `tests/test_screens_exact_frame.py` (ffmpeg colour-bar clip made in the test, read through a range server: 3.2 s shows second 3, the rounded path shows 0), `tests/test_research_frames.py` (no-picture answer, repair, prune with a fake clock).
 - Contract ("Screen state, frame and asks", "Film frames at the exact onset") and `docs/server.md` updated.
 
+## 2026-12-02 (UTB-750: phone feed route)
+
+- `GET /app/phone.json`: the phone's update feed next to the APK, public, `Cache-Control: no-cache`. `load_phone_feed` validates it on every read (package, versionCode, file name, sha256, size); anything else answers 404 with no details. Tests: `tests/test_app_phone_feed.py`; the route is listed as public in `tests/test_webui.py`.
+
 ## 2026-12-02 (UTB-676: film frames at the playback position)
 
 - A film frame is seeked, never downloaded: ffmpeg reads the film through `FilmSeekProxy` (a loopback range server) and each range is one

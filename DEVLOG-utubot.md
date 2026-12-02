@@ -1,3 +1,13 @@
+## 2026-12-02 (UTB-750: phone updates itself)
+
+- Server: `GET /app/phone.json` serves the phone's feed (public, `no-cache`), validated on every read; a bad or missing feed is a plain 404. The feed route is listed as public in `tests/test_webui.py`.
+- Phone: `update/` package. `UpdateFeed` validates the feed, `UpdateChecker` fetches it, `UpdateDownloader` downloads into `cacheDir/updates/` and checks size and sha256 before use, `UpdateInstaller` installs through a `PackageInstaller` session (unattended on Android 12+).
+- Schedule: WorkManager every 6 h (Wi-Fi only by setting) plus one check 60 s after start; "Check now" runs at once. Auto install waits for an idle voice loop and 30 s in background, retries in 10 min. Manual mode: one notification per version, tap installs.
+- Settings: "App updates" block (versions, last check, state, two toggles, Check now, install permission). Install results show there, never spoken.
+- Tests: `UpdateFeedTest`, `UpdatePolicyTest`, `UpdateDownloaderTest` (18). Full phone suite 195 tests, 0 failures. Backend: `test_app_phone_feed.py` (6).
+- Not verified on a device: the real install of a newer build, the unattended install path and the install permission page.
+- Parity: not applicable (phone only).
+
 ## 2026-12-02 (TV: friendly message for no_speech)
 
 - TV: `UtubotClient.speech` maps the `422 {"error":"no_speech"}` answer to the empty-recording message (`UtubotSpeechInput.ERROR_EMPTY`), so the toast and the cut sheet no longer show the raw code. 4xx is not retried; the cut sheet's error state keeps its "Record again" action.
