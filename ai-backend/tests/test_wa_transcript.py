@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from tests.wa_helpers import VIDEO, captions, cfg, stage, talk  # noqa: F401
 from utubot.transcript_source import STATE_TRANSCRIBING
 
@@ -39,3 +41,18 @@ async def test_a_session_with_captions_from_youtube_stores_them_once(env, stage)
         env.svc.db.one("SELECT source FROM transcript_requests WHERE video_id=?", [VIDEO])["source"]
         == "captions"
     )
+
+
+async def test_speech_to_text_gives_timed_lines_without_any_user_step(env, stage):
+    env.fetcher.text = None
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    for _ in range(40):
+        await stage.play(stage.current + 5)
+        found = env.svc.transcripts.cached(VIDEO)
+        if found is not None and found.segments:
+            break
+        await asyncio.sleep(0.05)
+    found = env.svc.transcripts.cached(VIDEO)
+    assert found is not None and found.source == "asr" and found.segments
+    assert env.fetcher.calls == [VIDEO]
