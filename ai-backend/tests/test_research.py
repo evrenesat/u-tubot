@@ -1681,6 +1681,23 @@ def test_a_bad_opening_is_a_problem_that_triggers_the_repair():
     assert ok is not None and problems == []
 
 
+def test_a_citation_without_any_source_is_rejected():
+    doc = {
+        "spoken": "s",
+        "blocks": [{"type": "text", "markdown": "He holds a cup [1]."}],
+        "document": PLAIN_DOC,
+    }
+    answer, problems = validate_answer(doc, ResearchConfig(), Found(), "what is he holding")
+    assert answer is None and problems == ["citations need sources; remove the [n] markers"]
+    ok, problems = validate_answer(
+        {**doc, "blocks": [{"type": "text", "markdown": "He holds a cup."}]},
+        ResearchConfig(),
+        Found(),
+        "what is he holding",
+    )
+    assert ok is not None and problems == []
+
+
 def test_a_writer_that_cites_nothing_needs_no_links_block():
     found = _found()
     ok, problems = validate_answer(
@@ -1923,6 +1940,12 @@ async def test_a_planner_with_malformed_json_on_a_screen_question_searches_nothi
     texts = [s["text"] for s in view["steps"] if s["kind"] == "search"]
     assert texts == [research.SEARCH_PLAN_FAILED_TEXT]
     assert not [u for u in world.requests if "/search" in u]
+
+
+def test_changing_the_rules_version_changes_the_prompt_version(monkeypatch):
+    before = research.prompt_version()
+    monkeypatch.setattr(research, "RULES_VERSION", research.RULES_VERSION + 1)
+    assert research.prompt_version() != before
 
 
 def test_changing_a_prompt_constant_changes_the_prompt_version(monkeypatch):

@@ -637,6 +637,9 @@ def _names_for(state: dict[str, Any], question: str) -> tuple[str, ...]:
     return tuple(found)
 
 
+# Bump when opening_problem or validate_answer change, so answers checked by the old rules are not reused.
+RULES_VERSION = 1
+
 PROMPT_PARTS = (
     "PLAN_SYSTEM",
     "VISION_SYSTEM",
@@ -650,6 +653,7 @@ PROMPT_PARTS = (
     "OPENING_PROBLEM",
     "VISUAL_RE",
     "NO_SUBJECT_WORDS",
+    "RULES_VERSION",
 )
 
 
@@ -663,7 +667,7 @@ def prompt_version() -> str:
         elif isinstance(value, frozenset):
             parts.append(repr(sorted(value)))
         else:
-            parts.append(value)
+            parts.append(str(value))
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:12]
 
 
@@ -716,6 +720,8 @@ def validate_answer(
             problems.append("cite the sources in the text as [n]")
     elif found.sources and (cited or _cites(doc.get(DOCUMENT_KEY))):
         problems.append("add a links block with the sources you used and cite them as [n]")
+    elif cited:
+        problems.append("citations need sources; remove the [n] markers")
     spoken = _text(doc.get("spoken"), cfg.spoken_max_chars)
     if spoken is None:
         first = next((b["markdown"] for b in blocks if b["type"] == "text"), "")

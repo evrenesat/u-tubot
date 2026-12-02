@@ -5,6 +5,7 @@
 - Quick vision timeout: a step `The picture took too long to describe` when the frame was stored; the frame is kept.
 - Planner: the ValueError and wrong-key paths apply the screen rule as the LLM-failure path does.
 - `PROMPT_VERSION` is a hash of the prompt constants, the validator rules and the visual rule (12 hex), so it changes by itself.
+- `RULES_VERSION` (1) is in `PROMPT_PARTS`: bump it when `opening_problem` or `validate_answer` change. A citation with no sources to cite is rejected.
 - Docs: the DEVLOG line on vision, `docs/server.md` (quick vision timeout, planner, vision rule).
 - Tests: title and naming questions, whole-word names, Home, second-attempt opening, slow vision model, planner fallbacks, prompt hash, transcript no-frame step.
 - Replaces PR #450 (same branch lineage, UTB-679).

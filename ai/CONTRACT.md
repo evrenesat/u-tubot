@@ -1629,7 +1629,7 @@ All routes take a user token or browser session (a state-changing call from a se
   call names the problems; a second failure gives a single text block (tags stripped) plus the sources. Each stage appends a step.
 - Durable: the task row is written before any work, `working` tasks are queued again at start, finished ones are deleted after `keep_days`
   (7). Cache: a finished task of the same user with the same (normalized question, video or film and `position_bucket_s` (30 s) bucket, mode) answers
-  within `cache_ttl_s` (1 h) without any model call (`cached: true`). The key includes `PROMPT_VERSION` (a hash of the prompt constants and validator rules, 12 hex), so answers of an older prompt are not reused.
+  within `cache_ttl_s` (1 h) without any model call (`cached: true`). The key includes `PROMPT_VERSION` (a hash of the prompt constants, `RULES_VERSION` and the validator rules, 12 hex), so answers of an older prompt are not reused. Bump `RULES_VERSION` in `research.py` whenever `opening_problem` or `validate_answer` change.
 - Tables `research_tasks`, `research_steps`, `research_urls` (additive, `db.py`). Clients: the phone page `/phone/` (static, sends `Origin`-checked
   session calls); the TV app has no UI for it (it is a phone feature); the extension row is `phone-research` in the parity matrix.
 - Page bridge for the native shell (all optional): `window.UtubotNative` `speak(text)`, `stopSpeaking()`, `startVoice()`, `voiceState()`; the shell
