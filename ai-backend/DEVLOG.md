@@ -1,8 +1,3 @@
-## 2026-12-02 (TV: friendly message for no_speech)
-
-- TV: `UtubotClient.speech` maps the `422 {"error":"no_speech"}` answer to the empty-recording message (`UtubotSpeechInput.ERROR_EMPTY`), so the toast and the cut sheet no longer show the raw code. 4xx is not retried; the cut sheet's error state keeps its "Record again" action.
-- Tests: `UtubotSpeechClientTest` (mapping, single call), `UtubotSpeechInputTest` (listener gets the friendly text). No backend code changed here.
-
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
