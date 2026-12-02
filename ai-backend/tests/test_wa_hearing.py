@@ -134,27 +134,37 @@ async def test_a_quiet_gap_within_the_wait_is_used_before_no_gap_mode_applies(en
     assert remarks and all(i["drop_reason"] != "no_gap_text" for i in remarks)
     assert [i["state"] for i in remarks] == ["released"]
     row = stage.env.svc.db.one(
-        "SELECT speak_at_position FROM utterances WHERE id=?", [remarks[0]["id"]]
+        "SELECT speak_at_position, position_s FROM utterances WHERE id=?", [remarks[0]["id"]]
     )
     speak_at = row["speak_at_position"]
+    assert speak_at > row["position_s"]
     assert not any(s < speak_at < e for s, e, _ in talk(0, 80, step=6, length=2))
 
 
 async def test_the_reload_notice_expires_after_the_configured_time_and_the_page_is_told(env, stage):
-    captions(env, VIDEO, talk(0, 80, step=6, length=2))
     stage.script.replies["decision"] = [HIGH]
     await stage.tv(position=0)
     await stage.start(depth="listen", strategy="live")
     pid = (await env.client.get("/v1/me/personas")).json()["items"][0]["id"]
     await env.client.put(f"/v1/me/personas/{pid}", json={"system_prompt": "Mira, edited again."})
     await stage.play(10)
-    assert stage.session().view()["persona"]["notice"]
-    before = stage.session().d.changed
-    calls = []
-    stage.session().d.changed = lambda: calls.append(1) or before()
-    await stage.play(10 + env.svc.watchalong.cfg.watchalong.reload_notice_s + 10)
-    assert stage.session().view()["persona"]["notice"] is None
-    assert calls
+    session = stage.session()
+    assert session.view()["persona"]["notice"]
+    reload_notice_s = env.svc.watchalong.cfg.watchalong.reload_notice_s
+    calls: list[float] = []
+    before = session.d.changed
+
+    def recording() -> None:
+        calls.append(stage.clock())
+        before()
+
+    session.d.changed = recording
+    await stage.play(10 + reload_notice_s - 10)
+    assert session.view()["persona"]["notice"]
+    assert calls == []
+    await stage.play(10 + reload_notice_s + 10)
+    assert session.view()["persona"]["notice"] is None
+    assert len(calls) == 1
 
 
 async def test_a_transcript_line_the_viewer_has_lived_through_reaches_the_prompt(env, stage):

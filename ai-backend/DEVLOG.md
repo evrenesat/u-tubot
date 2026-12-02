@@ -7,6 +7,11 @@
 - Drop texts: `held back: below your talkativeness`, `dropped: late`, `dropped: you asked for quiet`, `shown as text: no quiet gap in the dialogue`.
 - Fixes from review of PR 465: the blocked text was an epoch as a clock; `heard` now has its own waiting text when captions exist without a spoken line yet; the placement assertions (speak at the playhead, not over a line) are back; `transcript` rows count as prompt context.
 
+## 2026-12-02 (UTB-725: test fixes on PR 476)
+
+- Tests only: the quiet-gap placement test asserts the remark is placed after the playhead (`speak_at > position_s`); it fails when `find_gap` is stubbed to None.
+- The reload notice test runs without captions and asserts one `changed()` call at the expiry tick and none before; it fails when the expiry call is removed.
+
 ## 2026-12-02 (UTB-723: review fixes on PR 464, phone wake word diagnostics)
 
 - Phone: the Settings window starts at its first tick; the log line reads the live detector gain; the mic source reset is its own write (a failed write is logged, the listening goes on); "Back" replaces "Back without saving" (the sliders save as they move).
