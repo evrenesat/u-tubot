@@ -7,9 +7,12 @@ the range of the position it was given, and writes what came back as the frame. 
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
+import shutil
 import stat
+import subprocess
 import sys
 import textwrap
 import threading
@@ -193,6 +196,48 @@ async def test_the_proxy_never_downloads_the_whole_film(env, fake_ffmpeg):
         assert (await film_frame(env)).status_code == 200
     assert origin.ranges and all(r.startswith("bytes=") for r in origin.ranges)
     assert all(int(r.split("-")[1]) - int(r[6:].split("-")[0]) < FRAME_SIZE for r in origin.ranges)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+async def test_a_real_ffmpeg_frame_is_grabbed_at_its_position_through_the_film_path(env, tmp_path):
+    from PIL import Image
+
+    clip = tmp_path / "clip.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=160x90:r=10:d=5",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=160x90:r=10:d=5",
+            "-filter_complex",
+            "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+            "-map",
+            "[v]",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(clip),
+        ],
+        check=True,
+        timeout=120,
+    )
+    _, client = await tv(env)
+    allow(env)
+    with RangeServer(clip.read_bytes()) as origin:
+        await client.post("/v1/device/screen", json=film_state(origin.url, position=7))
+        resp = await film_frame(env)
+    assert resp.status_code == 200
+    image = Image.open(io.BytesIO(resp.content)).convert("RGB")
+    red, _, blue = image.resize((1, 1)).getpixel((0, 0))
+    assert blue > 150 and red < 100
 
 
 def test_the_old_film_head_cache_is_removed_once_at_start(env, cfg):
