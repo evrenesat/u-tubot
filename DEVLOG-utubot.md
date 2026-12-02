@@ -1,3 +1,10 @@
+## 2026-12-02 (plan: research answers from the video's own context)
+
+- Plan only, no code: `ai/RESEARCH_CONTEXT_PLAN.md` (owner part, then the agent plan). Cause of the owner's report (a focused card and "Just summarize" gave a thumbnail description and a news article): the TV sends only a card's id, title and thumbnail, and research has no step that opens the video; a focused card always triggered vision in Accurate mode and the planner could only search the title.
+- Design: subject and intent first, then a context pack (ranked, budgeted facts with their source: TV card, `video_meta`, YouTube metadata, transcript, subscribed flag, web) for the planner and the writer; "summarize" reads the video's transcript; vision only for visual questions; creator statements only from retrieved facts; a style guide for speech; an evaluation set of 11 cases with a runner for the local models.
+- Phases: 1 server reads the focused video (fixes the report without a TV release), 2 TV card fields, 3 evaluation, 4 creator facts, 5 `spoken_detail` (UTB-682), 6 other subjects, 7 YouTube-limited fallbacks, 8 one pack for screen asks, watch-along and UTB-683.
+- Dependencies: `ai/MCP_CONFIG_PLAN.md` is not on `origin`; the plan uses `ai/settings/schema.json`. Four owner decisions are listed at the end of the plan.
+
 ## 2026-12-02 (F1a: the TV reports timing; answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
