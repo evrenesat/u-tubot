@@ -233,5 +233,5 @@
 
 - `src/utubot/contextpack.py`: `Subject`, `Fact`, `Pack`, `subject_of` (player, film, card on browse/channel/search, menu, none), `intent_of` (patterns only, English and Turkish),
   `build(db, user, state, intent, ...)` from the snapshot, `video_meta` and the user's `user_subscriptions` flag, `render(pack, audience)`. Not wired into research yet (item 1.4).
-- Owner's case: the focused card with its stored meta renders a creator line and no `Focused card:` line (`tests/test_contextpack.py`, 60 tests).
+- Owner's case: the focused card with its stored meta renders a creator line and no `Focused card:` line (`tests/test_contextpack.py`, 61 tests).
 - Contract addendum in `ai/CONTRACT.md`; tunables `pack_identity_max_chars` and `pack_others_max_chars` documented in `config.example.toml`.
