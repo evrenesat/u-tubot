@@ -1362,6 +1362,7 @@ the prompt-default calls. `auto_transcribe` is `off`, `on_dwell` or `on_open`; t
 (the page still shows the answer, and the page's native fallback stays silent); `brief` is one sentence; `normal` up to three; `full` reads
 the whole answer document in segments up to `[research] tts_full_max_chars`. A cue in the question ("be brief", "tell me more") overrides it for
 that question only, with the same rule as the speed cue. The page's "Hear" select writes it; `readAloud` in the native app stays a separate switch.
+Clients: phone page and the native phone app (the `readAloud` switch); the browser extension has no phone app, microphone or TV screen, so it does not speak answers.
 
 `PUT /v1/me/settings` (admins: `PUT /v1/users/{name}/settings`) takes a partial document and returns the new one:
 
