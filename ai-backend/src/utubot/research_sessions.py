@@ -108,17 +108,25 @@ class SessionStore:
                 )
                 done += 1
 
-    def page(self, user: str, limit: int, before: str | None) -> dict[str, Any]:
+    def page(
+        self, user: str, limit: int, before: str | None, query: str | None = None
+    ) -> dict[str, Any]:
         """Newest-updated sessions first; `next` is the `before` value of the following page (None at the end)."""
-        items = self.listing(user, limit, before)
+        items = self.listing(user, limit, before, query)
         last = items[-1] if len(items) >= limit else None
         return {
             "items": items,
             "next": f"{last['updated_at']!r}_{last['id']}" if last else None,
         }
 
-    def listing(self, user: str, limit: int, before: str | None = None) -> list[dict[str, Any]]:
+    def listing(
+        self, user: str, limit: int, before: str | None = None, query: str | None = None
+    ) -> list[dict[str, Any]]:
         stamp: float | None = None
+        needle = None
+        if query and query.strip():
+            escaped = query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            needle = f"%{escaped}%"
         last_id = 0
         if before:
             raw_stamp, _, raw_id = before.rpartition("_")
@@ -128,10 +136,26 @@ class SessionStore:
             " (SELECT COUNT(*) FROM research_tasks t WHERE t.session_id=s.id) AS n,"
             " (SELECT question FROM research_tasks t WHERE t.session_id=s.id ORDER BY t.id DESC LIMIT 1) AS last_q"
             " FROM research_sessions s WHERE s.user=? AND (? IS NULL OR s.updated_at<? OR (s.updated_at=? AND s.id<?))"
+            " AND (? IS NULL OR EXISTS (SELECT 1 FROM research_tasks q WHERE q.session_id=s.id AND q.question LIKE ? ESCAPE '\\'))"
             " ORDER BY s.updated_at DESC, s.id DESC LIMIT ?",
-            [user, stamp, stamp, stamp, last_id, min(limit, SESSIONS_LIMIT_MAX)],
+            [user, stamp, stamp, stamp, last_id, needle, needle, min(limit, SESSIONS_LIMIT_MAX)],
         )
         return [_session_view(r, with_count=True) for r in rows]
+
+    def task_rows(self, user: str, session_id: int) -> tuple[Any, list[Any]] | None:
+        """The session row and its task rows (oldest first) for the Markdown export; None when it is not the user's."""
+        row = self.db.one(
+            "SELECT id,subject_kind,subject_id,title,updated_at FROM research_sessions WHERE id=? AND user=?",
+            [session_id, user],
+        )
+        if row is None:
+            return None
+        tasks = self.db.all(
+            "SELECT id,parent_id,question,mode,status,error,answer,created_at,screen FROM research_tasks"
+            " WHERE session_id=? ORDER BY id",
+            [session_id],
+        )
+        return row, tasks
 
     def detail(self, user: str, session_id: int) -> dict[str, Any] | None:
         row = self.db.one(

@@ -59,3 +59,5 @@ ignore = ["B008", "E501"]
 [tool.ruff.lint.per-file-ignores]
 # the watch-along tests import their shared fixtures (`cfg`, `stage`) by name
 "tests/test_wa_*.py" = ["F811", "F401"]
+# the research Markdown tests import the research fixtures (`world`) by name
+"tests/test_research_markdown.py" = ["F811"]
