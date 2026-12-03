@@ -1,3 +1,9 @@
+## 2026-12-03 (UTB-683: research in the web interface and as Markdown)
+
+- Web UI: a Research page (`#/research`) lists the sessions (newest first, paged, searchable by question) and shows each session's entries, sources, steps and video link. Copy as Markdown and Download .md use the session `.md` route.
+- Server: `GET /v1/me/research/{id}.md` and `GET /v1/me/research/sessions/{id}.md` return `text/markdown` (title, question, About line, answer blocks, numbered sources, pictures as links), user-scoped and authenticated.
+- Tests: `test_research_markdown.py` (auth, scoping, each block type, search), `test_webui.py` (page registration), `tests/js/research.test.mjs`. Contract in `ai/CONTRACT.md`, `docs/server.md` ("Research in the web interface").
+
 ## 2026-12-02 (UTB-723: review fixes on PR 464, phone wake word diagnostics)
 
 - Phone: the Settings window starts at its first tick; the log line reads the live detector gain; the mic source reset is its own write (a failed write is logged, the listening goes on); "Back" replaces "Back without saving" (the sliders save as they move).

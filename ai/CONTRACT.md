@@ -1671,6 +1671,14 @@ All routes take a user token or browser session (a state-changing call from a se
   calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
   The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
 
+### Research in the web interface and as Markdown (addendum, 2026-12-03, UTB-683)
+
+- Web UI: a "Research" page (`ai-backend/src/utubot/web/ui/js/pages/research.js`, route `#/research`, nav icon `info`) next to Later. The list is `GET /v1/me/research/sessions` (newest first, `before` paging, `q` matches the question text, wildcards literal). A session opens at `#/research/{id}` and shows every entry in order: question, mode, time, the About line, the answer blocks as the phone shows them, the sources, the steps collapsed, and a link to the video (`youtubeHref`). Nothing is built from strings (no `innerHTML`).
+- Markdown: `GET /v1/me/research/{id}.md` (one entry) and `GET /v1/me/research/sessions/{id}.md` (the whole session), `Content-Type: text/markdown`, `Cache-Control: no-store`, auth required, user-scoped (another user's id is `404`). The text has the title, the question, the About line, the answer text and its links, the sources numbered, and pictures as links. No keys, tokens or internal addresses.
+- The page's "Copy as Markdown" and "Download .md" buttons fetch the session `.md` route; the same text is the download.
+- Clients: the TV has no research page; the browser extension row is not applicable (`ai/BROWSER_EXTENSION_PLAN.md` parity matrix). Phone and web share the same data.
+- Tests: `tests/test_research_markdown.py` (auth, user scoping, each block type), `tests/test_webui.py` (page registered, calls the routes), `tests/js/research.test.mjs`.
+
 ### Phone research: documents, sessions, server speech (addendum, 2026-12-02)
 
 - Write step output: `{"spoken","blocks","document":{"title","subtitle","hero_image","markdown"}}`. `spoken` is 2-4 lively sentences as a friendly

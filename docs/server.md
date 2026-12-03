@@ -819,6 +819,10 @@ follow-ups form a tree), and the spoken answer is made on the server: `[research
 at each use), `tts_timeout_s`, `tts_retry_wait_s`, `tts_sentence_max_chars`, `tts_max_chars`, `tts_enabled`. The MP3 is kept in `<data_dir>/research-speech/`
 and goes with the task after `keep_days`. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
 
+## Research in the web interface
+
+The main web UI has a Research page (nav "Research") with the sessions (one per video, newest first, searchable by question). A session shows every entry: question, mode, time, the About line, the answer, the sources and the steps (collapsed), and links to the video. "Copy as Markdown" and "Download .md" use `GET /v1/me/research/sessions/{id}.md`; one entry is `GET /v1/me/research/{id}.md`. Both are `text/markdown`, need a signed-in user and only show that user's entries. Contract: `ai/CONTRACT.md` ("Research in the web interface and as Markdown").
+
 ## Watch along
 
 Plan: `ai/CONTRACT.md` ("Watch along"). A persona watches a YouTube video with the viewer on the phone page (`/phone/#/w`). Off by default:
