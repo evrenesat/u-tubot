@@ -116,7 +116,14 @@ fun SettingsScreen(
         TextButton(onClick = onForget) { Text("Unpair this phone") }
         Spacer(Modifier.height(8.dp))
         Text("Voice", style = MaterialTheme.typography.titleMedium)
-        ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", wake) { wake = it }
+        ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", wake) {
+            wake = it
+            onSave(currentSettings.copy(wakeWordEnabled = it))
+        }
+        Text(
+            "The wake word listens while the app is running. Open the app once after a restart.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         if (wake) {
             Text("Sensitivity: ${sensitivity.label}", style = MaterialTheme.typography.bodyLarge)
             Slider(
@@ -176,7 +183,7 @@ fun SettingsScreen(
             }
         }
         Text(
-            "A wake word on or off change and a microphone source change apply when listening is started again. (sliders are saved as you move them)",
+            "A microphone source change applies the next time listening starts. (sliders are saved as you move them)",
             style = MaterialTheme.typography.bodySmall,
         )
         OutlinedButton(

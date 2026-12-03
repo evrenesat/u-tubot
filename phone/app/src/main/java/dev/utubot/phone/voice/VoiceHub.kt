@@ -18,6 +18,9 @@ object VoiceHub {
     private val pauseReasons = linkedSetOf<String>()
     private val pausedFlow = MutableStateFlow(false)
 
+    /** True from the voice service's start until it stops (listening for the wake word, or a capture the user started). */
+    @Volatile var serviceRunning = false
+
     /** The running voice loop, while the voice service runs. */
     @Volatile var loop: VoiceLoop? = null
 

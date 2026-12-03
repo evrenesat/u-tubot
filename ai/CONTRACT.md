@@ -1753,6 +1753,18 @@ All routes take a user token or browser session (a state-changing call from a se
   route; this text is never spoken aloud. No status or error text anywhere in the page or shell is passed to `speak` — only the final answer (and a watch-along remark) is.
   Clients: phone only (the browser extension has no microphone loop); not an AI feature of either.
 
+### Phone listening starts by itself (addendum, 2026-12-03, UTB-759)
+
+- The phone listens for the wake word as soon as the app opens (after pairing, with the wake word on and the microphone granted), and again when the app
+  returns to the foreground. `ListeningLauncher.shouldStart(paired, wakeEnabled, micGranted, alreadyRunning)` decides; a second start is ignored. A missing
+  microphone permission is requested at the first open; a denial leaves the wake word off until the next app open (no restart loop).
+- Settings: turning the wake word on starts listening at once, off stops it (after a capture the user started, once that capture ends). The home screen
+  label follows the service state (`Listening` = "Say <phrase> or tap the mic"), never the last tap.
+- A tap never changes the wake state: it starts a capture directly; when the capture ends or is cancelled the loop returns to Listening.
+- The service is sticky, and `onTaskRemoved` restarts it when the wake word is on. There is no boot receiver: Android 14 forbids a microphone service started
+  from boot or the background, so the Settings help reads "The wake word listens while the app is running. Open the app once after a restart."
+- Clients: phone only (the TV has no microphone loop; the extension has no phone app); not an AI feature of either.
+
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
 
 - `GET /v1/films/subtitles?source_key=imdb:tt..[:S1E2]&file_name=<stream file>&size=<bytes>&lang=<viewer language>` -> `{"subtitles":[{"id",

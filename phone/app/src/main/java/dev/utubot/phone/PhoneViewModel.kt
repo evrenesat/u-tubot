@@ -14,8 +14,11 @@ import dev.utubot.phone.qr.readQrFromImage
 import dev.utubot.phone.state.PhoneModel
 import dev.utubot.phone.state.PhoneUi
 import dev.utubot.phone.state.errorLine
+import dev.utubot.phone.voice.ListeningController
+import dev.utubot.phone.voice.ServiceVoiceControl
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceService
+import dev.utubot.phone.voice.microphoneGranted
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.VoiceSettingsStore
 import dev.utubot.phone.voice.VoiceStatus
@@ -49,6 +52,12 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
 
     private var pairJob: Job? = null
 
+    private val listening = ListeningController(ServiceVoiceControl(application))
+    private val micRequest = MutableStateFlow(false)
+
+    /** True while the screen should ask for the microphone (the wake word needs it); the answer comes back through [micAnswered]. */
+    val askMic: StateFlow<Boolean> = micRequest.asStateFlow()
+
     init {
         viewModelScope.launch {
             model.setAsks(askStore.asks.first())
@@ -59,6 +68,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             paired.value = saved
             saved?.let { model.connect(it) }
             loaded.value = true
+            openListening(ask = true)
         }
     }
 
@@ -109,10 +119,11 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         paired.value = value
         model.connect(value)
         model.resume()
+        openListening(ask = true)
     }
 
     fun forget() {
-        stopListening()
+        listening.wakeToggled(false, paired = false, micGranted = false)
         viewModelScope.launch {
             pairingStore.clear()
             paired.value = null
@@ -127,12 +138,40 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     val voiceError: StateFlow<String?> = VoiceHub.error
 
     fun saveVoiceSettings(value: VoiceSettings) {
-        viewModelScope.launch { voiceStore.save(value) }
+        viewModelScope.launch {
+            val before = voiceStore.settings.first().wakeWordEnabled
+            voiceStore.save(value)
+            if (value.wakeWordEnabled != before) toggleListening(value.wakeWordEnabled)
+        }
     }
 
-    fun startListening() = VoiceService.start(getApplication())
+    /** Starts the wake word when the app opens (asking for the microphone first when it is missing); never twice. */
+    fun openListening(ask: Boolean) {
+        viewModelScope.launch {
+            val wake = voiceStore.settings.first().wakeWordEnabled
+            val granted = microphoneGranted(getApplication())
+            if (ask && wake && paired.value != null && !granted) {
+                micRequest.value = true
+            } else {
+                listening.sync(paired.value != null, wake, granted)
+            }
+        }
+    }
 
-    fun stopListening() = VoiceService.stop(getApplication())
+    /** The answer to the microphone request: a grant starts the wake word; a denial leaves it off until the next app open. */
+    fun micAnswered() {
+        micRequest.value = false
+        openListening(ask = false)
+    }
+
+    private fun toggleListening(wake: Boolean) {
+        val granted = microphoneGranted(getApplication())
+        if (wake && paired.value != null && !granted) {
+            micRequest.value = true
+        } else {
+            listening.wakeToggled(wake, paired.value != null, granted)
+        }
+    }
 
     fun micTap() = VoiceService.tap(getApplication())
 

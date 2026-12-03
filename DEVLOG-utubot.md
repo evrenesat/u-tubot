@@ -1,3 +1,11 @@
+## 2026-12-03 (phone: the wake word listens as soon as the app opens, UTB-759)
+
+- Cause: the voice service started only from the first mic tap, so after the app opened nothing listened for "hey jarvis" until a tap.
+- `ListeningLauncher` (pure rule) and `ListeningController` start the service at app open and on resume when the wake word is on, paired and the microphone granted; a missing permission is asked once at first open (`MainActivity` system dialog). Turning the Settings toggle on starts it, off stops it (after a running capture).
+- `VoiceService`: a tap starts a capture only; a start while running reopens the loop when the wake word is on and no detector is loaded (deferred during a capture); capture end with the wake word off or a pending stop shuts it down; per-loop collectors are cancelled on release so a reopen never stacks them. `onTaskRemoved` restarts it when the wake word is on. Start from the background is caught (Android 12+ refusal).
+- Home label follows `VoiceHub.serviceRunning`/state. Settings help: "The wake word listens while the app is running. Open the app once after a restart." (no boot receiver).
+- Tests: `ListeningLauncherTest` (every combination of the rule, sync never twice, denied permission never restarts, toggle through a fake control), `VoiceLoopRestTest` (finished, cancelled and wake-ended captures return to Listening). Phone unit tests 218 pass; `:app:assembleDebug` ok. Not verified on a device.
+
 ## 2026-12-02 (phone 0.3.7: tap to start green, tap to stop, no silence end, nothing spoken before the end, UTB-740)
 
 - Cause (owner, parent UTB-739): push-to-talk was unusable. He tapped the mic, spoke, and about 3 s later the recording ended on a short silence and processing started, cutting his sentence. Rules: while the button is used there is NO silence detection; a thinking pause must never end a prompt; nothing is processed or spoken before an explicit end; status messages are never spoken aloud.

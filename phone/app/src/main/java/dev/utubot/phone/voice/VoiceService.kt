@@ -35,6 +35,10 @@ import java.io.File
 import java.util.Locale
 
 private const val CHANNEL_ID = "voice"
+
+/** A capture the user started (by tap or wake word) and that the service must keep alive until it ends. */
+fun isCapture(state: VoiceState): Boolean =
+    state == VoiceState.Recording || state == VoiceState.Draft || state == VoiceState.Transcribing || state == VoiceState.Asking
 private const val NOTIFICATION_ID = 1
 
 /** Foreground service that keeps the microphone open for the wake word and runs the voice loop. */
@@ -49,43 +53,77 @@ class VoiceService : Service() {
     private var cue: AndroidCue? = null
     private var starting: Job? = null
     @Volatile private var settings = VoiceSettings()
+    @Volatile private var stopWhenIdle = false
+    @Volatile private var reopenWhenIdle = false
+    private val sessionJobs = mutableListOf<Job>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> shutdown()
+            ACTION_WAKE_OFF -> if (captureRunning()) stopWhenIdle = true else shutdown()
             ACTION_TAP -> {
-                begin()
+                begin(tapped = true)
                 scope.launch {
                     starting?.join()
                     loop?.tap()
                 }
             }
-            else -> begin()
+            else -> begin(tapped = false)
         }
         return START_STICKY
     }
 
-    private fun begin() {
-        if (starting != null) return
-        startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        starting = scope.launch { open() }
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        scope.launch {
+            val wake = VoiceSettingsStore(this@VoiceService).settings.first().wakeWordEnabled
+            if (wake && microphoneGranted(this@VoiceService)) start(this@VoiceService)
+        }
     }
 
-    private suspend fun open() {
+    private fun captureRunning(): Boolean = loop?.state?.value?.state?.let(::isCapture) == true
+
+    private fun begin(tapped: Boolean) {
+        try {
+            startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Voice service not started in the foreground: ${e.message}")
+            stopSelf()
+            return
+        }
+        stopWhenIdle = false
+        if (starting != null) {
+            if (!tapped) wakeOn()
+            return
+        }
+        if (!microphoneGranted(this)) {
+            if (tapped) VoiceHub.fail("Allow the microphone for u·tubot to use the voice.")
+            shutdown()
+            return
+        }
+        VoiceHub.serviceRunning = true
+        starting = scope.launch { open(tapped) }
+    }
+
+    private suspend fun open(tapped: Boolean) {
         VoiceHub.fail(null)
         val pairing = PairingStore(this).pairing.first()
         val server = pairing?.let { UtubotApi.parseBaseUrl(it.server) }
         if (pairing == null || server == null) {
-            VoiceHub.fail("Pair this phone first.")
+            if (tapped) VoiceHub.fail("Pair this phone first.")
             shutdown()
             return
         }
         val store = VoiceSettingsStore(this)
         settings = store.settings.first()
         store.dropLegacyKey()
-        scope.launch {
+        if (!tapped && !settings.wakeWordEnabled) {
+            shutdown()
+            return
+        }
+        session {
             store.settings.collect {
                 settings = it
                 applyVoiceSettings(detector, it)
@@ -128,12 +166,25 @@ class VoiceService : Service() {
         loop = voice
         VoiceHub.loop = voice
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
-        scope.launch { voice.state.collect { VoiceHub.publish(it) } }
-        scope.launch { voice.level.collect { VoiceHub.setLevel(it) } }
+        session {
+            var previous = VoiceState.Idle
+            voice.state.collect { status ->
+                if (loop !== voice) return@collect
+                VoiceHub.publish(status)
+                val captureEnded = isCapture(previous) && !isCapture(status.state)
+                previous = status.state
+                when {
+                    !captureEnded -> Unit
+                    stopWhenIdle || !settings.wakeWordEnabled -> shutdown()
+                    reopenWhenIdle -> reopen()
+                }
+            }
+        }
+        session { voice.level.collect { VoiceHub.setLevel(it) } }
         val countStore = PrefsWakeCountStore(this).also { counts = it }
-        scope.launch { keepCounts(voice, countStore) }
-        scope.launch { logLevels(levels) }
-        scope.launch { uploadCounts(countStore, UtubotApi(server, pairing.token)) }
+        session { keepCounts(voice, countStore) }
+        session { logLevels(levels) }
+        session { uploadCounts(countStore, UtubotApi(server, pairing.token)) }
         val mic: FrameCapture
         try {
             mic = FrameCapture(settings.micSource).also { capture = it }
@@ -190,6 +241,20 @@ class VoiceService : Service() {
         }
     }
 
+    /** A running service whose loop is not listening for the wake word (a tap started it, wake was off) reopens it; a capture defers that. */
+    private fun wakeOn() {
+        scope.launch {
+            if (!VoiceSettingsStore(this@VoiceService).settings.first().wakeWordEnabled || detector != null) return@launch
+            if (captureRunning()) reopenWhenIdle = true else reopen()
+        }
+    }
+
+    private fun reopen() {
+        reopenWhenIdle = false
+        release()
+        starting = scope.launch { open(tapped = false) }
+    }
+
     private fun reportContext(): ReportContext {
         val info = packageManager.getPackageInfo(packageName, 0)
         val meta = detector?.meta
@@ -205,10 +270,32 @@ class VoiceService : Service() {
     }
 
     private fun shutdown() {
-        loop?.let { voice -> counts?.add(voice.stats.drain(detector?.overruns ?: 0)) }
-        counts = null
-        loop?.stop()
+        release()
+        starting = null
+        stopWhenIdle = false
+        reopenWhenIdle = false
+        VoiceHub.serviceRunning = false
+        VoiceHub.publish(VoiceStatus())
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /** Runs a job that lives as long as one loop; [release] cancels it. */
+    @Synchronized
+    private fun session(block: suspend CoroutineScope.() -> Unit) {
+        sessionJobs += scope.launch(block = block)
+    }
+
+    /** Drops the loop, the microphone and the detector; the service keeps running (a reopen starts them again). */
+    @Synchronized
+    private fun release() {
+        sessionJobs.forEach { it.cancel() }
+        sessionJobs.clear()
+        val old = loop
         loop = null
+        old?.let { voice -> counts?.add(voice.stats.drain(detector?.overruns ?: 0)) }
+        counts = null
+        old?.stop()
         VoiceHub.loop = null
         VoiceHub.meter = null
         micControl?.stop()
@@ -222,10 +309,6 @@ class VoiceService : Service() {
         detector = null
         cue?.release()
         cue = null
-        starting = null
-        VoiceHub.publish(VoiceStatus())
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
     override fun onDestroy() {
@@ -256,12 +339,20 @@ class VoiceService : Service() {
         private const val ACTION_START = "dev.utubot.phone.voice.START"
         private const val ACTION_STOP = "dev.utubot.phone.voice.STOP"
         private const val ACTION_TAP = "dev.utubot.phone.voice.TAP"
+        private const val ACTION_WAKE_OFF = "dev.utubot.phone.voice.WAKE_OFF"
 
         private fun intent(context: Context, action: String) =
             Intent(context, VoiceService::class.java).setAction(action)
 
-        fun start(context: Context) = ContextCompat.startForegroundService(context, intent(context, ACTION_START))
-        fun stop(context: Context) = context.startService(intent(context, ACTION_STOP))
+        /** Android 12 and later may refuse a microphone service started from the background; the wake word then waits for the next app open. */
+        fun start(context: Context) {
+            runCatching { ContextCompat.startForegroundService(context, intent(context, ACTION_START)) }
+                .onFailure { Log.w(LOG_TAG, "Wake word not started: ${it.message}") }
+        }
+
+        fun wakeOff(context: Context) {
+            context.startService(intent(context, ACTION_WAKE_OFF))
+        }
         fun tap(context: Context) = ContextCompat.startForegroundService(context, intent(context, ACTION_TAP))
     }
 }
