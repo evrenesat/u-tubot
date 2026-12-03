@@ -1524,6 +1524,39 @@ class LedgerConfig(BaseModel):
     keep_days: int = Field(90, ge=1)
 
 
+class PlaybackConfig(BaseModel):
+    """Boundary candidates for voice playback control (`[playback]`, `src/utubot/playback/`).
+
+    Candidates are sentence gaps, chapter starts and (optional) speaker turns after the onset, within
+    `horizon_s`; a shot cut within `snap_s` moves a candidate onto the cut. The same horizon and
+    window bound the transcript the model reads.
+    """
+
+    horizon_s: float = Field(600.0, gt=0)
+    gap_min_s: float = Field(1.2, gt=0)
+    # a unit ending with sentence punctuation is a boundary after this much silence
+    sentence_pause_s: float = Field(0.6, ge=0)
+    max_candidates: int = Field(40, ge=1)
+    window_max_chars: int = Field(24000, ge=1000)
+    snap_s: float = Field(2.0, ge=0)
+    # how far before the onset the transcript window starts
+    window_before_s: float = Field(60.0, ge=0)
+    # candidates closer than this are the same boundary; the chapter or stronger one stays
+    dedupe_s: float = Field(1.0, ge=0)
+    # picture slice (`playback/slice.py`): keyframes of the window ahead, time-boxed, at most `slice_parallel` reads
+    slice_timeout_s: float = Field(12.0, gt=0)
+    slice_max_frames: int = Field(80, ge=2)
+    slice_width: int = Field(320, ge=160)
+    slice_parallel: int = Field(2, ge=1)
+    # a neighbouring-keyframe change score (0 to 1) at or above this is a picture change candidate
+    change_threshold: float = Field(0.3, ge=0, le=1)
+    # the local vision check: at most this many frames, each with the captions this near it
+    vision_max_frames: int = Field(6, ge=1)
+    vision_timeout_s: float = Field(8.0, gt=0)
+    vision_max_tokens: int = Field(200, ge=50)
+    caption_near_s: float = Field(10.0, ge=0)
+
+
 class Config(BaseModel):
     security: SecurityConfig = Field(default_factory=SecurityConfig)
     auth: AuthConfig = Field(default_factory=AuthConfig)
@@ -1551,6 +1584,7 @@ class Config(BaseModel):
     app: AppConfig = Field(default_factory=AppConfig)
     usage: UsageConfig = Field(default_factory=UsageConfig)
     ledger: LedgerConfig = Field(default_factory=LedgerConfig)
+    playback: PlaybackConfig = Field(default_factory=PlaybackConfig)
     default_policy: UserPolicy = Field(default_factory=UserPolicy)
     users: list[UserConfig] = Field(default_factory=list)
     config_path: str = ""

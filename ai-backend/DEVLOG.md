@@ -1,3 +1,31 @@
+## 2026-12-03 (UTB-766: playback picture slice, keyframes, change score, vision check)
+
+- New `src/utubot/playback/slice.py`: `sample_keyframes` is one ffmpeg read with `-skip_frame nokey`, `-ss` before `-i`, `-t`, a `scale` output of `slice_width` and a 16x16 RGB side output for the change score; the frame times come from `showinfo` (`pts_time` is relative to `-ss`, so the time is the seek point plus it; checked: a seek to 7 s on a keyframe every 10 s reports 3, 13, ... and the absolute times are 10, 20, ...). Temp dir per call, always removed.
+- Source: a film goes through `FilmSeekProxy` (the film protocol and format whitelists of `grab_frame`); a YouTube video goes through `YoutubeGate.run` (media class) and `youtube_stream`; nothing from a request. No gate, or `[youtube] offline`, means no source. A failure is `Slice([], reason)` (`no_ffmpeg`, `timeout`, `read_failed`, `no_keyframes`, `no_source`, `youtube_down`, or the proxy's origin reason); no exception reaches the caller and no URL reaches a log line or a reason.
+- Limits: `[playback] slice_timeout_s` (12; the gate wait and the read share one deadline), `slice_max_frames` (80), `slice_width` (320), `slice_parallel` (2, one process-wide semaphore per limit across all users).
+- `change_scores`: colour histogram (8 bins per channel, total variation) and difference hash of the luma of the 16x16 thumbnail, half each, 0 to 1, dated at the later keyframe. Stdlib only (Pillow is an optional extra and numpy is not a dependency). `to_candidates` keeps changes at or above `change_threshold` (0.3), strongest first, one per `dedupe_s`, as `Candidate(kind="picture_change", strength=score)`.
+- `vision_check`: at most `vision_max_frames` (6) frames with the viewer's words and the caption lines (`caption_near_s`) quoted as data; the vision task is `[llm.cuts_vision]` (else `[llm.summary]`), tagged `playback_vision` for usage; `vision_timeout_s` (8). Reply must be one JSON object with `same_scene` true, false or null; anything else, an error or a timeout is `None` (the resolver falls back to the transcript rule). No repair call.
+- `slice_candidates(video, onset_s, horizon_s, deps)`: window `[floor(onset), +horizon)`; cache table `playback_slices` (additive, key video, window, source key; the changes, never the frames). A second skip in the same window runs no ffmpeg. Not wired into the resolver; `resolver.py` is unchanged.
+- Config: `[playback]` gains `slice_timeout_s`, `slice_max_frames`, `slice_width`, `slice_parallel`, `change_threshold`, `vision_max_frames`, `vision_timeout_s`, `vision_max_tokens`, `caption_near_s` (example matches defaults).
+- `scripts/try_slice.py state.json [--onset] [--horizon] [--top]` prints keyframes, wall time and the top candidates (not in CI). First live numbers: TO BE RECORDED by the coordinator on the live server (10 minute window, a film and a YouTube video; gate: sampling under 10 s, vision check under 8 s).
+- Tests: `tests/test_playback_slice.py` (40): a generated six-bar clip (skipped without ffmpeg) for the keyframe times, the change peaks and the film path through a loopback range origin; fakes for the rest (parallel limit 2, timeout, missing ffmpeg, gate, vision JSON and failures, cache hit, no URL in logs or reasons, temp dirs removed).
+
+## 2026-12-03 (UTB-763: playback boundary candidates, pure functions)
+
+- New `src/utubot/playback/candidates.py`: `build_candidates` (sentence gaps from a pause of `gap_min_s` or a sentence end plus `sentence_pause_s`, chapters, optional shot cuts and speaker turns that only snap and add strength) and `transcript_window` ("mm:ss text" lines, cut at a line boundary). Units are `cuts.build_units`; word starts stand in when there are no units; chapters come from `cuts.parse_chapters`.
+- Output is after the onset and within the horizon, de-duplicated (`dedupe_s`), capped (`max_candidates`), sorted by time; a chapter wins a tie. No model, no network, no route; no wire change.
+- New `[playback]` section (`PlaybackConfig`) in `config.py` and `config.example.toml`; a test keeps the example equal to the defaults.
+- Tests: `tests/test_playback_candidates.py` with fixtures in `tests/fixtures/playback/` (debate with pauses, monologue, chapters, word times only).
+
+## 2026-12-02 (UTB-757: browser headers to the film host, and the reason a frame was refused)
+
+- Root cause: the film host (behind Cloudflare) answered 403 to every request without a browser User-Agent, so `FilmSeekProxy` got 403 and ffmpeg 404 within 0.1 s. The proxy now sends browser headers (`browser_headers.py`: the User-Agent shared with research, `Accept: */*`, `Accept-Language`) plus the ffmpeg `Range` on every hop. The TV's headers and cookies are never forwarded.
+- Other server-side fetches of a film or stream address: the film download (`watch/film.py`, `download_film`) now sends the same browser headers. The subtitle fetch goes to the add-on service, not the film host, and keeps its headers. Research and the frame thumbnail were already covered or go to other hosts.
+- Reason codes on `FrameUnavailable.reason`: `origin_403`, `origin_not_range`, `origin_timeout`, `origin_refused_host`, `not_media`. Logged once per grab with the host name only. The research step says "The picture of the film could not be taken (the film host refused the request)" when a code is known.
+- `scripts/try_film_frame.py state.json [--exact]` runs the grab for a stored state and prints the reason and the JPEG size (not in CI).
+- Tests: `tests/test_screen_film_frames.py` (origin that needs a browser agent, header and cookie checks, reason codes, real ffmpeg grab skipped without ffmpeg), `tests/test_research_frames.py` (step text with a reason).
+- Contract ("Screen state, frame and asks") updated.
+
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
 - Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).

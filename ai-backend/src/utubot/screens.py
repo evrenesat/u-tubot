@@ -30,6 +30,7 @@ import yt_dlp
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
+from .browser_headers import browser_headers
 from .config import SCREEN_AGO_MAX_MS, Config, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE
@@ -93,6 +94,11 @@ ASK_SCREEN_SYSTEM = (
 )
 NO_PICTURE = "nothing on the screen has a picture"
 FRAME_FAILED = "the frame could not be grabbed"
+ORIGIN_403 = "origin_403"
+ORIGIN_NOT_RANGE = "origin_not_range"
+ORIGIN_TIMEOUT = "origin_timeout"
+ORIGIN_REFUSED_HOST = "origin_refused_host"
+NOT_MEDIA = "not_media"
 NOT_OFFLINE = "the frame is not available offline"
 ASK_TOO_LONG = "the answer took too long"
 ASK_FAILED_TEXT = "the answer could not be made"
@@ -108,7 +114,12 @@ class ScreenRefused(ValueError):
 
 
 class FrameUnavailable(RuntimeError):
-    """No picture of this screen; the message is fixed and safe to show."""
+    """No picture of this screen; the message is fixed and safe to show. `reason` is a short code (`ORIGIN_403`, ...)
+    saying why a film's host did not give the picture; it never holds an address."""
+
+    def __init__(self, message: str, reason: str | None = None):
+        super().__init__(message)
+        self.reason = reason
 
 
 def _text(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
@@ -632,6 +643,7 @@ class FilmSeekProxy:
         self.resolver = resolver
         self.token = secrets.token_urlsafe(FILM_SEEK_TOKEN_BYTES)
         self.port = 0
+        self.reason: str | None = None
         self._server: asyncio.AbstractServer | None = None
 
     @property
@@ -663,6 +675,7 @@ class FilmSeekProxy:
                 await self._respond(writer, 404, b"")
                 return
             if urlsplit(self.source).path.lower().endswith(PLAYLIST_SUFFIXES):
+                self._refuse(NOT_MEDIA)
                 await self._respond(writer, 404, b"")
                 return
             await self._forward(writer, method, headers.get("range", ""))
@@ -679,7 +692,9 @@ class FilmSeekProxy:
 
     async def _forward(self, writer: asyncio.StreamWriter, method: str, range_header: str) -> None:
         watched = self.watched
-        request_headers = {"Range": range_header} if range_header else {}
+        request_headers = (
+            {**browser_headers(), "Range": range_header} if range_header else browser_headers()
+        )
         try:
             async with guarded_get(
                 self.source,
@@ -691,7 +706,12 @@ class FilmSeekProxy:
             ) as resp:
                 kind = resp.headers.get("content-type", "").lower()
                 expected = HTTP_PARTIAL if range_header else HTTP_OK
-                if resp.status_code != expected or any(m in kind for m in PLAYLIST_TYPE_MARKERS):
+                if any(m in kind for m in PLAYLIST_TYPE_MARKERS):
+                    self._refuse(NOT_MEDIA)
+                    await self._respond(writer, 404, b"")
+                    return
+                if resp.status_code != expected:
+                    self._refuse(_origin_code(resp.status_code, range_header))
                     await self._respond(writer, 404, b"")
                     return
                 await self._respond_head(writer, resp)
@@ -700,8 +720,20 @@ class FilmSeekProxy:
                 async for chunk in resp.aiter_bytes(STREAM_CHUNK_BYTES):
                     writer.write(chunk)
                     await writer.drain()
-        except (UrlRejected, httpx.HTTPError, httpx.InvalidURL, OSError):
+        except httpx.TimeoutException:
+            self._refuse(ORIGIN_TIMEOUT)
             await self._respond(writer, 404, b"")
+        except UrlRejected:
+            self._refuse(ORIGIN_REFUSED_HOST)
+            await self._respond(writer, 404, b"")
+        except (httpx.HTTPError, httpx.InvalidURL, OSError):
+            self._refuse(ORIGIN_REFUSED_HOST)
+            await self._respond(writer, 404, b"")
+
+    def _refuse(self, reason: str) -> None:
+        """The first reason the origin's answer was not the expected one; later requests of the same grab keep it."""
+        if self.reason is None:
+            self.reason = reason
 
     async def _respond_head(self, writer: asyncio.StreamWriter, resp: httpx.Response) -> None:
         lines = [f"HTTP/1.1 {resp.status_code} {resp.reason_phrase}", "Connection: close"]
@@ -716,6 +748,14 @@ class FilmSeekProxy:
         lines = [f"HTTP/1.1 {status} {reason}", "Connection: close", f"Content-Length: {len(body)}"]
         writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body)
         await writer.drain()
+
+
+def _origin_code(status: int, range_header: str) -> str:
+    if status == HTTP_OK and range_header:
+        return ORIGIN_NOT_RANGE
+    if status == 403:
+        return ORIGIN_403
+    return ORIGIN_REFUSED_HOST
 
 
 class ScreenFrames:
@@ -841,7 +881,14 @@ class ScreenFrames:
         async def make() -> bytes:
             async with self._grabs:
                 async with FilmSeekProxy(source, self.cfg.cuts.watched, self.resolver) as proxy:
-                    return await self._run_grab(proxy.url, at, film=True)
+                    try:
+                        return await self._run_grab(proxy.url, at, film=True)
+                    except FrameUnavailable as exc:
+                        if proxy.reason is None:
+                            raise
+                        host = urlsplit(source).hostname or "unknown"
+                        log.info("film frame refused: %s (host %s)", proxy.reason, host)
+                        raise FrameUnavailable(str(exc), reason=proxy.reason) from None
 
         return await self._shared(key, make)
 

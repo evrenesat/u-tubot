@@ -817,6 +817,26 @@ auto_captions = true
 [ledger]
 keep_days = 90
 
+# Voice playback boundary candidates (src/utubot/playback/candidates.py). Pure functions over the stored transcript.
+[playback]
+horizon_s = 600             # how far past the onset a skip may look (also the transcript window)
+gap_min_s = 1.2             # a pause this long between two units is a sentence gap
+sentence_pause_s = 0.6      # a pause this long after sentence punctuation is a sentence gap
+max_candidates = 40         # cap on candidates handed to the model
+window_max_chars = 24000    # cap on the transcript lines in the model prompt
+snap_s = 2.0                # a candidate this close to a shot cut moves onto the cut
+window_before_s = 60        # the transcript window starts this long before the onset
+dedupe_s = 1.0              # candidates this close are one boundary
+slice_timeout_s = 12         # the picture slice (keyframes of the window ahead) gives up after this long
+slice_max_frames = 80       # keyframes kept per slice
+slice_width = 320           # width of the keyframes sampled for the change score
+slice_parallel = 2          # ffmpeg reads at once across all users (a debrid host takes at most two)
+change_threshold = 0.3      # a neighbouring-keyframe change this strong (0 to 1) is a picture change candidate
+vision_max_frames = 6       # frames the local vision check looks at
+vision_timeout_s = 8        # the vision check gives up after this long (the answer then falls back to the transcript)
+vision_max_tokens = 200     # reply size of the vision check
+caption_near_s = 10         # caption lines this close to a frame go to the vision check with it
+
 # Per-user limits (multi-user, issue 212). Cost is estimated from tokens and the alias price below, so an
 # alias with no price adds nothing to a user's budget. 0 = no limit.
 [usage]
