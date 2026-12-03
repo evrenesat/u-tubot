@@ -78,11 +78,13 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
             return;
         }
 
+        pullPrefs();
+
         UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
         Choice choice = store.get(video.film.progressId);
 
         if (choice == null) {
-            applyDefault(video, store.getLast());
+            applyDefault(video);
             scheduleLateTracks(video);
             return;
         }
@@ -110,7 +112,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
                 if (video == getVideo() && getPlayer() != null && !mChosenForVideo) {
                     logTracks(video, "late");
                     UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
-                    applyDefault(video, store.getLast());
+                    applyDefault(video);
                 }
             }, delay);
         }
@@ -120,25 +122,17 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
      * The remembered default: subtitles come on in the remembered language, from the file's own track or from the internet, unless the
      * viewer turned them off for this account. Nothing is turned on for a title the viewer chose for (see {@link #onVideoLoaded}).
      */
-    private void applyDefault(Video video, @Nullable Choice last) {
-        UtubotFilmSubtitlePrefs prefs = new UtubotFilmSubtitlePrefs(getContext());
-        UtubotFilmSubtitlePrefs.Entry entry = prefs.effective(video.film.progressId);
+    private void applyDefault(Video video) {
+        UtubotFilmSubtitlePrefs.Plan plan = UtubotFilmSubtitlePrefs.plan(new UtubotFilmSubtitlePrefs(getContext()).effective(video.film.progressId));
 
-        if (!entry.on) {
+        if (!plan.on) {
             getPlayer().setFormat(FormatItem.SUBTITLE_NONE);
             return;
         }
 
-        Choice remembered = last;
-
-        if (entry.last != null && !entry.lang.isEmpty()) {
-            remembered = new Choice(UtubotFilmTracks.SOURCE_ADDON.equals(entry.last.kind) ? Choice.EXTERNAL : Choice.EMBEDDED, "", entry.lang, 0);
-        }
-
-        if (remembered == null || Choice.OFF.equals(remembered.kind)) {
-            remembered = new Choice(Choice.EMBEDDED, "", entry.lang.isEmpty() ? UtubotFilmSubtitlePrefs.DEFAULT_LANGUAGE : entry.lang, 0);
-        }
-
+        boolean internet = UtubotFilmTracks.SOURCE_ADDON.equals(plan.source);
+        Choice remembered = new Choice(internet ? Choice.EXTERNAL : Choice.EMBEDDED, "", plan.language, 0);
+        logTracks(video, "open");
         applyRemembered(video, remembered);
     }
 
@@ -399,6 +393,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     private void choose(Video video, Entry entry, @Nullable Choice current) {
         UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
         mChosenForVideo = true;
+        rememberChoice(video, entry);
         long delay = current != null && Choice.EXTERNAL.equals(current.kind) ? current.delayMs : 0;
 
         if (UtubotPlayerLog.isEnabled()) {
@@ -420,6 +415,53 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
             store.setLast(new Choice(Choice.OFF, "", "", 0));
             getPlayer().setFormat(FormatItem.SUBTITLE_NONE);
         }
+    }
+
+    /** The remembered choice: the title's own entry and the account default, sent to the server (the TV's copy is kept on failure) */
+    private void rememberChoice(Video video, Entry entry) {
+        UtubotFilmSubtitlePrefs prefs = new UtubotFilmSubtitlePrefs(getContext());
+        boolean on = !Choice.OFF.equals(entry.kind);
+        UtubotFilmSubtitlePrefs.Last last = on ? new UtubotFilmSubtitlePrefs.Last(
+                Choice.EXTERNAL.equals(entry.kind) ? UtubotFilmTracks.SOURCE_ADDON : UtubotFilmTracks.SOURCE_EMBEDDED, entry.lang, entry.label) : null;
+        UtubotFilmSubtitlePrefs.Entry remembered = new UtubotFilmSubtitlePrefs.Entry(on, on ? entry.lang : "", last);
+        prefs.setTitle(video.film.progressId, remembered);
+        prefs.setDefault(remembered);
+        pushPrefs(prefs);
+    }
+
+    /**
+     * Takes the account's copy from the server when the film opens (another TV may have chosen), so the remembered track follows the
+     * account. The local copy stays when the server cannot be reached.
+     */
+    private void pullPrefs() {
+        UtubotSettings settings = UtubotSettings.instance(getContext());
+
+        if (!settings.isConfigured()) {
+            return;
+        }
+
+        UtubotFilmSubtitlePrefs prefs = new UtubotFilmSubtitlePrefs(getContext());
+        UtubotRx.fromCallable(() -> new UtubotClient(settings.getUrl(), settings.getToken()).quiet().filmSubtitlePrefs(TIMEOUT_MS))
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(document -> prefs.replaceWith(document), error -> Log.e(TAG, "Subtitle prefs not read: %s", error.getMessage()));
+    }
+
+    /** Sends the local document to the server in the background; a failure keeps the local copy and is logged without the address */
+    private void pushPrefs(UtubotFilmSubtitlePrefs prefs) {
+        UtubotSettings settings = UtubotSettings.instance(getContext());
+
+        if (!settings.isConfigured()) {
+            return;
+        }
+
+        String document = prefs.toJson();
+        UtubotRx.fromCallable(() -> {
+                    new UtubotClient(settings.getUrl(), settings.getToken()).quiet().putFilmSubtitlePrefs(document, TIMEOUT_MS);
+                    return true;
+                })
+                .subscribeOn(Schedulers.io())
+                .subscribe(ok -> UtubotPlayerLog.event("subtitle.prefs.saved"), error -> Log.e(TAG, "Subtitle prefs not saved: %s", error.getMessage()));
     }
 
     private void setDelay(Video video, long delayMs) {

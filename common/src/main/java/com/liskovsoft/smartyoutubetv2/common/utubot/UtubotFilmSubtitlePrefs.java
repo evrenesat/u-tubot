@@ -85,6 +85,35 @@ public final class UtubotFilmSubtitlePrefs {
         return read().defaultEntry;
     }
 
+    /**
+     * What to turn on when a film opens: nothing when subtitles are off for it, else the last track's language and source, or the
+     * viewer's language (English when none) from the file's tracks when nothing was chosen yet.
+     */
+    public static Plan plan(Entry entry) {
+        if (!entry.on) {
+            return Plan.NONE;
+        }
+
+        String language = entry.lang.isEmpty() ? DEFAULT_LANGUAGE : entry.lang;
+        String source = entry.last != null && !entry.last.lang.isEmpty() ? entry.last.kind : UtubotFilmTracks.SOURCE_EMBEDDED;
+
+        return new Plan(true, language, source);
+    }
+
+    /** The track to turn on at open: whether subtitles are on, its language and its source */
+    public static final class Plan {
+        public static final Plan NONE = new Plan(false, "", "");
+        public final boolean on;
+        public final String language;
+        public final String source;
+
+        Plan(boolean on, String language, String source) {
+            this.on = on;
+            this.language = language;
+            this.source = source;
+        }
+    }
+
     /** The choice of one series or film, or null when the viewer has not chosen for it (the default applies) */
     @Nullable
     public Entry titleEntry(String titleKey) {

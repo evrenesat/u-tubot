@@ -334,6 +334,16 @@ public class UtubotClient {
         return send(authorized(url), timeoutMs);
     }
 
+    /** The remembered subtitle choice of the account ({@code GET /films/prefs/subtitles}), as the server's document */
+    public String filmSubtitlePrefs(int timeoutMs) throws IOException {
+        return send(authorized(urlBuilder("/films/prefs/subtitles")), timeoutMs);
+    }
+
+    /** Keeps the whole subtitle document on the server ({@code PUT /films/prefs/subtitles}) */
+    public void putFilmSubtitlePrefs(String document, int timeoutMs) throws IOException {
+        send(authorized(urlBuilder("/films/prefs/subtitles")).put(RequestBody.create(document, JSON)), timeoutMs);
+    }
+
     /**
      * One of the listed subtitles as WebVTT text, at most {@link #MAX_SUBTITLE_BYTES} long
      */
