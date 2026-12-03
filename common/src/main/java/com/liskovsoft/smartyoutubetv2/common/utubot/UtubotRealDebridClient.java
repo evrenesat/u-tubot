@@ -328,7 +328,7 @@ public class UtubotRealDebridClient {
         return new Stream(label.replace('\n', ' '), url, resolutionPixels(label), sizeBytes, uncached);
     }
 
-    private static int resolutionPixels(String text) {
+    static int resolutionPixels(String text) {
         String lower = text.toLowerCase();
 
         if (lower.contains("2160") || lower.contains("4k")) {
