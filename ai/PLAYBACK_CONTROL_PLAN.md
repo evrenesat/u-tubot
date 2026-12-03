@@ -86,5 +86,5 @@ Order: 0; 1, 2, 3 in a row; then 4 and 5 side by side; 6; 7 beside 5 and 6; 8 an
 
 # Part 7: open items
 
-- Remote mic on the TCL TV (probe of issue 176) and real model latency are measured in checkpoint 0.
+- Whether the TCL TV's own microphone gives usable sound with the film playing (probe of issue 176, with the sound paused or lowered) and real model latency are measured in checkpoint 0.
 - The SponsorBlock licence (believed CC BY-NC-SA 4.0) is unverified.
