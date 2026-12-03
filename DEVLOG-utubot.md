@@ -1,3 +1,12 @@
+## 2026-12-03 (UTB-716: temporary x10 fast seek in the player)
+
+- Cause (owner's Philips TV + onn box): the remote's fast forward and rewind jumps feel slow at 10 s. A temporary toggle multiplies the jump by 10 while the player is open.
+- `PlayerData`: transient `seekBoost` (never saved), `SEEK_BOOST_FACTOR` 10, `SEEK_BOOST_IDLE_MS` 10 min; `nextSeekJumpMs()` is the one jump used by the remote L2/R2 and the on-screen rewind/forward (`VideoPlayerGlue`, which hardcoded 10 s); the d-pad progress seek (`PlaybackTransportRowPresenter`) starts from the boosted step.
+- Toggle: `PLAYER_BUTTON_SEEK_BOOST` (1 << 29, on by default, in the player settings list), a two-state button, and the green remote key (`KEYCODE_PROG_GREEN`, 184; UTB-710's configurable keys are not on this branch, so green only). One on-screen message: "Fast seek x10: 100 s per jump" / "Fast seek off: 10 s".
+- Cleared on a new video (`onNewVideo`) and when the player view is destroyed. Never persisted, so the next video starts with the normal step.
+- Tests: `PlayerDataSeekBoostTest` (effective step, expiry rule), `PlayerDataSeekBoostClearTest` (jump, clear, not saved), `PlayerKeyTranslatorSeekBoostTest` (green key mapping). Common suite: 2557 tests, 0 failures.
+- Not verified on a device: the d-pad seek with the boost and the on-screen button look, the message text on the TV. Not touched: the double-tap overlay's seek step (set once at init, its own seconds).
+
 ## 2026-12-02 (TV: friendly message for no_speech)
 
 - TV: `UtubotClient.speech` maps the `422 {"error":"no_speech"}` answer to the empty-recording message (`UtubotSpeechInput.ERROR_EMPTY`), so the toast and the cut sheet no longer show the raw code. 4xx is not retried; the cut sheet's error state keeps its "Record again" action.
