@@ -1745,6 +1745,26 @@ All routes take a user token or browser session (a state-changing call from a se
 - The TV (`UtubotFilmSubtitlesController`) side-loads the file as a text track merged with the stream, applies the viewer's delay by shifting
   the cues of its copy, and keeps the choice and the delay per title on the TV. Clients: TV only (no film player in the browser extension).
 
+### Subtitles for every episode (addendum, 2026-12-03, UTB-771)
+
+- `[films] subtitles_urls` is the ordered list of subtitles sources (Stremio add-on style, `<base>/subtitles/<movie|series>/<id>.json`);
+  `subtitles_url` stays the first one. The same sources serve the picker and the cut builder.
+- Per source the queries go in this order, and a query is made only while the ones before it found nothing usable (a subtitle with an
+  address, the episode asked for, the viewer's language then English): (1) the id form `tt..:S:E`; (2) the OpenSubtitles file hash, sent as
+  `videoHash=<16 hex>&videoSize=<n>` when the cut builder can read the stream (two 64 KiB range reads through the film seek proxy, the
+  film's guards, cached per release, never stored); (3) the neighbour episode `tt..:S:E-1`, whose release must name the catalogue title of
+  the episode asked for (whole words, in order); (4) the episode's own IMDb id from the catalogue, `/subtitles/series/tt<episode>.json`;
+  (5) the absolute order number `tt..:1:<n>` for a season after the first. A timed subtitle must still fit the release (`check_timing`).
+- The catalogue is `[films] meta_url` `/meta/series/<imdb>.json` (`meta.videos[]`: season, episode, name, the episode's id); read only when the
+  id form fails; specials (season 0) are not numbered. Only the series' IMDb id leaves the server for it.
+- `GET /v1/films/subtitles` answers `{"subtitles":[...],"attempts":[{"source","how","count"}],"reason"?}`. `how` is `id`, `hash`, `neighbour`,
+  `episode_id` or `absolute`; `count` is the usable subtitles of that query. `reason` is set when the list is empty, in plain words: "No
+  subtitles found: tried <source> by id, <source> by neighbour episode, ..." (or "Subtitles were found but none fits this stream. <why>").
+  Optional `duration_ms` (the release length) applies the timing check to the list; `show_all=true` lists the subtitles whose timing does
+  not fit with `may_be_out_of_sync` (the TV never switches such a subtitle on by itself). Without `duration_ms` only the address and the
+  language are checked. The file route `GET /v1/films/subtitles/{id}.vtt` searches every query the same way.
+- Clients: TV only (the film player). Parity: not applicable to the browser extension.
+
 ### Stremio library import (addendum, 2026-11-28, issue 308)
 
 The owner's Stremio watch state is copied into the per-user films store (the **My list** and **Continue watching** rows the TV reads). Import
