@@ -654,6 +654,9 @@
     <string name="rename_section">Rename this section</string>
     <string name="simple_edit_value_hint">Enter value</string>
     <string name="seek_interval">Seek interval</string>
+    <string name="seek_boost">Fast seek x10</string>
+    <string name="seek_boost_on_msg">Fast seek x10: %s s per jump</string>
+    <string name="seek_boost_off_msg">Fast seek off: %s s</string>
     <string name="seek_interval_sec">%s sec</string>
     <string name="action_next_frame">Next frame</string>
     <string name="subtitle_system">System style (Android settings &gt; Accessibility)</string>

@@ -207,6 +207,15 @@ public class PlayerKeyTranslator extends GlobalKeyTranslator {
         return keyCode == KeyEvent.KEYCODE_MEDIA_STEP_FORWARD || keyCode == KeyEvent.KEYCODE_PERIOD;
     }
 
+    /**
+     * The green remote key toggles the fast seek (x10 jumps) while the player is open.
+     */
+    public static final int SEEK_BOOST_KEY = KeyEvent.KEYCODE_PROG_GREEN;
+
+    public static boolean isSeekBoostKey(int keyCode) {
+        return keyCode == SEEK_BOOST_KEY;
+    }
+
     private Context getContext() {
         return mContext;
     }
