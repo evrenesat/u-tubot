@@ -69,6 +69,10 @@ REMOTE_PROTOCOLS = "http,https,tcp,tls,crypto"
 FILM_PROTOCOLS = "http,tcp"
 FILM_FORMATS = "mov,matroska,mpegts,avi"
 LOOPBACK = "127.0.0.1"
+BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/124.0.0.0 Safari/537.36"
+)
 FILM_SEEK_TOKEN_BYTES = 16
 FILM_SEEK_HEAD_END = b"\r\n\r\n"
 FILM_SEEK_HEAD_TIMEOUT_S = 10.0
@@ -676,6 +680,39 @@ class FilmSeekProxy:
             await self._respond(writer, 404, b"")
         finally:
             writer.close()
+
+    async def read_range(self, start: int, length: int) -> bytes:
+        """`length` bytes of the film from `start`, one guarded range GET (the same guards as the frame proxy).
+
+        Only a 206 answer is trusted; anything else (or a playlist, or a refused address) reads as nothing, and
+        the caller then gives up the hash. The bytes are never stored or logged.
+        """
+        if length <= 0 or urlsplit(self.source).path.lower().endswith(PLAYLIST_SUFFIXES):
+            return b""
+        watched = self.watched
+        headers = {"Range": f"bytes={start}-{start + length - 1}", "User-Agent": BROWSER_USER_AGENT}
+        try:
+            async with guarded_get(
+                self.source,
+                allow_hosts=watched.film_stream_hosts,
+                max_redirects=watched.film_max_redirects,
+                timeout_s=watched.film_timeout_s,
+                resolver=self.resolver,
+                headers=headers,
+            ) as resp:
+                kind = resp.headers.get("content-type", "").lower()
+                if resp.status_code != HTTP_PARTIAL or any(
+                    m in kind for m in PLAYLIST_TYPE_MARKERS
+                ):
+                    return b""
+                body = bytearray()
+                async for chunk in resp.aiter_bytes(STREAM_CHUNK_BYTES):
+                    body.extend(chunk)
+                    if len(body) > length:
+                        break
+                return bytes(body[:length])
+        except (UrlRejected, httpx.HTTPError, httpx.InvalidURL, OSError):
+            return b""
 
     async def _forward(self, writer: asyncio.StreamWriter, method: str, range_header: str) -> None:
         watched = self.watched

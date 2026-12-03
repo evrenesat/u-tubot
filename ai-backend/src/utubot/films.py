@@ -16,9 +16,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import struct
 import time
 import unicodedata
 from collections import OrderedDict
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -92,15 +94,30 @@ CACHE_ENTRIES = 64
 CACHE_TTL_S = 3600.0
 ID_RE = re.compile(r"[^A-Za-z0-9_.-]")
 ID_MAX_CHARS = 48
+HOW_ID = "id"
+HOW_HASH = "hash"
+HOW_NEIGHBOUR = "neighbour"
+HOW_EPISODE_ID = "episode_id"
+HOW_ABSOLUTE = "absolute"
+HOW_LABELS = {
+    HOW_ID: "by id",
+    HOW_HASH: "by file hash",
+    HOW_NEIGHBOUR: "by neighbour episode",
+    HOW_EPISODE_ID: "by episode's own id",
+    HOW_ABSOLUTE: "by absolute number",
+}
 
 
 class FilmRefused(RuntimeError):
     """A film cut cannot be built; the message is plain words for the TV."""
 
-    def __init__(self, message: str, *, reason: str = "refused"):
+    def __init__(
+        self, message: str, *, reason: str = "refused", attempts: list[dict[str, Any]] | None = None
+    ):
         super().__init__(message)
         self.message = message
         self.reason = reason
+        self.attempts = attempts or []
 
 
 @dataclass
@@ -128,6 +145,9 @@ class Subtitle:
     name: str
     score: float = 0.0
     notes: list[str] = field(default_factory=list)
+    found_by: str = HOW_ID
+    source: str = ""
+    attempts: list[dict[str, Any]] = field(default_factory=list)
 
 
 def parse_source_key(key: str) -> tuple[str, int | None, int | None]:
@@ -385,6 +405,11 @@ def check_timing(
 
 # ---- the add-on -----------------------------------------------------------------------------------
 
+HASH_WINDOW = 64 * 1024
+HASH_WORD = struct.Struct("<Q")
+IMDB_ID_RE = re.compile(r"^tt\d{5,10}$")
+ReadRange = Callable[[int, int], Awaitable[bytes]]
+
 
 class TtlCache:
     """A small in-memory cache for the add-on's lists and the files, so the cut builder and the picker ask once."""
@@ -410,8 +435,116 @@ class TtlCache:
             self._data.popitem(last=False)
 
 
+@dataclass(frozen=True)
+class Episode:
+    """One episode of the catalogue: its numbering, title, own IMDb id (when given) and absolute order."""
+
+    season: int
+    episode: int
+    name: str
+    imdb_id: str
+    absolute: int
+
+
+@dataclass
+class Stage:
+    """One query of one source: how it asked, what came back, and the candidates it leaves usable."""
+
+    source: str
+    how: str
+    found: list[dict[str, Any]]
+    usable: list[dict[str, Any]]
+
+    @property
+    def attempt(self) -> dict[str, Any]:
+        return {"source": self.source, "how": self.how, "count": len(self.usable)}
+
+
+@dataclass
+class Listing:
+    """The picker's answer: the subtitles, every query tried, and why there are none."""
+
+    subtitles: list[dict[str, Any]]
+    attempts: list[dict[str, Any]]
+    reason: str | None
+
+
+def title_words(text: str) -> str:
+    return " ".join(TOKEN_RE.findall(unicodedata.normalize("NFKD", text or "").lower()))
+
+
+def title_in(text: str, title: str) -> bool:
+    """The episode title's words appear, whole and in order, in the release text."""
+    words = title_words(title)
+    return bool(words) and f" {words} " in f" {title_words(text)} "
+
+
+def catalogue_episodes(videos: Any) -> list[Episode]:
+    """The episodes of a catalogue entry's `videos`, specials (season 0) left out, numbered in air order."""
+    rows = set()
+    for video in videos if isinstance(videos, list) else []:
+        if not isinstance(video, dict):
+            continue
+        try:
+            season, number = int(video.get("season")), int(video.get("episode"))
+        except (TypeError, ValueError):
+            continue
+        if season < 1 or number < 1:
+            continue
+        own = str(video.get("imdb_id") or video.get("id") or "")
+        rows.add((season, number, str(video.get("name") or "")[:200], own))
+    out = []
+    for absolute, (season, number, name, own) in enumerate(sorted(rows), start=1):
+        out.append(Episode(season, number, name, own if IMDB_ID_RE.match(own) else "", absolute))
+    return out
+
+
+def opensubtitles_hash(head: bytes, tail: bytes, size: int) -> str | None:
+    """The OpenSubtitles file hash: the size plus the first and the last 64 KiB as little-endian 64-bit words, mod 2**64."""
+    if size <= 0 or not head or not tail or len(head) % 8 or len(tail) % 8:
+        return None
+    total = size
+    for block in (head, tail):
+        total += sum(HASH_WORD.unpack_from(block, at)[0] for at in range(0, len(block), 8))
+    return f"{total % (1 << 64):016x}"
+
+
+async def film_hash(read_range: ReadRange, size: int) -> str | None:
+    """The hash of a film read through `read_range(start, length)`; None when a window cannot be read."""
+    window = min(size, HASH_WINDOW)
+    head = await read_range(0, window)
+    tail = await read_range(size - window, window)
+    if len(head) != window or len(tail) != window:
+        return None
+    return opensubtitles_hash(head, tail, size)
+
+
+class SubtitleSource:
+    """One subtitles source in the Stremio add-on style: `<base>/subtitles/<movie|series>/<id>[/<extras>].json`.
+
+    `key` names the source in the attempts report (its host). A source is asked with the id form it
+    expects (IMDb id with season and episode, or an episode's own id) and the extras (file hash,
+    file name, size).
+    """
+
+    def __init__(self, base_url: str):
+        self.base_url = base_url.rstrip("/")
+        self.key = urlsplit(self.base_url).hostname or self.base_url
+
+    def request_url(self, kind: str, video: str, extras: list[str]) -> str:
+        tail = video + ("/" + "&".join(extras) if extras else "")
+        return f"{self.base_url}/subtitles/{kind}/{tail}.json"
+
+
 class FilmSubtitles:
-    """Asks the subtitles add-on for a title and downloads the file that fits the release."""
+    """Asks each subtitles source in order for a title, and downloads the file that fits the release.
+
+    Per source the queries go in this order, and a query is made only when the ones before it found
+    nothing usable: the id form (season and episode), the OpenSubtitles file hash (when the film's
+    bytes can be read), the neighbour episode (E-1; the catalogue title must appear in the release),
+    the episode's own IMDb id (from the catalogue), the absolute order number. The callers read the
+    stages as they come and stop at the first subtitle that fits; every query is an attempt.
+    """
 
     def __init__(
         self,
@@ -424,21 +557,40 @@ class FilmSubtitles:
         self.resolver = resolver
         self.cache = TtlCache()
 
-    def addon_url(self, source: FilmSource, file_name: str, size_bytes: int | None) -> str:
-        """The add-on request: type, IMDb id (with season and episode), the stream's file name and size."""
-        kind = "series" if source.season is not None else "movie"
-        video = source.imdb_id
-        if source.season is not None:
-            video += f":{source.season}:{source.episode}"
+    @property
+    def sources(self) -> list[SubtitleSource]:
+        return [SubtitleSource(url) for url in self.cfg.source_urls()]
+
+    def request_url(
+        self,
+        source: SubtitleSource,
+        film: FilmSource,
+        video: str,
+        file_name: str,
+        size_bytes: int | None,
+        *,
+        video_hash: str | None = None,
+    ) -> str:
+        kind = "series" if film.season is not None else "movie"
         extra = []
+        if video_hash:
+            extra.append(f"videoHash={video_hash}")
         if file_name:
             extra.append("filename=" + quote(file_name, safe=""))
         if size_bytes:
             extra.append(f"videoSize={int(size_bytes)}")
-        tail = video + ("/" + "&".join(extra) if extra else "")
-        return f"{self.cfg.subtitles_url.rstrip('/')}/subtitles/{kind}/{tail}.json"
+        return source.request_url(kind, video, extra)
 
-    async def _get(self, url: str, *, allow_hosts: list[str], limit: int) -> bytes:
+    def addon_url(self, source: FilmSource, file_name: str, size_bytes: int | None) -> str:
+        """The first source's request for the id form: the IMDb id (with season and episode), the file name and size."""
+        video = source.imdb_id
+        if source.season is not None:
+            video += f":{source.season}:{source.episode}"
+        return self.request_url(self.sources[0], source, video, file_name, size_bytes)
+
+    async def _get(
+        self, url: str, *, allow_hosts: list[str], limit: int, missing_ok: bool = False
+    ) -> bytes:
         body = bytearray()
         try:
             async with guarded_get(
@@ -449,6 +601,8 @@ class FilmSubtitles:
                 transport=self.transport,
                 resolver=self.resolver,
             ) as resp:
+                if missing_ok and resp.status_code == 404:
+                    return b'{"subtitles": []}'
                 if resp.status_code >= 400:
                     raise FilmRefused(
                         f"The subtitles service answered HTTP {resp.status_code}.", reason="service"
@@ -465,15 +619,16 @@ class FilmSubtitles:
             ) from exc
         return bytes(body)
 
-    async def candidates(
-        self, source: FilmSource, file_name: str, size_bytes: int | None
-    ) -> list[dict[str, Any]]:
-        url = self.addon_url(source, file_name, size_bytes)
+    async def _list(self, url: str, source: SubtitleSource) -> list[dict[str, Any]]:
         cached = self.cache.get("list|" + url)
         if cached is not None:
             return cached
-        host = urlsplit(self.cfg.subtitles_url).hostname or ""
-        raw = await self._get(url, allow_hosts=[host], limit=self.cfg.max_subtitle_bytes)
+        raw = await self._get(
+            url,
+            allow_hosts=[urlsplit(source.base_url).hostname or ""],
+            limit=self.cfg.max_subtitle_bytes,
+            missing_ok=True,
+        )
         try:
             data = json.loads(raw)
         except ValueError as exc:
@@ -482,6 +637,32 @@ class FilmSubtitles:
         found = [item for item in items or [] if isinstance(item, dict)]
         self.cache.put("list|" + url, found)
         return found
+
+    async def candidates(
+        self, source: FilmSource, file_name: str, size_bytes: int | None
+    ) -> list[dict[str, Any]]:
+        """The first source's list for the id form."""
+        return await self._list(self.addon_url(source, file_name, size_bytes), self.sources[0])
+
+    async def catalogue(self, imdb_id: str) -> list[Episode]:
+        """The episodes of a series from the catalogue; empty when it cannot be read (only the id form is then asked)."""
+        cached = self.cache.get("meta|" + imdb_id)
+        if cached is not None:
+            return cached
+        episodes: list[Episode] = []
+        url = f"{self.cfg.meta_url.rstrip('/')}/meta/series/{imdb_id}.json"
+        try:
+            raw = await self._get(
+                url,
+                allow_hosts=[urlsplit(self.cfg.meta_url).hostname or ""],
+                limit=self.cfg.max_meta_bytes,
+            )
+            meta = json.loads(raw).get("meta")
+            episodes = catalogue_episodes(meta.get("videos") if isinstance(meta, dict) else None)
+        except (FilmRefused, ValueError, AttributeError):
+            episodes = []
+        self.cache.put("meta|" + imdb_id, episodes)
+        return episodes
 
     async def download(self, item: dict[str, Any]) -> bytes:
         """The file of a candidate, from the cache when it was fetched lately."""
@@ -495,23 +676,209 @@ class FilmSubtitles:
         self.cache.put("file|" + address, body)
         return body
 
-    async def listing(
+    async def _hash(self, film: FilmSource, size: int, read_range: ReadRange) -> str | None:
+        """The film's OpenSubtitles hash, cached per release (the bytes of a release do not change)."""
+        key = f"hash|{film.key}|{film.release_key}|{size}"
+        cached = self.cache.get(key)
+        if cached is not None:
+            return cached or None
+        try:
+            digest = await film_hash(read_range, size)
+        except (OSError, httpx.HTTPError, ValueError):
+            digest = None
+        self.cache.put(key, digest or "")
+        return digest
+
+    async def stages(
         self,
-        source: FilmSource,
+        film: FilmSource,
         *,
         file_name: str,
         size_bytes: int | None = None,
         preferred_language: str | None = None,
-    ) -> list[dict[str, Any]]:
-        found = await self.candidates(source, file_name, size_bytes)
-        return list_subtitles(found, file_name, preferred_language, source.season, source.episode)
+        read_range: ReadRange | None = None,
+        any_language: bool = False,
+    ) -> AsyncIterator[Stage]:
+        """Each query in order, source by source; the next query is made only when the consumer asks for it."""
+        for source in self.sources:
+            async for stage in self._source_stages(
+                source,
+                film,
+                file_name=file_name,
+                size_bytes=size_bytes,
+                preferred_language=None if any_language else preferred_language,
+                any_language=any_language,
+                read_range=read_range,
+            ):
+                yield stage
+
+    async def _source_stages(
+        self,
+        source: SubtitleSource,
+        film: FilmSource,
+        *,
+        file_name: str,
+        size_bytes: int | None,
+        preferred_language: str | None,
+        any_language: bool,
+        read_range: ReadRange | None,
+    ) -> AsyncIterator[Stage]:
+        series = film.season is not None
+        video = film.imdb_id + (f":{film.season}:{film.episode}" if series else "")
+
+        def stage_of(
+            how: str,
+            found: list[dict[str, Any]],
+            season: int | None,
+            episode: int | None,
+            title: str | None = None,
+        ) -> Stage:
+            usable = _usable(
+                found, file_name, preferred_language, season, episode, title, any_language
+            )
+            return Stage(source.key, how, found, usable)
+
+        found = await self._list(
+            self.request_url(source, film, video, file_name, size_bytes), source
+        )
+        yield stage_of(HOW_ID, found, film.season, film.episode)
+        if not series:
+            return
+        if read_range is not None and size_bytes:
+            digest = await self._hash(film, int(size_bytes), read_range)
+            if digest:
+                url = self.request_url(
+                    source, film, video, file_name, size_bytes, video_hash=digest
+                )
+                found = await self._list(url, source)
+                yield stage_of(HOW_HASH, found, film.season, film.episode)
+        catalogue = await self.catalogue(film.imdb_id)
+        here = next(
+            (e for e in catalogue if (e.season, e.episode) == (film.season, film.episode)), None
+        )
+        if film.episode and film.episode > 1:
+            neighbour = film.imdb_id + f":{film.season}:{film.episode - 1}"
+            found = await self._list(
+                self.request_url(source, film, neighbour, file_name, size_bytes), source
+            )
+            yield stage_of(
+                HOW_NEIGHBOUR,
+                found,
+                film.season,
+                film.episode - 1,
+                here.name if here else None,
+            )
+        if here and here.imdb_id:
+            found = await self._list(
+                self.request_url(source, film, here.imdb_id, file_name, size_bytes), source
+            )
+            yield stage_of(HOW_EPISODE_ID, found, None, None)
+        if here and here.absolute != film.episode:
+            absolute = f"{film.imdb_id}:1:{here.absolute}"
+            found = await self._list(
+                self.request_url(source, film, absolute, file_name, size_bytes), source
+            )
+            yield stage_of(HOW_ABSOLUTE, found, 1, here.absolute)
+
+    async def listing(
+        self,
+        film: FilmSource,
+        *,
+        file_name: str,
+        size_bytes: int | None = None,
+        preferred_language: str | None = None,
+        duration_ms: int | None = None,
+        show_all: bool = False,
+        read_range: ReadRange | None = None,
+    ) -> Listing:
+        """The picker's list: the subtitles of the first query that has any, else why there are none.
+
+        With the release's length (`duration_ms`) a subtitle whose timing does not fit is not listed; with
+        `show_all` it is listed too, marked `may_be_out_of_sync` with the reason. The TV never switches such
+        a subtitle on by itself. Without a length only the file's address and the language are checked.
+        """
+        attempts: list[dict[str, Any]] = []
+        marked: Listing | None = None
+        problem_reason = ""
+        async for stage in self.stages(
+            film,
+            file_name=file_name,
+            size_bytes=size_bytes,
+            preferred_language=preferred_language,
+            read_range=read_range,
+        ):
+            attempts.append(stage.attempt)
+            if not stage.usable:
+                continue
+            listed = list_subtitles(stage.usable, file_name, preferred_language)
+            if duration_ms is None:
+                return Listing(listed, attempts, None)
+            by_id = {subtitle_id(c): c for c in stage.usable}
+            fitted, problems = await self._timed(listed, by_id, duration_ms)
+            problem_reason = problem_reason or next(iter(problems.values()), "")
+            if fitted:
+                return Listing(fitted, attempts, None)
+            if show_all and marked is None and problems:
+                marked = Listing(
+                    [
+                        {k: v for k, v in e.items() if k != "best"}
+                        | {"may_be_out_of_sync": problems[e["id"]]}
+                        for e in listed
+                    ],
+                    attempts,
+                    None,
+                )
+        if marked is not None:
+            marked.attempts = attempts
+            return marked
+        reason = no_subtitles_reason(attempts)
+        if problem_reason:
+            reason = f"Subtitles were found but none fits this stream. {problem_reason}"
+        return Listing([], attempts, reason)
+
+    async def _timed(
+        self,
+        listed: list[dict[str, Any]],
+        items: dict[str, dict[str, Any]],
+        duration_ms: int | None,
+    ) -> tuple[list[dict[str, Any]], dict[str, str]]:
+        """The listed subtitles whose timing fits the release, and the reason each other one does not."""
+        fitted: list[dict[str, Any]] = []
+        problems: dict[str, str] = {}
+        for entry in listed:
+            entry = {k: v for k, v in entry.items() if k != "best"}
+            item = items[entry["id"]]
+            try:
+                cues = parse_srt(decode_subtitle(await self.download(item)))
+            except FilmRefused as exc:
+                problems[entry["id"]] = exc.message
+                continue
+            fps_milli = item.get("fpsMilli")
+            problem = check_timing(
+                cues,
+                duration_ms,
+                self.cfg,
+                subtitle_fps=float(fps_milli) / 1000 if fps_milli else None,
+            )
+            if problem is None:
+                fitted.append(entry)
+            else:
+                problems[entry["id"]] = problem
+        if fitted:
+            fitted[0]["best"] = True
+        return fitted, problems
 
     async def webvtt_of(
         self, source: FilmSource, *, file_name: str, size_bytes: int | None, subtitle: str
     ) -> str:
         """One listed subtitle as WebVTT; the TV names it by the id of the list, never by an address."""
-        found = await self.candidates(source, file_name, size_bytes)
-        item = next((c for c in found if c.get("url") and subtitle_id(c) == subtitle), None)
+        item = None
+        async for stage in self.stages(
+            source, file_name=file_name, size_bytes=size_bytes, any_language=True
+        ):
+            item = next((c for c in stage.usable if subtitle_id(c) == subtitle), None)
+            if item is not None:
+                break
         if item is None:
             raise FilmRefused("That subtitle is not offered for this film.", reason="none")
         cues = parse_srt(decode_subtitle(await self.download(item)))
@@ -528,43 +895,98 @@ class FilmSubtitles:
         preferred_language: str | None = None,
         duration_ms: int | None = None,
         stream_fps: float | None = None,
+        read_range: ReadRange | None = None,
     ) -> Subtitle:
-        """The best subtitle whose timing fits the release, or `FilmRefused` with the reason."""
-        found = await self.candidates(source, file_name, size_bytes)
-        ordered = choose_subtitles(
-            found, file_name, preferred_language, source.season, source.episode
-        )
-        if not ordered:
-            raise FilmRefused(
-                "No subtitles were found for this film in your language or in English.",
-                reason="none",
-            )
+        """The best subtitle whose timing fits the release, or `FilmRefused` with the reason and the attempts."""
+        attempts: list[dict[str, Any]] = []
         failure = ""  # the reason the best release match was refused: the one worth telling
-        for item in ordered[: self.cfg.max_candidates_tried]:
-            try:
-                body = await self.download(item)
-            except FilmRefused as exc:
-                failure = failure or exc.message
-                continue
-            cues = parse_srt(decode_subtitle(body))
-            fps_milli = item.get("fpsMilli")
-            problem = check_timing(
-                cues,
-                duration_ms,
-                self.cfg,
-                subtitle_fps=float(fps_milli) / 1000 if fps_milli else None,
-                stream_fps=stream_fps,
+        async for stage in self.stages(
+            source,
+            file_name=file_name,
+            size_bytes=size_bytes,
+            preferred_language=preferred_language,
+            read_range=read_range,
+        ):
+            attempts.append(stage.attempt)
+            for item in choose_subtitles(stage.usable, file_name, preferred_language)[
+                : self.cfg.max_candidates_tried
+            ]:
+                try:
+                    body = await self.download(item)
+                except FilmRefused as exc:
+                    failure = failure or exc.message
+                    continue
+                cues = parse_srt(decode_subtitle(body))
+                fps_milli = item.get("fpsMilli")
+                problem = check_timing(
+                    cues,
+                    duration_ms,
+                    self.cfg,
+                    subtitle_fps=float(fps_milli) / 1000 if fps_milli else None,
+                    stream_fps=stream_fps,
+                )
+                if problem is not None:
+                    failure = failure or problem
+                    continue
+                return Subtitle(
+                    cues,
+                    str(item.get("lang") or ""),
+                    str(item.get("subtitleFileName") or ""),
+                    release_score(item, file_name),
+                    found_by=stage.how,
+                    source=stage.source,
+                    attempts=attempts,
+                )
+        if not any(a["count"] for a in attempts):
+            reason = no_subtitles_reason(attempts) or ""
+            raise FilmRefused(
+                f"No subtitles were found for this film in your language or in English. {reason}",
+                reason="none",
+                attempts=attempts,
             )
-            if problem is not None:
-                failure = failure or problem
-                continue
-            return Subtitle(
-                cues,
-                str(item.get("lang") or ""),
-                str(item.get("subtitleFileName") or ""),
-                release_score(item, file_name),
-            )
-        raise FilmRefused(failure or "No subtitle file fits this stream.", reason="timing")
+        raise FilmRefused(
+            failure or "No subtitle file fits this stream.", reason="timing", attempts=attempts
+        )
+
+
+def _usable(
+    found: list[dict[str, Any]],
+    file_name: str,
+    preferred_language: str | None,
+    season: int | None,
+    episode: int | None,
+    title: str | None = None,
+    any_language: bool = False,
+) -> list[dict[str, Any]]:
+    """The candidates a query may use: an address, the episode asked for, the wanted languages (the viewer's
+    then English; any when `any_language`), and the catalogue's episode title in the release when it has one."""
+    if title:
+        found = [
+            c
+            for c in found
+            if title_in(str(c.get("subtitleFileName") or c.get("release") or ""), title)
+        ]
+    wanted = wanted_languages(preferred_language)
+    keep = []
+    for item in found:
+        if not item.get("url"):
+            continue
+        if season is not None and (item.get("season") or season) != season:
+            continue
+        if episode is not None and (item.get("episode") or episode) != episode:
+            continue
+        if not any_language and language_rank(str(item.get("lang", "")), wanted) is None:
+            continue
+        keep.append(item)
+    return keep
+
+
+def no_subtitles_reason(attempts: list[dict[str, Any]]) -> str | None:
+    """`No subtitles found: tried <source> by id, by file hash ...`, in plain words for the TV."""
+    if not attempts:
+        return None
+    labels = [f"{a['source']} {HOW_LABELS.get(a['how'], a['how'])}" for a in attempts]
+    return "No subtitles found: tried " + ", ".join(labels) + "."
 
 
 # ---- the TV's own subtitle picker ---------------------------------------------------------------------
