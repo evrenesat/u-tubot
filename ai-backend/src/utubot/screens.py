@@ -59,6 +59,8 @@ VISIBLE_MAX = 30
 TEXT_MAX_CHARS = 300
 URL_MAX_CHARS = 4000
 ID_MAX_CHARS = 200
+IMDB_MAX_CHARS = 20
+EPISODE_MAX = 10**4
 SECONDS_MAX = 10**10
 HTTP_OK = 200
 STREAM_CHUNK_BYTES = 256 * 1024
@@ -124,6 +126,14 @@ def _video_id(value: Any) -> str | None:
     if text is not None and not VIDEO_ID_RE.match(text):
         raise ScreenRefused(400, "invalid video id")
     return text
+
+
+def _episode_number(value: Any, name: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not (0 <= value <= EPISODE_MAX):
+        raise ScreenRefused(400, f"{name} must be a whole number")
+    return value
 
 
 def _seconds(value: Any, name: str) -> float | None:
@@ -209,7 +219,11 @@ def validate_state(doc: Any) -> dict[str, Any]:
             "id": _text(film.get("id"), ID_MAX_CHARS),
             "name": _text(film.get("name")),
             "stream_url": _text(film.get("stream_url"), URL_MAX_CHARS),
+            "imdb": _text(film.get("imdb"), IMDB_MAX_CHARS),
+            "season": _episode_number(film.get("season"), "season"),
+            "episode": _episode_number(film.get("episode"), "episode"),
         }
+        out["film"] = {k: v for k, v in out["film"].items() if v is not None}
     paused = doc.get("paused")
     if paused is not None and not isinstance(paused, bool):
         raise ScreenRefused(400, "paused must be true or false")

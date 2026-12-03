@@ -1,3 +1,22 @@
+## 2026-12-02 (UTB-745: review fixes on PR 452, film guard)
+
+- `Playhead` carries `subject`; the transcript focus reads `ph.subject.media_id` (no AttributeError on seek).
+- Removed `REASON_SILENT`, `silent_subject`, `picture_seen`, `SILENT_NOTE`: a picture alone never makes a remark. `view["note"]` is `heard.text`.
+- `_resolve_transcript` returns unless `subject_kind == video`: a film never asks YouTube for captions or queues a transcript job.
+- `kind == other` shows "No transcript for this player" in `heard.text`. The "waiting for captions" state is for YouTube videos only.
+- Film `imdb`/`season`/`episode` are accepted and unused beyond the episode key (the TV does not send them yet).
+- Tests: `tests/test_wa_film.py` (no picture-only remark, zero fetches for a film, other player text).
+
+## 2026-12-02 (watch along follows any playback, UTB-672)
+
+- Cause: the session read only `screen == player` with a `video_id`, so a film or series episode showed "nothing is playing" (the v1 plan had scoped checkpoint 1 to YouTube; that was a planning choice).
+- `playback.py`: `PlaybackSubject` and `subject_of(state)` (video, film, series episode by imdb/season/episode when the TV sends them, other titled player by a hash of the title). YouTube keys stay `video:<id>`.
+- Session: playhead, captions, frames and onset go through the subject. A film frame takes its stream address from the TV's latest state; no stream means no picture, not a failed vision call.
+- Film context: a Watched cut's scene analysis loads even before captions (prewatch loaded it only after them). Spoiler guard added to the system prompt of film and other subjects.
+- Quiet degrade: no captions and no picture means no spontaneous remark (gate `no_captions_or_picture`), with the note in the session view.
+- Page: "Following: <title> at <position>"; a film or other player no longer shows "nothing is playing".
+- Tests: `tests/test_playback.py`, `tests/test_wa_film.py`, `tests/js/watchalong.test.mjs` (subject helpers).
+
 ## 2026-12-02 (UTB-744: status line on pieces, no database read in the view, resolver lines)
 
 - `WatchSession.segments()` keeps the source of the loaded lines (`_heard_source`: source, caption kind, origin, language); a stored piece
