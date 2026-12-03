@@ -21,6 +21,7 @@ from typing import Any, Protocol
 
 import httpx
 
+from .. import speed
 from ..classes import NORMAL
 from ..config import (
     ASR_KIND_FASTER_WHISPER,
@@ -623,6 +624,12 @@ class AsrRouter:
         self._failed_files.pop(engine.name, None)
         self._penalize(engine)
 
+    def _chunk_s(self, max_chunk_s: float) -> float:
+        return speed.chunk_limit(speed.CURRENT.get(), max_chunk_s)
+
+    def _relisten(self) -> bool:
+        return speed.relisten(speed.CURRENT.get(), self.cfg.asr_recheck)
+
     def _passed_over(self, engine: AsrEngineConfig, rest: list[AsrEngineConfig]) -> bool:
         """The engine is unhealthy and a healthy one remains later in the chain: do not wait on it."""
         return not self.healthy(engine.name) and any(self.healthy(e.name) for e in rest)
@@ -631,7 +638,8 @@ class AsrRouter:
         """Engines that may take this job: healthy ones first, then by priority (lower first).
 
         Disabled engines, engines that do not serve a known `language` and (for interactive work)
-        background-only engines never appear. Unhealthy engines come last, not never, so a chain whose
+        background-only engines never appear. In `fast` mode the quickest engine (highest
+        `speed_factor`) goes first among the healthy ones. Unhealthy engines come last, not never, so a chain whose
         engines all failed recently is still tried. When the language is not known, engines without
         a language allow-list go before the restricted ones (`_span` re-runs a chunk that a
         restricted engine did take when the detected language is outside its list).
@@ -643,11 +651,13 @@ class AsrRouter:
             and serves(e, language)
             and not (e.background_only and priority == INTERACTIVE)
         ]
+        fast = speed.CURRENT.get() == speed.FAST
         return sorted(
             usable,
             key=lambda e: (
                 not self.healthy(e.name),
                 language is None and bool(e.languages),
+                -e.speed_factor if fast else 0.0,
                 e.priority,
             ),
         )
@@ -873,7 +883,7 @@ class AsrRouter:
         rest: list[AsrEngineConfig],
         chunk_s: float | None = None,
     ) -> SpanResult:
-        limit = engine.max_chunk_s
+        limit = self._chunk_s(engine.max_chunk_s)
         if chunk_s is not None:
             limit = min(limit, chunk_s) if limit > 0 else chunk_s
         subspans = plan_chunks(span.duration, limit, self.cfg.asr_chunk_overlap_s)
@@ -992,14 +1002,16 @@ class AsrRouter:
                 "no speech-to-text engine is available (is an api_key_env variable unset, or the asr extra missing?)"
             )
         total = wav_duration(wav, self.cfg.sample_rate)
-        spans = plan_chunks(total, chain[0].max_chunk_s, self.cfg.asr_chunk_overlap_s)
+        spans = plan_chunks(
+            total, self._chunk_s(chain[0].max_chunk_s), self.cfg.asr_chunk_overlap_s
+        )
         events.emit(
             events.CHUNKING,
             events.OK,
             chunks=len(spans),
             sizes_s=[round(sp.duration, 1) for sp in spans],
             audio_s=round(total, 1),
-            chunk_limit_s=chain[0].max_chunk_s,
+            chunk_limit_s=self._chunk_s(chain[0].max_chunk_s),
             overlap_s=self.cfg.asr_chunk_overlap_s,
             engines=[e.name for e in chain],
         )
@@ -1025,12 +1037,12 @@ class AsrRouter:
                 yield_check=yield_check,
             )
             results = await gather_all([run(span, job) for span in spans])
-            if review and self.cfg.asr_recheck:
+            if review and self._relisten():
                 results = await self._review(chain, spans, results, job, expected_language)
         spent = (
             self.cfg.asr_recheck_max_requests - job.recheck.left if job.recheck is not None else 0
         )
-        return self._merge(results, spans, spent, review and self.cfg.asr_recheck)
+        return self._merge(results, spans, spent, review and self._relisten())
 
     def _expected(
         self, results: list[SpanResult], job: _Job, expected_language: str | None
@@ -1138,7 +1150,7 @@ class AsrRouter:
 
     def _cost(self, chain: list[AsrEngineConfig], span: Span, chunk_s: float | None) -> int:
         """Requests an attempt on `chain` would make."""
-        limit = chain[0].max_chunk_s
+        limit = self._chunk_s(chain[0].max_chunk_s)
         if chunk_s is not None:
             limit = min(limit, chunk_s) if limit > 0 else chunk_s
         return len(plan_chunks(span.duration, limit, self.cfg.asr_chunk_overlap_s))

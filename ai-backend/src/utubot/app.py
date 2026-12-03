@@ -27,7 +27,7 @@ from fastapi.responses import (
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from . import appchannel, buildinfo, changelog
+from . import appchannel, buildinfo, changelog, speed
 from .artifacts import KIND_NAMES, ArtifactCache
 from .assess import Assessor
 from .auth import CONFIG_TOKEN_ID, Auth, Forbidden, PairError, Principal, Unauthorized
@@ -285,6 +285,11 @@ class Services:
     build: buildinfo.Build = field(default_factory=buildinfo.detect)
 
 
+def _analysis_speed(auth: Auth, name: str) -> str:
+    user = auth.user_config(name)
+    return user.policy.analysis_speed if user is not None else speed.DEFAULT
+
+
 def build_services(
     cfg: Config,
     *,
@@ -336,6 +341,7 @@ def build_services(
     reports = JobReports(cfg, db, jobs, transcripts)
     transcription = Transcription(cfg, transcripts, jobs)
     auth = Auth(cfg, db)
+    jobs.speed_of = lambda name: _analysis_speed(auth, name)
     catalog = ModelCatalog(cfg, db, llm)
     assessor = Assessor(cfg, db, llm, transcripts)
     content = ContentService(cfg, db, llm, transcripts, prompts, transcription)

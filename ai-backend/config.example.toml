@@ -336,6 +336,8 @@ max_tokens = 2000
 # accurate_model = ""             # alias for the accurate write; empty = the [llm.answer] model
 # plan_model = ""                 # alias that writes the search queries; empty = the [llm.summary] model
 # vision_model = ""               # alias that describes the frame; empty = [llm.cuts_vision] when set, else [llm.summary]
+# vision_fast_model = ""          # `analysis_speed` fast: the cheaper frame alias; empty = vision_model
+# vision_accurate_model = ""      # `analysis_speed` accurate: the heavier frame alias; empty = vision_model
 # plan_max_tokens = 400
 # vision_max_tokens = 500
 # write_max_tokens = 6000

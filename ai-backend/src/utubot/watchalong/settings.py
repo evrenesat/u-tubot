@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from typing import Any
 
+from .. import speed
 from ..config import Config
 from ..db import Database
 from .personas import PersonaInvalid, clean_depth, clean_frame_s, clean_strategy
@@ -16,6 +18,11 @@ KEYS = ("depth", "strategy", "frame_s", "engine_s_per_hour")
 class WatchSettings:
     def __init__(self, cfg: Config, db: Database, clock=time.time):
         self.cfg, self.db, self.clock = cfg, db, clock
+        self.speed_of: Callable[[str], str] | None = None
+
+    def analysis_speed(self, user: str) -> str:
+        """The owner's `analysis_speed` (balanced when no lookup is wired)."""
+        return speed.clean(self.speed_of(user)) if self.speed_of else speed.DEFAULT
 
     def defaults(self) -> dict[str, Any]:
         wa = self.cfg.watchalong

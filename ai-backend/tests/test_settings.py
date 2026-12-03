@@ -35,6 +35,7 @@ async def test_document_shape_defaults_and_overrides(env):
         "tv",
         "cuts",
         "voice",
+        "analysis",
     }
     assert s["transcripts"] == {
         "auto_transcribe": "on_open",

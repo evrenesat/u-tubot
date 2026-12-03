@@ -609,6 +609,9 @@ class ResearchConfig(BaseModel):
     accurate_model: str = ""
     plan_model: str = ""
     vision_model: str = ""
+    # `analysis_speed` fast / accurate: the vision alias of each (empty: `vision_model`)
+    vision_fast_model: str = ""
+    vision_accurate_model: str = ""
     plan_max_tokens: int = Field(400, ge=50)
     vision_max_tokens: int = Field(500, ge=50)
     write_max_tokens: int = Field(6000, ge=200)
@@ -1273,6 +1276,7 @@ class UserPolicy(BaseModel):
     cut_mode: Literal["quick", "watched"] | None = None
     cuts_model: str | None = Field(None, max_length=MAX_SPEECH_ALIAS_CHARS)
     speech_alias: str | None = Field(None, max_length=MAX_SPEECH_ALIAS_CHARS)
+    analysis_speed: Literal["fast", "balanced", "accurate"] = "balanced"
 
     @field_validator("speech_alias")
     @classmethod
