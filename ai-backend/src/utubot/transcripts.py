@@ -45,6 +45,7 @@ TIMESTAMP_BLOCK_S = 20
 SOURCE_CAPTIONS = "youtube_captions"
 SOURCE_ASR = "asr"
 STORED = "stored"
+NO_CAPTIONS_REPORTED = "no_captions"
 ORIGIN_CLIENT = "client"  # captions a client (TV, extension) uploaded instead of a yt-dlp fetch
 VIDEO_URL = "https://www.youtube.com/watch?v={}"
 HTTP_ERROR_FLOOR = 400
@@ -619,6 +620,17 @@ class TranscriptService:
             self.db.execute("DELETE FROM no_captions WHERE video_id=?", [video_id])
             self.db.execute("DELETE FROM video_holds WHERE video_id=?", [video_id])
         return bool(stored)
+
+    def client_no_captions(self, video_id: str) -> str:
+        """A client reports that the video has no caption track. Marks it `no_captions` (expires like a
+        fetch's answer) unless captions are already kept for it; returns `no_captions` or `kept_existing`."""
+        if self.cached(video_id) is not None:
+            return "kept_existing"
+        self.db.execute(
+            "INSERT OR REPLACE INTO no_captions(video_id,checked_at) VALUES(?,?)",
+            [video_id, time.time()],
+        )
+        return NO_CAPTIONS_REPORTED
 
     def store_client_captions(
         self,

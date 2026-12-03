@@ -537,12 +537,27 @@ public class UtubotClient {
                         .put("body", track.body)
                         .put("original", track.original));
             }
+
+            return postCaptions(videoId, new JSONObject().put("tracks", array));
         } catch (JSONException e) {
             throw new IOException(e);
         }
+    }
 
+    /**
+     * Tells the backend the player lists no caption track for the video (`none` with no tracks), so it goes on without YouTube's captions.
+     */
+    public boolean reportNoCaptions(String videoId) throws IOException {
+        try {
+            return postCaptions(videoId, new JSONObject().put("tracks", new JSONArray()).put("none", true));
+        } catch (JSONException e) {
+            throw new IOException(e);
+        }
+    }
+
+    private boolean postCaptions(String videoId, JSONObject body) throws IOException {
         return parse(() -> new JSONObject(send(builder("/videos/" + videoId + "/captions/client", true)
-                .post(json(new JSONObject().put("tracks", array))), CLIENT_CAPTIONS_TIMEOUT_MS)).optBoolean("stored"));
+                .post(json(body)), CLIENT_CAPTIONS_TIMEOUT_MS)).optBoolean("stored"));
     }
 
     //region Director's cuts
