@@ -81,6 +81,7 @@ fun SettingsScreen(
     var themeMode by remember { mutableStateOf(settings.themeMode) }
     var gain by remember { mutableStateOf(settings.inputGain) }
     var source by remember { mutableStateOf(settings.micSource) }
+    var releaseMic by remember { mutableStateOf(settings.releaseMicForOtherApps) }
     val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     var diagnostics by remember { mutableStateOf(WAKE_OFF) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -111,6 +112,7 @@ fun SettingsScreen(
             themeMode = themeMode,
             micSource = source,
             inputGain = clampInputGain(gain),
+            releaseMicForOtherApps = releaseMic,
         ),
     )
     Column(
@@ -127,6 +129,14 @@ fun SettingsScreen(
             wake = it
             onSave(currentSettings.copy(wakeWordEnabled = it))
         }
+        ToggleRow("Release the microphone when another app records", releaseMic) {
+            releaseMic = it
+            onSave(currentSettings.copy(releaseMicForOtherApps = it))
+        }
+        Text(
+            "Needed for keyboard dictation. Off by default.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Text(
             "The wake word listens while the app is running. Open the app once after a restart.",
             style = MaterialTheme.typography.bodySmall,

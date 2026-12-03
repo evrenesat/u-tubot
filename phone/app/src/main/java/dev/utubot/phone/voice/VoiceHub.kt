@@ -44,12 +44,26 @@ object VoiceHub {
     /** Asks the page to duck (true) or restore (false) its audio volume; set by the screen that holds the WebView. */
     @Volatile var duckPage: ((Boolean) -> Unit)? = null
 
+    /** The setting "release the microphone when another app records" (off by default); the page's pause requests are ignored while off. */
+    @Volatile var releaseEnabled = false
+        private set
+
+    /** Turns the setting on or off; off drops every pause at once, so the microphone is never left released. */
+    @Synchronized
+    fun setReleaseEnabled(on: Boolean) {
+        releaseEnabled = on
+        if (on || pauseReasons.isEmpty()) return
+        pauseReasons.clear()
+        pausedFlow.value = false
+    }
+
     /** True while the microphone is given up: the page holds focus in a text field, or another app records (see [MicPauseControl]). */
     val paused: StateFlow<Boolean> = pausedFlow.asStateFlow()
 
     /** Gives the microphone up for [reason]; the loop rests in Idle until every reason is [resume]d. */
     @Synchronized
     fun pause(reason: String) {
+        if (!releaseEnabled) return
         if (!pauseReasons.add(reason)) return
         pausedFlow.value = true
     }

@@ -40,6 +40,9 @@ interface MicRecorder {
     fun read(samples: ShortArray, offset: Int, size: Int): Int
     fun stop()
     fun release()
+
+    /** The audio session id of this recorder: a recording with this id is ours and never counts as another app's. */
+    fun audioSessionId(): Int = 0
 }
 
 /** Opens [source] or returns null when the device refuses it. */
@@ -72,6 +75,15 @@ class FrameCapture(
 
     /** True while the microphone is open. */
     val isOpen: Boolean get() = session?.live == true
+
+    @Volatile private var owned: Set<Int> = emptySet()
+
+    /** The audio session ids this capture has opened the microphone with; read without the lock (the main thread asks). */
+    fun ownSessionIds(): Set<Int> = owned
+
+    private fun own(id: Int) {
+        owned = (owned + id).toList().takeLast(OWN_SESSIONS_KEPT).toSet()
+    }
 
     /** Opens the microphone. A second call while it is open is a no-op: one capture per instance, never two readers. */
     @Synchronized
@@ -115,6 +127,7 @@ class FrameCapture(
             throw IOException(e.message ?: "Could not start the microphone")
         }
         val mine = Session(started.incrementAndGet())
+        own(opened.audioSessionId())
         session = mine
         live.incrementAndGet()
         log("capture#${mine.number} start ${honoured.name}")
@@ -152,6 +165,7 @@ class FrameCapture(
 
     companion object {
         private const val JOIN_MS = 1_000L
+        private const val OWN_SESSIONS_KEPT = 8
         private val started = java.util.concurrent.atomic.AtomicInteger()
         private val live = java.util.concurrent.atomic.AtomicInteger()
 
@@ -188,5 +202,6 @@ private fun androidRecorder(source: MicSource): MicRecorder? {
         override fun read(samples: ShortArray, offset: Int, size: Int): Int = record.read(samples, offset, size)
         override fun stop() = record.stop()
         override fun release() = record.release()
+        override fun audioSessionId(): Int = record.audioSessionId
     }
 }

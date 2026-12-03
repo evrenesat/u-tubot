@@ -173,7 +173,7 @@ class NativeBridge(
     /** A text field on the page has focus: the voice service releases the microphone so keyboard dictation can use it. */
     @android.webkit.JavascriptInterface
     fun micPause() {
-        if (trusted()) VoiceHub.pause(PAUSE_REASON_PAGE)
+        if (trusted() && VoiceHub.releaseEnabled) VoiceHub.pause(PAUSE_REASON_PAGE)
     }
 
     @android.webkit.JavascriptInterface

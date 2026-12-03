@@ -40,7 +40,7 @@ class MicPauseTest {
         assertEquals(16_000L, retryDelayMs(3))
         assertEquals(30_000L, retryDelayMs(4))
         assertEquals(30_000L, retryDelayMs(40))
-        assertEquals(OTHER_APP_RESUME_MS, 2_000L)
+        assertEquals(OTHER_APP_DEBOUNCE_MS, 2_000L)
     }
 
     @Test
@@ -148,6 +148,7 @@ class MicPauseTest {
 
     @Test
     fun aPauseHeldByAnyReasonKeepsTheMicrophoneReleased() {
+        VoiceHub.setReleaseEnabled(true)
         assertFalse(VoiceHub.paused.value)
         VoiceHub.pause(PAUSE_REASON_PAGE)
         VoiceHub.pause(PAUSE_REASON_OTHER_APP)
@@ -158,14 +159,22 @@ class MicPauseTest {
         assertFalse(VoiceHub.paused.value)
         VoiceHub.resume(PAUSE_REASON_OTHER_APP)
         assertFalse(VoiceHub.paused.value)
+        VoiceHub.setReleaseEnabled(false)
     }
 
     @Test
-    fun anotherClientOrASilencedRecordingCountsAsTaken() {
-        assertFalse(micTakenByOthers(configurations = 0, ownRecording = false, anySilenced = false))
-        assertFalse(micTakenByOthers(configurations = 1, ownRecording = true, anySilenced = false))
-        assertTrue(micTakenByOthers(configurations = 1, ownRecording = false, anySilenced = false))
-        assertTrue(micTakenByOthers(configurations = 2, ownRecording = true, anySilenced = false))
-        assertTrue(micTakenByOthers(configurations = 1, ownRecording = true, anySilenced = true))
+    fun aPauseWhileTheSettingIsOffIsIgnored() {
+        VoiceHub.setReleaseEnabled(false)
+        VoiceHub.pause(PAUSE_REASON_PAGE)
+        assertFalse(VoiceHub.paused.value)
+    }
+
+    @Test
+    fun turningTheSettingOffDropsAHeldPause() {
+        VoiceHub.setReleaseEnabled(true)
+        VoiceHub.pause(PAUSE_REASON_PAGE)
+        assertTrue(VoiceHub.paused.value)
+        VoiceHub.setReleaseEnabled(false)
+        assertFalse(VoiceHub.paused.value)
     }
 }

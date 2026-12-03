@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -133,6 +134,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
 
     private val voiceStore = VoiceSettingsStore(application)
     val voiceSettings: StateFlow<VoiceSettings> = voiceStore.settings
+        .onEach { VoiceHub.setReleaseEnabled(it.releaseMicForOtherApps) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, VoiceSettings())
     val voice: StateFlow<VoiceStatus> = VoiceHub.status
     val voiceError: StateFlow<String?> = VoiceHub.error

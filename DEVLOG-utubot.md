@@ -1,3 +1,13 @@
+## 2026-12-03 (phone 0.3.11: the microphone release loop, default off, UTB-776)
+
+- Cause (owner's `adb logcat -s UtubotVoice:V` on 0.3.11): the release watch (`OtherAppRecording`) counted every recording on the device as another app's, including our own `AudioRecord`. It paused our capture, the capture closed, the next look saw our capture reopened as "other", and so on every ~2.4 s (`capture#n start/stop`, `Paused -> Listening (released)`, `rms 0`).
+- Now: the feature is off by default (`release_mic_for_other_apps`); off means no callback, no control, no pause. On: recordings whose session id is ours are ignored; `MicPausePolicy` debounces 2 s, resumes after 2 s free, and allows one transition per 10 s (a log warning when it holds one).
+- Guarded registration: the only unregister in the phone code is the recording callback; it is now `GuardedRegistration` (a refused register or unregister is logged, never thrown).
+- Self-check log line 15 s after launch (`selfcheck: captures live=..., pausesLast60s=..., rms>0=...`).
+- Not reproduced here: the FATAL EXCEPTION of 0.3.11 (the owner's log is not in this checkout). The "Receiver not registered" trace is from the TV code (`UhdHelper`), not from `phone/`. The phone's only unregister call is the recording callback, now guarded.
+- Tests: `MicPausePolicyTest` (own recording ignored, a foreign one pauses once after the debounce, one resume, flapping gives at most one transition per 10 s, a held transition is reported, setting off produces nothing), `GuardedRegistrationTest`, `PauseLedgerTest`, `ReleaseMicSettingTest`, `MicPauseTest` (the pause gate per setting).
+- Not verified here: a real `AudioManager` on the XCover7 (the loop must be gone and `rms>0=true` in the self-check).
+
 ## 2026-12-03 (phone 0.3.10 on the XCover7: one capture, explicit capture keeps its pre-roll, UTB-773)
 
 - Cause (owner's `adb logcat -s UtubotVoice` on 0.3.10): two captures ran at once. The app-open start (UTB-759) and a second start path (the tap, the MicPause resume) each opened a `FrameCapture`, so the microphone was re-opened in a loop by two owners and the levels read `rms 0` once the other one held it. `VoiceService.reopen()` could also open while the first open was still loading.

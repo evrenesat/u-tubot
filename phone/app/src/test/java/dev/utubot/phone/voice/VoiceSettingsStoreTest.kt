@@ -6,6 +6,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -72,5 +74,29 @@ class VoiceSettingsStoreTest {
         val read = store.settings.first()
         assertEquals(MicSource.VoiceRecognition, read.micSource)
         assertEquals(2.5f, read.inputGain, 0f)
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ReleaseMicSettingTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private fun store() = VoiceSettingsStore(
+        PreferenceDataStoreFactory.create { folder.newFile("utubot_release_${System.nanoTime()}.preferences_pb") },
+    )
+
+    @Test
+    fun releaseMicIsOffByDefault() = runTest {
+        assertFalse(VoiceSettings().releaseMicForOtherApps)
+        assertFalse(store().settings.first().releaseMicForOtherApps)
+    }
+
+    @Test
+    fun releaseMicSurvivesASaveAndARead() = runTest {
+        val store = store()
+        store.save(VoiceSettings(releaseMicForOtherApps = true))
+        assertTrue(store.settings.first().releaseMicForOtherApps)
+        store.save(VoiceSettings())
+        assertFalse(store.settings.first().releaseMicForOtherApps)
     }
 }

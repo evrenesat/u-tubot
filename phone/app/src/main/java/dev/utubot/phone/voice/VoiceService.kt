@@ -48,6 +48,9 @@ class VoiceService : Service() {
     @Volatile private var capture: FrameCapture? = null
     private var micControl: MicPauseControl? = null
     private var recordingWatch: OtherAppRecording? = null
+    private var recordingRegistration: GuardedRegistration? = null
+    private val pauses = PauseLedger()
+    @Volatile private var signalSeen = false
     @Volatile private var detector: OpenWakeWordDetector? = null
     private var counts: WakeCountStore? = null
     private var cue: AndroidCue? = null
@@ -137,6 +140,9 @@ class VoiceService : Service() {
         }
         val levels = WakeMeter()
         VoiceHub.meter = levels
+        session {
+            store.settings.collect { releaseWatch(it.releaseMicForOtherApps) }
+        }
         detector = if (settings.wakeWordConfigured) {
             runCatching { loadWakeDetector(this, settings.sensitivity) }
                 .onSuccess { Log.i(LOG_TAG, "Wake word \"${it.meta.phrase}\" ${it.meta.version} loaded, window ${it.meta.inputShape}") }
@@ -196,7 +202,7 @@ class VoiceService : Service() {
         val mic: FrameCapture
         try {
             mic = FrameCapture(settings.micSource).also { capture = it }
-            mic.start({ frame -> levels.frame(frame); voice.onFrame(frame) }, { message -> VoiceHub.fail(message); shutdown() })
+            mic.start({ frame -> if (!signalSeen && frame.any { it.toInt() != 0 }) signalSeen = true; levels.frame(frame); voice.onFrame(frame) }, { message -> VoiceHub.fail(message); shutdown() })
         } catch (e: Exception) {
             VoiceHub.fail(errorLine(e))
             shutdown()
@@ -208,16 +214,53 @@ class VoiceService : Service() {
         }
         voice.start()
         if (VoiceHub.playback.playing()) voice.playbackStarted()
-        val control = MicPauseControl(scope, mic, VoiceHub.paused) { on ->
-            machine.paused(on, if (on) "page or other app" else "released")
-            if (on) voice.pause() else voice.resume()
+        releaseWatch(settings.releaseMicForOtherApps)
+        session { selfCheck(mic) }
+    }
+
+    /** Starts or stops the microphone release for other apps; with the setting off no callback, control or pause exists. */
+    @Synchronized
+    private fun releaseWatch(on: Boolean) {
+        VoiceHub.setReleaseEnabled(on)
+        if (!on) {
+            recordingRegistration?.stop()
+            recordingRegistration = null
+            recordingWatch?.stop()
+            recordingWatch = null
+            micControl?.stop()
+            micControl = null
+            return
+        }
+        val capture = capture ?: return
+        if (recordingWatch != null) return
+        val control = MicPauseControl(scope, capture, VoiceHub.paused) { paused ->
+            if (paused) pauses.record()
+            machine.paused(paused, if (paused) "page or other app" else "released")
+            if (paused) loop?.pause() else loop?.resume()
         }
         micControl = control
         control.start()
+        val policy = MicPausePolicy(enabled = true)
         val manager = getSystemService(AudioManager::class.java)
-        val recording = OtherAppRecording(scope, { mic.isOpen }, { VoiceHub.pause(PAUSE_REASON_OTHER_APP) }, { VoiceHub.resume(PAUSE_REASON_OTHER_APP) })
-        manager.registerAudioRecordingCallback(recording, Handler(Looper.getMainLooper()))
+        val recording = OtherAppRecording(
+            scope,
+            { VoiceHub.releaseEnabled },
+            { capture.ownSessionIds() },
+            policy,
+            { System.currentTimeMillis() },
+            { VoiceHub.pause(PAUSE_REASON_OTHER_APP) },
+            { VoiceHub.resume(PAUSE_REASON_OTHER_APP) },
+        )
         recordingWatch = recording
+        recordingRegistration = GuardedRegistration(
+            register = { manager.registerAudioRecordingCallback(recording, Handler(Looper.getMainLooper())) },
+            unregister = { manager.unregisterAudioRecordingCallback(recording) },
+        ).also { it.start() }
+    }
+
+    private suspend fun selfCheck(mic: FrameCapture) {
+        delay(SELF_CHECK_DELAY_MS)
+        Log.i(LOG_TAG, "selfcheck: captures live=${FrameCapture.liveCount()} pausesLast60s=${pauses.countSince(SELF_CHECK_WINDOW_MS)} rms>0=$signalSeen")
     }
 
     /** Debug builds keep the audio before each trigger on the phone; release builds keep none. */
@@ -312,10 +355,8 @@ class VoiceService : Service() {
         old?.stop()
         VoiceHub.loop = null
         VoiceHub.meter = null
-        micControl?.stop()
-        micControl = null
-        recordingWatch?.let { getSystemService(AudioManager::class.java).unregisterAudioRecordingCallback(it) }
-        recordingWatch = null
+        releaseWatch(false)
+        signalSeen = false
         capture?.stop()
         capture = null
         VoiceHub.detector = null
@@ -350,6 +391,8 @@ class VoiceService : Service() {
         private const val COUNT_INTERVAL_MS = 60_000L
         private const val LEVEL_LOG_INTERVAL_MS = 5_000L
         private const val REPORT_INTERVAL_MS = 6 * 60 * 60 * 1000L
+        private const val SELF_CHECK_DELAY_MS = 15_000L
+        private const val SELF_CHECK_WINDOW_MS = 60_000L
         private const val ACTION_START = "dev.utubot.phone.voice.START"
         private const val ACTION_STOP = "dev.utubot.phone.voice.STOP"
         private const val ACTION_TAP = "dev.utubot.phone.voice.TAP"
