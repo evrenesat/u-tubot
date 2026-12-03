@@ -24,6 +24,7 @@ import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.misc.PlayerKeyTranslator;
 import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
+import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.ui.mod.leanback.playerglue.tweaks.MaxControlsVideoPlayerGlue;
@@ -50,6 +51,7 @@ import com.liskovsoft.smartyoutubetv2.tv.ui.playback.actions.PlaybackQueueAction
 import com.liskovsoft.smartyoutubetv2.tv.ui.playback.actions.PlaylistAddAction;
 import com.liskovsoft.smartyoutubetv2.tv.ui.playback.actions.PlaybackModeAction;
 import com.liskovsoft.smartyoutubetv2.tv.ui.playback.actions.SearchAction;
+import com.liskovsoft.smartyoutubetv2.tv.ui.playback.actions.SeekBoostAction;
 import com.liskovsoft.smartyoutubetv2.tv.ui.playback.actions.SubscribeAction;
 import com.liskovsoft.smartyoutubetv2.tv.utubot.UtubotClockAction;
 import com.liskovsoft.smartyoutubetv2.tv.utubot.UtubotFilmStreamsAction;
@@ -66,7 +68,6 @@ import com.liskovsoft.smartyoutubetv2.tv.util.ViewUtil;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Manages customizing the actions in the {@link PlaybackControlsRow}. Adds and manages the
@@ -86,7 +87,6 @@ import java.util.concurrent.TimeUnit;
  * row.
  */
 public class VideoPlayerGlue extends MaxControlsVideoPlayerGlue<PlayerAdapter> implements OnActionLongClickedListener {
-    private static final long TEN_SECONDS = TimeUnit.SECONDS.toMillis(10);
     private static final String TAG = VideoPlayerGlue.class.getSimpleName();
     private final PlaybackControlsRow.SkipPreviousAction mSkipPreviousAction;
     private final PlaybackControlsRow.SkipNextAction mSkipNextAction;
@@ -144,6 +144,7 @@ public class VideoPlayerGlue extends MaxControlsVideoPlayerGlue<PlayerAdapter> i
         putAction(new ContentBlockAction(context));
         putAction(new ShareAction(context));
         putAction(new SeekIntervalAction(context));
+        putAction(new SeekBoostAction(context));
         putAction(new VideoZoomAction(context));
         putAction(new RotateAction(context));
         putAction(new FlipAction(context));
@@ -201,6 +202,9 @@ public class VideoPlayerGlue extends MaxControlsVideoPlayerGlue<PlayerAdapter> i
         }
         if (mPlayerTweaksData.isPlayerButtonEnabled(PlayerTweaksData.PLAYER_BUTTON_SEEK_INTERVAL)) {
             adapter.add(mActions.get(R.id.action_seek_interval));
+        }
+        if (mPlayerTweaksData.isPlayerButtonEnabled(PlayerTweaksData.PLAYER_BUTTON_SEEK_BOOST)) {
+            adapter.add(mActions.get(R.id.action_seek_boost));
         }
         if (mPlayerTweaksData.isPlayerButtonEnabled(PlayerTweaksData.PLAYER_BUTTON_VIDEO_ZOOM)) {
             adapter.add(mActions.get(R.id.action_video_zoom));
@@ -373,17 +377,17 @@ public class VideoPlayerGlue extends MaxControlsVideoPlayerGlue<PlayerAdapter> i
         }
     }
 
-    /** Skips backwards 10 seconds. */
+    /** Skips backwards by the seek step (x10 while the fast seek toggle is on). */
     public void rewind() {
-        long newPosition = getCurrentPosition() - TEN_SECONDS;
+        long newPosition = getCurrentPosition() - PlayerData.instance(getContext()).nextSeekJumpMs();
         newPosition = (newPosition < 0) ? 0 : newPosition;
         getPlayerAdapter().seekTo(newPosition);
     }
 
-    /** Skips forward 10 seconds. */
+    /** Skips forward by the seek step (x10 while the fast seek toggle is on). */
     public void fastForward() {
         if (getDuration() > -1) {
-            long newPosition = getCurrentPosition() + TEN_SECONDS;
+            long newPosition = getCurrentPosition() + PlayerData.instance(getContext()).nextSeekJumpMs();
             newPosition = Math.min(newPosition, getDuration());
             getPlayerAdapter().seekTo(newPosition);
         }
