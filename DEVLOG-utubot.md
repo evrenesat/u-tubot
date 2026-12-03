@@ -1,3 +1,10 @@
+## 2026-12-03 (TV: the controls' header and stats line stop flickering while paused, UTB-768)
+
+- Cause: `UtubotFilmCacheController.tick` sets the cache line once a second (every 2nd tick it re-reads the index). `PlaybackFragment.setCacheStatus` only dedupes against the last string, but the speed is a 20 s average that moves by a few bytes, so the words change most seconds. Each change goes to `PlaybackBaseControlGlue.setSubtitle`, which calls `notifyPlaybackRowChanged()`, which rebinds the whole controls row (title and subtitle), so the header and the stats redraw every second.
+- Fix: `FilmCacheStatusPush` gates the push: only when the words change, at most once per 5 s; a held-back change is pushed on a later tick; a new source resets it. Paused with static values: no pushes after the first.
+- Measured: `FilmCacheStatusPushTest` (5 tests, simulated clock): paused with static values makes 1 push in 5 simulated seconds (was 5 with a changing string, one per tick); changing words make 1 push in 10 s. Existing `FilmCachePolicyTest` 11/11 pass. Emulator and TCL were not used for this change.
+- Not changed: the title is not touched by the stats path (its setter is only called on a new video). Remaining idea, not done: give the stats text a fixed min width so digit changes do not move the layout.
+
 ## 2026-12-02 (TV: friendly message for no_speech)
 
 - TV: `UtubotClient.speech` maps the `422 {"error":"no_speech"}` answer to the empty-recording message (`UtubotSpeechInput.ERROR_EMPTY`), so the toast and the cut sheet no longer show the raw code. 4xx is not retried; the cut sheet's error state keeps its "Record again" action.
