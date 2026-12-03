@@ -374,6 +374,7 @@ max_tokens = 2000
 
 # [films]
 # subtitles_url = "https://opensubtitles-v3.strem.io"
+# meta_url = "https://v3-cinemeta.strem.io"
 # download_hosts = []             # hosts subtitle files may come from even at a private address (an add-on on the LAN)
 # poster_origins = ["https://images.metahub.space"]   # where a film poster may be shown from on the phone page
 # timeout_s = 20.0

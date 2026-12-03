@@ -67,4 +67,40 @@ public class EpisodeTitleTest {
         assertEquals("Stargate SG-1 · S01E20", EpisodeTitle.format(SG1, 1, 20, ""));
         assertEquals("Stargate SG-1 · S01E21", EpisodeTitle.format(SG1, 1, 21, null));
     }
+
+    private static EpisodeTitle.Lookup server(String name) {
+        return () -> name;
+    }
+
+    @Test
+    public void theChainTakesTheFirstNameInMemoryThenKeptThenServerThenFileName() {
+        assertEquals("In memory", EpisodeTitle.chain("In memory", "Kept", server("Server"), "Show.S01E02.File", 1, 2));
+        assertEquals("Kept", EpisodeTitle.chain("", "Kept", server("Server"), "Show.S01E02.File", 1, 2));
+        assertEquals("Server", EpisodeTitle.chain(null, null, server("Server"), "Show.S01E02.File", 1, 2));
+        assertEquals("File", EpisodeTitle.chain("", "", server(""), "Show.S01E02.File.720p", 1, 2));
+    }
+
+    @Test
+    public void theServerIsNotAskedWhenAnEarlierStepHasAName() {
+        boolean[] asked = {false};
+
+        assertEquals("Kept", EpisodeTitle.chain("", "Kept", () -> {
+            asked[0] = true;
+            return "Server";
+        }, null, 1, 2));
+        assertEquals(false, asked[0]);
+    }
+
+    @Test
+    public void aServerFailureCountsAsNoNameAndTheFileNameStillWorks() {
+        assertEquals("File", EpisodeTitle.chain("", "", () -> null, "Show.S01E02.File.720p", 1, 2));
+        assertEquals("", EpisodeTitle.chain("", "", () -> null, "Show.S01E02.720p", 1, 2));
+        assertEquals("", EpisodeTitle.chain(null, null, null, null, 1, 2));
+    }
+
+    @Test
+    public void noDoubleSpacesFromAnySource() {
+        assertEquals("Within the Serpents Grasp", EpisodeTitle.chain("  Within   the Serpents Grasp  ", "", null, null, 1, 22));
+        assertEquals("Show · S01E22", EpisodeTitle.format("Show", 1, 22, EpisodeTitle.chain("", "", () -> "  ", null, 1, 22)));
+    }
 }

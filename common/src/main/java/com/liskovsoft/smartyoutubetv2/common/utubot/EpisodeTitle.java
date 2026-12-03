@@ -87,6 +87,32 @@ public final class EpisodeTitle {
         return name.isEmpty() ? fromFileName(fileName, season, episode) : name;
     }
 
+    /**
+     * The fallback chain: the series meta in memory, the name this TV kept before, the server (asked and then kept), the file name. The
+     * first non-empty name wins; the server is asked only when the three before it gave none. A server failure is {@code null} from
+     * {@code server} and counts as no name.
+     */
+    public static String chain(@Nullable String inMemory, @Nullable String kept, Lookup server, @Nullable String fileName, int season,
+                               int episode) {
+        String name = clean(inMemory);
+
+        if (name.isEmpty()) {
+            name = clean(kept);
+        }
+
+        if (name.isEmpty() && server != null) {
+            name = clean(server.find());
+        }
+
+        return name.isEmpty() ? fromFileName(fileName, season, episode) : name;
+    }
+
+    /** The server's answer for an episode's name; null when the server could not answer */
+    public interface Lookup {
+        @Nullable
+        String find();
+    }
+
     private static String cleanFileName(String rest) {
         List<String> words = new ArrayList<>();
 

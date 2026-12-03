@@ -819,6 +819,8 @@ class FilmsConfig(BaseModel):
     """
 
     subtitles_url: str = "https://opensubtitles-v3.strem.io"
+    # The Stremio meta add-on (Cinemeta by default) that names an episode when the TV has no name for it.
+    meta_url: str = "https://v3-cinemeta.strem.io"
     # Hosts besides the add-on's own that subtitle files may be downloaded from even when they
     # resolve to a private address (an add-on on the LAN serving its own files). Empty by default:
     # a subtitle address in an add-on's answer is otherwise held to the public-address rules.
