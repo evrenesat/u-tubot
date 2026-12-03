@@ -424,6 +424,11 @@ kind is dropped; real captions clear the video's "no captions" and failure memor
 was waiting for the transcript. Every later request finds the copy in the 30-day cache, so no yt-dlp call follows.
 → `{"stored":true|false,"reason":"stored|kept_manual|kept_asr|kept_existing","lang":"en","kind":"auto|manual","tracks":1}`
 
+No track: the player lists no caption track for the video. Send `{"tracks":[],"none":true}`. The server marks the video `no_captions`
+at once (the same memory a fetch that found nothing leaves, expiring after `[transcripts] no_captions_ttl_s`), so it goes on to speech to
+text without asking YouTube. A stored copy is kept (`kept_existing`). Reply `{"stored":false,"reason":"no_captions|kept_existing","lang":null,"kind":null,"tracks":0}`.
+An empty list without `none` is still `400`.
+
 ### `GET /v1/videos/{id}/captions`
 ```json
 {"status":"none|queued|running|ready|failed","progress":0.0-1.0,
@@ -532,7 +537,7 @@ contract is built for both. Exceptions, each with its reason:
 - The browse cache: TV only. YouTube's site owns its own loading.
 - The 3-day disk cache of ready verdicts and summaries: TV only. It is scoped to the backend version; the extension
   keeps its caches in `storage.session`, which ends with the browser session, and does not keep failures either.
-- Caption upload (`POST /v1/videos/{id}/captions/client`): TV only for now. The TV player is handed YouTube's caption tracks with
+- Caption upload (`POST /v1/videos/{id}/captions/client`, and its `none` form for a video with no track): TV only for now. The TV player is handed YouTube's caption tracks with
   the stream; the extension only draws HQ captions and reads no caption track of YouTube's page yet. Its row is in the plan's parity
   matrix; the extension sends the same body when it reads the page's own tracks.
 - The feed snapshot (`POST /v1/batch`, `GET /v1/batch`): the visible rows' video ids with the summary/answer/assess tasks to preload,
@@ -1503,6 +1508,9 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
 - Stored in `device_reports` per user and device (name, app version, crash, ANR and error counts), kept `[reports] keep_days` (30) and at
   most `max_bytes_per_user` (50 MiB, oldest first). CLI: `utubot reports list [--user U] [--limit N]`, `utubot reports show ID`.
 - `GET /v1/status` also has `"reports":{"days":7,"reports","crashes","anrs"}` (the whole server for an admin, else the caller's own).
+- The report has an extra object `captions`: `{"uploads","failures","no_tracks"}`, counts since the app started: caption uploads the
+  backend kept (answered), failed upload attempts, and videos the player listed no caption track for (reported with `none`). Counters only.
+- A caption upload that fails is retried in the same playback after 2 s and 4 s (three attempts in all); the video is then left for the next play.
 - The TV sends (`ReportUploader`) only while nothing plays: a minute after the app starts, 30 s after the player closes and every 6 hours,
   with a doubling wait (1 min up to 1 h) after a failure; what the server confirmed is deleted on the TV. Clients: TV only; the browser
   extension has no player to log (`ai/BROWSER_EXTENSION_PLAN.md`, parity matrix).

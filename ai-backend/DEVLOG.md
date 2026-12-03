@@ -1,3 +1,10 @@
+## 2026-12-03 (UTB-705: TV reports no caption tracks and retries failed uploads)
+
+- Watch-along task 9. `POST /v1/videos/{id}/captions/client` takes `{"tracks":[],"none":true}`: the video is marked `no_captions` at once (`TranscriptService.client_no_captions`), so the resolver goes to speech to text without a YouTube caption request. A stored copy is kept.
+- TV: `UtubotClientCaptions` reports a played video that lists no caption track (`reportNoCaptions`), retries a failed upload after 2 s and 4 s in the same playback (3 attempts), and counts uploads, failures and no-track reports into the device report's `captions` object (`ReportUploader.build`).
+- Tests: `tests/test_client_captions.py` (no-track report, no YouTube call afterwards, stored copy kept, a later upload clears the mark); TV `UtubotClientCaptionsTest` (retry and give-up, counters, `none` body).
+- Contract ("Screen state, frame and asks" and `captions/client`) and `APP_INTEGRATION.md` updated.
+
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
 - Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).

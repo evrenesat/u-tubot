@@ -11,6 +11,7 @@ import pytest
 from tests.conftest import TOKEN
 from tests.test_cuts_api import wait_ready
 from utubot.config import LLMTask
+from utubot.transcripts import NoCaptions
 from utubot.youtube import YoutubeDelayed
 
 VID = "abcdefghijk"
@@ -241,3 +242,43 @@ async def test_auth_is_required(env):
         URL, json={"tracks": [track()]}, headers={"Authorization": f"Bearer {TOKEN}"}
     )
     assert ok.status_code == 200
+
+
+async def test_a_no_tracks_report_marks_the_video_without_captions(env):
+    reply = await env.client.post(URL, json={"tracks": [], "none": True})
+    assert reply.status_code == 200, reply.text
+    assert reply.json() == {
+        "stored": False,
+        "reason": "no_captions",
+        "lang": None,
+        "kind": None,
+        "tracks": 0,
+    }
+    assert env.svc.transcripts.no_captions(VID)
+    assert stored_row(env) is None
+
+
+async def test_no_captions_reported_means_no_youtube_call(env):
+    await env.client.post(URL, json={"tracks": [], "none": True})
+    with pytest.raises(NoCaptions):
+        await env.svc.transcripts.get(VID)
+    assert env.fetcher.calls == []
+
+
+async def test_an_empty_list_without_the_flag_is_still_refused(env):
+    assert (await env.client.post(URL, json={"tracks": []})).status_code == 400
+
+
+async def test_no_captions_report_keeps_a_stored_copy(env):
+    await upload(env, track("manual"))
+    reply = await env.client.post(URL, json={"tracks": [], "none": True})
+    assert reply.json()["reason"] == "kept_existing"
+    assert env.svc.transcripts.cached(VID) is not None
+    assert not env.svc.transcripts.no_captions(VID)
+
+
+async def test_a_later_track_upload_clears_the_no_captions_mark(env):
+    await env.client.post(URL, json={"tracks": [], "none": True})
+    assert env.svc.transcripts.no_captions(VID)
+    assert (await upload(env, track("manual"))).json()["stored"] is True
+    assert not env.svc.transcripts.no_captions(VID)

@@ -13,6 +13,7 @@ import com.liskovsoft.sharedutils.helpers.AppInfoHelpers;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.prefs.DebuggingData;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClient;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClientCaptions;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
@@ -213,7 +214,19 @@ public final class ReportUploader {
             throw new IllegalStateException(e);
         }
 
-        return assemble(app, device, failures, events, secrets);
+        JSONObject report = assemble(app, device, failures, events, secrets);
+
+        try {
+            UtubotClientCaptions.Counts counts = UtubotClientCaptions.counts();
+            report.put("captions", new JSONObject()
+                    .put("uploads", counts.uploads)
+                    .put("failures", counts.failures)
+                    .put("no_tracks", counts.noTracks));
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+
+        return report;
     }
 
     @VisibleForTesting

@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
@@ -31,6 +32,7 @@ public class UtubotClientCaptionsTest {
     @Before
     public void reset() {
         UtubotClientCaptions.forgetAll();
+        UtubotClientCaptions.resetCounts();
     }
 
     private static MediaSubtitle track(String lang, String type, String suffix) {
@@ -130,6 +132,76 @@ public class UtubotClientCaptionsTest {
             org.junit.Assert.fail("expected the fetch error");
         } catch (IOException expected) {
             assertEquals("HTTP 429", expected.getMessage());
+        }
+    }
+
+    @Test
+    public void aFailedUploadIsRetriedWithAGrowingPauseInTheSamePlayback() throws Exception {
+        List<ClientCaptionTrack> tracks = Collections.singletonList(new ClientCaptionTrack("en", "auto", "English", "json3", "{\"events\":[]}", true));
+        AtomicInteger calls = new AtomicInteger();
+
+        UtubotClientCaptions.uploadWithRetry((id, sent) -> {
+            if (calls.incrementAndGet() < 3) {
+                throw new IOException("HTTP 503");
+            }
+        }, "abc", tracks, 10);
+
+        assertEquals(3, calls.get());
+        UtubotClientCaptions.Counts counts = UtubotClientCaptions.counts();
+        assertEquals(1, counts.uploads);
+        assertEquals(2, counts.failures);
+        assertEquals(0, counts.noTracks);
+    }
+
+    @Test
+    public void anUploadGivesUpAfterTheLastAttemptAndKeepsTheError() {
+        List<ClientCaptionTrack> tracks = Collections.singletonList(new ClientCaptionTrack("en", "auto", "English", "json3", "{}", true));
+        AtomicInteger calls = new AtomicInteger();
+
+        try {
+            UtubotClientCaptions.uploadWithRetry((id, sent) -> {
+                calls.incrementAndGet();
+                throw new IOException("HTTP 500");
+            }, "abc", tracks, 1);
+            org.junit.Assert.fail("expected the last error");
+        } catch (IOException expected) {
+            assertEquals("HTTP 500", expected.getMessage());
+        }
+
+        assertEquals(UtubotClientCaptions.MAX_UPLOAD_ATTEMPTS, calls.get());
+        assertEquals(0, UtubotClientCaptions.counts().uploads);
+        assertEquals(UtubotClientCaptions.MAX_UPLOAD_ATTEMPTS, UtubotClientCaptions.counts().failures);
+    }
+
+    @Test
+    public void aFirstTryThatWorksIsNotRetried() throws Exception {
+        List<ClientCaptionTrack> tracks = Collections.singletonList(new ClientCaptionTrack("en", "auto", "English", "json3", "{}", true));
+        AtomicInteger calls = new AtomicInteger();
+
+        UtubotClientCaptions.uploadWithRetry((id, sent) -> calls.incrementAndGet(), "abc", tracks, 1);
+
+        assertEquals(1, calls.get());
+        assertEquals(1, UtubotClientCaptions.counts().uploads);
+        assertEquals(0, UtubotClientCaptions.counts().failures);
+    }
+
+    @Test
+    public void reportingNoCaptionsSendsAnEmptyListWithTheFlag() throws Exception {
+        TinyHttpServer server = new TinyHttpServer();
+        AtomicReference<String> seen = new AtomicReference<>();
+        server.on("/v1/videos/abc/captions/client", request -> {
+            seen.set(request.body);
+            return new TinyHttpServer.Response(200, "{\"stored\":false,\"reason\":\"no_captions\"}");
+        });
+
+        try {
+            assertFalse(new UtubotClient("http://127.0.0.1:" + server.getPort() + "/", TOKEN).reportNoCaptions("abc"));
+
+            JSONObject body = new JSONObject(seen.get());
+            assertEquals(0, body.getJSONArray("tracks").length());
+            assertTrue(body.getBoolean("none"));
+        } finally {
+            server.stop();
         }
     }
 

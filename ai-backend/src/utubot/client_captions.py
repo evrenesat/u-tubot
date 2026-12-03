@@ -45,6 +45,7 @@ class ClientTrack(BaseModel):
 
 class ClientCaptions(BaseModel):
     tracks: list[ClientTrack]
+    none: bool = False  # with no tracks: the player holds no caption track for the video
 
 
 class ClientCaptionsRefused(ValueError):
@@ -112,8 +113,15 @@ def kind_of(track: ClientTrack) -> str:
 
 
 def store_upload(service: TranscriptService, video_id: str, upload: ClientCaptions) -> dict:
-    """Validate an upload, pick its track and store it. Raises `ClientCaptionsRefused`."""
+    """Validate an upload, pick its track and store it. Raises `ClientCaptionsRefused`.
+
+    `none` with no tracks is the player's word that the video has no caption track: the server
+    marks it `no_captions` at once, so it goes on without asking YouTube.
+    """
     cfg = service.cfg.transcripts
+    if upload.none and not upload.tracks:
+        result = service.client_no_captions(video_id)
+        return {"stored": False, "reason": result, "lang": None, "kind": None, "tracks": 0}
     check_limits(upload, cfg)
     parsed = [item for item in map(parse_track, upload.tracks) if item is not None]
     if not parsed:
