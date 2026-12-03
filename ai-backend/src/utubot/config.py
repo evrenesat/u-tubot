@@ -616,6 +616,9 @@ class ResearchConfig(BaseModel):
     transcript_window_s: int = Field(90, ge=1)
     transcript_max_chars: int = Field(3000, ge=100)
     context_max_chars: int = Field(6000, ge=500)
+    # the context pack: identity facts (title, creator, length...) and the other visible titles of a pick question
+    pack_identity_max_chars: int = Field(1200, ge=200)
+    pack_others_max_chars: int = Field(800, ge=0)
     # answers are reused for this long when the question, the screen position bucket and the mode match
     cache_ttl_s: int = Field(3600, ge=0)
     position_bucket_s: int = Field(30, ge=1)

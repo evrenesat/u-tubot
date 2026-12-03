@@ -322,6 +322,8 @@ max_tokens = 2000
 # search_images = 6               # image results kept per query (0 turns images off)
 # quick_queries = 1               # search queries per question, quick and accurate
 # accurate_queries = 4
+# pack_identity_max_chars = 1200  # identity facts of the focused video (title, creator, length, description) kept in the context
+# pack_others_max_chars = 800      # titles of the other visible cards a pick question may compare
 # read_pages = 3                  # accurate mode reads this many of the top pages (0 = snippets only)
 # read_concurrency = 3
 # page_timeout_s = 10.0
