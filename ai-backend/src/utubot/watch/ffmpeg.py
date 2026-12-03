@@ -27,6 +27,10 @@ class FfmpegError(RuntimeError):
         self.message = message
 
 
+class FfmpegTimeout(FfmpegError):
+    """A child program ran past its time limit and was stopped."""
+
+
 def _args(program: str, args: list[str], threads: int) -> list[str]:
     out = [program]
     if program == "ffmpeg":
@@ -54,7 +58,7 @@ def _wait(process: subprocess.Popen, cancel: threading.Event | None, timeout_s: 
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 process.kill()
-            raise FfmpegError("the ffmpeg job timed out")
+            raise FfmpegTimeout("the ffmpeg job timed out")
         time.sleep(POLL_S)
 
 

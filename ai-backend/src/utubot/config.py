@@ -1543,6 +1543,18 @@ class PlaybackConfig(BaseModel):
     window_before_s: float = Field(60.0, ge=0)
     # candidates closer than this are the same boundary; the chapter or stronger one stays
     dedupe_s: float = Field(1.0, ge=0)
+    # picture slice (`playback/slice.py`): keyframes of the window ahead, time-boxed, at most `slice_parallel` reads
+    slice_timeout_s: float = Field(12.0, gt=0)
+    slice_max_frames: int = Field(80, ge=2)
+    slice_width: int = Field(320, ge=160)
+    slice_parallel: int = Field(2, ge=1)
+    # a neighbouring-keyframe change score (0 to 1) at or above this is a picture change candidate
+    change_threshold: float = Field(0.3, ge=0, le=1)
+    # the local vision check: at most this many frames, each with the captions this near it
+    vision_max_frames: int = Field(6, ge=1)
+    vision_timeout_s: float = Field(8.0, gt=0)
+    vision_max_tokens: int = Field(200, ge=50)
+    caption_near_s: float = Field(10.0, ge=0)
 
 
 class Config(BaseModel):

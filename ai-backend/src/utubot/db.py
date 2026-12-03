@@ -292,6 +292,10 @@ CREATE TABLE IF NOT EXISTS screen_history(
   id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, user TEXT NOT NULL, rev INTEGER NOT NULL,
   received_at REAL NOT NULL, body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS screen_history_device ON screen_history(device_id, id);
+CREATE TABLE IF NOT EXISTS playback_slices(
+  video_id TEXT NOT NULL, window_start_s REAL NOT NULL, window_len_s REAL NOT NULL, source_key TEXT NOT NULL,
+  computed_at REAL NOT NULL, changes_json TEXT NOT NULL,
+  PRIMARY KEY(video_id, window_start_s, window_len_s, source_key));
 CREATE TABLE IF NOT EXISTS screen_asks(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, device_id TEXT NOT NULL, question TEXT NOT NULL,
   status TEXT NOT NULL, screen TEXT NOT NULL, answer TEXT, error TEXT, frame_url TEXT,
