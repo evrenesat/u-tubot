@@ -1,3 +1,14 @@
+## 2026-12-03 (phone 0.3.10 on the XCover7: one capture, explicit capture keeps its pre-roll, UTB-773)
+
+- Cause (owner's `adb logcat -s UtubotVoice` on 0.3.10): two captures ran at once. The app-open start (UTB-759) and a second start path (the tap, the MicPause resume) each opened a `FrameCapture`, so the microphone was re-opened in a loop by two owners and the levels read `rms 0` once the other one held it. `VoiceService.reopen()` could also open while the first open was still loading.
+- Now: `ListeningMachine` is the one owner of the capture lifecycle (Stopped, Starting, Listening, Capturing, Paused). The launch, the tap, the Settings toggle and the pause release all ask it; a start while running is refused and logged with its reason, a stop closes once. `FrameCapture.start` is a no-op while open. Every transition logs once in `UtubotVoice` (`listen: A -> B (reason)`), each capture logs `capture#n start|stop reason`, and the level window logs `captures: n live`.
+- MicPause: a fresh start no longer reopens the microphone (it only follows a change of the pause state), so no reopen loop. Pause and release run once each.
+- Explicit capture (UTB-740): no noise floor and no voice gate while recording. A wake-started capture starts with the pre-roll: the 3 s ring kept while listening (always filled, not only with the debug clip sink) minus the 1.5 s phrase tail. A tap-started capture starts at the tap.
+- `PhoneFlowTest` (the CI failure on PR 492): the TV frame and an ask's frame shared one scripted queue for `GET /v1/me/screen/frame`, so whichever poll came first took the other's PNG. Each has its own route now; a route's last response repeats.
+- Not found in this stack: a `BroadcastReceiver` (no `registerReceiver`/`unregisterReceiver` in `phone/`), so the "Receiver not registered: null" trace is not from this code. Not reproduced: the owner's log is from 0.3.10 and the finalizer trace needs its build.
+- Tests: `ListeningMachineTest` (one open for launch, tap and resume at once, one close per stop, transitions logged once with reason), `MicPauseTest` (a start without a pause never reopens, a repeated pause releases once and no reopen within 30 s), `ExplicitCaptureTest` (speech 100 ms after the start is kept, no floor, 12 s of silence keeps the capture, a second tap sends everything, the wake pre-roll, a tap starts at the tap), `PhoneFlowTest`. The full phone suite (252 tests) passes; run twice and in reverse class order.
+- Not verified here: the XCover7 itself (the mic, the double-capture log line and the "hey jarvis" then question case) and the emulator; the owner's real TV and phone were attached to this checkout and were not touched.
+
 ## 2026-12-03 (phone: the wake word listens as soon as the app opens, UTB-759)
 
 - Cause: the voice service started only from the first mic tap, so after the app opened nothing listened for "hey jarvis" until a tap.

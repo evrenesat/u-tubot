@@ -1984,3 +1984,10 @@ columns nullable: a fresh override has no `from`, a reset has no `to`).
 
 Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
 `Referrer-Policy: no-referrer`; `/v1/*` answers are `Cache-Control: no-store`.
+
+## Phone microphone (addendum, UTB-773)
+
+- One capture per phone: the voice service owns the microphone through `ListeningMachine` (Stopped, Starting, Listening, Capturing, Paused). The app launch, the mic tap, the Settings toggle and the release of a pause are requests to it; a request while the microphone is open is refused and logged, never a second capture.
+- Logs (`UtubotVoice`): each transition once with its reason (`listen: A -> B (reason)`), each capture `capture#n start|stop reason`, and the live count every 5 s next to the wake levels line.
+- Explicit capture: no noise floor and no voice gate while recording; a tap starts it at the tap, a wake word starts it with the audio from 1.5 s before the hit (the 3 s pre-roll minus the phrase tail). Only the wake phrase's own audio is dropped.
+- Clients: the phone app only (the browser extension has no microphone): not applicable.
