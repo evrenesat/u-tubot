@@ -1537,6 +1537,24 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   line's first reading starts from the last tick (the window is not the whole session). The log line reads the live gain of the detector.
 - Clients: phone only (the TV has no wake word, the extension has no microphone loop); not an AI feature of either.
 
+### Prompt timeout and spoken-answer level (addendum, 2026-12-03, UTB-760)
+
+- Phone app only (the TV has no microphone; the extension has no phone app): not an AI feature of either.
+- Prompt timeout: `VoiceSettings.promptTimeoutS`, 0 to 300 s, default 0 = off (the recording ends only by a tap, the wake phrase
+  again, a cancel or the cap). Stored as `prompt_timeout_s`; a stored 15 (the old default) is read as not set until the setting is
+  saved once (`prompt_timeout_set`), so existing installs get off. A value above 0 ends a tap-started recording as if tapped
+  (`EndReason.TIMEOUT`) and a wake-started one as a draft the page sends or cancels. The cap `max_record_s` (240 s, the upload
+  limit) wins when smaller. The green timer shows `mm:ss / mm:ss` (elapsed / limit) while a timeout is on. Settings: a slider with
+  "Off" at 0 and "<n> s" otherwise, help "Stop and send after this many seconds of recording. Off means you stop it yourself."
+- Spoken answers: `spoken_detail` (`off`, `short`, `medium`, `full`; default `medium`), replacing the `read_aloud` switch. Migrated
+  from `read_aloud` (true = medium, false = off) when `spoken_detail` is not stored. Settings shows the selector with one-line
+  explanations: Short the direct answer, Medium the answer and the key facts, Full the whole answer.
+- Wire: the phone page sends `spoken_detail` in every `POST /v1/me/research` body next to `question` and `mode`. The shell gives the
+  level to the page with `window.utubotPhone.setSpokenDetail(level)` (on load and on change). The page speaks nothing when it is
+  `off`, and the phone's own text-to-speech fallback is silent too. The server parameter is read by UTB-761; older servers ignore it.
+- Tests: `phone/app/src/test/.../voice/PromptTimeoutTest.kt` (clamp, label, migration, read_aloud mapping), `PromptRecorderTest`
+  and `VoiceLoopTest` (timeout for tap and wake starts, 0 never ends, cap wins), `ai-backend/tests/js/phone.test.mjs` (level values, body, bridge).
+
 ### Screen state, frame and asks (addendum, 2026-12-01, issue 425 part A)
 
 What the owner's TV shows, a picture of it and questions about it. Settings in `[screens]` (`docs/server.md`). Built in

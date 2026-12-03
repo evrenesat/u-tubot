@@ -292,3 +292,11 @@
 - `check_film_meta` accepts the canonical id and the ids older builds derived (`legacy_film_video_ids`: key stripped, key raw), and returns the id to use: a release whose facts are stored under an old id keeps it, so its cuts stay reachable (lookup by source key + release key through the stored facts). A refused id answers `... (got X, expected Y)`.
 - Known gap: `PUT /v1/videos/{id}/cut-choice` has no film facts, so for a release stored under an old id whose key has inner odd whitespace the choice is saved under the canonical id.
 
+## 2026-12-03 (UTB-760: phone prompt timeout (off by default) and the spoken-answer level)
+
+- Phone only: the prompt timeout (`prompt_timeout_s`, 0 to 300, 0 = off and the default) is back in the explicit recorder: a tap-started recording ends as if tapped at the timeout, a wake-started one as a draft. The cap `max_record_s` still wins when smaller. The green timer shows `mm:ss / mm:ss` while a timeout is on.
+- Migration: a stored 15 (the old default) reads as not set until the setting is saved once, so existing installs get off; any other stored value is kept.
+- "Read answers aloud" is now the level selector `spoken_detail` (off, short, medium, full; default medium), migrated from `read_aloud`. The page sends it with every research request and speaks by it; the phone's text-to-speech fallback obeys off.
+- Assumption: the timeout setting was removed by UTB-740 (replaced by `max_record_s`); it is reintroduced under its old key `prompt_timeout_s`.
+- Backend: no change. The server ignores `spoken_detail` until UTB-761 reads it.
+- Tests: `PromptTimeoutTest`, new cases in `PromptRecorderTest` and `VoiceLoopTest`, and `tests/js/phone.test.mjs` (level values, request body, bridge). `ai/CONTRACT.md` has the addendum.
