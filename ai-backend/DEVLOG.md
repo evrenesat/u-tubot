@@ -1,3 +1,15 @@
+## 2026-12-03 (UTB-714: one analysis_speed setting for transcription and picture analysis)
+
+- `analysis_speed` (`fast` | `balanced` | `accurate`, default `balanced`) in `UserPolicy` and the schema (`analysis.analysis_speed`, web only).
+  `src/utubot/speed.py` holds the rules; the job runner binds the owner's speed around each claimed job (`JobQueue.speed_of`).
+- Speech to text: `fast` puts the quickest healthy engine first, larger chunks and no re-listen; `accurate` smaller chunks and the
+  re-listen. Watch along's picture interval and the research vision alias follow the speed (`[research] vision_fast_model` /
+  `vision_accurate_model`, both new and empty by default).
+- Not done here: UTB-698's resolver is not on `main` (it is on `conduktor/UTB-698`), so the speech-to-text fallback, the caption wait
+  under `accurate`, the phone and TV toggle and the session report line are left for a follow-up on top of it.
+- Tests: `tests/test_analysis_speed.py` (rules, fast and accurate chunking and re-listen with fake engines, engine order, interval),
+  `tests/test_research.py` (vision alias per speed), `tests/test_audio_fallback.py` (job binding); schema and settings tests updated.
+
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
 - Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).

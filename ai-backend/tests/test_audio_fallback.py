@@ -675,3 +675,24 @@ async def test_the_fallback_transcript_is_stored_with_source_asr_and_used_for_su
     assert row["source"] == "asr" and row["engine"] == "default"
     assert not env.svc.gate.healthy(CLASS_CAPTIONS)
     await env.svc.jobs.stop()
+
+
+async def test_a_transcription_job_runs_with_the_owners_analysis_speed(env):
+    from utubot import speed
+
+    seen: list[str] = []
+
+    async def get(video_id, priority=INTERACTIVE, recheck=False):
+        raise NoCaptions(video_id)
+
+    async def transcribe(video_id, progress, *, priority, language, klass=None, yield_check=None):
+        seen.append(speed.CURRENT.get())
+        return AsrTranscript(ASR_TEXT, "en", [], "mac", "m")
+
+    env.svc.transcripts.get = get
+    env.svc.jobs.pipeline.transcribe = transcribe
+    await policy(env, analysis_speed="fast")
+    env.svc.jobs.enqueue_transcript("owner", VID, "t", INTERACTIVE)
+    assert await env.svc.jobs.run_one() is True
+    assert seen == ["fast"]
+    assert speed.CURRENT.get() == speed.DEFAULT

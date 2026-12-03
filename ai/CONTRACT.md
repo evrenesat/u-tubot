@@ -1935,3 +1935,20 @@ columns nullable: a fresh override has no `from`, a reset has no `to`).
 
 Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
 `Referrer-Policy: no-referrer`; `/v1/*` answers are `Cache-Control: no-store`.
+
+### Analysis speed (addendum, 2026-12-03, UTB-714)
+
+One user setting, `analysis_speed` (`fast` | `balanced` default | `accurate`), in the user policy (`analysis.analysis_speed`
+in `ai/settings/schema.json`, web only, `since` 3). `GET/PUT /v1/me/settings` section `analysis`. Unknown values fall back to
+`balanced` (`src/utubot/speed.py`).
+
+- Speech to text (`captions/engines.py`, `captions/jobs.py`): the job runner binds the job owner's speed while it runs. `fast`
+  puts the quickest healthy engine first (highest `speed_factor` among those that serve the language), uses chunks 1.5 times the
+  engine limit and never re-listens to a chunk. `accurate` uses chunks half the limit (at least 60 s) and keeps the re-listen.
+  `balanced` is today's behaviour.
+- Picture analysis: watch along's picture interval (`watchalong/session.py`) doubles under `fast` and halves under `accurate`
+  within `[watchalong] glance_frame_min_s`..`glance_frame_max_s`. The research vision step uses `[research] vision_fast_model` /
+  `vision_accurate_model` (empty: `vision_model`). A session or persona `frame_s` set explicitly still wins.
+- Research: the per-question cue (`be quick`) still picks the mode for the answer; the speed only changes the vision alias.
+- Not yet: the caption wait for authored captions under `accurate`, the speech-to-text fallback resolver (UTB-698 is not on
+  `main`), and the phone and TV toggle and the report line 'Transcribing fast: engine X' in the session view.
