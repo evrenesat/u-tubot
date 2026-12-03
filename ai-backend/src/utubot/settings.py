@@ -41,7 +41,7 @@ SECTION_FIELDS: dict[str, tuple[str, ...]] = {
     "voice": ("speech_alias", "spoken_detail"),
 }
 PROMPT_KEYS = ("default", "panel_default")
-SPOKEN_DETAIL = ("off", "brief", "normal", "full")
+SPOKEN_DETAIL = ("off", "short", "medium", "full")
 SECTIONS = ("models", "prompts", *SECTION_FIELDS)
 FIELD_SECTION = {f: s for s, fields in SECTION_FIELDS.items() for f in fields}
 

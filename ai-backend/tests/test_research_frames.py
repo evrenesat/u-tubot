@@ -32,7 +32,7 @@ class Now:
 
 def answer_saying(spoken: str) -> dict:
     return {
-        "spoken": spoken,
+        "spoken_short": spoken,
         "blocks": [{"type": "text", "markdown": spoken}],
     }
 

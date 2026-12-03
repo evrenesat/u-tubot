@@ -977,21 +977,21 @@
    "key": "voice.spoken_detail",
    "group": "voice",
    "title": "Spoken answer detail",
-   "description": "How much of an answer is read aloud: off, one sentence, up to three, or the whole answer.",
+   "description": "How much of an answer is read aloud: off, the direct answer, the answer with the key facts, or the whole page.",
    "type": "enum",
-   "default": "normal",
+   "default": "medium",
    "choices": [
     {
      "value": "off",
      "label": "Off"
     },
     {
-     "value": "brief",
-     "label": "Brief"
+     "value": "short",
+     "label": "Short"
     },
     {
-     "value": "normal",
-     "label": "Normal"
+     "value": "medium",
+     "label": "Medium"
     },
     {
      "value": "full",
