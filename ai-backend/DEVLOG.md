@@ -1,3 +1,7 @@
+## 2026-12-03 (plan: voice-controlled playback, UTB-762)
+
+- New plan `ai/PLAYBACK_CONTROL_PLAN.md`: "skip this scene", skip until, jump to, undo, ad hoc cuts; TV alone through a mic button in the player, phone after the live server. Fable review applied (transcript is the one required signal, undershoot by default, two tools, undo on the device, 15 checkpoints). No code changed.
+
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
 - Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).
