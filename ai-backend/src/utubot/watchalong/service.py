@@ -39,6 +39,11 @@ FEEDBACK = (FEEDBACK_GOOD, FEEDBACK_BAD, FEEDBACK_LATE)
 BIAS_LIMIT = 0.3
 
 
+def _speed_of(auth, name: str) -> str:
+    user = auth.user_config(name)
+    return user.policy.analysis_speed if user is not None else "balanced"
+
+
 class WatchRefused(ValueError):
     def __init__(self, status: int, message: str):
         super().__init__(message)
@@ -68,6 +73,7 @@ class WatchAlongService:
         self._last_prune = 0.0
         self._probe_tasks: set[asyncio.Task] = set()
         settings = WatchSettings(cfg, db, clock)
+        settings.speed_of = lambda name: _speed_of(auth, name)
         roles = Roles(cfg, llm.features)
         budget = Budget(cfg, db, settings, clock)
         engine = Engine(cfg, db, llm, roles, budget, clock)

@@ -25,6 +25,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from . import speed
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
@@ -1386,7 +1387,9 @@ class ResearchService:
             context = f"{context}\n\n{earlier}"
         description = None
         if _has_picture(state) and (not quick or is_visual(question)):
-            description = await self._vision(task_id, state, question)
+            description = await self._vision(
+                task_id, state, question, speed.clean(user.policy.analysis_speed)
+            )
         queries = (
             await self._plan(task_id, user, question, context, description, quick)
             if rc.search_url
@@ -1463,7 +1466,9 @@ class ResearchService:
                 return "\n".join(near)[: rc.transcript_max_chars]
         return "" if no_future else found.text[: rc.transcript_max_chars]
 
-    async def _vision(self, task_id: int, state: dict[str, Any], question: str) -> str | None:
+    async def _vision(
+        self, task_id: int, state: dict[str, Any], question: str, speed_name: str = speed.DEFAULT
+    ) -> str | None:
         rc = self.cfg.research
         try:
             jpeg = await self.frames.frame(state, exact=True)
@@ -1493,7 +1498,13 @@ class ResearchService:
             return await self.llm.chat(
                 task,
                 messages,
-                model=rc.vision_model or None,
+                model=speed.vision_model(
+                    speed_name,
+                    rc.vision_model,
+                    rc.vision_fast_model,
+                    rc.vision_accurate_model,
+                )
+                or None,
                 max_tokens=rc.vision_max_tokens,
                 priority=CALL_PRIORITY.get(),
                 feature=task.feature,

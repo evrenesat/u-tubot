@@ -984,6 +984,38 @@
    "max_len": 64,
    "options_from": "speech_backends",
    "store": "policy:speech_alias"
+  },
+  {
+   "scope": "user",
+   "device_override": false,
+   "remote": "rw",
+   "confirm": false,
+   "clients": [
+    "web"
+   ],
+   "since": 3,
+   "phase": 1,
+   "key": "analysis.analysis_speed",
+   "group": "ai",
+   "title": "Speed of analysis",
+   "description": "Trade accuracy for speed in transcription, captions and picture analysis. Fast is quicker and rougher; accurate is slower and more careful.",
+   "type": "enum",
+   "default": "balanced",
+   "choices": [
+    {
+     "value": "fast",
+     "label": "Fast"
+    },
+    {
+     "value": "balanced",
+     "label": "Balanced"
+    },
+    {
+     "value": "accurate",
+     "label": "Accurate"
+    }
+   ],
+   "store": "policy:analysis_speed"
   }
  ]
 }

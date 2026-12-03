@@ -5,8 +5,10 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 
+from .. import speed
 from ..classes import (
     NORMAL,
     PRIME,
@@ -76,6 +78,7 @@ class JobQueue:
         self.cfg, self.db, self.pipeline, self.transcripts = cfg, db, pipeline, transcripts
         self.ledger = ledger
         self.user_providers = user_providers
+        self.speed_of: Callable[[str], str] | None = None
         self.events = events.JobEvents(db, cfg.captions)
         self.events.backfill()
         self._wake = asyncio.Event()
@@ -1044,6 +1047,7 @@ class JobQueue:
         # A claimed job runs with its owner bound, so the model calls it makes are charged to that
         # user's daily budget and run on their own upstream, not the server default.
         provider_token = None
+        speed_token = None
         trace.emit(
             events.STARTED,
             events.OK,
@@ -1054,6 +1058,7 @@ class JobQueue:
         )
         try:
             provider_token = self._bind_user(job)
+            speed_token = self._bind_speed(job)
 
             def start_wait() -> None:
                 trace.emit(
@@ -1111,10 +1116,18 @@ class JobQueue:
             self._fail(job, MSG_TRANSCRIBE if job["kind"] == KIND_TRANSCRIPT else MSG_JOB, exc)
         finally:
             unbind_class(class_token)
+            if speed_token is not None:
+                speed.CURRENT.reset(speed_token)
             if provider_token is not None:
                 unbind_call(provider_token)
             events.unbind(token)
         return True
+
+    def _bind_speed(self, job: dict[str, Any]):
+        """Bind the owner's `analysis_speed` for the speech-to-text work of this job."""
+        if self.speed_of is None or not job.get("user"):
+            return None
+        return speed.CURRENT.set(speed.clean(self.speed_of(job["user"])))
 
     def _bind_user(self, job: dict[str, Any]):
         """Bind the claimed job's owner (and their own upstream, if any) so its model calls are
