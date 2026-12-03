@@ -34,15 +34,15 @@ export function modeToSend(toggle, text) {
   return toggle === QUICK ? QUICK : AUTO;
 }
 
-export const SPOKEN_DETAILS = ["off", "brief", "normal", "full"];
-const SPOKEN_CUE = /(^|[^\p{L}\p{N}_])(be\s+brief|tell\s+me\s+more)(?![\p{L}\p{N}_])/giu;
-const SPOKEN_CUE_DETAIL = { "be brief": "brief", "tell me more": "full" };
+export const SPOKEN_DETAILS = ["off", "short", "medium", "full"];
+const SPOKEN_CUE = /(^|[^\p{L}\p{N}_])(briefly|in\s+short|quickly|in\s+detail|tell\s+me\s+everything|read\s+it\s+all)(?![\p{L}\p{N}_])/giu;
+const SPOKEN_CUE_DETAIL = { briefly: "short", "in short": "short", quickly: "short", "in detail": "full", "tell me everything": "full", "read it all": "full" };
 
-// The length of the spoken answer for one question: a cue in the question ("be brief", "tell me more") wins over the
-// setting for that question only; the same cue rule as the backend (`research.resolve_spoken`).
+// The length of the spoken answer for one question: a cue in the question ("briefly", "in detail") wins over the
+// setting for that question only; the same cue rule as the backend (`research_spoken.resolve_spoken`).
 export function spokenDetailFor(setting, text) {
   const value = String(text || "").replace(/\s+/g, " ").trim();
-  let detail = SPOKEN_DETAILS.includes(setting) ? setting : "normal";
+  let detail = SPOKEN_DETAILS.includes(setting) ? setting : "medium";
   for (const m of value.matchAll(SPOKEN_CUE)) {
     const start = m.index + m[1].length;
     const end = start + m[2].length;

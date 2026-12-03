@@ -18,12 +18,13 @@ const tags = (nodes, tag) => all(nodes).filter((n) => n.tagName === tag);
 const text = (nodes) => [].concat(nodes).map((n) => n.textContent).join("|");
 
 test("the spoken length is the setting, and a cue in the question overrides it for that question", () => {
-  for (const setting of ["off", "brief", "normal", "full"]) assert.equal(spokenDetailFor(setting, "who is this"), setting);
-  assert.equal(spokenDetailFor("normal", "be brief, who built this bridge"), "brief");
-  assert.equal(spokenDetailFor("off", "who built this, be brief"), "brief");
-  assert.equal(spokenDetailFor("brief", "tell me more about this film"), "full");
-  assert.equal(spokenDetailFor("normal", "is the tell me more series good?"), "normal");
-  assert.equal(spokenDetailFor("bogus", "who is this"), "normal");
+  for (const setting of ["off", "short", "medium", "full"]) assert.equal(spokenDetailFor(setting, "who is this"), setting);
+  assert.equal(spokenDetailFor("medium", "briefly, who built this bridge"), "short");
+  assert.equal(spokenDetailFor("off", "who built this, in short"), "short");
+  assert.equal(spokenDetailFor("short", "tell me everything about this film"), "full");
+  assert.equal(spokenDetailFor("short", "read it all: who built this"), "full");
+  assert.equal(spokenDetailFor("medium", "is the in detail series good?"), "medium");
+  assert.equal(spokenDetailFor("bogus", "who is this"), "medium");
 });
 
 test("speed cues in English and Turkish win over the toggle", () => {

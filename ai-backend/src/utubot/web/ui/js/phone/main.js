@@ -25,7 +25,7 @@ const shell = document.getElementById("phone");
 const app = {
   tv: null,
   toggle: ACCURATE,
-  hear: "normal",
+  hear: "medium",
   settingsVersion: null,
   current: null,
   sessions: [],
@@ -741,9 +741,9 @@ async function loadHear() {
   try {
     const doc = await api("/v1/me/settings");
     app.settingsVersion = doc.version;
-    app.hear = (doc.settings && doc.settings.voice && doc.settings.voice.spoken_detail) || "normal";
+    app.hear = (doc.settings && doc.settings.voice && doc.settings.voice.spoken_detail) || "medium";
   } catch {
-    app.hear = "normal";
+    app.hear = "medium";
   }
   if (hearSelect) hearSelect.value = app.hear;
 }
@@ -848,8 +848,8 @@ function buildAskbar() {
   const toggle = h("div", { class: "toggle", role: "group", "aria-label": "Mode" }, modeButtons.map(([, b]) => b));
   hearSelect = h("select", { class: "hear", "aria-label": "Hear the answer", onchange: (event) => setHear(event.target.value) }, [
     ["off", "Off"],
-    ["brief", "Brief"],
-    ["normal", "Normal"],
+    ["short", "Short"],
+    ["medium", "Medium"],
     ["full", "Full"],
   ].map(([value, label]) => h("option", { value, selected: value === app.hear }, "Hear: " + label)));
   if (hasVoice()) {
