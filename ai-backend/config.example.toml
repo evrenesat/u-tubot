@@ -138,6 +138,12 @@ reasoning_effort = "none"
 max_tokens = 2500
 temperature = 0.2
 
+[llm.playback_boundary]     # "skip this scene" resolver (playback/resolver.py): a local fast model
+model = "fast"
+reasoning_effort = "none"
+max_tokens = 300
+temperature = 0.2
+
 [llm.summary]               # prompt-set summaries (a prompt's own `model` overrides this)
 model = "llama3.1:8b"             # example name; use any model your provider serves
 # model = "openrouter:anthropic/claude-sonnet-5.5"   # example override for higher quality
@@ -816,6 +822,34 @@ auto_captions = true
 # The ledger is always on; `keep_days` only bounds the table (the sweep drops failures older than it).
 [ledger]
 keep_days = 90
+
+# Voice playback boundary candidates (src/utubot/playback/candidates.py). Pure functions over the stored transcript.
+[playback]
+horizon_s = 600             # how far past the onset a skip may look (also the transcript window)
+gap_min_s = 1.2             # a pause this long between two units is a sentence gap
+sentence_pause_s = 0.6      # a pause this long after sentence punctuation is a sentence gap
+max_candidates = 40         # cap on candidates handed to the model
+window_max_chars = 24000    # cap on the transcript lines in the model prompt
+snap_s = 2.0                # a candidate this close to a shot cut moves onto the cut
+window_before_s = 60        # the transcript window starts this long before the onset
+dedupe_s = 1.0              # candidates this close are one boundary
+min_units = 3               # fewer transcript units around the onset is "no text"
+min_skip_s = 15             # a skip is never shorter than this
+pre_roll_s = 2.0            # the skip lands this long before the chosen boundary
+jump_conf = 0.7             # model confidence to take the chosen boundary
+ask_conf = 0.4              # model confidence to take the earliest plausible boundary (and offer "more")
+ask_over_s = 300            # a longer skip asks for confirmation first
+ask_over_frac = 0.15        # ...or a skip over this fraction of the video
+no_text_jump_s = 30         # no text or low confidence: jump this far ahead (or to the next chapter)
+end_margin_s = 5            # a target is never this close to the end of the video
+alternatives_max = 3        # other boundaries listed as alternatives
+text_max_chars = 300        # the viewer's words and description are cut to this length for the model
+seconds_per_minute = 60     # the unit for "N minutes" in explanations and the confirmation question
+model_deadline_s = 6        # the boundary model call deadline
+intro_words = ["intro", "opening", "welcome", "giriş", "açılış", "inleiding"]
+recap_words = ["recap", "previously", "last time", "özet", "eerder", "samenvatting"]
+credits_words = ["credits", "outro", "jeneriğ", "aftiteling", "end card"]
+sponsor_words = ["sponsor", "reklam", "tanıtım", "gesponsord", "promo"]
 
 # Per-user limits (multi-user, issue 212). Cost is estimated from tokens and the alias price below, so an
 # alias with no price adds nothing to a user's budget. 0 = no limit.

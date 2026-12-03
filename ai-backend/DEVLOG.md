@@ -1,3 +1,20 @@
+## 2026-12-03 (UTB-764: playback resolver, skip this scene)
+
+- New `src/utubot/playback/resolver.py`: `resolve(request, deps)` runs the rules in order (no text, no match, jump at `jump_conf`, undershoot to the earliest candidate at least `min_skip_s` after the onset at `ask_conf` with "Right = more", low confidence to the next chapter or `no_text_jump_s`), then the limits (min skip, horizon with "still going" sentence, `duration_s - end_margin_s`), the active cut (inside stays, past the part end becomes `next_part`) and the confirmation flag (`ask_over_s` or `ask_over_frac`). The model never writes a time; the explanation is built from numbers.
+- `kind` scene uses candidates from `candidates.py` plus a horizon candidate; intro/recap/credits/sponsor match chapter titles against `[playback]` word lists; until/to return `not_supported_yet`.
+- New `src/utubot/playback/prompts.py`: the viewer's words and description are quoted JSON strings (data), the transcript window and the numbered candidates follow; the answer is `{"index","confidence","why"}`; one repair round names the fault; then `unparsed`. The prompt says the words may be English, Turkish or Dutch.
+- Model call: feature `playback_boundary`, `[llm.playback_boundary]` (fast tier, reasoning off). The UTB-754 registry is not in the tree, so the config path is used.
+- `[playback]` gained the resolver thresholds and word lists (`config.py`, `config.example.toml`); the config-equals-defaults test covers them.
+- Tests: `tests/test_playback_resolver.py` (fake scripted model: every rule, repair, -1, mismatch, horizon, no text, cut mapping, confirmation, determinism, hostile hint quoted as data, Turkish words, no number literal outside config).
+- No wire change: `ai/CONTRACT.md` untouched; the route comes in checkpoint 3.
+
+## 2026-12-03 (UTB-763: playback boundary candidates, pure functions)
+
+- New `src/utubot/playback/candidates.py`: `build_candidates` (sentence gaps from a pause of `gap_min_s` or a sentence end plus `sentence_pause_s`, chapters, optional shot cuts and speaker turns that only snap and add strength) and `transcript_window` ("mm:ss text" lines, cut at a line boundary). Units are `cuts.build_units`; word starts stand in when there are no units; chapters come from `cuts.parse_chapters`.
+- Output is after the onset and within the horizon, de-duplicated (`dedupe_s`), capped (`max_candidates`), sorted by time; a chapter wins a tie. No model, no network, no route; no wire change.
+- New `[playback]` section (`PlaybackConfig`) in `config.py` and `config.example.toml`; a test keeps the example equal to the defaults.
+- Tests: `tests/test_playback_candidates.py` with fixtures in `tests/fixtures/playback/` (debate with pauses, monologue, chapters, word times only).
+
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
 - Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).
