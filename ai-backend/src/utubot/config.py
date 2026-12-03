@@ -652,6 +652,8 @@ class ResearchConfig(BaseModel):
     # one request carries one sentence of at most this many characters (the service takes 5000)
     tts_sentence_max_chars: int = Field(400, ge=20, le=5000)
     tts_max_chars: int = Field(2000, ge=20)
+    # `spoken_detail` = full reads the whole article, cut at this many characters
+    tts_full_max_chars: int = Field(12000, ge=20)
     tts_enabled: bool = False
 
 
@@ -1273,6 +1275,7 @@ class UserPolicy(BaseModel):
     cut_mode: Literal["quick", "watched"] | None = None
     cuts_model: str | None = Field(None, max_length=MAX_SPEECH_ALIAS_CHARS)
     speech_alias: str | None = Field(None, max_length=MAX_SPEECH_ALIAS_CHARS)
+    spoken_detail: Literal["off", "brief", "normal", "full"] = "normal"
 
     @field_validator("speech_alias")
     @classmethod

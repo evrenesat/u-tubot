@@ -34,6 +34,27 @@ export function modeToSend(toggle, text) {
   return toggle === QUICK ? QUICK : AUTO;
 }
 
+export const SPOKEN_DETAILS = ["off", "brief", "normal", "full"];
+const SPOKEN_CUE = /(^|[^\p{L}\p{N}_])(be\s+brief|tell\s+me\s+more)(?![\p{L}\p{N}_])/giu;
+const SPOKEN_CUE_DETAIL = { "be brief": "brief", "tell me more": "full" };
+
+// The length of the spoken answer for one question: a cue in the question ("be brief", "tell me more") wins over the
+// setting for that question only; the same cue rule as the backend (`research.resolve_spoken`).
+export function spokenDetailFor(setting, text) {
+  const value = String(text || "").replace(/\s+/g, " ").trim();
+  let detail = SPOKEN_DETAILS.includes(setting) ? setting : "normal";
+  for (const m of value.matchAll(SPOKEN_CUE)) {
+    const start = m.index + m[1].length;
+    const end = start + m[2].length;
+    const before = value.slice(0, start).trimEnd();
+    const after = value.slice(end).trimStart();
+    const setOff = /[,;:!?.(-]$/.test(before) || /^[,;:!?.)-]/.test(after);
+    const atEdge = before === "" || after.replace(/[ .!?]+/g, "") === "";
+    if (setOff || atEdge) detail = SPOKEN_CUE_DETAIL[m[2].toLowerCase().replace(/\s+/g, " ")] || detail;
+  }
+  return detail;
+}
+
 export function clock(seconds) {
   const total = Math.max(0, Math.floor(Number(seconds) || 0));
   const h = Math.floor(total / 3600);

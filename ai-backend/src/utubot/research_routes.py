@@ -68,6 +68,7 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
                 onset_ago_ms=onset_ago_ms(body.get("onset_ago_ms")),
                 onset_source=onset_source(body.get("onset_source")),
                 snapshot_of=snapshot_of,
+                spoken_detail=user.policy.spoken_detail,
             )
         except ResearchRefused as exc:
             raise HTTPException(exc.status, exc.message) from None

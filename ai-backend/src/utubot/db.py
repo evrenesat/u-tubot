@@ -351,6 +351,7 @@ RESEARCH_COLUMNS = {
     "speech_state": "TEXT",
     "no_future": "INTEGER NOT NULL DEFAULT 0",
     "background": "INTEGER NOT NULL DEFAULT 0",
+    "spoken_detail": "TEXT NOT NULL DEFAULT 'normal'",
 }
 CUT_REQUEST_COLUMNS = {
     "mode": "TEXT NOT NULL DEFAULT 'quick'",

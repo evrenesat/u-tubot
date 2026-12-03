@@ -9,7 +9,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, SPOKEN_DETAILS, spokenDetailFor, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
 
 const LONG_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
@@ -25,6 +25,8 @@ const shell = document.getElementById("phone");
 const app = {
   tv: null,
   toggle: ACCURATE,
+  hear: "normal",
+  settingsVersion: null,
   current: null,
   sessions: [],
   sessionsNext: null,
@@ -180,7 +182,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     renderStage();
     return;
   }
-  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice };
+  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice, hear: spokenDetailFor(app.hear, text) };
   renderStage();
   watch(accepted.id, true, true);
 }
@@ -214,7 +216,7 @@ async function watch(id, speakWhenDone, openWhenDone = false, startAfter = 0) {
     Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, about: view.about, created_at: view.created_at, speech: view.speech, session_id: view.session_id, parent_id: view.parent_id });
     renderStage();
     if (view.status === "done" || view.status === "failed") {
-      if (view.status === "done" && speakWhenDone && view.answer) speakAnswer(id, view.answer.spoken, view.speech);
+      if (view.status === "done" && speakWhenDone && view.answer && !(cur && cur.hear === "off")) speakAnswer(id, view.answer.spoken, view.speech);
       loadHistory();
       if (view.status === "done" && openWhenDone && app.route.view === "home") openDocument(id);
       return;
@@ -707,6 +709,7 @@ function drawStage() {
 let input;
 let chipRow;
 let modeButtons;
+let hearSelect;
 let askControls = null;
 let watchControls = null;
 
@@ -732,6 +735,30 @@ function renderChips() {
   if (!chipRow) return;
   const list = suggestions(app.tv && app.tv.state);
   mount(chipRow, list.map((text) => h("button", { class: "chip-btn", type: "button", onclick: () => submit(text) }, text)));
+}
+
+async function loadHear() {
+  try {
+    const doc = await api("/v1/me/settings");
+    app.settingsVersion = doc.version;
+    app.hear = (doc.settings && doc.settings.voice && doc.settings.voice.spoken_detail) || "normal";
+  } catch {
+    app.hear = "normal";
+  }
+  if (hearSelect) hearSelect.value = app.hear;
+}
+
+async function setHear(value) {
+  if (!SPOKEN_DETAILS.includes(value)) return;
+  if (app.settingsVersion === null) await loadHear();
+  app.hear = value;
+  try {
+    const doc = await api("/v1/me/settings", { method: "PUT", body: { version: app.settingsVersion, settings: { voice: { spoken_detail: value } } } });
+    app.settingsVersion = doc.version;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) return;
+    await loadHear();
+  }
 }
 
 function setToggle(mode) {
@@ -819,13 +846,19 @@ function buildAskbar() {
     [ACCURATE, h("button", { type: "button", class: "seg", onclick: () => setToggle(ACCURATE) }, "Accurate")],
   ];
   const toggle = h("div", { class: "toggle", role: "group", "aria-label": "Mode" }, modeButtons.map(([, b]) => b));
+  hearSelect = h("select", { class: "hear", "aria-label": "Hear the answer", onchange: (event) => setHear(event.target.value) }, [
+    ["off", "Off"],
+    ["brief", "Brief"],
+    ["normal", "Normal"],
+    ["full", "Full"],
+  ].map(([value, label]) => h("option", { value, selected: value === app.hear }, "Hear: " + label)));
   if (hasVoice()) {
     const wakeText = () => wakeLabel(wakePhrase());
     askControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText });
     watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText });
   }
   const send = h("button", { type: "button", class: "send", "aria-label": "Send", onclick: () => submit(input.value, false, true) }, icon("chevron"));
-  mount(askbar, chipRow, h("div", { class: "row" }, toggle), askControls ? askControls.row : null, h("div", { class: "compose" }, input, askControls ? askControls.mic : null, send));
+  mount(askbar, chipRow, h("div", { class: "row" }, toggle, hearSelect), askControls ? askControls.row : null, h("div", { class: "compose" }, input, askControls ? askControls.mic : null, send));
   setToggle(ACCURATE);
   renderChips();
   refreshVoice();
@@ -857,6 +890,7 @@ async function start() {
   } catch {
     app.features = {};
   }
+  await loadHear();
   if (app.features.watchalong) await along.boot();
   window.addEventListener("hashchange", applyRoute);
   window.addEventListener("pagehide", (event) => {

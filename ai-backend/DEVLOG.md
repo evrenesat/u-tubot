@@ -49,6 +49,14 @@
 - Tests: `WakeMeterTest`, `WakeInputTest` (sine of known amplitude through the chunker), `MicSourceTest`, live sensitivity and meta threshold tests.
 - Contract: "Phone wake word diagnostics and input" addendum.
 
+## 2026-12-02 (spoken answer detail setting, UTB-682)
+
+- Setting `voice.spoken_detail` (off, brief, normal, full; default normal) in `ai/settings/schema.json` and `UserPolicy`; `research_routes` passes it to each task.
+- Writer prompt: the spoken length per value (`SPOKEN_STYLE`); `full` reads the article through `_full_text`, cut at `tts_full_max_chars`; `off` starts no speech.
+- Cues "be brief" and "tell me more" override the setting for one question (`resolve_spoken`, same rule as the speed cue).
+- Phone page: "Hear" select beside Quick/Accurate loads and saves the setting; `spokenDetailFor` mirrors the cue; `off` also silences the native fallback.
+- Tests: writer prompt per value, cue override, off without a speech task (`tests/test_research.py`), `tests/js/phone.test.mjs`.
+
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 
 - Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`

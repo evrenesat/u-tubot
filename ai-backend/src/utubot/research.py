@@ -51,6 +51,8 @@ log = logging.getLogger("utubot.research")
 
 QUICK, ACCURATE, AUTO = "quick", "accurate", "auto"
 MODES = (AUTO, QUICK, ACCURATE)
+SPOKEN_OFF, SPOKEN_BRIEF, SPOKEN_NORMAL, SPOKEN_FULL = "off", "brief", "normal", "full"
+SPOKEN_DETAILS = (SPOKEN_OFF, SPOKEN_BRIEF, SPOKEN_NORMAL, SPOKEN_FULL)
 QUEUED, WORKING, DONE, FAILED = "queued", "working", "done", "failed"
 STEP_CONTEXT, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
     "context",
@@ -133,6 +135,11 @@ SINGLE_CUE_RE = re.compile(
     r"(?<!\w)(?:quickly|quick|fast|briefly|h[ıiIİ]zl[ıiIİ]|k[ıiIİ]saca)(?!\w)[\s,.;:!?-]*",
     re.IGNORECASE,
 )
+# A question may say how much to hear back; the cue overrides the user's setting for that question only.
+SPOKEN_CUE_RE = re.compile(
+    r"(?<!\w)(?:be\s+brief|tell\s+me\s+more)(?!\w)[\s,.;:!?-]*", re.IGNORECASE
+)
+SPOKEN_CUE_DETAIL = {"be brief": SPOKEN_BRIEF, "tell me more": SPOKEN_FULL}
 REASON_TOGGLE = "toggle"
 REASON_DEFAULT = "default"
 REASON_CUE = "cue:"
@@ -168,8 +175,8 @@ WRITE_SYSTEM = (
     "You answer a viewer's question about what is on their TV, for a phone screen. Use only the context, the frame"
     " description and the numbered sources; say so when they do not tell. Reply with JSON only, no prose:\n"
     '{"spoken":"...","blocks":[...],"document":{...}}\n'
-    "spoken is what a friendly, knowledgeable person would say out loud to a friend who asked: 2 to 4 natural"
-    " sentences with a varied rhythm, warm and lively, in the language of the question. No lists, no markdown, no"
+    "spoken is what a friendly, knowledgeable person would say out loud to a friend who asked: {spoken_style}"
+    " with a varied rhythm, warm and lively, in the language of the question. No lists, no markdown, no"
     " citation markers, no URLs, no spelled-out symbols; write numbers and years the way they are spoken.\n"
     "Block types, in the order they should be shown (all optional):\n"
     '{"type":"text","markdown":"short paragraphs; **bold**, lists and [1] citations allowed"}\n'
@@ -192,6 +199,12 @@ WRITE_SYSTEM = (
     " the source in your links block, and there is one links block with the sources you cited. Use only urls from the"
     " list below, copied exactly. Never put HTML in any field. Answer in the language of the question. {style}"
 )
+SPOKEN_STYLE = {
+    SPOKEN_OFF: "1 to 3 natural sentences",
+    SPOKEN_BRIEF: "one natural sentence",
+    SPOKEN_NORMAL: "1 to 3 natural sentences",
+    SPOKEN_FULL: "1 to 3 natural sentences, a summary of the article (it is read out in full after them)",
+}
 QUICK_STYLE = "Be brief: one short text block, at most one card or image."
 ACCURATE_STYLE = "Be thorough but compact: lead with the answer, then the useful detail."
 QUICK_DOCUMENT_STYLE = "Write 120 to 300 words."
@@ -252,6 +265,29 @@ def resolve_mode(question: str, mode: str) -> tuple[str, str, str]:
     return QUICK, " ".join(text.split()).strip(" ,.;:-"), REASON_CUE + ", ".join(cues)
 
 
+def resolve_spoken(question: str, detail: str) -> tuple[str, str, str]:
+    """`(detail, question, cue)`: a spoken-length cue in the question ("be brief", "tell me more") wins over the
+    user's setting for this question and is removed from the text; `cue` is the words said, or empty."""
+    text = " ".join(question.split())
+    cues = [m for m in SPOKEN_CUE_RE.finditer(text) if _set_off(text, m.start(), m.end())]
+    if not cues:
+        return detail, text, ""
+    cue = cues[-1]
+    words = " ".join(cue.group().strip(CUE_STRIP).lower().split())
+    text = " ".join((text[: cue.start()] + " " + text[cue.end() :]).split()).strip(" ,.;:-")
+    return SPOKEN_CUE_DETAIL.get(words, detail), text, words
+
+
+def _set_off(text: str, start: int, end: int) -> bool:
+    """A cue counts at the start or end of the question or set off by punctuation, so a title such as "Be Brief Band" is left alone."""
+    before = text[:start].rstrip()
+    after = text[end:].lstrip()
+    word_end = start + len(text[start:end].rstrip(CUE_AFTER + " "))
+    after_word = text[word_end:].lstrip()
+    set_off = before.endswith(tuple(CUE_BEFORE)) or after_word.startswith(tuple(CUE_AFTER))
+    return set_off or not before or not after.strip(" .!?")
+
+
 def is_visual(question: str) -> bool:
     return bool(VISUAL_RE.search(question))
 
@@ -274,8 +310,15 @@ def screen_key(state: dict[str, Any], bucket_s: int) -> str:
     return f"{state.get('screen')}:{state.get('title') or ''}:{state.get('query') or ''}:{focused}"
 
 
-def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int) -> str:
-    raw = json.dumps([normal_question(question), screen_key(state, bucket_s), mode])
+def cache_key(
+    question: str, state: dict[str, Any], mode: str, bucket_s: int, detail: str = SPOKEN_NORMAL
+) -> str:
+    """The same question, screen bucket and mode share an answer; so does the same spoken length (its voice file
+    differs). The default length keeps the key of answers made before the setting existed."""
+    parts = [normal_question(question), screen_key(state, bucket_s), mode]
+    if detail != SPOKEN_NORMAL:
+        parts.append(detail)
+    raw = json.dumps(parts)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -970,9 +1013,11 @@ class ResearchService:
         onset_ago_ms: float | None = None,
         onset_source: str | None = None,
         snapshot_of: int | None = None,
+        spoken_detail: str = SPOKEN_NORMAL,
     ) -> dict[str, str]:
         """`no_future` marks research for watch along: it reads no transcript after the position and never shares
-        an answer with other tasks. `background` also runs its model calls in the background class."""
+        an answer with other tasks. `background` also runs its model calls in the background class.
+        `spoken_detail` is the user's setting; a length cue in the question overrides it for that question."""
         rc = self.cfg.research
         parent = None
         if session_id is not None and parent_id is None:
@@ -998,6 +1043,7 @@ class ResearchService:
         if active and int(active["n"]) >= rc.max_active:
             raise ResearchRefused(429, MAX_ACTIVE_ERROR)
         resolved, text, reason = resolve_mode(question, mode)
+        detail, text, _spoken_cue = resolve_spoken(text, spoken_detail)
         text = text or DEFAULT_QUESTION
         latest = self.screens.latest(user, device)
         state = (latest or {}).get("state") or {}
@@ -1023,11 +1069,11 @@ class ResearchService:
             if parent
             else self.sessions.join(user, state, now, utc_offset_min)
         )
-        key = cache_key(text, state, resolved, rc.position_bucket_s)
+        key = cache_key(text, state, resolved, rc.position_bucket_s, detail)
         task_id = self.db.execute_id(
             "INSERT INTO research_tasks(user,device_id,question,mode,status,screen,cache_key,created_at,updated_at,"
-            "mode_reason,raw_question,session_id,parent_id,no_future,background,onset_at,onset_source)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "mode_reason,raw_question,session_id,parent_id,no_future,background,onset_at,onset_source,spoken_detail)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 user,
                 task_device,
@@ -1048,6 +1094,7 @@ class ResearchService:
                 int(background),
                 onset_at,
                 (onset_source or "page") if onset_at is not None else None,
+                detail,
             ],
         )
         self.sessions.touch(session, now)
@@ -1147,7 +1194,7 @@ class ResearchService:
     def resume_speech(self) -> None:
         """A voice that was being made when the server stopped is made again, so no player waits for ever."""
         for row in self.db.all(
-            "SELECT id, answer FROM research_tasks WHERE speech_state=? AND status=?",
+            "SELECT id, answer, spoken_detail FROM research_tasks WHERE speech_state=? AND status=?",
             [SPEECH_PENDING, DONE],
         ):
             task_id = int(row["id"])
@@ -1158,7 +1205,7 @@ class ResearchService:
             if not spoken or not self._speech_on():
                 self._set(task_id, DONE, speech_state=SPEECH_FAILED)
             else:
-                self._start_speech(task_id, spoken)
+                self._start_speech(task_id, spoken, row["spoken_detail"])
         self.db.execute(
             "UPDATE research_tasks SET speech_state=? WHERE speech_state=? AND status<>?",
             [SPEECH_FAILED, SPEECH_PENDING, DONE],
@@ -1224,7 +1271,7 @@ class ResearchService:
             answer=json.dumps(answer, ensure_ascii=False),
             finished_at=self.clock(),
         )
-        self._start_speech(task_id, answer["spoken"])
+        self._start_speech(task_id, answer["spoken"], row["spoken_detail"])
 
     def _bind(self, user: UserConfig):
         try:
@@ -1262,7 +1309,9 @@ class ResearchService:
             finished_at=self.clock(),
         )
         if not self._copy_speech(int(earlier["id"]), earlier["speech_state"], task_id):
-            self._start_speech(task_id, json.loads(earlier["answer"])["spoken"])
+            self._start_speech(
+                task_id, json.loads(earlier["answer"])["spoken"], row["spoken_detail"]
+            )
         return True
 
     # -- the spoken answer
@@ -1286,15 +1335,36 @@ class ResearchService:
         rc = self.cfg.research
         return rc.tts_enabled and bool(rc.tts_url.strip())
 
-    def _start_speech(self, task_id: int, spoken: str) -> None:
-        """Make the audio of the answer in the background; the answer is already readable."""
+    def _start_speech(self, task_id: int, spoken: str, detail: str = SPOKEN_NORMAL) -> None:
+        """Make the audio of the answer in the background; the answer is already readable. `off` makes none."""
         rc = self.cfg.research
-        if not self._speech_on() or not spoken.strip() or self._queue is None:
+        if (
+            detail == SPOKEN_OFF
+            or not self._speech_on()
+            or not spoken.strip()
+            or self._queue is None
+        ):
             return
         self._set(task_id, DONE, speech_state=SPEECH_PENDING)
-        job = asyncio.create_task(self._speak(task_id, spoken[: rc.tts_max_chars]))
+        if detail == SPOKEN_FULL:
+            text = self._full_text(task_id, spoken)
+            limit = rc.tts_full_max_chars
+        else:
+            text = spoken
+            limit = rc.tts_max_chars
+        job = asyncio.create_task(self._speak(task_id, text[:limit]))
         self._speech_jobs.add(job)
         job.add_done_callback(self._speech_jobs.discard)
+
+    def _full_text(self, task_id: int, spoken: str) -> str:
+        """`full`: the whole article read out (its Markdown made plain), else the spoken line."""
+        row = self.db.one("SELECT answer FROM research_tasks WHERE id=?", [task_id])
+        try:
+            document = json.loads(row["answer"]).get(DOCUMENT_KEY) or {}
+        except (TypeError, ValueError, AttributeError):
+            document = {}
+        markdown = document.get("markdown") or ""
+        return speakable(markdown, self.cfg.research.tts_full_max_chars) or spoken
 
     async def _speak(self, task_id: int, spoken: str) -> None:
         try:
@@ -1395,7 +1465,9 @@ class ResearchService:
         found = await self._search(task_id, queries)
         if not quick and rc.read_pages:
             await self._read(task_id, found)
-        answer = await self._write(task_id, user, question, context, description, found, quick)
+        answer = await self._write(
+            task_id, user, question, context, description, found, quick, row["spoken_detail"]
+        )
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
         return answer
@@ -1698,7 +1770,15 @@ class ResearchService:
         return None
 
     async def _write(
-        self, task_id, user, question, context, description, found: Found, quick: bool
+        self,
+        task_id,
+        user,
+        question,
+        context,
+        description,
+        found: Found,
+        quick: bool,
+        detail: str = SPOKEN_NORMAL,
     ):
         rc = self.cfg.research
         task = (self.cfg.llm.summary if quick else self.cfg.llm.answer).model_copy(
@@ -1706,8 +1786,10 @@ class ResearchService:
         )
         model = (rc.quick_model if quick else rc.accurate_model) or None
         self.step(task_id, STEP_WRITE, "Writing the answer")
-        system = WRITE_SYSTEM.replace("{style}", QUICK_STYLE if quick else ACCURATE_STYLE).replace(
-            "{document_style}", QUICK_DOCUMENT_STYLE if quick else ACCURATE_DOCUMENT_STYLE
+        system = (
+            WRITE_SYSTEM.replace("{style}", QUICK_STYLE if quick else ACCURATE_STYLE)
+            .replace("{document_style}", QUICK_DOCUMENT_STYLE if quick else ACCURATE_DOCUMENT_STYLE)
+            .replace("{spoken_style}", SPOKEN_STYLE[detail])
         )
         messages = [
             {"role": "system", "content": system},

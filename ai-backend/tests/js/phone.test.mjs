@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import "./dom-stub.mjs";
 import { renderBlocks, linksOf } from "../../src/utubot/web/ui/js/phone/blocks.js";
 import { install, speak, hasVoice, currentVoiceState } from "../../src/utubot/web/ui/js/phone/bridge.js";
-import { clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, spokenDetailFor, stateLine, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { galleryImages, inlineImages, renderArticle, renderSources } from "../../src/utubot/web/ui/js/phone/article.js";
 import { renderMarkdown } from "../../src/utubot/web/ui/js/phone/markdown.js";
 
@@ -16,6 +16,15 @@ function* walk(node) {
 const all = (nodes) => [...walk({ children: [].concat(nodes) })];
 const tags = (nodes, tag) => all(nodes).filter((n) => n.tagName === tag);
 const text = (nodes) => [].concat(nodes).map((n) => n.textContent).join("|");
+
+test("the spoken length is the setting, and a cue in the question overrides it for that question", () => {
+  for (const setting of ["off", "brief", "normal", "full"]) assert.equal(spokenDetailFor(setting, "who is this"), setting);
+  assert.equal(spokenDetailFor("normal", "be brief, who built this bridge"), "brief");
+  assert.equal(spokenDetailFor("off", "who built this, be brief"), "brief");
+  assert.equal(spokenDetailFor("brief", "tell me more about this film"), "full");
+  assert.equal(spokenDetailFor("normal", "is the tell me more series good?"), "normal");
+  assert.equal(spokenDetailFor("bogus", "who is this"), "normal");
+});
 
 test("speed cues in English and Turkish win over the toggle", () => {
   for (const q of ["be quick, who is this", "Who is this briefly", "hızlı söyle", "HIZLI söyle", "kısaca bu ne", "give a short answer"]) {
