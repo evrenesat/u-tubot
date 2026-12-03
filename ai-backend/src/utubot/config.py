@@ -1589,6 +1589,15 @@ class PlaybackConfig(BaseModel):
     credits_words: list[str] = Field(
         default_factory=lambda: ["credits", "outro", "jeneriğ", "aftiteling", "end card"]
     )
+    # routes (playback/routes.py): a whole resolve answers within this, else "gave up"
+    resolve_timeout_s: float = Field(8.0, gt=0)
+    # a resolve body (JSON) above this many bytes is refused with 413
+    resolve_body_max_bytes: int = Field(4096, ge=256)
+    # the same video asks for its transcript job at most once in this window
+    no_text_job_cooldown_s: float = Field(600.0, ge=0)
+    # the boundaries route: at most this many candidates in one answer, one span at most this long
+    boundaries_max: int = Field(200, ge=1)
+    boundaries_span_max_s: float = Field(3600.0, gt=0)
     sponsor_words: list[str] = Field(
         default_factory=lambda: ["sponsor", "reklam", "tanıtım", "gesponsord", "promo"]
     )
