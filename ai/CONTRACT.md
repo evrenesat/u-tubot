@@ -1358,10 +1358,14 @@ precedence (override, `[users.policy]`, `[default_policy]`, built-in, then the s
 [docs/server.md](../docs/server.md#per-user-settings). `version` rises by one on every change, also through `PUT /v1/me/policy` and
 the prompt-default calls. `auto_transcribe` is `off`, `on_dwell` or `on_open`; the TV settings are `summary_delay_ms` (0-10000),
 `summary_panel`, `auto_captions`, `update_checks`; thresholds are 0-1.01; at most 50 topics of at most 80 characters.
-`voice.spoken_detail` (`off`, `brief`, `normal` default, `full`) is how much of an answer is read aloud: `off` makes no speech task
-(the page still shows the answer, and the page's native fallback stays silent); `brief` is one sentence; `normal` up to three; `full` reads
-the whole answer document in segments up to `[research] tts_full_max_chars`. A cue in the question ("be brief", "tell me more") overrides it for
-that question only, with the same rule as the speed cue. The page's "Hear" select writes it; `readAloud` in the native app stays a separate switch.
+`voice.spoken_detail` (`off`, `short`, `medium` default, `full`) is how much of an answer is read aloud: `off` makes no speech task
+(the page still shows the answer, and the page's native fallback stays silent). The answer stores three levels in `spoken_levels`
+(`short`, `medium`, `full`): `short` is the writer's `spoken_short` (one or two sentences, the answer first); `medium` adds the key facts
+of the first text block and the card captions, up to `[research] spoken_medium_max_chars`; `full` reads the whole page in order (a heading
+is said as "Next: <heading>."), cut at a sentence boundary with "There is more on the page." at `spoken_full_max_chars`. Speech is cut
+sentence by sentence. A request may send `spoken_detail` (`off`, `short`, `medium`, `full`; another value is a 400), which overrides the
+setting for that task; the same question at another level reuses the stored levels (no model call). A cue in the question ("briefly",
+"in short", "quickly" for short; "in detail", "tell me everything", "read it all" for full) overrides it for that question only, with the same rule as the speed cue. The page's "Hear" select writes it; `readAloud` in the native app stays a separate switch.
 Clients: phone page and the native phone app (the `readAloud` switch); the browser extension has no phone app, microphone or TV screen, so it does not speak answers.
 
 `PUT /v1/me/settings` (admins: `PUT /v1/users/{name}/settings`) takes a partial document and returns the new one:
