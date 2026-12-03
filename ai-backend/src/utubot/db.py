@@ -339,6 +339,7 @@ TRANSCRIPT_COLUMNS = {
 }
 CAPTION_COLUMNS = {"job_id": "TEXT", "timing_version": "INTEGER", "timing": "TEXT"}
 ARCHIVE_COLUMNS = {"last_used_at": "REAL"}
+FILM_PREFS_COLUMNS = {"subtitle_json": "TEXT NOT NULL DEFAULT ''"}
 PERSONA_COLUMNS = {"no_gap_mode": "TEXT NOT NULL DEFAULT 'speak'"}
 SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
 RESEARCH_COLUMNS = {
@@ -428,6 +429,7 @@ class Database:
         self._add_missing_columns("transcripts", TRANSCRIPT_COLUMNS)
         self._add_missing_columns("captions", CAPTION_COLUMNS)
         self._add_missing_columns("media_archive", ARCHIVE_COLUMNS)
+        self._add_missing_columns("film_prefs", FILM_PREFS_COLUMNS)
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
         self._add_missing_columns("personas", PERSONA_COLUMNS)
         self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)

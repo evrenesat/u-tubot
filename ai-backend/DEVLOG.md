@@ -1,3 +1,12 @@
+## 2026-12-03 (UTB-770: remembered subtitle choice and "Request subtitles")
+
+- `film_prefs.subtitle_json` (additive, `''` until saved) keeps the account default (on, language, last choice) and one choice per title.
+  `GET|PUT /v1/films/prefs/subtitles` validates every value (`film_subtitle_prefs.py`, a bad value is a 400 and the last good document stays).
+- `GET /v1/films/subtitles?fresh=true` asks the add-on again instead of its one-hour cache: the TV's "Request subtitles".
+- Tests: `tests/test_film_subtitle_prefs.py` (round trip, series default unchanged, refusals, defaults, cache bypass, signed-in only).
+- Contract: "Film subtitles: remembered choice, request and every track". The full suite has one timing-sensitive failure under load
+  (`test_cuts_api.py::TestAwaitPrompt`) that passes alone with and without this change.
+
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
 - Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).
