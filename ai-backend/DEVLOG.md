@@ -1,3 +1,11 @@
+## 2026-12-03 (UTB-772: episode title in the player header)
+
+- Episode title is `Series · S01E22 · Episode name` (`EpisodeTitle.format` on the TV, zero-padded, no double spaces). The name comes from the
+  series meta in memory, the TV's kept name, the server, then the release file name after its SxxEyy tag.
+- Server: `GET|POST /v1/films/episode-title` (`episode_titles.py`), the meta add-on at `[films] meta_url` (Cinemeta), cache table `film_episode_titles`.
+- Tests: `tests/test_episode_titles.py` (meta parse, cache, failure refused, routes, auth). TV: `EpisodeTitleTest` (format table, chain order, file-name parse).
+- Contract "Episode names (addendum, 2026-12-03, UTB-772)".
+
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
 - Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).
