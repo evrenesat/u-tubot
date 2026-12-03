@@ -315,11 +315,20 @@ public class UtubotClient {
      * language, then English, best release match first. The same client and cache as the film cuts.
      */
     public String filmSubtitles(UtubotFilmPlay film, int timeoutMs) throws IOException {
+        return filmSubtitles(film, timeoutMs, false);
+    }
+
+    /** {@code fresh}: the add-on is asked again instead of its cached list (the "Request subtitles" of the menu) */
+    public String filmSubtitles(UtubotFilmPlay film, int timeoutMs, boolean fresh) throws IOException {
         HttpUrl.Builder url = urlBuilder("/films/subtitles");
         addFilmSubtitleFacts(url, film);
 
         if (!film.subtitleLanguage().isEmpty()) {
             url.addQueryParameter("lang", film.subtitleLanguage());
+        }
+
+        if (fresh) {
+            url.addQueryParameter("fresh", "true");
         }
 
         return send(authorized(url), timeoutMs);
