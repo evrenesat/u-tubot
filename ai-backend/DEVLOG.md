@@ -1,3 +1,10 @@
+## 2026-12-03 (UTB-763: playback boundary candidates, pure functions)
+
+- New `src/utubot/playback/candidates.py`: `build_candidates` (sentence gaps from a pause of `gap_min_s` or a sentence end plus `sentence_pause_s`, chapters, optional shot cuts and speaker turns that only snap and add strength) and `transcript_window` ("mm:ss text" lines, cut at a line boundary). Units are `cuts.build_units`; word starts stand in when there are no units; chapters come from `cuts.parse_chapters`.
+- Output is after the onset and within the horizon, de-duplicated (`dedupe_s`), capped (`max_candidates`), sorted by time; a chapter wins a tie. No model, no network, no route; no wire change.
+- New `[playback]` section (`PlaybackConfig`) in `config.py` and `config.example.toml`; a test keeps the example equal to the defaults.
+- Tests: `tests/test_playback_candidates.py` with fixtures in `tests/fixtures/playback/` (debate with pauses, monologue, chapters, word times only).
+
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
 - Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).

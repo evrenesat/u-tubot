@@ -817,6 +817,17 @@ auto_captions = true
 [ledger]
 keep_days = 90
 
+# Voice playback boundary candidates (src/utubot/playback/candidates.py). Pure functions over the stored transcript.
+[playback]
+horizon_s = 600             # how far past the onset a skip may look (also the transcript window)
+gap_min_s = 1.2             # a pause this long between two units is a sentence gap
+sentence_pause_s = 0.6      # a pause this long after sentence punctuation is a sentence gap
+max_candidates = 40         # cap on candidates handed to the model
+window_max_chars = 24000    # cap on the transcript lines in the model prompt
+snap_s = 2.0                # a candidate this close to a shot cut moves onto the cut
+window_before_s = 60        # the transcript window starts this long before the onset
+dedupe_s = 1.0              # candidates this close are one boundary
+
 # Per-user limits (multi-user, issue 212). Cost is estimated from tokens and the alias price below, so an
 # alias with no price adds nothing to a user's budget. 0 = no limit.
 [usage]
