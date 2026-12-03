@@ -1860,8 +1860,9 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
 - **Remarks.** Gate (quiet, paused, cooldown, interval, nothing new, budget, busy) then one talker decision `{"interest","say","note",
   "research","fact_check"}` (one repair). It speaks when `interest >= threshold`, linear from 0.95 (talkativeness 0) to 0.35 (100), moved by
   More/Less (15 each) and by `bad`/`late` feedback. A weaker remark is stored `dropped` (shown under "Held back"). A remark is placed in a
-  gap between spoken lines (`state: scheduled`, then `released`), as `text` when there is no gap or no timings, `dropped` (`late`) when its
-  gap passes. Voice: `[research] tts_*` behind a `VoiceEngine`; a remark waits `speech_wait_s` for its audio.
+  gap between spoken lines (`state: scheduled`, then `released`), as `text` (with `text_reason`) when there is no gap, `dropped` (`late`) when its
+  gap passes. An item in `text` carries `text_reason` (`no_transcript`, `no_gap`, `voice_failed`, `voice_late`, or null) and the page prints its plain words.
+  Pre-watch with no captions stops after `prewatch_caption_wait_s` (600) with the error "no captions yet: ..." and starts again when captions arrive. Voice: `[research] tts_*` behind a `VoiceEngine`; a remark waits `speech_wait_s` for its audio.
 - `GET /v1/me/watch/events?after=<seq>&have=<rev>&wait_ms=` (long poll): `{"rev","items","last","session"}`; an item has `id`, `seq`, `kind`
   (`remark`, `answer`, `research`, `question`, `note`), `role`, `text`, `state`, `drop_reason`, `position_s`, `interest`, `speech`
   (`none|pending|ready|failed`), `research_task_id`, `reply_to`, `feedback`. Audio: `GET /v1/me/watch/utterances/{id}/speech` (MP3).

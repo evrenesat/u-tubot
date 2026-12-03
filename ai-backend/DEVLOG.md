@@ -1,3 +1,10 @@
+## 2026-12-02 (UTB-702: pre-watch on the new base; stored reason for every unspoken remark)
+
+- Pre-watch with no captions stops after `prewatch_caption_wait_s` (600 s, `config.py`) with `NO_CAPTIONS_ERROR` and starts again when `segments()` finds captions (the session does not treat that failure as final).
+- `utterances.text_reason` (additive column) is set for every remark shown as text: `no_transcript`, `no_gap`, `voice_failed`, `voice_late`. `hearing.text_reason_text` and `watchlogic.TEXT_REASONS` print the plain words.
+- Tests: `test_wa_prewatch.py` (no-caption stop, restart after captions), `test_wa_hearing.py` (reason per text remark, plain words), `watchalong.test.mjs`.
+- Pre-watch digests stay limited to the playhead lead (`prewatch_lead_s`); a restart test moves the playhead to the end.
+
 ## 2026-12-02 (UTB-723: review fixes on PR 464, phone wake word diagnostics)
 
 - Phone: the Settings window starts at its first tick; the log line reads the live detector gain; the mic source reset is its own write (a failed write is logged, the listening goes on); "Back" replaces "Back without saving" (the sliders save as they move).
