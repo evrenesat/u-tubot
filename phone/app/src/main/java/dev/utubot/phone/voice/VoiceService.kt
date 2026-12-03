@@ -56,6 +56,10 @@ class VoiceService : Service() {
     @Volatile private var stopWhenIdle = false
     @Volatile private var reopenWhenIdle = false
     private val sessionJobs = mutableListOf<Job>()
+    private val machine = ListeningMachine(
+        open = { reason -> starting = scope.launch { open(reason) } },
+        close = { release() },
+    )
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -64,13 +68,13 @@ class VoiceService : Service() {
             ACTION_STOP -> shutdown()
             ACTION_WAKE_OFF -> if (captureRunning()) stopWhenIdle = true else shutdown()
             ACTION_TAP -> {
-                begin(tapped = true)
+                begin("tap")
                 scope.launch {
                     starting?.join()
                     loop?.tap()
                 }
             }
-            else -> begin(tapped = false)
+            else -> begin("app")
         }
         return START_STICKY
     }
@@ -85,7 +89,7 @@ class VoiceService : Service() {
 
     private fun captureRunning(): Boolean = loop?.state?.value?.state?.let(::isCapture) == true
 
-    private fun begin(tapped: Boolean) {
+    private fun begin(reason: String) {
         try {
             startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } catch (e: Exception) {
@@ -94,21 +98,23 @@ class VoiceService : Service() {
             return
         }
         stopWhenIdle = false
-        if (starting != null) {
-            if (!tapped) wakeOn()
+        if (machine.current != ListenState.Stopped) {
+            machine.requestStart(reason)
+            if (reason != "tap") wakeOn()
             return
         }
         if (!microphoneGranted(this)) {
-            if (tapped) VoiceHub.fail("Allow the microphone for u·tubot to use the voice.")
+            if (reason == "tap") VoiceHub.fail("Allow the microphone for u·tubot to use the voice.")
             shutdown()
             return
         }
         VoiceHub.serviceRunning = true
-        starting = scope.launch { open(tapped) }
+        machine.requestStart(reason)
     }
 
-    private suspend fun open(tapped: Boolean) {
+    private suspend fun open(reason: String) {
         VoiceHub.fail(null)
+        val tapped = reason == "tap"
         val pairing = PairingStore(this).pairing.first()
         val server = pairing?.let { UtubotApi.parseBaseUrl(it.server) }
         if (pairing == null || server == null) {
@@ -173,6 +179,7 @@ class VoiceService : Service() {
                 if (loop !== voice) return@collect
                 VoiceHub.publish(status)
                 val captureEnded = isCapture(previous) && !isCapture(status.state)
+                machine.loop(capturing = status.state == VoiceState.Recording, reason = status.state.name.lowercase())
                 previous = status.state
                 when {
                     !captureEnded -> Unit
@@ -195,12 +202,16 @@ class VoiceService : Service() {
             shutdown()
             return
         }
+        machine.opened(reason)
         if (mic.honoured != mic.requested) {
             runCatching { store.saveMicSource(mic.honoured) }.onFailure { Log.w(LOG_TAG, "micSource not reset: ${it.message}") }
         }
         voice.start()
         if (VoiceHub.playback.playing()) voice.playbackStarted()
-        val control = MicPauseControl(scope, mic, VoiceHub.paused) { on -> if (on) voice.pause() else voice.resume() }
+        val control = MicPauseControl(scope, mic, VoiceHub.paused) { on ->
+            machine.paused(on, if (on) "page or other app" else "released")
+            if (on) voice.pause() else voice.resume()
+        }
         micControl = control
         control.start()
         val manager = getSystemService(AudioManager::class.java)
@@ -231,6 +242,7 @@ class VoiceService : Service() {
             if (detector == null) continue
             val source = capture?.honoured ?: settings.micSource
             Log.i(LOG_TAG, levelsLogLine(levels.logWindow(), detector?.gain ?: settings.inputGain, source))
+            Log.i(LOG_TAG, "captures: ${FrameCapture.liveCount()} live, state ${machine.current.name}")
         }
     }
 
@@ -250,10 +262,11 @@ class VoiceService : Service() {
         }
     }
 
+    /** Closes the running loop and asks the machine to open it again: one close, one open. */
     private fun reopen() {
         reopenWhenIdle = false
-        release()
-        starting = scope.launch { open(tapped = false) }
+        machine.requestStop("reopen wake word")
+        machine.requestStart("wake word on")
     }
 
     private fun reportContext(): ReportContext {
@@ -271,7 +284,7 @@ class VoiceService : Service() {
     }
 
     private fun shutdown() {
-        release()
+        machine.requestStop("shutdown")
         starting = null
         stopWhenIdle = false
         reopenWhenIdle = false

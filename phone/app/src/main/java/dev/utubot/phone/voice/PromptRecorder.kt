@@ -28,6 +28,7 @@ class PromptResult(val wav: ByteArray, val reason: EndReason, val durationMs: Lo
 class PromptRecorder(private val capS: Int, private val timeoutS: Int = 0) {
     private val pcm = ByteArrayOutputStream()
     private var samples = 0L
+    private var pcmSamples = 0L
     private var voicedSamples = 0L
     private var finished = false
 
@@ -40,31 +41,47 @@ class PromptRecorder(private val capS: Int, private val timeoutS: Int = 0) {
     var level = 0f
         private set
 
+    /** Audio from before the recording's start (a wake word's pre-roll): kept in the recording, not counted in its length or cap. */
+    fun preroll(audio: ShortArray) {
+        if (finished) return
+        write(audio, audio.size, energyOf(audio, audio.size))
+    }
+
     fun processFrame(frame: ShortArray, count: Int = frame.size): PromptResult? {
         if (finished) return null
-        var sumSquares = 0L
-        for (i in 0 until count) sumSquares += frame[i].toLong() * frame[i]
-        val energy = if (count > 0) sqrt(sumSquares.toDouble() / count).toInt() else 0
+        val energy = energyOf(frame, count)
         level = (energy.toFloat() / (SPEECH_THRESHOLD * LEVEL_FULL_SCALE)).coerceIn(0f, 1f)
-        if (energy > SPEECH_THRESHOLD) voicedSamples += count
-        for (i in 0 until count) {
-            pcm.write(frame[i].toInt() and 0xFF)
-            pcm.write(frame[i].toInt() shr 8 and 0xFF)
-        }
+        write(frame, count, energy)
         samples += count
         if (elapsedMs >= limitS * MS_PER_SECOND) return finish(if (limitS == capS) EndReason.CAP else EndReason.TIMEOUT)
         return null
     }
 
+    private fun energyOf(frame: ShortArray, count: Int): Int {
+        var sumSquares = 0L
+        for (i in 0 until count) sumSquares += frame[i].toLong() * frame[i]
+        return if (count > 0) sqrt(sumSquares.toDouble() / count).toInt() else 0
+    }
+
+    private fun write(frame: ShortArray, count: Int, energy: Int) {
+        if (energy > SPEECH_THRESHOLD) voicedSamples += count
+        for (i in 0 until count) {
+            pcm.write(frame[i].toInt() and 0xFF)
+            pcm.write(frame[i].toInt() shr 8 and 0xFF)
+        }
+        pcmSamples += count
+    }
+
     /** Drops the last [ms] of audio (the wake phrase that ended the recording must not be sent). */
     fun trimTail(ms: Long) {
-        val drop = (ms * SAMPLE_RATE / MS_PER_SECOND).coerceAtMost(samples)
-        val keep = ((samples - drop) * BYTES_PER_SAMPLE).toInt()
+        val drop = (ms * SAMPLE_RATE / MS_PER_SECOND).coerceAtMost(pcmSamples)
+        val keep = ((pcmSamples - drop) * BYTES_PER_SAMPLE).toInt()
         val bytes = pcm.toByteArray().copyOf(keep)
         pcm.reset()
         pcm.write(bytes)
-        voicedSamples = voicedSamples.coerceAtMost(samples - drop)
-        samples -= drop
+        voicedSamples = voicedSamples.coerceAtMost(pcmSamples - drop)
+        pcmSamples -= drop
+        samples = (samples - drop).coerceAtLeast(0)
     }
 
     fun finish(reason: EndReason): PromptResult {

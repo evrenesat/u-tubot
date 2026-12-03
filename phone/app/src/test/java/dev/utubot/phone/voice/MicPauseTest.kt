@@ -64,6 +64,42 @@ class MicPauseTest {
     }
 
     @Test
+    fun aStartWithoutAPauseNeverReopensTheMicrophone() = runTest {
+        val capture = FakeCapture()
+        capture.clock = { testScheduler.currentTime }
+        val paused = MutableStateFlow(false)
+        val told = mutableListOf<Boolean>()
+        val control = MicPauseControl(this, capture, paused) { told += it }
+        control.start()
+        control.start()
+        advanceUntilIdle()
+        testScheduler.advanceTimeBy(60_000)
+        testScheduler.runCurrent()
+        assertEquals("no resume without an earlier pause", 0, capture.times.size)
+        assertEquals(0, capture.pauses)
+        assertTrue(told.isEmpty())
+        control.stop()
+    }
+
+    @Test
+    fun aRepeatedPauseIsReleasedOnceAndNeverReopenedInANormalRun() = runTest {
+        val capture = FakeCapture()
+        capture.clock = { testScheduler.currentTime }
+        val paused = MutableStateFlow(false)
+        val control = MicPauseControl(this, capture, paused) { }
+        control.start()
+        paused.value = true
+        advanceUntilIdle()
+        paused.value = false
+        advanceUntilIdle()
+        testScheduler.advanceTimeBy(30_000)
+        testScheduler.runCurrent()
+        assertEquals("one release, no reopen loop within 30 s", 1, capture.times.size)
+        assertEquals(1, capture.pauses)
+        control.stop()
+    }
+
+    @Test
     fun pausingAgainDuringRetriesStopsThemAndAResumeStartsOver() = runTest {
         val capture = FakeCapture(failures = 100)
         capture.clock = { testScheduler.currentTime }

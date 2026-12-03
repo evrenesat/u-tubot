@@ -43,9 +43,14 @@ class MicPauseControl(
     private var collector: Job? = null
     private var job: Job? = null
 
+    /** Follows [paused] from its current value: a resume is only ever a release of an earlier pause, so a fresh start does nothing. */
     fun start() {
+        if (collector != null) return
+        var previous = paused.value
         collector = scope.launch {
             paused.collect { on ->
+                if (on == previous) return@collect
+                previous = on
                 job?.cancel()
                 job = scope.launch { lock.withLock { if (on) pauseNow() else resumeNow() } }
             }

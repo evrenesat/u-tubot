@@ -333,7 +333,7 @@ class VoiceLoop(
             }
             VoiceState.Listening -> {
                 stats.listened(count)
-                if (onTriggerAudio != null) preTrigger.push(frame, count)
+                preTrigger.push(frame, count)
                 if (wake != null && vad.isSpeech(frame, count) && wake.detect(frame) == KEYWORD_ASK) {
                     stats.trigger()
                     onTriggerAudio?.invoke(preTrigger.snapshot())
@@ -342,7 +342,7 @@ class VoiceLoop(
                 }
             }
             VoiceState.Speaking -> {
-                if (onTriggerAudio != null) preTrigger.push(frame, count)
+                preTrigger.push(frame, count)
                 if (wake == null) return
                 if (!appPlaying) {
                     wake.feed(frame)
@@ -369,6 +369,8 @@ class VoiceLoop(
         speaker.stop()
         cue.heard()
         val rec = PromptRecorder(maxRecordS(), promptTimeoutS())
+        if (wakePrompt != null) rec.preroll(preTrigger.snapshot(dropTailMs = WAKE_PHRASE_TRIM_MS))
+        preTrigger.clear()
         recorder = rec
         lastLevelAtMs = -LEVEL_INTERVAL_MS
         set(VoiceState.Recording)
