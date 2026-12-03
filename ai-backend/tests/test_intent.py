@@ -6,7 +6,6 @@ import asyncio
 import json
 from pathlib import Path
 
-import httpx
 import pytest
 
 from tests.test_research import GOOD, World
@@ -64,7 +63,17 @@ def tasks(env) -> int:
 
 def test_rules_decide_filler_and_the_wake_phrase_alone():
     cfg_intent = IntentConfig()
-    for text in ["", "   ", "hey jarvis", "Jarvis", "ok jarvis", "thank you", "Thanks for watching", "you", "bye"]:
+    for text in [
+        "",
+        "   ",
+        "hey jarvis",
+        "Jarvis",
+        "ok jarvis",
+        "thank you",
+        "Thanks for watching",
+        "you",
+        "bye",
+    ]:
         verdict = rules(text, cfg_intent)
         assert verdict is not None and verdict.kind == ACCIDENTAL, text
 
@@ -82,7 +91,9 @@ def test_rules_hold_short_fragments_and_clear_question_starts():
 
 
 def test_long_texts_are_assumed_clear_without_a_judgement():
-    assert rules("so I was thinking about the way we went up the hill " * 2, IntentConfig()) == Verdict(CLEAR, "long")
+    assert rules(
+        "so I was thinking about the way we went up the hill " * 2, IntentConfig()
+    ) == Verdict(CLEAR, "long")
 
 
 def test_the_fixture_is_labelled_and_the_rules_never_contradict_it():
@@ -108,7 +119,9 @@ async def test_filler_and_wake_phrase_never_call_the_judge(env, judge, research_
     assert tasks(env) == 0
 
 
-async def test_a_held_voice_question_creates_no_task_no_speech_and_no_model_answer(env, judge, research_world):
+async def test_a_held_voice_question_creates_no_task_no_speech_and_no_model_answer(
+    env, judge, research_world
+):
     judge.answer = {"clear": False, "why": "fragment"}
     res = await voice(env, "so I was thinking that we")
     assert res.status_code == 200
@@ -138,7 +151,9 @@ async def test_force_skips_the_gate(env, judge, research_world):
 
 async def test_typed_text_is_never_gated(env, judge, research_world):
     research_world.replies = [model_answer()]
-    res = await env.client.post("/v1/me/research", json={"question": "the weather", "mode": "auto", "source": "text"})
+    res = await env.client.post(
+        "/v1/me/research", json={"question": "the weather", "mode": "auto", "source": "text"}
+    )
     assert res.status_code == 202, res.text
     res = await env.client.post("/v1/me/research", json={"question": "thank you", "mode": "auto"})
     assert res.status_code == 202, res.text
@@ -170,7 +185,9 @@ async def test_a_malformed_judge_answer_counts_as_clear(env, monkeypatch, resear
     assert res.status_code == 202, res.text
 
 
-async def test_the_judge_sees_the_screen_kind_and_title_and_the_text_only(env, judge, research_world):
+async def test_the_judge_sees_the_screen_kind_and_title_and_the_text_only(
+    env, judge, research_world
+):
     _, client = await tv(env)
     await client.post("/v1/device/screen", json={**PLAYER, "title": "A Film"})
     research_world.replies = [model_answer()]
@@ -192,7 +209,9 @@ async def test_the_listen_source_is_gated_too(env, judge, research_world):
     assert res.status_code == 200 and res.json()["held"] is True
 
 
-async def test_verdict_counters_by_day_kind_and_reason_and_no_text(env, judge, research_world, caplog):
+async def test_verdict_counters_by_day_kind_and_reason_and_no_text(
+    env, judge, research_world, caplog
+):
     await voice(env, "bye")
     await voice(env, "thank you")
     judge.answer = {"clear": False, "why": "stray"}
@@ -209,14 +228,16 @@ async def test_the_status_page_shows_the_counters(env, judge, research_world):
     assert res.json()["intent"][0]["reason"] == "filler"
 
 
-async def test_a_watch_along_question_is_gated_and_a_command_is_not(env, stage, monkeypatch):
+async def test_a_watch_along_question_is_gated_and_a_command_is_not(env, stage, monkeypatch):  # noqa: F811
     captions(env, VIDEO, talk(0, 80, step=6, length=2))
     await stage.tv(position=0)
     await stage.start(depth="listen")
     await stage.play(40)
     judge = FakeJudge(monkeypatch, env, answer={"clear": False, "why": "fragment"})
     calls_before = len(judge.calls)
-    res = await env.client.post("/v1/me/watch/ask", json={"text": "and then the other one with the", "source": "voice"})
+    res = await env.client.post(
+        "/v1/me/watch/ask", json={"text": "and then the other one with the", "source": "voice"}
+    )
     assert res.status_code == 200 and res.json()["held"] is True
     assert len(judge.calls) == calls_before + 1
     res = await env.client.post("/v1/me/watch/ask", json={"text": "quiet", "source": "voice"})
@@ -225,14 +246,16 @@ async def test_a_watch_along_question_is_gated_and_a_command_is_not(env, stage, 
     assert len(judge.calls) == calls_before + 1
 
 
-async def test_a_watch_along_held_question_creates_no_utterance(env, stage, monkeypatch):
+async def test_a_watch_along_held_question_creates_no_utterance(env, stage, monkeypatch):  # noqa: F811
     captions(env, VIDEO, talk(0, 80, step=6, length=2))
     await stage.tv(position=0)
     await stage.start(depth="listen")
     await stage.play(40)
     FakeJudge(monkeypatch, env, answer={"clear": False, "why": "fragment"})
     utterances = env.svc.db.one("SELECT COUNT(*) AS n FROM utterances")["n"]
-    res = await env.client.post("/v1/me/watch/ask", json={"text": "and then the", "source": "voice"})
+    res = await env.client.post(
+        "/v1/me/watch/ask", json={"text": "and then the", "source": "voice"}
+    )
     assert res.json()["held"] is True
     assert env.svc.db.one("SELECT COUNT(*) AS n FROM utterances")["n"] == utterances
     assert tasks(env) == 0
@@ -240,7 +263,12 @@ async def test_a_watch_along_held_question_creates_no_utterance(env, stage, monk
 
 async def test_held_by_gate_passes_typed_and_forced_requests_through(env, judge):
     assert await intentgate.held_by_gate(env.svc, "owner", {"source": "text"}, "bye", None) is None
-    assert await intentgate.held_by_gate(env.svc, "owner", {"source": "voice", "force": True}, "bye", None) is None
+    assert (
+        await intentgate.held_by_gate(
+            env.svc, "owner", {"source": "voice", "force": True}, "bye", None
+        )
+        is None
+    )
     assert judge.calls == []
 
 
@@ -254,5 +282,5 @@ async def test_the_judge_timeout_is_a_timeout_error_not_the_outage_path(env, mon
 async def test_the_judge_prompt_gives_eight_examples_of_each_kind(env, judge, research_world):
     await voice(env, "the weather in the hills")
     system = judge.calls[0][0]["content"]
-    assert system.count("\n- \"") == 16
+    assert system.count('\n- "') == 16
     assert "Clear (8 examples)" in system and "Unclear (8 examples)" in system

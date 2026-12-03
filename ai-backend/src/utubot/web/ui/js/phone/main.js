@@ -9,7 +9,8 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, addHeld, dismissHeld, docHash, isHeld, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
+import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
@@ -42,6 +43,7 @@ const app = {
   route: parseRoute(""),
   inApp: false,
   features: {},
+  held: [],
 };
 
 const SPEECH_POLL_MS = 1_000;
@@ -157,7 +159,23 @@ async function screenLoop() {
 // ---- asking --------------------------------------------------------------------------------------
 
 // `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
-async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null } = {}) {
+// A voice question the intent gate held: a quiet card on the home view, nothing spoken and no navigation.
+function holdQuestion(text) {
+  app.held = addHeld(app.held, text, Date.now());
+  if (app.route.view === "home" && !app.current) renderStage();
+}
+
+function askAnyway(card) {
+  app.held = dismissHeld(app.held, card.id);
+  ask(card.text, "auto", false, null, null, { force: true });
+}
+
+function dismissHeldCard(card) {
+  app.held = dismissHeld(app.held, card.id);
+  renderStage();
+}
+
+async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null, force = false } = {}) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
   const onset = snapshotOf ? {} : fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {};
@@ -173,7 +191,11 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   }
   let accepted;
   try {
-    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, ...onset } });
+    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, source: fromVoice ? "voice" : "text", force: force || undefined, ...onset } });
+    if (isHeld(accepted)) {
+      holdQuestion(text);
+      return;
+    }
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
     app.current = { id: null, question: text || "What am I seeing?", mode: "accurate", status: "failed", error: err.message, steps: [], answer: null, speak: false };
@@ -483,6 +505,7 @@ function renderIdle() {
   return h(
     "div",
     { class: "idle-view rise" },
+    heldCards(app.held, { now: Date.now(), onAsk: askAnyway, onDismiss: dismissHeldCard }),
     h("div", { class: "orb" }, icon("mic")),
     h("h1", { text: state ? "Ask about what you see" : "Waiting for your TV" }),
     h("p", { class: "muted", text: state ? "Who is that, where is this, is it true. Answers come with sources and pictures." : "Open u·tubot on the TV and it shows up here." }),
