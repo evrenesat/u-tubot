@@ -629,7 +629,6 @@ class ResearchConfig(BaseModel):
     question_max_chars: int = Field(1000, ge=1)
     long_poll_max_ms: int = Field(25000, ge=0)
     history_max: int = Field(100, ge=1)
-    spoken_max_chars: int = Field(400, ge=50)
     # the spoken answer by level (`research_spoken.py`): `spoken_short` is the direct answer, one or two sentences;
     # a framing opener ("you're watching", "i can't", ...) is repaired once unless the question asks for it
     spoken_short_max_chars: int = Field(400, ge=50)

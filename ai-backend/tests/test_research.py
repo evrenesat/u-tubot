@@ -1147,7 +1147,11 @@ async def test_speech_is_private_to_its_user_and_the_writer_is_told_how_to_sound
         ("who built this quickly", "medium", ("short", "who built this", "quickly")),
         ("who built this in detail", "short", ("full", "who built this", "in detail")),
         ("read it all: who built this", "off", ("full", "who built this", "read it all")),
-        ("tell me everything about this bridge", "short", ("full", "about this bridge", "tell me everything")),
+        (
+            "tell me everything about this bridge",
+            "short",
+            ("full", "about this bridge", "tell me everything"),
+        ),
         ("who built this", "off", ("off", "who built this", "")),
         ("who built this", "full", ("full", "who built this", "")),
         ("is the in detail series good?", "short", ("short", "is the in detail series good?", "")),
@@ -1213,7 +1217,9 @@ async def test_off_makes_no_speech_and_synthesises_nothing(env, world):
 async def test_the_stored_levels_speak_another_level_without_a_new_model_call(env, world):
     task = (await ask(env, "who built this bridge?", spoken_detail="medium"))["id"]
     await finished(env, task)
-    stored = json.loads(env.svc.db.one("SELECT answer FROM research_tasks WHERE id=?", [int(task)])["answer"])
+    stored = json.loads(
+        env.svc.db.one("SELECT answer FROM research_tasks WHERE id=?", [int(task)])["answer"]
+    )
     assert set(stored["spoken_levels"]) == {"short", "medium", "full"}
     calls = len(world.calls)
     again = (await ask(env, "who built this bridge?", spoken_detail="full"))["id"]
@@ -1241,7 +1247,10 @@ async def test_full_reads_the_whole_page_and_speech_follows_the_level(env, world
                 **GOOD,
                 "spoken_short": "Short line.",
                 "blocks": [
-                    {"type": "text", "markdown": "The bridge opened in **1932** [1].\n\n## Why it matters\n\nIt links two shores [1]."},
+                    {
+                        "type": "text",
+                        "markdown": "The bridge opened in **1932** [1].\n\n## Why it matters\n\nIt links two shores [1].",
+                    },
                     {"type": "heading", "text": "Key facts"},
                     {"type": "card", "title": "Harbour Bridge", "subtitle": "Sydney", "facts": []},
                     {"type": "links", "items": [{"title": "Story", "url": PAGE_URL}]},

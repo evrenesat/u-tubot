@@ -152,7 +152,9 @@ def build_levels(answer: dict[str, Any], rc: ResearchConfig) -> dict[str, str]:
 
 
 def spoken_for(levels: dict[str, str], detail: str) -> str:
-    """What `answer.spoken` holds for a requested detail. `off` keeps the short level (the page still shows it)."""
+    """The text of a requested detail; `off` has none (the page still shows the answer, the short level stands in)."""
+    if detail == SPOKEN_OFF:
+        return ""
     return levels.get(level_of(detail), "")
 
 
