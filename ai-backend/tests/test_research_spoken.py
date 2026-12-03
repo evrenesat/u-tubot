@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from utubot import research, research_spoken as spoken
+from utubot import research
+from utubot import research_spoken as spoken
 from utubot.config import ResearchConfig
 
 RC = ResearchConfig()
