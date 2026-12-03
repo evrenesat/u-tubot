@@ -644,7 +644,9 @@ class WatchSession:
         at_start = self.seen_until_s < wa.epoch_keep_s
         empty_notes = NO_NOTES if at_start else NO_NOTES_LATER
         empty_recent = NO_NOTES if at_start else NO_LINES_LATER
-        body = "Summary of what has happened so far:\n" + ("\n".join(lines) if lines else empty_notes)
+        body = "Summary of what has happened so far:\n" + (
+            "\n".join(lines) if lines else empty_notes
+        )
         body += "\n\nThe last minutes:\n" + (
             "\n".join(line_of(i) for i in recent) if recent else empty_recent
         )

@@ -215,17 +215,19 @@ async def test_pre_watch_starts_again_when_the_captions_arrive(env, stage):
     env.svc.cfg.watchalong.tick_s = 0.01
     env.svc.cfg.watchalong.caption_retry_s = 0.01
     env.svc.cfg.watchalong.prewatch_caption_wait_s = 2
+    env.svc.cfg.watchalong.prewatch_commit_s = 0
     await stage.tv(position=0)
     await stage.start(depth="listen", strategy="prewatch")
-    for _ in range(40):
-        await stage.play(stage.current + 1, step=1)
-        view = (await env.client.get("/v1/me/watch")).json()["session"]
-        if view["prewatch"]["state"] == "failed":
+    job = None
+    for _ in range(200):
+        stage.clock.advance(1)
+        await stage.wa.tick_all()
+        await asyncio.sleep(0.01)
+        job = (await env.client.get("/v1/me/watch")).json()["session"]["prewatch"]
+        if job["state"] == "failed":
             break
-    assert view["prewatch"]["state"] == "failed"
+    assert job["state"] == "failed"
     captions(env, VIDEO, talk(0, 100, step=6, length=2))
-    await stage.play(20, step=1)
+    await stage.play(600, step=10)
     job = await settle_job(env, stage, rounds=200)
-    print("DBG", job, stage.wa.session_of("owner").segments()[:1], stage.wa.session_of("owner").alive)
     assert job["state"] == "done" and job["chunks_done"] == job["chunks_total"] == 7
-
