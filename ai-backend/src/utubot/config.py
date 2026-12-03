@@ -859,11 +859,8 @@ class FilmsConfig(BaseModel):
 
     def source_urls(self) -> list[str]:
         """Every subtitles source in the order it is asked, without repeats: `subtitles_url` first."""
-        return list(
-            dict.fromkeys(
-                u.strip() for u in [self.subtitles_url, *self.subtitles_urls] if u.strip()
-            )
-        )
+        urls = [u.strip().rstrip("/") for u in [self.subtitles_url, *self.subtitles_urls]]
+        return list(dict.fromkeys(u for u in urls if u))
 
 
 class ClassConfig(BaseModel):

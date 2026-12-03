@@ -454,6 +454,8 @@ class Stage:
     how: str
     found: list[dict[str, Any]]
     usable: list[dict[str, Any]]
+    # True when nothing in the release names the episode (no catalogue title): only the timing check may vouch for it.
+    timed: bool = False
 
     @property
     def attempt(self) -> dict[str, Any]:
@@ -732,17 +734,19 @@ class FilmSubtitles:
             season: int | None,
             episode: int | None,
             title: str | None = None,
+            timed: bool = False,
         ) -> Stage:
             usable = _usable(
                 found, file_name, preferred_language, season, episode, title, any_language
             )
-            return Stage(source.key, how, found, usable)
+            return Stage(source.key, how, found, usable, timed)
 
         found = await self._list(
             self.request_url(source, film, video, file_name, size_bytes), source
         )
-        yield stage_of(HOW_ID, found, film.season, film.episode)
-        if not series:
+        stage = stage_of(HOW_ID, found, film.season, film.episode)
+        yield stage
+        if stage.usable:
             return
         if read_range is not None and size_bytes:
             digest = await self._hash(film, int(size_bytes), read_range)
@@ -751,34 +755,47 @@ class FilmSubtitles:
                     source, film, video, file_name, size_bytes, video_hash=digest
                 )
                 found = await self._list(url, source)
-                yield stage_of(HOW_HASH, found, film.season, film.episode)
+                stage = stage_of(HOW_HASH, found, film.season, film.episode)
+                yield stage
+                if stage.usable:
+                    return
+        if not series:
+            return
         catalogue = await self.catalogue(film.imdb_id)
         here = next(
             (e for e in catalogue if (e.season, e.episode) == (film.season, film.episode)), None
         )
+        title = here.name if here and here.name else None
         if film.episode and film.episode > 1:
             neighbour = film.imdb_id + f":{film.season}:{film.episode - 1}"
             found = await self._list(
                 self.request_url(source, film, neighbour, file_name, size_bytes), source
             )
-            yield stage_of(
+            stage = stage_of(
                 HOW_NEIGHBOUR,
                 found,
                 film.season,
                 film.episode - 1,
-                here.name if here else None,
+                title,
+                timed=title is None,
             )
+            yield stage
+            if stage.usable:
+                return
         if here and here.imdb_id:
             found = await self._list(
                 self.request_url(source, film, here.imdb_id, file_name, size_bytes), source
             )
-            yield stage_of(HOW_EPISODE_ID, found, None, None)
-        if here and here.absolute != film.episode:
+            stage = stage_of(HOW_EPISODE_ID, found, None, None)
+            yield stage
+            if stage.usable:
+                return
+        if here and film.season > 1 and here.absolute != film.episode:
             absolute = f"{film.imdb_id}:1:{here.absolute}"
             found = await self._list(
                 self.request_url(source, film, absolute, file_name, size_bytes), source
             )
-            yield stage_of(HOW_ABSOLUTE, found, 1, here.absolute)
+            yield stage_of(HOW_ABSOLUTE, found, 1, here.absolute, title)
 
     async def listing(
         self,
@@ -812,7 +829,10 @@ class FilmSubtitles:
                 continue
             listed = list_subtitles(stage.usable, file_name, preferred_language)
             if duration_ms is None:
-                return Listing(listed, attempts, None)
+                if not stage.timed:
+                    return Listing(listed, attempts, None)
+                problem_reason = problem_reason or "The release length is not known."
+                continue
             by_id = {subtitle_id(c): c for c in stage.usable}
             fitted, problems = await self._timed(listed, by_id, duration_ms)
             problem_reason = problem_reason or next(iter(problems.values()), "")
