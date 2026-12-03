@@ -13,7 +13,7 @@ private const val BYTES_PER_SAMPLE = 2
 /** Fewer voiced milliseconds than this and the recording is taken as empty: nothing is sent to the speech route. */
 const val MIN_VOICED_MS = 300L
 
-enum class EndReason { USER_DONE, USER_CANCEL, WAKE_STOP, CAP }
+enum class EndReason { USER_DONE, USER_CANCEL, WAKE_STOP, CAP, TIMEOUT }
 
 class PromptResult(val wav: ByteArray, val reason: EndReason, val durationMs: Long, val voicedMs: Long)
 
@@ -21,14 +21,20 @@ class PromptResult(val wav: ByteArray, val reason: EndReason, val durationMs: Lo
  * Explicit prompt capture: a recording runs until the user ends it (a tap, or the wake phrase again), cancels it, or it reaches
  * the cap. Nothing ends it on silence: a pause while thinking never cuts a sentence. Energy only feeds the level meter and
  * the voiced count that refuses empty audio. Time is counted in samples, so it needs no clock.
+ *
+ * A [timeoutS] above 0 ends it at that many seconds ([EndReason.TIMEOUT]) unless the cap is smaller, which then wins
+ * ([EndReason.CAP]). 0 is off.
  */
-class PromptRecorder(private val capS: Int) {
+class PromptRecorder(private val capS: Int, private val timeoutS: Int = 0) {
     private val pcm = ByteArrayOutputStream()
     private var samples = 0L
     private var voicedSamples = 0L
     private var finished = false
 
     val elapsedMs: Long get() = samples * MS_PER_SECOND / SAMPLE_RATE
+
+    /** The second at which this recording ends by itself: the timeout when it is on and smaller than the cap, else the cap. */
+    val limitS: Int get() = if (timeoutS in 1 until capS) timeoutS else capS
 
     /** The last frame's loudness from 0 to 1, for a live meter. */
     var level = 0f
@@ -46,7 +52,7 @@ class PromptRecorder(private val capS: Int) {
             pcm.write(frame[i].toInt() shr 8 and 0xFF)
         }
         samples += count
-        if (elapsedMs >= capS * MS_PER_SECOND) return finish(EndReason.CAP)
+        if (elapsedMs >= limitS * MS_PER_SECOND) return finish(if (limitS == capS) EndReason.CAP else EndReason.TIMEOUT)
         return null
     }
 

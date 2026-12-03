@@ -4,6 +4,9 @@ export const QUICK = "quick";
 export const ACCURATE = "accurate";
 export const AUTO = "auto";
 export const DEFAULT_QUESTION = "What am I seeing?";
+// How much of a spoken answer is read aloud: off, short (the direct answer), medium (the answer and the key facts), full (all of it).
+export const SPOKEN_DETAILS = ["off", "short", "medium", "full"];
+export const DEFAULT_SPOKEN_DETAIL = "medium";
 
 // The same cues as the backend (`research.detect_mode`); the backend is the judge, this only decides which toggle
 // value to send so a typed cue wins over the toggle. Several-word cues count anywhere; a bare word only at the start
@@ -32,6 +35,20 @@ export function hasSpeedCue(text) {
 export function modeToSend(toggle, text) {
   if (hasSpeedCue(text)) return AUTO;
   return toggle === QUICK ? QUICK : AUTO;
+}
+
+// The level the shell or the stored setting names; anything else is the default.
+export function spokenDetailOf(value) {
+  return SPOKEN_DETAILS.includes(value) ? value : DEFAULT_SPOKEN_DETAIL;
+}
+
+export function speaksAnswers(level) {
+  return spokenDetailOf(level) !== "off";
+}
+
+// The body of `POST /v1/me/research`: the spoken-answer level goes with every question.
+export function askBody(question, mode, spokenDetail, extra = {}) {
+  return { question, mode, spoken_detail: spokenDetailOf(spokenDetail), ...extra };
 }
 
 export function clock(seconds) {

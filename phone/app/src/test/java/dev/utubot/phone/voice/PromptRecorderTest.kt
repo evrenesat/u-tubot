@@ -104,4 +104,39 @@ class PromptRecorderTest {
         rec.finish(EndReason.USER_DONE)
         assertNull("a finished recorder takes no more frames", rec.processFrame(REC_LOUD))
     }
+
+    @Test
+    fun aTimeoutEndsAnExplicitRecordingAtItsLimit() {
+        val rec = PromptRecorder(capS = 60, timeoutS = 2)
+        var end: PromptResult? = null
+        repeat(100) { if (end == null) end = rec.processFrame(REC_QUIET) }
+        assertEquals(EndReason.TIMEOUT, end!!.reason)
+        assertTrue("the timeout ends it at or just past 2 s", end!!.durationMs >= 2_000)
+        assertTrue("no more than one frame over the timeout", end!!.durationMs < 2_000 + TEST_FRAME_SAMPLES * 1000 / 16_000)
+    }
+
+    @Test
+    fun zeroIsOffAndNeverEnds() {
+        val rec = PromptRecorder(capS = 240, timeoutS = 0)
+        assertEquals(240, rec.limitS)
+        repeat(16_000 * 30 / TEST_FRAME_SAMPLES) { assertNull(rec.processFrame(REC_QUIET)) }
+        assertEquals(EndReason.USER_DONE, rec.finish(EndReason.USER_DONE).reason)
+    }
+
+    @Test
+    fun theCapWinsWhenItIsSmallerThanTheTimeout() {
+        val rec = PromptRecorder(capS = 2, timeoutS = 30)
+        assertEquals(2, rec.limitS)
+        var end: PromptResult? = null
+        repeat(100) { if (end == null) end = rec.processFrame(REC_QUIET) }
+        assertEquals(EndReason.CAP, end!!.reason)
+    }
+
+    @Test
+    fun aTimeoutEqualToTheCapIsReportedAsTheCap() {
+        val rec = PromptRecorder(capS = 2, timeoutS = 2)
+        var end: PromptResult? = null
+        repeat(100) { if (end == null) end = rec.processFrame(REC_QUIET) }
+        assertEquals(EndReason.CAP, end!!.reason)
+    }
 }

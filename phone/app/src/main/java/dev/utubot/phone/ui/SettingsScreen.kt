@@ -42,7 +42,12 @@ import dev.utubot.phone.voice.MAX_MAX_RECORD_S
 import dev.utubot.phone.voice.MIN_INPUT_GAIN
 import dev.utubot.phone.voice.MIN_MAX_RECORD_S
 import dev.utubot.phone.voice.MicSource
+import dev.utubot.phone.voice.MAX_PROMPT_TIMEOUT_S
+import dev.utubot.phone.voice.MIN_PROMPT_TIMEOUT_S
 import dev.utubot.phone.voice.Sensitivity
+import dev.utubot.phone.voice.SpokenDetail
+import dev.utubot.phone.voice.clampTimeout
+import dev.utubot.phone.voice.promptTimeoutLabel
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.bundledWakePhrase
@@ -71,7 +76,8 @@ fun SettingsScreen(
     var sensitivity by remember { mutableStateOf(settings.sensitivity) }
     var wake by remember { mutableStateOf(settings.wakeWordEnabled) }
     var maxRecord by remember { mutableStateOf(settings.maxRecordS.toString()) }
-    var aloud by remember { mutableStateOf(settings.readAloud) }
+    var timeout by remember { mutableStateOf(settings.promptTimeoutS) }
+    var spoken by remember { mutableStateOf(settings.spokenDetail) }
     var themeMode by remember { mutableStateOf(settings.themeMode) }
     var gain by remember { mutableStateOf(settings.inputGain) }
     var source by remember { mutableStateOf(settings.micSource) }
@@ -100,7 +106,8 @@ fun SettingsScreen(
             wakeWordEnabled = wake,
             sensitivity = sensitivity,
             maxRecordS = clampMaxRecord(maxRecord.toIntOrNull() ?: settings.maxRecordS),
-            readAloud = aloud,
+            promptTimeoutS = clampTimeout(timeout),
+            spokenDetail = spoken,
             themeMode = themeMode,
             micSource = source,
             inputGain = clampInputGain(gain),
@@ -174,7 +181,27 @@ fun SettingsScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        ToggleRow("Read answers aloud", aloud) { aloud = it }
+        Text("Spoken answers: ${spoken.label}", style = MaterialTheme.typography.titleMedium)
+        SpokenDetail.entries.forEach { option ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = spoken == option, onClick = { spoken = option })
+                Text(option.label, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        Text(
+            "Off: nothing is read aloud. Short: the direct answer. Medium: the answer and the key facts. Full: reads the whole answer.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text("Prompt timeout: ${promptTimeoutLabel(timeout)}", style = MaterialTheme.typography.bodyLarge)
+        Slider(
+            value = timeout.toFloat(),
+            onValueChange = { timeout = it.roundToInt().coerceIn(MIN_PROMPT_TIMEOUT_S, MAX_PROMPT_TIMEOUT_S) },
+            valueRange = MIN_PROMPT_TIMEOUT_S.toFloat()..MAX_PROMPT_TIMEOUT_S.toFloat(),
+        )
+        Text(
+            "Stop and send after this many seconds of recording. Off means you stop it yourself.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Text("Theme", style = MaterialTheme.typography.titleMedium)
         ThemeMode.entries.forEach { option ->
             Row(verticalAlignment = Alignment.CenterVertically) {

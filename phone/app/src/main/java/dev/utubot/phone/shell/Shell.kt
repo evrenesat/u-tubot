@@ -4,6 +4,7 @@ import dev.utubot.phone.ui.ThemeMode
 import dev.utubot.phone.voice.LEVEL_STEPS
 import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.Speaker
+import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.PAUSE_REASON_PAGE
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceState
@@ -36,6 +37,10 @@ fun jsString(text: String): String =
 
 fun askScript(text: String, mode: String = "auto"): String =
     "window.utubotPhone && window.utubotPhone.ask(${jsString(text)}, ${jsString(mode)})"
+
+/** Tells the page the spoken-answer level (off, short, medium, full) it sends with every question and speaks by. */
+fun spokenDetailScript(level: SpokenDetail): String =
+    "window.utubotPhone && window.utubotPhone.setSpokenDetail && window.utubotPhone.setSpokenDetail(${jsString(level.param)})"
 
 fun voiceStateScript(state: String): String =
     "window.utubotPhone && window.utubotPhone.setVoiceState(${jsString(state)})"
@@ -77,6 +82,8 @@ class PagePort(private val run: (String) -> Unit) {
     fun stopPlayback() = run(STOP_PLAYBACK_SCRIPT)
 
     fun duck(on: Boolean) = run(duckScript(on))
+
+    fun spokenDetail(level: SpokenDetail) = run(spokenDetailScript(level))
 
     /** After a page load the page has forgotten the state. */
     fun resend() {

@@ -221,6 +221,59 @@ class VoiceLoopTest {
     }
 
     @Test
+    fun aTapRecordingEndsAtThePromptTimeoutAndIsSent() = runTest {
+        val api = FakeApi()
+        val transcripts = mutableListOf<String>()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 240 }, null, { transcripts += it }, { error(it) }, promptTimeoutS = { 2 })
+        loop.tap()
+        assertEquals(2, loop.state.value.timeoutS)
+        repeat(16_000 * 2 / TEST_FRAME_SAMPLES + 1) { loop.onFrame(LOUD) }
+        advanceUntilIdle()
+        assertEquals("a timeout sends the recording as if tapped", 1, api.speechCalls)
+        assertEquals(0, loop.state.value.timeoutS)
+    }
+
+    @Test
+    fun aWakeRecordingEndsAtThePromptTimeoutAsADraft() = runTest {
+        val api = FakeApi()
+        val wake = FakeWake()
+        val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 240 }, "en", {}, { error(it) }, promptTimeoutS = { 2 })
+        loop.start()
+        wake.fire = true
+        loop.onFrame(LOUD)
+        repeat(16_000 * 2 / TEST_FRAME_SAMPLES + 1) { loop.onFrame(LOUD) }
+        advanceUntilIdle()
+        assertEquals(VoiceState.Draft, loop.state.value.state)
+        assertEquals("a wake recording at the timeout is not sent", 0, api.speechCalls)
+        loop.tap()
+        advanceUntilIdle()
+        assertEquals(1, api.speechCalls)
+    }
+
+    @Test
+    fun zeroTimeoutNeverEndsATapRecordingAndShowsNoLimit() = runTest {
+        val api = FakeApi()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 240 }, null, {}, { error(it) }, promptTimeoutS = { 0 })
+        loop.tap()
+        repeat(16_000 * 10 / TEST_FRAME_SAMPLES) { loop.onFrame(LOUD) }
+        advanceUntilIdle()
+        assertEquals(VoiceState.Recording, loop.state.value.state)
+        assertEquals(0, loop.state.value.timeoutS)
+        assertEquals(0, api.speechCalls)
+    }
+
+    @Test
+    fun theCapStillWinsOverAnyLongerTimeout() = runTest {
+        val api = FakeApi()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 2 }, null, {}, { error(it) }, promptTimeoutS = { 60 })
+        loop.tap()
+        assertEquals(2, loop.state.value.timeoutS)
+        repeat(16_000 * 2 / TEST_FRAME_SAMPLES + 1) { loop.onFrame(LOUD) }
+        advanceUntilIdle()
+        assertEquals(1, api.speechCalls)
+    }
+
+    @Test
     fun aCancelledDraftIsDiscardedAndNeverSent() = runTest {
         val api = FakeApi()
         val wake = FakeWake()

@@ -154,6 +154,7 @@ class VoiceService : Service() {
             speaker = speaker,
             cue = cue,
             maxRecordS = { settings.maxRecordS },
+            promptTimeoutS = { settings.promptTimeoutS },
             language = Locale.getDefault().language,
             onTranscript = VoiceHub::transcribed,
             onError = VoiceHub::fail,

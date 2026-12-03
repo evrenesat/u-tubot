@@ -1,7 +1,10 @@
 // The native shell's side of the page, all optional: `window.UtubotNative` (speak, stopSpeaking, startVoice, cancelVoice,
 // voiceState, playbackStarted, playbackEnded, micPause, micResume) is feature-detected; the shell calls `window.utubotPhone.ask(text, mode)`,
 // `.setVoiceState(state)`, `.setVoiceLevel(level, elapsedS)` and `.setDuck(level)`. Newer shells also offer `lastOnsetAgoMs()` (see onset.js),
-// `wakePhrase()` (the wake phrase to show) and `spoke(text)` (what the page's audio is about to say, for the echo filter).
+// `wakePhrase()` (the wake phrase to show), `spoke(text)` (what the page's audio is about to say, for the echo filter) and
+// `setSpokenDetail(level)` (off, short, medium or full: how much of an answer is read aloud and sent with each question).
+
+import { DEFAULT_SPOKEN_DETAIL, spokenDetailOf } from "./logic.js";
 
 export const VOICE_STATES = ["idle", "listening", "recording", "draft", "transcribing", "asking", "speaking", "error"];
 
@@ -193,6 +196,11 @@ export function install(handlers) {
     stopPlayback() {
       if (live && live.stopPlayback) live.stopPlayback();
     },
+    setSpokenDetail(level) {
+      api.spokenDetail = spokenDetailOf(level);
+      if (live && live.spokenDetail) live.spokenDetail(api.spokenDetail);
+    },
+    spokenDetail: DEFAULT_SPOKEN_DETAIL,
     pendingVoice: null,
     pendingDuck: null,
     ready() {

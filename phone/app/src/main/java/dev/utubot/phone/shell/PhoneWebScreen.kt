@@ -61,6 +61,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import dev.utubot.phone.ui.stateText
 import dev.utubot.phone.voice.PAUSE_REASON_PAGE
 import dev.utubot.phone.voice.PlaybackGate
+import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.TtsHolder
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceState
@@ -80,7 +81,7 @@ fun PhoneWebScreen(
     voice: VoiceStatus,
     voiceError: String?,
     wakeConfigured: Boolean,
-    canSpeak: () -> Boolean,
+    spokenDetail: SpokenDetail,
     onMic: () -> Unit,
     themeMode: ThemeMode,
     onTranscript: () -> Unit,
@@ -96,6 +97,7 @@ fun PhoneWebScreen(
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     val holder = remember(pairing) { ShellHolder() }
     holder.theme = themeMode
+    holder.spokenDetail = spokenDetail
     val currentVoice by rememberUpdatedStateOf(voice)
 
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
@@ -121,6 +123,7 @@ fun PhoneWebScreen(
     }
 
     LaunchedEffect(voice.state) { holder.port.voiceState(voice.state) }
+    LaunchedEffect(spokenDetail) { holder.port.spokenDetail(spokenDetail) }
     LaunchedEffect(voice.elapsedS, voice.state) {
         if (voice.state == VoiceState.Recording) holder.port.level(VoiceHub.level.value, voice.elapsedS)
     }
@@ -165,7 +168,7 @@ fun PhoneWebScreen(
                         trusted = { sameOrigin(holder.currentUrl, server) },
                         speaker = TtsHolder.get(ctx),
                         scope = scope,
-                        canSpeak = canSpeak,
+                        canSpeak = { holder.spokenDetail != SpokenDetail.Off },
                         onStartVoice = { withMic(onMic) },
                         state = { currentVoice.state },
                         gate = VoiceHub.playback,
@@ -244,6 +247,7 @@ internal class ShellHolder {
     var port: PagePort = PagePort { }
     @Volatile var currentUrl: String? = null
     var theme: ThemeMode = ThemeMode.Auto
+    var spokenDetail: SpokenDetail = SpokenDetail.DEFAULT
     private var loadedTheme: ThemeMode? = null
     private var reloginTried = false
 
@@ -317,6 +321,7 @@ internal class ShellHolder {
             reloginTried = false
             port.resend()
             port.voiceState(dev.utubot.phone.voice.VoiceHub.status.value.state)
+            port.spokenDetail(spokenDetail)
         }
 
         override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {

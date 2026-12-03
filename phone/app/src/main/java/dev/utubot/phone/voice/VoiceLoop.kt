@@ -18,6 +18,8 @@ enum class VoiceState { Idle, Listening, Recording, Draft, Transcribing, Asking,
 data class VoiceStatus(
     val state: VoiceState = VoiceState.Idle,
     val elapsedS: Int = 0,
+    /** The recording's limit in seconds while a prompt timeout is on (the shorter of it and the cap); 0 when it is off. */
+    val timeoutS: Int = 0,
     val wakeActive: Boolean = false,
     val wakePhrase: String = "",
 )
@@ -113,6 +115,7 @@ class VoiceLoop(
     private val onDuck: (Boolean) -> Unit = {},
     private val vad: Vad = Vad.AlwaysOn,
     private val echo: SpokenEcho = SpokenEcho(),
+    private val promptTimeoutS: () -> Int = { DEFAULT_PROMPT_TIMEOUT_S },
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -365,14 +368,16 @@ class VoiceLoop(
         pendingWake = null
         speaker.stop()
         cue.heard()
-        recorder = PromptRecorder(maxRecordS())
+        val rec = PromptRecorder(maxRecordS(), promptTimeoutS())
+        recorder = rec
         lastLevelAtMs = -LEVEL_INTERVAL_MS
         set(VoiceState.Recording)
+        status.value = status.value.copy(timeoutS = if (promptTimeoutS() > 0) rec.limitS else 0)
     }
 
     /**
-     * A recording ends by the user (tap, wake phrase again), by cancel, or at the cap. At the cap a wake-started recording is
-     * kept as a draft the page sends or cancels; a tap-started one is sent as if tapped.
+     * A recording ends by the user (tap, wake phrase again), by cancel, or at its limit (the cap or the prompt timeout). At the
+     * limit a wake-started recording is kept as a draft the page sends or cancels; a tap-started one is sent as if tapped.
      */
     private fun handle(result: PromptResult) {
         recorder = null
@@ -384,7 +389,8 @@ class VoiceLoop(
             rest()
             return
         }
-        if (result.reason == EndReason.CAP && fromWake != null) {
+        val atLimit = result.reason == EndReason.CAP || result.reason == EndReason.TIMEOUT
+        if (atLimit && fromWake != null) {
             draft = result to fromWake
             set(VoiceState.Draft)
             return
@@ -439,7 +445,7 @@ class VoiceLoop(
         wake?.setBargeIn(speakingWithWake)
         duck(speakingWithWake)
         levelFlow.value = 0
-        status.value = status.value.copy(state = state, elapsedS = 0)
+        status.value = status.value.copy(state = state, elapsedS = 0, timeoutS = 0)
     }
 
     private fun duck(on: Boolean) {

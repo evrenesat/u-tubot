@@ -105,7 +105,7 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                 voice = voice,
                 voiceError = voiceError,
                 wakeConfigured = voiceSettings.wakeWordConfigured,
-                canSpeak = { voiceSettings.readAloud },
+                spokenDetail = voiceSettings.spokenDetail,
                 themeMode = voiceSettings.themeMode,
                 onTranscript = { showSettings = false },
                 onMic = vm::micTap,
