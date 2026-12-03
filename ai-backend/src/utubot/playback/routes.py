@@ -24,7 +24,7 @@ from ..screens import onset_ago_ms, onset_source
 from ..transcribe import TranscribeRefused
 from ..transcripts import CAPTION_MANUAL, SOURCE_ASR, Transcript
 from ..videoref import VIDEO_ID_RE
-from ..voice import CommandRecord, VoiceError
+from ..voice import VOICE_OFF, CommandRecord, VoiceError
 from .candidates import Candidate, build_candidates
 from .resolver import KIND_SCENE, KINDS, REASON_NO_TEXT, REASON_OK, Deps, Resolution, resolve
 from .resolver import Request as ResolveRequest
@@ -56,7 +56,9 @@ CODE_BUSY = "busy"
 CODE_NO_PUSH = "no_push_channel"
 NO_VIDEO_TEXT = "No video is playing on your TV, so I did not skip."
 GAVE_UP_TEXT = "I ran out of time, so nothing was skipped."
-NO_PUSH_TEXT = "No push channel to the TV exists yet, so only the dry run works. Nothing was skipped."
+NO_PUSH_TEXT = (
+    "No push channel to the TV exists yet, so only the dry run works. Nothing was skipped."
+)
 BUSY_TEXT = "A skip is already being worked out for you. Try again in a moment."
 BOUNDARY_VERSION = "1"
 ALL_CANDIDATES = 100_000
@@ -141,7 +143,9 @@ def parse_ask(doc: dict[str, Any], pb: PlaybackConfig, owned: set[str]) -> Ask:
     if mode not in MODES:
         raise HTTPException(400, "mode must be dry_run or execute")
     key = doc.get("idempotency_key")
-    if key is not None and (not isinstance(key, str) or not key or len(key) > MAX_IDEMPOTENCY_CHARS):
+    if key is not None and (
+        not isinstance(key, str) or not key or len(key) > MAX_IDEMPOTENCY_CHARS
+    ):
         raise HTTPException(400, "idempotency_key must be a short string")
     return Ask(
         text=text,
@@ -183,7 +187,12 @@ def source_sha(cfg: Config, found: Transcript, chapters: list[tuple[float, str]]
 
 
 def candidate_doc(cand: Candidate) -> dict[str, Any]:
-    return {"time_s": cand.time_s, "kind": cand.kind, "strength": cand.strength, "detail": cand.detail}
+    return {
+        "time_s": cand.time_s,
+        "kind": cand.kind,
+        "strength": cand.strength,
+        "detail": cand.detail,
+    }
 
 
 def outcome_of(res: Resolution) -> str:
@@ -200,6 +209,10 @@ def install_playback_routes(app: FastAPI, d: Any) -> None:
     cfg: Config = svc.cfg
     limits = PlaybackState()
     svc.playback = limits
+
+    def on() -> None:
+        if not cfg.voice.enabled:
+            raise HTTPException(404, VOICE_OFF)
 
     def device_of(request: Request) -> str | None:
         principal = getattr(request.state, "principal", None)
@@ -244,7 +257,9 @@ def install_playback_routes(app: FastAPI, d: Any) -> None:
         """(video, position, duration) at speech start: the TV's video at that moment, or the named video."""
         found = None
         if ask.onset_ago_ms is not None:
-            found = svc.screens.onset_state(user.name, ask.device, ask.onset_ago_ms, ask.onset_source)
+            found = svc.screens.onset_state(
+                user.name, ask.device, ask.onset_ago_ms, ask.onset_source
+            )
         if found is not None:
             screen = found[0].state or {}
         else:
@@ -304,6 +319,7 @@ def install_playback_routes(app: FastAPI, d: Any) -> None:
 
     @app.post("/v1/me/playback/resolve")
     async def playback_resolve(request: Request, user: UserConfig = Depends(current_user)):
+        on()
         started = time.monotonic()
         svc.limiter.check(f"voice:{user.name}", cfg.voice.commands_per_min)
         doc = await body_of(request)
@@ -315,12 +331,24 @@ def install_playback_routes(app: FastAPI, d: Any) -> None:
             return round((time.monotonic() - started) * 1000)
 
         if ask.mode == MODE_EXECUTE:
-            file_history(user.name, device, ask.text, {**args, "reason": CODE_NO_PUSH}, OUTCOME_REFUSED, elapsed())
-            return JSONResponse(
-                {"error": NO_PUSH_TEXT, "code": CODE_NO_PUSH}, status_code=409
+            file_history(
+                user.name,
+                device,
+                ask.text,
+                {**args, "reason": CODE_NO_PUSH},
+                OUTCOME_REFUSED,
+                elapsed(),
             )
+            return JSONResponse({"error": NO_PUSH_TEXT, "code": CODE_NO_PUSH}, status_code=409)
         if user.name in limits.busy:
-            file_history(user.name, device, ask.text, {**args, "reason": CODE_BUSY}, OUTCOME_REFUSED, elapsed())
+            file_history(
+                user.name,
+                device,
+                ask.text,
+                {**args, "reason": CODE_BUSY},
+                OUTCOME_REFUSED,
+                elapsed(),
+            )
             return JSONResponse({"error": BUSY_TEXT, "code": CODE_BUSY}, status_code=409)
         limits.busy.add(user.name)
         try:
@@ -387,6 +415,7 @@ def install_playback_routes(app: FastAPI, d: Any) -> None:
         to_s: float = Query(..., ge=0, le=MAX_POSITION_S),
         user: UserConfig = Depends(current_user),
     ):
+        on()
         if not VIDEO_ID_RE.match(video_id):
             raise HTTPException(400, "video_id must be a YouTube video id, not an address")
         if to_s <= from_s:

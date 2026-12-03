@@ -1,3 +1,13 @@
+## 2026-12-03 (UTB-765: playback routes, boundaries, dry run)
+
+- New `src/utubot/playback/routes.py`, installed in `app.py` after the voice routes: `POST /v1/me/playback/resolve` (dry run; `execute` is `409 no_push_channel`; `busy` per user; the voice command rate limit; an 8 s timeout that answers `gave_up`; a 4 KiB body cap; a URL or unknown field is `400`) and `GET /v1/me/playback/boundaries` (candidates for a span, capped, cached in the new `playback_boundaries` table keyed by a hash of the transcript, the chapters and `[playback]`).
+- The focused video is read through `screens.onset_state` / `state_at` at speech start; a named `video_id` needs no screen. The transcript comes from `TranscriptService.cached` and a missing one queues a transcript job (`BACKGROUND`, trigger `playback`), once per video per `no_text_job_cooldown_s`.
+- Every call files one `voice_commands` row (`tool: skip`, heard text, outcome, `resolve_ms`); a refused `execute` and a `busy` refusal too.
+- Routes answer `404` while `[voice] enabled` is false, as the voice routes do (the first test caught that the new routes had not been gated).
+- `[playback]` gained `resolve_timeout_s`, `resolve_body_max_bytes`, `no_text_job_cooldown_s`, `boundaries_max`, `boundaries_span_max_s` (`config.py`, `config.example.toml`).
+- Tests: `tests/test_playback_routes.py` (auth, no URL, bad fields, dry run on the debate fixture through the real transcript store, execute 409, busy, timeout, history rows, one job per 10 minutes, boundary cache and recompute on a changed transcript or chapters, the 404 while voice is off, existing voice and research routes unchanged).
+- `ai/CONTRACT.md` ("Playback control") and `docs/server.md` updated.
+
 ## 2026-12-03 (UTB-764: playback resolver, skip this scene)
 
 - New `src/utubot/playback/resolver.py`: `resolve(request, deps)` runs the rules in order (no text, no match, jump at `jump_conf`, undershoot to the earliest candidate at least `min_skip_s` after the onset at `ask_conf` with "Right = more", low confidence to the next chapter or `no_text_jump_s`), then the limits (min skip, horizon with "still going" sentence, `duration_s - end_margin_s`), the active cut (inside stays, past the part end becomes `next_part`) and the confirmation flag (`ask_over_s` or `ask_over_frac`). The model never writes a time; the explanation is built from numbers.
