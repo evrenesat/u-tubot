@@ -57,7 +57,7 @@ class FrameCapture(
     private val opener: MicOpener = ::androidRecorder,
     private val log: (String) -> Unit = { Log.i(LOG_TAG, it) },
 ) : PausableCapture {
-    private class Session {
+    private class Session(val number: Int) {
         @Volatile var live = true
     }
 
@@ -73,7 +73,10 @@ class FrameCapture(
     /** True while the microphone is open. */
     val isOpen: Boolean get() = session?.live == true
 
+    /** Opens the microphone. A second call while it is open is a no-op: one capture per instance, never two readers. */
+    @Synchronized
     fun start(onFrame: (ShortArray) -> Unit, onFailure: (String) -> Unit) {
+        if (isOpen) return
         this.onFrame = onFrame
         this.onFailure = onFailure
         open()
@@ -81,7 +84,7 @@ class FrameCapture(
 
     @Synchronized
     override fun pause() {
-        halt()
+        halt("pause")
     }
 
     @Synchronized
@@ -91,10 +94,10 @@ class FrameCapture(
     }
 
     @Synchronized
-    fun stop() {
+    fun stop(reason: String = "stop") {
         onFrame = null
         onFailure = null
-        halt()
+        halt(reason)
     }
 
     private fun open() {
@@ -111,8 +114,10 @@ class FrameCapture(
             opened.release()
             throw IOException(e.message ?: "Could not start the microphone")
         }
-        val mine = Session()
+        val mine = Session(started.incrementAndGet())
         session = mine
+        live.incrementAndGet()
+        log("capture#${mine.number} start ${honoured.name}")
         thread = Thread({
             val frame = ShortArray(CAPTURE_SAMPLES)
             try {
@@ -130,19 +135,28 @@ class FrameCapture(
             } finally {
                 runCatching { opened.stop() }
                 opened.release()
+                live.decrementAndGet()
             }
         }, "voice-capture").also { it.start() }
     }
 
-    private fun halt() {
-        session?.live = false
+    private fun halt(reason: String) {
+        session?.let {
+            it.live = false
+            log("capture#${it.number} stop $reason")
+        }
         session = null
         thread?.join(JOIN_MS)
         thread = null
     }
 
-    private companion object {
-        const val JOIN_MS = 1_000L
+    companion object {
+        private const val JOIN_MS = 1_000L
+        private val started = java.util.concurrent.atomic.AtomicInteger()
+        private val live = java.util.concurrent.atomic.AtomicInteger()
+
+        /** Microphone captures open in this process right now; more than one is a bug (two readers steal each other's audio). */
+        fun liveCount(): Int = live.get()
     }
 }
 
