@@ -364,3 +364,57 @@ class TestTimingRefusal:
             "No subtitles found: tried addon.test by id, addon.test by neighbour episode, "
             "addon.test by episode's own id."
         )
+
+
+class TestFilmSeekReads:
+    async def test_the_hash_reads_go_through_the_seek_proxy_with_its_guards(self, env):
+        from utubot.screens import FilmSeekProxy
+
+        seen = []
+
+        class Origin:
+            def __init__(self, film: bytes):
+                self.film = film
+
+            def __call__(self, request: httpx.Request) -> httpx.Response:
+                seen.append(
+                    (
+                        request.url.host,
+                        request.headers.get("range"),
+                        request.headers.get("user-agent"),
+                    )
+                )
+                start, end = request.headers["range"].removeprefix("bytes=").split("-")
+                return httpx.Response(206, content=self.film[int(start) : int(end) + 1])
+
+        film = bytes(range(256)) * 4096
+        proxy = FilmSeekProxy("http://stream.test/film.mp4", env.cfg.cuts.watched)
+        proxy.resolver = public
+        transport = httpx.MockTransport(Origin(film))
+        digest = None
+        import utubot.screens as screens
+
+        original = screens.guarded_get
+
+        def with_transport(url, **kwargs):
+            return original(url, **{**kwargs, "transport": transport})
+
+        screens.guarded_get = with_transport
+        try:
+            digest = await film_hash(proxy.read_range, len(film))
+        finally:
+            screens.guarded_get = original
+
+        assert digest == opensubtitles_hash(film[:65536], film[-65536:], len(film))
+        assert len(seen) == 2
+        assert all(ua and "Mozilla" in ua for _, _, ua in seen)
+        assert seen[0][1] == "bytes=0-65535"
+
+    async def test_a_playlist_or_a_refusal_reads_as_nothing(self, env):
+        from utubot.screens import FilmSeekProxy
+
+        playlist = FilmSeekProxy("http://stream.test/index.m3u8", env.cfg.cuts.watched)
+        assert await playlist.read_range(0, 10) == b""
+        refusing = FilmSeekProxy("http://stream.test/film.mp4", env.cfg.cuts.watched)
+        refusing.resolver = public
+        assert await refusing.read_range(0, 0) == b""
