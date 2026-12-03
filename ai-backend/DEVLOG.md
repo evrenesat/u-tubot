@@ -49,6 +49,15 @@
 - Tests: `WakeMeterTest`, `WakeInputTest` (sine of known amplitude through the chunker), `MicSourceTest`, live sensitivity and meta threshold tests.
 - Contract: "Phone wake word diagnostics and input" addendum.
 
+## 2026-12-03 (spoken answers: the short answer first, three levels, UTB-761)
+
+- The writer returns `spoken_short`, the direct answer, first in the answer (one or two sentences); a framing opener ("you're watching...") is repaired once unless the question asks what is playing (`research_spoken.framing_problems`).
+- Levels `short`, `medium`, `full` are built from the answer (`research_spoken.build_levels`) and stored in `spoken_levels` with each answer; `answer.spoken` is the level asked for. The same question at another level reuses the stored levels: no model call, no new column.
+- `voice.spoken_detail` is `off`, `short`, `medium` (default), `full`. Voice cues set the level for one question: "briefly", "in short", "quickly" (short); "in detail", "tell me everything", "read it all" (full).
+- The page's "Hear" select and `spokenDetailFor` use the new levels and cues; `brief`/`normal` are gone.
+- Removed the unused `spoken_max_chars` and `tts_full_max_chars`; new `[research] spoken_*` keys in `config.example.toml`.
+- Tests: `tests/test_research_spoken.py` (levels, cuts, cues, framing, prompt rule), `tests/test_research.py` (per-level speech, off, stored levels, framing repair), `tests/js/phone.test.mjs`.
+
 ## 2026-12-02 (spoken answer detail setting, UTB-682)
 
 - Setting `voice.spoken_detail` (off, brief, normal, full; default normal) in `ai/settings/schema.json` and `UserPolicy`; `research_routes` passes it to each task.

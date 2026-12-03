@@ -1694,8 +1694,9 @@ All routes take a user token or browser session (a state-changing call from a se
 
 ### Phone research: documents, sessions, server speech (addendum, 2026-12-02)
 
-- Write step output: `{"spoken","blocks","document":{"title","subtitle","hero_image","markdown"}}`. `spoken` is 2-4 lively sentences as a friendly
-  person would say them (no lists, citations or URLs). `document` is the long-form article (accurate 400-900 words, quick 120-300): a lead paragraph,
+- Write step output: `{"spoken_short","blocks","document":{"title","subtitle","hero_image","markdown"}}`. `spoken_short` is one or two sentences
+  that answer the question first (no lists, citations or URLs; no framing such as "you're watching" unless the question asks what is playing,
+  repaired once when it does not). The answer's `spoken` is the level asked for; the levels are in `spoken_levels`. `document` is the long-form article (accurate 400-900 words, quick 120-300): a lead paragraph,
   `##` sections, `[n]` citations into the links block, pictures only as `![caption](<listed image url>)`, no raw HTML. `hero_image` is a listed image
   url or the word `frame`. Validation like the blocks (citations must exist, pictures only from the task, at most `document_max_chars` 12000); one
   repair call, and when the second reply still has a bad document the document is built from the validated blocks (`document_from_blocks`).
