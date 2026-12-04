@@ -111,6 +111,39 @@ public class UtubotStreamPrefsTest {
     }
 
     @Test
+    public void theDetailsPathPlaysTheRememberedStreamWhenItIsAvailable() {
+        Stream first = s("[RD+] Show.S01E22.1080p.WEB.x264-AAA", 1080, 2);
+        Stream remembered = s("[RD+] Show.S01E22.1080p.WEB.x264-NTb", 1080, 2);
+        List<Stream> ranked = Arrays.asList(first, remembered);
+        Signature stored = Signature.of(remembered, ADDON);
+
+        assertSame(remembered, UtubotStreamPrefs.remembered(ranked, stored));
+        assertSame(remembered, UtubotStreamPrefs.preferred(ranked, stored));
+    }
+
+    @Test
+    public void theDetailsPathPlaysTheRankedFirstWhenTheRememberedStreamIsMissing() {
+        Stream first = s("[RD+] Show.S01E22.1080p.WEB.x264-AAA", 1080, 2);
+        Stream uncachedSame = new Stream("[RD download] Show.S01E22.2160p.WEB.x265-NTb", "https://h/d", 2160, 9 * GB, true);
+        Signature stored = Signature.of(s("[RD+] Show.S01E22.2160p.WEB.x265-NTb", 2160, 9), ADDON);
+        List<Stream> ranked = Arrays.asList(first, uncachedSame);
+
+        assertNull(UtubotStreamPrefs.remembered(ranked, stored));
+        assertSame(first, UtubotStreamPrefs.preferred(ranked, stored));
+    }
+
+    @Test
+    public void theDetailsPathPlaysTheRankedFirstWithoutAStoredSignature() {
+        Stream first = s("[RD+] Show.S01E22.1080p.WEB.x264-AAA", 1080, 2);
+        Stream second = s("[RD+] Show.S01E22.720p.WEB.x264-BBB", 720, 1);
+        List<Stream> ranked = Arrays.asList(first, second);
+
+        assertNull(UtubotStreamPrefs.remembered(ranked, null));
+        assertSame(first, UtubotStreamPrefs.preferred(ranked, null));
+        assertNull(UtubotStreamPrefs.preferred(Arrays.<Stream>asList(), null));
+    }
+
+    @Test
     public void aStreamIsKeptOnlyAfterSixtySecondsWithoutAnError() {
         assertFalse(UtubotStreamPrefs.keepAfterPlay(59, false));
         assertTrue(UtubotStreamPrefs.keepAfterPlay(60, false));

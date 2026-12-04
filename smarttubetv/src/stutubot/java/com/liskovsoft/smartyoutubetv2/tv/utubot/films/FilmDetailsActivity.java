@@ -684,8 +684,7 @@ public class FilmDetailsActivity extends Activity {
     /** "Using your usual stream for this series", with Choose another and Forget; hidden when no signature matches the list */
     private void showUsualStream() {
         mUsualRow.removeAllViews();
-        UtubotStreamChoice.Signature usual = usualSignature();
-        Stream match = usual == null ? null : UtubotStreamChoice.matchSignature(mStreams, usual, usual.addon);
+        Stream match = UtubotStreamPrefs.remembered(mStreams, usualSignature());
 
         if (match == null || mChosen != null) {
             mUsualRow.setVisibility(View.GONE);
@@ -706,7 +705,7 @@ public class FilmDetailsActivity extends Activity {
     }
 
     private void playBest() {
-        Stream best = mChosen != null ? mChosen : firstCached();
+        Stream best = mChosen != null ? mChosen : UtubotStreamPrefs.preferred(mStreams, usualSignature());
 
         if (best != null) {
             play(best);

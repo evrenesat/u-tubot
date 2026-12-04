@@ -78,6 +78,30 @@ public final class UtubotStreamPrefs {
         return order;
     }
 
+    /** The cached stream of {@code streams} that matches the stored signature, or null when none is stored or none is available */
+    @Nullable
+    public static Stream remembered(java.util.List<Stream> streams, @Nullable Signature stored) {
+        return stored == null ? null : UtubotStreamChoice.matchSignature(streams, stored, stored.addon);
+    }
+
+    /** The stream the details path plays: the remembered one when it is available, else the first cached of {@code ranked}, else null */
+    @Nullable
+    public static Stream preferred(java.util.List<Stream> ranked, @Nullable Signature stored) {
+        Stream remembered = remembered(ranked, stored);
+
+        if (remembered != null) {
+            return remembered;
+        }
+
+        for (Stream stream : ranked) {
+            if (!stream.isUncached()) {
+                return stream;
+            }
+        }
+
+        return null;
+    }
+
     /**
      * Whether a stream that played for {@code playedS} seconds without an error is kept as the series' stream: only after
      * {@link UtubotStreamChoice#STICKY_AFTER_S}, so a stream that failed at once is never kept.
