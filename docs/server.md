@@ -820,7 +820,8 @@ client (public addresses only, redirects checked, byte caps, timeouts); the sear
 
 Models: quick mode uses `[research] quick_model` (empty: the `[llm.summary]` model), accurate mode `accurate_model` (empty: `[llm.answer]`), the
 queries `plan_model` (empty: `[llm.summary]`) and the frame `vision_model` (empty: `[llm.cuts_vision]` when set, else `[llm.summary]`). Set them to
-modelgate aliases. Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video or film and 30 s position bucket, and the mode match.
+modelgate aliases. The words lead: a question is cleaned first (repeats, trailing "...", filler), a remark made only of `chatter_phrases` (`[research]`; testing, hello, hi, can you hear me, okay, ...) gets one acknowledgement sentence with no model call, and the screen goes to the planner and the writer only when the question refers to it (this, he, the episode, what am I watching, ...). `asr_loop` marks a transcript that was one phrase repeated. See `ai/CONTRACT.md`.
+Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video or film and 30 s position bucket, and the mode match.
 Tables `research_tasks`, `research_steps`, `research_urls` and `research_sessions` are `CREATE IF NOT EXISTS`, and the new task columns (`session_id`,
 `parent_id`, `mode_reason`, `raw_question`, `speech_state`) are additive: a rollback needs no database step.
 

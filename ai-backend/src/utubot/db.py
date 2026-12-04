@@ -346,6 +346,7 @@ FILM_PREFS_COLUMNS = {"subtitle_json": "TEXT NOT NULL DEFAULT ''"}
 PERSONA_COLUMNS = {"no_gap_mode": "TEXT NOT NULL DEFAULT 'speak'"}
 SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
 RESEARCH_COLUMNS = {
+    "asr_loop": "INTEGER NOT NULL DEFAULT 0",
     "onset_at": "REAL",
     "onset_source": "TEXT",
     "mode_reason": "TEXT",

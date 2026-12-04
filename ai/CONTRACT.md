@@ -1774,6 +1774,24 @@ All routes take a user token or browser session (a state-changing call from a se
   The document view has a follow-up input that posts with `parent_id`. Clients: phone page only; the TV app has no UI for it; extension row
   `phone-research` in the parity matrix covers documents, sessions and speech with it.
 
+### Phone research: the words lead, chatter, clean transcripts (addendum, 2026-12-02, UTB-758)
+
+- The question is cleaned before anything else (`clean_question`): a phrase of 2 to 8 words repeated 3 or more times in a row
+  (ignoring case and punctuation) keeps one copy, a trailing "..." and a cut-off last word that prefixes the word it repeats are dropped,
+  leading filler ("um", "uh", "okay so") is stripped. `research_tasks.raw_question` keeps the text as said; `question` is the cleaned one.
+  A transcript made only of repetitions of one phrase is stored with `research_tasks.asr_loop = 1` (kept for evaluation) and treated as that phrase.
+- Chatter: a cleaned question made only of `[research] chatter_phrases` (default: testing, test, i'm just testing, hello, hi, hey, can you hear
+  me, are you there, one two three, okay) is answered with one fixed sentence and `spoken` equal to it, with no planner, search, vision, card or
+  link, and no model call. The writer prompt carries the same rule for other remarks.
+- The screen is background: the screen context (and the picture) reaches the planner and the writer only when the question refers to it
+  (deictic words such as this, he, she, it, here, now, scene, episode, film, movie, show, video, character, actor, song, ending, plus "what am I
+  watching" and "who is that" by the vision cues; `refers_to_screen`, `is_visual`). A question without such a reference gets no screen subject.
+  The planner returns no queries when no search is needed; then no search runs (step "No web search is needed for this question").
+- The writer's rules: answer exactly what the user said, in their language; the screen context is background, never described unless asked;
+  the document title comes from the question or its answer, not from the screen.
+- Page: the answer title is the document title, else the question (`answerTitle`); the screen line is labelled "Context" and collapsed under the question.
+- Clients: phone page only (the TV app has no research UI; extension row `phone-research`).
+
 ### Phone push to talk: turns and playback (addendum, 2026-12-02)
 
 - The mic is turn-based. Page views (label, mic look): `idle` "Tap the mic to ask"; `wake` (wake word on, the only ambient state) "Say R2T4 or tap the

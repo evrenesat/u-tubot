@@ -658,6 +658,21 @@ class ResearchConfig(BaseModel):
     tts_sentence_max_chars: int = Field(400, ge=20, le=5000)
     tts_max_chars: int = Field(2000, ge=20)
     tts_enabled: bool = False
+    # a transcript made only of these phrases (cleaned, ignoring case and punctuation) is acknowledged without a model call
+    chatter_phrases: list[str] = Field(
+        default_factory=lambda: [
+            "testing",
+            "test",
+            "i'm just testing",
+            "hello",
+            "hi",
+            "hey",
+            "can you hear me",
+            "are you there",
+            "one two three",
+            "okay",
+        ]
+    )
 
 
 class WatchAlongRoles(BaseModel):
