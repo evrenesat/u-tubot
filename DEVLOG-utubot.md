@@ -5,6 +5,17 @@
 - Local store `UtubotStreamPrefs` (settings key `films_stream_prefs`, device only). `UtubotStreamKeeper` keeps the stream after 60 s of playback with no error (`VideoStateController`); the addon id is the host only, never the path or the key. A pick from the Films list replaces the stored signature. The details screen shows "Using your usual stream for this series" with "Choose another" and "Forget". The next episode (`VideoLoaderController.loadEpisode`) tries the match first.
 - Tests: `UtubotStreamChoiceTest` (score order, a 4K remux loses to a 1080p cached release, uncached loses, size last, the three owner releases, E21 to E22 pattern, pack and uncached never match), `UtubotStreamPrefsTest` (store per series, manual replaces, fallback once, keep after 60 s without an error, defaults). `UtubotStreamKeeper` (the addon host, the release key check) has no test of its own yet.
 - Not done: the start-timeout fallback (15 s) on the player, the one-line "fell back" message, the TV mirror to `PUT /v1/films/stream-prefs/{series}`, a measured throughput (no measurement exists in the app), and the `[films]` config keys. Contract "Films stream prefs" lists them.
+## 2026-12-03 (TV: the controls' header and stats line stop flickering while paused, UTB-768)
+
+- Cause: `UtubotFilmCacheController.tick` sets the cache line once a second (every 2nd tick it re-reads the index). `PlaybackFragment.setCacheStatus` only dedupes against the last string, but the speed is a 20 s average that moves by a few bytes, so the words change most seconds. Each change goes to `PlaybackBaseControlGlue.setSubtitle`, which calls `notifyPlaybackRowChanged()`, which rebinds the whole controls row (title and subtitle), so the header and the stats redraw every second.
+- Fix: `FilmCacheStatusPush` gates the push: only when the words change, at most once per 5 s; a held-back change is pushed on a later tick; a new source resets it. Paused with static values: no pushes after the first.
+- Tests: `FilmCacheStatusPushTest` (5 tests, simulated clock): paused with static values makes 1 push in 5 simulated seconds; changing words make 1 push in 10 s. The old per-tick count (about one rebind per second while the speed moves) was reasoned from the code, not measured on a device. Existing `FilmCachePolicyTest` 11/11 pass. Emulator and TCL were not used for this change.
+- Not changed: the title is not touched by the stats path (its setter is only called on a new video). Remaining idea, not done: give the stats text a fixed min width so digit changes do not move the layout.
+## 2026-12-02 (TV: the film screen state carries the release facts, UTB-748)
+
+- TV: `UtubotModels.FilmMeta.facts()` is the one builder of a release's facts (`source_kind`, `source_key`, `release_key`, `release_duration_ms`, `file_name`, `stream_size`, `stream_fps`, `sub_lang`); `UtubotClient.addFilmFacts` (cut query) and `UtubotScreenState` `film` object both take it, so they cannot drift. Unknown facts are omitted. The stream address is never a fact.
+- Contract: `ai/CONTRACT.md` "Screen state" lists the optional fields; the server ignores them when absent (UTB-746 accepts them).
+- Tests: `UtubotScreenStateTest` (all facts, unknown facts omitted, non-film unchanged, facts equal the cut query). Parity: the browser extension has no TV screen, not applicable.
 
 ## 2026-12-02 (TV: friendly message for no_speech)
 
