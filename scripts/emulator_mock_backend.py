@@ -35,6 +35,7 @@ Voice control (ai/CONTRACT.md "Voice control") is off, like a default server, un
 
     GET /__mock/voice?enabled=1|0          features.voice, `device` and `voice` of /v1/me, `realtime_url` of /setup.json
     GET|PUT /v1/me/voice, PUT /v1/me/devices/emulator/voice, POST|GET|DELETE /v1/voice/commands[/ID]
+    POST /v1/me/playback/resolve (dry run; execute is 409), GET /v1/me/playback/boundaries (fixed answers, voice on only)
                                            consent (needs consent_version 1 to switch on), retention and the command history
 
 Director's cuts work like the real ones (ai/CONTRACT.md "Director's cuts"): four presets, two modes, requests that build
@@ -443,6 +444,44 @@ def voice_overview():
             "devices": [{"id": VOICE_DEVICE["id"], "device": VOICE_DEVICE["name"], **VOICE["device"]}]}
 
 
+PLAYBACK_BOUNDARIES = [
+    {"time_s": 12.0, "kind": "sentence_gap", "strength": 0.8, "detail": "pause 1.6 s"},
+    {"time_s": 41.5, "kind": "sentence_gap", "strength": 0.7, "detail": "pause 1.3 s"},
+    {"time_s": 96.0, "kind": "chapter", "strength": 1.0, "detail": "Budget"},
+]
+
+
+def playback_route(handler, method, path, body, q):
+    """The playback routes (ai/CONTRACT.md, "Playback control"): fixed answers, no model. 404 while voice is off."""
+    if path not in ("/v1/me/playback/resolve", "/v1/me/playback/boundaries"):
+        return False
+    if not VOICE["enabled"]:
+        handler.send_json({"error": "voice is not enabled on this server"}, 404)
+        return True
+    if path == "/v1/me/playback/resolve" and method == "POST":
+        if body.get("mode") == "execute":
+            handler.send_json({"error": "no push channel to the TV exists yet, so only the dry run works. Nothing was skipped.",
+                               "code": "no_push_channel"}, 409)
+            return True
+        if "url" in body or "video_url" in body:
+            handler.send_json({"error": "the API takes no URL: name the video by video_id"}, 400)
+            return True
+        handler.send_json({"mode": "dry_run", "heard": body.get("text", ""), "video_id": body.get("video_id") or "emulator-video",
+                           "position_s": 40.0, "actions": [{"tool": "seek", "args": {"to_s": 94.0}}],
+                           "explanation": "Skipped the scene: 00:40, to 01:34. Say back to undo.", "confidence": 0.9,
+                           "alternatives": [], "evidence": [], "gave_up": False, "reason_code": "ok",
+                           "needs_transcript": False, "needs_confirmation": False, "question": "", "show_more_hint": False,
+                           "latency_ms": 12})
+        return True
+    if path == "/v1/me/playback/boundaries" and method == "GET":
+        handler.send_json({"video_id": q.get("video_id", [""])[0], "from_s": float(q.get("from_s", ["0"])[0]),
+                           "to_s": float(q.get("to_s", ["600"])[0]), "reason_code": "ok", "cached": True,
+                           "truncated": False, "candidates": PLAYBACK_BOUNDARIES})
+        return True
+    handler.send_json({"error": "method not allowed"}, 405)
+    return True
+
+
 def voice_route(handler, method, path, body, q):
     """Answer a voice route and return True; False when the path is not one of them. 404 while voice is off."""
     if not (path in ("/v1/me/voice", "/v1/voice/commands") or path.startswith("/v1/voice/commands/") or
@@ -586,6 +625,8 @@ class Handler(BaseHTTPRequestHandler):
             vids = json.loads(body or b"{}").get("videos", [])
             return self.send_json({"results": [verdict(v) for v in vids]})
         if voice_route(self, "POST", url.path, json.loads(body or b"{}"), parse_qs(url.query)):
+            return
+        if playback_route(self, "POST", url.path, json.loads(body or b"{}"), parse_qs(url.query)):
             return
         if url.path == "/v1/prompts/import":
             return self.send_json(import_prompt_set(json.loads(body or b"{}").get("url", "")))
@@ -852,6 +893,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/__mock/voice":
             VOICE["enabled"] = q.get("enabled", ["1"])[0] not in ("0", "false")
             return self.send_json({"ok": True, "enabled": VOICE["enabled"]})
+        if playback_route(self, "GET", path, {}, q):
+            return
         if voice_route(self, "GET", path, {}, q):
             return
         if path == "/v1/health":
