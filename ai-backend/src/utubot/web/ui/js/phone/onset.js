@@ -83,11 +83,11 @@ export function createOnsetTracker({ now = () => performance.now(), native = () 
   };
 }
 
-// "About: <screen at the start of the question>" for the answer, with an honest note when it may be wrong; "" when unknown.
+// "Context: <screen at the start of the question>" for the answer, with an honest note when it may be wrong; "" when unknown.
 export function aboutLine(about) {
   const text = about && typeof about.text === "string" ? about.text.trim() : "";
   if (!text) return "";
-  if (about.kind === "stale") return `About: ${text} (the TV had not reported for a while)`;
-  if (about.kind === "latest") return `About: ${text} (latest the TV reported)`;
-  return `About: ${text}`;
+  if (about.kind === "stale") return `Context: ${text} (the TV had not reported for a while)`;
+  if (about.kind === "latest") return `Context: ${text} (latest the TV reported)`;
+  return `Context: ${text}`;
 }

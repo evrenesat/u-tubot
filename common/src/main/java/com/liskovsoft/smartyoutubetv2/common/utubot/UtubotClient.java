@@ -316,6 +316,11 @@ public class UtubotClient {
      * language, then English, best release match first. The same client and cache as the film cuts.
      */
     public String filmSubtitles(UtubotFilmPlay film, int timeoutMs) throws IOException {
+        return filmSubtitles(film, timeoutMs, false);
+    }
+
+    /** {@code fresh}: the add-on is asked again instead of its cached list (the "Request subtitles" of the menu) */
+    public String filmSubtitles(UtubotFilmPlay film, int timeoutMs, boolean fresh) throws IOException {
         HttpUrl.Builder url = urlBuilder("/films/subtitles");
         addFilmSubtitleFacts(url, film);
 
@@ -323,7 +328,21 @@ public class UtubotClient {
             url.addQueryParameter("lang", film.subtitleLanguage());
         }
 
+        if (fresh) {
+            url.addQueryParameter("fresh", "true");
+        }
+
         return send(authorized(url), timeoutMs);
+    }
+
+    /** The remembered subtitle choice of the account ({@code GET /films/prefs/subtitles}), as the server's document */
+    public String filmSubtitlePrefs(int timeoutMs) throws IOException {
+        return send(authorized(urlBuilder("/films/prefs/subtitles")), timeoutMs);
+    }
+
+    /** Keeps the whole subtitle document on the server ({@code PUT /films/prefs/subtitles}) */
+    public void putFilmSubtitlePrefs(String document, int timeoutMs) throws IOException {
+        send(authorized(urlBuilder("/films/prefs/subtitles")).put(RequestBody.create(document, JSON)), timeoutMs);
     }
 
     /**

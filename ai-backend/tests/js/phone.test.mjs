@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import "./dom-stub.mjs";
 import { renderBlocks, linksOf } from "../../src/utubot/web/ui/js/phone/blocks.js";
 import { install, speak, hasVoice, currentVoiceState } from "../../src/utubot/web/ui/js/phone/bridge.js";
-import { clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, stripContent, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { answerTitle, clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, stripContent, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { galleryImages, inlineImages, renderArticle, renderSources } from "../../src/utubot/web/ui/js/phone/article.js";
 import { renderMarkdown } from "../../src/utubot/web/ui/js/phone/markdown.js";
 
@@ -239,6 +239,15 @@ test("the shell's spoken-answer level reaches the page and an unknown value fall
   globalThis.window.utubotPhone.setSpokenDetail("bogus");
   assert.deepEqual(seen, ["off", "medium"]);
   assert.equal(api.spokenDetail, "medium");
+});
+
+test("the answer title is the document title, else the question, never the screen", () => {
+  assert.equal(answerTitle("who plays him", { document: { title: "Blade Runner 2099 cast" } }), "Blade Runner 2099 cast");
+  assert.equal(answerTitle("I'm just testing", { spoken: "I hear you.", blocks: [] }), "I'm just testing");
+  assert.equal(answerTitle("I'm just testing", { document: { title: "  " } }), "I'm just testing");
+  assert.equal(answerTitle("", null), "What am I seeing?");
+  assert.equal(answerTitle("  ", { document: { title: "" } }), "What am I seeing?");
+  assert.equal(answerTitle("what is the capital of France", null), "what is the capital of France");
 });
 
 test("the strip: a YouTube video shows its poster, a film its frame or a card, a browse screen its name and icon", () => {

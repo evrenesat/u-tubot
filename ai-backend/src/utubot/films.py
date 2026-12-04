@@ -466,10 +466,10 @@ class FilmSubtitles:
         return bytes(body)
 
     async def candidates(
-        self, source: FilmSource, file_name: str, size_bytes: int | None
+        self, source: FilmSource, file_name: str, size_bytes: int | None, *, fresh: bool = False
     ) -> list[dict[str, Any]]:
         url = self.addon_url(source, file_name, size_bytes)
-        cached = self.cache.get("list|" + url)
+        cached = None if fresh else self.cache.get("list|" + url)
         if cached is not None:
             return cached
         host = urlsplit(self.cfg.subtitles_url).hostname or ""
@@ -502,8 +502,9 @@ class FilmSubtitles:
         file_name: str,
         size_bytes: int | None = None,
         preferred_language: str | None = None,
+        fresh: bool = False,
     ) -> list[dict[str, Any]]:
-        found = await self.candidates(source, file_name, size_bytes)
+        found = await self.candidates(source, file_name, size_bytes, fresh=fresh)
         return list_subtitles(found, file_name, preferred_language, source.season, source.episode)
 
     async def webvtt_of(
