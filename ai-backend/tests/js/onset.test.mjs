@@ -110,10 +110,10 @@ test("a mark older than ten minutes is not an onset", () => {
   assert.equal(onsets.take({ fromVoice: false }), null);
 });
 
-test("the About line names the screen at speech start and is honest about old data", () => {
-  assert.equal(aboutLine({ text: 'Video "Tides" at 12:03', kind: "exact" }), 'About: Video "Tides" at 12:03');
-  assert.equal(aboutLine({ text: "Browse", kind: null }), "About: Browse");
-  assert.match(aboutLine({ text: "Browse", kind: "stale" }), /not reported for a while/);
+test("the Context line names the screen at speech start, is labelled Context and is honest about old data", () => {
+  assert.equal(aboutLine({ text: 'Video "Tides" at 12:03', kind: "exact" }), 'Context: Video "Tides" at 12:03');
+  assert.equal(aboutLine({ text: "Browse", kind: null }), "Context: Browse");
+  assert.match(aboutLine({ text: "Browse", kind: "stale" }), /^Context: .*not reported for a while/);
   assert.match(aboutLine({ text: "Browse", kind: "latest" }), /latest the TV reported/);
   for (const none of [null, undefined, {}, { text: "  " }, { text: 4 }]) assert.equal(aboutLine(none), "");
 });

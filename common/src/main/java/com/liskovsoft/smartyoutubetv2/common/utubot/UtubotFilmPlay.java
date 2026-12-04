@@ -201,9 +201,9 @@ public final class UtubotFilmPlay {
         return UtubotRealDebridClient.TYPE_SERIES.equals(type);
     }
 
-    /** "Name", or "Name  S2 E5" for an episode */
+    /** "Name", or "Name · S01E05 · Episode title" for an episode (see {@link EpisodeTitle}): the name the backend and the phone show */
     public String title() {
-        return isSeries() && season > 0 ? name + "  S" + season + " E" + episode : name;
+        return isSeries() && season > 0 ? UtubotFilmTitle.title(this) : name;
     }
 
     /** Remembers where the viewer is, for Resume, the watched mark and Continue watching; false when the length is not known yet */
