@@ -35,6 +35,11 @@
 - Wake-word recordings use the same explicit mode: the wake detector keeps running during Recording and a hit ends it (trim 1.5 s); hits in the first 3 s are ignored (the start phrase); a tap-started recording ignores the wake word entirely. Under the timer of a wake recording: "Say <phrase> again or tap to send".
 - Empty audio is refused, not sent: a recording whose voiced frames are under a minimum shows "I didn't hear anything" and the speech route is not called; never spoken. The "Stop after silence" idea is removed and no setting adds it. The cap is the phone's Settings `max_record_s` (default 240 s: 7.7 MB WAV, under the server's 8 MiB upload cap).
 - Tests: `PromptRecorderTest` (5 s silence in the middle does not end it; a tap ends; the cap ends; only voiced samples count; the wake tail is dropped), `VoiceLoopTest` (second tap sends, wake-again ends and trims, hits in the first 3 s ignored, wake cap is a draft, cancel discards), `StateTextTest` (native captions incl. the timer), `turns.test.mjs` (the button states and the mm:ss timer; the live-label selector), and `dom-stub.mjs` gains `style.setProperty` (the level ring). Kotlin 207, JS 127, Python 2481 pass. Not verified on a device: a green-mic recording needs a phone.
+## 2026-12-02 (TV: the film screen state carries the release facts, UTB-748)
+
+- TV: `UtubotModels.FilmMeta.facts()` is the one builder of a release's facts (`source_kind`, `source_key`, `release_key`, `release_duration_ms`, `file_name`, `stream_size`, `stream_fps`, `sub_lang`); `UtubotClient.addFilmFacts` (cut query) and `UtubotScreenState` `film` object both take it, so they cannot drift. Unknown facts are omitted. The stream address is never a fact.
+- Contract: `ai/CONTRACT.md` "Screen state" lists the optional fields; the server ignores them when absent (UTB-746 accepts them).
+- Tests: `UtubotScreenStateTest` (all facts, unknown facts omitted, non-film unchanged, facts equal the cut query). Parity: the browser extension has no TV screen, not applicable.
 
 ## 2026-12-02 (TV: friendly message for no_speech)
 

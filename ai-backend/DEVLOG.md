@@ -2,6 +2,14 @@
 
 - No backend Python changed. The phone's push-to-talk is now explicit: a recording runs until a second tap, a Cancel, the wake phrase again (last 1.5 s trimmed) or the cap; nothing ends it on silence. The page shows the green recording mic with a level ring, an mm:ss timer and "Listening. Tap to send.", "Understanding..." while transcribing, and a `draft` line for a wake recording at the cap. Empty audio shows "I didn't hear anything" and is never spoken.
 - JS test fixes in `tests/js`: `dom-stub.mjs` gains `style.setProperty` (the level ring was untestable before); `turns.test.mjs` matches the new captions ("Listening. Tap to send." / "Understanding..."), the mm:ss timer, the `draft` view and the corrected live-label DOM selector. `node --test tests/js/*.test.mjs`: 127 pass.
+## 2026-12-03 (UTB-752: phone page: no fake orb, honest tagline, Now on TV never an empty box)
+
+- Owner feedback on the phone page: the hero orb was a decoration with no handler (removed with its breathing animation; the bottom bar keeps the one microphone); the tagline promised pictures that are not shown yet (now "Answers come with sources.", pictures return with UTB-753).
+- Now on TV: a YouTube player shows `https://i.ytimg.com/vi/<id>/mqdefault.jpg`; a film shows its live frame (`GET /v1/me/screen/frame`) or the title on a dark card with a film icon; other screens show their name and icon; nothing playing is one text line. A picture that fails to load falls back to the card (`app.broken`).
+- Diagnosis of the grey box: the CSP (`img-src 'self' data: https://i.ytimg.com` plus the film poster origins) and `referrerpolicy="no-referrer"` allow the YouTube poster, and the TV does send `video_id` at the top of a `player` state (`UtubotScreenState.putPlayback`). In headless Chromium a playing YouTube video loads its poster. The grey came from the `.thumb` gradient background, which showed whenever no picture loaded (films, browse, settings, a failed image). The background is gone; the card sits under the images.
+- Film frames: the state of a film has `film` and no `video_id`, so a frame is only asked for on a `film` screen with a film name (not for a focused browse card).
+- Tests: `tests/js/phone.test.mjs` (`stripContent` cases: poster, broken poster, film card, frame, broken frame, browse, settings, search, nothing playing).
+- Screenshots: `docs/screenshots/phone-{idle,youtube,film-no-frame,film-frame}.png` (390x844, headless Chromium, fake state through the real page code).
 
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
