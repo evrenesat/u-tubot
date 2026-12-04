@@ -257,6 +257,9 @@ CREATE TABLE IF NOT EXISTS voice_commands(
   at REAL NOT NULL, text TEXT NOT NULL DEFAULT '', tool TEXT NOT NULL DEFAULT '',
   args TEXT NOT NULL DEFAULT '{}', outcome TEXT NOT NULL DEFAULT '', marks TEXT NOT NULL DEFAULT '{}');
 CREATE INDEX IF NOT EXISTS voice_commands_user ON voice_commands(user, at DESC);
+CREATE TABLE IF NOT EXISTS playback_boundaries(
+  video_id TEXT PRIMARY KEY, source_sha TEXT NOT NULL, computed_at REAL NOT NULL,
+  candidates_json TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS failures(
    id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, component TEXT NOT NULL,
    operation TEXT NOT NULL, category TEXT NOT NULL, video_id TEXT, message TEXT NOT NULL,
@@ -272,6 +275,9 @@ CREATE TABLE IF NOT EXISTS film_titles(
    user TEXT NOT NULL, title_id TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'movie',
    name TEXT NOT NULL DEFAULT '', poster TEXT NOT NULL DEFAULT '', updated_ms INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, title_id));
+CREATE TABLE IF NOT EXISTS film_episode_titles(
+   title_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL, name TEXT NOT NULL,
+   updated_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(title_id, season, episode));
 CREATE TABLE IF NOT EXISTS film_states(
    user TEXT NOT NULL, title_id TEXT NOT NULL, video_id TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
    value INTEGER NOT NULL DEFAULT 0, changed_ms INTEGER NOT NULL DEFAULT 0,
@@ -342,9 +348,11 @@ TRANSCRIPT_COLUMNS = {
 }
 CAPTION_COLUMNS = {"job_id": "TEXT", "timing_version": "INTEGER", "timing": "TEXT"}
 ARCHIVE_COLUMNS = {"last_used_at": "REAL"}
+FILM_PREFS_COLUMNS = {"subtitle_json": "TEXT NOT NULL DEFAULT ''"}
 PERSONA_COLUMNS = {"no_gap_mode": "TEXT NOT NULL DEFAULT 'speak'"}
 SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
 RESEARCH_COLUMNS = {
+    "asr_loop": "INTEGER NOT NULL DEFAULT 0",
     "onset_at": "REAL",
     "onset_source": "TEXT",
     "mode_reason": "TEXT",
@@ -431,6 +439,7 @@ class Database:
         self._add_missing_columns("transcripts", TRANSCRIPT_COLUMNS)
         self._add_missing_columns("captions", CAPTION_COLUMNS)
         self._add_missing_columns("media_archive", ARCHIVE_COLUMNS)
+        self._add_missing_columns("film_prefs", FILM_PREFS_COLUMNS)
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
         self._add_missing_columns("personas", PERSONA_COLUMNS)
         self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)

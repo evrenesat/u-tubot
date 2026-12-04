@@ -42,6 +42,14 @@ export function clock(seconds) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
 }
 
+// The title of an answer: the document's title, else the question (a short acknowledgement has no document). Never the screen.
+export function answerTitle(question, answer) {
+  const doc = answer && answer.document;
+  const title = doc && typeof doc.title === "string" ? doc.title.trim() : "";
+  const asked = String(question || "").trim();
+  return title || asked || DEFAULT_QUESTION;
+}
+
 export function onScreenTitle(state) {
   if (!state) return "";
   return state.title || (state.film && state.film.name) || (state.focused && state.focused.title) || "";
@@ -67,6 +75,31 @@ export function stateLine(state) {
     return `${state.paused ? "Paused" : where} · ${clock(state.position_s)}${total}`;
   }
   return where;
+}
+
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+const SCREEN_ICON = { browse: "films", search: "tv", channel: "tv", player: "play", film: "films", settings: "settings", other: "tv" };
+const SCREEN_NAME = { browse: "Browsing", search: "Searching", channel: "Channel", player: "Watching", film: "Watching", settings: "Settings", other: "On the TV" };
+const NOTHING = { kind: "none", title: "Nothing playing", line: "", icon: null, image: null };
+
+// What the "Now on TV" strip shows. "none": no box, one text line. "card": the icon and a title on a dark card.
+// "poster": a YouTube video's poster. "frame": the live frame of a film. `frameUrl` is the film frame's address;
+// an address in `broken` did not load, so the card shows instead.
+export function stripContent(state, { frameUrl = null, broken = new Set() } = {}) {
+  if (!state || state.screen === "away") return NOTHING;
+  const line = stateLine(state);
+  if (state.screen === "film" && state.film && state.film.name) {
+    if (frameUrl && !broken.has(frameUrl)) return { kind: "frame", title: state.film.name, line, icon: "films", image: frameUrl };
+    return { kind: "card", title: state.film.name, line, icon: "films", image: null };
+  }
+  if (state.screen === "player" && VIDEO_ID.test(state.video_id || "")) {
+    const title = state.title || "Video";
+    const image = "https://i.ytimg.com/vi/" + state.video_id + "/mqdefault.jpg";
+    if (broken.has(image)) return { kind: "card", title, line, icon: "play", image: null };
+    return { kind: "poster", title, line, icon: "play", image };
+  }
+  const title = state.screen === "player" || state.screen === "film" ? onScreenTitle(state) || "Playing" : SCREEN_NAME[state.screen] || "On the TV";
+  return { kind: "card", title, line, icon: SCREEN_ICON[state.screen] || "tv", image: null };
 }
 
 export function progress(state) {

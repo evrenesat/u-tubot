@@ -79,6 +79,7 @@ class LLMConfig(BaseModel):
     smart: LLMTask = LLMTask(model="smart", max_tokens=1500)
     cuts: LLMTask | None = None
     cuts_vision: LLMTask | None = None
+    playback_boundary: LLMTask = LLMTask(model="fast", reasoning_effort="none", max_tokens=300)
     changelog: LLMTask | None = (
         None  # optional plain-words rewrite of the deploy notes (2 s budget)
     )
@@ -115,6 +116,10 @@ class LLMConfig(BaseModel):
             self.cuts = self.cuts.model_copy(update={"feature": "cuts"})
         if self.cuts_vision is not None and self.cuts_vision.feature is None:
             self.cuts_vision = self.cuts_vision.model_copy(update={"feature": "cuts_vision"})
+        if self.playback_boundary.feature is None:
+            self.playback_boundary = self.playback_boundary.model_copy(
+                update={"feature": "playback_boundary"}
+            )
         return self
 
     def glance_task(self) -> LLMTask:
@@ -741,6 +746,21 @@ class ResearchConfig(BaseModel):
     tts_sentence_max_chars: int = Field(400, ge=20, le=5000)
     tts_max_chars: int = Field(2000, ge=20)
     tts_enabled: bool = False
+    # a transcript made only of these phrases (cleaned, ignoring case and punctuation) is acknowledged without a model call
+    chatter_phrases: list[str] = Field(
+        default_factory=lambda: [
+            "testing",
+            "test",
+            "i'm just testing",
+            "hello",
+            "hi",
+            "hey",
+            "can you hear me",
+            "are you there",
+            "one two three",
+            "okay",
+        ]
+    )
 
 
 class WatchAlongRoles(BaseModel):
@@ -906,7 +926,15 @@ class FilmsConfig(BaseModel):
     never anything about the user. A subtitle is used only when its timing fits the release.
     """
 
+    # The subtitles sources in the order they are asked (Stremio add-on style). `subtitles_url` is the
+    # first one, kept for older configs; `subtitles_urls` lists them all, the first entry wins.
     subtitles_url: str = "https://opensubtitles-v3.strem.io"
+    subtitles_urls: list[str] = Field(default_factory=list)
+    # The Stremio meta add-on (Cinemeta by default) that names an episode when the TV has no name for it.
+    # The catalogue (Cinemeta-style `/meta/series/<imdb>.json`) of a series: the episode titles and
+    # the numbering the fallbacks need. Only the IMDb id of the series leaves the server.
+    meta_url: str = "https://v3-cinemeta.strem.io"
+    max_meta_bytes: int = Field(default=1024 * 1024, ge=1024)
     # Hosts besides the add-on's own that subtitle files may be downloaded from even when they
     # resolve to a private address (an add-on on the LAN serving its own files). Empty by default:
     # a subtitle address in an add-on's answer is otherwise held to the public-address rules.
@@ -917,6 +945,8 @@ class FilmsConfig(BaseModel):
     timeout_s: float = Field(default=20.0, gt=0.0)
     max_subtitle_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
     max_candidates_tried: int = Field(default=3, ge=1)
+    # Film frames read for the OpenSubtitles file hash (the hash is sent to the add-on, never the bytes).
+    hash_frames: bool = True
     # The last cue may end this much after the stream (credits, a trailing cue) before the
     # subtitle is refused: the larger of the two.
     end_margin_s: float = Field(default=60.0, ge=0.0)
@@ -935,6 +965,11 @@ class FilmsConfig(BaseModel):
     # Stremio account: log in (api/auth) and read the library (datastoreGet on libraryItem). The
     # server keeps only the returned auth key; the password never leaves this call.
     stremio: StremioConfig = Field(default_factory=StremioConfig)
+
+    def source_urls(self) -> list[str]:
+        """Every subtitles source in the order it is asked, without repeats: `subtitles_url` first."""
+        urls = [u.strip().rstrip("/") for u in [self.subtitles_url, *self.subtitles_urls]]
+        return list(dict.fromkeys(u for u in urls if u))
 
 
 class ClassConfig(BaseModel):
@@ -1310,6 +1345,7 @@ FEATURE_KEYS = (
     "captions",
     "cuts",
     "cuts_vision",
+    "playback_boundary",
 )
 MAX_TOPICS = 50
 MAX_TOPIC_CHARS = 80
@@ -1612,6 +1648,79 @@ class LedgerConfig(BaseModel):
     keep_days: int = Field(90, ge=1)
 
 
+class PlaybackConfig(BaseModel):
+    """Boundary candidates for voice playback control (`[playback]`, `src/utubot/playback/`).
+
+    Candidates are sentence gaps, chapter starts and (optional) speaker turns after the onset, within
+    `horizon_s`; a shot cut within `snap_s` moves a candidate onto the cut. The same horizon and
+    window bound the transcript the model reads.
+    """
+
+    horizon_s: float = Field(600.0, gt=0)
+    gap_min_s: float = Field(1.2, gt=0)
+    # a unit ending with sentence punctuation is a boundary after this much silence
+    sentence_pause_s: float = Field(0.6, ge=0)
+    max_candidates: int = Field(40, ge=1)
+    window_max_chars: int = Field(24000, ge=1000)
+    snap_s: float = Field(2.0, ge=0)
+    # how far before the onset the transcript window starts
+    window_before_s: float = Field(60.0, ge=0)
+    # candidates closer than this are the same boundary; the chapter or stronger one stays
+    dedupe_s: float = Field(1.0, ge=0)
+    # resolver (playback/resolver.py): fewer transcript units in the window than this is no text
+    min_units: int = Field(3, ge=1)
+    # a skip is never shorter than this (speech start plus answer time)
+    min_skip_s: float = Field(15.0, ge=0)
+    # the skip lands this long before the chosen boundary, so the viewer still sees the end
+    pre_roll_s: float = Field(2.0, ge=0)
+    # model confidence at or above which the chosen candidate is taken
+    jump_conf: float = Field(0.7, ge=0, le=1)
+    # model confidence at or above which the earliest plausible candidate is taken (and "more" is offered)
+    ask_conf: float = Field(0.4, ge=0, le=1)
+    # a skip longer than these (seconds, fraction of the video) asks for confirmation first
+    ask_over_s: float = Field(300.0, ge=0)
+    ask_over_frac: float = Field(0.15, ge=0, le=1)
+    # no text or low confidence: jump this far ahead (or to the next chapter)
+    no_text_jump_s: float = Field(30.0, ge=0)
+    # a target is never closer than this to the end of the video
+    end_margin_s: float = Field(5.0, ge=0)
+    alternatives_max: int = Field(3, ge=0)
+    # the viewer's words and the description are quoted to the model cut to this length
+    text_max_chars: int = Field(300, ge=1)
+    # the unit the explanation and the confirmation question use for long skips
+    seconds_per_minute: float = Field(60.0, gt=0)
+    # the model call deadline; an answer is due within 8 s of the request
+    model_deadline_s: float = Field(6.0, gt=0)
+    intro_words: list[str] = Field(
+        default_factory=lambda: ["intro", "opening", "welcome", "giriş", "açılış", "inleiding"]
+    )
+    recap_words: list[str] = Field(
+        default_factory=lambda: [
+            "recap",
+            "previously",
+            "last time",
+            "özet",
+            "eerder",
+            "samenvatting",
+        ]
+    )
+    credits_words: list[str] = Field(
+        default_factory=lambda: ["credits", "outro", "jeneriğ", "aftiteling", "end card"]
+    )
+    # routes (playback/routes.py): a whole resolve answers within this, else "gave up"
+    resolve_timeout_s: float = Field(8.0, gt=0)
+    # a resolve body (JSON) above this many bytes is refused with 413
+    resolve_body_max_bytes: int = Field(4096, ge=256)
+    # the same video asks for its transcript job at most once in this window
+    no_text_job_cooldown_s: float = Field(600.0, ge=0)
+    # the boundaries route: at most this many candidates in one answer, one span at most this long
+    boundaries_max: int = Field(200, ge=1)
+    boundaries_span_max_s: float = Field(3600.0, gt=0)
+    sponsor_words: list[str] = Field(
+        default_factory=lambda: ["sponsor", "reklam", "tanıtım", "gesponsord", "promo"]
+    )
+
+
 class Config(BaseModel):
     security: SecurityConfig = Field(default_factory=SecurityConfig)
     auth: AuthConfig = Field(default_factory=AuthConfig)
@@ -1640,6 +1749,7 @@ class Config(BaseModel):
     app: AppConfig = Field(default_factory=AppConfig)
     usage: UsageConfig = Field(default_factory=UsageConfig)
     ledger: LedgerConfig = Field(default_factory=LedgerConfig)
+    playback: PlaybackConfig = Field(default_factory=PlaybackConfig)
     default_policy: UserPolicy = Field(default_factory=UserPolicy)
     users: list[UserConfig] = Field(default_factory=list)
     config_path: str = ""

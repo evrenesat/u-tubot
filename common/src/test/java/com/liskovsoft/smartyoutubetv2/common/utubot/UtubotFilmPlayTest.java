@@ -101,7 +101,7 @@ public class UtubotFilmPlayTest {
 
         assertEquals("imdb:tt7654321:S1E2", episode.sourceKey());
         assertEquals("Show S01E02", episode.releaseKey()); // no size known: the name alone
-        assertEquals("Show  S1 E2", episode.title());
+        assertEquals("Show · S01E02", episode.title());
     }
 
     @Test
