@@ -2,10 +2,12 @@
 
 - Server: a blank or whitespace research question answers `400 {"error":"no question"}` before the intent gate, unless `default_question: true`.
   The page sends that flag only for the "What am I seeing?" chip.
-- Page: ignored input shows a 6 s chip `Heard "<text>" and ignored it (<reason>)`, reasons from the gate's codes plus `my own voice` (echo of the
-  last answer). A blank voice or typed turn shows `I didn't catch any words` and sends nothing. Watch along shows the same chip for held asks.
+- Page: ignored input shows a 6 s notice `Heard "<text>" and ignored it (<reason>)`, reasons from the gate's codes plus `my own voice` (echo of the
+  last answer). A blank voice or typed turn shows `I didn't catch any words` and sends nothing. Watch along shows the same notice for held asks.
+- One notice mechanism (replaces 521's chip, UTB-790): the page toast `showNotice`, with `NOTICE_MS` (6 s) from `logic.js`. The PR 520 notices
+  (`heardNotice`, `NO_WORDS_NOTICE`, `askBody`) use it too, so an ignored input or a blank turn shows one message, never two.
 - Tests: `tests/test_research.py` and `tests/test_intent.py` (blank refused, flag accepted, blank voice creates nothing),
-  `tests/js/ignored.test.mjs` (reason text, blank turn, own-voice echo, 6 s lifetime).
+  `tests/js/ignored.test.mjs` (reason text, blank turn, own-voice echo, notice lifetime).
 - Contract: "Acknowledged input and blank questions (addendum, 2026-12-04, UTB-786)".
 
 ## 2026-12-04 (UTB-783: a quiet microphone is voiced, normalised and never silent)

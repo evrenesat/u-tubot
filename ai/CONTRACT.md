@@ -1822,12 +1822,12 @@ All routes take a user token or browser session (a state-changing call from a se
 
 - Blank questions: `POST /v1/me/research` with a blank or whitespace `question` answers `400 {"error":"no question"}` (no task, no gate, no
   model call) unless the body has `default_question: true`. Only the page's "What am I seeing?" chip sends that flag.
-- Ignored input is never silent. The page shows a chip for `NOTICE_MS` (6 s): `Heard "<text>" and ignored it (<reason>)`. Reasons, from the
+- Ignored input is never silent. The page shows its notice for `NOTICE_MS` (6 s): `Heard "<text>" and ignored it (<reason>)`. Reasons, from the
   gate's reason codes (`held` replies from PR 495 reuse them): `filler` and `judge-unclear`/`short` map to `sounds like background noise` and
   `not a question`; `empty` and `wake` map to `empty`; a voice echo of the page's own answer (text inside what it said in the last 120 s) is
   `my own voice`. Nothing is sent to the research engine for these.
-- A blank voice or typed turn shows `I didn't catch any words` (6 s) and sends nothing.
-- Clients: phone page (the chip lives in `logic.js` `turnCheck`, `ignoredNotice`, `visibleNotice`); the held card still shows as before.
+- A blank voice or typed turn shows `I didn't catch any words` (6 s, the same notice as UTB-783) and sends nothing.
+- Clients: phone page (the decision lives in `logic.js` `turnCheck`, the text in `ignoredNotice`, shown by `showNotice` in `main.js`); the held card still shows as before.
   Extension parity: not applicable, the browser extension has no phone page.
 
 ### Phone research: the words lead, chatter, clean transcripts (addendum, 2026-12-02, UTB-758)
@@ -2156,6 +2156,6 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - One open per start (UTB-779): every open has a generation from the machine; `release()` and shutdown cancel the in-flight open, and an open that is no longer current creates no loop, detector or capture. `wakeOn()` never reopens while Starting; it reopens only a Listening loop without a detector (`wakeOnAction`). The app sends the start once (`VoiceHub.startSent`) even when the launch and the resume both ask. `FrameCapture.start` on a live capture logs `capture refused: already live` and throws; it never opens a second `AudioRecord`.
 - Quiet microphones (UTB-783): voicing is relative to the recording. The noise floor is the 20th percentile of its frame energies (the pre-roll included), at least 3; a frame is voiced at energy >= max(4 x floor, 40). The fixed 500 is gone. The live `level` is relative to that threshold. Frames stay 80 ms.
 - Normalising (UTB-783): when a recording has voice, the PCM sent to `api.speech` is scaled so its loudest second has rms 2000 (gain at most 30x, never below 1x, clamped to 16 bit). The kept draft is the same audio. Silence is never sent: a recording with less than 300 ms of voice is dropped.
-- Never silent (UTB-783): a dropped recording shows "I didn't hear words. Level <rms> (needs <threshold>). Speak closer or raise Input gain." in the page and the notification for at least 5 s. A sent recording shows "Heard: <transcript>" for 5 s before its answer. A blank transcript shows "I didn't catch any words" and the page submits nothing (the default question "What am I seeing?" is only for the chip). A server or network error shows its message for at least 5 s.
+- Never silent (UTB-783): a dropped recording shows "I didn't hear words. Level <rms> (needs <threshold>). Speak closer or raise Input gain." in the page and the notification for at least 5 s. A sent recording shows "Heard: <transcript>" for 6 s before its answer. A blank transcript shows "I didn't catch any words" and the page submits nothing (the default question "What am I seeing?" is only for the chip). A server or network error shows its message for at least 5 s. All of these use the one page notice (`showNotice`, `NOTICE_MS` 6 s, UTB-790): ignored input and blank turns show one notice each, never a second chip.
 - Log (UTB-783, tag `UtubotVoice`): one line per recording, `recording end reason=<user|cap|timeout|cancel> ms=<n> voicedMs=<n> rms=<n> floor=<n> threshold=<n> peak=<n> -> <sending|dropped:<why>>`, then `speech: <chars> chars in <ms> ms` or `speech error: <message>`.
 - Clients: the phone app only (the browser extension has no microphone): not applicable.
