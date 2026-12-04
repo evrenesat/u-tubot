@@ -827,6 +827,7 @@ class FilmsConfig(BaseModel):
     # first one, kept for older configs; `subtitles_urls` lists them all, the first entry wins.
     subtitles_url: str = "https://opensubtitles-v3.strem.io"
     subtitles_urls: list[str] = Field(default_factory=list)
+    # The Stremio meta add-on (Cinemeta by default) that names an episode when the TV has no name for it.
     # The catalogue (Cinemeta-style `/meta/series/<imdb>.json`) of a series: the episode titles and
     # the numbering the fallbacks need. Only the IMDb id of the series leaves the server.
     meta_url: str = "https://v3-cinemeta.strem.io"

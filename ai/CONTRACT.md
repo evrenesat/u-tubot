@@ -1836,6 +1836,19 @@ All routes take a user token or browser session (a state-changing call from a se
   language are checked. The file route `GET /v1/films/subtitles/{id}.vtt` searches every query the same way.
 - Clients: TV only (the film player). Parity: not applicable to the browser extension.
 
+### Episode names (addendum, 2026-12-03, UTB-772)
+
+- `GET /v1/films/episode-title?imdb=tt..&season=S&episode=E` -> `{"name":"..."}`: the episode's name from the series meta of `[films] meta_url`
+  (Cinemeta by default; `meta.videos[]` with `season`, `episode`, `name` or `title`), kept in `film_episode_titles(title_id,season,episode,name,updated_ms)`.
+  `""` when the meta has no name for it (not stored). `400` for a bad id or numbers, `502` when the meta cannot be read. The TV asks it only
+  when its own names give none.
+- `POST /v1/films/episode-title` `{"imdb","season","episode","name"}` keeps a name the TV found (trimmed, at most 200 characters) and answers
+  `{"name"}` with the name kept. The same user-token rule as the other film routes.
+- Title of an episode: `"<Series> · S01E22 · <Episode name>"` (`EpisodeTitle.format`, zero-padded, no double spaces; the name is left out
+  only when unknown). The TV's chain: the series meta in memory, the name kept on the TV per episode, the server (one call, then kept), the
+  release file name after its SxxEyy tag, else no name. The player title, the phone's "Now on TV" `film.name` and the research subject use it.
+- Clients: TV only (films play in the TV app). The extension has no film player; its row is in the plan's parity matrix.
+
 ### Stremio library import (addendum, 2026-11-28, issue 308)
 
 The owner's Stremio watch state is copied into the per-user films store (the **My list** and **Continue watching** rows the TV reads). Import

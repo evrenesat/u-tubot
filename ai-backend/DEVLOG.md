@@ -41,6 +41,13 @@
 - Tests: `tests/js/phone.test.mjs` (`stripContent` cases: poster, broken poster, film card, frame, broken frame, browse, settings, search, nothing playing).
 - Screenshots: `docs/screenshots/phone-{idle,youtube,film-no-frame,film-frame}.png` (390x844, headless Chromium, fake state through the real page code).
 
+## 2026-12-03 (merge: UTB-770 + UTB-771 + UTB-772 on main)
+
+- `fresh=true` threads through `FilmSubtitles.listing` / `stages` / `_source_stages` / `_list`, so every staged query of every source asks the add-on again.
+- One `meta_series_url` helper in `films.py` builds `/meta/series/<imdb>.json` for the catalogue and the episode-name lookup (`episode_titles.py`); `IMDB_RE` comes from `film_states.py`.
+- Picker route keeps `duration_ms`, `show_all` and `fresh` together. Contract keeps the three addenda.
+- Tests: `tests/test_film_subtitle_fallbacks.py::TestFreshAndEpisodeNames` (a fresh request runs the staged neighbour query and skips the cache; a series episode with no catalogue name finds its subtitle through E-1 and the name falls back to the kept name).
+
 ## 2026-12-03 (UTB-771: subtitles for every episode)
 
 - Subtitle sources are an ordered list (`[films] subtitles_urls`; `subtitles_url` stays first). Each source is asked in this order and a
@@ -53,6 +60,13 @@
 - The cut builder passes the watched stream's hash reader; a picker request has no stream, so it asks without the hash.
 - Tests: `tests/test_film_subtitle_fallbacks.py` (path-keyed add-on and catalogue fixtures, hash vectors, order, attempts, refused timing),
   `tests/test_film_subtitle_picker.py` (route attempts and reason). `scripts/try_subtitles.py` is the opt-in check against the real sources.
+## 2026-12-03 (UTB-772: episode title in the player header)
+
+- Episode title is `Series · S01E22 · Episode name` (`EpisodeTitle.format` on the TV, zero-padded, no double spaces). The name comes from the
+  series meta in memory, the TV's kept name, the server, then the release file name after its SxxEyy tag.
+- Server: `GET|POST /v1/films/episode-title` (`episode_titles.py`), the meta add-on at `[films] meta_url` (Cinemeta), cache table `film_episode_titles`.
+- Tests: `tests/test_episode_titles.py` (meta parse, cache, failure refused, routes, auth). TV: `EpisodeTitleTest` (format table, chain order, file-name parse).
+- Contract "Episode names (addendum, 2026-12-03, UTB-772)".
 
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 

@@ -14,6 +14,8 @@ import pytest
 
 from tests.test_films import cues, public, srt
 from utubot.config import FilmsConfig
+from utubot.db import Database
+from utubot.episode_titles import EpisodeTitles
 from utubot.films import (
     HOW_HASH,
     HOW_ID,
@@ -23,6 +25,7 @@ from utubot.films import (
     catalogue_episodes,
     film_hash,
     film_source,
+    meta_series_url,
     opensubtitles_hash,
     title_in,
 )
@@ -418,3 +421,55 @@ class TestFilmSeekReads:
         refusing = FilmSeekProxy("http://stream.test/film.mp4", env.cfg.cuts.watched)
         refusing.resolver = public
         assert await refusing.read_range(0, 0) == b""
+
+
+class TestFreshAndEpisodeNames:
+    """`fresh=true` goes through the staged sources and skips the cache; a series episode with no name in the catalogue
+    still finds its subtitle through the neighbour episode (the name is timed), and the episode name falls back to the
+    name the TV kept, else the catalogue, else nothing."""
+
+    async def test_a_fresh_request_runs_the_staged_sources_and_skips_the_cache(self, tmp_path):
+        nameless = {
+            "meta": {
+                "videos": [
+                    {"season": 1, "episode": 21, "name": "Cold Lazarus", "id": "tt0118501"},
+                    {"season": 1, "episode": 22, "id": "tt0118502"},
+                ]
+            }
+        }
+        neighbour = sub("n1", "Stargate.SG-1.S01E21.Cold.Lazarus.720p.WEB.x264-GROUP.srt", 1, 21)
+        answers = Answers(
+            {"tt0118480:1:21": [neighbour]},
+            {"/n1.srt": srt(cues(60))},
+            meta=nameless,
+        )
+        svc = service(answers)
+        source = film_source(SERIES, SERIES_FILE, 600_000)
+
+        first = await svc.listing(source, file_name=SERIES_FILE, duration_ms=600_000)
+        assert first.subtitles and first.attempts[-1]["how"] == HOW_NEIGHBOUR
+        cached_requests = len(answers.requests)
+
+        again = await svc.listing(source, file_name=SERIES_FILE, duration_ms=600_000)
+        assert again.subtitles and len(answers.requests) == cached_requests
+
+        fresh = await svc.listing(source, file_name=SERIES_FILE, duration_ms=600_000, fresh=True)
+        assert fresh.subtitles and fresh.attempts[-1]["how"] == HOW_NEIGHBOUR
+        assert len(answers.requests) > cached_requests
+        assert requests_of(answers, "tt0118480:1:22")
+
+        titles = EpisodeTitles(
+            Database(tmp_path / "titles.db"),
+            "http://meta.test",
+            5.0,
+            answers.transport(),
+            public,
+        )
+        assert await titles.lookup(SERIES.split(":")[1], 1, 22) == ""
+        titles.remember(SERIES.split(":")[1], 1, 22, "The Ascension")
+        assert await titles.lookup(SERIES.split(":")[1], 1, 22) == "The Ascension"
+        assert (
+            meta_series_url("http://meta.test/", "tt0118480")
+            == "http://meta.test/meta/series/tt0118480.json"
+        )
+        assert requests_of(answers, "/meta/series/tt0118480.json")

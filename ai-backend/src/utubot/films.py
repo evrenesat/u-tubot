@@ -656,7 +656,7 @@ class FilmSubtitles:
         if cached is not None:
             return cached
         episodes: list[Episode] = []
-        url = f"{self.cfg.meta_url.rstrip('/')}/meta/series/{imdb_id}.json"
+        url = meta_series_url(self.cfg.meta_url, imdb_id)
         try:
             raw = await self._get(
                 url,
@@ -1026,6 +1026,11 @@ def no_subtitles_reason(attempts: list[dict[str, Any]]) -> str | None:
 
 
 # ---- the TV's own subtitle picker ---------------------------------------------------------------------
+
+
+def meta_series_url(meta_url: str, imdb_id: str) -> str:
+    """The Stremio meta add-on's address of one series (`[films] meta_url`, `/meta/series/<imdb>.json`)."""
+    return f"{meta_url.rstrip('/')}/meta/series/{quote(imdb_id, safe='')}.json"
 
 
 def subtitle_id(item: dict[str, Any]) -> str:

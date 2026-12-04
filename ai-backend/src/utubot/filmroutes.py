@@ -3,6 +3,9 @@
 The TV asks the server, which already has the add-on client and its cache (`films.py`), instead of
 holding a second client. Only the IMDb id, season and episode, the stream's file name and size and the
 viewer's language reach the add-on; the TV names a subtitle by the id of the list, never by an address.
+
+It also answers the name of an episode (`GET /v1/films/episode-title`, `episode_titles.py`) and keeps a name the TV found
+(`POST`), so the title of an episode is whole on every screen.
 """
 
 from __future__ import annotations
@@ -12,6 +15,8 @@ from typing import Any
 from fastapi import Depends, FastAPI, Query
 from fastapi.responses import JSONResponse, Response
 
+from .episode_titles import MAX_NAME_CHARS
+from .film_states import IMDB_RE
 from .film_subtitle_prefs import SubtitlePrefs, SubtitlePrefsError
 from .films import FilmRefused, film_source
 
@@ -108,3 +113,33 @@ def install_film_routes(app: FastAPI, d: Any) -> None:
         except FilmRefused as exc:
             return refused(exc)
         return Response(body, media_type="text/vtt; charset=utf-8")
+
+    @app.get("/v1/films/episode-title")
+    async def film_episode_title(
+        imdb: str = Query(..., max_length=16),
+        season: int = Query(..., ge=0, le=999),
+        episode: int = Query(..., ge=1, le=9999),
+        user=Depends(current_user),
+    ):
+        """`{"name":"..."}`: the episode's name from the meta add-on or the server's cache; "" when neither has one."""
+        if not IMDB_RE.match(imdb):
+            return JSONResponse({"error": "unknown title"}, status_code=400)
+        try:
+            name = await svc.episode_titles.lookup(imdb, season, episode)
+        except FilmRefused as exc:
+            return refused(exc)
+        return {"name": name}
+
+    @app.post("/v1/films/episode-title")
+    async def film_episode_title_keep(body: dict[str, Any], user=Depends(current_user)):
+        """Keeps a name the TV found for an episode (`imdb`, `season`, `episode`, `name`); answers the name kept."""
+        imdb = str(body.get("imdb", ""))
+        name = str(body.get("name", ""))[:MAX_NAME_CHARS]
+        try:
+            season = int(body.get("season", -1))
+            episode = int(body.get("episode", 0))
+        except (TypeError, ValueError):
+            return JSONResponse({"error": "unknown episode"}, status_code=400)
+        if not IMDB_RE.match(imdb) or not 0 <= season <= 999 or not 1 <= episode <= 9999:
+            return JSONResponse({"error": "unknown episode"}, status_code=400)
+        return {"name": svc.episode_titles.remember(imdb, season, episode, name)}
