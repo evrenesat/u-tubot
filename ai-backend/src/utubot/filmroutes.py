@@ -43,23 +43,37 @@ def install_film_routes(app: FastAPI, d: Any) -> None:
         file_name: str = Query(..., min_length=1, max_length=MAX_FILE_NAME_CHARS),
         size: int | None = Query(None, ge=0),
         lang: str | None = Query(None, max_length=MAX_LANG_CHARS),
+        duration_ms: int | None = Query(None, ge=1),
+        show_all: bool = Query(False),
         fresh: bool = Query(False),
         user=Depends(current_user),
     ):
-        """`{"subtitles":[{"id","lang","name","score","hash_match","best"?}]}`: the viewer's language, then English.
+        """`{"subtitles":[...],"attempts":[{"source","how","count"}],"reason"?}`: the viewer's language, then English.
 
+        Each subtitle is `{"id","lang","name","score","hash_match","best"?}`. With the release's length (`duration`,
+        milliseconds) a subtitle whose timing does not fit is left out; `show_all` lists it with
+        `may_be_out_of_sync` instead (never chosen by the TV on its own). `reason` says why the list is empty.
         ``fresh=true`` asks the add-on again instead of answering from its one-hour cache (the TV's "Request subtitles").
         """
         source = source_of(source_key, file_name)
         if isinstance(source, JSONResponse):
             return source
         try:
-            listed = await svc.cuts.films.listing(
-                source, file_name=file_name, size_bytes=size, preferred_language=lang, fresh=fresh
+            found = await svc.cuts.films.listing(
+                source,
+                file_name=file_name,
+                size_bytes=size,
+                preferred_language=lang,
+                duration_ms=duration_ms,
+                show_all=show_all,
+                fresh=fresh,
             )
         except FilmRefused as exc:
             return refused(exc)
-        return {"subtitles": listed}
+        body: dict[str, Any] = {"subtitles": found.subtitles, "attempts": found.attempts}
+        if found.reason:
+            body["reason"] = found.reason
+        return body
 
     @app.get("/v1/films/prefs/subtitles")
     async def film_subtitle_prefs_get(user=Depends(current_user)):

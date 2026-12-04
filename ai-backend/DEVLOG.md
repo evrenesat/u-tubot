@@ -41,6 +41,19 @@
 - Tests: `tests/js/phone.test.mjs` (`stripContent` cases: poster, broken poster, film card, frame, broken frame, browse, settings, search, nothing playing).
 - Screenshots: `docs/screenshots/phone-{idle,youtube,film-no-frame,film-frame}.png` (390x844, headless Chromium, fake state through the real page code).
 
+## 2026-12-03 (UTB-771: subtitles for every episode)
+
+- Subtitle sources are an ordered list (`[films] subtitles_urls`; `subtitles_url` stays first). Each source is asked in this order and a
+  query is made only while the ones before it found nothing usable: the id form, the OpenSubtitles file hash (`videoHash`, `videoSize`, read
+  through `FilmSeekProxy.read_range`, cached per release), the neighbour episode E-1 (its catalogue title must appear in the release), the
+  episode's own IMDb id (the catalogue `videos[].imdb_id`/`id`), the absolute number (seasons after the first).
+- The catalogue is Cinemeta-style `[films] meta_url` `/meta/series/<imdb>.json`, read only when the id form fails. Specials (season 0) are left out.
+- `GET /v1/films/subtitles` answers `attempts: [{source, how, count}]` and `reason` ("No subtitles found: tried ... by id, ..."). `show_all`
+  lists subtitles whose timing does not fit as `may_be_out_of_sync`; with `duration_ms` the timing check drops them otherwise.
+- The cut builder passes the watched stream's hash reader; a picker request has no stream, so it asks without the hash.
+- Tests: `tests/test_film_subtitle_fallbacks.py` (path-keyed add-on and catalogue fixtures, hash vectors, order, attempts, refused timing),
+  `tests/test_film_subtitle_picker.py` (route attempts and reason). `scripts/try_subtitles.py` is the opt-in check against the real sources.
+
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
 - Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).
