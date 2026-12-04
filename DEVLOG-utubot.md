@@ -1,3 +1,10 @@
+## 2026-12-04 (phone: the voice end-to-end test with an injected microphone file, UTB-788)
+
+- Debug builds have a fourth microphone source, "Injected file" (`mic_source = Injected`): `FrameCapture` reads 16 kHz PCM16 from `files/inject/current.wav` (external first, app-private second) in real time, 80 ms frames, then rms-8 room noise. The reader and the broadcast receiver `dev.utubot.phone.debug.SetMicSourceReceiver` live in `phone/app/src/debug/` only; the release APK has neither. `MicSource.fromParam` reads `Injected` as VoiceRecognition in a non-debuggable build; Settings lists it only in debug.
+- `phone/scripts/voice-e2e.sh <serial> <wav> <expected>` (or `--all`): pushes the WAV, selects the source, force-stops and launches, finds the mic with `uiautomator dump`, taps start and stop, then checks the `UtubotVoice` log, the page's `Heard:` line and the new research task. Cases: tap speech, wake phrase (skipped: no synthetic wake audio in `/var/tmp/utubot-voice-fixtures`, the wake frames are levels only), room noise, 12 s silence inside a tap.
+- Tests: `MicSourceTest.theInjectedFileSourceIsRejectedInANonDebuggableBuild`, `testDebug/InjectedMicTest` (WAV parsing, raw PCM fallback).
+- Not run on a device (the coordinator owns the XCover7): the script is syntax- and shellcheck-clean only.
+
 ## 2026-12-04 (phone: a quiet microphone is voiced by level, UTB-783)
 
 - Cause (owner's `adb logcat -s UtubotVoice` on the XCover7, 4 Dec): the XCover7 mic (VoiceRecognition) delivers speech at rms 85 to 170 per 80 ms frame. `PromptRecorder` counted a frame as voiced only above a fixed 500, so `voicedMs` was 0, `VoiceLoop.send()` dropped the recording as "nothing heard" and nothing was uploaded. The server transcribes the same quiet audio correctly.

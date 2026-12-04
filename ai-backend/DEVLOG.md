@@ -1,3 +1,8 @@
+## 2026-12-04 (UTB-788: the phone voice end-to-end test with an injected microphone file)
+
+- No backend Python changed. The phone side is in `DEVLOG-utubot.md` (same date): the debug-only `Injected file` microphone source, `phone/scripts/voice-e2e.sh`, and the contract addendum "Phone voice end-to-end test". The script reads the research tasks over the existing `GET /v1/me/research`; no route changed.
+- Checks: `uv run ruff check`, `uv run ruff format --check`, `uv run pytest -q`, `node --test tests/js/*.mjs`.
+
 ## 2026-12-04 (UTB-783: a quiet microphone is voiced, normalised and never silent)
 
 - No Python changed. The phone voice path is in `DEVLOG-utubot.md` (same date): adaptive voicing, normalised speech, and the "I didn't hear words" / "I didn't catch any words" messages.
