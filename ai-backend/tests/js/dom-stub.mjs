@@ -8,7 +8,7 @@ class Node {
     this.attributes = {};
     this.listeners = {};
     this.dataset = {};
-    this.style = {};
+    this.style = { setProperty: (name, value) => { this.attributes["style:" + name] = String(value); } };
     this._class = new Set();
     this._text = null;
     this.value = "";

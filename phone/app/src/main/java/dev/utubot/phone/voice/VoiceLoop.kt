@@ -13,11 +13,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-enum class VoiceState { Idle, Listening, Recording, Transcribing, Asking, Speaking }
+enum class VoiceState { Idle, Listening, Recording, Draft, Transcribing, Asking, Speaking }
 
 data class VoiceStatus(
     val state: VoiceState = VoiceState.Idle,
     val elapsedS: Int = 0,
+    /** The recording's limit in seconds while a prompt timeout is on (the shorter of it and the cap); 0 when it is off. */
+    val timeoutS: Int = 0,
     val wakeActive: Boolean = false,
     val wakePhrase: String = "",
 )
@@ -31,6 +33,18 @@ const val STOP_WAIT_MS = 1_500L
 
 /** The longest the app may be Speaking without a new word from the page (a page that died cannot say it ended). */
 const val MAX_SPEAKING_MS = 180_000L
+
+/** A wake-started recording ignores the wake word for this long (the start phrase itself). */
+const val WAKE_STOP_HOLD_MS = 3_000L
+
+/** A wake word that ends a recording cuts this much audio from its end, so the phrase is not sent. */
+const val WAKE_PHRASE_TRIM_MS = 1_500L
+
+/** Shown when a recording had too little voice in it to be sent; never spoken. */
+fun nothingHeard(rms: Int, threshold: Int): String = "I didn't hear words. Level $rms (needs $threshold). Speak closer or raise Input gain."
+
+/** Shown when the server understood no words in a recording that had voice; never spoken, never sent as a question. */
+const val NO_WORDS = "I didn't catch any words"
 
 interface WakeDetector {
     /** The id of the keyword that fired on this frame ([KEYWORD_ASK] starts a prompt), or null. */
@@ -92,7 +106,7 @@ class VoiceLoop(
     private val wake: WakeDetector?,
     private val speaker: Speaker,
     private val cue: Cue,
-    private val timeoutS: () -> Int,
+    private val maxRecordS: () -> Int,
     private val language: String?,
     private val onTranscript: (String) -> Unit,
     private val onError: (String) -> Unit,
@@ -104,8 +118,14 @@ class VoiceLoop(
     private val onDuck: (Boolean) -> Unit = {},
     private val vad: Vad = Vad.AlwaysOn,
     private val echo: SpokenEcho = SpokenEcho(),
+    private val promptTimeoutS: () -> Int = { DEFAULT_PROMPT_TIMEOUT_S },
+    private val log: (String) -> Unit = {},
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
+
+    init {
+        alive.incrementAndGet()
+    }
 
     /** Listening time, triggers and false triggers; [WakeStats.drain] hands them to the device report. */
     val stats = WakeStats()
@@ -120,6 +140,7 @@ class VoiceLoop(
     val level: StateFlow<Int> = levelFlow.asStateFlow()
 
     private var recorder: PromptRecorder? = null
+    private var draft: Pair<PromptResult, Trigger?>? = null
     private var job: Job? = null
     private var appPlaying = false
     private var promptAfterStop = false
@@ -143,6 +164,27 @@ class VoiceLoop(
 
     @Synchronized
     fun start() {
+        if (status.value.state == VoiceState.Idle) rest()
+    }
+
+    /** The microphone is given to another client: any turn in progress is dropped and the loop rests in Idle until [resume]. */
+    @Synchronized
+    fun pause() {
+        job?.cancel()
+        job = null
+        recorder = null
+        draft = null
+        stopWait?.cancel()
+        holdOff?.cancel()
+        wakePrompt = null
+        pendingWake = null
+        promptAfterStop = false
+        set(VoiceState.Idle)
+    }
+
+    /** The microphone is ours again: rest as a fresh turn would (Listening with a wake word, else Idle or Speaking). */
+    @Synchronized
+    fun resume() {
         if (status.value.state == VoiceState.Idle) rest()
     }
 
@@ -211,9 +253,13 @@ class VoiceLoop(
 
     @Synchronized
     fun stop() {
+        if (stopped) return
+        stopped = true
+        alive.decrementAndGet()
         job?.cancel()
         job = null
         recorder = null
+        draft = null
         speaker.stop()
         watchdog?.cancel()
         stopWait?.cancel()
@@ -225,13 +271,14 @@ class VoiceLoop(
         set(VoiceState.Idle)
     }
 
-    /** The mic button: starts a prompt, or ends the running one. */
+    /** The mic button: starts a prompt, ends the running one, or sends the draft a wake word left. */
     @Synchronized
     fun tap() {
         when (status.value.state) {
             VoiceState.Idle, VoiceState.Listening -> beginPrompt()
             VoiceState.Speaking -> stopAndPrompt()
             VoiceState.Recording -> recorder?.let { handle(it.finish(EndReason.USER_DONE)) }
+            VoiceState.Draft -> draft?.let { (result, from) -> draft = null; send(result, from) }
             VoiceState.Transcribing, VoiceState.Asking -> Unit
         }
     }
@@ -258,7 +305,16 @@ class VoiceLoop(
 
     @Synchronized
     fun cancelPrompt() {
-        if (status.value.state == VoiceState.Recording) recorder?.let { handle(it.finish(EndReason.USER_CANCEL)) }
+        when (status.value.state) {
+            VoiceState.Recording -> recorder?.let { handle(it.finish(EndReason.USER_CANCEL)) }
+            VoiceState.Draft -> draft?.let { (result, from) ->
+                draft = null
+                logEnd(result, "dropped:cancelled")
+                from?.let(::falseTrigger)
+                rest()
+            }
+            else -> Unit
+        }
     }
 
     @Synchronized
@@ -275,12 +331,21 @@ class VoiceLoop(
                         lastLevelAtMs = rec.elapsedMs
                         levelFlow.value = (rec.level * LEVEL_STEPS).toInt().coerceIn(0, LEVEL_STEPS)
                     }
-                    wake?.feed(frame)
+                    val detector = wake
+                    if (wakePrompt != null && detector != null) {
+                        val heard = detector.detect(frame) == KEYWORD_ASK
+                        if (heard && rec.elapsedMs >= WAKE_STOP_HOLD_MS) {
+                            rec.trimTail(WAKE_PHRASE_TRIM_MS)
+                            handle(rec.finish(EndReason.WAKE_STOP))
+                        }
+                    } else {
+                        detector?.feed(frame)
+                    }
                 }
             }
             VoiceState.Listening -> {
                 stats.listened(count)
-                if (onTriggerAudio != null) preTrigger.push(frame, count)
+                preTrigger.push(frame, count)
                 if (wake != null && vad.isSpeech(frame, count) && wake.detect(frame) == KEYWORD_ASK) {
                     stats.trigger()
                     onTriggerAudio?.invoke(preTrigger.snapshot())
@@ -289,7 +354,7 @@ class VoiceLoop(
                 }
             }
             VoiceState.Speaking -> {
-                if (onTriggerAudio != null) preTrigger.push(frame, count)
+                preTrigger.push(frame, count)
                 if (wake == null) return
                 if (!appPlaying) {
                     wake.feed(frame)
@@ -310,40 +375,87 @@ class VoiceLoop(
         stopWait?.cancel()
         holdOff?.cancel()
         promptAfterStop = false
+        draft = null
         wakePrompt = pendingWake
         pendingWake = null
         speaker.stop()
         cue.heard()
-        recorder = PromptRecorder(timeoutS())
+        val rec = PromptRecorder(maxRecordS(), promptTimeoutS())
+        if (wakePrompt != null) rec.preroll(preTrigger.snapshot(dropTailMs = WAKE_PHRASE_TRIM_MS))
+        preTrigger.clear()
+        recorder = rec
         lastLevelAtMs = -LEVEL_INTERVAL_MS
         set(VoiceState.Recording)
+        status.value = status.value.copy(timeoutS = if (promptTimeoutS() > 0) rec.limitS else 0)
     }
 
+    /**
+     * A recording ends by the user (tap, wake phrase again), by cancel, or at its limit (the cap or the prompt timeout). At the
+     * limit a wake-started recording is kept as a draft the page sends or cancels; a tap-started one is sent as if tapped.
+     */
     private fun handle(result: PromptResult) {
         recorder = null
         cue.finished()
         val fromWake = wakePrompt
         wakePrompt = null
         if (result.reason == EndReason.USER_CANCEL) {
+            logEnd(result, "dropped:cancelled")
             fromWake?.let(::falseTrigger)
             rest()
             return
         }
+        val atLimit = result.reason == EndReason.CAP || result.reason == EndReason.TIMEOUT
+        if (atLimit && fromWake != null) {
+            draft = result to fromWake
+            set(VoiceState.Draft)
+            return
+        }
+        send(result, fromWake)
+    }
+
+    private fun logEnd(result: PromptResult, outcome: String) {
+        val reason = when (result.reason) {
+            EndReason.USER_DONE, EndReason.WAKE_STOP -> "user"
+            EndReason.USER_CANCEL -> "cancel"
+            EndReason.CAP -> "cap"
+            EndReason.TIMEOUT -> "timeout"
+        }
+        log(
+            "recording end reason=$reason ms=${result.durationMs} voicedMs=${result.voicedMs} rms=${result.rms} " +
+                "floor=${result.floor} threshold=${result.threshold} peak=${result.peak} -> $outcome",
+        )
+    }
+
+    /** Silence is only used here: a recording with too little voice is not sent to the speech route. */
+    private fun send(result: PromptResult, fromWake: Trigger?) {
+        if (result.voicedMs < MIN_VOICED_MS) {
+            logEnd(result, "dropped:no-voice")
+            fromWake?.let(::falseTrigger)
+            onError(nothingHeard(result.rms, result.threshold))
+            rest()
+            return
+        }
+        logEnd(result, "sending")
         set(VoiceState.Transcribing)
         job = scope.launch {
+            val started = System.currentTimeMillis()
             try {
                 val text = api.speech(result.wav, language)
+                log("speech: ${text.length} chars in ${System.currentTimeMillis() - started} ms")
                 if (fromWake != null && echo.isEcho(text)) {
                     falseTrigger(fromWake)
                     onError(ECHO_HINT)
+                } else if (text.isBlank()) {
+                    if (fromWake != null) falseTrigger(fromWake)
+                    onError(NO_WORDS)
                 } else {
-                    if (fromWake != null && text.isBlank()) falseTrigger(fromWake)
                     onTranscript(text)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (fromWake != null && isNoSpeech(e)) falseTrigger(fromWake)
+                log("speech error: ${errorLine(e)}")
                 onError(errorLine(e))
             } finally {
                 backToListening()
@@ -368,7 +480,16 @@ class VoiceLoop(
         wake?.setBargeIn(speakingWithWake)
         duck(speakingWithWake)
         levelFlow.value = 0
-        status.value = status.value.copy(state = state, elapsedS = 0)
+        status.value = status.value.copy(state = state, elapsedS = 0, timeoutS = 0)
+    }
+
+    private var stopped = false
+
+    companion object {
+        private val alive = java.util.concurrent.atomic.AtomicInteger()
+
+        /** Voice loops created and not yet stopped in this process; the self-check reports it next to the captures. */
+        fun aliveCount(): Int = alive.get()
     }
 
     private fun duck(on: Boolean) {
