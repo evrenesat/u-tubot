@@ -1,3 +1,13 @@
+## 2026-12-04 (UTB-786: ignored input is acknowledged, a blank question is never "What am I seeing?")
+
+- Server: a blank or whitespace research question answers `400 {"error":"no question"}` before the intent gate, unless `default_question: true`.
+  The page sends that flag only for the "What am I seeing?" chip.
+- Page: ignored input shows a 6 s chip `Heard "<text>" and ignored it (<reason>)`, reasons from the gate's codes plus `my own voice` (echo of the
+  last answer). A blank voice or typed turn shows `I didn't catch any words` and sends nothing. Watch along shows the same chip for held asks.
+- Tests: `tests/test_research.py` and `tests/test_intent.py` (blank refused, flag accepted, blank voice creates nothing),
+  `tests/js/ignored.test.mjs` (reason text, blank turn, own-voice echo, 6 s lifetime).
+- Contract: "Acknowledged input and blank questions (addendum, 2026-12-04, UTB-786)".
+
 ## 2026-12-02 (UTB-751: intent gate, held card for accidental or partial voice input)
 
 - `intentgate.py`: rules first (empty, filler and speech-engine filler, the wake phrase alone, fragments under `[intent] min_words`), then one

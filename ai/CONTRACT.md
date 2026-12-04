@@ -1800,6 +1800,18 @@ All routes take a user token or browser session (a state-changing call from a se
   "Dismiss". Nothing is spoken, no sound, no navigation; the card lasts 24 h and at most the last 5 are kept in page state.
 - Config: `[intent]` in `config.example.toml`, `docs/server.md` ("Intent gate"). Off with `enabled = false`.
 
+### Acknowledged input and blank questions (addendum, 2026-12-04, UTB-786)
+
+- Blank questions: `POST /v1/me/research` with a blank or whitespace `question` answers `400 {"error":"no question"}` (no task, no gate, no
+  model call) unless the body has `default_question: true`. Only the page's "What am I seeing?" chip sends that flag.
+- Ignored input is never silent. The page shows a chip for `NOTICE_MS` (6 s): `Heard "<text>" and ignored it (<reason>)`. Reasons, from the
+  gate's reason codes (`held` replies from PR 495 reuse them): `filler` and `judge-unclear`/`short` map to `sounds like background noise` and
+  `not a question`; `empty` and `wake` map to `empty`; a voice echo of the page's own answer (text inside what it said in the last 120 s) is
+  `my own voice`. Nothing is sent to the research engine for these.
+- A blank voice or typed turn shows `I didn't catch any words` (6 s) and sends nothing.
+- Clients: phone page (the chip lives in `logic.js` `turnCheck`, `ignoredNotice`, `visibleNotice`); the held card still shows as before.
+  Extension parity: not applicable, the browser extension has no phone page.
+
 ### Phone research: the words lead, chatter, clean transcripts (addendum, 2026-12-02, UTB-758)
 
 - The question is cleaned before anything else (`clean_question`): a phrase of 2 to 8 words repeated 3 or more times in a row
