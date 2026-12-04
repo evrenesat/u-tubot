@@ -40,8 +40,12 @@ class ListeningController(private val voice: VoiceControl) {
 
 /** The real service, started and stopped through [VoiceService]. */
 class ServiceVoiceControl(private val context: Context) : VoiceControl {
-    override val running: Boolean get() = VoiceHub.serviceRunning
-    override fun start() = VoiceService.start(context)
+    override val running: Boolean get() = VoiceHub.serviceRunning || VoiceHub.startSent
+    override fun start() {
+        if (VoiceHub.startSent || VoiceHub.serviceRunning) return
+        VoiceHub.startSent = true
+        if (!VoiceService.start(context)) VoiceHub.startSent = false
+    }
     override fun stopWakeWord() {
         VoiceService.wakeOff(context)
     }

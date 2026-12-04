@@ -40,3 +40,20 @@ class FrameCaptureTest {
         assertTrue(recorders.last().released)
     }
 }
+
+class FrameCaptureGuardTest {
+    @Test
+    fun aSecondOpenWhileLiveIsRefusedAndNeverOpensASecondRecorder() {
+        val recorders = mutableListOf<FakeRecorder>()
+        val logs = mutableListOf<String>()
+        val capture = FrameCapture(MicSource.VoiceRecognition, { FakeRecorder().also { recorders += it } }, { logs += it })
+        capture.start({ }, { })
+        val refused = runCatching { capture.start({ }, { }) }
+        assertTrue(refused.isFailure)
+        assertTrue(logs.any { it == "capture refused: already live" })
+        assertEquals(1, recorders.size)
+        assertTrue(capture.isOpen)
+        capture.stop()
+        assertTrue(recorders.single().released)
+    }
+}

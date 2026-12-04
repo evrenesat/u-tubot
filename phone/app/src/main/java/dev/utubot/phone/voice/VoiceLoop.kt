@@ -119,6 +119,10 @@ class VoiceLoop(
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
+    init {
+        alive.incrementAndGet()
+    }
+
     /** Listening time, triggers and false triggers; [WakeStats.drain] hands them to the device report. */
     val stats = WakeStats()
     private val preTrigger = PreTriggerBuffer()
@@ -245,6 +249,9 @@ class VoiceLoop(
 
     @Synchronized
     fun stop() {
+        if (stopped) return
+        stopped = true
+        alive.decrementAndGet()
         job?.cancel()
         job = null
         recorder = null
@@ -448,6 +455,15 @@ class VoiceLoop(
         duck(speakingWithWake)
         levelFlow.value = 0
         status.value = status.value.copy(state = state, elapsedS = 0, timeoutS = 0)
+    }
+
+    private var stopped = false
+
+    companion object {
+        private val alive = java.util.concurrent.atomic.AtomicInteger()
+
+        /** Voice loops created and not yet stopped in this process; the self-check reports it next to the captures. */
+        fun aliveCount(): Int = alive.get()
     }
 
     private fun duck(on: Boolean) {

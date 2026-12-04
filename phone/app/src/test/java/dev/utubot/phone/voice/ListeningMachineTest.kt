@@ -10,7 +10,7 @@ class ListeningMachineTest {
         var opens = 0
         var closes = 0
         val logs = mutableListOf<String>()
-        val machine = ListeningMachine(open = { opens++ }, close = { closes++ }, log = { logs += it })
+        val machine = ListeningMachine(open = { _, _ -> opens++ }, close = { closes++ }, log = { logs += it })
     }
 
     @Test
@@ -19,7 +19,7 @@ class ListeningMachineTest {
         assertTrue(f.machine.requestStart("app"))
         assertFalse(f.machine.requestStart("tap"))
         assertFalse(f.machine.requestStart("resume"))
-        f.machine.opened("app")
+        f.machine.opened(f.machine.currentGeneration, "app")
         assertFalse(f.machine.requestStart("tap"))
         assertEquals(1, f.opens)
         assertEquals(0, f.closes)
@@ -30,7 +30,7 @@ class ListeningMachineTest {
     fun aStopClosesOnceAndAStopWhileStoppedDoesNothing() {
         val f = Fake()
         f.machine.requestStart("app")
-        f.machine.opened("app")
+        f.machine.opened(f.machine.currentGeneration, "app")
         assertTrue(f.machine.requestStop("shutdown"))
         assertFalse(f.machine.requestStop("shutdown"))
         assertEquals(1, f.closes)
@@ -50,7 +50,7 @@ class ListeningMachineTest {
     fun aPauseAndItsReleaseEachChangeStateOnce() {
         val f = Fake()
         f.machine.requestStart("app")
-        f.machine.opened("app")
+        f.machine.opened(f.machine.currentGeneration, "app")
         f.machine.paused(true, "page")
         f.machine.paused(true, "page")
         assertEquals(ListenState.Paused, f.machine.current)
@@ -63,7 +63,7 @@ class ListeningMachineTest {
     fun aCaptureFollowsTheLoopAndEveryTransitionIsLoggedOnceWithItsReason() {
         val f = Fake()
         f.machine.requestStart("app")
-        f.machine.opened("app")
+        f.machine.opened(f.machine.currentGeneration, "app")
         f.machine.loop(capturing = true, reason = "recording")
         f.machine.loop(capturing = true, reason = "recording")
         f.machine.loop(capturing = false, reason = "listening")
@@ -84,5 +84,35 @@ class ListeningMachineTest {
         f.machine.requestStart("app")
         f.machine.requestStart("tap")
         assertTrue(f.logs.last().contains("start (tap) ignored"))
+    }
+
+    @Test
+    fun aStaleOpenIsNotCurrentAndCannotMarkTheMachineListening() {
+        val f = Fake()
+        f.machine.requestStart("app")
+        val first = f.machine.currentGeneration
+        f.machine.requestStop("reopen wake word")
+        f.machine.requestStart("wake word on")
+        val second = f.machine.currentGeneration
+        assertFalse(f.machine.isOpening(first))
+        assertTrue(f.machine.isOpening(second))
+        assertFalse(f.machine.opened(first))
+        assertEquals(ListenState.Starting, f.machine.current)
+        assertTrue(f.machine.opened(second))
+        assertEquals(ListenState.Listening, f.machine.current)
+    }
+
+    @Test
+    fun aWakeRequestWhileStartingDoesNothing() {
+        assertEquals(WakeAction.Nothing, wakeOnAction(ListenState.Starting, detectorLoaded = false, captureRunning = false))
+        assertEquals(WakeAction.Nothing, wakeOnAction(ListenState.Starting, detectorLoaded = false, captureRunning = true))
+    }
+
+    @Test
+    fun aWakeRequestReopensOnlyAListeningLoopWithoutADetector() {
+        assertEquals(WakeAction.Reopen, wakeOnAction(ListenState.Listening, detectorLoaded = false, captureRunning = false))
+        assertEquals(WakeAction.Defer, wakeOnAction(ListenState.Listening, detectorLoaded = false, captureRunning = true))
+        assertEquals(WakeAction.Nothing, wakeOnAction(ListenState.Listening, detectorLoaded = true, captureRunning = false))
+        assertEquals(WakeAction.Nothing, wakeOnAction(ListenState.Stopped, detectorLoaded = false, captureRunning = false))
     }
 }

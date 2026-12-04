@@ -85,10 +85,9 @@ class FrameCapture(
         owned = (owned + id).toList().takeLast(OWN_SESSIONS_KEPT).toSet()
     }
 
-    /** Opens the microphone. A second call while it is open is a no-op: one capture per instance, never two readers. */
+    /** Opens the microphone. A second open while any capture in the process is live is refused and logged: never a second reader, never a second AudioRecord. */
     @Synchronized
     fun start(onFrame: (ShortArray) -> Unit, onFailure: (String) -> Unit) {
-        if (isOpen) return
         this.onFrame = onFrame
         this.onFailure = onFailure
         open()
@@ -115,21 +114,30 @@ class FrameCapture(
     private fun open() {
         val frames = onFrame ?: return
         val failure = onFailure ?: return
-        var record: MicRecorder? = null
-        honoured = honouredSource(requested) { source -> opener(source)?.also { record = it } != null }
-        if (honoured != requested) log("Microphone source ${requested.name} is not available, using ${honoured.name}")
-        val opened = record ?: throw IOException("Could not open the microphone")
-        log("Microphone source ${honoured.name} (${honoured.label}), $SAMPLE_RATE Hz, PCM16 mono")
+        if (!live.compareAndSet(0, 1)) {
+            log("capture refused: already live")
+            throw IOException("capture refused: already live")
+        }
+        val opened: MicRecorder
         try {
-            opened.startRecording()
+            var record: MicRecorder? = null
+            honoured = honouredSource(requested) { source -> opener(source)?.also { record = it } != null }
+            if (honoured != requested) log("Microphone source ${requested.name} is not available, using ${honoured.name}")
+            opened = record ?: throw IOException("Could not open the microphone")
+            log("Microphone source ${honoured.name} (${honoured.label}), $SAMPLE_RATE Hz, PCM16 mono")
+            try {
+                opened.startRecording()
+            } catch (e: Exception) {
+                opened.release()
+                throw IOException(e.message ?: "Could not start the microphone")
+            }
         } catch (e: Exception) {
-            opened.release()
-            throw IOException(e.message ?: "Could not start the microphone")
+            live.decrementAndGet()
+            throw e
         }
         val mine = Session(started.incrementAndGet())
         own(opened.audioSessionId())
         session = mine
-        live.incrementAndGet()
         log("capture#${mine.number} start ${honoured.name}")
         thread = Thread({
             val frame = ShortArray(CAPTURE_SAMPLES)

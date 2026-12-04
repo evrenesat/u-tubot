@@ -1,3 +1,11 @@
+## 2026-12-04 (phone 0.3.12: one open at launch, a stale open creates nothing, UTB-779)
+
+- Cause (owner's `adb logcat -s UtubotVoice` on 0.3.12, XCover7): two captures at once. The launch sent ACTION_START twice (`PhoneViewModel.init` and the ON_RESUME of `MainActivity` both run `openListening` before `VoiceHub.serviceRunning` is set). The second `begin("app")` found the machine Starting and called `wakeOn()`; with no detector loaded yet that reopened, and `release()` did not cancel the in-flight `starting` open, so two loops and two captures ran.
+- Now: `ListeningMachine` numbers each open (generation); `opened(generation)` only marks the current one. `release()` cancels `starting`. `open()` creates the loop, detector and capture in one locked step after its last suspension, and only if it is still current. `wakeOn()` follows `wakeOnAction`: nothing while Starting, reopen only Listening without a detector. The app sends one start (`VoiceHub.startSent`). `FrameCapture.start` refuses a live second capture with `capture refused: already live`.
+- Selfcheck: `selfcheck OK` or `selfcheck FAIL` (warning) with live captures and loop instances.
+- Tests: `ListeningMachineTest` (stale open, wake while Starting, wake reopen rule), `FrameCaptureGuardTest` (second open refused, one AudioRecord). Gradle `:app:testDebugUnitTest :app:assembleDebug`: 270 pass.
+- Not verified here: the XCover7 (`captures: 1 live` after launch). Owner or coordinator checks the log.
+
 ## 2026-12-03 (phone 0.3.11: the microphone release loop, default off, UTB-776)
 
 - Cause (owner's `adb logcat -s UtubotVoice:V` on 0.3.11): the release watch (`OtherAppRecording`) counted every recording on the device as another app's, including our own `AudioRecord`. It paused our capture, the capture closed, the next look saw our capture reopened as "other", and so on every ~2.4 s (`capture#n start/stop`, `Paused -> Listening (released)`, `rms 0`).

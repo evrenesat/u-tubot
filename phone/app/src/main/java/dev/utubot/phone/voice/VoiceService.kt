@@ -60,7 +60,7 @@ class VoiceService : Service() {
     @Volatile private var reopenWhenIdle = false
     private val sessionJobs = mutableListOf<Job>()
     private val machine = ListeningMachine(
-        open = { reason -> starting = scope.launch { open(reason) } },
+        open = { reason, generation -> starting = scope.launch { open(reason, generation) } },
         close = { release() },
     )
 
@@ -112,13 +112,16 @@ class VoiceService : Service() {
             return
         }
         VoiceHub.serviceRunning = true
+        VoiceHub.startSent = false
         machine.requestStart(reason)
     }
 
-    private suspend fun open(reason: String) {
+    private suspend fun open(reason: String, generation: Int) {
+        fun current() = machine.isOpening(generation)
         VoiceHub.fail(null)
         val tapped = reason == "tap"
         val pairing = PairingStore(this).pairing.first()
+        if (!current()) return
         val server = pairing?.let { UtubotApi.parseBaseUrl(it.server) }
         if (pairing == null || server == null) {
             if (tapped) VoiceHub.fail("Pair this phone first.")
@@ -127,23 +130,14 @@ class VoiceService : Service() {
         }
         val store = VoiceSettingsStore(this)
         settings = store.settings.first()
+        if (!current()) return
         store.dropLegacyKey()
         if (!tapped && !settings.wakeWordEnabled) {
             shutdown()
             return
         }
-        session {
-            store.settings.collect {
-                settings = it
-                applyVoiceSettings(detector, it)
-            }
-        }
         val levels = WakeMeter()
-        VoiceHub.meter = levels
-        session {
-            store.settings.collect { releaseWatch(it.releaseMicForOtherApps) }
-        }
-        detector = if (settings.wakeWordConfigured) {
+        val loaded = if (settings.wakeWordConfigured) {
             runCatching { loadWakeDetector(this, settings.sensitivity) }
                 .onSuccess { Log.i(LOG_TAG, "Wake word \"${it.meta.phrase}\" ${it.meta.version} loaded, window ${it.meta.inputShape}") }
                 .onFailure {
@@ -155,13 +149,52 @@ class VoiceService : Service() {
         } else {
             null
         }
+        val mic = synchronized(this) {
+            if (!current()) {
+                loaded?.close()
+                return
+            }
+            startLocked(server, pairing.token, store, levels, loaded, reason, generation)
+        }
+        if (mic == null) {
+            shutdown()
+            return
+        }
+        if (!machine.opened(generation, reason)) return
+        if (mic.honoured != mic.requested) {
+            runCatching { store.saveMicSource(mic.honoured) }.onFailure { Log.w(LOG_TAG, "micSource not reset: ${it.message}") }
+        }
+    }
+
+    /** Everything an open creates, in one step with no suspension: [release] takes the same lock, so a stale open creates nothing. */
+    @Synchronized
+    private fun startLocked(
+        server: okhttp3.HttpUrl,
+        token: String,
+        store: VoiceSettingsStore,
+        levels: WakeMeter,
+        loaded: OpenWakeWordDetector?,
+        reason: String,
+        generation: Int,
+    ): FrameCapture? {
+        detector = loaded
+        VoiceHub.meter = levels
         VoiceHub.detector = detector
         applyVoiceSettings(detector, settings)
+        session {
+            store.settings.collect {
+                settings = it
+                applyVoiceSettings(detector, it)
+            }
+        }
+        session {
+            store.settings.collect { releaseWatch(it.releaseMicForOtherApps) }
+        }
         val speaker = TtsHolder.get(this)
         val cue = AndroidCue(this).also { this.cue = it }
         val voice = VoiceLoop(
             scope = scope,
-            api = UtubotApi(server, pairing.token),
+            api = UtubotApi(server, token),
             wake = detector,
             speaker = speaker,
             cue = cue,
@@ -198,24 +231,20 @@ class VoiceService : Service() {
         val countStore = PrefsWakeCountStore(this).also { counts = it }
         session { keepCounts(voice, countStore) }
         session { logLevels(levels) }
-        session { uploadCounts(countStore, UtubotApi(server, pairing.token)) }
+        session { uploadCounts(countStore, UtubotApi(server, token)) }
         val mic: FrameCapture
         try {
             mic = FrameCapture(settings.micSource).also { capture = it }
             mic.start({ frame -> if (!signalSeen && frame.any { it.toInt() != 0 }) signalSeen = true; levels.frame(frame); voice.onFrame(frame) }, { message -> VoiceHub.fail(message); shutdown() })
         } catch (e: Exception) {
             VoiceHub.fail(errorLine(e))
-            shutdown()
-            return
-        }
-        machine.opened(reason)
-        if (mic.honoured != mic.requested) {
-            runCatching { store.saveMicSource(mic.honoured) }.onFailure { Log.w(LOG_TAG, "micSource not reset: ${it.message}") }
+            return null
         }
         voice.start()
         if (VoiceHub.playback.playing()) voice.playbackStarted()
         releaseWatch(settings.releaseMicForOtherApps)
         session { selfCheck(mic) }
+        return mic
     }
 
     /** Starts or stops the microphone release for other apps; with the setting off no callback, control or pause exists. */
@@ -260,7 +289,9 @@ class VoiceService : Service() {
 
     private suspend fun selfCheck(mic: FrameCapture) {
         delay(SELF_CHECK_DELAY_MS)
-        Log.i(LOG_TAG, "selfcheck: captures live=${FrameCapture.liveCount()} pausesLast60s=${pauses.countSince(SELF_CHECK_WINDOW_MS)} rms>0=$signalSeen")
+        val live = FrameCapture.liveCount()
+        val line = "captures live=$live loops=${VoiceLoop.aliveCount()} pausesLast60s=${pauses.countSince(SELF_CHECK_WINDOW_MS)} rms>0=$signalSeen"
+        if (live == 1) Log.i(LOG_TAG, "selfcheck OK: $line") else Log.w(LOG_TAG, "selfcheck FAIL: $line")
     }
 
     /** Debug builds keep the audio before each trigger on the phone; release builds keep none. */
@@ -300,8 +331,12 @@ class VoiceService : Service() {
     /** A running service whose loop is not listening for the wake word (a tap started it, wake was off) reopens it; a capture defers that. */
     private fun wakeOn() {
         scope.launch {
-            if (!VoiceSettingsStore(this@VoiceService).settings.first().wakeWordEnabled || detector != null) return@launch
-            if (captureRunning()) reopenWhenIdle = true else reopen()
+            if (!VoiceSettingsStore(this@VoiceService).settings.first().wakeWordEnabled) return@launch
+            when (wakeOnAction(machine.current, detector != null, captureRunning())) {
+                WakeAction.Nothing -> Unit
+                WakeAction.Defer -> reopenWhenIdle = true
+                WakeAction.Reopen -> reopen()
+            }
         }
     }
 
@@ -332,6 +367,7 @@ class VoiceService : Service() {
         stopWhenIdle = false
         reopenWhenIdle = false
         VoiceHub.serviceRunning = false
+        VoiceHub.startSent = false
         VoiceHub.publish(VoiceStatus())
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -346,6 +382,8 @@ class VoiceService : Service() {
     /** Drops the loop, the microphone and the detector; the service keeps running (a reopen starts them again). */
     @Synchronized
     private fun release() {
+        starting?.cancel()
+        starting = null
         sessionJobs.forEach { it.cancel() }
         sessionJobs.clear()
         val old = loop
@@ -402,10 +440,10 @@ class VoiceService : Service() {
             Intent(context, VoiceService::class.java).setAction(action)
 
         /** Android 12 and later may refuse a microphone service started from the background; the wake word then waits for the next app open. */
-        fun start(context: Context) {
+        fun start(context: Context): Boolean =
             runCatching { ContextCompat.startForegroundService(context, intent(context, ACTION_START)) }
                 .onFailure { Log.w(LOG_TAG, "Wake word not started: ${it.message}") }
-        }
+                .isSuccess
 
         fun wakeOff(context: Context) {
             context.startService(intent(context, ACTION_WAKE_OFF))
