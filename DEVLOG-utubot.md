@@ -1,3 +1,12 @@
+## 2026-12-04 (phone: a quiet microphone is voiced by level, UTB-783)
+
+- Cause (owner's `adb logcat -s UtubotVoice` on the XCover7, 4 Dec): the XCover7 mic (VoiceRecognition) delivers speech at rms 85 to 170 per 80 ms frame. `PromptRecorder` counted a frame as voiced only above a fixed 500, so `voicedMs` was 0, `VoiceLoop.send()` dropped the recording as "nothing heard" and nothing was uploaded. The server transcribes the same quiet audio correctly.
+- Now: voicing is relative to the recording (`noiseFloor`: 20th percentile, at least 3; `voiceThreshold`: max(4 x floor, 40)). The sent PCM is scaled so the loudest second has rms 2000 (gain at most 30x, never below 1x). A dropped recording says the level and the threshold for 5 s. A blank transcript says "I didn't catch any words" and nothing is asked. Each recording logs one `UtubotVoice` line, then the speech time or error.
+- Test fixtures: `phone/app/src/test/resources/voice/` holds synthetic speech (`speech-capital-quiet.wav`, `speech-capital-normal.wav`), room tone (`room-noise.wav`) and the XCover7 frame rms list. No recording of a real person is committed.
+- Tests: `QuietMicrophoneTest` (the XCover7 sequence counts over 300 ms, the quiet clip is sent at rms >= 1500, the normal clip at unity gain, room noise is refused with its message, a blank transcript asks nothing, the wake pre-roll is kept, a noisy room keeps the speech, the floor and log line). `PromptRecorderTest` and `ExplicitCaptureTest` keep their rules. Existing loop tests feed a room-tone lead-in before speech, since a recording of speech only has no quiet floor.
+- Known limit: a recording whose first second is already loud (no quiet before the speech) takes its floor from that speech; the 20th percentile needs about a fifth of the frames to be quiet. The owner's replay on the XCover7 is the check for it.
+- Not verified here: the XCover7 itself and the notification text on a device.
+
 ## 2026-12-04 (phone 0.3.12: one open at launch, a stale open creates nothing, UTB-779)
 
 - Cause (owner's `adb logcat -s UtubotVoice` on 0.3.12, XCover7): two captures at once. The launch sent ACTION_START twice (`PhoneViewModel.init` and the ON_RESUME of `MainActivity` both run `openListening` before `VoiceHub.serviceRunning` is set). The second `begin("app")` found the machine Starting and called `wakeOn()`; with no detector loaded yet that reopened, and `release()` did not cancel the in-flight `starting` open, so two loops and two captures ran.

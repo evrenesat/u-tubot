@@ -275,3 +275,9 @@ test("the strip shows nothing but a line when nothing plays", () => {
     assert.deepEqual(stripContent(state), { kind: "none", title: "Nothing playing", line: "", icon: null, image: null });
   }
 });
+
+test("a voice turn says what it heard, and a blank one says it caught no words", async () => {
+  const { heardNotice, NO_WORDS_NOTICE } = await import("../../src/utubot/web/ui/js/phone/logic.js");
+  assert.equal(heardNotice("  what is the capital of France "), "Heard: what is the capital of France");
+  assert.equal(NO_WORDS_NOTICE, "I didn't catch any words");
+});

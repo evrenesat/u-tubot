@@ -1,3 +1,9 @@
+## 2026-12-04 (UTB-783: a quiet microphone is voiced, normalised and never silent)
+
+- No Python changed. The phone voice path is in `DEVLOG-utubot.md` (same date): adaptive voicing, normalised speech, and the "I didn't hear words" / "I didn't catch any words" messages.
+- The phone page: a voice turn with no words asks nothing and shows "I didn't catch any words" (`NO_WORDS_NOTICE`); a voice turn shows "Heard: <text>" (`heardNotice`) for 5 s before its answer. Notices stay 5 s (`NOTICE_MS`).
+- Checks: `node --test tests/js/*.mjs` (134 pass), `uv run ruff check`, `uv run ruff format --check`, `uv run pytest -q` (2624 passed).
+
 ## 2026-12-04 (phone 0.3.12: one open at launch, UTB-779)
 
 - No backend Python changed. The phone's voice service fix is in `DEVLOG-utubot.md` (same date): one start at launch, a stale open creates nothing, `FrameCapture` refuses a second live capture, selfcheck OK or FAIL.
