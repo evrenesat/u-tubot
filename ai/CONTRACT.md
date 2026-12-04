@@ -1624,8 +1624,16 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
     `-protocol_whitelist http,tcp -format_whitelist mov,matroska,mpegts,avi`, so it can open nothing but the proxy. The JPEG is capped at
     `[screens] frame_max_bytes` (8 MiB). The frame is cached per film (its `film.id`, or the address when the id is missing, so a
     re-signed address of the same film shares it) and 5 s bucket. One frame is given up after `frame_total_timeout_s` (180 s).
+    Every request the proxy makes to the film host carries browser headers (`User-Agent` as the research fetches, `Accept: */*`,
+    `Accept-Language`) and the `Range` ffmpeg asked for; the TV's own headers and no cookie are never forwarded (`browser_headers.py`).
+    When the origin's answer is not the expected one, the grab records one reason code on the frame error (`FrameUnavailable.reason`),
+    logged once per grab with the host name only (never a path or an address):
+    `origin_403` (the host answered 403), `origin_not_range` (200 to a range request), `origin_timeout` (the host did not answer
+    in time), `origin_refused_host` (the address was refused by the host rule or the public-address rule, or the connection failed),
+    `not_media` (a playlist or a non-media content type).
     A seek that fails, a missing ffmpeg, a refused origin or a frame over the cap: 404 `the frame could not be grabbed`; the research
-    vision step then says `The picture of the film could not be taken` for a film (see below) and `No picture of the screen is available` otherwise.
+    vision step then says `The picture of the film could not be taken (the film host refused the request)` when a reason code is known
+    and `The picture of the film could not be taken` otherwise, for a film (see below) and `No picture of the screen is available` otherwise.
   - any other screen with a `focused.video_id`: that card's YouTube thumbnail.
   - anything else, or a frame that cannot be grabbed: 404 with a fixed reason. Offline: 404.
   Frames are cached by source and position bucket, least recently used first, in at most `frame_cache_mb` (64) MB; a hit runs no
