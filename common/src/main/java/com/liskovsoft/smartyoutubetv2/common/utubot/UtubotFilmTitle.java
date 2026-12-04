@@ -9,13 +9,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * What the player shows for a film or an episode: the title from the catalogue ("The Long Voyage (2021)", "Farscape - S01E02 - Back and
+ * What the player shows for a film or an episode: the title from the catalogue ("The Long Voyage (2021)", "Farscape · S01E02 · Back and
  * Back and Back to the Future") and a second line of short format chips ("1080p - DTS-HD 5.1 - 11 GB"), never the release's file name.
  *
  * <p>The file name is read (episode code, year, quality) only as a fallback, when the catalogue gave no title, no episode or no year.
  */
 public final class UtubotFilmTitle {
-    public static final String SEPARATOR = " — ";
     public static final String CHIP_SEPARATOR = " · ";
     private static final long KIB = 1024;
     private static final long GIB = KIB * KIB * KIB;
@@ -110,8 +109,8 @@ public final class UtubotFilmTitle {
     }
 
     /**
-     * The title line: from the catalogue when it has the name, else from the file name. A film is "Name (Year)", an episode "Name - S01E02 -
-     * Episode title" (the code alone when the catalogue has no title for it).
+     * The title line: from the catalogue when it has the name, else from the file name. A film is "Name (Year)", an episode "Name · S01E02 ·
+     * Episode title" (see {@link EpisodeTitle}).
      */
     public static String title(UtubotFilmPlay film) {
         Parsed parsed = film.name.isEmpty() || film.isSeries() && film.season <= 0 ? parse(film.streamName) : null;
@@ -125,9 +124,7 @@ public final class UtubotFilmTitle {
                 return name;
             }
 
-            String result = name + SEPARATOR + String.format(Locale.US, "S%02dE%02d", season, episode);
-
-            return film.episodeTitle().isEmpty() ? result : result + SEPARATOR + film.episodeTitle();
+            return EpisodeTitle.format(name, season, episode, EpisodeTitle.resolve(film.episodeTitle(), film.streamName, season, episode));
         }
 
         String year = !film.year().isEmpty() ? film.year() : parse(film.streamName).year;

@@ -355,6 +355,34 @@ public class UtubotClient {
         return send(authorized(url), timeoutMs);
     }
 
+    /** The name of one episode from the server (the meta add-on or its cache); "" when neither has one */
+    public String filmEpisodeTitle(String imdb, int season, int episode, int timeoutMs) throws IOException {
+        HttpUrl.Builder url = urlBuilder("/films/episode-title")
+                .addQueryParameter("imdb", imdb)
+                .addQueryParameter("season", String.valueOf(season))
+                .addQueryParameter("episode", String.valueOf(episode));
+        String body = send(authorized(url), timeoutMs);
+
+        try {
+            return new JSONObject(body).optString("name", "");
+        } catch (JSONException e) {
+            throw new IOException("The episode title answer is not readable");
+        }
+    }
+
+    /** Keeps a name this TV found for an episode on the server, so the next viewer gets it without a lookup */
+    public void rememberFilmEpisodeTitle(String imdb, int season, int episode, String name, int timeoutMs) throws IOException {
+        JSONObject body = new JSONObject();
+
+        try {
+            body.put("imdb", imdb).put("season", season).put("episode", episode).put("name", name);
+        } catch (JSONException e) {
+            throw new IOException(e);
+        }
+
+        send(authorized(urlBuilder("/films/episode-title")).post(RequestBody.create(body.toString(), JSON)), timeoutMs);
+    }
+
     private static void addFilmSubtitleFacts(HttpUrl.Builder url, UtubotFilmPlay film) {
         url.addQueryParameter("source_key", film.sourceKey());
         url.addQueryParameter("file_name", film.streamName);
