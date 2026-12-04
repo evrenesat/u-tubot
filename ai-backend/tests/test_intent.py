@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_research import GOOD, World
+from tests.test_research import GOOD, World, finished
 from tests.test_screens import PLAYER, tv
 from tests.wa_helpers import VIDEO, captions, cfg, stage, talk  # noqa: F401
 from utubot import intentgate
@@ -284,3 +284,27 @@ async def test_the_judge_prompt_gives_eight_examples_of_each_kind(env, judge, re
     system = judge.calls[0][0]["content"]
     assert system.count('\n- "') == 16
     assert "Clear (8 examples)" in system and "Unclear (8 examples)" in system
+
+
+async def test_a_blank_voice_turn_is_refused_before_the_gate_and_creates_nothing(
+    env, judge, research_world
+):
+    for blank in ["", "   ", "\n\t"]:
+        res = await voice(env, blank)
+        assert res.status_code == 400 and res.json() == {"error": "no question"}
+    assert judge.calls == [] and tasks(env) == 0
+    assert research_world.calls == [] and research_world.speech == []
+
+
+async def test_a_blank_typed_question_is_refused_unless_default_question_is_set(
+    env, judge, research_world
+):
+    res = await env.client.post("/v1/me/research", json={"question": " ", "mode": "auto"})
+    assert res.status_code == 400 and res.json() == {"error": "no question"}
+    assert tasks(env) == 0
+    ok = await env.client.post(
+        "/v1/me/research", json={"question": "", "default_question": True, "mode": "auto"}
+    )
+    assert ok.status_code == 202
+    view = await finished(env, ok.json()["id"])
+    assert view["question"] == "What am I seeing?"

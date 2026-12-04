@@ -5,7 +5,7 @@ import { ApiError, api, session } from "../api.js";
 import { clear, h, icon, mount } from "../dom.js";
 import { createOnsetTracker } from "./onset.js";
 import { hasVoice, playback, speak, spoke, stopSpeaking } from "./bridge.js";
-import { addHeld, dismissHeld, heldSpeechPlan, isHeld } from "./logic.js";
+import { addHeld, dismissHeld, heldSpeechPlan, ignoredNotice, isHeld } from "./logic.js";
 import { heldCards } from "./held.js";
 import {
   DEPTHS,
@@ -61,7 +61,7 @@ function bar(share, thin) {
 
 // `canPlay` says whether the phone may make a sound now (false while the user records or waits for the transcript).
 // `voiceControls` gives the page's mic (the same turn logic as the ask bar); the ask bar is hidden in this view.
-export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => true, voiceControls = () => null }) {
+export function createWatchAlong({ getTv, toast, notice = toast, back, changed, canPlay = () => true, voiceControls = () => null }) {
   const state = {
     entered: false,
     enabled: false,
@@ -373,7 +373,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
     askField.value = "";
     const reply = await guarded(() => api(WATCH_API + "/ask", { method: "POST", body: { text: value, source: text === undefined ? "text" : "voice", ...onset } }));
     if (isHeld(reply)) {
-      holdAsk(value);
+      holdAsk(value, reply.reason);
       return;
     }
     if (reply && reply.command) {
@@ -383,8 +383,9 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
   }
 
   // A voice question the intent gate held: a card here, nothing spoken, the view stays where it is.
-  function holdAsk(text) {
+  function holdAsk(text, reason) {
     state.held = addHeld(state.held, text, Date.now());
+    notice(ignoredNotice(text, reason));
     render();
   }
 

@@ -9,7 +9,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, addHeld, answerTitle, dismissHeld, docHash, isHeld, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions } from "./logic.js";
+import { ACCURATE, BLANK_NOTICE, DEFAULT_QUESTION, HOLD_MAX_MS, NOTICE_MS, QUICK, addHeld, answerTitle, dismissHeld, docHash, ignoredNotice, isHeld, micAction, noticeOf, turnCheck, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -44,6 +44,8 @@ const app = {
   inApp: false,
   features: {},
   held: [],
+  notice: null,
+  spoken: null,
 };
 
 const SPEECH_POLL_MS = 1_000;
@@ -54,7 +56,7 @@ playback.track(audio, "answer");
 const onsets = createOnsetTracker();
 playback.listen(() => refreshVoice());
 let duck = 1;
-const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
+const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), notice: (message) => showNotice(message), back: () => home(), changed: () => renderStrip() });
 const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -175,9 +177,28 @@ async function screenLoop() {
 
 // `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
 // A voice question the intent gate held: a quiet card on the home view, nothing spoken and no navigation.
-function holdQuestion(text) {
+function holdQuestion(text, reason) {
   app.held = addHeld(app.held, text, Date.now());
+  showNotice(ignoredNotice(text, reason));
   if (app.route.view === "home" && !app.current) renderStage();
+}
+
+// The chip for input the page ignored or could not use: visible for NOTICE_MS, then gone.
+function showNotice(text) {
+  app.notice = noticeOf(text, Date.now());
+  const mine = app.notice;
+  let el = document.getElementById("notice");
+  if (!el) {
+    el = h("div", { id: "notice", class: "toast", role: "status" });
+    document.body.appendChild(el);
+  }
+  el.textContent = mine.text;
+  el.classList.add("show");
+  setTimeout(() => {
+    if (app.notice !== mine) return;
+    app.notice = null;
+    el.classList.remove("show");
+  }, NOTICE_MS);
 }
 
 function askAnyway(card) {
@@ -190,9 +211,15 @@ function dismissHeldCard(card) {
   renderStage();
 }
 
-async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null, force = false } = {}) {
+async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null, force = false, defaultQuestion = false } = {}) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
+  const check = turnCheck(text, { fromVoice, defaultQuestion, spoken: app.spoken, now: Date.now() });
+  if (check.action !== "send") {
+    onsets.take({ fromVoice, meta });
+    showNotice(check.action === "blank" ? BLANK_NOTICE : ignoredNotice(text, check.reason));
+    return;
+  }
   const onset = snapshotOf ? {} : fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {};
   if (app.route.view === "watch" && along.active()) {
     along.ask(text, onset);
@@ -206,9 +233,9 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   }
   let accepted;
   try {
-    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, source: fromVoice ? "voice" : "text", force: force || undefined, ...onset } });
+    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, source: fromVoice ? "voice" : "text", force: force || undefined, default_question: defaultQuestion || undefined, ...onset } });
     if (isHeld(accepted)) {
-      holdQuestion(text);
+      holdQuestion(text, accepted.reason);
       return;
     }
   } catch (err) {
@@ -251,7 +278,10 @@ async function watch(id, speakWhenDone, openWhenDone = false, startAfter = 0) {
     Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, about: view.about, created_at: view.created_at, speech: view.speech, session_id: view.session_id, parent_id: view.parent_id });
     renderStage();
     if (view.status === "done" || view.status === "failed") {
-      if (view.status === "done" && speakWhenDone && view.answer) speakAnswer(id, view.answer.spoken, view.speech);
+      if (view.status === "done" && speakWhenDone && view.answer) {
+        app.spoken = { text: view.answer.spoken, at: Date.now() };
+        speakAnswer(id, view.answer.spoken, view.speech);
+      }
       loadHistory();
       if (view.status === "done" && openWhenDone && app.route.view === "home") openDocument(id);
       return;
@@ -748,14 +778,14 @@ let askControls = null;
 let watchControls = null;
 
 // `fromField` is a question typed in the ask field: its text, mark and field go; a chip leaves a draft in the field alone.
-function submit(text, fromVoice = false, fromField = false) {
+function submit(text, fromVoice = false, fromField = false, defaultQuestion = false) {
   const value = String(text || "").trim();
   const typedOnset = fromField ? onsets.take({ fromVoice: false }) : null;
   if (fromField) {
     input.value = "";
     autosize();
   }
-  ask(value, modeToSend(app.toggle, value), fromVoice, null, null, { typedOnset });
+  ask(value, modeToSend(app.toggle, value), fromVoice, null, null, { typedOnset, defaultQuestion });
 }
 
 function autosize() {
@@ -768,7 +798,7 @@ function autosize() {
 function renderChips() {
   if (!chipRow) return;
   const list = suggestions(app.tv && app.tv.state);
-  mount(chipRow, list.map((text) => h("button", { class: "chip-btn", type: "button", onclick: () => submit(text) }, text)));
+  mount(chipRow, list.map((text) => h("button", { class: "chip-btn", type: "button", onclick: () => submit(text, false, false, text === DEFAULT_QUESTION) }, text)));
 }
 
 function setToggle(mode) {

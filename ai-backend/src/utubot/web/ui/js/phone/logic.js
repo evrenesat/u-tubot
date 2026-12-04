@@ -285,3 +285,48 @@ export function dismissHeld(list, id) {
 export function isHeld(reply) {
   return Boolean(reply && reply.held === true);
 }
+
+// Input the page ignored (a held reason from the server, or the page's own voice): a chip that stays NOTICE_MS, never silence.
+export const NOTICE_MS = 6_000;
+export const OWN_VOICE_MS = 120_000;
+export const BLANK_NOTICE = "I didn't catch any words";
+const IGNORED_REASON = {
+  filler: "sounds like background noise",
+  "judge-unclear": "not a question",
+  short: "not a question",
+  empty: "empty",
+  wake: "empty",
+  "own-voice": "my own voice",
+};
+
+export function ignoredNotice(text, code) {
+  return `Heard "${String(text || "").trim()}" and ignored it (${IGNORED_REASON[code] || "not a question"})`;
+}
+
+export function normalizeSpeech(text) {
+  return String(text || "").toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+// The page's own spoken answer, heard back as a turn: the words are inside what it said, recently.
+export function isOwnVoice(heard, spoken, now) {
+  if (!spoken || now - spoken.at > OWN_VOICE_MS) return false;
+  const words = normalizeSpeech(heard);
+  return words.split(" ").length >= 2 && normalizeSpeech(spoken.text).includes(words);
+}
+
+// What the page does with a question before it asks: "blank" (nothing sent, the chip says so), "own-voice" (the page's own
+// answer heard back: nothing sent), or "send". Only a chip asks for the default question, and it sends that text.
+export function turnCheck(text, { fromVoice = false, defaultQuestion = false, spoken = null, now = 0 } = {}) {
+  const value = String(text || "").trim();
+  if (!value && !defaultQuestion) return { action: "blank", reason: "empty" };
+  if (fromVoice && isOwnVoice(value, spoken, now)) return { action: "ignored", reason: "own-voice" };
+  return { action: "send", reason: null };
+}
+
+export function noticeOf(text, now) {
+  return { text: String(text || ""), until: now + NOTICE_MS };
+}
+
+export function visibleNotice(notice, now) {
+  return notice && now < notice.until ? notice.text : null;
+}
