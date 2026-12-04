@@ -4,6 +4,15 @@ export const QUICK = "quick";
 export const ACCURATE = "accurate";
 export const AUTO = "auto";
 export const DEFAULT_QUESTION = "What am I seeing?";
+// Shown when the server understood no words in a voice turn; such a turn asks nothing.
+export const NO_WORDS_NOTICE = "I didn't catch any words";
+// What the voice turn understood, shown before its answer arrives.
+export function heardNotice(text) {
+  return `Heard: ${String(text || "").trim()}`;
+}
+// How much of a spoken answer is read aloud: off, short (the direct answer), medium (the answer and the key facts), full (all of it).
+export const SPOKEN_DETAILS = ["off", "short", "medium", "full"];
+export const DEFAULT_SPOKEN_DETAIL = "medium";
 
 // The same cues as the backend (`research.detect_mode`); the backend is the judge, this only decides which toggle
 // value to send so a typed cue wins over the toggle. Several-word cues count anywhere; a bare word only at the start
@@ -32,6 +41,20 @@ export function hasSpeedCue(text) {
 export function modeToSend(toggle, text) {
   if (hasSpeedCue(text)) return AUTO;
   return toggle === QUICK ? QUICK : AUTO;
+}
+
+// The level the shell or the stored setting names; anything else is the default.
+export function spokenDetailOf(value) {
+  return SPOKEN_DETAILS.includes(value) ? value : DEFAULT_SPOKEN_DETAIL;
+}
+
+export function speaksAnswers(level) {
+  return spokenDetailOf(level) !== "off";
+}
+
+// The body of `POST /v1/me/research`: the spoken-answer level goes with every question.
+export function askBody(question, mode, spokenDetail, extra = {}) {
+  return { question, mode, spoken_detail: spokenDetailOf(spokenDetail), ...extra };
 }
 
 export function clock(seconds) {
@@ -211,8 +234,9 @@ export const HOLD_MAX_MS = 30_000;
 export const VOICE_VIEWS = {
   idle: { label: "Tap the mic to ask", icon: "mic", disabled: false, cancel: false },
   wake: { label: "Say R2T4 or tap the mic", icon: "mic", disabled: false, cancel: false },
-  recording: { label: "Listening… tap to send", icon: "stop", disabled: false, cancel: true },
-  transcribing: { label: "Got it, transcribing…", icon: "spinner", disabled: true, cancel: false },
+  recording: { label: "Listening. Tap to send.", icon: "stop", disabled: false, cancel: true },
+  draft: { label: "The recording hit its limit. Tap to send.", icon: "chevron", disabled: false, cancel: true },
+  transcribing: { label: "Understanding...", icon: "spinner", disabled: true, cancel: false },
   thinking: { label: "Thinking…", icon: "mic", disabled: false, cancel: false },
   speaking: { label: "Speaking… tap to stop", icon: "stop", disabled: false, cancel: false },
   error: { label: "Voice error", icon: "mic", disabled: false, cancel: false },
@@ -230,6 +254,7 @@ export function wakeLabel(phrase) {
 export function turnView({ native = "idle", playing = false, thinking = false, playbackAware = true } = {}) {
   if (native === "error") return "error";
   if (native === "recording") return "recording";
+  if (native === "draft") return "draft";
   if (native === "transcribing" || native === "asking") return "transcribing";
   if (playing || native === "speaking") return "speaking";
   if (thinking) return "thinking";
@@ -238,7 +263,7 @@ export function turnView({ native = "idle", playing = false, thinking = false, p
 
 // What the mic button does in a view. `interrupt` stops all playback first, then asks the shell to record.
 export function micAction(view) {
-  if (view === "recording") return "send";
+  if (view === "recording" || view === "draft") return "send";
   if (view === "speaking") return "interrupt";
   if (view === "transcribing") return "none";
   return "start";
@@ -246,13 +271,22 @@ export function micAction(view) {
 
 // While the user records or waits for the transcript, nothing of ours may play.
 export function userHasTurn(view) {
-  return view === "recording" || view === "transcribing";
+  return view === "recording" || view === "draft" || view === "transcribing";
 }
 
+// The running time of a recording as mm:ss (a recording can run for the whole cap).
 export function recordingText(elapsedS) {
   const s = Math.max(0, Math.floor(Number(elapsedS) || 0));
-  return `${s}s`;
+  const minutes = Math.floor(s / 60);
+  return `${String(minutes).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
+
+// What a wake-started recording shows under its timer: the wake phrase ends it too, as well as a tap.
+export function wakeStopText(phrase) {
+  const text = typeof phrase === "string" ? phrase.trim() : "";
+  return text ? `Say ${text} again or tap to send` : "Say the wake phrase again or tap to send";
+}
+
 
 // A level from 0 to 1 as a count of lit meter bars.
 export function meterBars(level, bars = 5) {
@@ -286,10 +320,10 @@ export function isHeld(reply) {
   return Boolean(reply && reply.held === true);
 }
 
-// Input the page ignored (a held reason from the server, or the page's own voice): a chip that stays NOTICE_MS, never silence.
+// Input the page ignored (a held reason from the server, or the page's own voice): a notice that stays NOTICE_MS, never silence.
 export const NOTICE_MS = 6_000;
 export const OWN_VOICE_MS = 120_000;
-export const BLANK_NOTICE = "I didn't catch any words";
+export const BLANK_NOTICE = NO_WORDS_NOTICE;
 const IGNORED_REASON = {
   filler: "sounds like background noise",
   "judge-unclear": "not a question",
@@ -321,12 +355,4 @@ export function turnCheck(text, { fromVoice = false, defaultQuestion = false, sp
   if (!value && !defaultQuestion) return { action: "blank", reason: "empty" };
   if (fromVoice && isOwnVoice(value, spoken, now)) return { action: "ignored", reason: "own-voice" };
   return { action: "send", reason: null };
-}
-
-export function noticeOf(text, now) {
-  return { text: String(text || ""), until: now + NOTICE_MS };
-}
-
-export function visibleNotice(notice, now) {
-  return notice && now < notice.until ? notice.text : null;
 }
