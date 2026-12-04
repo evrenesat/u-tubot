@@ -219,6 +219,28 @@ test("sources are a numbered list with initials, and the gallery skips what the 
   assert.deepEqual(inlineImages("x ![c](" + p("z") + ") y"), [p("z")]);
 });
 
+test("the spoken-answer level is off, short, medium or full, medium by default, and goes with every question", async () => {
+  const { SPOKEN_DETAILS, askBody, speaksAnswers, spokenDetailOf } = await import("../../src/utubot/web/ui/js/phone/logic.js");
+  assert.deepEqual(SPOKEN_DETAILS, ["off", "short", "medium", "full"]);
+  assert.equal(spokenDetailOf("full"), "full");
+  assert.equal(spokenDetailOf("loud"), "medium");
+  assert.equal(spokenDetailOf(undefined), "medium");
+  assert.equal(speaksAnswers("off"), false);
+  assert.equal(speaksAnswers("short"), true);
+  assert.deepEqual(askBody("who?", "auto", "short", { device: "d1" }), { question: "who?", mode: "auto", spoken_detail: "short", device: "d1" });
+  assert.equal(askBody("who?", "auto", "nonsense").spoken_detail, "medium");
+});
+
+test("the shell's spoken-answer level reaches the page and an unknown value falls back to medium", () => {
+  const seen = [];
+  const api = install({ ask: () => {}, spokenDetail: (level) => seen.push(level) });
+  api.ready();
+  globalThis.window.utubotPhone.setSpokenDetail("off");
+  globalThis.window.utubotPhone.setSpokenDetail("bogus");
+  assert.deepEqual(seen, ["off", "medium"]);
+  assert.equal(api.spokenDetail, "medium");
+});
+
 test("the answer title is the document title, else the question, never the screen", () => {
   assert.equal(answerTitle("who plays him", { document: { title: "Blade Runner 2099 cast" } }), "Blade Runner 2099 cast");
   assert.equal(answerTitle("I'm just testing", { spoken: "I hear you.", blocks: [] }), "I'm just testing");
@@ -252,4 +274,10 @@ test("the strip shows nothing but a line when nothing plays", () => {
   for (const state of [null, undefined, { screen: "away" }]) {
     assert.deepEqual(stripContent(state), { kind: "none", title: "Nothing playing", line: "", icon: null, image: null });
   }
+});
+
+test("a voice turn says what it heard, and a blank one says it caught no words", async () => {
+  const { heardNotice, NO_WORDS_NOTICE } = await import("../../src/utubot/web/ui/js/phone/logic.js");
+  assert.equal(heardNotice("  what is the capital of France "), "Heard: what is the capital of France");
+  assert.equal(NO_WORDS_NOTICE, "I didn't catch any words");
 });

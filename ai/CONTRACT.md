@@ -1595,6 +1595,24 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   line's first reading starts from the last tick (the window is not the whole session). The log line reads the live gain of the detector.
 - Clients: phone only (the TV has no wake word, the extension has no microphone loop); not an AI feature of either.
 
+### Prompt timeout and spoken-answer level (addendum, 2026-12-03, UTB-760)
+
+- Phone app only (the TV has no microphone; the extension has no phone app): not an AI feature of either.
+- Prompt timeout: `VoiceSettings.promptTimeoutS`, 0 to 300 s, default 0 = off (the recording ends only by a tap, the wake phrase
+  again, a cancel or the cap). Stored as `prompt_timeout_s`; a stored 15 (the old default) is read as not set until the setting is
+  saved once (`prompt_timeout_set`), so existing installs get off. A value above 0 ends a tap-started recording as if tapped
+  (`EndReason.TIMEOUT`) and a wake-started one as a draft the page sends or cancels. The cap `max_record_s` (240 s, the upload
+  limit) wins when smaller. The green timer shows `mm:ss / mm:ss` (elapsed / limit) while a timeout is on. Settings: a slider with
+  "Off" at 0 and "<n> s" otherwise, help "Stop and send after this many seconds of recording. Off means you stop it yourself."
+- Spoken answers: `spoken_detail` (`off`, `short`, `medium`, `full`; default `medium`), replacing the `read_aloud` switch. Migrated
+  from `read_aloud` (true = medium, false = off) when `spoken_detail` is not stored. Settings shows the selector with one-line
+  explanations: Short the direct answer, Medium the answer and the key facts, Full the whole answer.
+- Wire: the phone page sends `spoken_detail` in every `POST /v1/me/research` body next to `question` and `mode`. The shell gives the
+  level to the page with `window.utubotPhone.setSpokenDetail(level)` (on load and on change). The page speaks nothing when it is
+  `off`, and the phone's own text-to-speech fallback is silent too. The server parameter is read by UTB-761; older servers ignore it.
+- Tests: `phone/app/src/test/.../voice/PromptTimeoutTest.kt` (clamp, label, migration, read_aloud mapping), `PromptRecorderTest`
+  and `VoiceLoopTest` (timeout for tap and wake starts, 0 never ends, cap wins), `ai-backend/tests/js/phone.test.mjs` (level values, body, bridge).
+
 ### Screen state, frame and asks (addendum, 2026-12-01, issue 425 part A)
 
 What the owner's TV shows, a picture of it and questions about it. Settings in `[screens]` (`docs/server.md`). Built in
@@ -1819,9 +1837,12 @@ All routes take a user token or browser session (a state-changing call from a se
 
 ### Phone push to talk: turns and playback (addendum, 2026-12-02)
 
-- The mic is turn-based. Page views (label, mic look): `idle` "Tap the mic to ask"; `wake` (wake word on, the only ambient state) "Say R2T4 or tap the
-  mic"; `recording` "Listening... tap to send" with seconds, a level meter and a cancel control; `transcribing` "Got it, transcribing..." (mic disabled);
-  `thinking` "Thinking..." (page side, while the answer runs); `speaking` "Speaking... tap to stop". Priority: recording, transcribing, speaking, thinking, wake, idle.
+- The mic is turn-based. Page views (label, mic look): `idle` neutral mic "Tap the mic to ask"; `wake` (wake word on, the only ambient state) "Say R2T4 or tap the
+   mic"; `recording` the mic turns green with a live level ring, a red stop square inside, a running timer (mm:ss) and the caption "Listening. Tap to send.", with a small
+   separate Cancel control; after the second tap `transcribing` "Understanding..." (a spinner, mic disabled) until the transcript arrives; `draft` "The recording hit its
+   limit. Tap to send." (a wake recording that reached the cap, sent by a tap or discarded by Cancel); `thinking` "Thinking..." (page side, while the answer runs);
+   `speaking` "Speaking... tap to stop". Priority: recording, draft, transcribing, speaking, thinking, wake, idle. The state names the shell sends (`voiceState` in bridge.js)
+   are these views; the page maps them, no second channel is invented.
 - Shell to page (all optional): `window.utubotPhone.setVoiceState(...)` as above, where `listening` now means only "wake word active" (without one the shell
   rests in `idle`); `setVoiceLevel(level 0..1, elapsedS)` while recording; `stopPlayback()`.
 - Page to shell (feature-detected, an older shell keeps working): `UtubotNative.playbackStarted()` and `playbackEnded()` bracket every sound the page
@@ -1834,6 +1855,34 @@ All routes take a user token or browser session (a state-changing call from a se
   shell that has `playbackStarted` (an older shell says `listening` without a wake word). The watch-along view has the same mic and label.
 - The page never starts a sound while the user records or waits for the transcript: an answer's voice or a watch-along remark that becomes ready is held
   and played after the turn; after 30 s of waiting it stays text only.
+- Microphone release (addendum, 2026-12-02, UTB-715): `UtubotNative.micPause()` is called when a text input or textarea gains focus and
+  `UtubotNative.micResume()` 1 s after it loses focus (both feature-detected, no-ops without the shell; a page keeps one pending resume at a time).
+  The shell releases the microphone while any reason holds: the page (reason `page`) or another app recording (`AudioManager` recording callback, reason
+  `other-app`; a silenced recording of ours counts as taken). The voice loop goes to `idle` while paused; after the other app stops recording the
+  shell waits 2 s and reopens the microphone, retrying with back-off 2 s, 4 s, ... up to 30 s while it is still busy. The shell also drops the page's
+  reason when the WebView is disposed or a new page starts (a reload leaves no blur). Clients: the browser extension has no phone app or microphone (`n/a`).
+- Explicit recording (UTB-740). Every user-started recording (a mic tap, a wake word, or a follow-up) runs until the user ends it: nothing ends it on silence, so a
+  thinking pause never cuts a sentence. `PromptRecorder` counts samples, not time, so it needs no clock and has no energy gate and no `NO_SPEECH_TIMEOUT` end; energy
+  feeds only the level ring and the voiced count. It ends on a second tap (`USER_DONE`), a Cancel (`USER_CANCEL`, discards), the wake phrase said again
+  (`WAKE_STOP`, the last 1.5 s are trimmed so the phrase is not sent), or the cap. A wake-started recording ignores the wake word for the first 3 s (the start phrase
+  itself); a tap-started recording ignores the wake word entirely. The cap is the phone's Settings setting `max_record_s` (default 240 s): 240 s of 16 kHz mono is about
+  7.7 MB, under the server's 8 MiB WAV upload cap (`[speech] max_upload_bytes`). At the cap a tap-started recording is sent as if tapped, a wake-started one is kept as a `draft` the page sends (tap) or discards (Cancel). The old
+  silence-based stop is gone and no setting adds it.
+- Empty audio is refused, not sent. When a recording ends and its voiced frames are under a minimum, the page shows "I didn't hear anything" and does not call the speech
+  route; this text is never spoken aloud. No status or error text anywhere in the page or shell is passed to `speak` — only the final answer (and a watch-along remark) is.
+  Clients: phone only (the browser extension has no microphone loop); not an AI feature of either.
+
+### Phone listening starts by itself (addendum, 2026-12-03, UTB-759)
+
+- The phone listens for the wake word as soon as the app opens (after pairing, with the wake word on and the microphone granted), and again when the app
+  returns to the foreground. `ListeningLauncher.shouldStart(paired, wakeEnabled, micGranted, alreadyRunning)` decides; a second start is ignored. A missing
+  microphone permission is requested at the first open; a denial leaves the wake word off until the next app open (no restart loop).
+- Settings: turning the wake word on starts listening at once, off stops it (after a capture the user started, once that capture ends). The home screen
+  label follows the service state (`Listening` = "Say <phrase> or tap the mic"), never the last tap.
+- A tap never changes the wake state: it starts a capture directly; when the capture ends or is cancelled the loop returns to Listening.
+- The service is sticky, and `onTaskRemoved` restarts it when the wake word is on. There is no boot receiver: Android 14 forbids a microphone service started
+  from boot or the background, so the Settings help reads "The wake word listens while the app is running. Open the app once after a restart."
+- Clients: phone only (the TV has no microphone loop; the extension has no phone app); not an AI feature of either.
 
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
 
@@ -2082,3 +2131,18 @@ columns nullable: a fresh override has no `from`, a reset has no `to`).
 
 Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
 `Referrer-Policy: no-referrer`; `/v1/*` answers are `Cache-Control: no-store`.
+
+## Phone microphone (addendum, UTB-773)
+
+- One capture per phone: the voice service owns the microphone through `ListeningMachine` (Stopped, Starting, Listening, Capturing, Paused). The app launch, the mic tap, the Settings toggle and the release of a pause are requests to it; a request while the microphone is open is refused and logged, never a second capture.
+- Logs (`UtubotVoice`): each transition once with its reason (`listen: A -> B (reason)`), each capture `capture#n start|stop reason`, and the live count every 5 s next to the wake levels line.
+- Explicit capture: no noise floor and no voice gate while recording; a tap starts it at the tap, a wake word starts it with the audio from 1.5 s before the hit (the 3 s pre-roll minus the phrase tail). Only the wake phrase's own audio is dropped.
+- Microphone release for other apps is OFF by default (setting `release_mic_for_other_apps`, Settings: "Release the microphone when another app records", help "Needed for keyboard dictation. Off by default."). With it off no `AudioRecordingCallback`, no control, no pause and no log line of the release exists; the page's `micPause` is ignored.
+- With it on (UTB-776): a recording counts as another app's only when its `clientAudioSessionId` is not one of our `AudioRecord` session ids (`FrameCapture.ownSessionIds()`); `MicPausePolicy` needs 2 s of foreign recording to pause, 2 s free to resume, and allows at most one pause or resume per 10 s (a held one logs `mic release: transition held`).
+- Self-check (UTB-776): 15 s after the launch the log has `selfcheck OK: captures live=<n> loops=<n> pausesLast60s=<n> rms>0=<true|false>` when exactly one capture is live, else `selfcheck FAIL: ...` at warning level.
+- One open per start (UTB-779): every open has a generation from the machine; `release()` and shutdown cancel the in-flight open, and an open that is no longer current creates no loop, detector or capture. `wakeOn()` never reopens while Starting; it reopens only a Listening loop without a detector (`wakeOnAction`). The app sends the start once (`VoiceHub.startSent`) even when the launch and the resume both ask. `FrameCapture.start` on a live capture logs `capture refused: already live` and throws; it never opens a second `AudioRecord`.
+- Quiet microphones (UTB-783): voicing is relative to the recording. The noise floor is the 20th percentile of its frame energies (the pre-roll included), at least 3; a frame is voiced at energy >= max(4 x floor, 40). The fixed 500 is gone. The live `level` is relative to that threshold. Frames stay 80 ms.
+- Normalising (UTB-783): when a recording has voice, the PCM sent to `api.speech` is scaled so its loudest second has rms 2000 (gain at most 30x, never below 1x, clamped to 16 bit). The kept draft is the same audio. Silence is never sent: a recording with less than 300 ms of voice is dropped.
+- Never silent (UTB-783): a dropped recording shows "I didn't hear words. Level <rms> (needs <threshold>). Speak closer or raise Input gain." in the page and the notification for at least 5 s. A sent recording shows "Heard: <transcript>" for 5 s before its answer. A blank transcript shows "I didn't catch any words" and the page submits nothing (the default question "What am I seeing?" is only for the chip). A server or network error shows its message for at least 5 s.
+- Log (UTB-783, tag `UtubotVoice`): one line per recording, `recording end reason=<user|cap|timeout|cancel> ms=<n> voicedMs=<n> rms=<n> floor=<n> threshold=<n> peak=<n> -> <sending|dropped:<why>>`, then `speech: <chars> chars in <ms> ms` or `speech error: <message>`.
+- Clients: the phone app only (the browser extension has no microphone): not applicable.

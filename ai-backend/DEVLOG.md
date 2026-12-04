@@ -1,3 +1,18 @@
+## 2026-12-04 (UTB-783: a quiet microphone is voiced, normalised and never silent)
+
+- No Python changed. The phone voice path is in `DEVLOG-utubot.md` (same date): adaptive voicing, normalised speech, and the "I didn't hear words" / "I didn't catch any words" messages.
+- The phone page: a voice turn with no words asks nothing and shows "I didn't catch any words" (`NO_WORDS_NOTICE`); a voice turn shows "Heard: <text>" (`heardNotice`) for 5 s before its answer. Notices stay 5 s (`NOTICE_MS`).
+- Checks: `node --test tests/js/*.mjs` (134 pass), `uv run ruff check`, `uv run ruff format --check`, `uv run pytest -q` (2624 passed).
+
+## 2026-12-04 (phone 0.3.12: one open at launch, UTB-779)
+
+- No backend Python changed. The phone's voice service fix is in `DEVLOG-utubot.md` (same date): one start at launch, a stale open creates nothing, `FrameCapture` refuses a second live capture, selfcheck OK or FAIL.
+- Checks: `uv run ruff check`, `uv run ruff format --check`, `uv run pytest -q` (2481 passed), `node --test tests/js/*.mjs` (132 pass).
+
+## 2026-12-02 (UTB-740: phone push-to-talk, explicit recording and green-mic states)
+
+- No backend Python changed. The phone's push-to-talk is now explicit: a recording runs until a second tap, a Cancel, the wake phrase again (last 1.5 s trimmed) or the cap; nothing ends it on silence. The page shows the green recording mic with a level ring, an mm:ss timer and "Listening. Tap to send.", "Understanding..." while transcribing, and a `draft` line for a wake recording at the cap. Empty audio shows "I didn't hear anything" and is never spoken.
+- JS test fixes in `tests/js`: `dom-stub.mjs` gains `style.setProperty` (the level ring was untestable before); `turns.test.mjs` matches the new captions ("Listening. Tap to send." / "Understanding..."), the mm:ss timer, the `draft` view and the corrected live-label DOM selector. `node --test tests/js/*.test.mjs`: 127 pass.
 ## 2026-12-02 (UTB-751: intent gate, held card for accidental or partial voice input)
 
 - `intentgate.py`: rules first (empty, filler and speech-engine filler, the wake phrase alone, fragments under `[intent] min_words`), then one
@@ -118,6 +133,14 @@
 - Cache keyed by film id (address when missing) and 5 s bucket; output capped by `[screens] frame_max_bytes` (8 MiB). `frame_film_*` settings removed (unknown keys are ignored).
 - Tests: `tests/test_screen_film_frames.py` (fake ffmpeg on PATH, real loopback range server); the old head-download tests are replaced.
 - Contract ("Screen state, frame and asks") and `docs/server.md` updated.
+
+## 2026-12-02 (phone: release the microphone for keyboard dictation, UTB-715)
+
+- Cause: the phone's foreground voice service keeps an `AudioRecord` open for the wake word, and Android gives the microphone to one client, so keyboard voice typing failed while it ran.
+- Phone: `FrameCapture` pauses (releases the `AudioRecord`) and resumes (opens it again); `VoiceHub.pause(reason)`/`resume(reason)` with a `paused` StateFlow; `MicPauseControl` follows it (the loop goes to Idle while paused and back to Listening on resume; a busy microphone is retried with 2 s back-off up to 30 s); `OtherAppRecording` registers an `AudioManager.AudioRecordingCallback` and resumes 2 s after another app stops recording.
+- Shell: `UtubotNative.micPause()` / `micResume()` call `VoiceHub` (reason `page`); the page calls them from `trackTextFocus` in `bridge.js` (text input or textarea focus, resume 1 s after blur).
+- Tests: `FrameCaptureTest` (pause releases the recorder, resume reopens the honoured source), `MicPauseTest` (fake capture: back-off, pause during retries, loop Idle while paused, reasons, recording counts) and `tests/js/phone-mic.test.mjs` (focus and blur calls, the delay, the stop function).
+- Not verified on a device: the Android keyboard dictation path needs a phone and was not run here.
 ## 2026-12-02 (watch along: no remarks without understanding, honest status, live persona reload)
 
 - Gate: no decision (and no talker call) while the persona has not heard the speech up to the playhead (`hearing.py`, `heard_state`); `gap_tolerance_s` 20 s.
@@ -383,3 +406,11 @@
 - `check_film_meta` accepts the canonical id and the ids older builds derived (`legacy_film_video_ids`: key stripped, key raw), and returns the id to use: a release whose facts are stored under an old id keeps it, so its cuts stay reachable (lookup by source key + release key through the stored facts). A refused id answers `... (got X, expected Y)`.
 - Known gap: `PUT /v1/videos/{id}/cut-choice` has no film facts, so for a release stored under an old id whose key has inner odd whitespace the choice is saved under the canonical id.
 
+## 2026-12-03 (UTB-760: phone prompt timeout (off by default) and the spoken-answer level)
+
+- Phone only: the prompt timeout (`prompt_timeout_s`, 0 to 300, 0 = off and the default) is back in the explicit recorder: a tap-started recording ends as if tapped at the timeout, a wake-started one as a draft. The cap `max_record_s` still wins when smaller. The green timer shows `mm:ss / mm:ss` while a timeout is on.
+- Migration: a stored 15 (the old default) reads as not set until the setting is saved once, so existing installs get off; any other stored value is kept.
+- "Read answers aloud" is now the level selector `spoken_detail` (off, short, medium, full; default medium), migrated from `read_aloud`. The page sends it with every research request and speaks by it; the phone's text-to-speech fallback obeys off.
+- Assumption: the timeout setting was removed by UTB-740 (replaced by `max_record_s`); it is reintroduced under its old key `prompt_timeout_s`.
+- Backend: no change. The server ignores `spoken_detail` until UTB-761 reads it.
+- Tests: `PromptTimeoutTest`, new cases in `PromptRecorderTest` and `VoiceLoopTest`, and `tests/js/phone.test.mjs` (level values, request body, bridge). `ai/CONTRACT.md` has the addendum.
