@@ -785,6 +785,18 @@ and nothing reads them while voice is off, so no database step is needed either 
   choose 0 to keep nothing) and read and deleted on the Voice page. No audio is stored by this backend or, by design, by anything else.
 - The live server that carries audio is a later checkpoint; until it exists the switches and the history are all that does anything.
 
+## Playback control
+
+Plan: `ai/PLAYBACK_CONTROL_PLAN.md`; wire: `ai/CONTRACT.md` ("Playback control"). Behind `[voice] enabled` (off by default, `404`
+otherwise). Two routes for the signed-in user: `POST /v1/me/playback/resolve` (a dry run of "where would a skip go?"; `mode:
+execute` answers `409 no_push_channel` until a push channel to the TV exists) and `GET /v1/me/playback/boundaries` (the candidate
+boundaries of a span, cached per transcript). The API takes no URL: the video is the focused one at speech start or a `video_id`.
+
+- Config: `[playback] resolve_timeout_s` (8), `resolve_body_max_bytes` (4096), `no_text_job_cooldown_s` (600), `boundaries_max` (200),
+  `boundaries_span_max_s` (3600), plus the resolver settings already in `config.example.toml`.
+- A video with no transcript answers `no_text` and queues the transcript job (trigger `playback`), at most once per video per cool-down.
+- Every call files one voice history row (`tool: skip`). The model is the `playback_boundary` task (`[llm.playback_boundary]`, fast tier).
+
 ## What the TV shows
 
 Plan: `ai/CONTRACT.md` ("Screen state, frame and asks"). A paired TV reports its screen (`POST /v1/device/screen`), the owner reads

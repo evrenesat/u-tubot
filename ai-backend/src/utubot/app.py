@@ -99,6 +99,7 @@ from .models import (
     QueryMeta,
     SummaryAdhoc,
 )
+from .playback.routes import install_playback_routes
 from .processed import ProcessedService
 from .prompts import (
     BUILTIN_CUT_DEFAULTS,
@@ -2147,6 +2148,7 @@ def create_app(
     )
     install_web_routes(app, deps)
     install_voice_routes(app, deps)
+    install_playback_routes(app, deps)
     install_settings_routes(app, deps)
     install_report_routes(app, deps)
     install_screen_routes(app, deps)

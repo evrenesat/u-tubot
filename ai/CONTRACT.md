@@ -554,6 +554,7 @@ contract is built for both. Exceptions, each with its reason:
   (`POST /v1/me/screen/ask`, `GET /v1/me/screen/asks`); an ask's frame is its `frame_url`, fetched on the same
   `GET /v1/me/screen/frame` route. The extension has no second-screen
   view yet; its side is the parity matrix row `phone-screen` in `ai/BROWSER_EXTENSION_PLAN.md`.
+  The phone's "Now on TV" strip (page only, no wire change): a player with a YouTube `video_id` shows its poster, a film with a frame shows the frame, other screens show a card with their name, nothing playing shows one line.
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
 - Update interval and development mode (offering the install at once when idle): TV only, the extension is updated by Firefox.
 - "What's new" after an app update: TV only (the extension's own version history is the add-on's). The two lists of `GET /v1/changelog`
@@ -1183,6 +1184,62 @@ reads `features.voice`.
 - Clients: the TV app is the screen and, later, a controller; this checkpoint adds no TV code (it ignores the new keys). The
   extension's row is `voice-control` in the plan's parity matrix.
 
+## Playback control (addendum, 2026-12-03, UTB-765)
+
+Plan: `ai/PLAYBACK_CONTROL_PLAN.md` (checkpoint 3: the dry run and the boundaries). Everything here is behind `[voice] enabled`
+(default `false`): with it off both routes answer `404 {"error":"voice is not enabled on this server"}` after authentication, and
+no other route changes. Auth is the same as the other `/v1/me` routes (the device's own token or a web session; the user's config token too).
+
+**No URL.** The API never accepts an address. The video is the one the device had focused or playing at the moment the owner started
+to speak (`onset_ago_ms`, read through `screens.state_at`), or a `video_id` the caller names. A URL in any field is `400`.
+
+- `POST /v1/me/playback/resolve` body (JSON, at most `[playback] resolve_body_max_bytes`, else `413`):
+  `{"text": string (required, at most `[playback] text_max_chars`), "video_id"?: 11-char id, "device"?: a paired device id of the caller
+  (`404` otherwise), "position_s"?: seconds (overrides the TV's position), "kind"?: "scene"|"intro"|"recap"|"credits"|"sponsor"|"until"|"to"
+  (default scene), "hint"?: string, "mode"?: "dry_run"|"execute" (default dry_run), "idempotency_key"?: string (at most 64 chars, echoed),
+  "onset_ago_ms"?: number, "onset_source"?: string}`. Any other field is `400`.
+  - `dry_run` answers `200`: the Resolution object (below) plus `"mode","heard","video_id"` (null when no video),`"position_s"`,
+    `"latency_ms"`. `Cache-Control: no-store`.
+  - `execute` answers `409 {"error":"no push channel to the TV exists yet, so only the dry run works. Nothing was skipped.","code":"no_push_channel"}`.
+    No channel to the TV exists yet; execute and undo arrive with checkpoint 14.
+  - A resolve already running for the same user answers `409 {"error":"...","code":"busy"}`. One at a time per user.
+  - The resolve is limited per user by `[voice] commands_per_min` (`429` with `Retry-After`) and answers within `[playback] resolve_timeout_s`
+    (8 s): after that the Resolution is `gave_up: true`, `reason_code: "timeout"`, `explanation` "I ran out of time, so nothing was skipped.".
+  - No video at speech start: `reason_code: "no_video"`, no action, the explanation says no video is playing.
+  - No transcript for the video: `reason_code: "no_text"`, `needs_transcript: true`, and the transcript job is queued through the
+    existing job queue with trigger `{"kind":"playback"}`, at most once per video per `[playback] no_text_job_cooldown_s` (600 s).
+- `GET /v1/me/playback/boundaries?video_id=<id>&from_s=<s>&to_s=<s>` (`to_s` after `from_s`, span at most
+  `[playback] boundaries_span_max_s`, else `400`) -> `{"video_id","from_s","to_s","reason_code":"ok"|"no_text","cached":bool,"truncated":bool,
+  "candidates":[{"time_s","kind":"sentence_gap"|"chapter","strength","detail"}]}`. At most `[playback] boundaries_max` candidates, sorted by time.
+  The full list of a video is cached in `playback_boundaries` keyed by a hash of the transcript (text, segments, words, source, caption kind),
+  the chapters and the `[playback]` settings; a changed transcript or chapter list recomputes it.
+
+**Resolution object** (the resolver's, `playback/resolver.py`, `to_dict`):
+`actions`: `[{"tool":"seek","args":{"to_s"}}]` or `[{"tool":"next_part","args":{}}]` (a cut's part end), or `[]`;
+`explanation`: one line for the owner; `confidence`: 0..1 (rounded to 3 places; chapter and no-text answers have fixed values);
+`alternatives`: `[{"to_s","why"}]` (at most `[playback] alternatives_max`); `evidence`: `[{"kind","at_s","detail"}]`;
+`gave_up`: bool; `reason_code`; `needs_transcript`: bool; `needs_confirmation`: bool with `question` (a skip over
+`ask_over_s` or `ask_over_frac` of the video); `show_more_hint`: bool (the "Right = more, Back = undo" case).
+
+**Reason codes:** `ok` (a jump at or above `jump_conf`, or a chapter kind), `no_text`, `no_match` (the description does not match what is
+said; nothing jumps), `low_confidence` (below `ask_conf`: jump to the next chapter or `no_text_jump_s` ahead, and say so),
+`unparsed` and `model_unavailable` (nothing skipped), `not_supported_yet` (`until`, `to`), `no_video`, `timeout`, `busy`.
+
+**Confidence rules** (the resolver's, in order): at or above `jump_conf` (0.7) the chosen candidate is taken; from `ask_conf` (0.4) up to
+`jump_conf` the earliest plausible candidate is taken and "Right = more" is offered; below `ask_conf` nothing is guessed. The model answers
+a candidate index, never a time.
+
+**Confirmation:** a skip longer than `ask_over_s` (300) or over `ask_over_frac` (15%) of the video sets `needs_confirmation`; the client
+asks before it applies the action.
+
+**Voice history:** every call files one `voice_commands` row (see "Voice control") with `tool: "skip"`, the heard text, `args`
+(`kind`, `mode`, `reason`, `video_id`), the outcome (`ok` | `none` | `clarify` | `failed` | `refused`) and `marks.resolve_ms`. No audio is
+involved. Under the user's retention; `retention_days` 0 keeps nothing.
+
+**Clients:** the phone page (dry run only, behind the Settings switch "Show playback tools") and the TV app (its own resolve through the
+live server, later). The browser extension can call these two routes later (its parity row is checkpoint 14 of the plan); until then
+they are not part of the extension.
+
 ## Live server (addendum, 2026-11-27)
 
 The real-time half of `ai/VOICE_CONTROL_PLAN.md` (checkpoint 2): the Go service in `realtime/` (`utubot-rt`). Not the Python backend: its
@@ -1268,9 +1325,10 @@ Frames are JSON text, every one has `"t"`; unknown types and fields are ignored.
 
 `POST /v1/device/screen` (bearer token, the device's own token). The TV tells the backend what it shows. Body (JSON, at most 64 KiB):
 `{"screen":"browse|search|channel|player|film|settings|other","query"?,"at":<seconds since epoch>,"focused"?:{"video_id","title"?,"thumbnail"?},
-"visible":[{"video_id","title"?}] (at most 30),"video_id"?,"title"?,"film"?:{"id","name"?,"stream_url"?},"position_s","duration_s","paused"}`.
+"visible":[{"video_id","title"?}] (at most 30),"video_id"?,"title"?,"film"?:{"id","name"?,"stream_url"?,"source_kind"?,"source_key"?,"release_key"?,"release_duration_ms"?,"file_name"?,"stream_size"?,"stream_fps"?,"sub_lang"?},"position_s","duration_s","paused"}`.
 `position_s`, `duration_s` and `paused` are present only with a player or film. Empty text is left out. Answer `204`; the state is kept
 per device, the latest one wins. A failed post is silent: the next change sends the state again.
+The film's release facts (`source_kind`, `source_key`, `release_key`, `release_duration_ms`, `file_name`, `stream_size`, `stream_fps`, `sub_lang`) are optional: the TV sends the same facts as the cut routes, an unknown one is left out, and the server ignores them when absent. The stream address stays only in `stream_url`, never a key.
 
 Sent on every change (screen, focus, play, pause, seek) after a debounce of about 1 s, with a heartbeat every 30 s while the player runs.
 With the device setting `screen.share` off the TV sends one `{"screen":"other"}` and stops. The setting is device scope, default on.
@@ -1543,7 +1601,7 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
 `src/utubot/screens.py`.
 
 - `POST /v1/device/screen` (paired TV token only; a browser session or config token is refused with 400) with the screen as JSON:
-  `screen` one of `browse|search|channel|player|film|settings|other|away` (required), `title`, `video_id`, `film` `{id,name,stream_url}`,
+  `screen` one of `browse|search|channel|player|film|settings|other|away` (required), `title`, `video_id`, `film` `{id,name,stream_url}` (optional release facts as in "Screen state" above),
   `position_s`, `duration_s`, `paused`, `focused` `{video_id,title,thumbnail}`, `query`, `visible` (at most 30 `{video_id,title}`),
   `at`. Unknown keys are dropped; a bad value is 400. Above `[screens] max_state_bytes` (32 KiB) it is 413. Answers 204.
   The latest state per device is one row (overwritten). The history keeps full rows per device, bounded by age (`history_keep_s`, 2 h)
