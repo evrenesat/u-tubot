@@ -1803,6 +1803,19 @@ All routes take a user token or browser session (a state-changing call from a se
 - The TV (`UtubotFilmSubtitlesController`) side-loads the file as a text track merged with the stream, applies the viewer's delay by shifting
   the cues of its copy, and keeps the choice and the delay per title on the TV. Clients: TV only (no film player in the browser extension).
 
+### Film subtitles: remembered choice, request and every track (addendum, 2026-12-03, UTB-770)
+
+- `GET /v1/films/prefs/subtitles` -> `{"default":{"on","lang","last"},"titles":{"<title id>":{"on","lang","last"}}}`. `last` is `null` or
+  `{"kind":"embedded"|"addon","lang","release"}` (`release` is a short label, never an address). A new user reads `{"on":true,"lang":"en","last":null}`.
+  `PUT` the same document keeps the whole document (the newest wins); `400 {"error"}` for a value that is not valid (a bad code, kind, flag, size or
+  more than 500 titles). Stored in `film_prefs.subtitle_json` (additive column, `''` until the first save). Signed-in users only.
+- `GET /v1/films/subtitles` takes `fresh=true` to ask the add-on again instead of its one-hour cache (the TV's "Request subtitles").
+- TV: the remembered choice is kept per series or film and as the account default (`on` default true, `lang` from the account's subtitle
+  language, else English). A film opens with its remembered track on as soon as the track exists; the TV reads the embedded text tracks of the
+  stream (all of them, forced and SDH flags, codec; PGS is listed as "image subtitles (not supported)") on track change and again at 5 s and 20 s.
+  The Subtitles menu entry of the u-tubot menu opens the list, "Request subtitles" asks with `fresh=true`, "Off" turns the track off. The film is
+  not paused by any of it. Clients: TV only; the browser extension has no film player (see the parity matrix in `ai/BROWSER_EXTENSION_PLAN.md`).
+
 ### Stremio library import (addendum, 2026-11-28, issue 308)
 
 The owner's Stremio watch state is copied into the per-user films store (the **My list** and **Continue watching** rows the TV reads). Import

@@ -1,4 +1,4 @@
-"""The TV's subtitle picker for a film: a list of subtitles for the stream, and one of them as WebVTT.
+"""The TV's subtitle picker for a film: a list of subtitles for the stream, one of them as WebVTT, and the remembered choice.
 
 The TV asks the server, which already has the add-on client and its cache (`films.py`), instead of
 holding a second client. Only the IMDb id, season and episode, the stream's file name and size and the
@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Query
 from fastapi.responses import JSONResponse, Response
 
+from .film_subtitle_prefs import SubtitlePrefs, SubtitlePrefsError
 from .films import FilmRefused, film_source
 
 MAX_LANG_CHARS = 16
@@ -23,6 +24,7 @@ STATUS_BY_REASON = {"none": 404, "service": 502}
 def install_film_routes(app: FastAPI, d: Any) -> None:
     svc = d.svc
     current_user = d.current_user
+    prefs = SubtitlePrefs(svc.db)
 
     def source_of(source_key: str, file_name: str):
         try:
@@ -41,19 +43,36 @@ def install_film_routes(app: FastAPI, d: Any) -> None:
         file_name: str = Query(..., min_length=1, max_length=MAX_FILE_NAME_CHARS),
         size: int | None = Query(None, ge=0),
         lang: str | None = Query(None, max_length=MAX_LANG_CHARS),
+        fresh: bool = Query(False),
         user=Depends(current_user),
     ):
-        """`{"subtitles":[{"id","lang","name","score","hash_match","best"?}]}`: the viewer's language, then English."""
+        """`{"subtitles":[{"id","lang","name","score","hash_match","best"?}]}`: the viewer's language, then English.
+
+        ``fresh=true`` asks the add-on again instead of answering from its one-hour cache (the TV's "Request subtitles").
+        """
         source = source_of(source_key, file_name)
         if isinstance(source, JSONResponse):
             return source
         try:
             listed = await svc.cuts.films.listing(
-                source, file_name=file_name, size_bytes=size, preferred_language=lang
+                source, file_name=file_name, size_bytes=size, preferred_language=lang, fresh=fresh
             )
         except FilmRefused as exc:
             return refused(exc)
         return {"subtitles": listed}
+
+    @app.get("/v1/films/prefs/subtitles")
+    async def film_subtitle_prefs_get(user=Depends(current_user)):
+        """`{"default":{"on","lang","last"},"titles":{"<title id>":{"on","lang","last"}}}`: the remembered subtitle choice."""
+        return prefs.get(user.name)
+
+    @app.put("/v1/films/prefs/subtitles")
+    async def film_subtitle_prefs_put(body: dict[str, Any], user=Depends(current_user)):
+        """Keeps the whole document the TV sent (the newest one wins). 400 for a value that is not a valid choice."""
+        try:
+            return prefs.put(user.name, body)
+        except SubtitlePrefsError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
 
     @app.get("/v1/films/subtitles/{subtitle}.vtt")
     async def film_subtitle_file(
