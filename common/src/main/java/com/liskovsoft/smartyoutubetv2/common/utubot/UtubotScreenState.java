@@ -7,6 +7,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -172,6 +173,9 @@ public final class UtubotScreenState {
             film.put("id", playback.film.videoId());
             putLimitedText(film, "name", playback.film.displayTitle());
             putText(film, "stream_url", playback.film.streamUrl);
+            for (Map.Entry<String, Object> fact : UtubotModels.FilmMeta.of(playback.film).facts().entrySet()) {
+                film.put(fact.getKey(), fact.getValue());
+            }
             doc.put("film", film);
         } else {
             putText(doc, "video_id", playback.videoId);
