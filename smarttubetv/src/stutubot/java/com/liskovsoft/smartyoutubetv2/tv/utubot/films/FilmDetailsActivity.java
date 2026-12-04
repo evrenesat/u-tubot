@@ -23,6 +23,8 @@ import com.bumptech.glide.Glide;
 import android.widget.Toast;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmDevice;
+import com.liskovsoft.smartyoutubetv2.common.utubot.EpisodeTitle;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog.Episode;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog.Item;
@@ -45,6 +47,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -60,6 +63,7 @@ public class FilmDetailsActivity extends Activity {
     static final String EXTRA_NAME = "name";
     static final String EXTRA_POSTER = "poster";
     private static final String TAG = "UtubotFilmDetails";
+    private static final int EPISODE_TITLE_TIMEOUT_MS = 8_000;
     private static final int BACKDROP_ALPHA = 90;
     private static final int PLOT_LINES = 4;
     private static final int EPISODE_W = 160;
@@ -785,7 +789,37 @@ public class FilmDetailsActivity extends Activity {
         UtubotFilmPlay film = newFilm(stream);
         Log.i(TAG, "Chosen stream: " + stream.format.describe() + " verdict=" + stream.format.verdict(mDevice) + " resolution=" + stream.resolution);
         com.liskovsoft.smartyoutubetv2.common.app.views.ViewManager.instance(this).setFilmParent(getClass()); // Back from the player lands here
-        PlaybackPresenter.instance(this).openVideo(Video.fromFilm(film));
+        mIo.execute(() -> {
+            String name = episodeNameFromServer(film);
+
+            mHandler.post(() -> {
+                if (!mDestroyed) {
+                    film.setCatalogue(film.year(), EpisodeTitle.chain(film.episodeTitle(), "", () -> name, film.streamName, film.season, film.episode));
+                    PlaybackPresenter.instance(this).openVideo(Video.fromFilm(film));
+                }
+            });
+        });
+    }
+
+    /** The episode's name the server knows (asked once and kept on the TV); null when the server cannot answer */
+    private String episodeNameFromServer(UtubotFilmPlay film) {
+        if (!film.isSeries() || film.season <= 0 || !film.titleId.startsWith("tt")) {
+            return null;
+        }
+
+        try {
+            UtubotClient client = new UtubotClient(mSettings.getUrl(), mSettings.getToken());
+            String name = client.filmEpisodeTitle(film.titleId, film.season, film.episode, EPISODE_TITLE_TIMEOUT_MS);
+
+            if (!name.isEmpty()) {
+                mProgress.rememberEpisodeName(film.titleId, film.season, film.episode, name);
+            }
+
+            return name;
+        } catch (IOException e) {
+            Log.w(TAG, "Episode title lookup failed: " + e.getMessage());
+            return null;
+        }
     }
 
     private UtubotFilmPlay newFilm(Stream stream) {
@@ -795,7 +829,9 @@ public class FilmDetailsActivity extends Activity {
                 mItem.id, mItem.name, mItem.poster, mItem.isSeries() && mEpisode != null ? mEpisode.season : 0,
                 mItem.isSeries() && mEpisode != null ? mEpisode.number : 0, stream.url, stream.name, entry == null ? 0L : entry.resumeMs(),
                 stream.sizeBytes);
-        film.setCatalogue(mItem.year, mItem.isSeries() && mEpisode != null ? mEpisode.shortTitle() : "");
+        String episodeName = mItem.isSeries() && mEpisode != null ? EpisodeTitle.chain(mEpisode.shortTitle(),
+                mProgress.episodeName(mItem.id, mEpisode.season, mEpisode.number), null, stream.name, mEpisode.season, mEpisode.number) : "";
+        film.setCatalogue(mItem.year, episodeName);
 
         return film;
     }

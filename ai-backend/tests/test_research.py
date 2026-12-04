@@ -13,6 +13,7 @@ import pytest
 from tests.conftest import OTHER_TOKEN, anon_client
 from tests.test_screens import JPEG, PLAYER, tv
 from utubot import research
+from utubot.browser_headers import BROWSER_USER_AGENT
 from utubot.config import ResearchConfig
 from utubot.research import (
     Found,
@@ -846,14 +847,14 @@ async def test_page_reads_and_pictures_send_a_browser_agent_and_wikipedia_gets_a
     view = await finished(env, (await ask(env, "accurate: q"))["id"])
     assert view["status"] == "done"
     page = world.headers[PAGE_URL]
-    assert page["user-agent"] == research.BROWSER_USER_AGENT
+    assert page["user-agent"] == BROWSER_USER_AGENT
     assert page["accept"] == research.PAGE_ACCEPT and page["accept-language"]
     wiki = world.headers[WIKI_URL]
     assert wiki["user-agent"] == research.WIKIMEDIA_USER_AGENT
     assert not any(s["text"].startswith("Could not read") for s in view["steps"])
     got = await env.client.get("/v1/me/research/image", params={"u": IMG_URL})
     assert got.status_code == 200
-    assert world.headers[IMG_URL]["user-agent"] == research.BROWSER_USER_AGENT
+    assert world.headers[IMG_URL]["user-agent"] == BROWSER_USER_AGENT
     assert world.headers[IMG_URL]["accept"] == research.IMAGE_ACCEPT
 
 

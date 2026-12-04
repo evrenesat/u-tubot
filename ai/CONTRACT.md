@@ -1624,8 +1624,16 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
     `-protocol_whitelist http,tcp -format_whitelist mov,matroska,mpegts,avi`, so it can open nothing but the proxy. The JPEG is capped at
     `[screens] frame_max_bytes` (8 MiB). The frame is cached per film (its `film.id`, or the address when the id is missing, so a
     re-signed address of the same film shares it) and 5 s bucket. One frame is given up after `frame_total_timeout_s` (180 s).
+    Every request the proxy makes to the film host carries browser headers (`User-Agent` as the research fetches, `Accept: */*`,
+    `Accept-Language`) and the `Range` ffmpeg asked for; the TV's own headers and no cookie are never forwarded (`browser_headers.py`).
+    When the origin's answer is not the expected one, the grab records one reason code on the frame error (`FrameUnavailable.reason`),
+    logged once per grab with the host name only (never a path or an address):
+    `origin_403` (the host answered 403), `origin_not_range` (200 to a range request), `origin_timeout` (the host did not answer
+    in time), `origin_refused_host` (the address was refused by the host rule or the public-address rule, or the connection failed),
+    `not_media` (a playlist or a non-media content type).
     A seek that fails, a missing ffmpeg, a refused origin or a frame over the cap: 404 `the frame could not be grabbed`; the research
-    vision step then says `The picture of the film could not be taken` for a film (see below) and `No picture of the screen is available` otherwise.
+    vision step then says `The picture of the film could not be taken (the film host refused the request)` when a reason code is known
+    and `The picture of the film could not be taken` otherwise, for a film (see below) and `No picture of the screen is available` otherwise.
   - any other screen with a `focused.video_id`: that card's YouTube thumbnail.
   - anything else, or a frame that cannot be grabbed: 404 with a fixed reason. Offline: 404.
   Frames are cached by source and position bucket, least recently used first, in at most `frame_cache_mb` (64) MB; a hit runs no
@@ -1774,6 +1782,23 @@ All routes take a user token or browser session (a state-changing call from a se
   The document view has a follow-up input that posts with `parent_id`. Clients: phone page only; the TV app has no UI for it; extension row
   `phone-research` in the parity matrix covers documents, sessions and speech with it.
 
+### Intent gate: accidental and partial voice questions (addendum, 2026-12-02, UTB-751)
+
+- Voice input that is accidental or partial is held before anything thinks or speaks. `source: "voice"` or `"listen"` on `POST /v1/me/research`
+  and `POST /v1/me/watch/ask` runs the gate; typed text (`source` absent or `text`) is never gated; `force: true` skips it.
+- The gate (`intentgate.py`): rules first, no model: empty text, filler and greetings, speech-engine filler on silence (`thank you`, `you`,
+  `bye`, `thanks for watching`), the wake phrase alone (`hey jarvis`, `jarvis`, `ok jarvis`), and fewer than `[intent] min_words` (3) words unless the
+  text starts with a question word or a command verb and has at least 2 words. Then, for texts up to `judge_max_words` (12) that the rules did not
+  decide, one fast-tier call with timeout `judge_timeout_s` (3 s) answering `{"clear": true|false, "why": "..."}`. Longer texts are clear.
+  A failed or timed-out judgement is clear.
+- Held: `200 {"held": true, "text": <the text>, "reason": <code>}`. No task, no answer model call, no speech, no utterance. Reason codes:
+  `empty`, `wake`, `filler`, `short`, `question-start`, `long`, `judge-clear`, `judge-unclear`, `judge-timeout`, `judge-error`. The kind is `clear`,
+  `unclear` or `accidental`.
+- Counters: table `intent_verdicts(day, kind, reason, n)`, counted per verdict. Read with `GET /v1/admin/status` (`intent`: the last 7 days). The text is
+  never logged or stored; the log line carries the kind and reason only.
+- The page (`/phone/`): a held card "I wasn't sure this was a question" with the text in quotes, "Ask anyway" (the same request with `force: true`) and
+  "Dismiss". Nothing is spoken, no sound, no navigation; the card lasts 24 h and at most the last 5 are kept in page state.
+- Config: `[intent]` in `config.example.toml`, `docs/server.md` ("Intent gate"). Off with `enabled = false`.
 ### Phone research: the words lead, chatter, clean transcripts (addendum, 2026-12-02, UTB-758)
 
 - The question is cleaned before anything else (`clean_question`): a phrase of 2 to 8 words repeated 3 or more times in a row
@@ -1833,6 +1858,39 @@ All routes take a user token or browser session (a state-changing call from a se
   stream (all of them, forced and SDH flags, codec; PGS is listed as "image subtitles (not supported)") on track change and again at 5 s and 20 s.
   The Subtitles menu entry of the u-tubot menu opens the list, "Request subtitles" asks with `fresh=true`, "Off" turns the track off. The film is
   not paused by any of it. Clients: TV only; the browser extension has no film player (see the parity matrix in `ai/BROWSER_EXTENSION_PLAN.md`).
+
+### Subtitles for every episode (addendum, 2026-12-03, UTB-771)
+
+- `[films] subtitles_urls` is the ordered list of subtitles sources (Stremio add-on style, `<base>/subtitles/<movie|series>/<id>.json`);
+  `subtitles_url` stays the first one. The same sources serve the picker and the cut builder.
+- Per source the queries go in this order, and a query is made only while the ones before it found nothing usable (a subtitle with an
+  address, the episode asked for, the viewer's language then English): (1) the id form `tt..:S:E`; (2) the OpenSubtitles file hash, sent as
+  `videoHash=<16 hex>&videoSize=<n>` when the cut builder can read the stream (two 64 KiB range reads through the film seek proxy, the
+  film's guards, cached per release, never stored); (3) the neighbour episode `tt..:S:E-1`, whose release must name the catalogue title of
+  the episode asked for (whole words, in order); (4) the episode's own IMDb id from the catalogue, `/subtitles/series/tt<episode>.json`;
+  (5) the absolute order number `tt..:1:<n>` for a season after the first. A timed subtitle must still fit the release (`check_timing`).
+- The catalogue is `[films] meta_url` `/meta/series/<imdb>.json` (`meta.videos[]`: season, episode, name, the episode's id); read only when the
+  id form fails; specials (season 0) are not numbered. Only the series' IMDb id leaves the server for it.
+- `GET /v1/films/subtitles` answers `{"subtitles":[...],"attempts":[{"source","how","count"}],"reason"?}`. `how` is `id`, `hash`, `neighbour`,
+  `episode_id` or `absolute`; `count` is the usable subtitles of that query. `reason` is set when the list is empty, in plain words: "No
+  subtitles found: tried <source> by id, <source> by neighbour episode, ..." (or "Subtitles were found but none fits this stream. <why>").
+  Optional `duration_ms` (the release length) applies the timing check to the list; `show_all=true` lists the subtitles whose timing does
+  not fit with `may_be_out_of_sync` (the TV never switches such a subtitle on by itself). Without `duration_ms` only the address and the
+  language are checked. The file route `GET /v1/films/subtitles/{id}.vtt` searches every query the same way.
+- Clients: TV only (the film player). Parity: not applicable to the browser extension.
+
+### Episode names (addendum, 2026-12-03, UTB-772)
+
+- `GET /v1/films/episode-title?imdb=tt..&season=S&episode=E` -> `{"name":"..."}`: the episode's name from the series meta of `[films] meta_url`
+  (Cinemeta by default; `meta.videos[]` with `season`, `episode`, `name` or `title`), kept in `film_episode_titles(title_id,season,episode,name,updated_ms)`.
+  `""` when the meta has no name for it (not stored). `400` for a bad id or numbers, `502` when the meta cannot be read. The TV asks it only
+  when its own names give none.
+- `POST /v1/films/episode-title` `{"imdb","season","episode","name"}` keeps a name the TV found (trimmed, at most 200 characters) and answers
+  `{"name"}` with the name kept. The same user-token rule as the other film routes.
+- Title of an episode: `"<Series> · S01E22 · <Episode name>"` (`EpisodeTitle.format`, zero-padded, no double spaces; the name is left out
+  only when unknown). The TV's chain: the series meta in memory, the name kept on the TV per episode, the server (one call, then kept), the
+  release file name after its SxxEyy tag, else no name. The player title, the phone's "Now on TV" `film.name` and the research subject use it.
+- Clients: TV only (films play in the TV app). The extension has no film player; its row is in the plan's parity matrix.
 
 ### Stremio library import (addendum, 2026-11-28, issue 308)
 

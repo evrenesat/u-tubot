@@ -534,6 +534,94 @@ SCREEN_SAME_CHANGE_S = 0.5
 SCREEN_PRUNE_INTERVAL_S = 600.0
 
 
+class IntentConfig(BaseModel):
+    """The intent gate (`intentgate.py`): a voice question that is accidental or partial is held, not answered.
+
+    Rules first; then one small fast-tier judgement for texts up to `judge_max_words`. A failed judgement counts as clear.
+    Typed text is never gated.
+    """
+
+    enabled: bool = True
+    min_words: int = Field(3, ge=1)
+    judge_max_words: int = Field(12, ge=1)
+    judge_timeout_s: float = Field(3.0, gt=0)
+    judge_tier: str = "fast"
+    question_words: list[str] = Field(
+        default_factory=lambda: [
+            "who",
+            "what",
+            "where",
+            "when",
+            "why",
+            "how",
+            "which",
+            "is",
+            "are",
+            "was",
+            "were",
+            "does",
+            "do",
+            "did",
+            "can",
+            "could",
+            "should",
+            "would",
+            "will",
+            "has",
+            "have",
+            "kim",
+            "bu",
+            "bunu",
+            "ne",
+            "nerede",
+            "nasıl",
+            "neden",
+            "hangi",
+            "mi",
+            "mı",
+            "mu",
+            "mü",
+        ]
+    )
+    command_verbs: list[str] = Field(
+        default_factory=lambda: [
+            "play",
+            "pause",
+            "stop",
+            "summarize",
+            "summarise",
+            "explain",
+            "tell",
+            "show",
+            "find",
+            "search",
+            "open",
+            "skip",
+            "rewind",
+            "repeat",
+            "translate",
+            "define",
+            "describe",
+            "remind",
+            "list",
+            "name",
+            "give",
+            "read",
+            "turn",
+            "set",
+            "go",
+            "oynat",
+            "durdur",
+            "özetle",
+            "anlat",
+            "göster",
+            "bul",
+            "aç",
+            "söyle",
+        ]
+    )
+
+
 class ScreensConfig(BaseModel):
     """What the TV shows (`POST /v1/device/screen`, `GET /v1/me/screen`), its frame and the asks about it.
 
@@ -838,7 +926,15 @@ class FilmsConfig(BaseModel):
     never anything about the user. A subtitle is used only when its timing fits the release.
     """
 
+    # The subtitles sources in the order they are asked (Stremio add-on style). `subtitles_url` is the
+    # first one, kept for older configs; `subtitles_urls` lists them all, the first entry wins.
     subtitles_url: str = "https://opensubtitles-v3.strem.io"
+    subtitles_urls: list[str] = Field(default_factory=list)
+    # The Stremio meta add-on (Cinemeta by default) that names an episode when the TV has no name for it.
+    # The catalogue (Cinemeta-style `/meta/series/<imdb>.json`) of a series: the episode titles and
+    # the numbering the fallbacks need. Only the IMDb id of the series leaves the server.
+    meta_url: str = "https://v3-cinemeta.strem.io"
+    max_meta_bytes: int = Field(default=1024 * 1024, ge=1024)
     # Hosts besides the add-on's own that subtitle files may be downloaded from even when they
     # resolve to a private address (an add-on on the LAN serving its own files). Empty by default:
     # a subtitle address in an add-on's answer is otherwise held to the public-address rules.
@@ -849,6 +945,8 @@ class FilmsConfig(BaseModel):
     timeout_s: float = Field(default=20.0, gt=0.0)
     max_subtitle_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
     max_candidates_tried: int = Field(default=3, ge=1)
+    # Film frames read for the OpenSubtitles file hash (the hash is sent to the add-on, never the bytes).
+    hash_frames: bool = True
     # The last cue may end this much after the stream (credits, a trailing cue) before the
     # subtitle is refused: the larger of the two.
     end_margin_s: float = Field(default=60.0, ge=0.0)
@@ -867,6 +965,11 @@ class FilmsConfig(BaseModel):
     # Stremio account: log in (api/auth) and read the library (datastoreGet on libraryItem). The
     # server keeps only the returned auth key; the password never leaves this call.
     stremio: StremioConfig = Field(default_factory=StremioConfig)
+
+    def source_urls(self) -> list[str]:
+        """Every subtitles source in the order it is asked, without repeats: `subtitles_url` first."""
+        urls = [u.strip().rstrip("/") for u in [self.subtitles_url, *self.subtitles_urls]]
+        return list(dict.fromkeys(u for u in urls if u))
 
 
 class ClassConfig(BaseModel):
@@ -1634,6 +1737,7 @@ class Config(BaseModel):
     reports: ReportsConfig = Field(default_factory=ReportsConfig)
     screens: ScreensConfig = Field(default_factory=ScreensConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
+    intent: IntentConfig = Field(default_factory=IntentConfig)
     watchalong: WatchAlongConfig = Field(default_factory=WatchAlongConfig)
     classes: ClassesConfig = Field(default_factory=ClassesConfig)
     speech: SpeechConfig = Field(default_factory=SpeechConfig)

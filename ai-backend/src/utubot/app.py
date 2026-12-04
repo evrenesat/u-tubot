@@ -52,6 +52,7 @@ from .cuts import CUT_JSON_RULES, CUT_SYSTEM, CutRefused, CutService
 from .db import MAX_CHANNEL_ID_CHARS, Database
 from .devicereports import DeviceReports, install_report_routes
 from .devicesettings import DeviceSettings, install_settings_routes
+from .episode_titles import EpisodeTitles
 from .feature import feature_run
 from .film_state_routes import install_film_state_routes
 from .filmroutes import install_film_routes
@@ -63,6 +64,7 @@ from .inbox import (
     InboxService,
     thumbnail_for,
 )
+from .intentgate import IntentGate
 from .ledger import LedgerService
 from .llm import LLMClient
 from .media_archive import ENTRY_LIMIT, MediaArchive
@@ -255,6 +257,7 @@ class Services:
     jobs: JobQueue
     reports: JobReports
     cuts: CutService
+    episode_titles: EpisodeTitles
     processed: ProcessedService
     shelf: ShelfService
     inbox: InboxService
@@ -278,6 +281,7 @@ class Services:
     screen_frames: Any = None
     screen_asks: Any = None
     research: Any = None
+    intent: Any = None
     watchalong: Any = None
     autocuts: Any = None
     secrets: Any = None
@@ -365,6 +369,9 @@ def build_services(
             gate,
             inbox,
             FilmSubtitles(cfg.films, films_transport, films_resolver),
+        ),
+        episode_titles=EpisodeTitles(
+            db, cfg.films.meta_url, cfg.films.timeout_s, films_transport, films_resolver
         ),
         processed=ProcessedService(db, transcripts, prompts),
         shelf=ShelfService(db, transcripts),
@@ -1143,6 +1150,7 @@ def create_app(
             "youtube": svc.gate.snapshot(),
             "asr": {"engines": svc.transcription.engines.status()},
             "archive": svc.archive.status(),
+            "intent": svc.intent.counts(),
         }
 
     @app.get("/v1/admin/archive")
@@ -2112,6 +2120,7 @@ def create_app(
     svc.autocuts = AutoCuts(svc)
     svc.screen_frames = ScreenFrames(cfg, svc.gate, svc.screens)
     svc.screen_asks = ScreenAsks(cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm)
+    svc.intent = IntentGate(cfg, svc.db, svc.llm)
     svc.research = ResearchService(
         cfg,
         svc.db,

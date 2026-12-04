@@ -51,6 +51,7 @@ from .inbox import KIND_CUT, InboxService, thumbnail_for
 from .llm import BACKGROUND, INTERACTIVE, LLMBusyError, LLMClient, LLMError
 from .media_archive import MediaArchive
 from .prompts import CUT_PRESET_INSTRUCTIONS, Prompt, PromptStore
+from .screens import FilmSeekProxy
 from .studio import RECORDER as STUDIO_RECORDER
 from .studio import Studio, step
 from .transcripts import (
@@ -3772,7 +3773,7 @@ class CutService:
             return cached
         film = self.film(video_id)
         if film is not None:
-            return await self._film_transcript(row, film)
+            return await self._film_transcript(row, film, self.film_stream(request_id))
         if self._meta(video_id).get("is_live"):
             raise CutRefused("This is a live stream; live videos cannot be cut.")
         if cached is not None:
@@ -3832,7 +3833,9 @@ class CutService:
             f"No transcript after {int(self.cfg.cuts.transcript_wait_s / 60)} min; try again later."
         )
 
-    async def _film_transcript(self, row: dict[str, Any], film: FilmSource) -> Transcript:
+    async def _film_transcript(
+        self, row: dict[str, Any], film: FilmSource, stream_url: str | None = None
+    ) -> Transcript:
         """A film's transcript: the subtitles of its release, stored once and shared by every cut of it.
 
         The subtitle comes from the subtitles add-on by IMDb id and must fit the release's timing; a
@@ -3849,6 +3852,9 @@ class CutService:
                 "The length of this stream is not known yet. Play the film for a moment, then ask again."
             )
         fps = meta.get("stream_fps")
+        read_range = None
+        if stream_url and self.cfg.films.hash_frames:
+            read_range = FilmSeekProxy(stream_url, self.cfg.cuts.watched).read_range
         try:
             subtitle = await self.films.fetch(
                 film,
@@ -3857,6 +3863,7 @@ class CutService:
                 preferred_language=meta.get("sub_lang"),
                 duration_ms=duration_ms,
                 stream_fps=float(fps) if fps else None,
+                read_range=read_range,
             )
         except FilmRefused as exc:
             raise CutRefused(exc.message) from exc
