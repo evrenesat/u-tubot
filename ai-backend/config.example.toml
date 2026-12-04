@@ -381,6 +381,10 @@ max_tokens = 2000
 
 # [films]
 # subtitles_url = "https://opensubtitles-v3.strem.io"
+# subtitles_urls = []             # every subtitles source in the order asked; subtitles_url stays first (old configs)
+# meta_url = "https://v3-cinemeta.strem.io"   # the series catalogue (episode titles and numbering) for the fallbacks
+# max_meta_bytes = 1048576
+# hash_frames = true              # send the OpenSubtitles file hash (two small range reads through the seek proxy)
 # download_hosts = []             # hosts subtitle files may come from even at a private address (an add-on on the LAN)
 # poster_origins = ["https://images.metahub.space"]   # where a film poster may be shown from on the phone page
 # timeout_s = 20.0

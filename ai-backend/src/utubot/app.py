@@ -52,6 +52,7 @@ from .cuts import CUT_JSON_RULES, CUT_SYSTEM, CutRefused, CutService
 from .db import MAX_CHANNEL_ID_CHARS, Database
 from .devicereports import DeviceReports, install_report_routes
 from .devicesettings import DeviceSettings, install_settings_routes
+from .episode_titles import EpisodeTitles
 from .feature import feature_run
 from .film_state_routes import install_film_state_routes
 from .filmroutes import install_film_routes
@@ -255,6 +256,7 @@ class Services:
     jobs: JobQueue
     reports: JobReports
     cuts: CutService
+    episode_titles: EpisodeTitles
     processed: ProcessedService
     shelf: ShelfService
     inbox: InboxService
@@ -365,6 +367,9 @@ def build_services(
             gate,
             inbox,
             FilmSubtitles(cfg.films, films_transport, films_resolver),
+        ),
+        episode_titles=EpisodeTitles(
+            db, cfg.films.meta_url, cfg.films.timeout_s, films_transport, films_resolver
         ),
         processed=ProcessedService(db, transcripts, prompts),
         shelf=ShelfService(db, transcripts),

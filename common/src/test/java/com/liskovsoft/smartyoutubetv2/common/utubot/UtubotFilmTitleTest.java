@@ -25,12 +25,12 @@ public class UtubotFilmTitleTest {
         UtubotFilmPlay film = film("series", "Farscape", 1, 2, "Farscape.S01E02.1080p.WEB-DL.DDP5.1.x264-GRP", 0);
         film.setCatalogue("1999", "Back and Back and Back to the Future");
 
-        assertEquals("Farscape — S01E02 — Back and Back and Back to the Future", film.displayTitle());
+        assertEquals("Farscape · S01E02 · Back and Back and Back to the Future", film.displayTitle());
     }
 
     @Test
     public void anEpisodeWithoutACatalogueTitleKeepsTheCode() {
-        assertEquals("Farscape — S02E10", film("series", "Farscape", 2, 10, "x", 0).displayTitle());
+        assertEquals("Farscape · S02E10", film("series", "Farscape", 2, 10, "x", 0).displayTitle());
     }
 
     @Test
@@ -52,7 +52,7 @@ public class UtubotFilmTitleTest {
         assertEquals("Movie", film("movie", "", 0, 0, BLURAY, 0).displayTitle());
         assertEquals("The Long Voyage (2021)",
                 film("movie", "", 0, 0, "The.Long.Voyage.2021.1080p.BluRay.x264-GRP", 0).displayTitle());
-        assertEquals("Farscape — S01E02", film("series", "", 0, 0, "Farscape.S01E02.Back.And.Back.720p.HDTV.x264-GRP", 0).displayTitle());
+        assertEquals("Farscape · S01E02 · Back And Back", film("series", "", 0, 0, "Farscape.S01E02.Back.And.Back.720p.HDTV.x264-GRP", 0).displayTitle());
     }
 
     @Test
