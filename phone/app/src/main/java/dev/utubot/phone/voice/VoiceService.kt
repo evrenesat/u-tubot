@@ -55,6 +55,7 @@ class VoiceService : Service() {
     private var counts: WakeCountStore? = null
     private var cue: AndroidCue? = null
     private var starting: Job? = null
+    private var messageJob: Job? = null
     @Volatile private var settings = VoiceSettings()
     @Volatile private var stopWhenIdle = false
     @Volatile private var reopenWhenIdle = false
@@ -202,12 +203,13 @@ class VoiceService : Service() {
             promptTimeoutS = { settings.promptTimeoutS },
             language = Locale.getDefault().language,
             onTranscript = VoiceHub::transcribed,
-            onError = VoiceHub::fail,
+            onError = { message -> VoiceHub.fail(message); notifyMessage(message) },
             onStopPlayback = { VoiceHub.stopPage?.invoke() },
             onPlaybackStuck = { VoiceHub.playback.reset() },
             wakePhrase = detector?.meta?.phrase.orEmpty(),
             onTriggerAudio = triggerClipSink(),
             onDuck = { VoiceHub.duckPage?.invoke(it) },
+            log = { Log.i(LOG_TAG, it) },
         )
         loop = voice
         VoiceHub.loop = voice
@@ -410,14 +412,25 @@ class VoiceService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(): Notification {
+    /** Shows a voice message in the notification for at least [MESSAGE_HOLD_MS], then goes back to the usual text. */
+    private fun notifyMessage(message: String) {
+        messageJob?.cancel()
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(NOTIFICATION_ID, notification(message))
+        messageJob = scope.launch {
+            delay(MESSAGE_HOLD_MS)
+            manager.notify(NOTIFICATION_ID, notification())
+        }
+    }
+
+    private fun notification(message: String? = null): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Voice", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, intent(this, ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("u·tubot voice is ready")
-            .setContentText(detector?.meta?.phrase?.let { "Say $it or tap the mic" } ?: "Tap the mic to ask")
+            .setContentText(message ?: detector?.meta?.phrase?.let { "Say $it or tap the mic" } ?: "Tap the mic to ask")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(open)
             .addAction(0, "Stop", stop)
@@ -426,6 +439,7 @@ class VoiceService : Service() {
     }
 
     companion object {
+        private const val MESSAGE_HOLD_MS = 5_000L
         private const val COUNT_INTERVAL_MS = 60_000L
         private const val LEVEL_LOG_INTERVAL_MS = 5_000L
         private const val REPORT_INTERVAL_MS = 6 * 60 * 60 * 1000L

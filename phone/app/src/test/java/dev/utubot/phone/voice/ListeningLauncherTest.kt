@@ -99,6 +99,7 @@ class VoiceLoopRestTest {
         val loop = VoiceLoop(this, FakeApi(), FakeWake(), FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) })
         loop.start()
         loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(10) { loop.onFrame(LOUD) }
         loop.tap()
         advanceUntilIdle()
@@ -111,6 +112,7 @@ class VoiceLoopRestTest {
         val loop = VoiceLoop(this, FakeApi(), FakeWake(), FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) })
         loop.start()
         loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(3) { loop.onFrame(LOUD) }
         loop.cancelPrompt()
         advanceUntilIdle()
@@ -123,6 +125,7 @@ class VoiceLoopRestTest {
         val loop = VoiceLoop(this, FakeApi(), wake, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) })
         loop.start()
         loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(10) { loop.onFrame(LOUD) }
         loop.tap()
         advanceUntilIdle()

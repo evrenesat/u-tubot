@@ -19,6 +19,9 @@ import org.junit.Test
 internal val LOUD = ShortArray(TEST_FRAME_SAMPLES) { 3000 }
 internal val QUIET = ShortArray(TEST_FRAME_SAMPLES)
 
+/** Room tone of a real phone (rms about 9): the noise floor a recording is measured against. */
+internal val ROOM = ShortArray(TEST_FRAME_SAMPLES) { if (it % 2 == 0) 9 else -9 }
+
 internal class FakeApi(private val answers: MutableList<String> = mutableListOf("working", "done")) : PhoneApi {
     var speechCalls = 0
     var lastWav = ByteArray(0)
@@ -78,6 +81,7 @@ internal class FakeWake : WakeDetector {
 class VoiceLoopTest {
     /** Speaks, then the user ends the recording with a tap: an explicit recording never ends on silence. */
     private fun speakAndFall(loop: VoiceLoop) {
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(10) { loop.onFrame(LOUD) }
         loop.tap()
     }
@@ -122,6 +126,7 @@ class VoiceLoopTest {
         val loop = VoiceLoop(this, api, null, speaker, FakeCue(), { 15 }, null, { transcripts += it }, { error(it) })
         loop.tap()
         assertEquals(VoiceState.Recording, loop.state.value.state)
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(10) { loop.onFrame(LOUD) }
         loop.tap()
         advanceUntilIdle()
@@ -149,6 +154,7 @@ class VoiceLoopTest {
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { errors += it })
         loop.start()
         loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(10) { loop.onFrame(LOUD) }
         loop.tap()
         advanceUntilIdle()
@@ -186,6 +192,7 @@ class VoiceLoopTest {
         assertEquals(EndReason.CAP, end!!.reason)
         assertEquals(0L, end!!.voicedMs)
         val spoken = PromptRecorder(capS = 60)
+        repeat(20) { spoken.processFrame(ROOM) }
         repeat(20) { spoken.processFrame(LOUD) }
         assertTrue(spoken.finish(EndReason.USER_DONE).voicedMs >= 600)
     }
@@ -196,6 +203,7 @@ class VoiceLoopTest {
         val transcripts = mutableListOf<String>()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 2 }, null, { transcripts += it }, { error(it) })
         loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(16_000 * 2 / TEST_FRAME_SAMPLES + 1) { loop.onFrame(LOUD) }
         advanceUntilIdle()
         assertEquals(1, api.speechCalls)
@@ -210,7 +218,9 @@ class VoiceLoopTest {
         val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 2 }, "en", {}, { error(it) })
         loop.start()
         wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(16_000 * 2 / TEST_FRAME_SAMPLES + 1) { loop.onFrame(LOUD) }
         advanceUntilIdle()
         assertEquals(VoiceState.Draft, loop.state.value.state)
@@ -227,6 +237,7 @@ class VoiceLoopTest {
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 240 }, null, { transcripts += it }, { error(it) }, promptTimeoutS = { 2 })
         loop.tap()
         assertEquals(2, loop.state.value.timeoutS)
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(16_000 * 2 / TEST_FRAME_SAMPLES + 1) { loop.onFrame(LOUD) }
         advanceUntilIdle()
         assertEquals("a timeout sends the recording as if tapped", 1, api.speechCalls)
@@ -240,7 +251,9 @@ class VoiceLoopTest {
         val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 240 }, "en", {}, { error(it) }, promptTimeoutS = { 2 })
         loop.start()
         wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(16_000 * 2 / TEST_FRAME_SAMPLES + 1) { loop.onFrame(LOUD) }
         advanceUntilIdle()
         assertEquals(VoiceState.Draft, loop.state.value.state)
@@ -255,6 +268,7 @@ class VoiceLoopTest {
         val api = FakeApi()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 240 }, null, {}, { error(it) }, promptTimeoutS = { 0 })
         loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(16_000 * 10 / TEST_FRAME_SAMPLES) { loop.onFrame(LOUD) }
         advanceUntilIdle()
         assertEquals(VoiceState.Recording, loop.state.value.state)
@@ -268,6 +282,7 @@ class VoiceLoopTest {
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 2 }, null, {}, { error(it) }, promptTimeoutS = { 60 })
         loop.tap()
         assertEquals(2, loop.state.value.timeoutS)
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(16_000 * 2 / TEST_FRAME_SAMPLES + 1) { loop.onFrame(LOUD) }
         advanceUntilIdle()
         assertEquals(1, api.speechCalls)
@@ -280,7 +295,9 @@ class VoiceLoopTest {
         val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 2 }, "en", {}, { error(it) })
         loop.start()
         wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(16_000 * 2 / TEST_FRAME_SAMPLES + 1) { loop.onFrame(LOUD) }
         assertEquals(VoiceState.Draft, loop.state.value.state)
         loop.cancelPrompt()
@@ -296,6 +313,7 @@ class VoiceLoopTest {
         val transcripts = mutableListOf<String>()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 240 }, null, { transcripts += it }, { error(it) })
         loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(10) { loop.onFrame(LOUD) }
         repeat(100) { loop.onFrame(QUIET) }
         assertEquals("nothing is sent while the user has not ended it", 0, api.speechCalls)
@@ -312,11 +330,13 @@ class VoiceLoopTest {
         val errors = mutableListOf<String>()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 240 }, null, {}, { errors += it })
         loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(200) { loop.onFrame(QUIET) }
         loop.tap()
         advanceUntilIdle()
         assertEquals(0, api.speechCalls)
-        assertEquals(listOf(NOTHING_HEARD), errors)
+        assertEquals(1, errors.size)
+        assertTrue(errors.single().startsWith("I didn't hear words. Level "))
         assertEquals(VoiceState.Idle, loop.state.value.state)
     }
 
@@ -334,12 +354,13 @@ class VoiceLoopTest {
         loop.start()
         wake.fire = true
         loop.onFrame(LOUD)
+        repeat(30) { loop.onFrame(ROOM) }
         repeat(125) { loop.onFrame(LOUD) }
         wake.fire = true
         loop.onFrame(LOUD)
         advanceUntilIdle()
         assertEquals(1, wavs.size)
-        val samples = 126 * TEST_FRAME_SAMPLES - 1500 * 16
+        val samples = (1 + 30 + 125) * TEST_FRAME_SAMPLES - 1500 * 16
         assertEquals("every frame up to the wake phrase, minus its last 1.5 s", 44 + 2 * samples, wavs[0].size)
     }
 
@@ -355,6 +376,7 @@ class VoiceLoopTest {
             wake.fire = true
             loop.onFrame(LOUD)
         }
+        repeat(30) { loop.onFrame(ROOM) }
         assertEquals("the start phrase itself does not end it", VoiceState.Recording, loop.state.value.state)
         repeat(70) { loop.onFrame(LOUD) }
         assertEquals(VoiceState.Recording, loop.state.value.state)
@@ -371,8 +393,10 @@ class VoiceLoopTest {
         val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 240 }, "en", {}, { error(it) })
         loop.start()
         loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(16_000 * 5 / TEST_FRAME_SAMPLES) { loop.onFrame(LOUD) }
         wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
         assertEquals("the wake word does not stop a tap recording", VoiceState.Recording, loop.state.value.state)
         assertEquals(0, api.speechCalls)
@@ -396,6 +420,7 @@ class VoiceLoopTest {
         val api = FakeApi()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { error(it) })
         loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(3) { loop.onFrame(LOUD) }
         loop.cancelPrompt()
         advanceUntilIdle()
@@ -434,6 +459,7 @@ class VoiceLoopTest {
         loop.playbackStarted()
         val stops = speaker.stops
         wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
         assertTrue(speaker.stops > stops)
         assertEquals(1, stopAsked)
@@ -483,6 +509,7 @@ class VoiceLoopTest {
         loop.start()
         loop.spoke("The film is about a lighthouse keeper.")
         wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
         speakAndFall(loop)
         advanceUntilIdle()
@@ -491,6 +518,7 @@ class VoiceLoopTest {
         assertEquals(1, loop.stats.drain().falseTriggers)
         now += ECHO_WINDOW_MS + 1
         wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
         speakAndFall(loop)
         advanceUntilIdle()
@@ -513,6 +541,7 @@ class VoiceLoopTest {
         loop.spoke("yes please do")
         api.speechText = "yes please do"
         wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
         speakAndFall(loop)
         advanceUntilIdle()
@@ -531,6 +560,7 @@ class VoiceLoopTest {
         assertTrue(wake.bargeOn)
         assertEquals(BARGE_IN_DUCK_VOLUME, speaker.lastVolume, 0f)
         wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
         loop.playbackEnded()
         assertEquals(VoiceState.Recording, loop.state.value.state)
@@ -580,6 +610,7 @@ class VoiceLoopTest {
         loop.playbackStarted()
         loop.playbackEnded()
         wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
         assertEquals("the tail of the app's voice is not scored", VoiceState.Speaking, loop.state.value.state)
         assertEquals(0, wake.detected)
@@ -589,6 +620,7 @@ class VoiceLoopTest {
         testScheduler.advanceTimeBy(2)
         testScheduler.runCurrent()
         assertEquals(VoiceState.Listening, loop.state.value.state)
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
         assertEquals(VoiceState.Recording, loop.state.value.state)
         loop.stop()
@@ -614,12 +646,14 @@ class VoiceLoopTest {
         loop.start()
         assertEquals("start", 1, wake.resets)
         wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
         assertEquals(VoiceState.Recording, loop.state.value.state)
         loop.cancelPrompt()
         assertEquals(VoiceState.Listening, loop.state.value.state)
         assertEquals("after a cancelled recording", 2, wake.resets)
         wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
         speakAndFall(loop)
         advanceUntilIdle()
@@ -675,7 +709,9 @@ class VoiceLoopTest {
         val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 5 }, "en", {}, { errors += it })
         loop.start()
         wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(10) { loop.onFrame(LOUD) }
         loop.tap()
         advanceUntilIdle()
@@ -728,6 +764,7 @@ class VoiceLoopTest {
         assertTrue(speaker.stops > stops)
         assertEquals(1, stopAsked)
         assertEquals("still playing until the page says it stopped", VoiceState.Speaking, loop.state.value.state)
+        repeat(20) { loop.onFrame(ROOM) }
         loop.onFrame(LOUD)
         loop.playbackEnded()
         assertEquals(VoiceState.Recording, loop.state.value.state)
@@ -765,6 +802,7 @@ class VoiceLoopTest {
         loop.tap()
         loop.playbackStarted()
         assertEquals(VoiceState.Recording, loop.state.value.state)
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(10) { loop.onFrame(LOUD) }
         loop.tap()
         testScheduler.runCurrent()
@@ -802,6 +840,7 @@ class VoiceLoopTest {
         val levels = mutableListOf<Int>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { loop.level.collect { levels += it } }
         loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
         repeat(62) { loop.onFrame(if (it % 2 == 0) LOUD else QUIET) }
         assertTrue(levels.any { it in 1..LEVEL_STEPS })
         assertTrue("about two seconds of frames gave ${levels.size} updates", levels.size <= 22)

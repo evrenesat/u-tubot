@@ -10,7 +10,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, QUICK, answerTitle, askBody, docHash, speaksAnswers, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, QUICK, heardNotice, answerTitle, askBody, docHash, speaksAnswers, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions } from "./logic.js";
 
 const LONG_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
@@ -178,6 +178,11 @@ async function screenLoop() {
 async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null } = {}) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
+  if (fromVoice && !text) {
+    showNotice(NO_WORDS_NOTICE);
+    return;
+  }
+  if (fromVoice) showNotice(heardNotice(text));
   const onset = snapshotOf ? {} : fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {};
   if (app.route.view === "watch" && along.active()) {
     along.ask(text, onset);
@@ -549,6 +554,7 @@ function renderAnswer(cur) {
 
 const FLASH_MS = 1600;
 const TOAST_MS = 2400;
+const NOTICE_MS = 5000;
 
 function scrollToSource(n) {
   const el = document.getElementById(sourceId(n));
@@ -570,7 +576,9 @@ function shareUrl(id) {
   return location.origin + location.pathname + docHash(id);
 }
 
-function toast(message) {
+let toastTimer = null;
+
+function toast(message, ms = TOAST_MS) {
   let el = document.getElementById("toast");
   if (!el) {
     el = h("div", { id: "toast", class: "toast", role: "status" });
@@ -578,7 +586,13 @@ function toast(message) {
   }
   el.textContent = message;
   el.classList.add("show");
-  setTimeout(() => el.classList.remove("show"), TOAST_MS);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), ms);
+}
+
+// A voice message (nothing heard, no words, an error) stays on screen at least this long.
+function showNotice(message) {
+  toast(message, NOTICE_MS);
 }
 
 async function share(cur, title) {

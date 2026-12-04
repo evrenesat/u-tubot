@@ -41,7 +41,10 @@ const val WAKE_STOP_HOLD_MS = 3_000L
 const val WAKE_PHRASE_TRIM_MS = 1_500L
 
 /** Shown when a recording had too little voice in it to be sent; never spoken. */
-const val NOTHING_HEARD = "I didn't hear anything"
+fun nothingHeard(rms: Int, threshold: Int): String = "I didn't hear words. Level $rms (needs $threshold). Speak closer or raise Input gain."
+
+/** Shown when the server understood no words in a recording that had voice; never spoken, never sent as a question. */
+const val NO_WORDS = "I didn't catch any words"
 
 interface WakeDetector {
     /** The id of the keyword that fired on this frame ([KEYWORD_ASK] starts a prompt), or null. */
@@ -116,6 +119,7 @@ class VoiceLoop(
     private val vad: Vad = Vad.AlwaysOn,
     private val echo: SpokenEcho = SpokenEcho(),
     private val promptTimeoutS: () -> Int = { DEFAULT_PROMPT_TIMEOUT_S },
+    private val log: (String) -> Unit = {},
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -303,8 +307,9 @@ class VoiceLoop(
     fun cancelPrompt() {
         when (status.value.state) {
             VoiceState.Recording -> recorder?.let { handle(it.finish(EndReason.USER_CANCEL)) }
-            VoiceState.Draft -> draft?.let { (_, from) ->
+            VoiceState.Draft -> draft?.let { (result, from) ->
                 draft = null
+                logEnd(result, "dropped:cancelled")
                 from?.let(::falseTrigger)
                 rest()
             }
@@ -394,6 +399,7 @@ class VoiceLoop(
         val fromWake = wakePrompt
         wakePrompt = null
         if (result.reason == EndReason.USER_CANCEL) {
+            logEnd(result, "dropped:cancelled")
             fromWake?.let(::falseTrigger)
             rest()
             return
@@ -407,29 +413,49 @@ class VoiceLoop(
         send(result, fromWake)
     }
 
+    private fun logEnd(result: PromptResult, outcome: String) {
+        val reason = when (result.reason) {
+            EndReason.USER_DONE, EndReason.WAKE_STOP -> "user"
+            EndReason.USER_CANCEL -> "cancel"
+            EndReason.CAP -> "cap"
+            EndReason.TIMEOUT -> "timeout"
+        }
+        log(
+            "recording end reason=$reason ms=${result.durationMs} voicedMs=${result.voicedMs} rms=${result.rms} " +
+                "floor=${result.floor} threshold=${result.threshold} peak=${result.peak} -> $outcome",
+        )
+    }
+
     /** Silence is only used here: a recording with too little voice is not sent to the speech route. */
     private fun send(result: PromptResult, fromWake: Trigger?) {
         if (result.voicedMs < MIN_VOICED_MS) {
+            logEnd(result, "dropped:no-voice")
             fromWake?.let(::falseTrigger)
-            onError(NOTHING_HEARD)
+            onError(nothingHeard(result.rms, result.threshold))
             rest()
             return
         }
+        logEnd(result, "sending")
         set(VoiceState.Transcribing)
         job = scope.launch {
+            val started = System.currentTimeMillis()
             try {
                 val text = api.speech(result.wav, language)
+                log("speech: ${text.length} chars in ${System.currentTimeMillis() - started} ms")
                 if (fromWake != null && echo.isEcho(text)) {
                     falseTrigger(fromWake)
                     onError(ECHO_HINT)
+                } else if (text.isBlank()) {
+                    if (fromWake != null) falseTrigger(fromWake)
+                    onError(NO_WORDS)
                 } else {
-                    if (fromWake != null && text.isBlank()) falseTrigger(fromWake)
                     onTranscript(text)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (fromWake != null && isNoSpeech(e)) falseTrigger(fromWake)
+                log("speech error: ${errorLine(e)}")
                 onError(errorLine(e))
             } finally {
                 backToListening()

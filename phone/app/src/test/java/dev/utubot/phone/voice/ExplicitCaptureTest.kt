@@ -24,12 +24,12 @@ private fun dataBytes(wav: ByteArray) = wav.size - 44
 @OptIn(ExperimentalCoroutinesApi::class)
 class ExplicitCaptureTest {
     @Test
-    fun speechThatStartsAHundredMillisecondsAfterTheStartIsKept() {
+    fun speechAfterARoomToneLeadInIsKept() {
         val rec = PromptRecorder(capS = 60)
-        repeat(100 / FRAME_MS.toInt()) { rec.processFrame(REC_QUIET) }
+        repeat(1_000 / FRAME_MS.toInt()) { rec.processFrame(REC_QUIET) }
         repeat(20) { rec.processFrame(REC_LOUD) }
         val result = rec.finish(EndReason.USER_DONE)
-        assertTrue("the speech after 100 ms is counted as voice", result.voicedMs >= 600)
+        assertTrue("the speech after a second of room tone is counted as voice", result.voicedMs >= 600)
     }
 
     @Test
@@ -93,11 +93,12 @@ class ExplicitCaptureTest {
         loop.start()
         frames(3_000, 0).forEach { loop.onFrame(it) }
         loop.tap()
+        frames(1_000, 0).forEach { loop.onFrame(it) }
         frames(1_000, 3000).forEach { loop.onFrame(it) }
         loop.tap()
         advanceUntilIdle()
         val sentMs = dataBytes(api.lastWav) / 2 * 1000 / 16_000
-        assertTrue("only what came after the tap is sent, got $sentMs ms", sentMs in 900..1_100)
+        assertTrue("only what came after the tap is sent, got $sentMs ms", sentMs in 1_900..2_100)
         loop.stop()
     }
 

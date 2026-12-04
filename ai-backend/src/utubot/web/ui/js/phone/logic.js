@@ -4,6 +4,12 @@ export const QUICK = "quick";
 export const ACCURATE = "accurate";
 export const AUTO = "auto";
 export const DEFAULT_QUESTION = "What am I seeing?";
+// Shown when the server understood no words in a voice turn; such a turn asks nothing.
+export const NO_WORDS_NOTICE = "I didn't catch any words";
+// What the voice turn understood, shown before its answer arrives.
+export function heardNotice(text) {
+  return `Heard: ${String(text || "").trim()}`;
+}
 // How much of a spoken answer is read aloud: off, short (the direct answer), medium (the answer and the key facts), full (all of it).
 export const SPOKEN_DETAILS = ["off", "short", "medium", "full"];
 export const DEFAULT_SPOKEN_DETAIL = "medium";
