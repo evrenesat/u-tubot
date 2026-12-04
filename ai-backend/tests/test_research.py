@@ -307,7 +307,7 @@ async def test_each_mode_uses_its_configured_model(env, world):
     env.cfg.research.accurate_model = "smart-alias"
     env.cfg.research.vision_model = "eyes"
     await finished(env, (await ask(env, "be quick x"))["id"])
-    await finished(env, (await ask(env, "y z"))["id"])
+    await finished(env, (await ask(env, "y this"))["id"])
     models = [(k, json.loads(m)) for k, m in world.calls if k != "plan"]
     assert (
         ("write", "fast-alias") in models

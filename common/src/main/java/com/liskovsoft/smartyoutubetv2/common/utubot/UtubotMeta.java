@@ -51,16 +51,7 @@ public final class UtubotMeta {
             return;
         }
 
-        UtubotModels.FilmMeta facts = new UtubotModels.FilmMeta();
-        facts.sourceKey = film.sourceKey();
-        facts.releaseKey = film.releaseKey();
-        facts.releaseDurationMs = film.releaseDurationMs();
-        facts.fileName = film.streamName;
-        facts.streamSize = film.sizeBytes;
-        facts.streamFps = film.streamFps();
-        facts.subtitleLanguage = film.subtitleLanguage();
-        facts.poster = film.poster;
-        facts.streamUrl = film.streamUrl;
+        UtubotModels.FilmMeta facts = UtubotModels.FilmMeta.of(film);
         meta.film = facts;
         meta.channel = null;
         meta.channelId = null;

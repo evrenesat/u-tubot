@@ -33,6 +33,7 @@ import java.net.ConnectException;
 import java.net.Proxy;
 import java.net.UnknownHostException;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -315,6 +316,11 @@ public class UtubotClient {
      * language, then English, best release match first. The same client and cache as the film cuts.
      */
     public String filmSubtitles(UtubotFilmPlay film, int timeoutMs) throws IOException {
+        return filmSubtitles(film, timeoutMs, false);
+    }
+
+    /** {@code fresh}: the add-on is asked again instead of its cached list (the "Request subtitles" of the menu) */
+    public String filmSubtitles(UtubotFilmPlay film, int timeoutMs, boolean fresh) throws IOException {
         HttpUrl.Builder url = urlBuilder("/films/subtitles");
         addFilmSubtitleFacts(url, film);
 
@@ -322,7 +328,21 @@ public class UtubotClient {
             url.addQueryParameter("lang", film.subtitleLanguage());
         }
 
+        if (fresh) {
+            url.addQueryParameter("fresh", "true");
+        }
+
         return send(authorized(url), timeoutMs);
+    }
+
+    /** The remembered subtitle choice of the account ({@code GET /films/prefs/subtitles}), as the server's document */
+    public String filmSubtitlePrefs(int timeoutMs) throws IOException {
+        return send(authorized(urlBuilder("/films/prefs/subtitles")), timeoutMs);
+    }
+
+    /** Keeps the whole subtitle document on the server ({@code PUT /films/prefs/subtitles}) */
+    public void putFilmSubtitlePrefs(String document, int timeoutMs) throws IOException {
+        send(authorized(urlBuilder("/films/prefs/subtitles")).put(RequestBody.create(document, JSON)), timeoutMs);
     }
 
     /**
@@ -842,29 +862,9 @@ public class UtubotClient {
      * The release of a film: its IMDb source key, the stream's file name, size and length, and the subtitle language. Nothing about the
      * viewer; the stream address (it can carry a key) is never sent.
      */
-    private static void addFilmFacts(HttpUrl.Builder url, UtubotModels.FilmMeta film) {
-        url.addQueryParameter("source_kind", "film");
-        url.addQueryParameter("source_key", film.sourceKey);
-        url.addQueryParameter("release_key", film.releaseKey);
-
-        if (film.releaseDurationMs > 0) {
-            url.addQueryParameter("release_duration_ms", String.valueOf(film.releaseDurationMs));
-        }
-
-        if (film.fileName != null && !film.fileName.isEmpty()) {
-            url.addQueryParameter("file_name", film.fileName);
-        }
-
-        if (film.streamSize > 0) {
-            url.addQueryParameter("stream_size", String.valueOf(film.streamSize));
-        }
-
-        if (film.streamFps > 0) {
-            url.addQueryParameter("stream_fps", String.valueOf(film.streamFps));
-        }
-
-        if (film.subtitleLanguage != null && !film.subtitleLanguage.isEmpty()) {
-            url.addQueryParameter("sub_lang", film.subtitleLanguage);
+    static void addFilmFacts(HttpUrl.Builder url, UtubotModels.FilmMeta film) {
+        for (Map.Entry<String, Object> fact : film.facts().entrySet()) {
+            url.addQueryParameter(fact.getKey(), String.valueOf(fact.getValue()));
         }
 
         if (film.poster != null && !film.poster.isEmpty()) {

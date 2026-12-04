@@ -6,6 +6,61 @@
 - `scripts/try_film_frame.py state.json [--exact]` runs the grab for a stored state and prints the reason and the JPEG size (not in CI).
 - Tests: `tests/test_screen_film_frames.py` (origin that needs a browser agent, header and cookie checks, reason codes, real ffmpeg grab skipped without ffmpeg), `tests/test_research_frames.py` (step text with a reason).
 - Contract ("Screen state, frame and asks") updated.
+## 2026-12-02 (UTB-758: the words lead, chatter gets one line, transcripts are cleaned)
+
+- Cause: the planner searched the screen for a question without a screen reference ("I'm just testing" with a film on, the film's
+  episode was searched and described); the writer got the screen context for every question.
+- `clean_question` / `is_asr_loop` (repeats, trailing "...", filler, cut-off word) and `is_chatter` (the cleaned text made only of
+  `[research] chatter_phrases`) in `research.py`; the chatter short-circuit answers one sentence with no model call. `asr_loop` is an additive
+  column on `research_tasks`.
+- The screen (context and picture) goes to the planner and the writer only when `refers_to_screen` / `is_visual` says the question refers to it;
+  the planner returns no queries for a question that needs no search and then no search runs. The writer prompt has the background rule.
+- Page: the answer title is the document title or the question (`answerTitle`); the screen line is "Context", collapsed under the question.
+- Tests: `tests/test_research_chatter.py` (cleaning, loops, chatter, screen references, planner and writer inputs, Turkish), `tests/js/phone.test.mjs`
+  (answer title), `tests/js/onset.test.mjs` (Context line). `tests/fixtures/intent_cases.json` does not exist yet (UTB-751), so it is not extended.
+- Contract ("Phone research: the words lead, chatter, clean transcripts") and `docs/server.md` updated.
+## 2026-12-03 (UTB-770: remembered subtitle choice and "Request subtitles")
+
+- `film_prefs.subtitle_json` (additive, `''` until saved) keeps the account default (on, language, last choice) and one choice per title.
+  `GET|PUT /v1/films/prefs/subtitles` validates every value (`film_subtitle_prefs.py`, a bad value is a 400 and the last good document stays).
+- `GET /v1/films/subtitles?fresh=true` asks the add-on again instead of its one-hour cache: the TV's "Request subtitles".
+- Tests: `tests/test_film_subtitle_prefs.py` (round trip, series default unchanged, refusals, defaults, cache bypass, signed-in only).
+- Contract: "Film subtitles: remembered choice, request and every track". The full suite has one timing-sensitive failure under load
+  (`test_cuts_api.py::TestAwaitPrompt`) that passes alone with and without this change.
+## 2026-12-03 (UTB-765: playback routes, boundaries, dry run)
+
+- New `src/utubot/playback/routes.py`, installed in `app.py` after the voice routes: `POST /v1/me/playback/resolve` (dry run; `execute` is `409 no_push_channel`; `busy` per user; the voice command rate limit; an 8 s timeout that answers `gave_up`; a 4 KiB body cap; a URL or unknown field is `400`) and `GET /v1/me/playback/boundaries` (candidates for a span, capped, cached in the new `playback_boundaries` table keyed by a hash of the transcript, the chapters and `[playback]`).
+- The focused video is read through `screens.onset_state` / `state_at` at speech start; a named `video_id` needs no screen. The transcript comes from `TranscriptService.cached` and a missing one queues a transcript job (`BACKGROUND`, trigger `playback`), once per video per `no_text_job_cooldown_s`.
+- Every call files one `voice_commands` row (`tool: skip`, heard text, outcome, `resolve_ms`); a refused `execute` and a `busy` refusal too.
+- Routes answer `404` while `[voice] enabled` is false, as the voice routes do (the first test caught that the new routes had not been gated).
+- `[playback]` gained `resolve_timeout_s`, `resolve_body_max_bytes`, `no_text_job_cooldown_s`, `boundaries_max`, `boundaries_span_max_s` (`config.py`, `config.example.toml`).
+- Tests: `tests/test_playback_routes.py` (auth, no URL, bad fields, dry run on the debate fixture through the real transcript store, execute 409, busy, timeout, history rows, one job per 10 minutes, boundary cache and recompute on a changed transcript or chapters, the 404 while voice is off, existing voice and research routes unchanged).
+- `ai/CONTRACT.md` ("Playback control") and `docs/server.md` updated.
+
+## 2026-12-03 (UTB-764: playback resolver, skip this scene)
+
+- New `src/utubot/playback/resolver.py`: `resolve(request, deps)` runs the rules in order (no text, no match, jump at `jump_conf`, undershoot to the earliest candidate at least `min_skip_s` after the onset at `ask_conf` with "Right = more", low confidence to the next chapter or `no_text_jump_s`), then the limits (min skip, horizon with "still going" sentence, `duration_s - end_margin_s`), the active cut (inside stays, past the part end becomes `next_part`) and the confirmation flag (`ask_over_s` or `ask_over_frac`). The model never writes a time; the explanation is built from numbers.
+- `kind` scene uses candidates from `candidates.py` plus a horizon candidate; intro/recap/credits/sponsor match chapter titles against `[playback]` word lists; until/to return `not_supported_yet`.
+- New `src/utubot/playback/prompts.py`: the viewer's words and description are quoted JSON strings (data), the transcript window and the numbered candidates follow; the answer is `{"index","confidence","why"}`; one repair round names the fault; then `unparsed`. The prompt says the words may be English, Turkish or Dutch.
+- Model call: feature `playback_boundary`, `[llm.playback_boundary]` (fast tier, reasoning off). The UTB-754 registry is not in the tree, so the config path is used.
+- `[playback]` gained the resolver thresholds and word lists (`config.py`, `config.example.toml`); the config-equals-defaults test covers them.
+- Tests: `tests/test_playback_resolver.py` (fake scripted model: every rule, repair, -1, mismatch, horizon, no text, cut mapping, confirmation, determinism, hostile hint quoted as data, Turkish words, no number literal outside config).
+- No wire change: `ai/CONTRACT.md` untouched; the route comes in checkpoint 3.
+
+## 2026-12-03 (UTB-763: playback boundary candidates, pure functions)
+
+- New `src/utubot/playback/candidates.py`: `build_candidates` (sentence gaps from a pause of `gap_min_s` or a sentence end plus `sentence_pause_s`, chapters, optional shot cuts and speaker turns that only snap and add strength) and `transcript_window` ("mm:ss text" lines, cut at a line boundary). Units are `cuts.build_units`; word starts stand in when there are no units; chapters come from `cuts.parse_chapters`.
+- Output is after the onset and within the horizon, de-duplicated (`dedupe_s`), capped (`max_candidates`), sorted by time; a chapter wins a tie. No model, no network, no route; no wire change.
+- New `[playback]` section (`PlaybackConfig`) in `config.py` and `config.example.toml`; a test keeps the example equal to the defaults.
+- Tests: `tests/test_playback_candidates.py` with fixtures in `tests/fixtures/playback/` (debate with pauses, monologue, chapters, word times only).
+## 2026-12-03 (UTB-752: phone page: no fake orb, honest tagline, Now on TV never an empty box)
+
+- Owner feedback on the phone page: the hero orb was a decoration with no handler (removed with its breathing animation; the bottom bar keeps the one microphone); the tagline promised pictures that are not shown yet (now "Answers come with sources.", pictures return with UTB-753).
+- Now on TV: a YouTube player shows `https://i.ytimg.com/vi/<id>/mqdefault.jpg`; a film shows its live frame (`GET /v1/me/screen/frame`) or the title on a dark card with a film icon; other screens show their name and icon; nothing playing is one text line. A picture that fails to load falls back to the card (`app.broken`).
+- Diagnosis of the grey box: the CSP (`img-src 'self' data: https://i.ytimg.com` plus the film poster origins) and `referrerpolicy="no-referrer"` allow the YouTube poster, and the TV does send `video_id` at the top of a `player` state (`UtubotScreenState.putPlayback`). In headless Chromium a playing YouTube video loads its poster. The grey came from the `.thumb` gradient background, which showed whenever no picture loaded (films, browse, settings, a failed image). The background is gone; the card sits under the images.
+- Film frames: the state of a film has `film` and no `video_id`, so a frame is only asked for on a `film` screen with a film name (not for a focused browse card).
+- Tests: `tests/js/phone.test.mjs` (`stripContent` cases: poster, broken poster, film card, frame, broken frame, browse, settings, search, nothing playing).
+- Screenshots: `docs/screenshots/phone-{idle,youtube,film-no-frame,film-frame}.png` (390x844, headless Chromium, fake state through the real page code).
 
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
