@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import "./dom-stub.mjs";
 import { renderBlocks, linksOf } from "../../src/utubot/web/ui/js/phone/blocks.js";
 import { install, speak, hasVoice, currentVoiceState } from "../../src/utubot/web/ui/js/phone/bridge.js";
-import { answerTitle, clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { answerTitle, clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, stripContent, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { galleryImages, inlineImages, renderArticle, renderSources } from "../../src/utubot/web/ui/js/phone/article.js";
 import { renderMarkdown } from "../../src/utubot/web/ui/js/phone/markdown.js";
 
@@ -226,4 +226,30 @@ test("the answer title is the document title, else the question, never the scree
   assert.equal(answerTitle("", null), "What am I seeing?");
   assert.equal(answerTitle("  ", { document: { title: "" } }), "What am I seeing?");
   assert.equal(answerTitle("what is the capital of France", null), "what is the capital of France");
+});
+
+test("the strip: a YouTube video shows its poster, a film its frame or a card, a browse screen its name and icon", () => {
+  const id = "dQw4w9WgXcQ";
+  const poster = "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg";
+  const video = stripContent({ screen: "player", video_id: id, title: "Clip", position_s: 5, duration_s: 60 });
+  assert.deepEqual(video, { kind: "poster", title: "Clip", line: "Watching · 0:05 / 1:00", icon: "play", image: poster });
+  assert.equal(stripContent({ screen: "player", video_id: id, title: "Clip" }, { broken: new Set([poster]) }).kind, "card");
+  assert.equal(stripContent({ screen: "player", video_id: "bad id" }).image, null);
+  const film = { screen: "film", film: { name: "Heat", id: "tt1" }, position_s: 10, duration_s: 7200 };
+  assert.deepEqual(stripContent(film), { kind: "card", title: "Heat", line: "Watching · 0:10 / 2:00:00", icon: "films", image: null });
+  const frame = "/v1/me/screen/frame?device=tv&r=x";
+  assert.equal(stripContent(film, { frameUrl: frame }).kind, "frame");
+  assert.equal(stripContent(film, { frameUrl: frame }).image, frame);
+  assert.equal(stripContent(film, { frameUrl: frame, broken: new Set([frame]) }).kind, "card");
+  const browse = stripContent({ screen: "browse", focused: { video_id: id, title: "Card" } });
+  assert.deepEqual(browse, { kind: "card", title: "Browsing", line: "Browsing", icon: "films", image: null });
+  assert.equal(stripContent({ screen: "settings" }).title, "Settings");
+  assert.equal(stripContent({ screen: "settings" }).icon, "settings");
+  assert.equal(stripContent({ screen: "search" }).icon, "tv");
+});
+
+test("the strip shows nothing but a line when nothing plays", () => {
+  for (const state of [null, undefined, { screen: "away" }]) {
+    assert.deepEqual(stripContent(state), { kind: "none", title: "Nothing playing", line: "", icon: null, image: null });
+  }
 });

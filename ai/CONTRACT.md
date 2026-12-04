@@ -554,6 +554,7 @@ contract is built for both. Exceptions, each with its reason:
   (`POST /v1/me/screen/ask`, `GET /v1/me/screen/asks`); an ask's frame is its `frame_url`, fetched on the same
   `GET /v1/me/screen/frame` route. The extension has no second-screen
   view yet; its side is the parity matrix row `phone-screen` in `ai/BROWSER_EXTENSION_PLAN.md`.
+  The phone's "Now on TV" strip (page only, no wire change): a player with a YouTube `video_id` shows its poster, a film with a frame shows the frame, other screens show a card with their name, nothing playing shows one line.
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
 - Update interval and development mode (offering the install at once when idle): TV only, the extension is updated by Firefox.
 - "What's new" after an app update: TV only (the extension's own version history is the add-on's). The two lists of `GET /v1/changelog`
@@ -1268,9 +1269,10 @@ Frames are JSON text, every one has `"t"`; unknown types and fields are ignored.
 
 `POST /v1/device/screen` (bearer token, the device's own token). The TV tells the backend what it shows. Body (JSON, at most 64 KiB):
 `{"screen":"browse|search|channel|player|film|settings|other","query"?,"at":<seconds since epoch>,"focused"?:{"video_id","title"?,"thumbnail"?},
-"visible":[{"video_id","title"?}] (at most 30),"video_id"?,"title"?,"film"?:{"id","name"?,"stream_url"?},"position_s","duration_s","paused"}`.
+"visible":[{"video_id","title"?}] (at most 30),"video_id"?,"title"?,"film"?:{"id","name"?,"stream_url"?,"source_kind"?,"source_key"?,"release_key"?,"release_duration_ms"?,"file_name"?,"stream_size"?,"stream_fps"?,"sub_lang"?},"position_s","duration_s","paused"}`.
 `position_s`, `duration_s` and `paused` are present only with a player or film. Empty text is left out. Answer `204`; the state is kept
 per device, the latest one wins. A failed post is silent: the next change sends the state again.
+The film's release facts (`source_kind`, `source_key`, `release_key`, `release_duration_ms`, `file_name`, `stream_size`, `stream_fps`, `sub_lang`) are optional: the TV sends the same facts as the cut routes, an unknown one is left out, and the server ignores them when absent. The stream address stays only in `stream_url`, never a key.
 
 Sent on every change (screen, focus, play, pause, seek) after a debounce of about 1 s, with a heartbeat every 30 s while the player runs.
 With the device setting `screen.share` off the TV sends one `{"screen":"other"}` and stops. The setting is device scope, default on.
@@ -1543,7 +1545,7 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
 `src/utubot/screens.py`.
 
 - `POST /v1/device/screen` (paired TV token only; a browser session or config token is refused with 400) with the screen as JSON:
-  `screen` one of `browse|search|channel|player|film|settings|other|away` (required), `title`, `video_id`, `film` `{id,name,stream_url}`,
+  `screen` one of `browse|search|channel|player|film|settings|other|away` (required), `title`, `video_id`, `film` `{id,name,stream_url}` (optional release facts as in "Screen state" above),
   `position_s`, `duration_s`, `paused`, `focused` `{video_id,title,thumbnail}`, `query`, `visible` (at most 30 `{video_id,title}`),
   `at`. Unknown keys are dropped; a bad value is 400. Above `[screens] max_state_bytes` (32 KiB) it is 413. Answers 204.
   The latest state per device is one row (overwritten). The history keeps full rows per device, bounded by age (`history_keep_s`, 2 h)

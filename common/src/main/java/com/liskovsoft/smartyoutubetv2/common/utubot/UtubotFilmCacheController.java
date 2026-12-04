@@ -8,6 +8,7 @@ import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCacheEta;
 import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCacheSession;
+import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCacheStatusPush;
 import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCacheText;
 
 /**
@@ -24,10 +25,12 @@ public class UtubotFilmCacheController extends BasePlayerController {
     private final Runnable mTick = this::tick;
     private int mTicks;
     private FilmCacheSession.Status mStatus;
+    private final FilmCacheStatusPush mStatusPush = new FilmCacheStatusPush();
 
     @Override
     public void onSourceChanged(Video item) {
         Utils.removeCallbacks(mTick); // the session of this source was made by the player's source factory just before
+        mStatusPush.reset();
 
         if (item != null && item.isFilm() && FilmCache.instance(getContext()).session() != null) {
             mTicks = 0;
@@ -63,6 +66,7 @@ public class UtubotFilmCacheController extends BasePlayerController {
         Utils.removeCallbacks(mTick);
         FilmCache.instance(getContext()).closeSession();
         mStatus = null;
+        mStatusPush.reset();
 
         if (getPlayer() != null) {
             getPlayer().setCacheStatus(null);
@@ -80,7 +84,11 @@ public class UtubotFilmCacheController extends BasePlayerController {
 
         if (mTicks++ % STATUS_EVERY_TICKS == 0) {
             mStatus = session.status();
-            getPlayer().setCacheStatus(FilmCacheText.osd(getContext(), mStatus));
+            String osd = FilmCacheText.osd(getContext(), mStatus);
+
+            if (mStatusPush.push(osd, System.currentTimeMillis())) {
+                getPlayer().setCacheStatus(osd);
+            }
 
             if (session.isWaiting() && mStatus.waitSeconds != FilmCacheEta.UNKNOWN && mStatus.waitSeconds <= WAIT_DONE_SECONDS) {
                 session.stopWaiting();

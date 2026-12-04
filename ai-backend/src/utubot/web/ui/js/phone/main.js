@@ -9,7 +9,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, answerTitle, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, answerTitle, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions } from "./logic.js";
 
 const LONG_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
@@ -38,7 +38,7 @@ const app = {
   elapsed: 0,
   signedOut: false,
   token: 0,
-  frameKey: "",
+  broken: new Set(),
   route: parseRoute(""),
   inApp: false,
   features: {},
@@ -85,49 +85,64 @@ function frameSrc(tv) {
   return { key, url: "/v1/me/screen/frame?device=" + encodeURIComponent(tv.device) + "&r=" + encodeURIComponent(key) };
 }
 
-// The video's own picture shows until the live frame arrives (YouTube's thumbnail host is allowed by the page's policy).
-function videoThumb(state) {
-  const id = state && (state.video_id || (state.focused && state.focused.video_id));
-  return /^[A-Za-z0-9_-]{11}$/.test(id || "") ? "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg" : null;
-}
-
 function renderStrip() {
   const state = app.tv && app.tv.state;
   const frame = frameSrc(app.tv);
-  const hasPicture = !!(state && (state.video_id || (state.film && state.film.name) || (state.focused && state.focused.video_id)));
+  const filmFrame = state && state.screen === "film" && state.film && state.film.name && frame ? frame.url : null;
+  const content = stripContent(state, { frameUrl: filmFrame, broken: app.broken });
   let thumb = strip.querySelector(".thumb");
   if (!thumb) {
-    const img = h("img", { class: "frame", alt: "", decoding: "async", referrerpolicy: "no-referrer" });
-    img.addEventListener("error", () => thumb.classList.add("nopic"));
-    img.addEventListener("load", () => thumb.classList.remove("nopic"));
     const poster = h("img", { class: "poster", alt: "", decoding: "async", referrerpolicy: "no-referrer" });
-    thumb = h("div", { class: "thumb nopic" }, poster, img, h("span", { class: "bar" }, h("span", { class: "fill" })));
+    const img = h("img", { class: "frame", alt: "", decoding: "async", referrerpolicy: "no-referrer" });
+    const card = h("div", { class: "card" }, h("span", { class: "card-icon" }), h("span", { class: "card-title" }));
+    poster.addEventListener("error", () => markBroken(poster));
+    img.addEventListener("error", () => markBroken(img));
+    thumb = h("div", { class: "thumb" }, card, poster, img, h("span", { class: "bar" }, h("span", { class: "fill" })));
     strip.appendChild(thumb);
     strip.appendChild(h("div", { class: "now" }, h("span", { class: "eyebrow", text: "Now on TV" }), h("strong", { class: "now-title" }), h("span", { class: "now-line" }), h("button", { class: "wa-pill", type: "button", hidden: true, onclick: openWatch })));
   }
-  const img = thumb.querySelector(".frame");
   const poster = thumb.querySelector(".poster");
-  const posterUrl = videoThumb(state);
-  if (posterUrl && poster.getAttribute("src") !== posterUrl) poster.setAttribute("src", posterUrl);
-  if (!posterUrl) poster.removeAttribute("src");
-  if (frame && hasPicture && frame.key !== app.frameKey) {
-    app.frameKey = frame.key;
-    img.setAttribute("src", frame.url);
-  } else if (!hasPicture) {
-    app.frameKey = "";
-    thumb.classList.add("nopic");
+  const img = thumb.querySelector(".frame");
+  const cardIcon = thumb.querySelector(".card-icon");
+  if (!cardIcon.firstChild || cardIcon.dataset.name !== (content.icon || "")) {
+    clear(cardIcon);
+    if (content.icon) cardIcon.appendChild(icon(content.icon));
+    cardIcon.dataset.name = content.icon || "";
   }
+  thumb.querySelector(".card-title").textContent = content.title;
+  thumb.hidden = content.kind === "none";
+  thumb.dataset.kind = content.kind;
+  setImage(poster, content.kind === "poster" ? content.image : null);
+  setImage(img, content.kind === "frame" ? content.image : null);
   const fill = thumb.querySelector(".fill");
   const fraction = progress(state);
   if (fill.style && fill.style.setProperty) fill.style.setProperty("--p", String(fraction));
   strip.classList.toggle("idle", !state);
   strip.classList.toggle("paused", !!(state && state.paused));
-  strip.querySelector(".now-title").textContent = onScreenTitle(state) || (app.tv ? "Nothing playing" : "Waiting for the TV");
-  strip.querySelector(".now-line").textContent = stateLine(state);
+  strip.classList.toggle("bare", content.kind === "none");
+  const title = !state && !app.tv ? "Waiting for the TV" : content.title;
+  strip.querySelector(".now-title").textContent = title;
+  strip.querySelector(".now-line").textContent = content.kind === "none" ? "" : content.line;
   const pill = strip.querySelector(".wa-pill");
   const live = along.state.session;
   pill.hidden = !(live && app.route.view !== "watch");
   if (live) pill.textContent = "Watching along with " + live.persona.name;
+}
+
+// An image has an address only while it should show: the card under it shows otherwise. The old picture stays
+// until the new one has loaded, so a frame refreshed every few seconds does not flash the card.
+function setImage(el, url) {
+  if (!url) el.removeAttribute("src");
+  else if (el.getAttribute("src") !== url) el.setAttribute("src", url);
+}
+
+function markBroken(el) {
+  const url = el.getAttribute("src");
+  if (!url) return;
+  if (app.broken.size > 50) app.broken.clear();
+  app.broken.add(url);
+  el.removeAttribute("src");
+  renderStrip();
 }
 
 function openWatch() {
@@ -483,9 +498,8 @@ function renderIdle() {
   return h(
     "div",
     { class: "idle-view rise" },
-    h("div", { class: "orb" }, icon("mic")),
     h("h1", { text: state ? "Ask about what you see" : "Waiting for your TV" }),
-    h("p", { class: "muted", text: state ? "Who is that, where is this, is it true. Answers come with sources and pictures." : "Open u·tubot on the TV and it shows up here." }),
+    h("p", { class: "muted", text: state ? "Who is that, where is this, is it true. Answers come with sources." : "Open u·tubot on the TV and it shows up here." }),
     app.features.watchalong
       ? h("button", { class: "wa-entry", type: "button", onclick: openWatch }, icon("eye"), h("span", { class: "wa-entry-text" }, h("strong", { text: along.state.session ? "Watching along with " + along.state.session.persona.name : "Watch along" }), h("span", { class: "muted", text: "A persona watches with you and speaks up when it matters" })), icon("chevron"))
       : null,
