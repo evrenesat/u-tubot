@@ -1,3 +1,9 @@
+## 2026-12-02 (TV: the film screen state carries the release facts, UTB-748)
+
+- TV: `UtubotModels.FilmMeta.facts()` is the one builder of a release's facts (`source_kind`, `source_key`, `release_key`, `release_duration_ms`, `file_name`, `stream_size`, `stream_fps`, `sub_lang`); `UtubotClient.addFilmFacts` (cut query) and `UtubotScreenState` `film` object both take it, so they cannot drift. Unknown facts are omitted. The stream address is never a fact.
+- Contract: `ai/CONTRACT.md` "Screen state" lists the optional fields; the server ignores them when absent (UTB-746 accepts them).
+- Tests: `UtubotScreenStateTest` (all facts, unknown facts omitted, non-film unchanged, facts equal the cut query). Parity: the browser extension has no TV screen, not applicable.
+
 ## 2026-12-02 (TV: friendly message for no_speech)
 
 - TV: `UtubotClient.speech` maps the `422 {"error":"no_speech"}` answer to the empty-recording message (`UtubotSpeechInput.ERROR_EMPTY`), so the toast and the cut sheet no longer show the raw code. 4xx is not retried; the cut sheet's error state keeps its "Record again" action.
