@@ -321,6 +321,9 @@ CREATE TABLE IF NOT EXISTS research_steps(
 CREATE TABLE IF NOT EXISTS research_urls(
   user TEXT NOT NULL, url TEXT NOT NULL, task_id INTEGER NOT NULL, PRIMARY KEY(user, url));
 CREATE INDEX IF NOT EXISTS research_urls_task ON research_urls(task_id);
+CREATE TABLE IF NOT EXISTS intent_verdicts(
+  day TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(day, kind, reason));
 """
 
 JOB_COLUMNS = {

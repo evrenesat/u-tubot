@@ -1,3 +1,16 @@
+## 2026-12-02 (UTB-751: intent gate, held card for accidental or partial voice input)
+
+- `intentgate.py`: rules first (empty, filler and speech-engine filler, the wake phrase alone, fragments under `[intent] min_words`), then one
+  fast-tier judgement for up to `judge_max_words` (12) words, timeout `judge_timeout_s` (3 s). A failed or timed-out judgement is clear.
+- Gated: `POST /v1/me/research` and `POST /v1/me/watch/ask` with `source` `voice` or `listen`, unless `force: true`. A held request answers
+  `200 {"held","text","reason"}` with no task, no answer, no speech. Typed text is never gated. The existing `no_question` check is untouched.
+- Page: a held card "I wasn't sure this was a question" (Ask anyway = same text with `force`, Dismiss), nothing spoken, last 5 kept, 24 h.
+- Counters: `intent_verdicts(day, kind, reason, n)`. Read them with `GET /v1/admin/status` (`intent`, last 7 days): the rows show how often the
+  gate holds, by kind (`accidental`, `unclear`) and reason code. The text is never stored or logged.
+- Tests: `tests/test_intent.py` (rules, the 70 + 12 fixture, judge fake, timeout and error as clear, force, typed, held creates no task or model
+  call, counters), `tests/js/held.test.mjs` and a watch-along page test (card, no `speak`, force re-send). Eval: `scripts/eval_intent.py`
+  (opt-in, calls the fast tier, prints precision and recall on the fixture; not run in CI).
+- `tests/test_wa_ask_warm.py`: the failing-model case asks a clear question now ("Anything?" is held by the gate).
 ## 2026-12-02 (UTB-757: browser headers to the film host, and the reason a frame was refused)
 
 - Root cause: the film host (behind Cloudflare) answered 403 to every request without a browser User-Agent, so `FilmSeekProxy` got 403 and ffmpeg 404 within 0.1 s. The proxy now sends browser headers (`browser_headers.py`: the User-Agent shared with research, `Accept: */*`, `Accept-Language`) plus the ffmpeg `Range` on every hop. The TV's headers and cookies are never forwarded.
