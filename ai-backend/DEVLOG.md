@@ -1,3 +1,8 @@
+## 2026-12-04 (phone 0.3.12: one open at launch, UTB-779)
+
+- No backend Python changed. The phone's voice service fix is in `DEVLOG-utubot.md` (same date): one start at launch, a stale open creates nothing, `FrameCapture` refuses a second live capture, selfcheck OK or FAIL.
+- Checks: `uv run ruff check`, `uv run ruff format --check`, `uv run pytest -q` (2481 passed), `node --test tests/js/*.mjs` (132 pass).
+
 ## 2026-12-02 (UTB-740: phone push-to-talk, explicit recording and green-mic states)
 
 - No backend Python changed. The phone's push-to-talk is now explicit: a recording runs until a second tap, a Cancel, the wake phrase again (last 1.5 s trimmed) or the cap; nothing ends it on silence. The page shows the green recording mic with a level ring, an mm:ss timer and "Listening. Tap to send.", "Understanding..." while transcribing, and a `draft` line for a wake recording at the cap. Empty audio shows "I didn't hear anything" and is never spoken.
