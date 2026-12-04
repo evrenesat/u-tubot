@@ -381,6 +381,10 @@ max_tokens = 2000
 
 # [films]
 # subtitles_url = "https://opensubtitles-v3.strem.io"
+# subtitles_urls = []             # every subtitles source in the order asked; subtitles_url stays first (old configs)
+# meta_url = "https://v3-cinemeta.strem.io"   # the series catalogue (episode titles and numbering) for the fallbacks
+# max_meta_bytes = 1048576
+# hash_frames = true              # send the OpenSubtitles file hash (two small range reads through the seek proxy)
 # download_hosts = []             # hosts subtitle files may come from even at a private address (an add-on on the LAN)
 # poster_origins = ["https://images.metahub.space"]   # where a film poster may be shown from on the phone page
 # timeout_s = 20.0
@@ -817,6 +821,19 @@ mark_only = false
 answer_in_menu = true
 summary_panel = false
 auto_captions = true
+
+# The intent gate: a voice question (source "voice" or "listen") that is accidental or partial is held, with no task,
+# no answer and no speech, and the phone shows a quiet card. Rules first (filler, a wake phrase alone, fragments under
+# min_words); then one fast-tier judgement for texts up to judge_max_words. A failed or timed-out judgement counts as
+# clear. Typed text and `force: true` are never gated. Verdict counts: `GET /v1/admin/status` ("intent").
+[intent]
+enabled = true
+min_words = 3
+judge_max_words = 12
+judge_timeout_s = 3.0
+judge_tier = "fast"
+question_words = ["who", "what", "where", "when", "why", "how", "which", "is", "are", "was", "were", "does", "do", "did", "can", "could", "should", "would", "will", "has", "have", "kim", "bu", "bunu", "ne", "nerede", "nasıl", "neden", "hangi", "mi", "mı", "mu", "mü"]
+command_verbs = ["play", "pause", "stop", "summarize", "summarise", "explain", "tell", "show", "find", "search", "open", "skip", "rewind", "repeat", "translate", "define", "describe", "remind", "list", "name", "give", "read", "turn", "set", "go", "oynat", "durdur", "özetle", "anlat", "göster", "bul", "aç", "söyle"]
 
 # The error ledger: every failure the backend and the clients (TV, extension) report, so the admin
 # page can count them per category per day and triage the ones whose cause is not yet sorted.

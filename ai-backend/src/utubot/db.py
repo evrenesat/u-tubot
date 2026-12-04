@@ -275,6 +275,9 @@ CREATE TABLE IF NOT EXISTS film_titles(
    user TEXT NOT NULL, title_id TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'movie',
    name TEXT NOT NULL DEFAULT '', poster TEXT NOT NULL DEFAULT '', updated_ms INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, title_id));
+CREATE TABLE IF NOT EXISTS film_episode_titles(
+   title_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL, name TEXT NOT NULL,
+   updated_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(title_id, season, episode));
 CREATE TABLE IF NOT EXISTS film_states(
    user TEXT NOT NULL, title_id TEXT NOT NULL, video_id TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
    value INTEGER NOT NULL DEFAULT 0, changed_ms INTEGER NOT NULL DEFAULT 0,
@@ -318,6 +321,9 @@ CREATE TABLE IF NOT EXISTS research_steps(
 CREATE TABLE IF NOT EXISTS research_urls(
   user TEXT NOT NULL, url TEXT NOT NULL, task_id INTEGER NOT NULL, PRIMARY KEY(user, url));
 CREATE INDEX IF NOT EXISTS research_urls_task ON research_urls(task_id);
+CREATE TABLE IF NOT EXISTS intent_verdicts(
+  day TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(day, kind, reason));
 """
 
 JOB_COLUMNS = {
