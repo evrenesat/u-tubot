@@ -4,6 +4,32 @@
 - `StremioBase.restore(user, saved, written_ms)` keeps a base row another write changed after the sync started (its `seen_ms` is neither the saved one nor the sync's start); a resolve now stamps `seen_ms`.
 - Tests: `TestParkedNeverPushed` and `TestRestore` in `tests/test_stremio_progress_conflicts.py` (the 40 min / 20 min sequence, the series case, a resolve during a failed sync). The parked tests fail on the 549 code.
 - Not verified against a live Stremio account.
+## 2026-12-05 (UTB-897: phone self-update, review 2 of PR 552)
+
+- Phone only (no backend change): the saved status is restored against the installed `versionCode` (`restoredState`), so a success after the package is replaced is not offered again and a restart with a newer version known is never "up to date"; the install receiver attaches the store, so failure and cancel results are kept too.
+- The banner and the Settings Install stay while a newer version is known, with the reason (failed download, install permission, offline). Install without the install permission opens the question even when answered before, and the install continues on return.
+- "Ready" text: "Update X ready (tap Install)" (Settings and banner); the test pins it.
+- Mobile data: "Check now" no longer asks before the feed check; "Not now" still runs the check without the download; a verified cached APK is installed without the question.
+- The notification question is asked once; "Allow" opens the notification page where the system prompt cannot appear. The install question follows it.
+- Automatic download over Wi-Fi only: a one-time pass that requires an unmetered network (`scheduleOnUnmetered`).
+- The notification tap runs only for a new intent (not a restored Activity or a launch from history).
+- Tests: `UpdatePolicyTest` (banner after failures, notification question once, notification action per SDK, tap rule, cached APK, download wait), `UpdateStatusStoreTest` (restart after install, restart with newer known, saved Ready/Failed kept, Ready text).
+- Not verified on a device (no adb run). Robolectric is not in the build, so the worker and the screens are covered through their decision functions only.
+- Contract: "Phone updates" in `ai/CONTRACT.md`.
+
+## 2026-12-05 (UTB-848: phone self-update fixes on PR 547; replaces 547, 544, 540, 493)
+
+- Phone: IntentCompat for the install confirm extra (minSdk 26 crash), the notification tap follows "Only on Wi-Fi" (asks once), distinct PendingIntent request codes, the permission dialog closes at once and is asked once per version in every mode.
+- Tests: `UpdatePolicyTest` (tap decision, Draft refused for manual install, request codes differ, permission ask once per version, dialog state flow).
+- Parity: not applicable (phone only).
+
+## 2026-12-05 (UTB-841: phone self-update, the nine findings; replaces 544, 540, 493)
+
+- Phone only (no backend change): the install asks the user every time (`USER_ACTION_REQUIRED`), the prompt opens from an Activity or a notification, `Draft` and every update path wait for a voice turn to end, the downloaded APK and partial files are deleted after each install outcome, Wi-Fi only covers every download path, the 30 s background rule uses a persisted leave time, one download at a time with unique part names, and a one-time install-permission dialog.
+- Tests: `UpdatePolicyTest` (Draft, manual install during a recording, user-action required, Wi-Fi, persisted background time), `UpdateDownloaderTest` (cleanup, concurrent downloads queue).
+- Contract: "Phone updates" in `ai/CONTRACT.md`.
+- Not verified on a device (no adb run); the system prompt and the notification tap are unexercised on Android.
+
 ## 2026-12-05 (UTB-884: in-place fix of PR 558 review; judge-unclear reason wording)
 
 - Reviewer finding: the page showed `Heard "..." and ignored it (not a question)` for a judge-held text, repeating the owner's complaint.
@@ -279,6 +305,10 @@
 - `research_tasks.frame` is cleared after `[research] frame_keep_days` (7) by a daily job (`prune_frames_loop`); the answer stays.
 - Tests: `tests/test_screens_exact_frame.py` (ffmpeg colour-bar clip made in the test, read through a range server: 3.2 s shows second 3, the rounded path shows 0), `tests/test_research_frames.py` (no-picture answer, repair, prune with a fake clock).
 - Contract ("Screen state, frame and asks", "Film frames at the exact onset") and `docs/server.md` updated.
+
+## 2026-12-02 (UTB-750: phone feed route)
+
+- `GET /app/phone.json`: the phone's update feed next to the APK, public, `Cache-Control: no-cache`. `load_phone_feed` validates it on every read (package, versionCode, file name, sha256, size); anything else answers 404 with no details. Tests: `tests/test_app_phone_feed.py`; the route is listed as public in `tests/test_webui.py`.
 
 ## 2026-12-02 (UTB-676: film frames at the playback position)
 
