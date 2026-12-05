@@ -263,6 +263,9 @@ def _is_conflict(stored: Position, incoming: Position, base_updated_ms: int | No
     return not both_watched
 
 
+Undo = dict[str, tuple[tuple[int, int, int], tuple[int, int, int, int] | None]]
+
+
 class StremioBase:
     """What the Stremio item and the server row of each playable id looked like at the end of the last successful
     sync (the base of the Stremio conflict rule). ``stremio_last_watched`` is epoch ms (0 when Stremio has no position),
@@ -282,19 +285,15 @@ class StremioBase:
             for row in self.db.all("SELECT * FROM film_progress_stremio_base WHERE user=?", [user])
         }
 
-    def save(
-        self, user: str, entries: dict[str, tuple[int, int, int]], now_ms: int
-    ) -> dict[str, tuple[int, int, int]]:
+    def save(self, user: str, entries: dict[str, tuple[int, int, int]], now_ms: int) -> None:
         """Upsert ``id -> (stremio_last_watched, stremio_offset_ms, server_updated_ms)`` in one transaction.
 
         Every row is written, including one a conflict resolve stamped during the sync: the caller reads the rows after
         the Stremio fetch, so the entries already hold the resolve, and a successful push leaves the base equal to
-        Stremio. Returns the entries written, so the caller knows which rows are its own write.
+        Stremio.
         """
-        written: dict[str, tuple[int, int, int]] = {}
-
         if not entries:
-            return written
+            return
 
         with self.db.transaction() as conn:
             for item_id, (last, offset, server) in entries.items():
@@ -306,37 +305,36 @@ class StremioBase:
                     " server_updated_ms=excluded.server_updated_ms, seen_ms=excluded.seen_ms",
                     [user, item_id, last, offset, server, now_ms],
                 )
-                written[item_id] = (last, offset, server)
-
-        return written
 
     def restore(
         self,
         user: str,
-        saved: dict[str, dict[str, int]],
+        undo: dict[str, tuple[tuple[int, int, int], tuple[int, int, int, int] | None]],
         written_ms: int,
-        wrote: dict[str, tuple[int, int, int]],
     ) -> None:
-        """Put back the rows as ``saved`` after a failed push, keeping every row another write changed meanwhile.
+        """Undo the base rows of a failed push: ``undo`` maps an id to (what the sync wrote, what the id goes back to;
+        None when it had no base). A row another write changed meanwhile (a conflict resolved while the push waited)
+        stays as it now stands, so only rows still holding the sync's own write (``seen_ms`` and content) are undone."""
+        final = self.rows(user)
 
-        A row is the sync's own write only when its ``seen_ms`` is the sync's ``written_ms`` and its content is what
-        ``save`` wrote (``wrote``). Any other row (a conflict resolved while the push waited) stays as it now stands.
-        """
-        final: dict[str, dict[str, int]] = {}
+        for item_id, (written, back) in undo.items():
+            row = final.get(item_id)
 
-        for item_id, row in self.rows(user).items():
-            content = (
-                row["stremio_last_watched"],
-                row["stremio_offset_ms"],
-                row["server_updated_ms"],
-            )
-            ours = row["seen_ms"] == written_ms and wrote.get(item_id) == content
-
-            if not ours:
-                final[item_id] = row
-
-        for item_id, row in saved.items():
-            final.setdefault(item_id, row)
+            if row is not None and (
+                row["seen_ms"] != written_ms
+                or (row["stremio_last_watched"], row["stremio_offset_ms"], row["server_updated_ms"])
+                != written
+            ):
+                continue
+            if back is None:
+                final.pop(item_id, None)
+            else:
+                final[item_id] = {
+                    "stremio_last_watched": back[0],
+                    "stremio_offset_ms": back[1],
+                    "server_updated_ms": back[2],
+                    "seen_ms": back[3],
+                }
 
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM film_progress_stremio_base WHERE user=?", [user])
