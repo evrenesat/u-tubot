@@ -1651,6 +1651,8 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
     chains so a late-starting audio stream starts at the window's zero). The WAV's frames are counted: fewer than 90 % of the planned
     length raises `AudioWindowTruncated` (`reason` `budget` when the byte cap was spent, else `short`; `seconds` is what arrived);
     an empty window is truncated with 0 seconds. Other failures raise `AudioWindowError`.
+    `extract_window` deletes the target before ffmpeg runs, so a WAV left by an earlier cut is never returned as success. The
+    spent cap is recorded before the chunk that uses it is written, so a client that drops on that chunk still gets `budget`.
     Every request the proxy makes to the film host carries browser headers (`User-Agent` as the research fetches, `Accept: */*`,
     `Accept-Language`) and the `Range` ffmpeg asked for; the TV's own headers and no cookie are never forwarded (`browser_headers.py`).
     When the origin's answer is not the expected one, the grab records one reason code on the frame error (`FrameUnavailable.reason`),
