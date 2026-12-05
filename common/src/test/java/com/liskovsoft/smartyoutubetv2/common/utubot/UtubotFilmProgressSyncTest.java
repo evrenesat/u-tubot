@@ -41,6 +41,8 @@ public class UtubotFilmProgressSyncTest {
     private static final long NOW = 1_000_000_000L;
     private static final String FILM = "tt0120737";
     private static final String SHOW_EPISODE = "tt0903747:3:7";
+    /** A TV save dated before the server's resolved row (FakeServer.SERVER_NOW), as a correct clock makes it */
+    private static final long BEFORE_SERVER = FakeServer.SERVER_NOW - 8_000L;
 
     private Context mContext;
 
@@ -1221,10 +1223,10 @@ public class UtubotFilmProgressSyncTest {
         store.merge(remote(FILM, 41 * MINUTE, 1000, "Den"));
         server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
         server.seq = 1;
-        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE + 30_000, 100 * MINUTE, FakeServer.SERVER_NOW + 2_000);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE + 30_000, 100 * MINUTE, BEFORE_SERVER + 2_000);
         UtubotFilmProgressSync.sync(store, server, "Den");
 
-        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 70 * MINUTE, 100 * MINUTE, FakeServer.SERVER_NOW + 3_000);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 70 * MINUTE, 100 * MINUTE, BEFORE_SERVER + 3_000);
         server.resolveFailure = new IOException("offline");
         UtubotFilmProgressSync.sync(store, server, "Den");
 
@@ -1245,10 +1247,10 @@ public class UtubotFilmProgressSyncTest {
         store.merge(remote(FILM, 41 * MINUTE, 1000, "Den"));
         server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
         server.seq = 1;
-        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE + 30_000, 100 * MINUTE, FakeServer.SERVER_NOW + 2_000);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE + 30_000, 100 * MINUTE, BEFORE_SERVER + 2_000);
         UtubotFilmProgressSync.sync(store, server, "Den");
 
-        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 70 * MINUTE, 100 * MINUTE, FakeServer.SERVER_NOW + 3_000);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 70 * MINUTE, 100 * MINUTE, BEFORE_SERVER + 3_000);
         server.resolveFailure = new IOException("offline");
         UtubotFilmProgressSync.sync(store, server, "Den");
 
@@ -1261,7 +1263,7 @@ public class UtubotFilmProgressSyncTest {
         FakeServer server = new FakeServer();
         failTheAutomaticResolveAt70(store, server);
 
-        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 90 * MINUTE, 100 * MINUTE, FakeServer.SERVER_NOW + 4_000);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 90 * MINUTE, 100 * MINUTE, BEFORE_SERVER + 4_000);
         UtubotFilmProgressSync.sync(store, server, "Den");
 
         assertTrue(store.conflicts().pending().isEmpty());
@@ -1278,7 +1280,7 @@ public class UtubotFilmProgressSyncTest {
         FakeServer server = new FakeServer();
         failTheAutomaticResolveAt70(store, server);
 
-        store.markWatched(FILM, "movie", "Name", "", FakeServer.SERVER_NOW + 4_000);
+        store.markWatched(FILM, "movie", "Name", "", BEFORE_SERVER + 4_000);
         UtubotFilmProgressSync.sync(store, server, "Den");
 
         assertTrue(store.conflicts().pending().isEmpty());
@@ -1295,11 +1297,11 @@ public class UtubotFilmProgressSyncTest {
         store.merge(remote(FILM, 41 * MINUTE, 1000, "Den"));
         server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
         server.seq = 1;
-        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE + 30_000, 100 * MINUTE, FakeServer.SERVER_NOW + 2_000);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE + 30_000, 100 * MINUTE, BEFORE_SERVER + 2_000);
         UtubotFilmProgressSync.sync(store, server, "Den");
 
-        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 70 * MINUTE, 100 * MINUTE, FakeServer.SERVER_NOW + 3_000);
-        server.duringPut = () -> store.save(FILM, "movie", FILM, "Name", "", 0, 0, 90 * MINUTE, 100 * MINUTE, FakeServer.SERVER_NOW + 4_000);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 70 * MINUTE, 100 * MINUTE, BEFORE_SERVER + 3_000);
+        server.duringPut = () -> store.save(FILM, "movie", FILM, "Name", "", 0, 0, 90 * MINUTE, 100 * MINUTE, BEFORE_SERVER + 4_000);
         UtubotFilmProgressSync.sync(store, server, "Den");
 
         assertEquals("the save made in flight stays", 90 * MINUTE, store.get(FILM).positionMs);
@@ -1321,7 +1323,7 @@ public class UtubotFilmProgressSyncTest {
         server.seq = 1;
         server.conflicts.add(new Conflict(FILM, other, server.find(FILM), FakeServer.SERVER_NOW));
         store.conflicts().add(new Conflict(FILM, other, server.find(FILM), FakeServer.SERVER_NOW));
-        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 45 * MINUTE, 100 * MINUTE, FakeServer.SERVER_NOW + 2_000);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 45 * MINUTE, 100 * MINUTE, BEFORE_SERVER + 2_000);
     }
 
     private void answerDialogWithUnsentRow(UtubotFilmsProgress store, FakeServer server, String choice) throws Exception {

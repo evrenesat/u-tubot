@@ -169,6 +169,13 @@ public class UtubotFilmsProgress {
             }
         }
 
+        Entry kept = get(id);
+
+        if (kept != null && isPending(id) && kept.updatedAt <= reply.updatedAt) {
+            write(new Entry(kept.id, kept.type, kept.titleId, kept.name, kept.poster, kept.season, kept.episode, kept.positionMs, kept.durationMs,
+                    reply.updatedAt + 1, "", kept.removed, 0), false);
+        }
+
         mBases.edit().putLong(id, reply.updatedAt).apply();
         conflicts().remove(id);
         clearResolveDue(id);
