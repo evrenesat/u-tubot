@@ -2202,29 +2202,38 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
   in this order, "Update notifications" (only when notifications are not allowed; "Allow" requests POST_NOTIFICATIONS) and "Install
   updates" (only when installs are not allowed; "Allow" opens the system page). "Not now" and "Allow" both record the answer for that version
   (`UpdateHub.answerPrompt`); the question is never marked asked before it is shown (state flow `UpdateHub.prompt`). Notifications are skipped
-  when the app may not post them; the banner and the Settings row still show the update.
-- Banner: while an update is waiting (Available or Ready) the main screen shows "Update X available" or "Update X ready" with an "Install"
-  button (`bannerText`). It is hidden during a voice turn (Recording, Draft, Transcribing, Asking, Speaking) and comes back after it.
-  "Install" runs the same pass as Settings' "Install" (mobile-data question first when it applies).
-- Status is saved (`UpdateHub.attach`, `UpdateStatusStore.kt`): the stable state (Idle, UpToDate, Available, Ready, Failed with its reason),
-  the latest feed and the last check time are kept in `utubot_update` preferences and restored at start. Transient states (Checking,
-  Downloading, Installing, AwaitingConfirm) are not saved; a restart shows the last stable state.
-- Settings state text: "Update X available (tap Install to install it)"; "ready, installs when the voice is idle and the app has been in the
-  background for 30 s" (automatic install); "waiting for your confirmation" when the install prompt waits for the user; a failed check with no
-  network says "No connection" (`failureText`, and `Check now` while offline sets it at once without a pass).
-- Results (success, failure text, signature mismatch) show in the Settings row, never spoken. The notification tap is consumed once: the
-  Activity marks the intent (`UPDATE_INSTALL_CONSUMED_EXTRA`), so a rotation or theme change does not run it again.
+  when the app may not post them; the banner and the Settings row still show the update. The notification question is asked once, ever;
+  "Allow" then opens the app's notification page where the system prompt cannot appear (before Android 13, or after the first request on 13+,
+  `notificationAction`). Install without the install permission opens the install question even when it was answered before, and the install
+  continues when the app is resumed with the permission (`pending_install`).
+- Banner: while a newer version is known than the installed `versionCode` the main screen shows its state with an "Install" button
+  (`bannerText`): "Update X available", "Update X ready (tap Install)", "Downloading update X, n%", "Installing update X", "Confirm update X to
+  install it", or "Update X: <reason>" after a failure. It is hidden during a voice turn (Recording, Draft, Transcribing, Asking, Speaking)
+  and comes back after it. "Install" runs the same pass as Settings' "Install" (mobile-data question first when it applies).
+- Status is saved (`UpdateHub.attach(context)`, `UpdateStatusStore.kt`): the stable state (Idle, UpToDate, Available, Ready, Failed with its reason),
+  the latest feed and the last check time are kept in `utubot_update` preferences. Transient states (Checking, Downloading, Installing,
+  AwaitingConfirm) are not saved. Every process that records a result (the app, the worker, the install receiver) attaches first. A restart
+  computes the state from the feed against the installed version (`restoredState`): a feed not newer than installed is UpToDate (a restart
+  after an install); a newer one is Available unless the saved state is Ready or Failed (kept with its reason).
+- Settings state text: "Update X available (tap Install to install it)"; "Update X ready (tap Install)"; "waiting for your confirmation" when the
+  install prompt waits for the user; a failed check with no network says "No connection" (`failureText`, and `Check now` while offline sets it at
+  once without a pass). The Settings "Install" button shows while a newer version is known, whatever the state.
+- Results (success, failure text, signature mismatch) show in the Settings row and the banner, never spoken; the install receiver saves the
+  result in its own process (`UpdateHub.attach`), so a success is not offered again after the package is replaced. The notification tap runs
+  only for a new intent: not on a restored Activity (`savedInstanceState`), not from history, and once per intent (`UPDATE_INSTALL_CONSUMED_EXTRA`).
 - Schedule: periodic check every 6 h (WorkManager, connected network) plus one check 60 s after app start; "Check now" runs it at once and,
   when a newer build is found, downloads it and opens the installer prompt (a manual install: it ignores the 30 s background rule, but never a
-  voice turn). Network use per path: the feed check (a few hundred bytes) runs on any network, mobile data included. Only the APK download
-  obeys "Only on Wi-Fi" (`downloadAllowed`): a scheduled pass waits for an unmetered network; "Check now" and the notification tap ask once
-  ("Download over mobile data?") when no unmetered network is up and run the download on the user's yes. A download already cached and
-  verified is not downloaded again, and a second caller waiting for the lock reuses it.
+  voice turn). Network use per path: the feed check (a few hundred bytes) runs on any network, mobile data included, and "Check now" never asks
+  before it. Only the APK download obeys "Only on Wi-Fi" (`downloadAllowed`): a scheduled pass that must wait queues a one-time pass that
+  requires an unmetered network (`scheduleOnUnmetered`); "Check now" and Install (banner, Settings, notification tap) ask once ("Download over
+  mobile data?") when no unmetered network is up and no verified APK is cached (`needsMobileConfirm`). "Not now" still runs the check
+  (without the download), and an install of a cached APK never asks. A download already cached and verified is not downloaded again, and a
+  second caller waiting for the lock reuses it.
 - Settings: "Update automatically" (default on), "Only on Wi-Fi" (default on). Automatic: download in the background; install only when
   the voice loop is idle (no recording, transcribing, asking, speaking or capturing), retry in 10 minutes otherwise, and never before the
   app has been in the background for 30 s (the time since the app last left the foreground, stored in `utubot_update` preferences, so a
   restarted process keeps counting; a manual install ignores the 30 s). Manual: one notification "Update X available" (channel `updates`, low importance, once per
-  version); its tap downloads and installs. The tap follows "Only on Wi-Fi": with it on and no unmetered network it asks "Download over mobile data?" once, never silently.
+  version); its tap downloads and installs. The tap follows "Only on Wi-Fi" as Install does: it asks "Download over mobile data?" once, never silently.
 - Parity: not applicable (phone only).
 
 ## Phone microphone (addendum, UTB-773)

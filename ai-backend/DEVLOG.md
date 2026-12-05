@@ -1,3 +1,16 @@
+## 2026-12-05 (UTB-897: phone self-update, review 2 of PR 552)
+
+- Phone only (no backend change): the saved status is restored against the installed `versionCode` (`restoredState`), so a success after the package is replaced is not offered again and a restart with a newer version known is never "up to date"; the install receiver attaches the store, so failure and cancel results are kept too.
+- The banner and the Settings Install stay while a newer version is known, with the reason (failed download, install permission, offline). Install without the install permission opens the question even when answered before, and the install continues on return.
+- "Ready" text: "Update X ready (tap Install)" (Settings and banner); the test pins it.
+- Mobile data: "Check now" no longer asks before the feed check; "Not now" still runs the check without the download; a verified cached APK is installed without the question.
+- The notification question is asked once; "Allow" opens the notification page where the system prompt cannot appear. The install question follows it.
+- Automatic download over Wi-Fi only: a one-time pass that requires an unmetered network (`scheduleOnUnmetered`).
+- The notification tap runs only for a new intent (not a restored Activity or a launch from history).
+- Tests: `UpdatePolicyTest` (banner after failures, notification question once, notification action per SDK, tap rule, cached APK, download wait), `UpdateStatusStoreTest` (restart after install, restart with newer known, saved Ready/Failed kept, Ready text).
+- Not verified on a device (no adb run). Robolectric is not in the build, so the worker and the screens are covered through their decision functions only.
+- Contract: "Phone updates" in `ai/CONTRACT.md`.
+
 ## 2026-12-05 (UTB-848: phone self-update fixes on PR 547; replaces 547, 544, 540, 493)
 
 - Phone: IntentCompat for the install confirm extra (minSdk 26 crash), the notification tap follows "Only on Wi-Fi" (asks once), distinct PendingIntent request codes, the permission dialog closes at once and is asked once per version in every mode.
