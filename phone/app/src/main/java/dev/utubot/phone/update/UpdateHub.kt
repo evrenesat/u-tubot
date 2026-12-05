@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import androidx.core.app.NotificationManagerCompat
+import dev.utubot.phone.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,12 +38,16 @@ object UpdateHub {
     val status: StateFlow<UpdateStatus> = statusFlow.asStateFlow()
     private var store: SharedPreferences? = null
 
-    /** Restores the last saved status from [prefs] (once per process) and saves every stable change there after that. */
+    /**
+     * Restores the last saved status against the installed version (once per process) and saves every stable change after that.
+     * Every process that can record a result (the app, the worker, the install receiver) calls this first.
+     */
     @Synchronized
-    fun attach(prefs: SharedPreferences) {
+    fun attach(context: Context) {
         if (store != null) return
+        val prefs = context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
         store = prefs
-        statusFlow.value = statusFromEntries(prefs.all.mapValues { it.value as? String })
+        statusFlow.value = statusFromEntries(prefs.all.mapValues { it.value as? String }, BuildConfig.VERSION_CODE)
     }
 
     @Synchronized
@@ -76,26 +81,51 @@ object UpdateHub {
         promptFlow.value = prompt
     }
 
-    /** Records that the question was answered for this version, so it is not asked again, then closes it. */
-    fun answerPrompt(prefs: SharedPreferences, latest: UpdateFeed?) {
+    /**
+     * Records that the question was answered, so it is not asked again for this version (notifications: never again), closes it,
+     * and opens the next one due: the install question follows the notification question. "Not now" on the install question
+     * also drops an install that was waiting for it.
+     */
+    fun answerPrompt(context: Context, prefs: SharedPreferences, latest: UpdateFeed?, allowed: Boolean) {
         val which = promptFlow.value
+        promptFlow.value = null
+        if (which == UpdatePrompt.InstallPermission && !allowed) setPendingInstall(prefs, false)
         if (which != null && latest != null) {
             prefs.edit().putInt(askedKey(which), latest.versionCode).apply()
+            offerQuestions(context, prefs, latest)
         }
-        promptFlow.value = null
     }
 
     /**
-     * Opens the one question due for [feed] on the main screen: notifications first (when not allowed), then the install permission
-     * (when installs are not allowed). Each is due once per newer version and is recorded only by [answerPrompt].
+     * Opens the one question due for [feed] on the main screen: notifications first (when not allowed, asked once), then the install
+     * permission (when installs are not allowed, asked once per newer version). The answer is recorded only by [answerPrompt].
      */
     fun offerQuestions(context: Context, prefs: SharedPreferences, feed: UpdateFeed) {
         if (promptFlow.value != null) return
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled() && shouldAskNotifications(askedCode(prefs, UpdatePrompt.Notifications), feed)) {
-            showPrompt(UpdatePrompt.Notifications)
-        } else if (!context.packageManager.canRequestPackageInstalls() && shouldAskPermission(askedCode(prefs, UpdatePrompt.InstallPermission), feed)) {
-            showPrompt(UpdatePrompt.InstallPermission)
-        }
+        nextQuestion(context, prefs, feed)?.let { showPrompt(it) }
+    }
+
+    /** The question due now for [feed], or null. */
+    private fun nextQuestion(context: Context, prefs: SharedPreferences, feed: UpdateFeed): UpdatePrompt? = when {
+        !NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+            shouldAskNotifications(askedCode(prefs, UpdatePrompt.Notifications)) -> UpdatePrompt.Notifications
+        !context.packageManager.canRequestPackageInstalls() &&
+            shouldAskPermission(askedCode(prefs, UpdatePrompt.InstallPermission), feed) -> UpdatePrompt.InstallPermission
+        else -> null
+    }
+
+    /** An install waiting for the install permission: it continues when the app is resumed with the permission granted. */
+    fun pendingInstall(prefs: SharedPreferences): Boolean = prefs.getBoolean(PENDING_INSTALL, false)
+
+    fun setPendingInstall(prefs: SharedPreferences, pending: Boolean) {
+        prefs.edit().putBoolean(PENDING_INSTALL, pending).apply()
+    }
+
+    /** True once the app has launched the system notification prompt, so a later "Allow" on Android 13+ knows the prompt has been used. */
+    fun notificationsRequested(prefs: SharedPreferences): Boolean = prefs.getBoolean(NOTIFICATIONS_REQUESTED, false)
+
+    fun markNotificationsRequested(prefs: SharedPreferences) {
+        prefs.edit().putBoolean(NOTIFICATIONS_REQUESTED, true).apply()
     }
 
     /** Time in the background is measured from the last time the app left the foreground, persisted so a restarted process still knows it. */
@@ -118,6 +148,8 @@ object UpdateHub {
     }
 
     private const val LAST_BACKGROUND_MS = "last_background_ms"
+    private const val NOTIFICATIONS_REQUESTED = "notifications_requested"
+    private const val PENDING_INSTALL = "pending_install"
     private const val PERMISSION_ASKED_CODE = "permission_asked_code"
     private const val NOTIFICATIONS_ASKED_CODE = "notifications_asked_code"
 }

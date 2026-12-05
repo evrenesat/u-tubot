@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val now = System.currentTimeMillis()
-        UpdateHub.attach(applicationContext.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE))
+        UpdateHub.attach(applicationContext)
         val pairing = PairingStore(applicationContext).pairing.first() ?: return Result.success()
         val settings = VoiceSettingsStore(applicationContext).settings.first()
         val manual = inputData.getString(MODE_KEY) == MODE_INSTALL_NOW
@@ -53,8 +53,9 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val dir = UpdateInstallReceiver.updatesDir(applicationContext)
         val downloader = UpdateDownloader(http)
         val cached = downloader.cached(dir, feed)
-        if (cached == null && !downloadAllowed(path, settings.wifiOnly, mobileOk, unmetered)) {
+        if (downloadWaits(cached != null, path, settings.wifiOnly, mobileOk, unmetered)) {
             UpdateHub.update { it.copy(state = UpdateState.Available) }
+            if (settings.autoUpdate && !manual) UpdateScheduler.scheduleOnUnmetered(applicationContext)
             if (!settings.autoUpdate && !manual) UpdateNotifier.announce(applicationContext, feed)
             return Result.success()
         }
@@ -80,6 +81,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             return Result.success()
         }
         if (!applicationContext.packageManager.canRequestPackageInstalls()) {
+            UpdateHub.setPendingInstall(prefs, true)
             UpdateHub.update { it.copy(state = UpdateState.Failed(INSTALL_PERMISSION_TEXT)) }
             if (!manual) UpdateNotifier.announcePermission(applicationContext)
             return Result.success()

@@ -85,6 +85,9 @@ class UpdateDownloader(private val http: OkHttpClient) {
             dir.listFiles()?.filter { it.name != LOCK_FILE }?.forEach { it.delete() }
         }
 
+        /** True when a verified APK for [feed] is already in [dir]; it hashes the file, so call it off the main thread. */
+        fun cachedIn(dir: File, feed: UpdateFeed): Boolean = verify(File(dir, feed.file), feed) == null
+
         /** Null when the file matches the feed's size and sha256; otherwise the reason it is refused. */
         fun verify(file: File, feed: UpdateFeed): String? {
             if (!file.isFile) return "download is missing"

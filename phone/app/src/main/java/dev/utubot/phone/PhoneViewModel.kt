@@ -3,6 +3,7 @@ package dev.utubot.phone
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.utubot.phone.data.AskStore
@@ -15,15 +16,18 @@ import dev.utubot.phone.qr.readQrFromImage
 import dev.utubot.phone.state.PhoneModel
 import dev.utubot.phone.state.PhoneUi
 import dev.utubot.phone.state.errorLine
+import dev.utubot.phone.update.NO_CONNECTION_TEXT
+import dev.utubot.phone.update.NotificationAction
 import dev.utubot.phone.update.TapAction
 import dev.utubot.phone.update.UPDATE_PREFS
-import dev.utubot.phone.update.NO_CONNECTION_TEXT
+import dev.utubot.phone.update.UpdateDownloader
 import dev.utubot.phone.update.UpdateHub
+import dev.utubot.phone.update.UpdateInstallReceiver
 import dev.utubot.phone.update.UpdatePath
 import dev.utubot.phone.update.UpdatePrompt
 import dev.utubot.phone.update.UpdateState
 import dev.utubot.phone.update.UpdateScheduler
-import dev.utubot.phone.update.needsMobileConfirm
+import dev.utubot.phone.update.notificationAction
 import dev.utubot.phone.update.tapAction
 import dev.utubot.phone.voice.ListeningController
 import dev.utubot.phone.voice.ServiceVoiceControl
@@ -76,7 +80,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             model.setAsks(askStore.asks.first())
             model.ui.map { it.asks }.distinctUntilChanged().collect { askStore.save(it) }
         }
-        UpdateHub.attach(updatePrefs())
+        UpdateHub.attach(application)
         viewModelScope.launch {
             UpdateScheduler.schedulePeriodic(getApplication())
             UpdateScheduler.scheduleFirstCheck(getApplication())
@@ -178,55 +182,86 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** "Check now": the feed is checked at once; with "Only on Wi-Fi" on, the Settings dialog asks first and [mobileOk] is that answer. */
-    fun checkUpdates(mobileOk: Boolean = false) = runUpdatePass(installNow = true, mobileOk)
+    /** "Check now": the feed check and, when a newer build is found, the same pass as Install (the mobile-data question first when it applies). */
+    fun checkUpdates() = startPass(installNow = true, UpdatePath.CheckNow)
 
-    /** "Install" in Settings or on the banner: the same pass, which downloads and opens the installer prompt. */
-    fun installUpdate(mobileOk: Boolean = false) = runUpdatePass(installNow = true, mobileOk)
+    /** Install from Settings or the banner. Without the install permission the install question opens, even when asked before. */
+    fun installUpdate() = requestInstall(UpdatePath.CheckNow)
+
+    private fun requestInstall(path: UpdatePath) {
+        val app = getApplication<Application>()
+        if (!app.packageManager.canRequestPackageInstalls()) {
+            UpdateHub.setPendingInstall(updatePrefs(), true)
+            UpdateHub.showPrompt(UpdatePrompt.InstallPermission)
+            return
+        }
+        startPass(installNow = true, path)
+    }
 
     /** Offline runs fail at once with "No connection"; a queued pass would otherwise wait for a network without a word. */
-    private fun runUpdatePass(installNow: Boolean, mobileOk: Boolean) {
-        if (!UpdateScheduler.online(getApplication())) {
+    private fun startPass(installNow: Boolean, path: UpdatePath) {
+        val app = getApplication<Application>()
+        if (!UpdateScheduler.online(app)) {
             UpdateHub.update { it.copy(state = UpdateState.Failed(NO_CONNECTION_TEXT), lastCheckMs = System.currentTimeMillis()) }
             return
         }
-        UpdateScheduler.checkNow(getApplication(), installNow = installNow, path = UpdatePath.CheckNow, mobileOk = mobileOk)
-    }
-
-    private val tapMobileAsk = MutableStateFlow<Boolean?>(null)
-
-    /** Set while the notification tap waits for the mobile-data answer; null when no question is open. */
-    val tapAsk: StateFlow<Boolean?> = tapMobileAsk.asStateFlow()
-
-    /** The notification tap follows "Only on Wi-Fi": with no Wi-Fi it asks once, never downloads silently over mobile data. */
-    fun updateTapped(unmeteredNow: Boolean) {
         viewModelScope.launch {
+            val latest = UpdateHub.status.value.latest
+            val cached = latest != null && withContext(Dispatchers.IO) {
+                UpdateDownloader.cachedIn(UpdateInstallReceiver.updatesDir(app), latest)
+            }
             val wifi = voiceStore.settings.first().wifiOnly
-            when (tapAction(wifi, unmeteredNow)) {
-                TapAction.Ask -> tapMobileAsk.value = true
-                TapAction.Run -> UpdateScheduler.checkNow(getApplication(), installNow = true, path = UpdatePath.Tap, mobileOk = false)
+            when (tapAction(wifi, UpdateScheduler.onUnmetered(app), cached)) {
+                TapAction.Ask -> {
+                    pendingPass = PendingPass(installNow, path)
+                    tapMobileAsk.value = true
+                }
+                TapAction.Run -> UpdateScheduler.checkNow(app, installNow = installNow, path = path, mobileOk = false)
             }
         }
     }
 
+    private class PendingPass(val installNow: Boolean, val path: UpdatePath)
+
+    private val tapMobileAsk = MutableStateFlow<Boolean?>(null)
+
+    /** Set while a pass waits for the mobile-data answer; null when no question is open. */
+    val tapAsk: StateFlow<Boolean?> = tapMobileAsk.asStateFlow()
+
+    private var pendingPass: PendingPass? = null
+
+    /** The notification tap: the same as Install, from the notification. */
+    fun updateTapped() = requestInstall(UpdatePath.Tap)
+
+    /** The answer to the mobile-data question: "Use mobile data" allows the download; "Not now" still runs the pass without it. */
     fun tapMobileAnswer(mobileOk: Boolean) {
         tapMobileAsk.value = null
-        if (mobileOk) UpdateScheduler.checkNow(getApplication(), installNow = true, path = UpdatePath.Tap, mobileOk = true)
+        val pass = pendingPass ?: return
+        pendingPass = null
+        UpdateScheduler.checkNow(getApplication(), installNow = pass.installNow, path = pass.path, mobileOk = mobileOk)
+    }
+
+    /** Resuming the app continues an install that waited for the install permission, once the permission is granted. */
+    fun continuePendingInstall() {
+        val prefs = updatePrefs()
+        if (!UpdateHub.pendingInstall(prefs) || !getApplication<Application>().packageManager.canRequestPackageInstalls()) return
+        UpdateHub.setPendingInstall(prefs, false)
+        requestInstall(UpdatePath.CheckNow)
     }
 
     /** The main-screen question about updates: "Allow" and "Not now" both record it for this version and close it. */
     val updatePrompt: StateFlow<UpdatePrompt?> = UpdateHub.prompt
 
-    fun answerUpdatePrompt() {
-        UpdateHub.answerPrompt(updatePrefs(), UpdateHub.status.value.latest)
+    fun answerUpdatePrompt(allowed: Boolean) {
+        UpdateHub.answerPrompt(getApplication(), updatePrefs(), UpdateHub.status.value.latest, allowed)
     }
 
-    /** The banner's Install: the same pass as the Settings button, with the mobile-data question first when it applies. */
-    fun bannerInstall(unmeteredNow: Boolean) {
-        viewModelScope.launch {
-            val wifi = voiceStore.settings.first().wifiOnly
-            if (needsMobileConfirm(wifi, unmeteredNow)) tapMobileAsk.value = true else installUpdate()
-        }
+    /** "Allow" on the notification question: the system prompt the first time it can appear, else the app's notification page. */
+    fun notificationAllow(): NotificationAction {
+        val prefs = updatePrefs()
+        val action = notificationAction(Build.VERSION.SDK_INT, UpdateHub.notificationsRequested(prefs))
+        if (action == NotificationAction.Request) UpdateHub.markNotificationsRequested(prefs)
+        return action
     }
 
     fun backgrounded() = UpdateHub.backgrounded(updatePrefs(), System.currentTimeMillis())

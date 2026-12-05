@@ -10,11 +10,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -40,14 +38,12 @@ import java.util.Date
 fun UpdateSettingsBlock(
     settings: VoiceSettings,
     onSave: (VoiceSettings) -> Unit,
-    onCheckNow: (mobileOk: Boolean) -> Unit,
-    onInstallNow: (mobileOk: Boolean) -> Unit,
-    onUnmeteredNow: () -> Boolean,
+    onCheckNow: () -> Unit,
+    onInstallNow: () -> Unit,
 ) {
     val context = LocalContext.current
     val status by UpdateHub.status.collectAsState()
     var allowed by remember { mutableStateOf(context.packageManager.canRequestPackageInstalls()) }
-    var mobileAsk by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -69,25 +65,11 @@ fun UpdateSettingsBlock(
             Text("Allow installs from this app")
         }
     }
-    if (status.state == UpdateState.Available || status.state == UpdateState.Ready) {
-        OutlinedButton(
-            onClick = { askOrRun(settings.wifiOnly, onUnmeteredNow, { mobileAsk = it }, onInstallNow) },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) { Text("Install") }
+    if (newerKnown(status.latest, BuildConfig.VERSION_CODE)) {
+        OutlinedButton(onClick = onInstallNow, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Install") }
     }
-    OutlinedButton(
-        onClick = { askOrRun(settings.wifiOnly, onUnmeteredNow, { mobileAsk = it }, onCheckNow) },
-        modifier = Modifier.fillMaxWidth().height(52.dp),
-    ) { Text("Check now") }
+    OutlinedButton(onClick = onCheckNow, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Check now") }
     Spacer(Modifier.height(4.dp))
-    mobileAsk?.let { ask ->
-        AlertDialog(
-            onDismissRequest = { mobileAsk = null },
-            text = { Text("Download over mobile data? Only on Wi-Fi is on and no Wi-Fi is connected.") },
-            confirmButton = { TextButton(onClick = { mobileAsk = null; ask(true) }) { Text("Use mobile data") } },
-            dismissButton = { TextButton(onClick = { mobileAsk = null }) { Text("Not now") } },
-        )
-    }
 }
 
 private fun openInstallSettings(context: Context) {
@@ -95,14 +77,6 @@ private fun openInstallSettings(context: Context) {
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
     )
-}
-
-/**
- * Runs [run] at once when "Only on Wi-Fi" is off or an unmetered network is up; otherwise [ask] shows the one question
- * and [run] gets the answer (true = mobile data allowed for this one check).
- */
-private fun askOrRun(wifiOnly: Boolean, onUnmeteredNow: () -> Boolean, ask: (((Boolean) -> Unit)) -> Unit, run: (Boolean) -> Unit) {
-    if (needsMobileConfirm(wifiOnly, onUnmeteredNow())) ask(run) else run(false)
 }
 
 @Composable
@@ -122,7 +96,7 @@ internal fun stateText(state: UpdateState, latest: UpdateFeed?): String = when (
     UpdateState.UpToDate -> "up to date"
     UpdateState.Available -> "Update ${latest?.versionName.orEmpty()} available (tap Install to install it)"
     is UpdateState.Downloading -> "downloading ${state.percent}%"
-    UpdateState.Ready -> "ready, installs when the voice is idle and the app has been in the background for 30 s"
+    UpdateState.Ready -> "Update ${latest?.versionName.orEmpty()} ready (tap Install)"
     UpdateState.Installing -> "installing"
     UpdateState.AwaitingConfirm -> "waiting for your confirmation"
     is UpdateState.Failed -> "failed: ${state.reason}"

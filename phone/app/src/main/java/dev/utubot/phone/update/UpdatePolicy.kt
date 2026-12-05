@@ -39,8 +39,25 @@ fun shouldNotify(notifiedCode: Int, feed: UpdateFeed): Boolean = feed.versionCod
 /** The install-permission question is asked once for each newer version. */
 fun shouldAskPermission(askedCode: Int, feed: UpdateFeed): Boolean = feed.versionCode > askedCode
 
-/** The notification question is asked once for each newer version, only while notifications are not allowed. */
-fun shouldAskNotifications(askedCode: Int, feed: UpdateFeed): Boolean = feed.versionCode > askedCode
+/** The notification question is asked once, ever (the stored code is 0 until it is answered), and only while notifications are not allowed. */
+fun shouldAskNotifications(askedCode: Int): Boolean = askedCode == 0
+
+/** Android 13 (API 33) is the first release with a runtime notification permission. */
+const val NOTIFICATION_PERMISSION_SDK = 33
+
+/** "Allow" on the notification question: the system prompt, or the app's notification page where the prompt cannot appear. */
+enum class NotificationAction { Request, OpenSettings }
+
+/** Before Android 13 there is no prompt to show, and after the first request on 13+ the system stops showing it: the page opens instead. */
+fun notificationAction(sdk: Int, requestedBefore: Boolean): NotificationAction =
+    if (sdk < NOTIFICATION_PERMISSION_SDK || requestedBefore) NotificationAction.OpenSettings else NotificationAction.Request
+
+/** True when a feed is known and names a build newer than [installed]. */
+fun newerKnown(feed: UpdateFeed?, installed: Int): Boolean = feed != null && isNewer(feed, installed)
+
+/** A notification tap runs its pass only once: not for a restored Activity, a launch from history, or an intent already acted on. */
+fun tapShouldRun(hasInstallExtra: Boolean, alreadyConsumed: Boolean, restored: Boolean, fromHistory: Boolean): Boolean =
+    hasInstallExtra && !alreadyConsumed && !restored && !fromHistory
 
 /** What started an update pass: the schedule, the Settings "Check now" or a notification tap (or the banner's Install). */
 enum class UpdatePath(val key: String) {
@@ -53,6 +70,10 @@ enum class UpdatePath(val key: String) {
     }
 }
 
+/** The worker waits for the network instead of downloading when there is no verified APK yet and the download is not allowed now. */
+fun downloadWaits(cached: Boolean, path: UpdatePath, wifiOnly: Boolean, mobileOk: Boolean, unmeteredNow: Boolean): Boolean =
+    !cached && !downloadAllowed(path, wifiOnly, mobileOk, unmeteredNow)
+
 /**
  * Whether the APK download may start now. A feed check never waits for Wi-Fi; only the download does. With "Only on Wi-Fi"
  * on, it needs an unmetered network, or the user's yes for this one manual check (never for a scheduled pass).
@@ -60,22 +81,31 @@ enum class UpdatePath(val key: String) {
 fun downloadAllowed(path: UpdatePath, wifiOnly: Boolean, mobileOk: Boolean, unmeteredNow: Boolean): Boolean =
     !wifiOnly || unmeteredNow || (path != UpdatePath.Scheduled && mobileOk)
 
-/** "Check now" asks once before a download over mobile data: only when Wi-Fi only is on and no unmetered network is up. */
-fun needsMobileConfirm(wifiOnly: Boolean, unmeteredNow: Boolean): Boolean = wifiOnly && !unmeteredNow
+/**
+ * "Check now" and Install ask once before a download over mobile data: only when Wi-Fi only is on, no unmetered network is up,
+ * and no verified APK is already on the phone (an install that needs no download never asks).
+ */
+fun needsMobileConfirm(wifiOnly: Boolean, unmeteredNow: Boolean, apkCached: Boolean): Boolean = wifiOnly && !unmeteredNow && !apkCached
 
 /** The Settings and log text of a failed check or download: with no connection it says so, not the socket error. */
 fun failureText(reason: String, online: Boolean): String = if (online) reason else NO_CONNECTION_TEXT
 
 const val NO_CONNECTION_TEXT = "No connection"
 
-/** The main-screen banner text, or null while the banner stays hidden (no update waiting, or a voice turn is running). */
-fun bannerText(state: UpdateState, latest: UpdateFeed?, voice: VoiceState): String? {
-    if (loopBusy(voice)) return null
+/**
+ * The main-screen banner text, or null while the banner stays hidden (no newer version known, or a voice turn is running).
+ * The banner stays for every state of a known newer version, a failure included, so the user keeps the Install button and sees why.
+ */
+fun bannerText(state: UpdateState, latest: UpdateFeed?, voice: VoiceState, installed: Int): String? {
+    if (loopBusy(voice) || !newerKnown(latest, installed)) return null
     val name = latest?.versionName ?: return null
     return when (state) {
-        UpdateState.Available -> "Update $name available"
-        UpdateState.Ready -> "Update $name ready"
-        else -> null
+        UpdateState.Ready -> "Update $name ready (tap Install)"
+        is UpdateState.Downloading -> "Downloading update $name, ${state.percent}%"
+        UpdateState.Installing -> "Installing update $name"
+        UpdateState.AwaitingConfirm -> "Confirm update $name to install it"
+        is UpdateState.Failed -> "Update $name: ${state.reason}"
+        else -> "Update $name available"
     }
 }
 
@@ -85,8 +115,8 @@ sealed interface TapAction {
     data object Run : TapAction
 }
 
-fun tapAction(wifiOnly: Boolean, unmeteredNow: Boolean): TapAction =
-    if (needsMobileConfirm(wifiOnly, unmeteredNow)) TapAction.Ask else TapAction.Run
+fun tapAction(wifiOnly: Boolean, unmeteredNow: Boolean, apkCached: Boolean): TapAction =
+    if (needsMobileConfirm(wifiOnly, unmeteredNow, apkCached)) TapAction.Ask else TapAction.Run
 
 /** Every install asks the user through the system prompt; an update never goes through without a confirm. */
 fun sessionUserAction(): Int = PackageInstaller.SessionParams.USER_ACTION_REQUIRED

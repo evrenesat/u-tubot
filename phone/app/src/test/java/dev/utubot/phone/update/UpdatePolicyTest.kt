@@ -59,9 +59,24 @@ class UpdatePolicyTest {
 
     @Test
     fun wifiOnlyAsksOnceBeforeMobileDataOnCheckNow() {
-        assertTrue(needsMobileConfirm(wifiOnly = true, unmeteredNow = false))
-        assertFalse(needsMobileConfirm(wifiOnly = true, unmeteredNow = true))
-        assertFalse(needsMobileConfirm(wifiOnly = false, unmeteredNow = false))
+        assertTrue(needsMobileConfirm(wifiOnly = true, unmeteredNow = false, apkCached = false))
+        assertFalse(needsMobileConfirm(wifiOnly = true, unmeteredNow = true, apkCached = false))
+        assertFalse(needsMobileConfirm(wifiOnly = false, unmeteredNow = false, apkCached = false))
+    }
+
+    @Test
+    fun aCachedApkInstallsWithoutAskingAboutMobileData() {
+        assertFalse(needsMobileConfirm(wifiOnly = true, unmeteredNow = false, apkCached = true))
+        assertEquals(TapAction.Run, tapAction(wifiOnly = true, unmeteredNow = false, apkCached = true))
+        assertEquals(TapAction.Ask, tapAction(wifiOnly = true, unmeteredNow = false, apkCached = false))
+    }
+
+    @Test
+    fun aDownloadThatWaitsForWifiIsQueuedNotSkipped() {
+        assertTrue(downloadWaits(cached = false, path = UpdatePath.Scheduled, wifiOnly = true, mobileOk = false, unmeteredNow = false))
+        assertFalse(downloadWaits(cached = false, path = UpdatePath.Scheduled, wifiOnly = true, mobileOk = false, unmeteredNow = true))
+        assertFalse(downloadWaits(cached = true, path = UpdatePath.Scheduled, wifiOnly = true, mobileOk = false, unmeteredNow = false))
+        assertFalse(downloadWaits(cached = false, path = UpdatePath.CheckNow, wifiOnly = true, mobileOk = true, unmeteredNow = false))
     }
 
     @Test
@@ -100,20 +115,62 @@ class UpdatePolicyTest {
 
     @Test
     fun bannerShowsForAWaitingUpdateAndHidesDuringEveryVoiceTurn() {
-        assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Idle))
-        assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Listening))
-        assertEquals("Update 0.3.9 ready", bannerText(UpdateState.Ready, feed, VoiceState.Idle))
+        assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Idle, installed = 11))
+        assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Listening, installed = 11))
+        assertEquals("Update 0.3.9 ready (tap Install)", bannerText(UpdateState.Ready, feed, VoiceState.Idle, installed = 11))
         for (voice in listOf(VoiceState.Recording, VoiceState.Draft, VoiceState.Transcribing, VoiceState.Asking, VoiceState.Speaking)) {
-            assertEquals(null, bannerText(UpdateState.Available, feed, voice))
-            assertEquals(null, bannerText(UpdateState.Ready, feed, voice))
+            assertEquals(null, bannerText(UpdateState.Available, feed, voice, installed = 11))
+            assertEquals(null, bannerText(UpdateState.Ready, feed, voice, installed = 11))
         }
     }
 
     @Test
-    fun bannerIsHiddenWithoutAWaitingUpdate() {
-        assertEquals(null, bannerText(UpdateState.UpToDate, feed, VoiceState.Idle))
-        assertEquals(null, bannerText(UpdateState.Available, null, VoiceState.Idle))
-        assertEquals(null, bannerText(UpdateState.Failed("x"), feed, VoiceState.Idle))
+    fun bannerIsHiddenWithoutANewerVersion() {
+        assertEquals(null, bannerText(UpdateState.Available, null, VoiceState.Idle, installed = 11))
+        assertEquals(null, bannerText(UpdateState.Available, feed, VoiceState.Idle, installed = 12))
+        assertEquals(null, bannerText(UpdateState.Available, feed, VoiceState.Idle, installed = 13))
+        assertEquals(null, bannerText(UpdateState.UpToDate, feed, VoiceState.Idle, installed = 12))
+    }
+
+    @Test
+    fun bannerStaysWithAFailedInstallOrDownloadWhileANewerVersionIsKnown() {
+        assertEquals(
+            "Update 0.3.9: allow installs from this app to install updates",
+            bannerText(UpdateState.Failed("allow installs from this app to install updates"), feed, VoiceState.Idle, installed = 11),
+        )
+        assertEquals("Update 0.3.9: No connection", bannerText(UpdateState.Failed("No connection"), feed, VoiceState.Idle, installed = 11))
+        assertEquals("Downloading update 0.3.9, 40%", bannerText(UpdateState.Downloading(40), feed, VoiceState.Idle, installed = 11))
+    }
+
+    @Test
+    fun theNotificationQuestionIsAskedOnlyOnce() {
+        assertTrue(shouldAskNotifications(askedCode = 0))
+        assertFalse(shouldAskNotifications(askedCode = 11))
+        assertFalse(shouldAskNotifications(askedCode = 12))
+    }
+
+    @Test
+    fun notificationAllowOpensTheSettingsWhereThePromptCannotAppear() {
+        assertEquals(NotificationAction.OpenSettings, notificationAction(sdk = 26, requestedBefore = false))
+        assertEquals(NotificationAction.OpenSettings, notificationAction(sdk = 32, requestedBefore = false))
+        assertEquals(NotificationAction.Request, notificationAction(sdk = 33, requestedBefore = false))
+        assertEquals(NotificationAction.OpenSettings, notificationAction(sdk = 36, requestedBefore = true))
+    }
+
+    @Test
+    fun aTapRunsOnceAndNeverForARestoredOrHistoricalActivity() {
+        assertTrue(tapShouldRun(hasInstallExtra = true, alreadyConsumed = false, restored = false, fromHistory = false))
+        assertFalse(tapShouldRun(hasInstallExtra = true, alreadyConsumed = true, restored = false, fromHistory = false))
+        assertFalse(tapShouldRun(hasInstallExtra = true, alreadyConsumed = false, restored = true, fromHistory = false))
+        assertFalse(tapShouldRun(hasInstallExtra = true, alreadyConsumed = false, restored = false, fromHistory = true))
+        assertFalse(tapShouldRun(hasInstallExtra = false, alreadyConsumed = false, restored = false, fromHistory = false))
+    }
+
+    @Test
+    fun aNewerVersionKnownIsWhatTheBannerAndInstallButtonFollow() {
+        assertTrue(newerKnown(feed, installed = 11))
+        assertFalse(newerKnown(feed, installed = 12))
+        assertFalse(newerKnown(null, installed = 11))
     }
 
     @Test
@@ -135,9 +192,9 @@ class UpdatePolicyTest {
 
     @Test
     fun notificationTapNeverDownloadsOverMobileDataSilently() {
-        assertEquals(TapAction.Ask, tapAction(wifiOnly = true, unmeteredNow = false))
-        assertEquals(TapAction.Run, tapAction(wifiOnly = true, unmeteredNow = true))
-        assertEquals(TapAction.Run, tapAction(wifiOnly = false, unmeteredNow = false))
+        assertEquals(TapAction.Ask, tapAction(wifiOnly = true, unmeteredNow = false, apkCached = false))
+        assertEquals(TapAction.Run, tapAction(wifiOnly = true, unmeteredNow = true, apkCached = false))
+        assertEquals(TapAction.Run, tapAction(wifiOnly = false, unmeteredNow = false, apkCached = false))
     }
 
     @Test
@@ -158,10 +215,4 @@ class UpdatePolicyTest {
         assertTrue(shouldAskPermission(askedCode = 11, feed = feed))
     }
 
-    @Test
-    fun notificationQuestionIsAskedOncePerVersion() {
-        assertTrue(shouldAskNotifications(askedCode = 0, feed = feed))
-        assertFalse(shouldAskNotifications(askedCode = 12, feed = feed))
-        assertTrue(shouldAskNotifications(askedCode = 11, feed = feed))
-    }
 }

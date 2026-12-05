@@ -24,6 +24,7 @@ private const val PERIODIC = "utubot-update-periodic"
 private const val FIRST = "utubot-update-first"
 private const val NOW = "utubot-update-now"
 private const val LATER = "utubot-update-later"
+private const val UNMETERED = "utubot-update-unmetered"
 
 /**
  * Schedules the phone's update passes in WorkManager. Every pass needs a network (the feed is a few hundred bytes, so it runs on
@@ -54,6 +55,15 @@ object UpdateScheduler {
             .setInputData(dataFor(if (installNow) MODE_INSTALL_NOW else MODE_CHECK, path, mobileOk))
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, request)
+    }
+
+    /** The automatic download waiting for Wi-Fi: a one-time pass that runs only on an unmetered network. */
+    fun scheduleOnUnmetered(context: Context) {
+        val request = OneTimeWorkRequestBuilder<UpdateWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+            .setInputData(dataFor(MODE_CHECK, UpdatePath.Scheduled, mobileOk = false))
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(UNMETERED, ExistingWorkPolicy.KEEP, request)
     }
 
     fun retryInstall(context: Context) {

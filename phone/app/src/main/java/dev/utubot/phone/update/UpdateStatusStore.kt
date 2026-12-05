@@ -32,8 +32,20 @@ internal fun statusEntries(status: UpdateStatus, previous: Map<String, String?>)
     )
 }
 
-/** Rebuilds the saved status; anything missing or malformed reads as the default. */
-internal fun statusFromEntries(entries: Map<String, String?>): UpdateStatus {
+/**
+ * The state a restarted process shows, computed from the saved state against the installed version: a feed that is not newer
+ * than [installed] is up to date (a restart after an install), a newer one is waiting (even when the saved state is up to date
+ * because the process died during a download or while the installer prompt was pending).
+ */
+internal fun restoredState(saved: UpdateState, latest: UpdateFeed?, installed: Int): UpdateState = when {
+    latest == null -> saved
+    !isNewer(latest, installed) -> UpdateState.UpToDate
+    saved == UpdateState.Ready || saved is UpdateState.Failed -> saved
+    else -> UpdateState.Available
+}
+
+/** Rebuilds the saved status against [installed]; anything missing or malformed reads as the default. */
+internal fun statusFromEntries(entries: Map<String, String?>, installed: Int): UpdateStatus {
     val feed = entries[KEY_CODE]?.toIntOrNull()?.let { code ->
         val name = entries[KEY_NAME]
         val file = entries[KEY_FILE]
@@ -41,14 +53,14 @@ internal fun statusFromEntries(entries: Map<String, String?>): UpdateStatus {
         val size = entries[KEY_SIZE]?.toLongOrNull()
         if (name != null && file != null && sha != null && size != null) UpdateFeed(code, name, file, sha, size) else null
     }
-    val state = when (entries[KEY_STATE]) {
+    val saved = when (entries[KEY_STATE]) {
         "UpToDate" -> UpdateState.UpToDate
         "Available" -> UpdateState.Available
         "Ready" -> UpdateState.Ready
         "Failed" -> UpdateState.Failed(entries[KEY_REASON].orEmpty().ifEmpty { "unknown error" })
         else -> UpdateState.Idle
     }
-    return UpdateStatus(latest = feed, lastCheckMs = entries[KEY_LAST_CHECK]?.toLongOrNull() ?: 0L, state = state)
+    return UpdateStatus(latest = feed, lastCheckMs = entries[KEY_LAST_CHECK]?.toLongOrNull() ?: 0L, state = restoredState(saved, feed, installed))
 }
 
 internal const val KEY_STATE = "status_state"
