@@ -24,6 +24,7 @@ import {
   dropText,
   emptyForm,
   formErrors,
+  followingText,
   formFromPersona,
   mergeItems,
   moneyText,
@@ -31,10 +32,12 @@ import {
   percentText,
   gateText,
   heardText,
+  rulesText,
   NO_GAP_MODES,
   noGapLabel,
   personaFromForm,
   personaHeader,
+  playingSubject,
   playPlan,
   prewatchShare,
   reloadNotice,
@@ -107,10 +110,7 @@ export function createWatchAlong({ getTv, toast, notice = toast, back, changed, 
     }
   });
 
-  const playingVideo = () => {
-    const tv = getTv();
-    return !!(tv && tv.state && tv.state.screen === "player" && tv.state.video_id);
-  };
+  const playingVideo = () => !!playingSubject(getTv()?.state);
 
   // ---- calls -------------------------------------------------------------------------------------------------
 
@@ -542,7 +542,7 @@ export function createWatchAlong({ getTv, toast, notice = toast, back, changed, 
         : null,
       h("div", { class: "field-row" }, h("span", { class: "label", text: "How it keeps up" }), seg(STRATEGIES, strategy, (id) => ((state.options.strategy = id), render()), "Strategy")),
       h("button", { type: "button", class: "btn big", disabled: !persona || state.busy, onclick: begin }, icon("eye"), persona ? `Watch along with ${persona.name}` : "Pick a persona"),
-      waiting ? h("p", { class: "muted small", text: "Nothing is playing on the TV yet. The persona starts when a YouTube video does." }) : null,
+      waiting ? h("p", { class: "muted small", text: "Nothing is playing on the TV yet. The persona starts when something plays on it." }) : null,
       state.error ? h("p", { class: "muted small", text: state.error }) : null,
     );
   }
@@ -557,12 +557,13 @@ export function createWatchAlong({ getTv, toast, notice = toast, back, changed, 
         "div",
         { class: "wa-head" },
         h("span", { class: "avatar", text: s.persona.name.slice(0, 1).toUpperCase() }),
-        h("div", { class: "wa-who" }, h("strong", { text: personaHeader(s) }), h("span", { class: "muted", text: stateLabel(s, playingVideo()) + (s.video && s.video.title ? " · " + s.video.title : "") })),
+        h("div", { class: "wa-who" }, h("strong", { text: personaHeader(s) }), h("span", { class: "muted", text: stateLabel(s, playingVideo()) }), s.video && s.video.title ? h("span", { class: "muted small", text: followingText(s.video.title, s.video.position_s) }) : null, s.note && s.note !== heardText(s) ? h("span", { class: "muted small", text: s.note }) : null),
         h("button", { type: "button", class: "mini danger", "aria-label": "Stop watching along", onclick: finish }, icon("close")),
       ),
       reloadNotice(s) ? h("p", { class: "muted small", text: reloadNotice(s) }) : null,
       heardText(s) ? h("p", { class: "muted small", text: heardText(s) }) : null,
       gateText(s) ? h("p", { class: "muted small", text: gateText(s) }) : null,
+      rulesText(s) ? h("p", { class: "muted small", text: rulesText(s) }) : null,
       h(
         "div",
         { class: "wa-controls" },
