@@ -1805,15 +1805,19 @@ All routes take a user token or browser session (a state-changing call from a se
 - Voice input that is accidental or partial is held before anything thinks or speaks. `source: "voice"` or `"listen"` on `POST /v1/me/research`
   and `POST /v1/me/watch/ask` runs the gate; typed text (`source` absent or `text`) is never gated; `force: true` skips it.
 - The gate (`intentgate.py`): rules first, no model: empty text, filler and greetings, speech-engine filler on silence (`thank you`, `you`,
-  `bye`, `thanks for watching`), the wake phrase alone (`hey jarvis`, `jarvis`, `ok jarvis`), and fewer than `[intent] min_words` (3) words unless the
-  text starts with a question word or a command verb and has at least 2 words. Then, for texts up to `judge_max_words` (12) that the rules did not
-  decide, one fast-tier call with timeout `judge_timeout_s` (3 s) answering `{"clear": true|false, "why": "..."}`. Longer texts are clear.
+  `bye`, `thanks for watching`), the wake phrase alone (`hey jarvis`, `jarvis`, `ok jarvis`; stripped before the other rules). Then clear by rule
+  (no model call): a text that starts with a question word or a command verb (`question-start`) or ends with a question mark (`question-mark`), with at
+  least `[intent] min_words` (3) words; a text of 2 words that starts with one is also clear (`question-start`). Texts longer than `judge_max_words`
+  (8) are clear (`long`). Texts shorter than `min_words` are held (`short`). Then, for the rest, one fast-tier call with timeout `judge_timeout_s`
+  (3 s) answering `{"clear": true|false, "why": "..."}`. The judge holds only when it says `clear: false`, the text has at most
+  `judge_hold_max_words` (5) words and no question word or command verb; otherwise the text is clear (`judge-clear`).
   A failed or timed-out judgement is clear.
 - Held: `200 {"held": true, "text": <the text>, "reason": <code>}`. No task, no answer model call, no speech, no utterance. Reason codes:
-  `empty`, `wake`, `filler`, `short`, `question-start`, `long`, `judge-clear`, `judge-unclear`, `judge-timeout`, `judge-error`. The kind is `clear`,
-  `unclear` or `accidental`.
+  `empty`, `wake`, `filler`, `short`, `question-start`, `question-mark`, `long`, `judge-clear`, `judge-unclear`, `judge-timeout`, `judge-error`.
+  The kind is `clear`, `unclear` or `accidental`.
 - Counters: table `intent_verdicts(day, kind, reason, n)`, counted per verdict. Read with `GET /v1/admin/status` (`intent`: the last 7 days). The text is
-  never logged or stored; the log line carries the kind and reason only.
+  never logged or stored. A held verdict is logged as `intent held kind=<kind> reason=<reason> words=<n> source=<voice|listen>
+  start=<question|command|other>`: the decision context, never the text.
 - The page (`/phone/`): a held card "I wasn't sure this was a question" with the text in quotes, "Ask anyway" (the same request with `force: true`) and
   "Dismiss". Nothing is spoken, no sound, no navigation; the card lasts 24 h and at most the last 5 are kept in page state.
 - Config: `[intent]` in `config.example.toml`, `docs/server.md` ("Intent gate"). Off with `enabled = false`.

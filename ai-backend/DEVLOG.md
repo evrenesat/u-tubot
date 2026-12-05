@@ -1,3 +1,13 @@
+## 2026-12-05 (UTB-866: the intent gate clears real questions by rule; the judge holds only short unclear texts)
+
+- Owner report: a real spoken question was held as "not a question" by the fast-tier judge (`judge-unclear` on texts of 4 to 12 words).
+- `intentgate.rules`: a text that starts with a question word or a command verb, or ends with a question mark, and has `min_words` words is clear by rule (`question-start`, `question-mark`); no model call. The wake phrase is stripped first.
+- The judge holds only when it says `clear: false`, the text has at most `judge_hold_max_words` (new, 5) words and no question word or command verb. Otherwise `judge-clear`. `judge_max_words` default lowered from 12 to 8.
+- Log line on a held verdict: `intent held kind reason words=<n> source=<voice|listen> start=<question|command|other>`. Never the text.
+- Known conflict: fixture `where the store` is labelled unclear, but the question-start rule (spec) clears it. The fixture test accepts that one case explicitly (`RULE_OVER_LABEL`).
+- Tests: `tests/test_intent.py` (question-start at 3, 4, 9 words without a model; command verb; four-word statement to the judge; question mark; wake phrase; judge hold at 3 words, clear at 7; cue never held; log context).
+- Not verified against a live server or the phone.
+
 ## 2026-12-05 (UTB-837: progress conflicts resolve by sequence, not by clock; replaces 542)
 
 - Fix (blocking review of 542): `film_progress.resolve` decides "a row written after the parking" by sequence (`current.seq != theirs.seq`, the parked snapshot's seq), not by `updated_ms` against `created_ms`. A fast TV clock no longer keeps its row over a parked `mine`; a slow TV's row saved after the parking is no longer overwritten.
