@@ -2008,6 +2008,19 @@ secret store as `films_stremio_auth`, server-side only, never delivered to a TV 
 - Clients: TV + web UI + backend. The browser extension shows no films section (a watchlist is IMDb titles, not a YouTube video), so it has no row; see
   the parity matrix in `ai/STREMIO_PLAN.md` and the contract's "Clients" section.
 
+### Films progress conflicts (addendum, 2026-12-05, UTB-831 part A)
+
+A conflict is two independent changes of the same title since the last state both sides knew. Sequential progress (a TV resumed from another's position and went on) is no conflict. Server side only in part A: the Stremio pull rule is part B (`stremio_sync.py` is untouched here).
+
+- Rule (`film_progress.classify_write`, one pure function): a write conflicts when ALL hold: it carries `base_updated_ms` > 0 (the `updated_ms` of the row the writer started from; 0 or missing means no base known, then the old rule applies), the stored row's `updated_ms` > that base, both positions >= 30 000 ms, they differ by >= 60 000 ms, neither is a removal, and they are not both watched (>= 0.9 duration). Otherwise the old rule applies (newest `updated_ms` wins, equal time keeps the larger position).
+- Setting `film_prefs.progress_conflict` (default `ask`; column added to `film_prefs`): `ask` parks the conflict, `furthest` resolves at once to the larger position, `newest` is the old rule and never asks. `GET /v1/films/prefs/progress` -> `{"progress_conflict"}`; `PUT` with `{"progress_conflict"}` -> the same, any other value `400 {"error"}`.
+- Table `film_progress_conflicts(user, id, mine_json, theirs_json, created_ms, resolved_ms, resolution)`, primary key `(user, id)`, index `(user, resolved_ms)`; additive. One open conflict per id: a new parking replaces the older row.
+- `PUT /v1/films/progress`: an item may carry `base_updated_ms` (int >= 0; a bad value is `400` naming the id, like every other check). The batch is still one transaction. In `ask` a conflicting item is not stored: the row is untouched, the item counts as `ignored` and the reply gains `"conflicts":[{"id","mine","theirs"}]` (`mine` = the incoming write, `theirs` = the stored row, both in item shape). In `furthest` the larger position is stored with `updated_ms` = server now and the winner's device, nothing is parked. `newest`: old rule. `conflicts` is `[]` when there is none.
+- `GET /v1/films/progress/conflicts` -> `{"items":[{"id","title_id","name","type","season","episode","mine":{...},"theirs":{...},"created_ms"}]}`: the unresolved ones, newest first, at most 50.
+- `POST /v1/films/progress/conflicts/{id}/resolve` `{"choice":"furthest"|"mine"|"theirs"}` -> `{"ok","seq","item"}`. The choice is written as a NEW row (`updated_ms` = server now, device `resolved`, seq bump) and the conflict is marked resolved (`resolved_ms`, `resolution`). `furthest` takes the largest position of mine, theirs and the current row. `mine`/`theirs` never overwrite a row whose `updated_ms` is newer than the conflict's `created_ms`: that row stays and only the conflict closes. Resolving an already resolved conflict is a 200 no-op returning the stored row. Unknown id, or another user's: `404`. A bad choice: `400`.
+- A newer normal write after the parking does not delete the conflict; it stays in the list until resolved.
+- Clients: the TV (`stutubot`) shows the dialog; the browser extension has no films section (Not applicable). Until the TV lands, nothing reads these routes.
+
 ### Devices, prompts, videos
 
 - Voice control additions to the web UI: see [Voice control](#voice-control-addendum-2026-11-26).
