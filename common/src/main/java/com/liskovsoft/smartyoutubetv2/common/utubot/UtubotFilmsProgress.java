@@ -231,10 +231,6 @@ public class UtubotFilmsProgress {
                 }
             }
 
-            if (stored.isEmpty()) {
-                stored.add(new Entry(titleId, "", titleId, "", "", 0, 0, 0, 0, now, "", false, 0));
-            }
-
             for (Entry entry : stored) {
                 write(new Entry(entry.id, entry.type, entry.titleId, entry.name, entry.poster, entry.season, entry.episode, 0, entry.durationMs,
                         now, "", true, 0));

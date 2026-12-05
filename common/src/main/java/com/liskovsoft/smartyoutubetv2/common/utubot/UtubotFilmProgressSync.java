@@ -4,6 +4,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Entry;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -62,14 +63,10 @@ public final class UtubotFilmProgressSync {
 
         for (int from = 0; from < pending.size(); from += BATCH) {
             List<Entry> batch = new ArrayList<>();
-            long newest = 0;
-            List<String> ids = new ArrayList<>();
 
             for (Entry entry : pending.subList(from, Math.min(pending.size(), from + BATCH))) {
                 batch.add(new Entry(entry.id, entry.type, entry.titleId, entry.name, entry.poster, entry.season, entry.episode, entry.positionMs,
                         entry.durationMs, entry.updatedAt, deviceName, entry.removed, 0));
-                ids.add(entry.id);
-                newest = Math.max(newest, entry.updatedAt);
             }
 
             try {
@@ -78,7 +75,9 @@ public final class UtubotFilmProgressSync {
                 UtubotFilmLog.skipped("progress send", "batch of " + batch.size() + " refused: the server does not take these positions");
             }
 
-            store.clearPending(ids, newest);
+            for (Entry entry : batch) {
+                store.clearPending(Collections.singletonList(entry.id), entry.updatedAt);
+            }
         }
 
         boolean changed = false;

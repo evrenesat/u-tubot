@@ -1,0 +1,338 @@
+package com.liskovsoft.smartyoutubetv2.common.utubot;
+
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.SharedPreferences;
+
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmProgressSync.Feed;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmProgressSync.Refused;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Entry;
+
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+/** The TV copy of the watch progress: merge rules, the pending queue, the sync round and the send policy. */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28)
+public class UtubotFilmProgressSyncTest {
+    private static final long MINUTE = 60_000;
+    private static final long NOW = 1_000_000_000L;
+    private static final String FILM = "tt0120737";
+    private static final String SHOW_EPISODE = "tt0903747:3:7";
+
+    private Context mContext;
+
+    @Before
+    public void setUp() {
+        mContext = RuntimeEnvironment.application;
+        clear("");
+        clear("b-");
+    }
+
+    private void clear(String prefix) {
+        for (String name : Arrays.asList("utubot_films_progress", "utubot_films_progress_sync", "utubot_films_dismissed",
+                "utubot_films_episodes", "utubot_films_episode_names")) {
+            mContext.getSharedPreferences(prefix + name, Context.MODE_PRIVATE).edit().clear().commit();
+        }
+    }
+
+    /** A context whose preferences are kept under a prefix, so two TVs can share one test process */
+    private Context tv(String prefix) {
+        return new ContextWrapper(mContext) {
+            @Override
+            public SharedPreferences getSharedPreferences(String name, int mode) {
+                return super.getSharedPreferences(prefix + name, mode);
+            }
+        };
+    }
+
+    /** A server that keeps the newest copy of each id with a seq, and pages its feed */
+    private static final class FakeServer implements UtubotFilmProgressSync.Source {
+        final List<Entry> stored = new ArrayList<>();
+        final List<List<Entry>> received = new ArrayList<>();
+        long seq;
+        int pageSize = 200;
+        String refuseId;
+        IOException failure;
+
+        @Override
+        public void put(List<Entry> items) throws IOException {
+            if (failure != null) {
+                throw failure;
+            }
+
+            for (Entry item : items) {
+                if (item.id.equals(refuseId)) {
+                    throw new Refused("the server returned HTTP 400");
+                }
+            }
+
+            received.add(new ArrayList<>(items));
+
+            for (Entry item : items) {
+                Entry current = find(item.id);
+
+                if (current != null && (item.updatedAt < current.updatedAt
+                        || (item.updatedAt == current.updatedAt && item.positionMs <= current.positionMs))) {
+                    continue;
+                }
+
+                stored.remove(current);
+                seq++;
+                stored.add(new Entry(item.id, item.type, item.titleId, item.name, item.poster, item.season, item.episode, item.positionMs,
+                        item.durationMs, item.updatedAt, item.device, item.removed, seq));
+            }
+        }
+
+        @Override
+        public Feed progress(long since) throws IOException {
+            if (failure != null) {
+                throw failure;
+            }
+
+            List<Entry> changes = new ArrayList<>();
+
+            for (Entry entry : stored) {
+                if (entry.seq > since) {
+                    changes.add(entry);
+                }
+            }
+
+            Collections.sort(changes, (a, b) -> Long.compare(a.seq, b.seq));
+            boolean more = changes.size() > pageSize;
+            List<Entry> page = more ? changes.subList(0, pageSize) : changes;
+
+            return new Feed(seq, more, new ArrayList<>(page));
+        }
+
+        private Entry find(String id) {
+            for (Entry entry : stored) {
+                if (entry.id.equals(id)) {
+                    return entry;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    private static Entry remote(String id, long positionMs, long updatedAt, String device) {
+        return new Entry(id, "movie", id, "Name", "", 0, 0, positionMs, 100 * MINUTE, updatedAt, device, false, 0);
+    }
+
+    @Test
+    public void aNewerRemoteCopyWinsAnOlderOneIsIgnored() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 10 * MINUTE, 100 * MINUTE, 100);
+
+        assertTrue(store.merge(remote(FILM, 30 * MINUTE, 200, "Den")));
+        assertEquals(30 * MINUTE, store.get(FILM).positionMs);
+        assertEquals("Den", store.get(FILM).device);
+
+        assertFalse(store.merge(remote(FILM, 5 * MINUTE, 150, "Hall")));
+        assertEquals(30 * MINUTE, store.get(FILM).positionMs);
+    }
+
+    @Test
+    public void anEqualTimeKeepsTheLargerPosition() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.merge(remote(FILM, 30 * MINUTE, 200, "Den"));
+
+        assertFalse(store.merge(remote(FILM, 20 * MINUTE, 200, "Hall")));
+        assertEquals(30 * MINUTE, store.get(FILM).positionMs);
+        assertTrue(store.merge(remote(FILM, 40 * MINUTE, 200, "Hall")));
+        assertEquals(40 * MINUTE, store.get(FILM).positionMs);
+    }
+
+    @Test
+    public void aNewerRemovalDropsTheLocalTitleAndAnOlderOneLoses() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 10 * MINUTE, 100 * MINUTE, 100);
+
+        assertFalse("an older removal loses", store.merge(new Entry(FILM, "movie", FILM, "", "", 0, 0, 0, 0, 50, "", true, 0)));
+        assertEquals(10 * MINUTE, store.get(FILM).positionMs);
+        assertEquals(1, store.continueRow(NOW).size());
+
+        assertTrue(store.merge(new Entry(FILM, "movie", FILM, "", "", 0, 0, 0, 0, 300, "", true, 0)));
+        assertTrue(store.get(FILM).removed);
+        assertTrue("a removal leaves the continue row", store.continueRow(NOW).isEmpty());
+    }
+
+    @Test
+    public void aMergeNeverQueuesAndALocalChangeDoes() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.merge(remote(FILM, 30 * MINUTE, 200, "Den"));
+        assertTrue(store.pending().isEmpty());
+
+        store.save(SHOW_EPISODE, "series", "tt0903747", "Show", "", 3, 7, 5 * MINUTE, 45 * MINUTE, 300);
+        assertEquals(1, store.pending().size());
+        assertEquals(SHOW_EPISODE, store.pending().get(0).id);
+    }
+
+    @Test
+    public void aLaterChangeStaysPendingAfterAnEarlierOneWasCleared() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 10 * MINUTE, 100 * MINUTE, 100);
+        store.clearPending(Collections.singletonList(FILM), 100);
+        assertTrue(store.pending().isEmpty());
+
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 20 * MINUTE, 100 * MINUTE, 200);
+        store.clearPending(Collections.singletonList(FILM), 100);
+
+        assertEquals("an id changed after it was sent stays pending", 1, store.pending().size());
+        assertEquals(20 * MINUTE, store.pending().get(0).positionMs);
+    }
+
+    @Test
+    public void aRemovalIsKeptPendingAndSentWithPositionZero() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 10 * MINUTE, 100 * MINUTE, 100);
+        store.removeFromContinue(FILM, 200);
+
+        Entry pending = store.pending().get(0);
+        assertTrue(pending.removed);
+        assertEquals(0, pending.positionMs);
+        assertEquals(200, pending.updatedAt);
+    }
+
+    @Test
+    public void aRoundPushesThenPullsAndRemembersTheCursor() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 10 * MINUTE, 100 * MINUTE, 100);
+        FakeServer server = new FakeServer();
+        server.stored.add(new Entry("tt0068646", "movie", "tt0068646", "Godfather", "", 0, 0, 50 * MINUTE, 170 * MINUTE, 90, "Hall", false, 4));
+        server.seq = 4;
+
+        assertTrue(UtubotFilmProgressSync.sync(store, server, "Living room"));
+
+        assertEquals(1, server.received.size());
+        assertEquals("Living room", server.received.get(0).get(0).device);
+        assertTrue(store.pending().isEmpty());
+        assertEquals(50 * MINUTE, store.get("tt0068646").positionMs);
+        assertEquals(server.seq, store.seq());
+        assertFalse("nothing new after the cursor", UtubotFilmProgressSync.sync(store, server, "Living room"));
+    }
+
+    @Test
+    public void aFeedWithMorePagesUntilItIsDone() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        server.pageSize = 2;
+
+        for (int i = 1; i <= 5; i++) {
+            server.stored.add(new Entry("tt000000" + i, "movie", "tt000000" + i, "N", "", 0, 0, MINUTE, 10 * MINUTE, i, "", false, i));
+        }
+
+        server.seq = 5;
+        assertTrue(UtubotFilmProgressSync.sync(store, server, "TV"));
+
+        assertEquals(5, store.continueRow(NOW).size());
+        assertEquals(5, store.seq());
+    }
+
+    @Test
+    public void aRefusedBatchIsDroppedAndOnlyThatBatch() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+
+        for (int i = 0; i < 51; i++) {
+            String id = String.format("tt%07d", i + 1);
+            store.save(id, "movie", id, "N", "", 0, 0, MINUTE, 10 * MINUTE, 100 + i);
+        }
+
+        FakeServer server = new FakeServer();
+        server.refuseId = "tt0000001";
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        assertEquals("the refused batch of 50 is gone, the second batch was sent", 1, server.received.size());
+        assertEquals(1, server.received.get(0).size());
+        assertEquals("tt0000051", server.received.get(0).get(0).id);
+        assertTrue(store.pending().isEmpty());
+    }
+
+    @Test
+    public void aFailureToReachTheServerKeepsThePendingPositions() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 10 * MINUTE, 100 * MINUTE, 100);
+        FakeServer server = new FakeServer();
+        server.failure = new IOException("The backend could not be reached (IOException)");
+
+        try {
+            UtubotFilmProgressSync.sync(store, server, "TV");
+            fail("a failed round says so");
+        } catch (IOException expected) {
+            // stays queued
+        }
+
+        assertEquals(1, store.pending().size());
+
+        server.failure = null;
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        assertTrue(store.pending().isEmpty());
+        assertEquals(1, server.received.size());
+    }
+
+    @Test
+    public void twoTvsSeeEachOthersPositionsThroughTheServer() throws IOException {
+        Context aContext = tv("");
+        Context bContext = tv("b-");
+        UtubotFilmsProgress a = new UtubotFilmsProgress(aContext);
+        UtubotFilmsProgress b = new UtubotFilmsProgress(bContext);
+        FakeServer server = new FakeServer();
+
+        a.save(FILM, "movie", FILM, "Name", "", 0, 0, 10 * MINUTE, 100 * MINUTE, 100);
+        UtubotFilmProgressSync.sync(a, server, "A");
+        UtubotFilmProgressSync.sync(b, server, "B");
+        assertEquals(10 * MINUTE, b.get(FILM).positionMs);
+
+        b.save(FILM, "movie", FILM, "Name", "", 0, 0, 25 * MINUTE, 100 * MINUTE, 200);
+        UtubotFilmProgressSync.sync(b, server, "B");
+        UtubotFilmProgressSync.sync(a, server, "A");
+
+        assertEquals(25 * MINUTE, a.get(FILM).positionMs);
+        assertEquals("B", a.get(FILM).device);
+    }
+
+    @Test
+    public void anOldStoredTextWithoutDeviceOrRemovalStillParses() {
+        mContext.getSharedPreferences("utubot_films_progress", Context.MODE_PRIVATE).edit()
+                .putString(FILM, "{\"type\":\"movie\",\"titleId\":\"" + FILM + "\",\"name\":\"Name\",\"poster\":\"\",\"season\":0,"
+                        + "\"episode\":0,\"position\":600000,\"duration\":6000000,\"updated\":100}").commit();
+
+        Entry entry = new UtubotFilmsProgress(mContext).get(FILM);
+
+        assertEquals(600000, entry.positionMs);
+        assertEquals("", entry.device);
+        assertFalse(entry.removed);
+        assertNull(new UtubotFilmsProgress(mContext).get("tt9999999"));
+    }
+
+    @Test
+    public void theSendPolicyTicksWhilePlayingAndSendsOtherReasonsAtOnce() {
+        UtubotProgressSendPolicy policy = new UtubotProgressSendPolicy();
+
+        assertTrue(policy.sendNow(0, UtubotProgressSendPolicy.Reason.PLAYING));
+        assertFalse("playing twice in 5 s is sent once", policy.sendNow(5_000, UtubotProgressSendPolicy.Reason.PLAYING));
+        assertTrue(policy.sendNow(5_000, UtubotProgressSendPolicy.Reason.PAUSED));
+        assertTrue(policy.sendNow(6_000, UtubotProgressSendPolicy.Reason.STOPPED));
+        assertTrue(policy.sendNow(7_000, UtubotProgressSendPolicy.Reason.FINISHED));
+        assertTrue(policy.sendNow(7_100, UtubotProgressSendPolicy.Reason.EXIT));
+        assertTrue("20 s after the last send, playing is due again", policy.sendNow(27_100, UtubotProgressSendPolicy.Reason.PLAYING));
+    }
+}
