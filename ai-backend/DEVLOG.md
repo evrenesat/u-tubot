@@ -18,6 +18,26 @@
 - `StremioBase.restore(user, saved, written_ms)` keeps a base row another write changed after the sync started (its `seen_ms` is neither the saved one nor the sync's start); a resolve now stamps `seen_ms`.
 - Tests: `TestParkedNeverPushed` and `TestRestore` in `tests/test_stremio_progress_conflicts.py` (the 40 min / 20 min sequence, the series case, a resolve during a failed sync). The parked tests fail on the 549 code.
 - Not verified against a live Stremio account.
+## 2026-12-05 (UTB-928: in-place fix of PR 564 after review round 2)
+
+- Text: `config.example.toml` says `github_token_env` is GitHub only and that `UTUBOT_FORGE_TOKEN` is Forgejo's token, which GitHub never reads. The `Forge.request` docstring now states that asset requests pass `asset_headers(url)`, which carries only the Forgejo token and only to the forge's own host and port.
+- `asset_headers` compares scheme, host and port, so `http://forge.example.com:443` no longer gets the Forgejo token (test `test_forgejo_asset_token_needs_the_same_scheme`).
+- The rate-limit cleared notice names the forge in use (`Forgejo rate limit cleared`); the GitHub wording is unchanged (test `test_forgejo_rate_limit_cleared_message_names_forgejo`).
+- `ci-state` pages through GitHub check runs (`per_page=100`, up to 50 pages). A run past the first 30 that failed is seen (tests `test_github_ci_state_reads_every_check_run_page`, `test_github_ci_state_failure_on_run_31_is_seen`). Hitting the page cap reports pending.
+- Tests: `tests/test_forge.py`, `tests/test_appsync.py`, `tests/test_status_version.py`, `tests/test_setup_app.py`: 104 passed.
+- Not verified against live GitHub or Forgejo (fake transports only).
+
+## 2026-12-05 (UTB-883: forge switch for the release sync and the CI-state check, behind a flag)
+
+- New `src/utubot/forge.py`: `Forge` for GitHub (default) and Forgejo, chosen by `[app] forge` (`github`|`forgejo`), env `UTUBOT_FORGE` wins, unknown value refused with `unknown forge`. Methods: `latest_release`, `download_asset` and `fetch_asset`, `commit_ci_state` (combined status; GitHub also check runs; Forgejo `error` = failure).
+- `[app] forgejo_url` (no default). GitHub reads only `[app] github_token_env` (`Bearer`); Forgejo reads only `UTUBOT_FORGE_TOKEN` (`token` header). The Forgejo token goes to the Forgejo API and to asset downloads on the same host and port, never to another host. `Forge.token` has `repr=False`, the token is stripped, and transport errors raise `from None`.
+- `appsync.sync_release(forge=...)` is the forge-aware sync; `sync_github` is a thin alias forcing GitHub. `utubot app sync-release [--forge]` is the new subcommand; `sync-github` stays as an alias (the CD script calls it).
+- GitHub behaviour unchanged: the existing 52 appsync and status tests pass unmodified.
+- Review fixes (PR 564, in place): GitHub never reads `UTUBOT_FORGE_TOKEN`; a Forgejo token never goes to a foreign host (asset downloads keep it only on the forge's host and port). Every APK URL is checked while the release info is built, so a dry run, a not-newer release and a real run all refuse a foreign host before anything is written. The three GitHub messages are back word for word (asserted in tests). `app ci-state --sha <sha> [--forge]` prints `success|pending|failure`, exits `0|2|1` (unreachable `75`). The sync state keeps the GitHub entry at the top of `sync-state.json` and each other forge under `sources` (`forge:repo`), so a backoff of one forge never blocks another. Token errors are cut with `from None`; the token is stripped.
+- Tests: `tests/test_forge.py` (fake transports): switch and default, unknown forge, Forgejo publish and latest pick, hash mismatch, asset URL check, CI mapping for both forges, token never in logs or errors, GitHub never carries the Forgejo token (sync-github, sync-release, `/v1/updates`), Forgejo asset token by host and port, `repr` hidden, ci-state, backoff per forge; `tests/test_appsync.py`: foreign APK host in dry run, not-newer and real run, the three GitHub messages.
+- Deploy switch documented in `deploy/README.md` ("Forge switch"); the CD script on CT 401 is outside the repo and is changed later by the coordinator.
+- Not verified against a live Forgejo or GitHub server (tests use fake transports only).
+
 ## 2026-12-05 (UTB-889: shelf tests no longer race the caption worker)
 
 - Flaky CI `test_limit_caps_the_videos_across_the_groups` (`assert [] == [VID1]`): the test env starts the real caption worker, which polls every 50 ms (`job_poll_s = 0.05` in tests). It claimed the test's `queued` row and ran it to `ready` before the request read the shelf, so the row moved groups.
@@ -90,6 +110,7 @@
   `captions/pipeline.py` `_audio` (the archive or download, WAV, duration check) is split out of `_recognise`; `transcribe_parts` is the piece loop.
   Code: `captions/parts.py` (`PartStore`, `Coverage`, `order_spans`). Tests: `tests/test_transcript_parts.py`, `tests/test_wa_transcript.py`.
   Coverage gates remarks in task 1 (not yet landed on this branch).
+
 ## 2026-12-05 (UTB-897: phone self-update, review 2 of PR 552)
 
 - Phone only (no backend change): the saved status is restored against the installed `versionCode` (`restoredState`), so a success after the package is replaced is not offered again and a restart with a newer version known is never "up to date"; the install receiver attaches the store, so failure and cancel results are kept too.
