@@ -1,7 +1,9 @@
 package dev.utubot.phone
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.utubot.phone.data.AskStore
@@ -14,6 +16,19 @@ import dev.utubot.phone.qr.readQrFromImage
 import dev.utubot.phone.state.PhoneModel
 import dev.utubot.phone.state.PhoneUi
 import dev.utubot.phone.state.errorLine
+import dev.utubot.phone.update.NO_CONNECTION_TEXT
+import dev.utubot.phone.update.NotificationAction
+import dev.utubot.phone.update.TapAction
+import dev.utubot.phone.update.UPDATE_PREFS
+import dev.utubot.phone.update.UpdateDownloader
+import dev.utubot.phone.update.UpdateHub
+import dev.utubot.phone.update.UpdateInstallReceiver
+import dev.utubot.phone.update.UpdatePath
+import dev.utubot.phone.update.UpdatePrompt
+import dev.utubot.phone.update.UpdateState
+import dev.utubot.phone.update.UpdateScheduler
+import dev.utubot.phone.update.notificationAction
+import dev.utubot.phone.update.tapAction
 import dev.utubot.phone.voice.ListeningController
 import dev.utubot.phone.voice.ServiceVoiceControl
 import dev.utubot.phone.voice.VoiceHub
@@ -42,6 +57,7 @@ import kotlinx.coroutines.withContext
 class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private val pairingStore = PairingStore(application)
     private val askStore = AskStore(application)
+    private val voiceStore = VoiceSettingsStore(application)
     private val model = PhoneModel(viewModelScope, { UtubotApi(it.baseUrl(), it.token) })
 
     val ui: StateFlow<PhoneUi> = model.ui
@@ -66,6 +82,11 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             model.setAsks(askStore.asks.first())
             model.ui.map { it.asks }.distinctUntilChanged().collect { askStore.save(it) }
+        }
+        UpdateHub.attach(application)
+        viewModelScope.launch {
+            UpdateScheduler.schedulePeriodic(getApplication())
+            UpdateScheduler.scheduleFirstCheck(getApplication())
         }
         viewModelScope.launch {
             val saved = pairingStore.pairing.first()
@@ -150,7 +171,6 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private fun appVersion(): String = getApplication<Application>().packageManager
         .getPackageInfo(getApplication<Application>().packageName, 0).versionName.orEmpty()
 
-    private val voiceStore = VoiceSettingsStore(application)
     val voiceSettings: StateFlow<VoiceSettings> = voiceStore.settings
         .onEach { VoiceHub.setReleaseEnabled(it.releaseMicForOtherApps) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, VoiceSettings())
@@ -162,6 +182,8 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             val before = voiceStore.settings.first().wakeWordEnabled
             voiceStore.save(value)
             if (value.wakeWordEnabled != before) toggleListening(value.wakeWordEnabled)
+            UpdateScheduler.schedulePeriodic(getApplication())
+            UpdateScheduler.scheduleFirstCheck(getApplication())
         }
     }
 
@@ -177,6 +199,94 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    /** "Check now": the feed check and, when a newer build is found, the same pass as Install (the mobile-data question first when it applies). */
+    fun checkUpdates() = startPass(installNow = true, UpdatePath.CheckNow)
+
+    /** Install from Settings or the banner. Without the install permission the install question opens, even when asked before. */
+    fun installUpdate() = requestInstall(UpdatePath.CheckNow)
+
+    private fun requestInstall(path: UpdatePath) {
+        val app = getApplication<Application>()
+        if (!app.packageManager.canRequestPackageInstalls()) {
+            UpdateHub.setPendingInstall(updatePrefs(), true)
+            UpdateHub.showPrompt(UpdatePrompt.InstallPermission)
+            return
+        }
+        startPass(installNow = true, path)
+    }
+
+    /** Offline runs fail at once with "No connection"; a queued pass would otherwise wait for a network without a word. */
+    private fun startPass(installNow: Boolean, path: UpdatePath) {
+        val app = getApplication<Application>()
+        if (!UpdateScheduler.online(app)) {
+            UpdateHub.update { it.copy(state = UpdateState.Failed(NO_CONNECTION_TEXT), lastCheckMs = System.currentTimeMillis()) }
+            return
+        }
+        viewModelScope.launch {
+            val latest = UpdateHub.status.value.latest
+            val cached = latest != null && withContext(Dispatchers.IO) {
+                UpdateDownloader.cachedIn(UpdateInstallReceiver.updatesDir(app), latest)
+            }
+            val wifi = voiceStore.settings.first().wifiOnly
+            when (tapAction(wifi, UpdateScheduler.onUnmetered(app), cached)) {
+                TapAction.Ask -> {
+                    pendingPass = PendingPass(installNow, path)
+                    tapMobileAsk.value = true
+                }
+                TapAction.Run -> UpdateScheduler.checkNow(app, installNow = installNow, path = path, mobileOk = false)
+            }
+        }
+    }
+
+    private class PendingPass(val installNow: Boolean, val path: UpdatePath)
+
+    private val tapMobileAsk = MutableStateFlow<Boolean?>(null)
+
+    /** Set while a pass waits for the mobile-data answer; null when no question is open. */
+    val tapAsk: StateFlow<Boolean?> = tapMobileAsk.asStateFlow()
+
+    private var pendingPass: PendingPass? = null
+
+    /** The notification tap: the same as Install, from the notification. */
+    fun updateTapped() = requestInstall(UpdatePath.Tap)
+
+    /** The answer to the mobile-data question: "Use mobile data" allows the download; "Not now" still runs the pass without it. */
+    fun tapMobileAnswer(mobileOk: Boolean) {
+        tapMobileAsk.value = null
+        val pass = pendingPass ?: return
+        pendingPass = null
+        UpdateScheduler.checkNow(getApplication(), installNow = pass.installNow, path = pass.path, mobileOk = mobileOk)
+    }
+
+    /** Resuming the app continues an install that waited for the install permission, once the permission is granted. */
+    fun continuePendingInstall() {
+        val prefs = updatePrefs()
+        if (!UpdateHub.pendingInstall(prefs) || !getApplication<Application>().packageManager.canRequestPackageInstalls()) return
+        UpdateHub.setPendingInstall(prefs, false)
+        requestInstall(UpdatePath.CheckNow)
+    }
+
+    /** The main-screen question about updates: "Allow" and "Not now" both record it for this version and close it. */
+    val updatePrompt: StateFlow<UpdatePrompt?> = UpdateHub.prompt
+
+    fun answerUpdatePrompt(allowed: Boolean) {
+        UpdateHub.answerPrompt(getApplication(), updatePrefs(), UpdateHub.status.value.latest, allowed)
+    }
+
+    /** "Allow" on the notification question: the system prompt the first time it can appear, else the app's notification page. */
+    fun notificationAllow(): NotificationAction {
+        val prefs = updatePrefs()
+        val action = notificationAction(Build.VERSION.SDK_INT, UpdateHub.notificationsRequested(prefs))
+        if (action == NotificationAction.Request) UpdateHub.markNotificationsRequested(prefs)
+        return action
+    }
+
+    fun backgrounded() = UpdateHub.backgrounded(updatePrefs(), System.currentTimeMillis())
+
+    fun foregrounded() = UpdateHub.foregrounded(updatePrefs())
+
+    private fun updatePrefs() = getApplication<Application>().getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
 
     /** The answer to the microphone request: a grant starts the wake word; a denial leaves it off until the next app open. */
     fun micAnswered() {
