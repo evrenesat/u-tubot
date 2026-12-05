@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -284,6 +285,39 @@ def cmd_app_sync_github(args: argparse.Namespace) -> int:
     """Alias of `app sync-release --forge github`: the deployed CD script calls it by this name."""
     args.forge = forge.FORGE_GITHUB
     return cmd_app_sync_release(args)
+
+
+CI_STATE_EXIT = {forge.CI_SUCCESS: 0, forge.CI_FAILURE: 1, forge.CI_PENDING: 2}
+
+
+def cmd_app_ci_state(args: argparse.Namespace) -> int:
+    """Print the CI state of a commit (success|pending|failure) and exit 0, 1 or 2 for it; any error exits 1 or 75."""
+    cfg = load_config(args.config)
+    repo = args.repo or cfg.app.github_repo
+    if not repo:
+        print("error: give --repo OWNER/NAME or set [app] github_repo", file=sys.stderr)
+        return 1
+    if not appsync.REPO_RE.match(repo):
+        print(f"error: repository must look like OWNER/NAME, got {repo!r}", file=sys.stderr)
+        return 1
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", args.sha or ""):
+        print("error: --sha must be a commit id of 7 to 40 hex digits", file=sys.stderr)
+        return 1
+    try:
+        source = forge.resolve_forge(cfg, args.forge)
+        client = appsync.new_client(cfg)
+        try:
+            state = source.commit_ci_state(client, repo, args.sha.lower())
+        finally:
+            client.close()
+    except appsync.TransientError as exc:
+        print(f"warning: {exc}", file=sys.stderr)
+        return appsync.EXIT_TEMPFAIL
+    except appsync.SyncError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(state)
+    return CI_STATE_EXIT[state]
 
 
 def cmd_youtube_record(args: argparse.Namespace) -> int:
@@ -658,6 +692,16 @@ def main(argv: list[str] | None = None) -> int:
             sync.set_defaults(func=cmd_app_sync_release)
         else:
             sync.set_defaults(func=cmd_app_sync_github)
+    ci = app.add_parser(
+        "ci-state",
+        help="print a commit's CI state (success, pending or failure): exit 0, 2 or 1",
+    )
+    ci.add_argument("--sha", required=True, help="the commit to check")
+    ci.add_argument("--repo", help="OWNER/NAME (default: [app] github_repo)")
+    ci.add_argument(
+        "--forge", help="github or forgejo (default: UTUBOT_FORGE, then [app] forge, then github)"
+    )
+    ci.set_defaults(func=cmd_app_ci_state)
     clog = sub.add_parser("changelog", help="version history").add_subparsers(
         dest="sub", required=True
     )

@@ -12,7 +12,7 @@ import hashlib
 import json
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +35,7 @@ CI_SUCCESS = "success"
 CI_PENDING = "pending"
 CI_FAILURE = "failure"
 CHECK_PASSING = ("success", "neutral", "skipped")
+DEFAULT_PORTS = {"https": 443, "http": 80}
 
 
 class SyncError(Exception):
@@ -79,17 +80,34 @@ def _asset_of(release: dict, name: str) -> dict:
     raise SyncError(f"{name!r} is not attached to {release.get('tag_name')}")
 
 
+def _host_port(url: str) -> tuple[str, int | None]:
+    parsed = httpx.URL(url)
+    return parsed.host, parsed.port or DEFAULT_PORTS.get(parsed.scheme)
+
+
 @dataclass(frozen=True)
 class Forge:
     name: str
     label: str
     repos_api: str
     web: str
-    token: str = ""
+    token: str = field(default="", repr=False)
 
     @property
     def is_forgejo(self) -> bool:
         return self.name == FORGE_FORGEJO
+
+    @property
+    def token_advice(self) -> str:
+        if self.is_forgejo:
+            return f"{FORGE_TOKEN_ENV} to a token for the Forgejo server"
+        return "a token in the env var named by [app] github_token_env"
+
+    def asset_headers(self, url: str) -> dict[str, str]:
+        """Headers for an asset download. The Forgejo token goes only to the configured forge's own host and port."""
+        if self.is_forgejo and self.token and _host_port(url) == _host_port(self.web):
+            return {"Authorization": f"token {self.token}"}
+        return {}
 
     def headers(self) -> dict[str, str]:
         if self.is_forgejo:
@@ -135,14 +153,14 @@ class Forge:
         except httpx.HTTPError as exc:
             raise TransientError(
                 f"cannot reach {httpx.URL(url).host}: {type(exc).__name__}"
-            ) from exc
+            ) from None
         if response.status_code == 429 or (
             response.status_code == 403 and response.headers.get("x-ratelimit-remaining") == "0"
         ):
             reset = rate_limit_reset(response.headers)
             until = f"; not asking again until {reset_text(reset)}" if reset else ""
             raise TransientError(
-                f"{self.label} rate limit reached{until}; set {FORGE_TOKEN_ENV} for a higher limit",
+                f"{self.label} rate limit reached{until}; set {self.token_advice}",
                 rate_limit_reset=reset,
             )
         if response.status_code >= 500:
@@ -179,23 +197,19 @@ class Forge:
             raise SyncError(f"asset {asset.get('name')!r} has an unexpected download URL")
         return url
 
-    def fetch_asset(self, client: httpx.Client, repo: str, release: dict, name: str) -> bytes:
+    def fetch_asset(self, client: httpx.Client, url: str) -> bytes:
         """A small asset (release.json, SHA256SUMS) read into memory."""
-        url = self.asset_url(repo, str(release["tag_name"]), _asset_of(release, name))
-        body = self.request(client, url, api=False).content
+        body = self.request(client, url, headers=self.asset_headers(url), api=False).content
         if len(body) > MAX_METADATA_BYTES:
-            raise SyncError(f"{name} is larger than {MAX_METADATA_BYTES} bytes")
+            raise SyncError(f"{httpx.URL(url).path} is larger than {MAX_METADATA_BYTES} bytes")
         return body
 
-    def download_asset(
-        self, client: httpx.Client, repo: str, release: dict, name: str, dest: Path, max_bytes: int
-    ) -> str:
+    def download_asset(self, client: httpx.Client, url: str, dest: Path, max_bytes: int) -> str:
         """Stream an asset to `dest` and return its SHA-256 hex digest; more than `max_bytes` is refused."""
-        url = self.asset_url(repo, str(release["tag_name"]), _asset_of(release, name))
         digest = hashlib.sha256()
         size = 0
         try:
-            with client.stream("GET", url) as response:
+            with client.stream("GET", url, headers=self.asset_headers(url)) as response:
                 if response.status_code != 200:
                     raise (TransientError if response.status_code >= 500 else SyncError)(
                         f"download of {dest.name} answered HTTP {response.status_code}"
@@ -210,7 +224,7 @@ class Forge:
                         digest.update(chunk)
                         out.write(chunk)
         except httpx.HTTPError as exc:
-            raise TransientError(f"download of {dest.name} failed: {type(exc).__name__}") from exc
+            raise TransientError(f"download of {dest.name} failed: {type(exc).__name__}") from None
         return digest.hexdigest()
 
     def commit_ci_state(self, client: httpx.Client, repo: str, sha: str) -> str:
@@ -254,10 +268,13 @@ class Forge:
         return states
 
 
+def _env_token(name: str) -> str:
+    return os.environ.get(name, "").strip() if name else ""
+
+
 def github_token(cfg: Config) -> str:
-    """The GitHub token: the env var named by [app] github_token_env, else UTUBOT_FORGE_TOKEN."""
-    named = os.environ.get(cfg.app.github_token_env, "") if cfg.app.github_token_env else ""
-    return named or os.environ.get(FORGE_TOKEN_ENV, "")
+    """The GitHub token: only the env var named by [app] github_token_env. UTUBOT_FORGE_TOKEN is never sent to GitHub."""
+    return _env_token(cfg.app.github_token_env)
 
 
 def resolve_forge(cfg: Config, name: str | None = None) -> Forge:
@@ -272,9 +289,7 @@ def resolve_forge(cfg: Config, name: str | None = None) -> Forge:
         raise SyncError(
             f"set [app] forgejo_url or {FORGEJO_URL_ENV} to the Forgejo server's address (https://...)"
         )
-    return Forge(
-        FORGE_FORGEJO, "Forgejo", f"{url}/api/v1/repos", url, os.environ.get(FORGE_TOKEN_ENV, "")
-    )
+    return Forge(FORGE_FORGEJO, "Forgejo", f"{url}/api/v1/repos", url, _env_token(FORGE_TOKEN_ENV))
 
 
 def new_client(cfg: Config) -> httpx.Client:
