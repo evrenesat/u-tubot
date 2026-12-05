@@ -70,7 +70,7 @@ public final class UtubotFilmsBrowse {
 
         // Stremio's own Continue watching, as the server keeps it
         for (ImportedItem item : watchlist.resume()) {
-            if (!seen.contains(item.titleId)) {
+            if (!seen.contains(item.titleId) && !progress.dismissedAfter(item.titleId, item.lastWatched)) {
                 continueCards.add(card(item.type, item.titleId, item.name, item.poster, item.episodeLabel(), item.share()));
                 seen.add(item.titleId);
             }

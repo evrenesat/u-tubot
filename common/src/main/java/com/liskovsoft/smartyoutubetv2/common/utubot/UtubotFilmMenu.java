@@ -43,6 +43,7 @@ public final class UtubotFilmMenu {
         entries.add(new Entry(context.getString(R.string.utubot_film_menu_details), () -> UtubotFilmsBrowse.open(context, card)));
         entries.add(new Entry(context.getString(R.string.utubot_film_menu_remove), () -> {
             new UtubotFilmsProgress(context).removeFromContinue(film.id, System.currentTimeMillis());
+            UtubotFilmProgressSync.flushAsync(context);
             changed(onChanged);
         }));
 
@@ -53,6 +54,7 @@ public final class UtubotFilmMenu {
             entries.add(new Entry(label(context, UtubotFilmStates.WATCHED, watched), () -> {
                 if (!watched) {
                     new UtubotFilmsProgress(context).markWatched(film.id, film.type, film.name, film.poster, System.currentTimeMillis());
+                    UtubotFilmProgressSync.flushAsync(context);
                 }
 
                 toggle(context, film, UtubotFilmStates.WATCHED);
