@@ -1,3 +1,12 @@
+## 2026-12-05 (UTB-898: in-place fix of PR 556 after review 2; embedded subtitles step runs and catches the picker bugs)
+
+- Review finding on the happy-path step 8: the mock toggle used `10.0.2.2` from the host (now `127.0.0.1`); the menu parsing did not match the app.
+- App bugs fixed: the remembered embedded pick took the first track in the language, so a Czech viewer got the forced track; image tracks were
+  never marked unsupported (`UtubotFilmTracks` forced/SDH/image now feed the Subtitles menu and the remembered pick); the full track sorts before its forced one.
+- The `UtubotFilms` log line `subtitle tracks: embedded N, unsupported M` is written at every film start.
+- Step 8 reads the picker: the Subtitles row opens its track list; the lines are `In the file: ...`, the English one is chosen, the cue is checked by its pixels in the bottom band (SubtitleView draws on a canvas, so the text is not in the dump), and the remembered track is on again when the film opens. The fixture is a stream copy of `film.mp4` with three SRT tracks (English [CC], Czech, Czech forced); this ffmpeg has no subtitle encoder for an image track, so there is none and the docstring says so.
+- Not verified on the real device (none is touched). Verified: the TV unit tests and the TV assemble (see the PR body).
+
 ## 2026-12-05 (UTB-848 fixed in place: update banner, saved status, notification question, texts, tests)
 
 - Main screen: "Update X available" or "Update X ready" banner with an Install button, hidden during a voice turn. Install runs the Settings pass.
