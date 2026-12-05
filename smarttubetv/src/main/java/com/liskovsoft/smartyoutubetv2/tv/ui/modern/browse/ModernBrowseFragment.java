@@ -290,6 +290,24 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
     }
 
     @Override
+    public boolean canHideSections() {
+        return true;
+    }
+
+    @Override
+    public void updateSidebarSections(List<BrowseSection> sections) {
+        if (mRail == null) {
+            return;
+        }
+
+        mRailModel.clear();
+        for (int i = 0; i < sections.size(); i++) {
+            mRailModel.add(i, sections.get(i));
+        }
+        mRail.setModel(mRailModel); // one step: the focus stays on its item, the open section isn't reloaded
+    }
+
+    @Override
     public void updateSectionTitle(int sectionId, String title) {
         if (mRail == null) {
             return;
@@ -512,6 +530,11 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
     @Override
     public void onFocusLeft() {
         mPresenter.collapseSidebar(); // leaving the rail collapses the hidden sections again (UTB-859)
+    }
+
+    @Override
+    public void onFocusOffSections() {
+        mPresenter.cancelSidebarUse();
     }
 
     @Override

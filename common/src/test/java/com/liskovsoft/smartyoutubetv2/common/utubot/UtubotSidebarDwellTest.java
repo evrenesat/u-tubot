@@ -62,6 +62,16 @@ public class UtubotSidebarDwellTest {
     }
 
     @Test
+    public void leavingTheSectionsCancelsTheCountOfTheSectionLeftBehind() {
+        UtubotSidebarDwell dwell = new UtubotSidebarDwell();
+
+        dwell.focused(HOME, T0, UtubotSidebarDwell.FOCUS_DWELL_MS);
+        dwell.cancel();
+
+        assertEquals(-1, dwell.due(T0 + 60_000));
+    }
+
+    @Test
     public void nothingIsDueBeforeAnyFocus() {
         assertEquals(-1, new UtubotSidebarDwell().due(T0));
     }

@@ -23,6 +23,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLaterSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarDwell;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsage;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsageStore;
 
@@ -35,11 +36,13 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowSystemClock;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -117,17 +120,136 @@ public class BrowsePresenterSidebarTest {
         assertEquals(UtubotFilmsSection.ID, railEntry(mView.selected));
     }
 
+    /** Focus on More is not a request to show the hidden sections: it changes nothing, however often it is reported */
     @Test
     public void focusOnMoreDoesNotExpand() throws Exception {
         useAllSectionsSince(NOW - 30 * DAY);
         mPresenter.updateSections();
         int shownBefore = mView.rail.size();
+        int updatesBefore = mView.sidebarUpdates;
 
-        mPresenter.onSectionFocused(UtubotSidebarUsage.MORE_ID);
         mPresenter.onSectionFocused(UtubotSidebarUsage.MORE_ID);
 
         assertEquals(shownBefore, mView.rail.size());
         assertFalse(mView.rail.contains(UtubotSidebarUsage.LESS_ID));
+        assertEquals(updatesBefore, mView.sidebarUpdates);
+    }
+
+    /** OK on More and on Less updates the rail in one step, without a full rebuild or a content reload */
+    @Test
+    public void moreAndLessUpdateTheRailInOneStep() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        mPresenter.updateSections();
+        int removeAllBefore = mView.removeAllCalls;
+        int selectBefore = mView.selectCalls;
+
+        mPresenter.toggleSidebarExpansion();
+        mPresenter.toggleSidebarExpansion();
+
+        assertEquals(removeAllBefore, mView.removeAllCalls);
+        assertEquals(selectBefore, mView.selectCalls);
+        assertEquals(2, mView.sidebarUpdates);
+    }
+
+    /** Leaving the expanded rail on Back or by focus: the hidden sections collapse with the rail's own update, not a rebuild */
+    @Test
+    public void leavingTheRailCollapsesOnTheRailPathWithoutReloadingContent() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        mPresenter.updateSections();
+        mPresenter.toggleSidebarExpansion();
+        int removeAllBefore = mView.removeAllCalls;
+        int selectBefore = mView.selectCalls;
+
+        assertTrue(mPresenter.collapseSidebar());
+
+        assertFalse(mView.rail.contains(UtubotFilmsSection.ID));
+        assertTrue(mView.rail.contains(UtubotSidebarUsage.MORE_ID));
+        assertEquals(removeAllBefore, mView.removeAllCalls);
+        assertEquals(selectBefore, mView.selectCalls);
+    }
+
+    /** The classic browse screen has no More item: every section stays in its list, nothing is hidden by use */
+    @Test
+    public void classicBrowseScreenHidesNothing() throws Exception {
+        mView.hides = false;
+        useAllSectionsSince(NOW - 365 * DAY);
+        mPresenter.updateSections();
+
+        assertFalse(mView.rail.contains(UtubotSidebarUsage.MORE_ID));
+        assertTrue(mView.rail.contains(UtubotFilmsSection.ID));
+        assertTrue(mView.rail.contains(UtubotLaterSection.ID));
+        assertTrue(mView.rail.contains(MediaGroup.TYPE_HISTORY));
+    }
+
+    /** Moving onto More cancels the timer of the section left behind: it never counts as used */
+    @Test
+    public void movingOntoMoreCancelsTheUseOfThePreviousSection() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        mPresenter.updateSections();
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HISTORY);
+        mPresenter.onSectionFocused(UtubotSidebarUsage.MORE_ID);
+        UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
+        long before = store.getUsage(MediaGroup.TYPE_HISTORY).lastUsedMs;
+
+        advanceClock(UtubotSidebarDwell.FOCUS_DWELL_MS + 1);
+
+        assertEquals(before, store.getUsage(MediaGroup.TYPE_HISTORY).lastUsedMs);
+    }
+
+    /** The 2 s rule the presenter uses: a section resting for 2 s counts, one left at 1.9 s does not */
+    @Test
+    public void aFocusCountsAfterTwoSecondsThroughThePresenter() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        mPresenter.updateSections();
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HOME); // the start section's own focus takes the start dwell
+        UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
+        long before = store.getUsage(MediaGroup.TYPE_HISTORY).lastUsedMs;
+
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HISTORY);
+        advanceClock(UtubotSidebarDwell.FOCUS_DWELL_MS - 100);
+        assertEquals(before, store.getUsage(MediaGroup.TYPE_HISTORY).lastUsedMs);
+
+        advanceClock(200);
+        assertTrue(store.getUsage(MediaGroup.TYPE_HISTORY).lastUsedMs > before);
+    }
+
+    /** The 30 s rule for the section selected by itself at start: it doesn't count after 2 s, but does after 30 s */
+    @Test
+    public void theStartSectionCountsAfterThirtySecondsThroughThePresenter() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        mPresenter.updateSections();
+        UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
+        long before = store.getUsage(MediaGroup.TYPE_HOME).lastUsedMs;
+
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HOME);
+        advanceClock(UtubotSidebarDwell.FOCUS_DWELL_MS + 100);
+        assertEquals(before, store.getUsage(MediaGroup.TYPE_HOME).lastUsedMs);
+
+        advanceClock(UtubotSidebarDwell.START_DWELL_MS);
+        assertTrue(store.getUsage(MediaGroup.TYPE_HOME).lastUsedMs > before);
+    }
+
+    /** Cold start asked for Films (or a launcher shortcut opened it): the rail shows it and the selection lands on it */
+    @Test
+    public void theRequestedStartSectionIsNeverHidden() throws Exception {
+        useAllSectionsSince(NOW - 365 * DAY);
+        mPresenter.updateSections();
+        assertFalse(mView.rail.contains(UtubotFilmsSection.ID));
+
+        mPresenter.selectSection(UtubotFilmsSection.ID);
+
+        assertTrue(mView.rail.contains(UtubotFilmsSection.ID));
+        assertEquals(UtubotFilmsSection.ID, railEntry(mView.selected));
+    }
+
+    /** The configured boot section is never hidden, even when it is unused for months */
+    @Test
+    public void theConfiguredBootSectionIsNeverHidden() throws Exception {
+        useAllSectionsSince(NOW - 365 * DAY);
+        SidebarService.instance(mView).setBootSectionId(MediaGroup.TYPE_HISTORY);
+        mPresenter.updateSections();
+
+        assertTrue(mView.rail.contains(MediaGroup.TYPE_HISTORY));
     }
 
     @Test
@@ -172,15 +294,18 @@ public class BrowsePresenterSidebarTest {
         assertFalse(mView.rail.contains(UtubotSidebarUsage.MORE_ID));
     }
 
-    /** Settings and Search used most recently don't take the three recent slots: the sections used before them stay visible */
+    /**
+     * Settings and Search used most recently don't take the three recent slots: Home, Shorts and Subscriptions, used 20 to 22 days
+     * ago (distinct times), are the three most recent other sections and stay visible; the rest, used 30 days ago, are hidden
+     */
     @Test
     public void pinnedSectionsDoNotTakeTheRecentSlots() throws Exception {
         useAllSectionsSince(NOW - 30 * DAY);
         UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
-        store.recordUse(MediaGroup.TYPE_HOME, NOW - 1);
-        store.recordUse(MediaGroup.TYPE_SHORTS, NOW - 2);
-        store.recordUse(MediaGroup.TYPE_SUBSCRIPTIONS, NOW - 3);
-        store.recordUse(MediaGroup.TYPE_SETTINGS, NOW);
+        store.recordUse(MediaGroup.TYPE_HOME, NOW - 20 * DAY - 1);
+        store.recordUse(MediaGroup.TYPE_SHORTS, NOW - 21 * DAY - 2);
+        store.recordUse(MediaGroup.TYPE_SUBSCRIPTIONS, NOW - 22 * DAY - 3);
+        store.recordUse(MediaGroup.TYPE_SETTINGS, NOW - 1);
         store.recordUse(MediaGroup.TYPE_SEARCH, NOW);
         mPresenter.updateSections();
 
@@ -198,6 +323,12 @@ public class BrowsePresenterSidebarTest {
         for (BrowseSection section : sections()) {
             store.recordUse(section.getId(), lastUsedMs);
         }
+    }
+
+    /** Moves the wall clock the dwell reads and the main looper that runs the delayed use check, together */
+    private static void advanceClock(long ms) {
+        ShadowSystemClock.setCurrentTimeMillis(System.currentTimeMillis() + ms);
+        ShadowLooper.idleMainLooper(ms, TimeUnit.MILLISECONDS);
     }
 
     private int railEntry(int index) {
@@ -229,7 +360,26 @@ public class BrowsePresenterSidebarTest {
         final List<Integer> rail = new ArrayList<>();
         final java.util.Map<Integer, String> titles = new java.util.HashMap<>();
         int selected = -1;
+        boolean hides = true;
+        int removeAllCalls;
+        int sidebarUpdates;
+        int selectCalls;
         private boolean lastProgress;
+
+        @Override
+        public boolean canHideSections() {
+            return hides;
+        }
+
+        @Override
+        public void updateSidebarSections(List<BrowseSection> sections) {
+            sidebarUpdates++;
+            rail.clear();
+            for (BrowseSection section : sections) {
+                titles.put(section.getId(), section.getTitle());
+                rail.add(section.getId());
+            }
+        }
 
         @Override
         public void addSection(int index, BrowseSection section) {
@@ -249,11 +399,13 @@ public class BrowsePresenterSidebarTest {
 
         @Override
         public void removeAllSections() {
+            removeAllCalls++;
             rail.clear();
         }
 
         @Override
         public void selectSection(int index, boolean focusOnContent) {
+            selectCalls++;
             selected = index;
         }
 

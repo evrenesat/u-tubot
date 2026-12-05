@@ -200,25 +200,44 @@ public class UtubotSidebarUsageTest {
     }
 
     /** Settings and Search aren't counted as recent: with them used last, the three before them are the recent ones */
+    /** Pinned ids used last don't take a recent slot: the three most recent others stay, the rest of the older ones go */
     @Test
     public void pinnedIdsDoNotTakeARecentSlot() {
         UtubotSidebarUsage usage = new UtubotSidebarUsage();
-        usage.hiddenIds(ORDER, none(), 14, T0);
         for (int id : ORDER) {
             usage.recordUse(id, T0 - 30 * DAY);
         }
-        usage.recordUse(HOME, T0 - 1);
-        usage.recordUse(SHORTS, T0 - 2);
-        usage.recordUse(SUBS, T0 - 3);
-        usage.recordUse(SETTINGS, T0);
+        usage.recordUse(HOME, T0 - 20 * DAY - 1);
+        usage.recordUse(SHORTS, T0 - 21 * DAY - 2);
+        usage.recordUse(SUBS, T0 - 22 * DAY - 3);
+        usage.recordUse(SETTINGS, T0 - 1);
 
-        Set<Integer> hidden = usage.hiddenIds(ORDER, set(SETTINGS), 14, T0 + 100 * DAY);
+        Set<Integer> hidden = usage.hiddenIds(ORDER, set(SETTINGS), 14, T0);
 
         assertFalse(hidden.contains(HOME));
         assertFalse(hidden.contains(SHORTS));
         assertFalse(hidden.contains(SUBS));
         assertTrue(hidden.contains(HISTORY));
         assertFalse(hidden.contains(SETTINGS));
+    }
+
+    /** Subscriptions used a few milliseconds ago is the most recent other section; the older ones still hide */
+    @Test
+    public void aSectionUsedMillisecondsAgoStaysVisibleWhileOlderOnesHide() {
+        UtubotSidebarUsage usage = new UtubotSidebarUsage();
+        for (int id : ORDER) {
+            usage.recordUse(id, T0 - 30 * DAY);
+        }
+        usage.recordUse(SUBS, T0 - 5);
+        usage.recordUse(HOME, T0 - 20 * DAY - 1);
+        usage.recordUse(SHORTS, T0 - 21 * DAY - 2);
+
+        Set<Integer> hidden = usage.hiddenIds(ORDER, none(), 14, T0);
+
+        assertFalse(hidden.contains(SUBS));
+        assertFalse(hidden.contains(HOME));
+        assertFalse(hidden.contains(SHORTS));
+        assertTrue(hidden.contains(HISTORY));
     }
 
     @Test

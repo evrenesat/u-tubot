@@ -73,6 +73,8 @@ public class ModernNavRail extends FrameLayout {
         void onAccountLongClicked();
         void onExpandChanged(float fraction);
         void onFocusLeft();
+        /** The focus moved to the account item or to More or Less: the section left behind counts no use (UTB-859) */
+        void onFocusOffSections();
     }
 
     private static final class Entry {
@@ -347,8 +349,15 @@ public class ModernNavRail extends FrameLayout {
 
         mHandler.removeCallbacks(mPendingFocus);
 
-        // More and Less change the list on OK only (see onSectionClicked), they are never a section to show
-        if (entry != null && entry.type == TYPE_SECTION && entry.id != mSelectedId && !UtubotSidebarUsage.isExpansionItem(entry.id)) {
+        if (entry == null || entry.type != TYPE_SECTION || UtubotSidebarUsage.isExpansionItem(entry.id)) {
+            // More and Less change the list on OK only (see onSectionClicked), they are never a section to show
+            if (mListener != null) {
+                mListener.onFocusOffSections();
+            }
+            return;
+        }
+
+        if (entry.id != mSelectedId) {
             mPendingFocus = () -> {
                 mSelectedId = entry.id;
                 mListener.onSectionFocused(entry.id);

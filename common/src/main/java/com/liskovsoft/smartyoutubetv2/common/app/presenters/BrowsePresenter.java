@@ -593,50 +593,10 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         // clean up (profile changed etc)
         getView().removeAllSections();
 
-        int bootSectionId = getSidebarService().getBootSectionId();
+        List<BrowseSection> entries = buildSidebarEntries();
 
-        // Empty Home on first run fix. Switch to something non-empty.
-        if (!getSignInService().isSigned() && VideoStateService.instance(getContext()).isEmpty()) {
-            bootSectionId = MediaGroup.TYPE_MUSIC;
-        }
-
-        int index = 0;
-
-        for (BrowseSection section : mErrorSections) {
-            getView().addSection(index++, section);
-        }
-
-        // The top of the sidebar, past the error sections: First section, or the boot section isn't in the sidebar
-        mBootSectionIndex = index;
-
-        Set<Integer> hidden = findHiddenSectionIds();
-        mHiddenSectionIds = hidden;
-        List<BrowseSection> entries = new ArrayList<>();
-
-        for (BrowseSection section : mSections) { // contains sections and pinned items!
-            if (section.getId() == MediaGroup.TYPE_SETTINGS) {
-                section.setEnabled(true);
-            }
-
-            if (section.isEnabled()) {
-                if (!mSidebarExpansion.isExpanded() && hidden.contains(section.getId())) {
-                    continue; // hidden behind the More item (UTB-859)
-                }
-                entries.add(section);
-            } else {
-                getView().removeSection(section);
-            }
-        }
-
-        if (!hidden.isEmpty()) {
-            entries.add(createMoreSection(mSidebarExpansion.isExpanded()));
-        }
-
-        for (BrowseSection section : entries) {
-            if (section.getId() == bootSectionId) {
-                mBootSectionIndex = index;
-            }
-            getView().addSection(index++, section);
+        for (int i = 0; i < entries.size(); i++) {
+            getView().addSection(i, entries.get(i));
         }
 
         // Refresh and restore last focus
@@ -645,13 +605,79 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     }
 
     /**
-     * The enabled sections the viewer doesn't use (UTB-859). Settings, Search, the section open and the one focused stay visible. Off
-     * (the setting) or no usage data yet: nothing is hidden.
+     * The More or Less item changed the list (UTB-859): the rail takes the new entries in one step, the focus stays where it is and
+     * the open section isn't reloaded
      */
-    private Set<Integer> findHiddenSectionIds() {
+    private void updateSidebarRail() {
+        if (getView() == null) {
+            return;
+        }
+
+        getView().updateSidebarSections(buildSidebarEntries());
+    }
+
+    /**
+     * The sidebar's entries in order: the error sections, the visible sections, then More or Less when something is hidden.
+     * Also sets the index of the boot section and the hidden ids the index counts by.
+     */
+    private List<BrowseSection> buildSidebarEntries() {
+        int bootSectionId = getBootSectionIdForSidebar();
+        List<BrowseSection> entries = new ArrayList<>(mErrorSections);
+
+        // The top of the sidebar, past the error sections: First section, or the boot section isn't in the sidebar
+        mBootSectionIndex = entries.size();
+
+        Set<Integer> hidden = findHiddenSectionIds(bootSectionId);
+        mHiddenSectionIds = hidden;
+        List<BrowseSection> visible = new ArrayList<>();
+
+        for (BrowseSection section : mSections) { // contains sections and pinned items!
+            if (section.getId() == MediaGroup.TYPE_SETTINGS) {
+                section.setEnabled(true);
+            }
+
+            if (section.isEnabled() && (mSidebarExpansion.isExpanded() || !hidden.contains(section.getId()))) {
+                visible.add(section);
+            }
+        }
+
+        for (BrowseSection section : visible) {
+            if (section.getId() == bootSectionId) {
+                mBootSectionIndex = entries.size();
+            }
+            entries.add(section);
+        }
+
+        if (!hidden.isEmpty()) {
+            entries.add(createMoreSection(mSidebarExpansion.isExpanded()));
+        }
+
+        return entries;
+    }
+
+    private int getBootSectionIdForSidebar() {
+        int bootSectionId = getSidebarService().getBootSectionId();
+
+        // Empty Home on first run fix. Switch to something non-empty.
+        if (!getSignInService().isSigned() && VideoStateService.instance(getContext()).isEmpty()) {
+            bootSectionId = MediaGroup.TYPE_MUSIC;
+        }
+
+        return bootSectionId;
+    }
+
+    /**
+     * The enabled sections the viewer doesn't use (UTB-859). Settings, Search, the section open, the one focused, the one requested
+     * at start and the boot section stay visible. Off (the setting), no usage data yet or a view without More: nothing is hidden.
+     */
+    private Set<Integer> findHiddenSectionIds(int bootSectionId) {
         int hideAfterDays = getMainUIData().getSidebarHideAfterDays();
         List<Integer> sectionIds = new ArrayList<>();
         Set<Integer> protectedIds = new HashSet<>();
+
+        if (!getView().canHideSections()) {
+            return protectedIds; // empty: the classic browse screen shows every section
+        }
 
         for (BrowseSection section : mSections) {
             if (section.isEnabled()) {
@@ -661,12 +687,18 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         protectedIds.add(MediaGroup.TYPE_SEARCH);
         protectedIds.add(MediaGroup.TYPE_SETTINGS);
+        protectedIds.add(bootSectionId);
+        protectedIds.add(getSidebarService().getBootSectionId()); // the configured one, even when the first run falls back
         if (mCurrentSection != null) {
             protectedIds.add(mCurrentSection.getId());
         }
 
         if (mFocusedSectionId != -1) {
             protectedIds.add(mFocusedSectionId);
+        }
+
+        if (mBootstrapSectionId != -1) {
+            protectedIds.add(mBootstrapSectionId);
         }
 
         return UtubotSidebarUsageStore.instance(getContext()).hiddenIds(sectionIds, protectedIds, hideAfterDays,
@@ -1164,6 +1196,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     @Override
     public void onSectionFocused(int sectionId) {
         if (UtubotSidebarUsage.isExpansionItem(sectionId)) {
+            cancelSidebarUse();
             return; // More and Less toggle on OK only (see toggleSidebarExpansion), never on focus
         }
 
@@ -1195,7 +1228,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      */
     public void toggleSidebarExpansion() {
         mSidebarExpansion.toggle();
-        updateSections();
+        updateSidebarRail();
     }
 
     /**
@@ -1206,8 +1239,16 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return false;
         }
 
-        updateSections();
+        updateSidebarRail();
         return true;
+    }
+
+    /**
+     * The focus moved to the account item or to More or Less: the section left behind counts no use (UTB-859)
+     */
+    public void cancelSidebarUse() {
+        Utils.removeCallbacks(mSidebarUseCheck);
+        mSidebarDwell.cancel();
     }
 
     /**
@@ -3140,10 +3181,12 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return;
         }
 
-        if (findSectionById(sectionId) != null && mHiddenSectionIds.contains(sectionId)) {
-            // Opened from elsewhere: it joins the visible list (protected as the focused one) until the rail reports it (UTB-859)
+        if (findSectionById(sectionId) != null) {
+            // Opened from elsewhere: it is protected from hiding until the rail reports its focus (UTB-859)
             mFocusedSectionId = sectionId;
-            updateSections();
+            if (mHiddenSectionIds.contains(sectionId)) {
+                updateSidebarRail();
+            }
         }
 
         int sectionIndex = findSectionIndex(sectionId);

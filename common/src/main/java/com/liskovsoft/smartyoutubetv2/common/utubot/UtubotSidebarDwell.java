@@ -31,6 +31,14 @@ public final class UtubotSidebarDwell {
     }
 
     /**
+     * The focus left the sections (More, Less, the account item): the section left behind counts no use
+     */
+    public void cancel() {
+        mSectionId = -1;
+        mCounted = false;
+    }
+
+    /**
      * The section whose focus has rested long enough, once. -1 when none.
      */
     public int due(long nowMs) {
