@@ -7,13 +7,18 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.util.UUID
 import java.security.MessageDigest
 
-/** Downloads the APK named by a verified feed into [dir], checks it against the feed, and keeps only the newest file. */
+/**
+ * Downloads the APK named by a verified feed into [dir], checks it against the feed, and keeps only the newest file.
+ * One download at a time: a process-wide mutex plus a lock file in [dir], so the periodic, first and manual checks queue.
+ */
 class UpdateDownloader(private val http: OkHttpClient) {
-    fun download(server: HttpUrl, feed: UpdateFeed, dir: File, onPercent: (Int) -> Unit): File {
+    fun download(server: HttpUrl, feed: UpdateFeed, dir: File, onPercent: (Int) -> Unit): File = withDownloadLock(dir) {
         dir.mkdirs()
-        val part = File(dir, feed.file + ".part")
+        val part = File(dir, "${feed.file}.${UUID.randomUUID()}.part")
         val target = File(dir, feed.file)
         val url = server.resolve("app/${feed.file}") ?: throw IOException("Bad server address")
         try {
@@ -33,8 +38,17 @@ class UpdateDownloader(private val http: OkHttpClient) {
             part.delete()
             throw IOException("Could not keep the download")
         }
-        dir.listFiles()?.filter { it.name != target.name }?.forEach { it.delete() }
-        return target
+        dir.listFiles()?.filter { it.name != target.name && it.name != LOCK_FILE }?.forEach { it.delete() }
+        target
+    }
+
+    private fun <T> withDownloadLock(dir: File, block: () -> T): T {
+        dir.mkdirs()
+        synchronized(LOCK) {
+            RandomAccessFile(File(dir, LOCK_FILE), "rw").channel.use { channel ->
+                channel.lock().use { return block() }
+            }
+        }
     }
 
     /** The verified APK already on disk for this feed, or null when it must be downloaded. */
@@ -61,10 +75,12 @@ class UpdateDownloader(private val http: OkHttpClient) {
 
     companion object {
         private const val BUFFER = 64 * 1024
+        private const val LOCK_FILE = "download.lock"
+        private val LOCK = Any()
 
         /** Removes every file in [dir]: the APK after an install result, older downloads and partial files. */
         fun clear(dir: File) {
-            dir.listFiles()?.forEach { it.delete() }
+            dir.listFiles()?.filter { it.name != LOCK_FILE }?.forEach { it.delete() }
         }
 
         /** Null when the file matches the feed's size and sha256; otherwise the reason it is refused. */

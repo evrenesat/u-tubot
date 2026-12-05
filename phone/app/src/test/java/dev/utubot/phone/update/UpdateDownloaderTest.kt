@@ -40,6 +40,8 @@ class UpdateDownloaderTest {
 
     private fun base() = server.url("/").toString().toHttpUrl()
 
+    private fun files(dir: java.io.File): List<String> = dir.list().orEmpty().filter { it != "download.lock" }
+
     @Test
     fun matchingDownloadIsKeptAndOlderFilesRemoved() {
         val dir = folder.newFolder("updates")
@@ -47,7 +49,7 @@ class UpdateDownloaderTest {
         server.enqueue(MockResponse().setBody(Buffer().write(payload)))
         val file = UpdateDownloader(OkHttpClient()).download(base(), feed(), dir) {}
         assertArrayEquals(payload, file.readBytes())
-        assertEquals(listOf("utubot-phone-0.3.9.apk"), dir.list()!!.toList())
+        assertEquals(listOf("utubot-phone-0.3.9.apk"), files(dir))
         assertEquals("/app/utubot-phone-0.3.9.apk", server.takeRequest().path)
     }
 
@@ -57,7 +59,7 @@ class UpdateDownloaderTest {
         server.enqueue(MockResponse().setBody(Buffer().write(payload)))
         val wrong = feed(sha = "0".repeat(64))
         assertThrows(IOException::class.java) { UpdateDownloader(OkHttpClient()).download(base(), wrong, dir) {} }
-        assertTrue(dir.list().orEmpty().isEmpty())
+        assertTrue(files(dir).isEmpty())
     }
 
     @Test
@@ -65,7 +67,7 @@ class UpdateDownloaderTest {
         val dir = folder.newFolder("updates")
         server.enqueue(MockResponse().setBody(Buffer().write(payload)))
         assertThrows(IOException::class.java) { UpdateDownloader(OkHttpClient()).download(base(), feed(size = 5L), dir) {} }
-        assertTrue(dir.list().orEmpty().isEmpty())
+        assertTrue(files(dir).isEmpty())
     }
 
     @Test
@@ -90,6 +92,25 @@ class UpdateDownloaderTest {
         java.io.File(dir, "utubot-phone-0.3.7.apk").writeText("old")
         java.io.File(dir, "utubot-phone-0.3.9.apk.abc123.part").writeText("partial")
         UpdateDownloader.clear(dir)
-        assertTrue(dir.list().orEmpty().isEmpty())
+        assertTrue(files(dir).isEmpty())
+    }
+
+    @Test
+    fun concurrentDownloadsQueueAndBothLand() {
+        val dir = folder.newFolder("updates")
+        server.enqueue(MockResponse().setBody(Buffer().write(payload)))
+        server.enqueue(MockResponse().setBody(Buffer().write(payload)))
+        val downloader = UpdateDownloader(OkHttpClient())
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val first = pool.submit<java.io.File> { downloader.download(base(), feed(), dir) {} }
+            val second = pool.submit<java.io.File> { downloader.download(base(), feed(), dir) {} }
+            assertEquals("utubot-phone-0.3.9.apk", first.get().name)
+            assertEquals("utubot-phone-0.3.9.apk", second.get().name)
+        } finally {
+            pool.shutdown()
+        }
+        assertArrayEquals(payload, java.io.File(dir, "utubot-phone-0.3.9.apk").readBytes())
+        assertTrue(files(dir).none { it.endsWith(".part") })
     }
 }
