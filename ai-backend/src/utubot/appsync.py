@@ -630,7 +630,7 @@ def sync_release(
         else:
             if state.rate_limit_notice:
                 notices.append(
-                    "GitHub rate limit cleared "
+                    f"{source.label} rate limit cleared "
                     f"(reached until {_reset_text(state.rate_limit_notice)})"
                 )
             state.rate_limit_reset = 0

@@ -222,6 +222,45 @@ def test_github_ci_state_uses_status_and_check_runs(tmp_path):
     ]
 
 
+def test_github_ci_state_reads_every_check_run_page(tmp_path):
+    pages: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/status"):
+            return httpx.Response(200, json={"state": "success", "total_count": 1})
+        page = int(request.url.params["page"])
+        pages.append(request.url.params["per_page"] + "/" + str(page))
+        runs = [{"status": "completed", "conclusion": "success"}] * 100
+        if page == 2:
+            runs = [{"status": "completed", "conclusion": "success"}] * 30 + [
+                {"status": "completed", "conclusion": "failure"}
+            ]
+        return httpx.Response(200, json={"check_runs": runs, "total_count": 131})
+
+    f = forge.resolve_forge(make_cfg(tmp_path, forge="github"))
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    assert f.commit_ci_state(client, REPO, SHA) == forge.CI_FAILURE
+    assert pages == ["100/1", "100/2"]
+
+
+def test_github_ci_state_failure_on_run_31_is_seen(tmp_path):
+    runs = [{"status": "completed", "conclusion": "success"}] * 30 + [
+        {"status": "completed", "conclusion": "failure"}
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/status"):
+            return httpx.Response(200, json={"state": "success", "total_count": 1})
+        assert request.url.params["per_page"] == "100"
+        return httpx.Response(200, json={"check_runs": runs, "total_count": 31})
+
+    f = forge.resolve_forge(make_cfg(tmp_path, forge="github"))
+    assert (
+        f.commit_ci_state(httpx.Client(transport=httpx.MockTransport(handler)), REPO, SHA)
+        == forge.CI_FAILURE
+    )
+
+
 def test_github_ci_state_pending_when_a_check_is_running(tmp_path):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/status"):
@@ -406,6 +445,27 @@ def test_forgejo_asset_download_carries_the_token_on_its_own_forge_only(tmp_path
     assert [r.headers.get("authorization") for r in seen] == [None, None]
 
 
+def test_forgejo_asset_token_needs_the_same_scheme(tmp_path, monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=b"apk")
+
+    monkeypatch.setenv(forge.FORGE_TOKEN_ENV, TOKEN)
+    own = forge.resolve_forge(make_cfg(tmp_path, forge="forgejo", forgejo_url=FORGEJO))
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    own.download_asset(
+        client,
+        "http://forge.example.com:443/" + REPO + "/releases/download/utubot-v0.3.1/a.apk",
+        tmp_path / "a.apk",
+        100,
+    )
+    assert seen[0].headers.get("authorization") is None
+    assert own.asset_headers("http://forge.example.com:443/x") == {}
+    assert own.asset_headers(FORGEJO_WEB + "/x") == {"Authorization": f"token {TOKEN}"}
+
+
 def test_forgejo_asset_default_port_counts_as_the_same_host(tmp_path, monkeypatch):
     seen: list[httpx.Request] = []
 
@@ -421,6 +481,25 @@ def test_forgejo_asset_default_port_counts_as_the_same_host(tmp_path, monkeypatc
         client, f"{FORGEJO}/{REPO}/releases/download/utubot-v0.3.1/a.apk", tmp_path / "a.apk", 100
     )
     assert seen[0].headers.get("authorization") == f"token {TOKEN}"
+
+
+def test_forgejo_rate_limit_cleared_message_names_forgejo(tmp_path, forgejo, monkeypatch):
+    now = 1_700_000_000
+    monkeypatch.setattr(appsync.time, "time", lambda: now)
+    forgejo.add_release("0.3.1", 3001)
+    cfg = forgejo_cfg(tmp_path)
+    limited = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(429, headers={"x-ratelimit-reset": str(now + 300)})
+        )
+    )
+    with pytest.raises(appsync.TransientError):
+        appsync.sync_release(cfg, REPO, client=limited)
+    monkeypatch.setattr(appsync.time, "time", lambda: now + 301)
+    result = appsync.sync_release(cfg, REPO, client=forgejo.client())
+    assert result.status == "published"
+    assert any("Forgejo rate limit cleared" in line for line in result.lines)
+    assert not any("GitHub" in line for line in result.lines)
 
 
 def test_forgejo_rate_limit_message_names_the_forgejo_token(tmp_path, monkeypatch):

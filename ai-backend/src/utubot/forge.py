@@ -37,6 +37,8 @@ CI_PENDING = "pending"
 CI_FAILURE = "failure"
 CHECK_PASSING = ("success", "neutral", "skipped")
 DEFAULT_PORTS = {"https": 443, "http": 80}
+CHECK_RUNS_PER_PAGE = 100
+CHECK_RUNS_MAX_PAGES = 50
 
 
 class SyncError(Exception):
@@ -81,9 +83,9 @@ def _asset_of(release: dict, name: str) -> dict:
     raise SyncError(f"{name!r} is not attached to {release.get('tag_name')}")
 
 
-def _host_port(url: str) -> tuple[str, int | None]:
+def _origin(url: str) -> tuple[str, str, int | None]:
     parsed = httpx.URL(url)
-    return parsed.host, parsed.port or DEFAULT_PORTS.get(parsed.scheme)
+    return parsed.scheme, parsed.host, parsed.port or DEFAULT_PORTS.get(parsed.scheme)
 
 
 @dataclass(frozen=True)
@@ -106,7 +108,7 @@ class Forge:
 
     def asset_headers(self, url: str) -> dict[str, str]:
         """Headers for an asset download. The Forgejo token goes only to the configured forge's own host and port."""
-        if self.is_forgejo and self.token and _host_port(url) == _host_port(self.web):
+        if self.is_forgejo and self.token and _origin(url) == _origin(self.web):
             return {"Authorization": f"token {self.token}"}
         return {}
 
@@ -135,8 +137,8 @@ class Forge:
     def status_url(self, repo: str, sha: str) -> str:
         return f"{self.repos_api}/{repo}/commits/{sha}/status"
 
-    def check_runs_url(self, repo: str, sha: str) -> str:
-        return f"{self.repos_api}/{repo}/commits/{sha}/check-runs"
+    def check_runs_url(self, repo: str, sha: str, page: int = 1) -> str:
+        return f"{self.repos_api}/{repo}/commits/{sha}/check-runs?per_page={CHECK_RUNS_PER_PAGE}&page={page}"
 
     def request(
         self,
@@ -147,7 +149,8 @@ class Forge:
         accept_not_modified: bool = False,
         api: bool = True,
     ) -> httpx.Response:
-        """A GET to the forge. The token goes only to the API (`api=True`), never to a download URL."""
+        """A GET to the forge. `api=True` adds the API headers; asset requests pass `asset_headers(url)`, which carries
+        only the Forgejo token, and only to the forge's own host and port."""
         base = self.headers() if api else {}
         try:
             response = client.get(url, headers={**base, **(headers or {})})
@@ -254,19 +257,23 @@ class Forge:
         return CI_PENDING
 
     def _check_states(self, client: httpx.Client, repo: str, sha: str) -> list[str]:
-        data = _json(self.request(client, self.check_runs_url(repo, sha)), self.label)
-        runs = data.get("check_runs", []) if isinstance(data, dict) else []
-        states = []
-        for run in runs if isinstance(runs, list) else []:
-            if not isinstance(run, dict):
-                continue
-            if run.get("status") != "completed":
-                states.append(CI_PENDING)
-            elif run.get("conclusion") in CHECK_PASSING:
-                states.append(CI_SUCCESS)
-            else:
-                states.append(CI_FAILURE)
-        return states
+        states: list[str] = []
+        for page in range(1, CHECK_RUNS_MAX_PAGES + 1):
+            data = _json(self.request(client, self.check_runs_url(repo, sha, page)), self.label)
+            runs = data.get("check_runs", []) if isinstance(data, dict) else []
+            runs = runs if isinstance(runs, list) else []
+            for run in runs:
+                if not isinstance(run, dict):
+                    continue
+                if run.get("status") != "completed":
+                    states.append(CI_PENDING)
+                elif run.get("conclusion") in CHECK_PASSING:
+                    states.append(CI_SUCCESS)
+                else:
+                    states.append(CI_FAILURE)
+            if len(runs) < CHECK_RUNS_PER_PAGE:
+                return states
+        return states + [CI_PENDING]
 
 
 def _env_token(name: str) -> str:

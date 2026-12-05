@@ -903,7 +903,7 @@ downloader_codes = { arm64-v8a = "", armeabi-v7a = "" }
 # apksigner_path = "/path/to/android-sdk/build-tools/<version>/apksigner"
 #                                           # optional: verify with apksigner; unset uses the built-in v2/v3 verifier (RSA keys)
 # github_token_env = "UTUBOT_GITHUB_TOKEN"  # preferred: env var with a GitHub token, raises the API rate limit
-#                                           # (UTUBOT_FORGE_TOKEN is the fallback, and the token for Forgejo)
+#                                           # (GitHub only; Forgejo's token is UTUBOT_FORGE_TOKEN, which GitHub never reads)
 #                                           # without one the sync uses ETag/304 and skips runs until X-RateLimit-Reset
 # keep_versions = 0                         # newest N APK versions kept in app_dir after a sync; in addition, the
 #                                           # version each paired TV reports is always kept (a paired TV keeps its own

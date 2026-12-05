@@ -1,3 +1,12 @@
+## 2026-12-05 (UTB-928: in-place fix of PR 564 after review round 2)
+
+- Text: `config.example.toml` says `github_token_env` is GitHub only and that `UTUBOT_FORGE_TOKEN` is Forgejo's token, which GitHub never reads. The `Forge.request` docstring now states that asset requests pass `asset_headers(url)`, which carries only the Forgejo token and only to the forge's own host and port.
+- `asset_headers` compares scheme, host and port, so `http://forge.example.com:443` no longer gets the Forgejo token (test `test_forgejo_asset_token_needs_the_same_scheme`).
+- The rate-limit cleared notice names the forge in use (`Forgejo rate limit cleared`); the GitHub wording is unchanged (test `test_forgejo_rate_limit_cleared_message_names_forgejo`).
+- `ci-state` pages through GitHub check runs (`per_page=100`, up to 50 pages). A run past the first 30 that failed is seen (tests `test_github_ci_state_reads_every_check_run_page`, `test_github_ci_state_failure_on_run_31_is_seen`). Hitting the page cap reports pending.
+- Tests: `tests/test_forge.py`, `tests/test_appsync.py`, `tests/test_status_version.py`, `tests/test_setup_app.py`: 104 passed.
+- Not verified against live GitHub or Forgejo (fake transports only).
+
 ## 2026-12-05 (UTB-883: forge switch for the release sync and the CI-state check, behind a flag)
 
 - New `src/utubot/forge.py`: `Forge` for GitHub (default) and Forgejo, chosen by `[app] forge` (`github`|`forgejo`), env `UTUBOT_FORGE` wins, unknown value refused with `unknown forge`. Methods: `latest_release`, `download_asset` and `fetch_asset`, `commit_ci_state` (combined status; GitHub also check runs; Forgejo `error` = failure).
