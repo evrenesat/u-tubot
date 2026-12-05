@@ -1,3 +1,11 @@
+## 2026-12-05 (UTB-822: Ask anyway sends the source voice; replay records the spoken text)
+
+- Bug: "Ask anyway" on an own-voice echo sent `source: "text"` (`askAnyway` passed `fromVoice=false`). It now sends a voice turn with `force: true`, and `turnCheck` skips the own-voice check when `force` is set, so the text is not ignored a second time.
+- The Conversation view (`renderSession`) draws the held cards too, so an ignored echo there has its "Ask anyway" button, as the notice promises. `holdQuestion` redraws that view.
+- "Listen to the answer" records `app.spoken` once its audio really starts (`playSpeech`), so an echo of the replay is caught.
+- Tests: `tests/js/askanyway.test.mjs` runs the real `main.js` with a stubbed DOM and backend (click sends source voice and force, not ignored twice; the Conversation view card; the Listen replay echo). All three fail on the old code.
+- Replaces 534, 530, 523 and 521.
+
 ## 2026-12-05 (UTB-812: Ask anyway on the answer view for an ignored own voice)
 
 - Bug: the held card was drawn only on the home view, so an own-voice echo during an answer showed the toast and no button. `main.js` now draws the held cards on the home, answer and document views (`heldSection`), and `holdQuestion` redraws those views.

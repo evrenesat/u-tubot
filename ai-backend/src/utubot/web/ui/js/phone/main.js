@@ -182,7 +182,7 @@ async function screenLoop() {
 function holdQuestion(text, reason) {
   app.held = addHeld(app.held, text, Date.now());
   showNotice(ignoredNotice(text, reason));
-  if (app.route.view === "home" || app.route.view === "doc") renderStage();
+  if (["home", "doc", "session"].includes(app.route.view)) renderStage();
 }
 
 function heldSection() {
@@ -191,7 +191,7 @@ function heldSection() {
 
 function askAnyway(card) {
   app.held = dismissHeld(app.held, card.id);
-  ask(card.text, "auto", false, null, null, { force: true });
+  ask(card.text, "auto", true, null, null, { force: true });
 }
 
 function dismissHeldCard(card) {
@@ -202,7 +202,7 @@ function dismissHeldCard(card) {
 async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null, force = false, defaultQuestion = false } = {}) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
-  const check = turnCheck(text, { fromVoice, defaultQuestion, spoken: app.spoken, now: Date.now() });
+  const check = turnCheck(text, { fromVoice, defaultQuestion, force, spoken: app.spoken, now: Date.now() });
   if (check.action !== "send") {
     onsets.take({ fromVoice, meta });
     if (check.action === "blank") showNotice(NO_WORDS_NOTICE);
@@ -398,16 +398,20 @@ function stopAudio() {
   updatePlayers();
 }
 
-function playSpeech(id) {
+// The spoken text is recorded only once the audio has really started, so its echo is caught as the page's own voice.
+function playSpeech(id, spoken) {
   if (app.audioId !== id) {
     audio.src = speechUrl(id);
     app.audioId = id;
   }
   playback.start("answer");
-  return audio.play().catch((err) => {
-    playback.end("answer");
-    throw err;
-  });
+  return audio.play().then(
+    () => recordSpoken(spoken),
+    (err) => {
+      playback.end("answer");
+      throw err;
+    },
+  );
 }
 
 // The server makes the voice a moment after the answer; play it when it is ready, the phone's own voice only if not.
@@ -436,8 +440,7 @@ async function speakAnswer(id, spoken, state) {
       if (!(await untilUserDone(mine))) return;
       try {
         spoke(spoken);
-        await playSpeech(id);
-        recordSpoken(spoken);
+        await playSpeech(id, spoken);
       } catch {
         if (mine === app.speechToken) {
           speak(spoken);
@@ -499,7 +502,7 @@ function renderPlayer(cur) {
   const node = h(
     "div",
     { class: "player", dataset: { id: cur.id } },
-    h("button", { type: "button", class: "play-btn", onclick: () => (userHasTurn(currentView()) ? null : app.audioId === cur.id && !audio.paused ? audio.pause() : playSpeech(cur.id).catch(() => {})) }),
+    h("button", { type: "button", class: "play-btn", onclick: () => (userHasTurn(currentView()) ? null : app.audioId === cur.id && !audio.paused ? audio.pause() : playSpeech(cur.id, cur.answer && cur.answer.spoken).catch(() => {})) }),
     h("div", { class: "player-body" }, h("span", { class: "player-text" }), h("span", { class: "bar" }, h("span", { class: "fill" }))),
   );
   if (cur.speech && !(cur.id in app.speech)) app.speech[cur.id] = cur.speech;
@@ -738,7 +741,7 @@ function renderSession(session) {
     : session.missing
       ? h("div", { class: "fail" }, h("strong", { text: "This conversation was not found" }), h("p", { class: "muted", text: "It may have expired." }))
       : h("section", { class: "thread" }, h("h1", { class: "q", text: session.title }), h("p", { class: "muted", text: plural(session.count, "question", "questions") }), h("ul", { class: "tree root" }, session.tasks.map((t) => renderNode(t, 0))));
-  return h("article", { class: "session" }, bar, body);
+  return h("article", { class: "session" }, bar, heldSection(), body);
 }
 
 function renderFollowUp(cur) {

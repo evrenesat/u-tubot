@@ -97,7 +97,7 @@ test("an own-voice echo on the answer view gets the Ask anyway card and the clic
 
 test("the answer and document views draw the held cards, and a held question redraws them", () => {
   const source = readFileSync(new URL("../../src/utubot/web/ui/js/phone/main.js", import.meta.url), "utf8");
-  assert.equal(source.split("heldSection()").length - 1, 4, "idle, answer, document and definition");
-  assert.ok(source.includes('if (app.route.view === "home" || app.route.view === "doc") renderStage();'));
+  assert.equal(source.split("heldSection()").length - 1, 5, "idle, answer, document, definition and conversation");
+  assert.ok(source.includes('if (["home", "doc", "session"].includes(app.route.view)) renderStage();'));
   assert.ok(!source.includes("innerHTML"));
 });

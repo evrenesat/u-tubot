@@ -370,9 +370,9 @@ export function isOwnVoice(heard, spoken, now) {
 
 // What the page does with a question before it asks: "blank" (nothing sent, the chip says so), "own-voice" (the page's own
 // answer heard back: nothing sent), or "send". Only a chip asks for the default question, and it sends that text.
-export function turnCheck(text, { fromVoice = false, defaultQuestion = false, spoken = null, now = 0 } = {}) {
+export function turnCheck(text, { fromVoice = false, defaultQuestion = false, force = false, spoken = null, now = 0 } = {}) {
   const value = String(text || "").trim();
   if (!value && !defaultQuestion) return { action: "blank", reason: "empty" };
-  if (fromVoice && isOwnVoice(value, spoken, now)) return { action: "ignored", reason: "own-voice" };
+  if (!force && fromVoice && isOwnVoice(value, spoken, now)) return { action: "ignored", reason: "own-voice" };
   return { action: "send", reason: null };
 }
