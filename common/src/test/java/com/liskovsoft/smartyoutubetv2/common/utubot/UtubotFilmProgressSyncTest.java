@@ -64,6 +64,8 @@ public class UtubotFilmProgressSyncTest {
 
     /** A server that keeps the newest copy of each id with a seq, and pages its feed */
     private static final class FakeServer implements UtubotFilmProgressSync.Source {
+        /** The server's clock: a DELETE is dated by it, as the backend does */
+        static final long SERVER_NOW = 10_000L;
         final List<Entry> stored = new ArrayList<>();
         final List<List<Entry>> received = new ArrayList<>();
         final List<String> deleted = new ArrayList<>();
@@ -81,12 +83,12 @@ public class UtubotFilmProgressSyncTest {
             deleted.add(id);
             Entry current = find(id);
 
-            if (current != null) {
-                stored.remove(current);
-                seq++;
-                stored.add(new Entry(id, current.type, current.titleId, current.name, current.poster, current.season, current.episode, 0,
-                        current.durationMs, current.updatedAt, current.device, true, seq));
-            }
+            stored.remove(current);
+            seq++;
+            long removedAt = Math.max(SERVER_NOW, current == null ? 0 : current.updatedAt);
+            stored.add(current == null ? new Entry(id, "", id, "", "", 0, 0, 0, 0, removedAt, "", true, seq)
+                    : new Entry(id, current.type, current.titleId, current.name, current.poster, current.season, current.episode, 0,
+                    current.durationMs, removedAt, current.device, true, seq));
         }
 
         @Override
@@ -193,6 +195,32 @@ public class UtubotFilmProgressSyncTest {
     }
 
     @Test
+    public void aRemoteTitleRemovalMergesNewestWinsAndKeepsFinishedMarks() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(SHOW_EPISODE, "series", "tt0903747", "Show", "", 3, 7, 44 * MINUTE, 45 * MINUTE, 100);
+        store.save("tt0903747:3:8", "series", "tt0903747", "Show", "", 3, 8, 10 * MINUTE, 45 * MINUTE, 100);
+        store.clearPending(Arrays.asList(SHOW_EPISODE, "tt0903747:3:8"), 100);
+
+        assertTrue(store.merge(new Entry("tt0903747", "series", "tt0903747", "Show", "", 0, 0, 0, 0, 300, "Den", true, 0)));
+        assertFalse("an older title removal loses", store.merge(new Entry("tt0903747", "series", "tt0903747", "Show", "", 0, 0, 0, 0, 50, "Den", true, 0)));
+        assertTrue(store.merge(new Entry("tt0903747:3:8", "series", "tt0903747", "Show", "", 3, 8, 0, 45 * MINUTE, 300, "Den", true, 0)));
+
+        assertTrue("a finished episode keeps its mark after a pull of someone's removal", store.isWatched(SHOW_EPISODE));
+        assertFalse(store.get(SHOW_EPISODE).removed);
+        assertTrue(store.continueRow(NOW).isEmpty());
+        assertTrue("a merged removal is not queued", store.pending().isEmpty());
+    }
+
+    @Test
+    public void aRemoteRemovalOfAFinishedEpisodeDoesNotDropItsMark() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(SHOW_EPISODE, "series", "tt0903747", "Show", "", 3, 7, 44 * MINUTE, 45 * MINUTE, 100);
+
+        assertFalse(store.merge(new Entry(SHOW_EPISODE, "series", "tt0903747", "Show", "", 3, 7, 0, 45 * MINUTE, 300, "Den", true, 0)));
+        assertTrue(store.isWatched(SHOW_EPISODE));
+    }
+
+    @Test
     public void aMergeNeverQueuesAndALocalChangeDoes() {
         UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
         store.merge(remote(FILM, 30 * MINUTE, 200, "Den"));
@@ -223,10 +251,30 @@ public class UtubotFilmProgressSyncTest {
         store.save(FILM, "movie", FILM, "Name", "", 0, 0, 10 * MINUTE, 100 * MINUTE, 100);
         store.removeFromContinue(FILM, 200);
 
-        Entry pending = store.pending().get(0);
+        assertEquals("a film's id is its title id: one queued removal", 1, store.pending().size());
+        Entry pending = store.get(FILM);
         assertTrue(pending.removed);
         assertEquals(0, pending.positionMs);
         assertEquals(200, pending.updatedAt);
+    }
+
+    @Test
+    public void aSeriesRemovalQueuesTheUnfinishedEpisodeAndTheTitleButNotTheFinishedOne() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(SHOW_EPISODE, "series", "tt0903747", "Show", "", 3, 7, 44 * MINUTE, 45 * MINUTE, 100);
+        store.clearPending(Collections.singletonList(SHOW_EPISODE), 100);
+        store.save("tt0903747:3:8", "series", "tt0903747", "Show", "", 3, 8, 5 * MINUTE, 45 * MINUTE, 110);
+        store.clearPending(Collections.singletonList("tt0903747:3:8"), 110);
+        store.removeFromContinue("tt0903747", 200);
+
+        List<String> ids = new ArrayList<>();
+        for (Entry entry : store.pending()) {
+            ids.add(entry.id);
+        }
+
+        assertEquals(Arrays.asList("tt0903747:3:8", "tt0903747"), ids);
+        assertTrue(store.isWatched(SHOW_EPISODE));
+        assertFalse(store.get(SHOW_EPISODE).removed);
     }
 
     @Test
@@ -408,6 +456,33 @@ public class UtubotFilmProgressSyncTest {
         assertEquals("", UtubotFilmsProgress.resumedFrom(null, "Living room"));
         assertEquals("an unknown device gives no label", "", UtubotFilmsProgress.resumedFrom(
                 new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 100, "", false, 0), "Living room"));
+    }
+
+    @Test
+    public void aRemovalOnOneTvLeavesTheOtherTvsRowAndKeepsItsFinishedMarks() throws IOException {
+        Context aContext = tv("");
+        Context bContext = tv("b-");
+        UtubotFilmsProgress a = new UtubotFilmsProgress(aContext);
+        UtubotFilmsProgress b = new UtubotFilmsProgress(bContext);
+        a.rememberEpisodes("tt0903747", Arrays.asList(new UtubotFilmsCatalog.Episode(3, 7, "Seven"), new UtubotFilmsCatalog.Episode(3, 8, "Eight")));
+        b.rememberEpisodes("tt0903747", Arrays.asList(new UtubotFilmsCatalog.Episode(3, 7, "Seven"), new UtubotFilmsCatalog.Episode(3, 8, "Eight")));
+        FakeServer server = new FakeServer();
+
+        a.save(SHOW_EPISODE, "series", "tt0903747", "Show", "", 3, 7, 44 * MINUTE, 45 * MINUTE, 100);
+        a.save("tt0903747:3:8", "series", "tt0903747", "Show", "", 3, 8, 10 * MINUTE, 45 * MINUTE, 110);
+        UtubotFilmProgressSync.sync(a, server, "A");
+        UtubotFilmProgressSync.sync(b, server, "B");
+        assertEquals(1, b.continueRow(NOW).size());
+        assertTrue(b.isWatched(SHOW_EPISODE));
+
+        a.removeFromContinue("tt0903747", 200);
+        UtubotFilmProgressSync.sync(a, server, "A");
+        UtubotFilmProgressSync.sync(b, server, "B");
+
+        assertTrue("B's Continue row no longer shows the series", b.continueRow(NOW).isEmpty());
+        assertTrue("B's checkmark survives the removal", b.isWatched(SHOW_EPISODE));
+        assertTrue(a.isWatched(SHOW_EPISODE));
+        assertTrue(server.find("tt0903747").removed);
     }
 
     @Test

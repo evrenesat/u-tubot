@@ -12,6 +12,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -89,7 +90,6 @@ public class UtubotFilmsProgress {
     private static final long HOUR_MINUTES = 60;
 
     private static final String EPISODES_PREFS = "utubot_films_episodes";
-    private static final String DISMISSED_PREFS = "utubot_films_dismissed";
     private static final String EPISODE_NAMES_PREFS = "utubot_films_episode_names";
     private static final String SYNC_PREFS = "utubot_films_progress_sync";
     private static final String KEY_PENDING = "pending";
@@ -98,8 +98,6 @@ public class UtubotFilmsProgress {
     private final SharedPreferences mPrefs;
     /** The episode list of each series the viewer opened, so the row can name the next episode without the network */
     private final SharedPreferences mEpisodes;
-    /** When the viewer removed a title from the row; watching it again brings it back */
-    private final SharedPreferences mDismissed;
     /** The name of each episode the viewer played or found, by {@code tt0000000:season:episode} */
     private final SharedPreferences mEpisodeNames;
     /** The ids changed on this TV and not yet taken by the server, and the change-feed cursor */
@@ -109,7 +107,6 @@ public class UtubotFilmsProgress {
         mPrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         mSync = context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE);
         mEpisodes = context.getSharedPreferences(EPISODES_PREFS, Context.MODE_PRIVATE);
-        mDismissed = context.getSharedPreferences(DISMISSED_PREFS, Context.MODE_PRIVATE);
         mEpisodeNames = context.getSharedPreferences(EPISODE_NAMES_PREFS, Context.MODE_PRIVATE);
     }
 
@@ -217,24 +214,41 @@ public class UtubotFilmsProgress {
         return episodes;
     }
 
-    /** Takes a title out of the row; watching it again puts it back. The removal is queued for the server. */
+    /**
+     * Takes a title out of the row; watching it again puts it back. Finished entries keep their marks: every unfinished entry of the title
+     * becomes a removal, and a title-level removal (id = the title's IMDb id) is stored and queued. A film marked watched is left alone.
+     */
     public void removeFromContinue(String titleId, long now) {
-        if (titleId != null && !titleId.isEmpty()) {
-            mDismissed.edit().putLong(titleId, now).apply();
-            List<Entry> stored = new ArrayList<>();
+        if (titleId == null || titleId.isEmpty()) {
+            return;
+        }
 
-            for (Map.Entry<String, ?> item : mPrefs.getAll().entrySet()) {
-                Entry entry = item.getValue() instanceof String ? parse(item.getKey(), (String) item.getValue()) : null;
+        List<Entry> unfinished = new ArrayList<>();
 
-                if (entry != null && titleId.equals(entry.titleId) && !entry.removed) {
-                    stored.add(entry);
+        for (Entry entry : allEntries()) {
+            if (titleId.equals(entry.titleId) && !entry.removed && !entry.isWatched() && entry.positionMs > MIN_RESUME_MS) {
+                unfinished.add(entry);
+            }
+        }
+
+        for (Entry entry : unfinished) {
+            write(new Entry(entry.id, entry.type, entry.titleId, entry.name, entry.poster, entry.season, entry.episode, 0, entry.durationMs,
+                    now, "", true, 0));
+        }
+
+        Entry own = get(titleId);
+
+        if (own == null || !own.isWatched()) {
+            Entry shape = own;
+
+            for (Entry entry : allEntries()) {
+                if (shape == null && titleId.equals(entry.titleId)) {
+                    shape = entry;
                 }
             }
 
-            for (Entry entry : stored) {
-                write(new Entry(entry.id, entry.type, entry.titleId, entry.name, entry.poster, entry.season, entry.episode, 0, entry.durationMs,
-                        now, "", true, 0));
-            }
+            write(new Entry(titleId, shape == null ? "" : shape.type, titleId, shape == null ? "" : shape.name, shape == null ? "" : shape.poster,
+                    0, 0, 0, shape == null ? 0 : shape.durationMs, now, "", true, 0));
         }
     }
 
@@ -280,14 +294,14 @@ public class UtubotFilmsProgress {
             return false;
         }
 
+        if (remote.removed && local != null && local.isWatched()) {
+            return false;
+        }
+
         try {
             mPrefs.edit().putString(remote.id, toJson(remote).toString()).apply();
         } catch (JSONException e) {
             return false;
-        }
-
-        if (remote.removed && remote.titleId != null && !remote.titleId.isEmpty() && remote.updatedAt > mDismissed.getLong(remote.titleId, -1)) {
-            mDismissed.edit().putLong(remote.titleId, remote.updatedAt).apply();
         }
 
         return true;
@@ -383,16 +397,18 @@ public class UtubotFilmsProgress {
 
     /**
      * The "Continue watching" row, newest first. A film stays while it is unfinished. A series stays after a finished episode with the next
-     * aired episode as its card ("Next: S01E02 ..."), and leaves when its last aired episode is finished or the viewer removes it.
+     * aired episode as its card ("Next: S01E02 ..."), and leaves when its last aired episode is finished or the viewer removes it. A title
+     * removed from the row stays out until progress newer than the removal is stored.
      */
     public List<Row> continueRow(long now) {
         List<Entry> entries = new ArrayList<>();
+        Map<String, Long> newest = new HashMap<>();
 
-        for (Map.Entry<String, ?> stored : mPrefs.getAll().entrySet()) {
-            Entry entry = stored.getValue() instanceof String ? parse(stored.getKey(), (String) stored.getValue()) : null;
-
-            if (entry != null && !entry.removed) {
+        for (Entry entry : allEntries()) {
+            if (!entry.removed) {
                 entries.add(entry);
+                Long known = newest.get(entry.titleId);
+                newest.put(entry.titleId, known == null ? entry.updatedAt : Math.max(known, entry.updatedAt));
             }
         }
 
@@ -408,7 +424,7 @@ public class UtubotFilmsProgress {
 
             seen.add(entry.titleId);
 
-            if (entry.updatedAt <= mDismissed.getLong(entry.titleId, -1)) {
+            if (dismissedAt(entry.titleId) > newest.get(entry.titleId)) {
                 continue;
             }
 
@@ -426,6 +442,27 @@ public class UtubotFilmsProgress {
         }
 
         return result;
+    }
+
+    /** When the title was taken out of the row, -1 when it was not; the title's own entry carries the removal for a film */
+    private long dismissedAt(String titleId) {
+        Entry dismissal = get(titleId);
+
+        return dismissal != null && dismissal.removed ? dismissal.updatedAt : -1;
+    }
+
+    private List<Entry> allEntries() {
+        List<Entry> entries = new ArrayList<>();
+
+        for (Map.Entry<String, ?> stored : mPrefs.getAll().entrySet()) {
+            Entry entry = stored.getValue() instanceof String ? parse(stored.getKey(), (String) stored.getValue()) : null;
+
+            if (entry != null) {
+                entries.add(entry);
+            }
+        }
+
+        return entries;
     }
 
     private String episodeTitle(Entry entry, int season, int number) {

@@ -1,3 +1,10 @@
+## 2026-12-05 (UTB-816: watch progress removal keeps watched marks, TV half steps 1 and 2)
+
+- Replaces 528 and 533. `UtubotFilmsProgress.removeFromContinue` no longer rewrites finished entries: unfinished entries of the title become removals (queued), and a title-level removal (the title's IMDb id) is stored and queued. The row hides a title whose title-level removal is newer than its newest progress; new progress brings it back. A remote removal never overwrites a watched entry.
+- Tests: `UtubotFilmsProgressTest` (series removal keeps finished marks, "Next:" card hidden by the dismissal and back after new progress, film removal keeps its mark), `UtubotFilmProgressSyncTest` (queue of a series removal, remote title removal merge, two TVs: removal leaves B's row and keeps its marks). Fake server dates a DELETE with its own clock, as the backend does.
+- TV unit tests `:common:testStutubotDebugUnitTest --tests '*utubot*'`: 1373 run, 0 failed, 1 skipped. `:smarttubetv:compileStutubotDebugJavaWithJavac` passes.
+- Not verified on a device or against a live server.
+
 ## 2026-12-05 (UTB-801: watch progress, TV half step 2: HTTP client, player send, pulls, resume label, removal)
 
 - TV only (no server code). `UtubotClient.putProgress` / `progress(since)` / `deleteProgress` and `UtubotFilmProgressSource` (a 400 is `Refused`). The round sends the queue (PUT for positions, DELETE for removals), then pulls the feed.
