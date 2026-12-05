@@ -138,28 +138,19 @@ public class UtubotFilmsProgress {
         return new UtubotProgressConflicts(mConflicts);
     }
 
-    /**
-     * The viewer starts playing an id: its writes are based on the copy it starts from (its {@code updatedAt}, 0 for none), so a write
-     * after another TV's change is a conflict and not a silent overwrite.
-     */
-    public void startFrom(String id) {
-        setBase(id, storedUpdatedAt(id));
-    }
-
     /** The base of the id's next write (0 when it started from nothing) */
     public long baseOf(String id) {
         return mBases.getLong(id, 0);
     }
 
-    /** The base the TV has for the id: what it started from or last sent; the stored copy's time for an id it has no base for */
-    void setBase(String id, long updatedAt) {
-        mBases.edit().putLong(id, Math.max(0, updatedAt)).apply();
-    }
-
-    private long storedUpdatedAt(String id) {
-        Entry entry = get(id);
-
-        return entry == null || entry.removed ? 0 : entry.updatedAt;
+    /**
+     * The base is the {@code updatedAt} of the last server copy this TV received for the id. It only moves forward to a newer server value:
+     * a local time never replaces it, so a write queued before another TV's change still carries the base it started from.
+     */
+    void setBase(String id, long serverUpdatedAt) {
+        if (serverUpdatedAt > mBases.getLong(id, 0)) {
+            mBases.edit().putLong(id, serverUpdatedAt).apply();
+        }
     }
 
     /**
@@ -362,27 +353,20 @@ public class UtubotFilmsProgress {
             return;
         }
 
-        write(new Entry(id, type, titleId, name, poster, season, episode, positionMs, durationMs, now, "", false, 0), false, true);
+        write(new Entry(id, type, titleId, name, poster, season, episode, positionMs, durationMs, now, "", false, 0), false);
     }
 
     /** Stores an entry and queues its id for the server. Used by local changes only; {@link #merge} does not queue. */
     private void write(Entry entry) {
-        write(entry, false, false);
-    }
-
-    /** As {@link #write(Entry)}; a migrated removal is flagged so the sync checks the server before it is sent */
-    private void write(Entry entry, boolean migrated) {
-        write(entry, migrated, false);
+        write(entry, false);
     }
 
     /**
-     * Stores and queues an entry. An id that is not queued yet takes the copy it replaces as its base, unless it is a playback write
-     * ({@code playback}) with a base already set by {@link #startFrom}: that base is kept for the whole session. An id already queued keeps
-     * its base, so the first write since the last send decides it.
+     * Stores and queues an entry; a migrated removal is flagged so the sync checks the server before it is sent. The base of the id is not
+     * touched here: it is the server copy the TV last received or sent (see {@link #setBase}), so a local change never makes its own time
+     * the base.
      */
-    private void write(Entry entry, boolean migrated, boolean playback) {
-        long replaced = storedUpdatedAt(entry.id);
-
+    private void write(Entry entry, boolean migrated) {
         try {
             mPrefs.edit().putString(entry.id, toJson(entry).toString()).apply();
         } catch (JSONException e) {
@@ -391,10 +375,6 @@ public class UtubotFilmsProgress {
 
         synchronized (LOCK) {
             Set<String> pending = pendingIds();
-
-            if (!pending.contains(entry.id) && !(playback && mBases.contains(entry.id))) {
-                setBase(entry.id, replaced);
-            }
 
             pending.add(entry.id);
             saveIds(pending);
@@ -429,6 +409,8 @@ public class UtubotFilmsProgress {
         } catch (JSONException e) {
             return false;
         }
+
+        setBase(remote.id, remote.updatedAt);
 
         return true;
     }

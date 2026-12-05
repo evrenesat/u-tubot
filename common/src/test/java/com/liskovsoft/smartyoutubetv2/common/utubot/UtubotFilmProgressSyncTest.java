@@ -194,7 +194,7 @@ public class UtubotFilmProgressSyncTest {
             return new Feed(seq, more, new ArrayList<>(page));
         }
 
-        private Entry find(String id) {
+        Entry find(String id) {
             for (Entry entry : stored) {
                 if (entry.id.equals(id)) {
                     return entry;
@@ -370,6 +370,39 @@ public class UtubotFilmProgressSyncTest {
 
         assertEquals(Collections.singletonList(FILM), server.deleted);
         assertTrue(store.pending().isEmpty());
+    }
+
+    @Test
+    public void anUnsentWriteKeepsTheBaseOfTheServerCopyItReplaced() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        server.conflictMode = "ask";
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 10 * MINUTE, 100 * MINUTE, 1000, "Hall", false, 1));
+        server.seq = 1;
+        store.merge(server.find(FILM));
+        store.setSeq(1);
+
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 11 * MINUTE, 100 * MINUTE, 1900);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 2000);
+        server.stored.remove(server.find(FILM));
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 30 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 2));
+        server.seq = 2;
+
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertEquals(1000, server.received.get(server.received.size() - 1).get(0).baseUpdatedAt);
+        assertEquals(1, store.conflicts().pending().size());
+        assertEquals(30 * MINUTE, store.conflicts().get(FILM).theirs.positionMs);
+    }
+
+    @Test
+    public void aBaseIsOnlyMovedByAServerValueNewerThanIt() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.merge(remote(FILM, 10 * MINUTE, 1000, "Hall"));
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 2000);
+        store.merge(remote(FILM, 5 * MINUTE, 500, "Hall"));
+
+        assertEquals(1000, store.baseOf(FILM));
     }
 
     @Test

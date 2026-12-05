@@ -653,10 +653,6 @@ public class VideoStateController extends BasePlayerController {
         new com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamLength.Known(getContext()).save(film.videoId(), film.releaseDurationMs());
         UtubotFilmsProgress progress = new UtubotFilmsProgress(getContext());
 
-        if (!film.progressId.isEmpty()) {
-            progress.startFrom(film.progressId);
-        }
-
         long startMs = film.resumeFrom(progress);
 
         if (startMs > 0) {
