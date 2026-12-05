@@ -200,6 +200,25 @@ public class BrowsePresenterSidebarTest {
         }
     }
 
+    /** More and Less change the rail in place: nothing is cleared and the open section is not selected again (no content reload) */
+    @Test
+    public void moreAndLessUpdateTheRailWithoutReloadingTheOpenSection() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        mPresenter.onSectionFocused(UtubotLaterSection.ID);
+        mPresenter.updateSections();
+        mView.clearCalls = 0;
+        mView.selectCalls = 0;
+
+        mPresenter.toggleSidebarExpansion();
+        assertEquals(0, mView.clearCalls);
+        assertEquals(0, mView.selectCalls);
+
+        mPresenter.collapseSidebar();
+        assertEquals(0, mView.clearCalls);
+        assertEquals(0, mView.selectCalls);
+        assertTrue(mView.rail.contains(UtubotLaterSection.ID));
+    }
+
     private int railEntry(int index) {
         return index >= 0 && index < mView.rail.size() ? mView.rail.get(index) : -100;
     }
@@ -229,6 +248,8 @@ public class BrowsePresenterSidebarTest {
         final List<Integer> rail = new ArrayList<>();
         final java.util.Map<Integer, String> titles = new java.util.HashMap<>();
         int selected = -1;
+        int selectCalls;
+        int clearCalls;
         private boolean lastProgress;
 
         @Override
@@ -250,11 +271,13 @@ public class BrowsePresenterSidebarTest {
         @Override
         public void removeAllSections() {
             rail.clear();
+            clearCalls++;
         }
 
         @Override
         public void selectSection(int index, boolean focusOnContent) {
             selected = index;
+            selectCalls++;
         }
 
         @Override

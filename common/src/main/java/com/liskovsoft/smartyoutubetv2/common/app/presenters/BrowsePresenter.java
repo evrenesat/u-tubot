@@ -590,8 +590,18 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return;
         }
 
-        // clean up (profile changed etc)
-        getView().removeAllSections();
+        rebuildSections(true);
+    }
+
+    /**
+     * @param full true: the view is cleared first (profile changed etc). false: the rail is reconciled in place, so the focused
+     *             section and its content stay (More, Less, collapse)
+     */
+    private void rebuildSections(boolean full) {
+        if (full) {
+            // clean up (profile changed etc)
+            getView().removeAllSections();
+        }
 
         int bootSectionId = getSidebarService().getBootSectionId();
 
@@ -632,11 +642,32 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             entries.add(createMoreSection(mSidebarExpansion.isExpanded()));
         }
 
+        if (!full) {
+            Set<Integer> wanted = new HashSet<>();
+            for (BrowseSection section : mErrorSections) {
+                wanted.add(section.getId());
+            }
+            for (BrowseSection section : entries) {
+                wanted.add(section.getId());
+            }
+            for (BrowseSection section : mSections) {
+                if (!wanted.contains(section.getId())) {
+                    getView().removeSection(section); // hidden now
+                }
+            }
+            getView().removeSection(createMoreSection(false));
+            getView().removeSection(createMoreSection(true));
+        }
+
         for (BrowseSection section : entries) {
             if (section.getId() == bootSectionId) {
                 mBootSectionIndex = index;
             }
             getView().addSection(index++, section);
+        }
+
+        if (!full) {
+            return; // the open section stays selected: the rail is updated under it (UTB-859)
         }
 
         // Refresh and restore last focus
@@ -1195,7 +1226,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      */
     public void toggleSidebarExpansion() {
         mSidebarExpansion.toggle();
-        updateSections();
+        updateRail();
     }
 
     /**
@@ -1206,8 +1237,21 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return false;
         }
 
-        updateSections();
+        updateRail();
         return true;
+    }
+
+    /**
+     * Only the rail's entries change (More or Less, collapse): the rail is updated in one pass that keeps the focused item, so the
+     * open section's content is not reloaded (UTB-859)
+     */
+    private void updateRail() {
+        if (getView() == null) {
+            return;
+        }
+
+        initPinnedData();
+        rebuildSections(false);
     }
 
     /**
