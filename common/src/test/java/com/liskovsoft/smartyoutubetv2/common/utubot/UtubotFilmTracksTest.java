@@ -66,7 +66,7 @@ public class UtubotFilmTracksTest {
         assertEquals(5, lines.size());
         assertTrue(contains(lines, "(forced)"));
         assertTrue(contains(lines, "(SDH)"));
-        assertEquals("text 4, image 1", UtubotFilmTracks.summary(tracks));
+        assertEquals("embedded 5, unsupported 1", UtubotFilmTracks.summary(tracks));
     }
 
     @Test
@@ -84,14 +84,63 @@ public class UtubotFilmTracksTest {
     }
 
     @Test
-    public void theRememberedLanguageResolvesToItsTextTrackAndAForcedTrackIsNotPreferred() {
+    public void theRememberedLanguageResolvesToItsFullTextTrackNotItsForcedOne() {
         List<Track> tracks = new ArrayList<>();
         tracks.add(new Track("forced", "eng", SRT, true, false, ""));
         tracks.add(new Track("full", "eng", SRT, false, false, ""));
 
         assertEquals("full", UtubotFilmTracks.rememberedTrack(tracks, "en").id);
-        assertNull(UtubotFilmTracks.rememberedTrack(threeTracks().subList(2, 3), "tr"));
+        assertEquals("full", UtubotFilmTracks.rememberedTrack(tracks, "eng").id);
         assertNull(UtubotFilmTracks.rememberedTrack(tracks, ""));
+    }
+
+    @Test
+    public void aCzechViewerGetsTheFullCzechTrackWhenTheFileListsTheForcedOneFirst() {
+        List<Track> tracks = new ArrayList<>();
+        tracks.add(new Track("cz-forced", "cze", SRT, true, false, "Čeština[Forced]"));
+        tracks.add(new Track("cz", "cze", SRT, false, false, "Čeština"));
+        tracks.add(new Track("en", "eng", SRT, false, false, "English [CC]"));
+
+        assertEquals("cz", UtubotFilmTracks.rememberedTrack(tracks, "cs").id);
+        assertEquals("cz", UtubotFilmTracks.rememberedTrack(tracks, "cze").id);
+        assertEquals("en", UtubotFilmTracks.rememberedTrack(tracks, "en").id);
+    }
+
+    @Test
+    public void aForcedTrackIsTakenOnlyWhenNothingElseIsInThatLanguageAndAnSdhOneComesBeforeIt() {
+        List<Track> onlyForced = new ArrayList<>();
+        onlyForced.add(new Track("forced", "tur", SRT, true, false, ""));
+        assertEquals("forced", UtubotFilmTracks.rememberedTrack(onlyForced, "tr").id);
+
+        List<Track> withSdh = new ArrayList<>();
+        withSdh.add(new Track("forced", "eng", SRT, true, false, ""));
+        withSdh.add(new Track("sdh", "eng", SRT, false, true, ""));
+        assertEquals("sdh", UtubotFilmTracks.rememberedTrack(withSdh, "en").id);
+    }
+
+    @Test
+    public void anImageTrackIsNeverTheRememberedPick() {
+        List<Track> tracks = new ArrayList<>();
+        tracks.add(new Track("pgs", "eng", PGS, false, false, ""));
+
+        assertNull(UtubotFilmTracks.rememberedTrack(tracks, "en"));
+    }
+
+    @Test
+    public void theFullTrackOfALanguageIsListedBeforeItsForcedOneAndAnImageTrackSaysSo() {
+        List<Track> tracks = new ArrayList<>();
+        tracks.add(new Track("forced", "cze", SRT, true, false, ""));
+        tracks.add(new Track("pgs", "eng", PGS, false, false, ""));
+        tracks.add(new Track("full", "cze", SRT, false, false, ""));
+
+        List<Line> lines = UtubotFilmTracks.embeddedLines(tracks, "cs");
+
+        assertEquals("full", lines.get(0).id);
+        assertEquals("forced", lines.get(1).id);
+        assertTrue(lines.get(1).title, lines.get(1).title.startsWith("Czech (forced) - SRT"));
+        assertTrue(lines.get(2).unsupported);
+        assertEquals("pgs", lines.get(2).id);
+        assertEquals("embedded 3, unsupported 1", UtubotFilmTracks.summary(tracks));
     }
 
     @Test

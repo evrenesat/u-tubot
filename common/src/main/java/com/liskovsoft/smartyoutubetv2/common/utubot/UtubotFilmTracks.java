@@ -58,6 +58,9 @@ public final class UtubotFilmTracks {
         }
     }
 
+    /** The note on an image track in a menu: the player cannot draw it */
+    public static final String IMAGE_NOTE = "image subtitles (not supported)";
+
     public static boolean isImage(@Nullable String mime) {
         if (mime == null) {
             return false;
@@ -99,12 +102,17 @@ public final class UtubotFilmTracks {
 
     /**
      * The lines of the embedded group in the order the viewer reads them: the text tracks, the viewer's language first, then English, then
-     * the rest; each with its language name, flags and codec. An image track is one line marked unsupported.
+     * the rest, and within a language the full tracks before the forced ones; each with its language name, flags and codec. An image track
+     * is one line marked unsupported.
      */
     public static List<Line> embeddedLines(List<Track> tracks, @Nullable String viewerLanguage) {
         List<Track> sorted = new ArrayList<>(tracks);
         String viewer = UtubotSubtitlePicker.normalize(viewerLanguage);
-        Collections.sort(sorted, (a, b) -> Integer.compare(rank(a.language, viewer), rank(b.language, viewer)));
+        Collections.sort(sorted, (a, b) -> {
+            int byLanguage = Integer.compare(rank(a.language, viewer), rank(b.language, viewer));
+
+            return byLanguage != 0 ? byLanguage : Boolean.compare(a.forced, b.forced);
+        });
         List<Line> lines = new ArrayList<>();
 
         for (Track track : sorted) {
@@ -121,7 +129,7 @@ public final class UtubotFilmTracks {
             }
 
             if (track.image) {
-                title.append(": image subtitles (not supported)");
+                title.append(": ").append(IMAGE_NOTE);
             } else {
                 String codec = codecName(track.mime);
 
@@ -147,8 +155,8 @@ public final class UtubotFilmTracks {
     }
 
     /**
-     * The one embedded track to use for a remembered language: the first text track in that language (a forced track is not picked over
-     * a full one), or null when the file has none.
+     * The one embedded track to use for a remembered language: a text track that is neither forced nor SDH first, then an SDH one, then a
+     * forced one (only when the file has no other track in that language). An image track is never picked; null when the file has none.
      */
     @Nullable
     public static Track rememberedTrack(List<Track> tracks, @Nullable String language) {
@@ -158,6 +166,7 @@ public final class UtubotFilmTracks {
             return null;
         }
 
+        Track sdh = null;
         Track forced = null;
 
         for (Track track : tracks) {
@@ -165,19 +174,23 @@ public final class UtubotFilmTracks {
                 continue;
             }
 
-            if (!track.forced) {
+            if (track.forced) {
+                if (forced == null) {
+                    forced = track;
+                }
+            } else if (track.sdh) {
+                if (sdh == null) {
+                    sdh = track;
+                }
+            } else {
                 return track;
-            }
-
-            if (forced == null) {
-                forced = track;
             }
         }
 
-        return forced;
+        return sdh != null ? sdh : forced;
     }
 
-    /** The lines of the group as a compact summary for the debug log: "embedded 3, unsupported 1" */
+    /** The embedded tracks as a compact summary for the debug log: "embedded 3, unsupported 1" (the image ones are the unsupported) */
     public static String summary(List<Track> tracks) {
         int image = 0;
 
@@ -187,6 +200,6 @@ public final class UtubotFilmTracks {
             }
         }
 
-        return "text " + (tracks.size() - image) + ", image " + image;
+        return "embedded " + tracks.size() + ", unsupported " + image;
     }
 }

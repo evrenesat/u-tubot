@@ -20,6 +20,11 @@ public final class UtubotFilmLog {
         Log.i(TAG, step + " skipped: " + reason);
     }
 
+    /** A plain fact about the film's data, with counts only (no title, no address) */
+    public static void info(String message) {
+        Log.i(TAG, message);
+    }
+
     /** Only the app's own messages, which never quote an address; the message of a foreign exception can */
     static String describe(Throwable error) {
         String message = error.getMessage();
