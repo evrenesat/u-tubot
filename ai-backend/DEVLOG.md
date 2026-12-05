@@ -1,3 +1,8 @@
+## 2026-12-05 (UTB-933: round 6 on PR 557, in place: the server side of the kept unsent row)
+
+- No server change in this round: the TV re-dates its kept unsent row to `reply.updated_ms + 1`, which the server's `updated_ms` rule accepts as newer than the resolved row.
+- `film_progress.py` (already in the PR) keeps the watched-first `furthest` ranking; its tests pass.
+
 ## 2026-12-05 (UTB-926: progress conflict retry must not overwrite unsent progress, round 5 on PR 557, in place)
 
 - Round order: the batch's writes and removals go out before the due automatic resolves are retried (`UtubotFilmProgressSync.round`). The retry compares the row as it was sent (snapshot taken when the batch is built), so a save made during the batch is kept.
