@@ -560,3 +560,8 @@
 - Bad input is a 400 naming the id: `duration_ms` at most 100 hours, text that cannot be encoded as UTF-8 (`name`, `device`, `id`), a `poster` that does not parse. Before, these raised OverflowError, UnicodeEncodeError or ValueError.
 - Removal dated `max(server clock, stored updated_ms)`: a replay of a fast-clock write after a removal is ignored; a newer write brings the title back.
 - Tests: `TestAtomicBatch`, `TestBadItemsAreRefused`, `TestRemovalDate`, and `test_the_api_answers_400_for_each_bad_item_and_stores_nothing` in `tests/test_film_progress.py`.
+
+## 2026-12-05 (UTB-845: TV progress conflicts, the schema list)
+
+- Server code unchanged. `films_progress_conflict` is listed device-only in `tests/test_settings_schema.py` (the rule has its own route, `/v1/films/prefs/progress`); the TV keeps the same classification in `UtubotSettingsSchemaTest`.
+- Contract: the TV half is in `ai/CONTRACT.md` ("Films progress conflicts", TV half).
