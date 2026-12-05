@@ -86,17 +86,32 @@ class ReleaseMicSettingTest {
     )
 
     @Test
-    fun releaseMicIsOffByDefault() = runTest {
-        assertFalse(VoiceSettings().releaseMicForOtherApps)
-        assertFalse(store().settings.first().releaseMicForOtherApps)
+    fun releaseMicIsOnByDefault() = runTest {
+        assertTrue(VoiceSettings().releaseMicForOtherApps)
+        assertTrue(store().settings.first().releaseMicForOtherApps)
+    }
+
+    @Test
+    fun aSaveOfTheDefaultStoresNoChoice() = runTest {
+        val store = store()
+        store.save(VoiceSettings(releaseMicForOtherApps = false))
+        store.save(VoiceSettings(releaseMicForOtherApps = true))
+        assertTrue(store.settings.first().releaseMicForOtherApps)
+    }
+
+    @Test
+    fun anExplicitOffSurvivesARestart() = runTest {
+        val file = folder.newFile("utubot_off_${System.nanoTime()}.preferences_pb")
+        VoiceSettingsStore(PreferenceDataStoreFactory.create { file }).save(VoiceSettings(releaseMicForOtherApps = false))
+        assertFalse(VoiceSettingsStore(PreferenceDataStoreFactory.create { file }).settings.first().releaseMicForOtherApps)
     }
 
     @Test
     fun releaseMicSurvivesASaveAndARead() = runTest {
         val store = store()
-        store.save(VoiceSettings(releaseMicForOtherApps = true))
-        assertTrue(store.settings.first().releaseMicForOtherApps)
-        store.save(VoiceSettings())
+        store.save(VoiceSettings(releaseMicForOtherApps = false))
         assertFalse(store.settings.first().releaseMicForOtherApps)
+        store.save(VoiceSettings())
+        assertTrue(store.settings.first().releaseMicForOtherApps)
     }
 }

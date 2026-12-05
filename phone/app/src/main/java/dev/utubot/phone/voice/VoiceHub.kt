@@ -47,7 +47,7 @@ object VoiceHub {
     /** Asks the page to duck (true) or restore (false) its audio volume; set by the screen that holds the WebView. */
     @Volatile var duckPage: ((Boolean) -> Unit)? = null
 
-    /** The setting "release the microphone when another app records" (off by default); the page's pause requests are ignored while off. */
+    /** The setting "release the microphone when another app records" (on by default); the page's pause requests are ignored while off. */
     @Volatile var releaseEnabled = false
         private set
 

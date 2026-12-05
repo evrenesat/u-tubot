@@ -134,7 +134,7 @@ fun SettingsScreen(
             onSave(currentSettings.copy(releaseMicForOtherApps = it))
         }
         Text(
-            "Needed for keyboard dictation. Off by default.",
+            "Lets keyboard dictation, calls and other recorders use the microphone; listening resumes by itself.",
             style = MaterialTheme.typography.bodySmall,
         )
         Text(
