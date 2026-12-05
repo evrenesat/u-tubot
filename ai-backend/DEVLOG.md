@@ -1,3 +1,48 @@
+## 2026-12-05 (UTB-923: PR 554 review round 2, fixed in place)
+
+- Flaky cap test (`test_a_cap_at_a_realistic_share_of_the_read_reports_budget`): the proxy's byte count for the same window varies run to run. It now expects `budget` only when `sent` reached the cap; otherwise a full window with no reason. Strict truncation checks stay at 30 and 50 %. 90 runs of the cap test: 0 failures (before: about 14 of 90).
+- Stereo late-audio test (`test_late_starting_stereo_audio_is_aligned_to_the_window_start_at_zero`, 0.5 s late stream, window at 0): fails with `aresample` removed from the stereo chain.
+- `extract_window` deletes `target` before ffmpeg runs; a spent cap with an old WAV at the target now raises `budget` with 0 s (test fails without the unlink).
+- `FilmSeekProxy._forward` records the spent cap before writing the chunk that uses it; a client drop on that chunk still records `budget` (test with a fake writer fails without the reorder).
+- Test counts: `tests/test_subsync_audio.py` 28 (was 25 in the review), screens tests with it 84 passed, three runs in a row. Full suite 3042 passed; `node --test tests/js/*.mjs` 161 passed.
+- Not verified: live streams (owner only).
+
+## 2026-12-05 (UTB-857: checkpoint 3 review fixes: cap reason, empty and short windows, beep test, late audio)
+
+- A client disconnect (ffmpeg dropping a seek) is no origin failure: writes to the client that fail are swallowed, so a successful uncapped cut no longer ends with `origin_refused_host`; a spent cap reports `budget`, and only then.
+- `extract_window` counts the WAV frames (the 78-byte empty WAV passed the old `<= 44` check). A window under 90 % of its planned length raises `AudioWindowTruncated` (`budget` or `short`, with the seconds that arrived); an empty window is truncated with 0 s. The `proxy=` argument tells a spent cap from a failed read.
+- `aresample=first_pts=0` on the 5.1 and stereo chains: a film whose audio starts 0.5 s late gives its beeps at film time (checked: 2.5 s became 3.0 s on a 0.5 s late stream before the fix).
+- Beep test: one onset per beep (gap > 0.5 s), every planned window of a 240 s film (4 windows, 5.1 and stereo), and a negative test: a window cut 200 ms late fails the 50 ms tolerance. Byte cap tests at 30/50/70/90 % of the real read of the synthetic MKV.
+- Temporary directory: this module neither creates nor removes one; the test that wrote into a scratch directory is replaced by one that checks the WAV is written into the target directory.
+- Measured on this run (synthetic 60 s 5.1 film, one 20 s window at 50 %): caps at 30/50/70 % stopped at 2.6/6.4/12.3 s of audio (`budget`); 90 % of the read arrived as a success (315227 of 320000 frames).
+
+## 2026-12-05 (UTB-857: subtitle auto-sync checkpoint 3: window plan, audio windows, byte cap)
+
+- New `subsync_audio.py`: `plan_windows(duration_s, size_bytes, budget_bytes)` (4 windows at 10/35/60/85 % under an hour, 6 at 8/24/40/56/72/88 % from an hour, 90 s windows shrunk by the 2 GiB budget to 40..90 s) and `extract_window(url, window, channels=, target=)` (ffmpeg through the loopback proxy, `-ss` before `-i`, centre channel `pan=mono|c0=FC` for 6+ channels, plain downmix otherwise, 16 kHz mono WAV). Errors are classified (`AudioWindowError`, `from None`).
+- `FilmSeekProxy(max_bytes=None)`: opt-in byte cap. A spent cap stops the read and sets `reason` to `budget`; default none, so frame grabs are unchanged.
+- Tests: `tests/test_subsync_audio.py` (14). Synthetic MKVs from ffmpeg lavfi: 5.1 with the beep on the centre channel only, stereo, and 5.1 with a 0.5 s container audio offset; beeps found within 50 ms in each extracted window; plan table for 30 min, 2 h and 60 GB; cap and `read_range` cap; no address in an error or in `utubot` log records.
+- Not measured: bytes and seconds on a live stream (M0, owner only).
+- Not verified: `tests/test_shelf.py::test_another_users_pipeline_is_not_visible` failed once in the full run and passes alone and on main; not investigated further.
+## 2026-12-05 (UTB-928: in-place fix of PR 564 after review round 2)
+
+- Text: `config.example.toml` says `github_token_env` is GitHub only and that `UTUBOT_FORGE_TOKEN` is Forgejo's token, which GitHub never reads. The `Forge.request` docstring now states that asset requests pass `asset_headers(url)`, which carries only the Forgejo token and only to the forge's own host and port.
+- `asset_headers` compares scheme, host and port, so `http://forge.example.com:443` no longer gets the Forgejo token (test `test_forgejo_asset_token_needs_the_same_scheme`).
+- The rate-limit cleared notice names the forge in use (`Forgejo rate limit cleared`); the GitHub wording is unchanged (test `test_forgejo_rate_limit_cleared_message_names_forgejo`).
+- `ci-state` pages through GitHub check runs (`per_page=100`, up to 50 pages). A run past the first 30 that failed is seen (tests `test_github_ci_state_reads_every_check_run_page`, `test_github_ci_state_failure_on_run_31_is_seen`). Hitting the page cap reports pending.
+- Tests: `tests/test_forge.py`, `tests/test_appsync.py`, `tests/test_status_version.py`, `tests/test_setup_app.py`: 104 passed.
+- Not verified against live GitHub or Forgejo (fake transports only).
+
+## 2026-12-05 (UTB-883: forge switch for the release sync and the CI-state check, behind a flag)
+
+- New `src/utubot/forge.py`: `Forge` for GitHub (default) and Forgejo, chosen by `[app] forge` (`github`|`forgejo`), env `UTUBOT_FORGE` wins, unknown value refused with `unknown forge`. Methods: `latest_release`, `download_asset` and `fetch_asset`, `commit_ci_state` (combined status; GitHub also check runs; Forgejo `error` = failure).
+- `[app] forgejo_url` (no default). GitHub reads only `[app] github_token_env` (`Bearer`); Forgejo reads only `UTUBOT_FORGE_TOKEN` (`token` header). The Forgejo token goes to the Forgejo API and to asset downloads on the same host and port, never to another host. `Forge.token` has `repr=False`, the token is stripped, and transport errors raise `from None`.
+- `appsync.sync_release(forge=...)` is the forge-aware sync; `sync_github` is a thin alias forcing GitHub. `utubot app sync-release [--forge]` is the new subcommand; `sync-github` stays as an alias (the CD script calls it).
+- GitHub behaviour unchanged: the existing 52 appsync and status tests pass unmodified.
+- Review fixes (PR 564, in place): GitHub never reads `UTUBOT_FORGE_TOKEN`; a Forgejo token never goes to a foreign host (asset downloads keep it only on the forge's host and port). Every APK URL is checked while the release info is built, so a dry run, a not-newer release and a real run all refuse a foreign host before anything is written. The three GitHub messages are back word for word (asserted in tests). `app ci-state --sha <sha> [--forge]` prints `success|pending|failure`, exits `0|2|1` (unreachable `75`). The sync state keeps the GitHub entry at the top of `sync-state.json` and each other forge under `sources` (`forge:repo`), so a backoff of one forge never blocks another. Token errors are cut with `from None`; the token is stripped.
+- Tests: `tests/test_forge.py` (fake transports): switch and default, unknown forge, Forgejo publish and latest pick, hash mismatch, asset URL check, CI mapping for both forges, token never in logs or errors, GitHub never carries the Forgejo token (sync-github, sync-release, `/v1/updates`), Forgejo asset token by host and port, `repr` hidden, ci-state, backoff per forge; `tests/test_appsync.py`: foreign APK host in dry run, not-newer and real run, the three GitHub messages.
+- Deploy switch documented in `deploy/README.md` ("Forge switch"); the CD script on CT 401 is outside the repo and is changed later by the coordinator.
+- Not verified against a live Forgejo or GitHub server (tests use fake transports only).
+
 ## 2026-12-05 (UTB-889: shelf tests no longer race the caption worker)
 
 - Flaky CI `test_limit_caps_the_videos_across_the_groups` (`assert [] == [VID1]`): the test env starts the real caption worker, which polls every 50 ms (`job_poll_s = 0.05` in tests). It claimed the test's `queued` row and ran it to `ready` before the request read the shelf, so the row moved groups.
@@ -70,6 +115,7 @@
   `captions/pipeline.py` `_audio` (the archive or download, WAV, duration check) is split out of `_recognise`; `transcribe_parts` is the piece loop.
   Code: `captions/parts.py` (`PartStore`, `Coverage`, `order_spans`). Tests: `tests/test_transcript_parts.py`, `tests/test_wa_transcript.py`.
   Coverage gates remarks in task 1 (not yet landed on this branch).
+
 ## 2026-12-05 (UTB-897: phone self-update, review 2 of PR 552)
 
 - Phone only (no backend change): the saved status is restored against the installed `versionCode` (`restoredState`), so a success after the package is replaced is not offered again and a restart with a newer version known is never "up to date"; the install receiver attaches the store, so failure and cancel results are kept too.
