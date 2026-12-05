@@ -214,6 +214,12 @@ def _stremio_side(item: LibraryItem | None, playable: str) -> tuple[int, int]:
     return iso_to_ms(item.last_watched), item.time_offset_ms
 
 
+def _title_of(playable_id: str) -> str:
+    episode = parse_episode(playable_id)
+
+    return episode[0] if episode else playable_id
+
+
 def _stored_position(row: Any) -> Position:
     return Position(
         position_ms=row["position_ms"],
@@ -411,7 +417,10 @@ class StremioStateSync:
 
         ours = self._rows(user)
         parked = self.progress.open_conflicts(user)
-        forced = self._pull_progress(user, remote, bases, mode, parked, now_ms, result)
+        forced, newly_parked = self._pull_progress(
+            user, remote, bases, mode, parked, now_ms, result
+        )
+        parked.update(newly_parked)
         targets = self._progress_targets(user, remote, ours, now_ms, parked, forced)
         changes: list[dict] = []
         final: dict[str, dict[str, Any]] = {}
@@ -463,12 +472,13 @@ class StremioStateSync:
         parked: dict[str, Any],
         now_ms: int,
         result: SyncResult,
-    ) -> set[str]:
+    ) -> tuple[set[str], dict[str, dict]]:
         """Store the resume positions of Stremio's Continue watching that are newer than ours (dated by lastWatched).
 
         A position is a conflict when Stremio changed since the base and the row changed since the base (see
         ``film_progress.classify_write``): it goes to the conflict rule of the user's mode instead of the newest-wins rule.
-        Returns the titles whose stored row won a furthest decision: those reach Stremio whatever their dates.
+        Returns the titles whose stored row won a furthest decision (those reach Stremio whatever their dates) and the
+        playable ids parked by this pull (they are never pushed in this sync).
         """
         mine = self.progress.rows(user)
         batch: list[Clean] = []
@@ -524,12 +534,15 @@ class StremioStateSync:
 
             batch.append(clean)
 
+        parked_now: dict[str, dict] = {}
+
         if batch:
             stored = self.progress.put_many(user, batch, now_ms)
             result.progress_pulled += stored["stored"]
             result.progress_parked += len(stored["conflicts"])
+            parked_now = {conflict["id"]: conflict["mine"] for conflict in stored["conflicts"]}
 
-        return forced
+        return forced, parked_now
 
     @staticmethod
     def _changed_since(base: dict[str, int], at: int, item: LibraryItem) -> bool:
@@ -564,8 +577,7 @@ class StremioStateSync:
             if playable_id in parked:
                 continue
 
-            episode = parse_episode(playable_id)
-            title_id = episode[0] if episode else playable_id
+            title_id = _title_of(playable_id)
 
             if title_id in final:
                 stremio = LibraryItem.parse(final[title_id])
@@ -591,9 +603,10 @@ class StremioStateSync:
         owner wants or has played on: a position of at least ``MIN_RESUME_MS``). A parked conflict pushes nothing; a
         title in ``forced`` (its stored position won a furthest decision) is pushed whatever its date."""
         newest: dict[str, Any] = {}
+        parked_titles = {_title_of(playable_id) for playable_id in parked}
 
         for row in self.progress.rows(user).values():
-            if row["updated_ms"] <= 0 or row["id"] in parked:
+            if row["updated_ms"] <= 0 or row["id"] in parked or row["title_id"] in parked_titles:
                 continue
             known = newest.get(row["title_id"])
             if known is None or row["updated_ms"] > known["updated_ms"]:
@@ -704,15 +717,16 @@ class StremioStateSync:
 
         client = StremioClient(self.svc.cfg.films.stremio, transport=self.svc.stremio_transport)
         saved_base = self.base.rows(user)
+        written_ms = int(time.time() * MS_PER_S) if now_ms is None else now_ms
 
         try:
             raw = raw_items if raw_items is not None else await client.library(auth_key)
-            result, changes = await self.reconcile(user, raw, now_ms)
+            result, changes = await self.reconcile(user, raw, written_ms)
 
             if changes:
                 await client.put_library(auth_key, changes)
         except StremioError as exc:
-            self.base.restore(user, saved_base)
+            self.base.restore(user, saved_base, written_ms)
             result = SyncResult(error=exc.message)
 
         self.prefs.record(user, result, time.time())

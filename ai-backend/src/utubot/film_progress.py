@@ -300,8 +300,20 @@ class StremioBase:
                 ],
             )
 
-    def restore(self, user: str, saved: dict[str, dict[str, int]]) -> None:
-        """Put back the rows of ``rows(user)`` as they were (a failed push leaves the base as it was)."""
+    def restore(self, user: str, saved: dict[str, dict[str, int]], written_ms: int) -> None:
+        """Put back the rows of ``rows(user)`` as they were (a failed push leaves the base as it was).
+
+        A row another write changed after the sync started (its ``seen_ms`` is neither the saved one nor the sync's own
+        ``written_ms``, e.g. a conflict resolved while the push waited) is kept as it now stands.
+        """
+        current = self.rows(user)
+        kept: dict[str, dict[str, int]] = {}
+
+        for item_id, row in current.items():
+            before = saved.get(item_id)
+            if row["seen_ms"] not in (before["seen_ms"] if before else None, written_ms):
+                kept[item_id] = row
+
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM film_progress_stremio_base WHERE user=?", [user])
             conn.executemany(
@@ -316,7 +328,7 @@ class StremioBase:
                         row["server_updated_ms"],
                         row["seen_ms"],
                     ]
-                    for item_id, row in saved.items()
+                    for item_id, row in {**saved, **kept}.items()
                 ],
             )
 
@@ -516,13 +528,18 @@ class FilmProgress:
             )
             row = self._row(conn, user, item_id)
             seq = self._top(conn, user)
-            self._rebase_stremio(conn, user, item_id, mine, row)
+            self._rebase_stremio(conn, user, item_id, mine, row, now_ms)
 
         return {"item": progress_json(row), "seq": seq}
 
     @staticmethod
     def _rebase_stremio(
-        conn: sqlite3.Connection, user: str, item_id: str, parked: dict[str, Any], row: Any
+        conn: sqlite3.Connection,
+        user: str,
+        item_id: str,
+        parked: dict[str, Any],
+        row: Any,
+        now_ms: int,
     ) -> None:
         """A resolved conflict is the new Stremio base: the server side is the row as it now stands, and for a parked
         Stremio position the Stremio side is the parked copy. The next sync then sees no change on either side since the
@@ -533,13 +550,20 @@ class FilmProgress:
         if parked.get("device") == STREMIO_DEVICE:
             conn.execute(
                 "UPDATE film_progress_stremio_base SET stremio_last_watched=?, stremio_offset_ms=?,"
-                " server_updated_ms=? WHERE user=? AND id=?",
-                [parked["updated_ms"], parked["position_ms"], row["updated_ms"], user, item_id],
+                " server_updated_ms=?, seen_ms=? WHERE user=? AND id=?",
+                [
+                    parked["updated_ms"],
+                    parked["position_ms"],
+                    row["updated_ms"],
+                    now_ms,
+                    user,
+                    item_id,
+                ],
             )
         else:
             conn.execute(
-                "UPDATE film_progress_stremio_base SET server_updated_ms=? WHERE user=? AND id=?",
-                [row["updated_ms"], user, item_id],
+                "UPDATE film_progress_stremio_base SET server_updated_ms=?, seen_ms=? WHERE user=? AND id=?",
+                [row["updated_ms"], now_ms, user, item_id],
             )
 
     def remove(self, user: str, item_id: str, now_ms: int) -> int:

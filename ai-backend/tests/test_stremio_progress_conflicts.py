@@ -319,3 +319,129 @@ class TestSafety:
         assert StremioBase(env.svc.db).rows("someone-else") == {}
         assert FilmProgress(env.svc.db).conflicts("someone-else") == []
         assert ProgressPrefs(env.svc.db).conflict_mode("someone-else") == "ask"
+
+
+SHOW = "tt0903747"
+EP_LEN = 45 * MIN
+
+
+def episode_stremio(last_ms, offset, video_id):
+    return item_at(
+        SHOW,
+        "series",
+        "Show",
+        "2026-11-20T19:30:00.000Z",
+        state={
+            "lastWatched": iso_from_ms(last_ms),
+            "timeOffset": offset,
+            "duration": EP_LEN,
+            "video_id": video_id,
+        },
+    )
+
+
+class TestParkedNeverPushed:
+    async def test_a_newly_parked_conflict_is_not_pushed_and_keeps_the_base(self, env):
+        await first_pull(env, offset=5 * MIN)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=20 * MIN,
+            duration=MOVIE_LEN,
+            updated=T3 + 1_000,
+        )
+        old_base = base(env)
+        result, changes = await sync_stremio(env, stremio(T2, 40 * MIN))
+        assert result.progress_parked == 1
+        assert result.progress_pushed == 0
+        assert changes == []
+        [parked] = conflicts(env)
+        assert parked["mine"]["position_ms"] == 40 * MIN
+        assert parked["theirs"]["position_ms"] == 20 * MIN
+        assert base(env) == old_base
+        assert row(env)["position_ms"] == 20 * MIN
+
+    async def test_a_parked_title_pushes_nothing_when_the_server_is_newer(self, env):
+        await first_pull(env, offset=5 * MIN)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=20 * MIN,
+            duration=MOVIE_LEN,
+            updated=T3,
+        )
+        result, changes = await sync_stremio(env, stremio(T2, 40 * MIN))
+        assert result.progress_parked == 1
+        assert changes == []
+        assert result.progress_pushed == 0
+
+    async def test_a_parked_episode_is_not_overwritten_by_another_episode_of_the_title(self, env):
+        set_mode(env, "ask")
+        ep_one = f"{SHOW}:1:1"
+        ep_two = f"{SHOW}:1:2"
+        first = episode_stremio(T1, 5 * MIN, ep_one)
+        await connect(env, [first])
+        await sync_stremio(env, first, T1 + 1_000)
+        progress_row(
+            env,
+            item_id=ep_one,
+            title_id=SHOW,
+            kind="series",
+            position=20 * MIN,
+            duration=EP_LEN,
+            updated=T3,
+            season=1,
+            episode=1,
+        )
+        progress_row(
+            env,
+            item_id=ep_two,
+            title_id=SHOW,
+            kind="series",
+            position=10 * MIN,
+            duration=EP_LEN,
+            updated=T3 + 1,
+            season=1,
+            episode=2,
+        )
+        result, changes = await sync_stremio(env, episode_stremio(T2, 40 * MIN, ep_one))
+        parked = FilmProgress(env.svc.db).open_conflicts(env_user(env))
+        assert list(parked) == [ep_one]
+        assert result.progress_parked == 1
+        assert all(change["state"].get("video_id") != ep_two for change in changes)
+        assert all(change["state"].get("timeOffset") != 10 * MIN for change in changes)
+        assert all(change["state"].get("timeOffset") != 40 * MIN for change in changes)
+
+
+class TestRestore:
+    async def test_a_resolve_during_a_failed_sync_is_not_undone(self, env):
+        await first_pull(env, offset=5 * MIN)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=20 * MIN,
+            duration=MOVIE_LEN,
+            updated=T3,
+        )
+        item = stremio(T2, 40 * MIN)
+        await sync_stremio(env, item)
+        saved = StremioBase(env.svc.db).rows(env_user(env))
+        resolved_at = NOW + 1_000
+        FilmProgress(env.svc.db).resolve(env_user(env), FILM, "mine", resolved_at)
+        after_resolve = base(env)
+        StremioBase(env.svc.db).restore(env_user(env), saved, NOW + 2_000)
+        assert base(env) == after_resolve
+        assert after_resolve["seen_ms"] == resolved_at
+
+    async def test_a_failed_sync_still_restores_an_untouched_base(self, env):
+        await first_pull(env, offset=5 * MIN)
+        saved = StremioBase(env.svc.db).rows(env_user(env))
+        StremioBase(env.svc.db).save(env_user(env), {FILM: (T3, 1, T3)}, NOW + 2_000)
+        StremioBase(env.svc.db).restore(env_user(env), saved, NOW + 2_000)
+        assert StremioBase(env.svc.db).rows(env_user(env)) == saved
