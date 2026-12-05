@@ -46,8 +46,9 @@ utubot user pair NAME               one-time 6-digit code (15 minutes) for a TV
 utubot user devices [NAME]          list paired devices (id, user, name)
 utubot user revoke DEVICE_ID        revoke one device token
 utubot app publish APK... --version-name V --version-code N [--changelog TEXT] [--abi ABI]
-utubot app sync-github [--repo OWNER/NAME] [--prerelease] [--dry-run]
-                                    publish the newest GitHub Release of the app (see Updates)
+utubot app sync-release [--repo OWNER/NAME] [--forge github|forgejo] [--prerelease] [--dry-run]
+                                    publish the newest release of the app from GitHub or Forgejo (see Updates)
+utubot app sync-github ...          alias of sync-release --forge github (the CD script's name)
 utubot prompts validate FILE        check a prompt set file
 ```
 
@@ -148,7 +149,7 @@ inputs, see [captions.md](captions.md). Also `asr_unhealthy_s` (`300`), `asr_fai
 the app applies on import (`assess`, `mark_only`, `answer_in_menu`, `summary_panel`, `auto_captions`).
 
 **`[app]`**: `downloader_codes = { arm64-v8a = "12345", armeabi-v7a = "67890" }` shown on the landing page when non-empty.
-Updates from GitHub ([Updates](#updates)): `github_repo`, `signing_cert_sha256`, `apksigner_path`, `github_token_env`,
+Updates from GitHub ([Updates](#updates)): `forge` (`github` or `forgejo`), `forgejo_url`, `github_repo`, `signing_cert_sha256`, `apksigner_path`, `github_token_env`,
 `keep_versions`, `apksigner_timeout_s`, `sync_timeout_s`, `sync_releases_per_page`, `sync_max_apk_bytes`; for the web UI's update
 page `release_check_ttl_s` (600), `release_check_error_ttl_s` (60), `release_check_min_interval_s` (30).
 
@@ -1015,13 +1016,18 @@ TVs poll `/app/update.json` on your server, so the update channel is whatever is
 
 ### From GitHub Releases (automatic)
 
+The same sync reads a Forgejo server's releases when `[app] forge = "forgejo"` (or `UTUBOT_FORGE=forgejo`) and `forgejo_url` is set;
+a token for either forge comes from `UTUBOT_FORGE_TOKEN` (GitHub also takes `github_token_env`). The variables for the deploy
+script are in `ai-backend/deploy/README.md`, "Forge switch". The default stays GitHub.
+
 The project's release workflow publishes a GitHub Release for every app change merged to `main` (tag `utubot-v<major>.<minor>.<patch>`):
 signed APKs per ABI, `SHA256SUMS` and `release.json` (version, versionCode, ABIs, SHA-256 per file). One command pulls the newest
 release into your channel:
 
 ```sh
-utubot app sync-github --repo OWNER/NAME          # or set [app] github_repo and omit --repo
-utubot app sync-github --dry-run                  # say what would happen; no APK is downloaded, nothing is written
+utubot app sync-release --repo OWNER/NAME        # or set [app] github_repo and omit --repo
+utubot app sync-release --dry-run                 # say what would happen; no APK is downloaded, nothing is written
+utubot app sync-release --forge forgejo --repo OWNER/NAME   # a Forgejo server: set [app] forgejo_url or UTUBOT_FORGEJO_URL
 ```
 
 ```toml

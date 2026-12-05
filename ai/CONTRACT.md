@@ -1537,7 +1537,9 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
 - `GET /v1/updates` -> `{"channel":{"published":true,"version_name","version_code","changelog","files":{"arm64-v8a":{"file","size"}},
   "published_at"},"github":{"configured":true,"repo","checked_at","latest":{"tag","version","published_at","url"}|"error":"..."},
   "behind":true,"last_sync":{"checked_at","status","version_name","error"}|null,"update_url"}`. `last_sync` is the last real
-  `utubot app sync-github` run. `POST /v1/updates/refresh` asks GitHub again (cached otherwise for 10 minutes).
+  `utubot app sync-release` run (`sync-github` is its alias). `POST /v1/updates/refresh` asks GitHub again (cached otherwise for 10 minutes).
+  The sync reads the forge chosen by `[app] forge` / `UTUBOT_FORGE` (`github` default, or `forgejo` with `forgejo_url`); this status
+  route still reads GitHub only, and no wire field changes with the forge. Forge code: `src/utubot/forge.py`.
 
 - `GET /v1/changelog?kind=app|backend&limit=50` (any signed-in user; `kind` defaults to `backend`) -> `{"kind","current":"<backend version>"|null,
   "entries":[{"kind","version","at":<epoch s>,"commit":"<sha>"|"","changes":[{"group":"features|fixes|other","text","pr":<number>|null}]}]}`,

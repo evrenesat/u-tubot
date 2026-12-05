@@ -1,3 +1,13 @@
+## 2026-12-05 (UTB-883: forge switch for the release sync and the CI-state check, behind a flag)
+
+- New `src/utubot/forge.py`: `Forge` for GitHub (default) and Forgejo, chosen by `[app] forge` (`github`|`forgejo`), env `UTUBOT_FORGE` wins, unknown value refused with `unknown forge`. Methods: `latest_release`, `download_asset` and `fetch_asset`, `commit_ci_state` (combined status; GitHub also check runs; Forgejo `error` = failure).
+- `[app] forgejo_url` (no default), token from `UTUBOT_FORGE_TOKEN` (GitHub also `github_token_env`). The token goes only to the forge API (`Authorization: token` on Forgejo, `Bearer` on GitHub), never to a download URL, and never into a log or an error text.
+- `appsync.sync_release(forge=...)` is the forge-aware sync; `sync_github` is a thin alias forcing GitHub. `utubot app sync-release [--forge]` is the new subcommand; `sync-github` stays as an alias (the CD script calls it).
+- GitHub behaviour unchanged: the existing 52 appsync and status tests pass unmodified.
+- Tests: `tests/test_forge.py` (20 cases, fake transports): switch and default, unknown forge, Forgejo publish and latest pick, hash mismatch, asset URL check, CI mapping for both forges, token never in logs or errors, alias forces GitHub, CLI flag.
+- Deploy switch documented in `deploy/README.md` ("Forge switch"); the CD script on CT 401 is outside the repo and is changed later by the coordinator.
+- Not verified against a live Forgejo or GitHub server (tests use fake transports only).
+
 ## 2026-12-05 (UTB-884: in-place fix of PR 558 review; judge-unclear reason wording)
 
 - Reviewer finding: the page showed `Heard "..." and ignored it (not a question)` for a judge-held text, repeating the owner's complaint.

@@ -653,7 +653,6 @@ def main(argv: list[str] | None = None) -> int:
         if name == "sync-release":
             sync.add_argument(
                 "--forge",
-                choices=forge.FORGES,
                 help="github or forgejo (default: UTUBOT_FORGE, then [app] forge, then github)",
             )
             sync.set_defaults(func=cmd_app_sync_release)
