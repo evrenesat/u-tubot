@@ -728,18 +728,23 @@ class StremioStateSync:
 
         client = StremioClient(self.svc.cfg.films.stremio, transport=self.svc.stremio_transport)
         written_ms = int(time.time() * MS_PER_S) if now_ms is None else now_ms
-        saved_base = self.base.rows(user)
         wrote: dict[str, tuple[int, int, int]] = {}
 
         try:
             raw = raw_items if raw_items is not None else await client.library(auth_key)
-            result, changes = await self.reconcile(user, raw, written_ms, wrote)
-
-            if changes:
-                await client.put_library(auth_key, changes)
         except StremioError as exc:
-            self.base.restore(user, saved_base, written_ms, wrote)
             result = SyncResult(error=exc.message)
+        else:
+            saved_base = self.base.rows(user)
+
+            try:
+                result, changes = await self.reconcile(user, raw, written_ms, wrote)
+
+                if changes:
+                    await client.put_library(auth_key, changes)
+            except StremioError as exc:
+                self.base.restore(user, saved_base, written_ms, wrote)
+                result = SyncResult(error=exc.message)
 
         self.prefs.record(user, result, time.time())
 

@@ -287,8 +287,9 @@ class StremioBase:
     ) -> dict[str, tuple[int, int, int]]:
         """Upsert ``id -> (stremio_last_watched, stremio_offset_ms, server_updated_ms)`` in one transaction.
 
-        A row a write changed after ``now_ms`` (a conflict resolved while the sync waited) is kept as it stands. Returns
-        the entries actually written, so the caller knows which rows are its own write.
+        Every row is written, including one a conflict resolve stamped during the sync: the caller reads the rows after
+        the Stremio fetch, so the entries already hold the resolve, and a successful push leaves the base equal to
+        Stremio. Returns the entries written, so the caller knows which rows are its own write.
         """
         written: dict[str, tuple[int, int, int]] = {}
 
@@ -297,14 +298,6 @@ class StremioBase:
 
         with self.db.transaction() as conn:
             for item_id, (last, offset, server) in entries.items():
-                current = conn.execute(
-                    "SELECT seen_ms FROM film_progress_stremio_base WHERE user=? AND id=?",
-                    [user, item_id],
-                ).fetchone()
-
-                if current is not None and current["seen_ms"] > now_ms:
-                    continue
-
                 conn.execute(
                     "INSERT INTO film_progress_stremio_base(user,id,stremio_last_watched,stremio_offset_ms,"
                     "server_updated_ms,seen_ms) VALUES(?,?,?,?,?,?) ON CONFLICT(user,id) DO UPDATE SET"

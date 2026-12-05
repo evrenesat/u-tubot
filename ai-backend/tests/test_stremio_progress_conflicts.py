@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import copy
+import json
+
 import httpx
 import pytest
 
@@ -434,6 +437,121 @@ def failing_push(env, item, *, during_get=None):
         return httpx.Response(200, json={"result": [item]})
 
     env.svc.stremio_transport = httpx.MockTransport(handler)
+
+
+def fake_stremio(env, item, *, during_get=None, put_ok=True):
+    """A fake Stremio: ``during_get`` runs inside ``datastoreGet`` (a resolve landing while the sync fetches), the
+    put answers success or 500 and every put body is recorded."""
+    puts: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("datastorePut"):
+            puts.append(json.loads(request.content))
+            if put_ok:
+                return httpx.Response(200, json={"result": {"success": True}})
+            return httpx.Response(500, text="down")
+        if during_get is not None:
+            during_get()
+        return httpx.Response(200, json={"result": [item]})
+
+    env.svc.stremio_transport = httpx.MockTransport(handler)
+    return puts
+
+
+def pushed_item(puts):
+    return puts[-1]["changes"][0]
+
+
+class TestResolveDuringFetch:
+    async def park_then_resolve_during_fetch(self, env):
+        set_mode(env, "ask")
+        await first_pull(env, offset=5 * MIN)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=20 * MIN,
+            duration=MOVIE_LEN,
+            updated=T3,
+        )
+        await sync_stremio(env, stremio(T2, 40 * MIN))
+        assert [c["id"] for c in conflicts(env)] == [FILM]
+        resolved_at = NOW + 1_000
+        puts = fake_stremio(
+            env,
+            stremio(T2, 40 * MIN),
+            during_get=lambda: FilmProgress(env.svc.db).resolve(
+                env_user(env), FILM, "theirs", resolved_at
+            ),
+        )
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW)
+        assert not result.error and len(puts) == 1
+        assert pushed_item(puts)["state"]["timeOffset"] == 20 * MIN
+        assert base(env)["stremio_offset_ms"] == 20 * MIN
+        assert conflicts(env) == []
+        return pushed_item(puts)
+
+    async def test_a_tv_move_after_a_successful_push_is_pushed_in_ask(self, env):
+        pushed = await self.park_then_resolve_during_fetch(env)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=25 * MIN,
+            duration=MOVIE_LEN,
+            updated=NOW + 70_000,
+        )
+        puts = fake_stremio(env, copy.deepcopy(pushed))
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW + 80_000)
+        assert not result.error and result.progress_parked == 0
+        assert conflicts(env) == []
+        assert len(puts) == 1 and pushed_item(puts)["state"]["timeOffset"] == 25 * MIN
+
+    async def test_a_tv_rewind_after_a_successful_push_is_not_undone_in_furthest(self, env):
+        pushed = await self.park_then_resolve_during_fetch(env)
+        set_mode(env, "furthest")
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=5 * MIN,
+            duration=MOVIE_LEN,
+            updated=NOW + 70_000,
+        )
+        puts = fake_stremio(env, copy.deepcopy(pushed))
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW + 80_000)
+        assert not result.error
+        assert len(puts) == 1 and pushed_item(puts)["state"]["timeOffset"] == 5 * MIN
+        assert row(env)["position_ms"] == 5 * MIN
+
+
+class TestFailedFetch:
+    async def test_a_failed_library_fetch_makes_no_put_and_no_base_write(self, env, monkeypatch):
+        set_mode(env, "ask")
+        await first_pull(env, offset=5 * MIN)
+        writes = []
+        monkeypatch.setattr(StremioBase, "restore", lambda *a, **k: writes.append("restore"))
+        monkeypatch.setattr(StremioBase, "save", lambda *a, **k: writes.append("save"))
+        before = StremioBase(env.svc.db).rows(env_user(env))
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=20 * MIN,
+            duration=MOVIE_LEN,
+            updated=T3,
+        )
+        puts = fake_stremio(env, stremio(T2, 40 * MIN))
+        env.svc.stremio_transport = httpx.MockTransport(lambda r: httpx.Response(500, text="down"))
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW)
+        assert result.error
+        assert puts == []
+        assert writes == []
+        assert StremioBase(env.svc.db).rows(env_user(env)) == before
 
 
 class TestRestore:
