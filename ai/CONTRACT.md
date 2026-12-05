@@ -1565,6 +1565,14 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   with a doubling wait (1 min up to 1 h) after a failure; what the server confirmed is deleted on the TV. Clients: TV only; the browser
   extension has no player to log (`ai/BROWSER_EXTENSION_PLAN.md`, parity matrix).
 
+### Phone voice log upload (addendum, 2026-12-05, UTB-868)
+
+- The phone keeps the last 400 lines of its `UtubotVoice` log in memory (`VoiceLogBuffer`). Every voice line goes through `VoiceLog`, which writes logcat and the buffer. No line carries a token, an address, a question or a transcript (a test scans the voice sources).
+- `POST /v1/me/voice-log` (paired phone token only; a config token or browser session is refused with 400): the log as plain text, header `x-utubot-app-version` (optional, at most 120 characters), at most 64 KiB (413 past it) -> `{"id":"<n>"}`. The server stores it per user and device in `device_voice_logs` and keeps the last five per device. It never logs the body.
+- `GET /v1/me/voice-log?device=<id>` (owner's session or token): the device's last five logs, latest first, as `text/plain`; 404 when there is none, 400 without `device`. Another user's device reads as 404.
+- The phone sends the log on request (Settings, "Send voice log now", a "Sent" toast or the error) and automatically at most once per 10 minutes for: mic open failure, too little voice in a recording, speech route error. The window starts with the attempt. Not yet on `main`: a silent-microphone watch and a held-question trigger (the phone has neither).
+- Clients: TV no (the TV has its own reports); browser extension no (no phone, microphone or TV screen): `ai/BROWSER_EXTENSION_PLAN.md` parity matrix, not applicable.
+
 ### Phone wake word counters and bridge (addendum, 2026-12-02, UTB-650)
 
 - The phone app (`phone/`, paired device token) sends the same `POST /v1/device/reports` with an extra object `wake`:

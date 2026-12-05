@@ -560,3 +560,10 @@
 - Bad input is a 400 naming the id: `duration_ms` at most 100 hours, text that cannot be encoded as UTF-8 (`name`, `device`, `id`), a `poster` that does not parse. Before, these raised OverflowError, UnicodeEncodeError or ValueError.
 - Removal dated `max(server clock, stored updated_ms)`: a replay of a fast-clock write after a removal is ignored; a newer write brings the title back.
 - Tests: `TestAtomicBatch`, `TestBadItemsAreRefused`, `TestRemovalDate`, and `test_the_api_answers_400_for_each_bad_item_and_stores_nothing` in `tests/test_film_progress.py`.
+
+## 2026-12-05 (UTB-868: phone voice log upload)
+
+- `device_voice_logs` (user, device, received_ms, app_version, body) with the last five kept per device. `POST /v1/me/voice-log` stores a paired phone's plain-text log (64 KiB cap, 413 past it); `GET /v1/me/voice-log?device=<id>` reads the owner's device logs, latest first, as text.
+- The table sits after the voice tables in `db.SCHEMA`: the pre-voice migration test splits the schema at the first `device_voice` text, so a table placed earlier made it fail.
+- Tests: `tests/test_voice_log.py` (store and prune per device, the 64 KiB cap, device-only POST, owner-only read, latest first).
+- Phone side (`phone/`): `VoiceLogBuffer`, `VoiceLogSender` (10 minute window), Settings button. Contract in `ai/CONTRACT.md`.
