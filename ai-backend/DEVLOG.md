@@ -1,3 +1,11 @@
+## 2026-12-05 (UTB-924: a failed put rolls back only its own titles; a pulled title gets the fetched base)
+
+- Fix (blocking review 3 of 551): a failed put restored the whole saved base, so a title only pulled (Stremio at 20 min, the server row pulled to match) went back to 5 min. The next Stremio move then parked a false conflict in `ask` and undid a rewind in `furthest`. `StremioStateSync.sync` now passes `restore` only the titles the failed put carried; a title the pull also stored gets Stremio's fetched copy and the pulled server row as its base.
+- `reconcile(..., undo=...)` replaces `wrote`: it records the rows it wrote, the titles pushed and the rollback base of the pulled titles.
+- `_save_base` docstring corrected (a resolve is part of the base because it is read after the fetch, and `save` overwrites the rows). `save` and `restore` docstrings updated.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestPulledTitleAfterAFailedPut` (a Stremio move after a failed put is no false conflict in `ask` and no undone rewind in `furthest`; a pulled title in the failed put gets the fetched base), `TestResolveDuringFailedPut` (a resolve during a failing put is kept). Probes: restoring every title fails 2 tests; dropping the rollback fails 2; dropping `if not ours` fails the resolve test.
+- Not verified against a live Stremio account.
+
 ## 2026-12-05 (UTB-853 review 2: a successful put after a resolve during fetch keeps the Stremio base)
 
 - Fix (blocking review 2 of 551): a resolve made during the Stremio library fetch left the base at Stremio's old copy after a successful put, so the next `ask` sync parked a false conflict and `furthest` undid a TV rewind. `save` no longer skips a row stamped after `now_ms`; `sync` reads the base after the fetch; a library fetch error returns without `restore`.

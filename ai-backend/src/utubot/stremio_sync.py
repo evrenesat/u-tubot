@@ -332,11 +332,13 @@ class StremioStateSync:
         user: str,
         raw_items: list[Any],
         now_ms: int | None = None,
-        wrote: dict[str, tuple[int, int, int]] | None = None,
+        undo: dict[str, Any] | None = None,
     ) -> tuple[SyncResult, list[dict]]:
         """Pull what Stremio changed later, and return the library items to push (not yet sent).
 
-        ``wrote`` (when given) is filled with the base rows this sync wrote, for a restore after a failed push.
+        ``undo`` (when given) is filled for a restore after a failed push: ``wrote`` the base rows this sync wrote,
+        ``titles`` the titles it pushes, ``rollback`` the base of a pushed title the pull also stored (Stremio's copy as
+        fetched and the server row as pulled), since the push did not land.
         """
         now_ms = int(time.time() * MS_PER_S) if now_ms is None else now_ms
         result = SyncResult()
@@ -424,7 +426,7 @@ class StremioStateSync:
 
         ours = self._rows(user)
         parked = self.progress.open_conflicts(user)
-        forced, newly_parked = self._pull_progress(
+        forced, newly_parked, pulled = self._pull_progress(
             user, remote, bases, mode, parked, now_ms, result
         )
         parked.update(newly_parked)
@@ -468,8 +470,15 @@ class StremioStateSync:
 
         written = self._save_base(user, remote, final, parked, now_ms)
 
-        if wrote is not None:
-            wrote.update(written)
+        if undo is not None:
+            plain = self._base_entries(user, remote, {}, parked)
+            undo["wrote"] = written
+            undo["titles"] = set(final)
+            undo["rollback"] = {
+                playable_id: entry
+                for playable_id, entry in plain.items()
+                if _title_of(playable_id) in pulled and _title_of(playable_id) in final
+            }
 
         return result, changes
 
@@ -482,13 +491,13 @@ class StremioStateSync:
         parked: dict[str, Any],
         now_ms: int,
         result: SyncResult,
-    ) -> tuple[set[str], dict[str, dict]]:
+    ) -> tuple[set[str], dict[str, dict], set[str]]:
         """Store the resume positions of Stremio's Continue watching that are newer than ours (dated by lastWatched).
 
         A position is a conflict when Stremio changed since the base and the row changed since the base (see
         ``film_progress.classify_write``): it goes to the conflict rule of the user's mode instead of the newest-wins rule.
-        Returns the titles whose stored row won a furthest decision (those reach Stremio whatever their dates) and the
-        playable ids parked by this pull (they are never pushed in this sync).
+        Returns the titles whose stored row won a furthest decision (those reach Stremio whatever their dates), the
+        playable ids parked by this pull (they are never pushed in this sync) and the titles this pull stored.
         """
         mine = self.progress.rows(user)
         batch: list[Clean] = []
@@ -545,14 +554,23 @@ class StremioStateSync:
             batch.append(clean)
 
         parked_now: dict[str, dict] = {}
+        pulled: set[str] = set()
 
         if batch:
             stored = self.progress.put_many(user, batch, now_ms)
             result.progress_pulled += stored["stored"]
             result.progress_parked += len(stored["conflicts"])
             parked_now = {conflict["id"]: conflict["mine"] for conflict in stored["conflicts"]}
+            stored_rows = self.progress.rows(user)
+            pulled = {
+                clean.title_id
+                for clean in batch
+                if clean.id in stored_rows
+                and stored_rows[clean.id]["device"] == STREMIO_DEVICE
+                and stored_rows[clean.id]["updated_ms"] == clean.updated_ms
+            }
 
-        return forced, parked_now
+        return forced, parked_now, pulled
 
     @staticmethod
     def _changed_since(base: dict[str, int], at: int, item: LibraryItem) -> bool:
@@ -570,9 +588,20 @@ class StremioStateSync:
         parked: dict[str, Any],
         now_ms: int,
     ) -> dict[str, tuple[int, int, int]]:
-        """The base of each playable id at the end of this sync: Stremio's copy as it will be after the push, and the
-        server row's ``updated_ms``. A parked id keeps its old base, so the next sync sees the same divergence again.
-        A base row a resolve wrote after this sync started is kept. Returns the rows written."""
+        """Save the base of this sync (see ``_base_entries``). Returns the rows written."""
+        return self.base.save(user, self._base_entries(user, remote, final, parked), now_ms)
+
+    def _base_entries(
+        self,
+        user: str,
+        remote: dict[str, tuple[LibraryItem, dict]],
+        final: dict[str, dict[str, Any]],
+        parked: dict[str, Any],
+    ) -> dict[str, tuple[int, int, int]]:
+        """The base of each playable id at the end of this sync: Stremio's copy as it will be after the push (``final``
+        holds the items pushed), and the server row's ``updated_ms``. A parked id keeps its old base, so the next sync
+        sees the same divergence again. The rows are read after the Stremio fetch, so a resolve made during the fetch is
+        part of the base."""
         rows = self.progress.rows(user)
         playables = set(rows) | set(self.base.rows(user))
 
@@ -599,7 +628,7 @@ class StremioStateSync:
             row = rows.get(playable_id)
             entries[playable_id] = (last, offset, row["updated_ms"] if row else 0)
 
-        return self.base.save(user, entries, now_ms)
+        return entries
 
     def _progress_targets(
         self,
@@ -728,7 +757,7 @@ class StremioStateSync:
 
         client = StremioClient(self.svc.cfg.films.stremio, transport=self.svc.stremio_transport)
         written_ms = int(time.time() * MS_PER_S) if now_ms is None else now_ms
-        wrote: dict[str, tuple[int, int, int]] = {}
+        undo: dict[str, Any] = {}
 
         try:
             raw = raw_items if raw_items is not None else await client.library(auth_key)
@@ -738,12 +767,19 @@ class StremioStateSync:
             saved_base = self.base.rows(user)
 
             try:
-                result, changes = await self.reconcile(user, raw, written_ms, wrote)
+                result, changes = await self.reconcile(user, raw, written_ms, undo)
 
                 if changes:
                     await client.put_library(auth_key, changes)
             except StremioError as exc:
-                self.base.restore(user, saved_base, written_ms, wrote)
+                self.base.restore(
+                    user,
+                    saved_base,
+                    written_ms,
+                    undo.get("wrote", {}),
+                    undo.get("rollback", {}),
+                    undo.get("titles", set()),
+                )
                 result = SyncResult(error=exc.message)
 
         self.prefs.record(user, result, time.time())

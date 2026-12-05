@@ -10,12 +10,14 @@ import pytest
 
 from tests.test_stremio import item_at
 from tests.test_stremio_progress import progress_row
-from tests.test_stremio_sync import Datastore, connect, env_user
+from tests.test_stremio_sync import Datastore, connect, env_user, put
 from utubot import secretstore as ss
 from utubot.film_progress import FilmProgress, ProgressPrefs, StremioBase
+from utubot.film_states import WANT_TO_WATCH
 from utubot.stremio_sync import StremioStateSync, iso_from_ms
 
 FILM = "tt0111161"
+OTHER = "tt0068646"
 MIN = 60_000
 MOVIE_LEN = 100 * MIN
 NOW = 1_800_000_000_000
@@ -604,3 +606,144 @@ class TestRestore:
         result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW)
         assert result.error
         assert base(env) == before
+
+
+def failing_put_during(env, item, *, during_put=None):
+    """A fake Stremio: ``datastoreGet`` returns the item, ``datastorePut`` runs ``during_put`` and answers 500."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("datastorePut"):
+            if during_put is not None:
+                during_put()
+            return httpx.Response(500, text="down")
+        return httpx.Response(200, json={"result": [item]})
+
+    env.svc.stremio_transport = httpx.MockTransport(handler)
+
+
+class TestPulledTitleAfterAFailedPut:
+    async def failed_put_after_a_pull(self, env, mode):
+        """The film is pulled to Stremio's 20 min; a different title is pushed and the put fails."""
+        set_mode(env, mode)
+        await first_pull(env, offset=5 * MIN)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=5 * MIN,
+            duration=MOVIE_LEN,
+            updated=T1,
+        )
+        put(env, OTHER, WANT_TO_WATCH, True, NOW - 1_000, name="Other")
+        failing_put_during(env, stremio(T2, 20 * MIN))
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW)
+        assert result.error
+        assert row(env)["position_ms"] == 20 * MIN
+        assert base(env) == {
+            "stremio_last_watched": T2,
+            "stremio_offset_ms": 20 * MIN,
+            "server_updated_ms": T2,
+            "seen_ms": NOW,
+        }
+
+    @pytest.mark.parametrize(
+        "mode, later_offset, expected",
+        [("ask", 45 * MIN, 45 * MIN), ("furthest", 10 * MIN, 10 * MIN)],
+    )
+    async def test_a_stremio_move_after_a_failed_put_is_not_a_false_conflict(
+        self, env, mode, later_offset, expected
+    ):
+        await self.failed_put_after_a_pull(env, mode)
+        store = connect_store(env, [stremio(T3, later_offset)])
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW + 2_000)
+        assert not result.error
+        assert result.progress_parked == 0
+        assert conflicts(env) == []
+        assert row(env)["position_ms"] == expected
+        assert store.puts
+
+    async def test_a_pulled_title_in_the_failed_put_gets_the_fetched_copy_as_its_base(self, env):
+        set_mode(env, "ask")
+        await first_pull(env, offset=5 * MIN)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=5 * MIN,
+            duration=MOVIE_LEN,
+            updated=T1,
+        )
+        put(env, FILM, WANT_TO_WATCH, False, T3, name="Shawshank")
+        failing_put_during(env, stremio(T2, 20 * MIN))
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW)
+        assert result.error
+        assert row(env)["position_ms"] == 20 * MIN
+        assert base(env) == {
+            "stremio_last_watched": T2,
+            "stremio_offset_ms": 20 * MIN,
+            "server_updated_ms": T2,
+            "seen_ms": NOW,
+        }
+
+    async def test_a_stremio_move_after_a_pulled_title_in_a_failed_put_is_not_a_false_conflict(
+        self, env
+    ):
+        set_mode(env, "ask")
+        await first_pull(env, offset=5 * MIN)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=5 * MIN,
+            duration=MOVIE_LEN,
+            updated=T1,
+        )
+        put(env, FILM, WANT_TO_WATCH, False, T3, name="Shawshank")
+        failing_put_during(env, stremio(T2, 20 * MIN))
+        await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW)
+        store = connect_store(env, [stremio(T3, 45 * MIN)])
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW + 2_000)
+        assert not result.error
+        assert result.progress_parked == 0
+        assert conflicts(env) == []
+        assert row(env)["position_ms"] == 45 * MIN
+        assert store.puts
+
+
+class TestResolveDuringFailedPut:
+    async def test_a_resolve_during_a_failing_put_is_not_undone(self, env):
+        await first_pull(env, offset=5 * MIN)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=20 * MIN,
+            duration=MOVIE_LEN,
+            updated=T3,
+        )
+        await sync_stremio(env, stremio(T2, 40 * MIN))
+        assert [c["id"] for c in conflicts(env)] == [FILM]
+        resolved_at = NOW + 1_000
+        put(env, FILM, WANT_TO_WATCH, False, NOW - 1_000, name="Shawshank")
+
+        def resolve_during_put():
+            FilmProgress(env.svc.db).resolve(env_user(env), FILM, "theirs", resolved_at)
+
+        failing_put_during(env, stremio(T2, 40 * MIN), during_put=resolve_during_put)
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW)
+        assert result.error
+        assert base(env)["seen_ms"] == resolved_at
+        assert base(env)["server_updated_ms"] == resolved_at
+        assert base(env)["stremio_last_watched"] == T2
+        assert row(env)["position_ms"] == 20 * MIN
+        assert conflicts(env) == []
+
+        store = connect_store(env, [stremio(T2, 40 * MIN)])
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW + 2_000)
+        assert not result.error and result.progress_parked == 0
+        assert conflicts(env) == []
+        assert store.puts

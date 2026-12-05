@@ -316,15 +316,33 @@ class StremioBase:
         saved: dict[str, dict[str, int]],
         written_ms: int,
         wrote: dict[str, tuple[int, int, int]],
+        rollback: dict[str, tuple[int, int, int]],
+        titles: set[str],
     ) -> None:
-        """Put back the rows as ``saved`` after a failed push, keeping every row another write changed meanwhile.
+        """Roll back the base rows of the ``titles`` a failed push carried; every other row stays as it now stands.
 
-        A row is the sync's own write only when its ``seen_ms`` is the sync's ``written_ms`` and its content is what
-        ``save`` wrote (``wrote``). Any other row (a conflict resolved while the push waited) stays as it now stands.
+        A row of such a title is the sync's own write only when its ``seen_ms`` is the sync's ``written_ms`` and its
+        content is what ``save`` wrote (``wrote``); it goes back to ``rollback`` (a title the pull changed: Stremio's copy
+        as fetched and the server row as pulled) or else to ``saved`` (the base it had). Any other row of those titles (a
+        conflict resolved while the push waited) stays as it now stands.
         """
+        back = dict(saved)
+
+        for item_id, (last, offset, server) in rollback.items():
+            back[item_id] = {
+                "stremio_last_watched": last,
+                "stremio_offset_ms": offset,
+                "server_updated_ms": server,
+                "seen_ms": written_ms,
+            }
+
         final: dict[str, dict[str, int]] = {}
 
         for item_id, row in self.rows(user).items():
+            if _title(item_id) not in titles:
+                final[item_id] = row
+                continue
+
             content = (
                 row["stremio_last_watched"],
                 row["stremio_offset_ms"],
@@ -335,8 +353,9 @@ class StremioBase:
             if not ours:
                 final[item_id] = row
 
-        for item_id, row in saved.items():
-            final.setdefault(item_id, row)
+        for item_id, row in back.items():
+            if _title(item_id) in titles:
+                final.setdefault(item_id, row)
 
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM film_progress_stremio_base WHERE user=?", [user])
@@ -355,6 +374,12 @@ class StremioBase:
                     for item_id, row in final.items()
                 ],
             )
+
+
+def _title(playable_id: str) -> str:
+    episode = parse_episode(playable_id)
+
+    return episode[0] if episode else playable_id
 
 
 class ProgressPrefs:
