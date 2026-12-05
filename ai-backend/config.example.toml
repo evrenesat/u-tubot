@@ -138,6 +138,12 @@ reasoning_effort = "none"
 max_tokens = 2500
 temperature = 0.2
 
+[llm.playback_boundary]     # "skip this scene" resolver (playback/resolver.py): a local fast model
+model = "fast"
+reasoning_effort = "none"
+max_tokens = 300
+temperature = 0.2
+
 [llm.summary]               # prompt-set summaries (a prompt's own `model` overrides this)
 model = "llama3.1:8b"             # example name; use any model your provider serves
 # model = "openrouter:anthropic/claude-sonnet-5.5"   # example override for higher quality
@@ -361,6 +367,7 @@ max_tokens = 2000
 # document_subtitle_max_chars = 300
 # followup_depth = 4              # answers of the thread given to the writer of a follow-up
 # followup_context_chars = 3000
+# chatter_phrases = ["testing", "test", "i'm just testing", "hello", "hi", "hey", "can you hear me", "are you there", "one two three", "okay"]   # a transcript made only of these is acknowledged with one sentence, no model call
 # tts_enabled = false             # set true with tts_url; until then the page uses the phone's own voice. The spoken answer is made on the server (GET /v1/me/research/{id}/speech)
 # tts_url = "http://tts.example:8789/v1"   # OpenAI-compatible POST /audio/speech; English only; 429 = busy
 # tts_model = "kitten-tts-nano-0.8-int8"
@@ -374,6 +381,10 @@ max_tokens = 2000
 
 # [films]
 # subtitles_url = "https://opensubtitles-v3.strem.io"
+# subtitles_urls = []             # every subtitles source in the order asked; subtitles_url stays first (old configs)
+# meta_url = "https://v3-cinemeta.strem.io"   # the series catalogue (episode titles and numbering) for the fallbacks
+# max_meta_bytes = 1048576
+# hash_frames = true              # send the OpenSubtitles file hash (two small range reads through the seek proxy)
 # download_hosts = []             # hosts subtitle files may come from even at a private address (an add-on on the LAN)
 # poster_origins = ["https://images.metahub.space"]   # where a film poster may be shown from on the phone page
 # timeout_s = 20.0
@@ -811,11 +822,57 @@ answer_in_menu = true
 summary_panel = false
 auto_captions = true
 
+# The intent gate: a voice question (source "voice" or "listen") that is accidental or partial is held, with no task,
+# no answer and no speech, and the phone shows a quiet card. Rules first (filler, a wake phrase alone, fragments under
+# min_words); then one fast-tier judgement for texts up to judge_max_words. A failed or timed-out judgement counts as
+# clear. Typed text and `force: true` are never gated. Verdict counts: `GET /v1/admin/status` ("intent").
+[intent]
+enabled = true
+min_words = 3
+judge_max_words = 12
+judge_timeout_s = 3.0
+judge_tier = "fast"
+question_words = ["who", "what", "where", "when", "why", "how", "which", "is", "are", "was", "were", "does", "do", "did", "can", "could", "should", "would", "will", "has", "have", "kim", "bu", "bunu", "ne", "nerede", "nasıl", "neden", "hangi", "mi", "mı", "mu", "mü"]
+command_verbs = ["play", "pause", "stop", "summarize", "summarise", "explain", "tell", "show", "find", "search", "open", "skip", "rewind", "repeat", "translate", "define", "describe", "remind", "list", "name", "give", "read", "turn", "set", "go", "oynat", "durdur", "özetle", "anlat", "göster", "bul", "aç", "söyle"]
+
 # The error ledger: every failure the backend and the clients (TV, extension) report, so the admin
 # page can count them per category per day and triage the ones whose cause is not yet sorted.
 # The ledger is always on; `keep_days` only bounds the table (the sweep drops failures older than it).
 [ledger]
 keep_days = 90
+
+# Voice playback boundary candidates (src/utubot/playback/candidates.py). Pure functions over the stored transcript.
+[playback]
+horizon_s = 600             # how far past the onset a skip may look (also the transcript window)
+gap_min_s = 1.2             # a pause this long between two units is a sentence gap
+sentence_pause_s = 0.6      # a pause this long after sentence punctuation is a sentence gap
+max_candidates = 40         # cap on candidates handed to the model
+window_max_chars = 24000    # cap on the transcript lines in the model prompt
+snap_s = 2.0                # a candidate this close to a shot cut moves onto the cut
+window_before_s = 60        # the transcript window starts this long before the onset
+dedupe_s = 1.0              # candidates this close are one boundary
+min_units = 3               # fewer transcript units around the onset is "no text"
+min_skip_s = 15             # a skip is never shorter than this
+pre_roll_s = 2.0            # the skip lands this long before the chosen boundary
+jump_conf = 0.7             # model confidence to take the chosen boundary
+ask_conf = 0.4              # model confidence to take the earliest plausible boundary (and offer "more")
+ask_over_s = 300            # a longer skip asks for confirmation first
+ask_over_frac = 0.15        # ...or a skip over this fraction of the video
+no_text_jump_s = 30         # no text or low confidence: jump this far ahead (or to the next chapter)
+end_margin_s = 5            # a target is never this close to the end of the video
+alternatives_max = 3        # other boundaries listed as alternatives
+text_max_chars = 300        # the viewer's words and description are cut to this length for the model
+seconds_per_minute = 60     # the unit for "N minutes" in explanations and the confirmation question
+model_deadline_s = 6        # the boundary model call deadline
+intro_words = ["intro", "opening", "welcome", "giriş", "açılış", "inleiding"]
+recap_words = ["recap", "previously", "last time", "özet", "eerder", "samenvatting"]
+credits_words = ["credits", "outro", "jeneriğ", "aftiteling", "end card"]
+sponsor_words = ["sponsor", "reklam", "tanıtım", "gesponsord", "promo"]
+resolve_timeout_s = 8        # a resolve answers within this, else "gave up" (the routes)
+resolve_body_max_bytes = 4096  # a resolve body above this is refused with 413
+no_text_job_cooldown_s = 600   # a video with no transcript queues one transcript job per this window
+boundaries_max = 200         # the boundaries route answers at most this many candidates
+boundaries_span_max_s = 3600 # and reads a span at most this long
 
 # Per-user limits (multi-user, issue 212). Cost is estimated from tokens and the alias price below, so an
 # alias with no price adds nothing to a user's budget. 0 = no limit.

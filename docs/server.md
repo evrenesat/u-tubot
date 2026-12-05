@@ -785,6 +785,18 @@ and nothing reads them while voice is off, so no database step is needed either 
   choose 0 to keep nothing) and read and deleted on the Voice page. No audio is stored by this backend or, by design, by anything else.
 - The live server that carries audio is a later checkpoint; until it exists the switches and the history are all that does anything.
 
+## Playback control
+
+Plan: `ai/PLAYBACK_CONTROL_PLAN.md`; wire: `ai/CONTRACT.md` ("Playback control"). Behind `[voice] enabled` (off by default, `404`
+otherwise). Two routes for the signed-in user: `POST /v1/me/playback/resolve` (a dry run of "where would a skip go?"; `mode:
+execute` answers `409 no_push_channel` until a push channel to the TV exists) and `GET /v1/me/playback/boundaries` (the candidate
+boundaries of a span, cached per transcript). The API takes no URL: the video is the focused one at speech start or a `video_id`.
+
+- Config: `[playback] resolve_timeout_s` (8), `resolve_body_max_bytes` (4096), `no_text_job_cooldown_s` (600), `boundaries_max` (200),
+  `boundaries_span_max_s` (3600), plus the resolver settings already in `config.example.toml`.
+- A video with no transcript answers `no_text` and queues the transcript job (trigger `playback`), at most once per video per cool-down.
+- Every call files one voice history row (`tool: skip`). The model is the `playback_boundary` task (`[llm.playback_boundary]`, fast tier).
+
 ## What the TV shows
 
 Plan: `ai/CONTRACT.md` ("Screen state, frame and asks"). A paired TV reports its screen (`POST /v1/device/screen`), the owner reads
@@ -793,6 +805,17 @@ thumbnail) and asks about it as a durable task (`POST /v1/me/screen/ask`). A fra
 yt-dlp path as every YouTube request; a film frame is seeked, never downloaded: ffmpeg reads the film through a loopback range proxy (`FilmSeekProxy`) whose every range is fetched by the guarded client (pinned address, every redirect checked, the `film_stream_hosts` rule; playlists refused). Config: `[screens]` (`max_state_bytes`, `history_keep_s`, `history_keep_bytes`, `stale_s`, `resolve_slack_s`, `one_way_delay_s`, `frame_width`, `frame_cache_mb`, `frame_max_concurrent`, `frame_max_bytes`, `frame_total_timeout_s`, `ask_timeout_s`,
 `ask_workers`, `ask_keep_days`; see `config.example.toml`). Tables `screen_state`, `screen_history` and `screen_asks` are
 `CREATE IF NOT EXISTS`: a rollback to the previous revision needs no database step. Asks still `working` at a restart are queued again.
+
+## Intent gate
+
+Voice questions that are accidental or partial are held: `POST /v1/me/research` and `POST /v1/me/watch/ask` answer `200 {"held": true, "text", "reason"}`
+with no task, no answer, and no speech, and the phone shows a quiet card with "Ask anyway" (the same text with `force: true`) and "Dismiss". Contract:
+`ai/CONTRACT.md` ("Intent gate"). Rules decide filler, a wake phrase alone and short fragments with no model; a fast-tier call judges up to
+`judge_max_words` (12) words, with `judge_timeout_s` (3 s); a failed or timed-out judgement is clear. Typed text and `force: true` are never gated.
+
+Config `[intent]`: `enabled` (true), `min_words` (3), `judge_max_words` (12), `judge_timeout_s` (3.0), `judge_tier` ("fast"), `question_words`
+and `command_verbs` (lists). Counts per day, kind and reason are in `intent_verdicts`; `GET /v1/admin/status` returns them as `intent` (7 days).
+The eval against the fixture is `ai-backend/scripts/eval_intent.py` (opt-in, calls the fast tier, not run in CI).
 
 ## Phone research
 
@@ -808,7 +831,8 @@ client (public addresses only, redirects checked, byte caps, timeouts); the sear
 
 Models: quick mode uses `[research] quick_model` (empty: the `[llm.summary]` model), accurate mode `accurate_model` (empty: `[llm.answer]`), the
 queries `plan_model` (empty: `[llm.summary]`) and the frame `vision_model` (empty: `[llm.cuts_vision]` when set, else `[llm.summary]`). Set them to
-modelgate aliases. Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video or film and 30 s position bucket, and the mode match.
+modelgate aliases. The words lead: a question is cleaned first (repeats, trailing "...", filler), a remark made only of `chatter_phrases` (`[research]`; testing, hello, hi, can you hear me, okay, ...) gets one acknowledgement sentence with no model call, and the screen goes to the planner and the writer only when the question refers to it (this, he, the episode, what am I watching, ...). `asr_loop` marks a transcript that was one phrase repeated. See `ai/CONTRACT.md`.
+Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video or film and 30 s position bucket, and the mode match.
 Tables `research_tasks`, `research_steps`, `research_urls` and `research_sessions` are `CREATE IF NOT EXISTS`, and the new task columns (`session_id`,
 `parent_id`, `mode_reason`, `raw_question`, `speech_state`) are additive: a rollback needs no database step.
 

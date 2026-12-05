@@ -1,7 +1,12 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import android.os.Handler;
+import android.os.Looper;
+
 import androidx.annotation.Nullable;
 
+import com.google.android.exoplayer2.C;
+import com.google.android.exoplayer2.Format;
 import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.rx.RxHelper;
@@ -38,8 +43,11 @@ import io.reactivex.schedulers.Schedulers;
 public class UtubotFilmSubtitlesController extends BasePlayerController {
     private static final String TAG = UtubotFilmSubtitlesController.class.getSimpleName();
     private static final int TIMEOUT_MS = 20_000;
+    private static final long[] LATE_TRACK_CHECKS_MS = {5_000, 20_000};
     private static final long[] DELAY_STEPS_MS = {-5_000, -2_000, -1_000, -500, -250, 0, 250, 500, 1_000, 2_000, 5_000};
     private Disposable mAction;
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private boolean mChosenForVideo;
 
     @Override
     public void onButtonClicked(int buttonId, int buttonState) {
@@ -53,11 +61,14 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     @Override
     public void onNewVideo(Video item) {
         RxHelper.disposeActions(mAction);
+        mHandler.removeCallbacksAndMessages(null);
+        mChosenForVideo = false;
     }
 
     @Override
     public void onEngineReleased() {
         RxHelper.disposeActions(mAction);
+        mHandler.removeCallbacksAndMessages(null);
     }
 
     /** The tracks are there: the title's own choice goes back on */
@@ -67,11 +78,14 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
             return;
         }
 
+        pullPrefs();
+
         UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
         Choice choice = store.get(video.film.progressId);
 
         if (choice == null) {
-            applyRemembered(video, store.getLast());
+            applyDefault(video);
+            scheduleLateTracks(video);
             return;
         }
 
@@ -86,6 +100,40 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
                 getPlayer().setFormat(track);
             }
         }
+    }
+
+    /**
+     * The film's own tracks can be announced late (MKV and MP4 read the tracks as they go), so the remembered track is looked for again
+     * at 5 s and 20 s, and only while nothing is chosen by the viewer for this film yet.
+     */
+    private void scheduleLateTracks(Video video) {
+        for (long delay : LATE_TRACK_CHECKS_MS) {
+            mHandler.postDelayed(() -> {
+                if (video == getVideo() && getPlayer() != null && !mChosenForVideo) {
+                    logTracks(video, "late");
+                    UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
+                    applyDefault(video);
+                }
+            }, delay);
+        }
+    }
+
+    /**
+     * The remembered default: subtitles come on in the remembered language, from the file's own track or from the internet, unless the
+     * viewer turned them off for this account. Nothing is turned on for a title the viewer chose for (see {@link #onVideoLoaded}).
+     */
+    private void applyDefault(Video video) {
+        UtubotFilmSubtitlePrefs.Plan plan = UtubotFilmSubtitlePrefs.plan(new UtubotFilmSubtitlePrefs(getContext()).effective(video.film.progressId));
+
+        if (!plan.on) {
+            getPlayer().setFormat(FormatItem.SUBTITLE_NONE);
+            return;
+        }
+
+        boolean internet = UtubotFilmTracks.SOURCE_ADDON.equals(plan.source);
+        Choice remembered = new Choice(internet ? Choice.EXTERNAL : Choice.EMBEDDED, "", plan.language, 0);
+        logTracks(video, "open");
+        applyRemembered(video, remembered);
     }
 
     /** No choice for this title yet: the last choice for any film (off, or a language and kind) goes on, and the title's own choice still wins later */
@@ -151,6 +199,50 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         return null;
     }
 
+    /** The u-tubot menu's Subtitles entry: the same picker as the player's button, opened from the menu of a film */
+    public void openFromMenu(Video video) {
+        if (video != null && video.isFilm() && getPlayer() != null) {
+            showPicker(video);
+        }
+    }
+
+    /**
+     * "Request subtitles": asks the server to look again with every source (the add-on's list is not taken from its cache) and shows the
+     * picker again with one line saying what was found, or none and why. The film keeps playing.
+     */
+    public void requestSubtitles(Video video) {
+        UtubotFilmPlay film = video.film;
+        UtubotSettings settings = UtubotSettings.instance(getContext());
+
+        if (!settings.isConfigured()) {
+            MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_subtitles_unavailable);
+            return;
+        }
+
+        film.setSubtitleLanguage(com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData.instance(getContext()).getSubtitleLanguage());
+        MessageHelpers.showMessage(getContext(), R.string.utubot_films_subtitles_requesting);
+        RxHelper.disposeActions(mAction);
+        mAction = UtubotRx.fromCallable(() -> UtubotFilmSubtitles.parse(new UtubotClient(settings.getUrl(), settings.getToken()).quiet()
+                        .filmSubtitles(film, TIMEOUT_MS, true)))
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(list -> {
+                    String result = list.isEmpty()
+                            ? getContext().getString(R.string.utubot_films_subtitles_request_none)
+                            : getContext().getString(R.string.utubot_films_subtitles_request_found, list.size());
+                    MessageHelpers.showLongMessage(getContext(), result);
+                    UtubotPlayerLog.event("subtitle.request", "found " + list.size());
+                    Log.d(TAG, "Subtitle request: found %s from the add-on", list.size());
+
+                    if (getPlayer() != null && video == getVideo()) {
+                        openDialog(video, list, true);
+                    }
+                }, error -> {
+                    Log.e(TAG, "Subtitle request failed: %s", error.getMessage());
+                    MessageHelpers.showLongMessage(getContext(), getContext().getString(R.string.utubot_films_subtitles_request_failed));
+                });
+    }
+
     private void showPicker(Video video) {
         UtubotFilmPlay film = video.film;
         UtubotSettings settings = UtubotSettings.instance(getContext());
@@ -193,6 +285,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
         AppDialogPresenter dialog = getAppDialogPresenter();
         dialog.appendRadioCategory(getContext().getString(R.string.utubot_films_subtitles), options);
+        dialog.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.utubot_films_subtitles_request), option -> requestSubtitles(video)));
 
         long delay = current != null && Choice.EXTERNAL.equals(current.kind) ? current.delayMs : 0;
         List<OptionItem> delays = new ArrayList<>();
@@ -227,6 +320,39 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         categories.add(com.liskovsoft.smartyoutubetv2.common.utils.AppDialogUtil.createSubtitlePositionCategory(context));
 
         return categories;
+    }
+
+    /** The debug log's count of the tracks per source, so a miss is visible (no address in it) */
+    private void logTracks(Video video, String when) {
+        List<UtubotFilmTracks.Track> tracks = readTextTracks();
+        Log.d(TAG, "Film subtitle tracks (%s): %s", when, UtubotFilmTracks.summary(tracks));
+
+        if (UtubotPlayerLog.isEnabled()) {
+            UtubotPlayerLog.event("subtitle.tracks", when + " " + UtubotFilmTracks.summary(tracks));
+        }
+    }
+
+    /** The stream's own subtitle tracks as the player announced them, image ones included (named unsupported, not hidden) */
+    List<UtubotFilmTracks.Track> readTextTracks() {
+        List<UtubotFilmTracks.Track> tracks = new ArrayList<>();
+        List<FormatItem> formats = getPlayer() == null ? null : getPlayer().getSubtitleFormats();
+
+        for (FormatItem format : formats == null ? Collections.<FormatItem>emptyList() : formats) {
+            String id = format.getFormatId();
+
+            if (format.isDefault() || id == null || id.startsWith(UtubotFilmSubtitles.TRACK_PREFIX) || UtubotCaptions.isCaptionTrackId(id)) {
+                continue;
+            }
+
+            Format raw = format.getTrack() != null ? format.getTrack().format : null;
+            boolean forced = raw != null && (raw.selectionFlags & C.SELECTION_FLAG_FORCED) != 0;
+            boolean sdh = raw != null && (raw.roleFlags & C.ROLE_FLAG_CAPTION) != 0;
+            String mime = raw != null ? raw.sampleMimeType : null;
+            CharSequence title = format.getTitle();
+            tracks.add(new UtubotFilmTracks.Track(id, format.getLanguage(), mime, forced, sdh, title == null ? "" : title.toString()));
+        }
+
+        return tracks;
     }
 
     private List<Embedded> embeddedTracks() {
@@ -266,6 +392,8 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
     private void choose(Video video, Entry entry, @Nullable Choice current) {
         UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
+        mChosenForVideo = true;
+        rememberChoice(video, entry);
         long delay = current != null && Choice.EXTERNAL.equals(current.kind) ? current.delayMs : 0;
 
         if (UtubotPlayerLog.isEnabled()) {
@@ -287,6 +415,53 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
             store.setLast(new Choice(Choice.OFF, "", "", 0));
             getPlayer().setFormat(FormatItem.SUBTITLE_NONE);
         }
+    }
+
+    /** The remembered choice: the title's own entry and the account default, sent to the server (the TV's copy is kept on failure) */
+    private void rememberChoice(Video video, Entry entry) {
+        UtubotFilmSubtitlePrefs prefs = new UtubotFilmSubtitlePrefs(getContext());
+        boolean on = !Choice.OFF.equals(entry.kind);
+        UtubotFilmSubtitlePrefs.Last last = on ? new UtubotFilmSubtitlePrefs.Last(
+                Choice.EXTERNAL.equals(entry.kind) ? UtubotFilmTracks.SOURCE_ADDON : UtubotFilmTracks.SOURCE_EMBEDDED, entry.lang, entry.label) : null;
+        UtubotFilmSubtitlePrefs.Entry remembered = new UtubotFilmSubtitlePrefs.Entry(on, on ? entry.lang : "", last);
+        prefs.setTitle(video.film.progressId, remembered);
+        prefs.setDefault(remembered);
+        pushPrefs(prefs);
+    }
+
+    /**
+     * Takes the account's copy from the server when the film opens (another TV may have chosen), so the remembered track follows the
+     * account. The local copy stays when the server cannot be reached.
+     */
+    private void pullPrefs() {
+        UtubotSettings settings = UtubotSettings.instance(getContext());
+
+        if (!settings.isConfigured()) {
+            return;
+        }
+
+        UtubotFilmSubtitlePrefs prefs = new UtubotFilmSubtitlePrefs(getContext());
+        UtubotRx.fromCallable(() -> new UtubotClient(settings.getUrl(), settings.getToken()).quiet().filmSubtitlePrefs(TIMEOUT_MS))
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(document -> prefs.replaceWith(document), error -> Log.e(TAG, "Subtitle prefs not read: %s", error.getMessage()));
+    }
+
+    /** Sends the local document to the server in the background; a failure keeps the local copy and is logged without the address */
+    private void pushPrefs(UtubotFilmSubtitlePrefs prefs) {
+        UtubotSettings settings = UtubotSettings.instance(getContext());
+
+        if (!settings.isConfigured()) {
+            return;
+        }
+
+        String document = prefs.toJson();
+        UtubotRx.fromCallable(() -> {
+                    new UtubotClient(settings.getUrl(), settings.getToken()).quiet().putFilmSubtitlePrefs(document, TIMEOUT_MS);
+                    return true;
+                })
+                .subscribeOn(Schedulers.io())
+                .subscribe(ok -> UtubotPlayerLog.event("subtitle.prefs.saved"), error -> Log.e(TAG, "Subtitle prefs not saved: %s", error.getMessage()));
     }
 
     private void setDelay(Video video, long delayMs) {

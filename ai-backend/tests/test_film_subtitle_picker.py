@@ -179,3 +179,28 @@ async def test_a_service_failure_is_a_502(picker_env):
     r = await picker_env.client.get("/v1/films/subtitles", params=PARAMS)
 
     assert r.status_code == 502 and "error" in r.json()
+
+
+async def test_the_list_route_says_what_was_tried_when_there_is_nothing(picker_env):
+    picker_env.svc.cuts.films = FilmSubtitles(
+        picker_env.cfg.films,
+        httpx.MockTransport(lambda r: httpx.Response(200, json={"subtitles": []})),
+        public,
+    )
+    r = await picker_env.client.get(
+        "/v1/films/subtitles",
+        params={**PARAMS, "source_key": "imdb:tt0118480:S1E22", "file_name": "Show.S01E22.mkv"},
+    )
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["subtitles"] == []
+    assert body["attempts"][0] == {"source": "addon.test", "how": "id", "count": 0}
+    assert body["reason"].startswith("No subtitles found: tried addon.test by id")
+
+
+async def test_the_list_route_carries_attempts_with_a_found_list(picker_env):
+    r = await picker_env.client.get("/v1/films/subtitles", params={**PARAMS, "lang": "tr"})
+
+    assert r.json()["attempts"] == [{"source": "addon.test", "how": "id", "count": 4}]
+    assert "reason" not in r.json()

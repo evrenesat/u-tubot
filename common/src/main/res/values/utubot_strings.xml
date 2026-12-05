@@ -120,6 +120,16 @@
     <string name="utubot_clock_off">Clock and end time off</string>
     <string name="utubot_films_subtitles">Subtitles</string>
     <string name="utubot_films_subtitles_loading">Looking for subtitles...</string>
+    <string name="utubot_films_subtitles_menu">Subtitles</string>
+    <string name="utubot_films_subtitles_request">Request subtitles</string>
+    <string name="utubot_films_subtitles_requesting">Asking for subtitles from every source...</string>
+    <string name="utubot_films_subtitles_request_found">Found %d subtitles from the internet</string>
+    <string name="utubot_films_subtitles_request_none">None found: the subtitle service has none for this release</string>
+    <string name="utubot_films_subtitles_request_failed">Subtitle request failed. Try again later.</string>
+    <string name="utubot_films_subtitles_image">image subtitles (not supported)</string>
+    <string name="utubot_films_subtitles_embedded_group">In the stream</string>
+    <string name="utubot_films_subtitles_internet_group">From the internet</string>
+    <string name="utubot_films_subtitles_requested_group">Requested</string>
     <string name="utubot_films_subtitles_off">Off</string>
     <string name="utubot_films_subtitles_file">In the file:</string>
     <string name="utubot_films_subtitles_internet">From the internet:</string>

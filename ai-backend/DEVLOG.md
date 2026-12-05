@@ -1,3 +1,151 @@
+## 2026-12-05 (UTB-794: watch progress shared across TVs, server half)
+
+- New additive table `film_progress` (`db.py`), keyed by user and id (an IMDb id or `<imdb>:<season>:<episode>`), with `seq` and an index for the change feed.
+- `film_progress.py` (`FilmProgress`: `put_many`, `snapshot`, `changes`, `remove`; item checks in `clean_item`): newest `updated_ms` wins, equal keeps the larger position, a far-future clock is clamped, removals are rows with `removed` and position 0.
+- `film_progress_routes.py`: `PUT`, `GET` (snapshot and `since` feed, 200 per page), `DELETE /v1/films/progress/{id}`; installed after the film state routes in `app.py`.
+- Tests: `tests/test_film_progress.py` (validation, newest wins, clamp, feed and paging, removal and resurrection, two devices, per-user isolation, API).
+- Contract ("Films progress") updated. The TV and Stremio sync are later tasks; `stremio_sync.py` is untouched.
+
+## 2026-12-04 (UTB-788: the phone voice end-to-end test with an injected microphone file)
+
+- No backend Python changed. The phone side is in `DEVLOG-utubot.md` (same date): the debug-only `Injected file` microphone source, `phone/scripts/voice-e2e.sh`, and the contract addendum "Phone voice end-to-end test". The script reads the research tasks over the existing `GET /v1/me/research`; no route changed.
+- Checks: `uv run ruff check`, `uv run ruff format --check`, `uv run pytest -q`, `node --test tests/js/*.mjs`.
+
+## 2026-12-04 (UTB-784: details path plays the remembered stream)
+
+- The TV's Play on a series' details page plays the stored signature's match when it is available (`UtubotStreamPrefs.preferred`), else the ranked first; the "Using your usual stream" line shows only when the remembered stream is the one that plays (`UtubotStreamPrefs.remembered`).
+- Tests: `UtubotStreamPrefsTest` (remembered available, remembered missing, no stored signature). `ai/CONTRACT.md` ("Films stream prefs") updated. Backend unchanged.
+- Merged `origin/main` into the branch; the DEVLOG conflict keeps both entries.
+## 2026-12-04 (UTB-780: films_stream_prefs is device only)
+
+- `films_stream_prefs` (the stream that worked per series on this TV) is not in the synced schema: `ai/CONTRACT.md` has no synced films section for it, and the signature is a local choice of this device. Added to `DEVICE_ONLY` in `tests/test_settings_schema.py` with a comment. This fixes the failing backend CI check on PR 511.
+- Replaces 511 (same commits plus this fix).
+## 2026-12-03 (UTB-769: per-series stream preference on the server)
+
+- New additive table `film_stream_prefs(user, series, signature, updated_ms)` (`db.py`), one signature per user and series.
+- `film_stream_prefs.py`: signature keys checked (known keys only, short strings, height 0 to 4320, `pack` a bool, at most 2000 characters); `GET`, `PUT`, `DELETE /v1/films/stream-prefs/{series}` in `film_state_routes.py`.
+- Tests: `tests/test_film_stream_prefs.py` (store round trip per user, bad input refused, migration of an existing database that has other tables, API round trip and bad input).
+- Contract ("Films stream prefs") updated. The TV does not mirror to this route yet (see the contract).
+## 2026-12-04 (UTB-783: a quiet microphone is voiced, normalised and never silent)
+
+- No Python changed. The phone voice path is in `DEVLOG-utubot.md` (same date): adaptive voicing, normalised speech, and the "I didn't hear words" / "I didn't catch any words" messages.
+- The phone page: a voice turn with no words asks nothing and shows "I didn't catch any words" (`NO_WORDS_NOTICE`); a voice turn shows "Heard: <text>" (`heardNotice`) for 5 s before its answer. Notices stay 5 s (`NOTICE_MS`).
+- Checks: `node --test tests/js/*.mjs` (134 pass), `uv run ruff check`, `uv run ruff format --check`, `uv run pytest -q` (2624 passed).
+
+## 2026-12-04 (phone 0.3.12: one open at launch, UTB-779)
+
+- No backend Python changed. The phone's voice service fix is in `DEVLOG-utubot.md` (same date): one start at launch, a stale open creates nothing, `FrameCapture` refuses a second live capture, selfcheck OK or FAIL.
+- Checks: `uv run ruff check`, `uv run ruff format --check`, `uv run pytest -q` (2481 passed), `node --test tests/js/*.mjs` (132 pass).
+
+## 2026-12-02 (UTB-740: phone push-to-talk, explicit recording and green-mic states)
+
+- No backend Python changed. The phone's push-to-talk is now explicit: a recording runs until a second tap, a Cancel, the wake phrase again (last 1.5 s trimmed) or the cap; nothing ends it on silence. The page shows the green recording mic with a level ring, an mm:ss timer and "Listening. Tap to send.", "Understanding..." while transcribing, and a `draft` line for a wake recording at the cap. Empty audio shows "I didn't hear anything" and is never spoken.
+- JS test fixes in `tests/js`: `dom-stub.mjs` gains `style.setProperty` (the level ring was untestable before); `turns.test.mjs` matches the new captions ("Listening. Tap to send." / "Understanding..."), the mm:ss timer, the `draft` view and the corrected live-label DOM selector. `node --test tests/js/*.test.mjs`: 127 pass.
+
+## 2026-12-02 (UTB-751: intent gate, held card for accidental or partial voice input)
+
+- `intentgate.py`: rules first (empty, filler and speech-engine filler, the wake phrase alone, fragments under `[intent] min_words`), then one
+  fast-tier judgement for up to `judge_max_words` (12) words, timeout `judge_timeout_s` (3 s). A failed or timed-out judgement is clear.
+- Gated: `POST /v1/me/research` and `POST /v1/me/watch/ask` with `source` `voice` or `listen`, unless `force: true`. A held request answers
+  `200 {"held","text","reason"}` with no task, no answer, no speech. Typed text is never gated. The existing `no_question` check is untouched.
+- Page: a held card "I wasn't sure this was a question" (Ask anyway = same text with `force`, Dismiss), nothing spoken, last 5 kept, 24 h.
+- Counters: `intent_verdicts(day, kind, reason, n)`. Read them with `GET /v1/admin/status` (`intent`, last 7 days): the rows show how often the
+  gate holds, by kind (`accidental`, `unclear`) and reason code. The text is never stored or logged.
+- Tests: `tests/test_intent.py` (rules, the 70 + 12 fixture, judge fake, timeout and error as clear, force, typed, held creates no task or model
+  call, counters), `tests/js/held.test.mjs` and a watch-along page test (card, no `speak`, force re-send). Eval: `scripts/eval_intent.py`
+  (opt-in, calls the fast tier, prints precision and recall on the fixture; not run in CI).
+- `tests/test_wa_ask_warm.py`: the failing-model case asks a clear question now ("Anything?" is held by the gate).
+## 2026-12-02 (UTB-757: browser headers to the film host, and the reason a frame was refused)
+
+- Root cause: the film host (behind Cloudflare) answered 403 to every request without a browser User-Agent, so `FilmSeekProxy` got 403 and ffmpeg 404 within 0.1 s. The proxy now sends browser headers (`browser_headers.py`: the User-Agent shared with research, `Accept: */*`, `Accept-Language`) plus the ffmpeg `Range` on every hop. The TV's headers and cookies are never forwarded.
+- Other server-side fetches of a film or stream address: the film download (`watch/film.py`, `download_film`) now sends the same browser headers. The subtitle fetch goes to the add-on service, not the film host, and keeps its headers. Research and the frame thumbnail were already covered or go to other hosts.
+- Reason codes on `FrameUnavailable.reason`: `origin_403`, `origin_not_range`, `origin_timeout`, `origin_refused_host`, `not_media`. Logged once per grab with the host name only. The research step says "The picture of the film could not be taken (the film host refused the request)" when a code is known.
+- `scripts/try_film_frame.py state.json [--exact]` runs the grab for a stored state and prints the reason and the JPEG size (not in CI).
+- Tests: `tests/test_screen_film_frames.py` (origin that needs a browser agent, header and cookie checks, reason codes, real ffmpeg grab skipped without ffmpeg), `tests/test_research_frames.py` (step text with a reason).
+- Contract ("Screen state, frame and asks") updated.
+## 2026-12-02 (UTB-758: the words lead, chatter gets one line, transcripts are cleaned)
+
+- Cause: the planner searched the screen for a question without a screen reference ("I'm just testing" with a film on, the film's
+  episode was searched and described); the writer got the screen context for every question.
+- `clean_question` / `is_asr_loop` (repeats, trailing "...", filler, cut-off word) and `is_chatter` (the cleaned text made only of
+  `[research] chatter_phrases`) in `research.py`; the chatter short-circuit answers one sentence with no model call. `asr_loop` is an additive
+  column on `research_tasks`.
+- The screen (context and picture) goes to the planner and the writer only when `refers_to_screen` / `is_visual` says the question refers to it;
+  the planner returns no queries for a question that needs no search and then no search runs. The writer prompt has the background rule.
+- Page: the answer title is the document title or the question (`answerTitle`); the screen line is "Context", collapsed under the question.
+- Tests: `tests/test_research_chatter.py` (cleaning, loops, chatter, screen references, planner and writer inputs, Turkish), `tests/js/phone.test.mjs`
+  (answer title), `tests/js/onset.test.mjs` (Context line). `tests/fixtures/intent_cases.json` does not exist yet (UTB-751), so it is not extended.
+- Contract ("Phone research: the words lead, chatter, clean transcripts") and `docs/server.md` updated.
+## 2026-12-03 (UTB-770: remembered subtitle choice and "Request subtitles")
+
+- `film_prefs.subtitle_json` (additive, `''` until saved) keeps the account default (on, language, last choice) and one choice per title.
+  `GET|PUT /v1/films/prefs/subtitles` validates every value (`film_subtitle_prefs.py`, a bad value is a 400 and the last good document stays).
+- `GET /v1/films/subtitles?fresh=true` asks the add-on again instead of its one-hour cache: the TV's "Request subtitles".
+- Tests: `tests/test_film_subtitle_prefs.py` (round trip, series default unchanged, refusals, defaults, cache bypass, signed-in only).
+- Contract: "Film subtitles: remembered choice, request and every track". The full suite has one timing-sensitive failure under load
+  (`test_cuts_api.py::TestAwaitPrompt`) that passes alone with and without this change.
+## 2026-12-03 (UTB-765: playback routes, boundaries, dry run)
+
+- New `src/utubot/playback/routes.py`, installed in `app.py` after the voice routes: `POST /v1/me/playback/resolve` (dry run; `execute` is `409 no_push_channel`; `busy` per user; the voice command rate limit; an 8 s timeout that answers `gave_up`; a 4 KiB body cap; a URL or unknown field is `400`) and `GET /v1/me/playback/boundaries` (candidates for a span, capped, cached in the new `playback_boundaries` table keyed by a hash of the transcript, the chapters and `[playback]`).
+- The focused video is read through `screens.onset_state` / `state_at` at speech start; a named `video_id` needs no screen. The transcript comes from `TranscriptService.cached` and a missing one queues a transcript job (`BACKGROUND`, trigger `playback`), once per video per `no_text_job_cooldown_s`.
+- Every call files one `voice_commands` row (`tool: skip`, heard text, outcome, `resolve_ms`); a refused `execute` and a `busy` refusal too.
+- Routes answer `404` while `[voice] enabled` is false, as the voice routes do (the first test caught that the new routes had not been gated).
+- `[playback]` gained `resolve_timeout_s`, `resolve_body_max_bytes`, `no_text_job_cooldown_s`, `boundaries_max`, `boundaries_span_max_s` (`config.py`, `config.example.toml`).
+- Tests: `tests/test_playback_routes.py` (auth, no URL, bad fields, dry run on the debate fixture through the real transcript store, execute 409, busy, timeout, history rows, one job per 10 minutes, boundary cache and recompute on a changed transcript or chapters, the 404 while voice is off, existing voice and research routes unchanged).
+- `ai/CONTRACT.md` ("Playback control") and `docs/server.md` updated.
+
+## 2026-12-03 (UTB-764: playback resolver, skip this scene)
+
+- New `src/utubot/playback/resolver.py`: `resolve(request, deps)` runs the rules in order (no text, no match, jump at `jump_conf`, undershoot to the earliest candidate at least `min_skip_s` after the onset at `ask_conf` with "Right = more", low confidence to the next chapter or `no_text_jump_s`), then the limits (min skip, horizon with "still going" sentence, `duration_s - end_margin_s`), the active cut (inside stays, past the part end becomes `next_part`) and the confirmation flag (`ask_over_s` or `ask_over_frac`). The model never writes a time; the explanation is built from numbers.
+- `kind` scene uses candidates from `candidates.py` plus a horizon candidate; intro/recap/credits/sponsor match chapter titles against `[playback]` word lists; until/to return `not_supported_yet`.
+- New `src/utubot/playback/prompts.py`: the viewer's words and description are quoted JSON strings (data), the transcript window and the numbered candidates follow; the answer is `{"index","confidence","why"}`; one repair round names the fault; then `unparsed`. The prompt says the words may be English, Turkish or Dutch.
+- Model call: feature `playback_boundary`, `[llm.playback_boundary]` (fast tier, reasoning off). The UTB-754 registry is not in the tree, so the config path is used.
+- `[playback]` gained the resolver thresholds and word lists (`config.py`, `config.example.toml`); the config-equals-defaults test covers them.
+- Tests: `tests/test_playback_resolver.py` (fake scripted model: every rule, repair, -1, mismatch, horizon, no text, cut mapping, confirmation, determinism, hostile hint quoted as data, Turkish words, no number literal outside config).
+- No wire change: `ai/CONTRACT.md` untouched; the route comes in checkpoint 3.
+
+## 2026-12-03 (UTB-763: playback boundary candidates, pure functions)
+
+- New `src/utubot/playback/candidates.py`: `build_candidates` (sentence gaps from a pause of `gap_min_s` or a sentence end plus `sentence_pause_s`, chapters, optional shot cuts and speaker turns that only snap and add strength) and `transcript_window` ("mm:ss text" lines, cut at a line boundary). Units are `cuts.build_units`; word starts stand in when there are no units; chapters come from `cuts.parse_chapters`.
+- Output is after the onset and within the horizon, de-duplicated (`dedupe_s`), capped (`max_candidates`), sorted by time; a chapter wins a tie. No model, no network, no route; no wire change.
+- New `[playback]` section (`PlaybackConfig`) in `config.py` and `config.example.toml`; a test keeps the example equal to the defaults.
+- Tests: `tests/test_playback_candidates.py` with fixtures in `tests/fixtures/playback/` (debate with pauses, monologue, chapters, word times only).
+## 2026-12-03 (UTB-752: phone page: no fake orb, honest tagline, Now on TV never an empty box)
+
+- Owner feedback on the phone page: the hero orb was a decoration with no handler (removed with its breathing animation; the bottom bar keeps the one microphone); the tagline promised pictures that are not shown yet (now "Answers come with sources.", pictures return with UTB-753).
+- Now on TV: a YouTube player shows `https://i.ytimg.com/vi/<id>/mqdefault.jpg`; a film shows its live frame (`GET /v1/me/screen/frame`) or the title on a dark card with a film icon; other screens show their name and icon; nothing playing is one text line. A picture that fails to load falls back to the card (`app.broken`).
+- Diagnosis of the grey box: the CSP (`img-src 'self' data: https://i.ytimg.com` plus the film poster origins) and `referrerpolicy="no-referrer"` allow the YouTube poster, and the TV does send `video_id` at the top of a `player` state (`UtubotScreenState.putPlayback`). In headless Chromium a playing YouTube video loads its poster. The grey came from the `.thumb` gradient background, which showed whenever no picture loaded (films, browse, settings, a failed image). The background is gone; the card sits under the images.
+- Film frames: the state of a film has `film` and no `video_id`, so a frame is only asked for on a `film` screen with a film name (not for a focused browse card).
+- Tests: `tests/js/phone.test.mjs` (`stripContent` cases: poster, broken poster, film card, frame, broken frame, browse, settings, search, nothing playing).
+- Screenshots: `docs/screenshots/phone-{idle,youtube,film-no-frame,film-frame}.png` (390x844, headless Chromium, fake state through the real page code).
+
+## 2026-12-03 (merge: UTB-770 + UTB-771 + UTB-772 on main)
+
+- `fresh=true` threads through `FilmSubtitles.listing` / `stages` / `_source_stages` / `_list`, so every staged query of every source asks the add-on again.
+- One `meta_series_url` helper in `films.py` builds `/meta/series/<imdb>.json` for the catalogue and the episode-name lookup (`episode_titles.py`); `IMDB_RE` comes from `film_states.py`.
+- Picker route keeps `duration_ms`, `show_all` and `fresh` together. Contract keeps the three addenda.
+- Tests: `tests/test_film_subtitle_fallbacks.py::TestFreshAndEpisodeNames` (a fresh request runs the staged neighbour query and skips the cache; a series episode with no catalogue name finds its subtitle through E-1 and the name falls back to the kept name).
+
+## 2026-12-03 (UTB-771: subtitles for every episode)
+
+- Subtitle sources are an ordered list (`[films] subtitles_urls`; `subtitles_url` stays first). Each source is asked in this order and a
+  query is made only while the ones before it found nothing usable: the id form, the OpenSubtitles file hash (`videoHash`, `videoSize`, read
+  through `FilmSeekProxy.read_range`, cached per release), the neighbour episode E-1 (its catalogue title must appear in the release), the
+  episode's own IMDb id (the catalogue `videos[].imdb_id`/`id`), the absolute number (seasons after the first).
+- The catalogue is Cinemeta-style `[films] meta_url` `/meta/series/<imdb>.json`, read only when the id form fails. Specials (season 0) are left out.
+- `GET /v1/films/subtitles` answers `attempts: [{source, how, count}]` and `reason` ("No subtitles found: tried ... by id, ..."). `show_all`
+  lists subtitles whose timing does not fit as `may_be_out_of_sync`; with `duration_ms` the timing check drops them otherwise.
+- The cut builder passes the watched stream's hash reader; a picker request has no stream, so it asks without the hash.
+- Tests: `tests/test_film_subtitle_fallbacks.py` (path-keyed add-on and catalogue fixtures, hash vectors, order, attempts, refused timing),
+  `tests/test_film_subtitle_picker.py` (route attempts and reason). `scripts/try_subtitles.py` is the opt-in check against the real sources.
+## 2026-12-03 (UTB-772: episode title in the player header)
+
+- Episode title is `Series · S01E22 · Episode name` (`EpisodeTitle.format` on the TV, zero-padded, no double spaces). The name comes from the
+  series meta in memory, the TV's kept name, the server, then the release file name after its SxxEyy tag.
+- Server: `GET|POST /v1/films/episode-title` (`episode_titles.py`), the meta add-on at `[films] meta_url` (Cinemeta), cache table `film_episode_titles`.
+- Tests: `tests/test_episode_titles.py` (meta parse, cache, failure refused, routes, auth). TV: `EpisodeTitleTest` (format table, chain order, file-name parse).
+- Contract "Episode names (addendum, 2026-12-03, UTB-772)".
+
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
 - Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).
@@ -18,6 +166,14 @@
 - Cache keyed by film id (address when missing) and 5 s bucket; output capped by `[screens] frame_max_bytes` (8 MiB). `frame_film_*` settings removed (unknown keys are ignored).
 - Tests: `tests/test_screen_film_frames.py` (fake ffmpeg on PATH, real loopback range server); the old head-download tests are replaced.
 - Contract ("Screen state, frame and asks") and `docs/server.md` updated.
+
+## 2026-12-02 (phone: release the microphone for keyboard dictation, UTB-715)
+
+- Cause: the phone's foreground voice service keeps an `AudioRecord` open for the wake word, and Android gives the microphone to one client, so keyboard voice typing failed while it ran.
+- Phone: `FrameCapture` pauses (releases the `AudioRecord`) and resumes (opens it again); `VoiceHub.pause(reason)`/`resume(reason)` with a `paused` StateFlow; `MicPauseControl` follows it (the loop goes to Idle while paused and back to Listening on resume; a busy microphone is retried with 2 s back-off up to 30 s); `OtherAppRecording` registers an `AudioManager.AudioRecordingCallback` and resumes 2 s after another app stops recording.
+- Shell: `UtubotNative.micPause()` / `micResume()` call `VoiceHub` (reason `page`); the page calls them from `trackTextFocus` in `bridge.js` (text input or textarea focus, resume 1 s after blur).
+- Tests: `FrameCaptureTest` (pause releases the recorder, resume reopens the honoured source), `MicPauseTest` (fake capture: back-off, pause during retries, loop Idle while paused, reasons, recording counts) and `tests/js/phone-mic.test.mjs` (focus and blur calls, the delay, the stop function).
+- Not verified on a device: the Android keyboard dictation path needs a phone and was not run here.
 ## 2026-12-02 (watch along: no remarks without understanding, honest status, live persona reload)
 
 - Gate: no decision (and no talker call) while the persona has not heard the speech up to the playhead (`hearing.py`, `heard_state`); `gap_tolerance_s` 20 s.
@@ -283,3 +439,33 @@
 - `check_film_meta` accepts the canonical id and the ids older builds derived (`legacy_film_video_ids`: key stripped, key raw), and returns the id to use: a release whose facts are stored under an old id keeps it, so its cuts stay reachable (lookup by source key + release key through the stored facts). A refused id answers `... (got X, expected Y)`.
 - Known gap: `PUT /v1/videos/{id}/cut-choice` has no film facts, so for a release stored under an old id whose key has inner odd whitespace the choice is saved under the canonical id.
 
+## 2026-12-03 (UTB-760: phone prompt timeout (off by default) and the spoken-answer level)
+
+- Phone only: the prompt timeout (`prompt_timeout_s`, 0 to 300, 0 = off and the default) is back in the explicit recorder: a tap-started recording ends as if tapped at the timeout, a wake-started one as a draft. The cap `max_record_s` still wins when smaller. The green timer shows `mm:ss / mm:ss` while a timeout is on.
+- Migration: a stored 15 (the old default) reads as not set until the setting is saved once, so existing installs get off; any other stored value is kept.
+- "Read answers aloud" is now the level selector `spoken_detail` (off, short, medium, full; default medium), migrated from `read_aloud`. The page sends it with every research request and speaks by it; the phone's text-to-speech fallback obeys off.
+- Assumption: the timeout setting was removed by UTB-740 (replaced by `max_record_s`); it is reintroduced under its old key `prompt_timeout_s`.
+- Backend: no change. The server ignores `spoken_detail` until UTB-761 reads it.
+- Tests: `PromptTimeoutTest`, new cases in `PromptRecorderTest` and `VoiceLoopTest`, and `tests/js/phone.test.mjs` (level values, request body, bridge). `ai/CONTRACT.md` has the addendum.
+
+## 2026-12-05 (UTB-796: watch progress travels with the Stremio library, both ways)
+
+- `stremio_sync.py` now syncs the resume position of `film_progress` with Stremio's Continue watching, next to the states. Pull: a newer Continue-watching position (`lastWatched` after the stored `updated_ms`, 5 s tolerance) is stored as device `Stremio`. Push: a newer row is written into `state.timeOffset`, `duration`, `video_id`, `lastWatched`, and a watched row (>= 0.9 duration) also counts as watched and zeroes the offset.
+- A TV or web PUT of progress schedules one Stremio push per user at most every 60 s (`Services.stremio_progress_push`), only with the switch on; errors go to `film_prefs.last_json`, never to the PUT.
+- Tests in `tests/test_stremio_progress.py`; contract in `ai/CONTRACT.md` (the films progress entry).
+
+## 2026-12-05 (UTB-809: Stremio half fixes on PR 527, replaces 527)
+
+- The state wins over an older position: a watched state changed after the row's `updated_ms` (`changed_ms`) is not re-marked and its offset and lastWatched are not overwritten (`StremioStateSync._state_wins`). Both cases (marked after a stop, un-marked after a finish) are tested.
+- A pending progress push checks the switch again when its timer fires; a switch turned off meanwhile writes nothing.
+- `reconcile` re-reads the server's rows after the state pulls (UTB-813): a state Stremio changes in the same sync is seen by the position check, so an un-mark is not re-pushed as `timesWatched=1` and a stop is not written over a watched episode. A pending state push re-checks the switch when its timer fires too.
+- Tests: `test_a_film_unmarked_in_stremio_during_the_sync_is_not_re_marked`, `test_an_episode_marked_watched_in_stremio_during_the_sync_keeps_its_offset`, `test_a_state_push_waiting_for_the_timer_is_dropped_when_the_switch_goes_off`.
+- An undecryptable Stremio key (`SecretsUnavailable`) is logged in `kick_progress`; the PUT still answers 200 with the rows stored.
+- Tests: `TestStateWinsOverPosition`, `test_a_push_waiting_for_the_timer_is_dropped_when_the_switch_goes_off`, `test_an_undecryptable_stremio_key_does_not_fail_the_put` in `tests/test_stremio_progress.py`.
+
+## 2026-12-05 (UTB-800: watch progress server half, review fixes on PR 525)
+
+- Batch atomic: `FilmProgress.put_many` checks every item, then writes the batch in one `Database.transaction()` (one commit, rollback on any error). A failure partway stores nothing and the seq does not move.
+- Bad input is a 400 naming the id: `duration_ms` at most 100 hours, text that cannot be encoded as UTF-8 (`name`, `device`, `id`), a `poster` that does not parse. Before, these raised OverflowError, UnicodeEncodeError or ValueError.
+- Removal dated `max(server clock, stored updated_ms)`: a replay of a fast-clock write after a removal is ignored; a newer write brings the title back.
+- Tests: `TestAtomicBatch`, `TestBadItemsAreRefused`, `TestRemovalDate`, and `test_the_api_answers_400_for_each_bad_item_and_stores_nothing` in `tests/test_film_progress.py`.

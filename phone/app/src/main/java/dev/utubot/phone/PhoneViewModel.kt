@@ -16,8 +16,11 @@ import dev.utubot.phone.state.PhoneUi
 import dev.utubot.phone.state.errorLine
 import dev.utubot.phone.update.UpdateHub
 import dev.utubot.phone.update.UpdateScheduler
+import dev.utubot.phone.voice.ListeningController
+import dev.utubot.phone.voice.ServiceVoiceControl
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceService
+import dev.utubot.phone.voice.microphoneGranted
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.VoiceSettingsStore
 import dev.utubot.phone.voice.VoiceStatus
@@ -31,6 +34,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -52,6 +56,12 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
 
     private var pairJob: Job? = null
 
+    private val listening = ListeningController(ServiceVoiceControl(application))
+    private val micRequest = MutableStateFlow(false)
+
+    /** True while the screen should ask for the microphone (the wake word needs it); the answer comes back through [micAnswered]. */
+    val askMic: StateFlow<Boolean> = micRequest.asStateFlow()
+
     init {
         viewModelScope.launch {
             model.setAsks(askStore.asks.first())
@@ -67,6 +77,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             paired.value = saved
             saved?.let { model.connect(it) }
             loaded.value = true
+            openListening(ask = true)
         }
     }
 
@@ -117,10 +128,11 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         paired.value = value
         model.connect(value)
         model.resume()
+        openListening(ask = true)
     }
 
     fun forget() {
-        stopListening()
+        listening.wakeToggled(false, paired = false, micGranted = false)
         viewModelScope.launch {
             pairingStore.clear()
             paired.value = null
@@ -129,14 +141,30 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val voiceSettings: StateFlow<VoiceSettings> = voiceStore.settings
+        .onEach { VoiceHub.setReleaseEnabled(it.releaseMicForOtherApps) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, VoiceSettings())
     val voice: StateFlow<VoiceStatus> = VoiceHub.status
     val voiceError: StateFlow<String?> = VoiceHub.error
 
     fun saveVoiceSettings(value: VoiceSettings) {
         viewModelScope.launch {
+            val before = voiceStore.settings.first().wakeWordEnabled
             voiceStore.save(value)
+            if (value.wakeWordEnabled != before) toggleListening(value.wakeWordEnabled)
             UpdateScheduler.schedulePeriodic(getApplication(), value.wifiOnly)
+        }
+    }
+
+    /** Starts the wake word when the app opens (asking for the microphone first when it is missing); never twice. */
+    fun openListening(ask: Boolean) {
+        viewModelScope.launch {
+            val wake = voiceStore.settings.first().wakeWordEnabled
+            val granted = microphoneGranted(getApplication())
+            if (ask && wake && paired.value != null && !granted) {
+                micRequest.value = true
+            } else {
+                listening.sync(paired.value != null, wake, granted)
+            }
         }
     }
 
@@ -148,9 +176,20 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
 
     fun foregrounded() = UpdateHub.foregrounded()
 
-    fun startListening() = VoiceService.start(getApplication())
+    /** The answer to the microphone request: a grant starts the wake word; a denial leaves it off until the next app open. */
+    fun micAnswered() {
+        micRequest.value = false
+        openListening(ask = false)
+    }
 
-    fun stopListening() = VoiceService.stop(getApplication())
+    private fun toggleListening(wake: Boolean) {
+        val granted = microphoneGranted(getApplication())
+        if (wake && paired.value != null && !granted) {
+            micRequest.value = true
+        } else {
+            listening.wakeToggled(wake, paired.value != null, granted)
+        }
+    }
 
     fun micTap() = VoiceService.tap(getApplication())
 

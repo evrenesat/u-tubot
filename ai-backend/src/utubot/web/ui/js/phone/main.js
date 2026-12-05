@@ -1,7 +1,8 @@
 import { ApiError, api, loadSession } from "../api.js";
 import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
-import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, wakePhrase } from "./bridge.js";
+import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, trackTextFocus, wakePhrase } from "./bridge.js";
+import { createFollowUp } from "./followup.js";
 import { aboutLine, createOnsetTracker } from "./onset.js";
 import { galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
 import { linksOf, renderBlocks } from "./blocks.js";
@@ -9,7 +10,8 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, QUICK, heardNotice, answerTitle, askBody, docHash, speaksAnswers, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, addHeld, dismissHeld, isHeld } from "./logic.js";
+import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
@@ -25,6 +27,7 @@ const shell = document.getElementById("phone");
 const app = {
   tv: null,
   toggle: ACCURATE,
+  spokenDetail: DEFAULT_SPOKEN_DETAIL,
   current: null,
   sessions: [],
   sessionsNext: null,
@@ -38,10 +41,11 @@ const app = {
   elapsed: 0,
   signedOut: false,
   token: 0,
-  frameKey: "",
+  broken: new Set(),
   route: parseRoute(""),
   inApp: false,
   features: {},
+  held: [],
 };
 
 const SPEECH_POLL_MS = 1_000;
@@ -50,6 +54,7 @@ const SESSION_REFRESH_MS = 3_000;
 const audio = new Audio();
 playback.track(audio, "answer");
 const onsets = createOnsetTracker();
+const followUp = createFollowUp();
 playback.listen(() => refreshVoice());
 let duck = 1;
 const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
@@ -85,49 +90,64 @@ function frameSrc(tv) {
   return { key, url: "/v1/me/screen/frame?device=" + encodeURIComponent(tv.device) + "&r=" + encodeURIComponent(key) };
 }
 
-// The video's own picture shows until the live frame arrives (YouTube's thumbnail host is allowed by the page's policy).
-function videoThumb(state) {
-  const id = state && (state.video_id || (state.focused && state.focused.video_id));
-  return /^[A-Za-z0-9_-]{11}$/.test(id || "") ? "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg" : null;
-}
-
 function renderStrip() {
   const state = app.tv && app.tv.state;
   const frame = frameSrc(app.tv);
-  const hasPicture = !!(state && (state.video_id || (state.film && state.film.name) || (state.focused && state.focused.video_id)));
+  const filmFrame = state && state.screen === "film" && state.film && state.film.name && frame ? frame.url : null;
+  const content = stripContent(state, { frameUrl: filmFrame, broken: app.broken });
   let thumb = strip.querySelector(".thumb");
   if (!thumb) {
-    const img = h("img", { class: "frame", alt: "", decoding: "async", referrerpolicy: "no-referrer" });
-    img.addEventListener("error", () => thumb.classList.add("nopic"));
-    img.addEventListener("load", () => thumb.classList.remove("nopic"));
     const poster = h("img", { class: "poster", alt: "", decoding: "async", referrerpolicy: "no-referrer" });
-    thumb = h("div", { class: "thumb nopic" }, poster, img, h("span", { class: "bar" }, h("span", { class: "fill" })));
+    const img = h("img", { class: "frame", alt: "", decoding: "async", referrerpolicy: "no-referrer" });
+    const card = h("div", { class: "card" }, h("span", { class: "card-icon" }), h("span", { class: "card-title" }));
+    poster.addEventListener("error", () => markBroken(poster));
+    img.addEventListener("error", () => markBroken(img));
+    thumb = h("div", { class: "thumb" }, card, poster, img, h("span", { class: "bar" }, h("span", { class: "fill" })));
     strip.appendChild(thumb);
     strip.appendChild(h("div", { class: "now" }, h("span", { class: "eyebrow", text: "Now on TV" }), h("strong", { class: "now-title" }), h("span", { class: "now-line" }), h("button", { class: "wa-pill", type: "button", hidden: true, onclick: openWatch })));
   }
-  const img = thumb.querySelector(".frame");
   const poster = thumb.querySelector(".poster");
-  const posterUrl = videoThumb(state);
-  if (posterUrl && poster.getAttribute("src") !== posterUrl) poster.setAttribute("src", posterUrl);
-  if (!posterUrl) poster.removeAttribute("src");
-  if (frame && hasPicture && frame.key !== app.frameKey) {
-    app.frameKey = frame.key;
-    img.setAttribute("src", frame.url);
-  } else if (!hasPicture) {
-    app.frameKey = "";
-    thumb.classList.add("nopic");
+  const img = thumb.querySelector(".frame");
+  const cardIcon = thumb.querySelector(".card-icon");
+  if (!cardIcon.firstChild || cardIcon.dataset.name !== (content.icon || "")) {
+    clear(cardIcon);
+    if (content.icon) cardIcon.appendChild(icon(content.icon));
+    cardIcon.dataset.name = content.icon || "";
   }
+  thumb.querySelector(".card-title").textContent = content.title;
+  thumb.hidden = content.kind === "none";
+  thumb.dataset.kind = content.kind;
+  setImage(poster, content.kind === "poster" ? content.image : null);
+  setImage(img, content.kind === "frame" ? content.image : null);
   const fill = thumb.querySelector(".fill");
   const fraction = progress(state);
   if (fill.style && fill.style.setProperty) fill.style.setProperty("--p", String(fraction));
   strip.classList.toggle("idle", !state);
   strip.classList.toggle("paused", !!(state && state.paused));
-  strip.querySelector(".now-title").textContent = onScreenTitle(state) || (app.tv ? "Nothing playing" : "Waiting for the TV");
-  strip.querySelector(".now-line").textContent = stateLine(state);
+  strip.classList.toggle("bare", content.kind === "none");
+  const title = !state && !app.tv ? "Waiting for the TV" : content.title;
+  strip.querySelector(".now-title").textContent = title;
+  strip.querySelector(".now-line").textContent = content.kind === "none" ? "" : content.line;
   const pill = strip.querySelector(".wa-pill");
   const live = along.state.session;
   pill.hidden = !(live && app.route.view !== "watch");
   if (live) pill.textContent = "Watching along with " + live.persona.name;
+}
+
+// An image has an address only while it should show: the card under it shows otherwise. The old picture stays
+// until the new one has loaded, so a frame refreshed every few seconds does not flash the card.
+function setImage(el, url) {
+  if (!url) el.removeAttribute("src");
+  else if (el.getAttribute("src") !== url) el.setAttribute("src", url);
+}
+
+function markBroken(el) {
+  const url = el.getAttribute("src");
+  if (!url) return;
+  if (app.broken.size > 50) app.broken.clear();
+  app.broken.add(url);
+  el.removeAttribute("src");
+  renderStrip();
 }
 
 function openWatch() {
@@ -157,9 +177,30 @@ async function screenLoop() {
 // ---- asking --------------------------------------------------------------------------------------
 
 // `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
-async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null } = {}) {
+// A voice question the intent gate held: a quiet card on the home view, nothing spoken and no navigation.
+function holdQuestion(text) {
+  app.held = addHeld(app.held, text, Date.now());
+  if (app.route.view === "home" && !app.current) renderStage();
+}
+
+function askAnyway(card) {
+  app.held = dismissHeld(app.held, card.id);
+  ask(card.text, "auto", false, null, null, { force: true });
+}
+
+function dismissHeldCard(card) {
+  app.held = dismissHeld(app.held, card.id);
+  renderStage();
+}
+
+async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null, force = false } = {}) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
+  if (fromVoice && !text) {
+    showNotice(NO_WORDS_NOTICE);
+    return;
+  }
+  if (fromVoice) showNotice(heardNotice(text));
   const onset = snapshotOf ? {} : fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {};
   if (app.route.view === "watch" && along.active()) {
     along.ask(text, onset);
@@ -173,7 +214,11 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   }
   let accepted;
   try {
-    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, ...onset } });
+    accepted = await api("/v1/me/research", { method: "POST", body: askBody(text, mode, app.spokenDetail, { device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, source: fromVoice ? "voice" : "text", force: force || undefined, ...onset }) });
+    if (isHeld(accepted)) {
+      holdQuestion(text);
+      return;
+    }
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
     app.current = { id: null, question: text || "What am I seeing?", mode: "accurate", status: "failed", error: err.message, steps: [], answer: null, speak: false };
@@ -270,6 +315,7 @@ async function showSession(id) {
 }
 
 function applyRoute() {
+  followUp.clear();
   app.route = parseRoute(location.hash);
   shell.dataset.view = app.route.view;
   if (app.route.view === "watch") {
@@ -364,6 +410,7 @@ async function untilUserDone(mine) {
 }
 
 async function speakAnswer(id, spoken, state) {
+  if (!speaksAnswers(app.spokenDetail)) return;
   const mine = ++app.speechToken;
   app.speech[id] = state || "none";
   for (let i = 0; i < SPEECH_POLLS && mine === app.speechToken; i += 1) {
@@ -483,9 +530,9 @@ function renderIdle() {
   return h(
     "div",
     { class: "idle-view rise" },
-    h("div", { class: "orb" }, icon("mic")),
+    heldCards(app.held, { now: Date.now(), onAsk: askAnyway, onDismiss: dismissHeldCard }),
     h("h1", { text: state ? "Ask about what you see" : "Waiting for your TV" }),
-    h("p", { class: "muted", text: state ? "Who is that, where is this, is it true. Answers come with sources and pictures." : "Open u·tubot on the TV and it shows up here." }),
+    h("p", { class: "muted", text: state ? "Who is that, where is this, is it true. Answers come with sources." : "Open u·tubot on the TV and it shows up here." }),
     app.features.watchalong
       ? h("button", { class: "wa-entry", type: "button", onclick: openWatch }, icon("eye"), h("span", { class: "wa-entry-text" }, h("strong", { text: along.state.session ? "Watching along with " + along.state.session.persona.name : "Watch along" }), h("span", { class: "muted", text: "A persona watches with you and speaks up when it matters" })), icon("chevron"))
       : null,
@@ -503,10 +550,10 @@ function renderSteps(cur) {
   );
 }
 
-// "About: <what the TV showed when the question started>", under the question; nothing when it is not known.
+// "Context: <what the TV showed when the question started>", collapsed under the question; nothing when it is not known.
 function aboutNode(about) {
   const text = aboutLine(about);
-  return text ? h("p", { class: "about muted", text }) : null;
+  return text ? h("details", { class: "about muted" }, h("summary", { text })) : null;
 }
 
 function renderAnswer(cur) {
@@ -519,7 +566,7 @@ function renderAnswer(cur) {
   return h(
     "article",
     { class: "answer" },
-    h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: dismissAnswer }, icon("back")), h("div", { class: "answer-title" }, h("h1", { class: "q", text: asked(cur.question) }), aboutNode(cur.about), h("div", { class: "meta" }, meta))),
+    h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: dismissAnswer }, icon("back")), h("div", { class: "answer-title" }, h("h1", { class: "q", text: answerTitle(cur.question, cur.answer) }), asked(cur.question) !== answerTitle(cur.question, cur.answer) ? h("p", { class: "doc-q", text: asked(cur.question) }) : null, aboutNode(cur.about), h("div", { class: "meta" }, meta))),
     failed ? h("div", { class: "fail rise" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")) : null,
     !done && !failed ? renderSteps(cur) : null,
     done ? h("div", { class: "blocks" }, renderBlocks(cur.answer && cur.answer.blocks, ctx)) : null,
@@ -530,6 +577,7 @@ function renderAnswer(cur) {
 
 const FLASH_MS = 1600;
 const TOAST_MS = 2400;
+const NOTICE_MS = 5000;
 
 function scrollToSource(n) {
   const el = document.getElementById(sourceId(n));
@@ -551,7 +599,9 @@ function shareUrl(id) {
   return location.origin + location.pathname + docHash(id);
 }
 
-function toast(message) {
+let toastTimer = null;
+
+function toast(message, ms = TOAST_MS) {
   let el = document.getElementById("toast");
   if (!el) {
     el = h("div", { id: "toast", class: "toast", role: "status" });
@@ -559,7 +609,13 @@ function toast(message) {
   }
   el.textContent = message;
   el.classList.add("show");
-  setTimeout(() => el.classList.remove("show"), TOAST_MS);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), ms);
+}
+
+// A voice message (nothing heard, no words, an error) stays on screen at least this long.
+function showNotice(message) {
+  toast(message, NOTICE_MS);
 }
 
 async function share(cur, title) {
@@ -595,7 +651,7 @@ function renderDocument(cur) {
   const answer = cur.answer || {};
   const doc = answer.document;
   const links = linksOf(answer.blocks);
-  const title = (doc && doc.title) || asked(cur.question);
+  const title = answerTitle(cur.question, answer);
   const hero = doc && doc.hero_image;
   const bar = h(
     "div",
@@ -673,7 +729,9 @@ function renderFollowUp(cur) {
       send();
     }
   });
-  return h("section", { class: "followup" }, h("h2", { text: "Ask a follow-up" }), h("div", { class: "compose" }, field, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
+  const mic = hasVoice() ? createVoiceControls({ onMic: () => onFollowUpMic(cur), onCancel: () => { followUp.clear(); cancelVoice(); }, wakeText: () => wakeLabel(wakePhrase()), wakeStop: () => wakeStopText(wakePhrase()) }) : null;
+  followUpControls = mic;
+  return h("section", { class: "followup" }, h("h2", { text: "Ask a follow-up" }), h("div", { class: "compose" }, field, mic ? mic.mic : null, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
 }
 
 function renderStage() {
@@ -709,6 +767,7 @@ let chipRow;
 let modeButtons;
 let askControls = null;
 let watchControls = null;
+let followUpControls = null;
 
 // `fromField` is a question typed in the ask field: its text, mark and field go; a chip leaves a draft in the field alone.
 function submit(text, fromVoice = false, fromField = false) {
@@ -766,7 +825,8 @@ function setLevel(level, elapsed) {
 function refreshVoice() {
   const view = currentView();
   askbar.dataset.voice = view;
-  for (const controls of [askControls, watchControls]) if (controls) controls.update(view, app.elapsed, app.level);
+  const wakeStarted = view === "recording" && onsets.startedByWake();
+  for (const controls of [askControls, watchControls, followUpControls]) if (controls) controls.update(view, app.elapsed, app.level, wakeStarted);
 }
 
 // Everything the page plays stops, and what was waiting is dropped (a new turn, a tap to interrupt).
@@ -791,6 +851,11 @@ function pauseSound() {
   stopSpeaking();
 }
 
+// The id of the answer on screen, or null on any other page.
+function openAnswerId() {
+  return app.route.view === "doc" && app.current && app.current.status === "done" ? app.current.id : null;
+}
+
 function onMic() {
   const action = micAction(currentView());
   if (action === "none") return;
@@ -799,6 +864,14 @@ function onMic() {
     onsets.markTap();
   }
   startVoice();
+}
+
+// The follow-up mic marks the answer on screen before it starts listening; its transcript becomes that answer's follow-up.
+function onFollowUpMic(cur) {
+  const action = micAction(currentView());
+  if (action === "none") return;
+  if (action !== "send" && cur.id) followUp.mark(cur.id);
+  onMic();
 }
 
 function buildAskbar() {
@@ -821,8 +894,9 @@ function buildAskbar() {
   const toggle = h("div", { class: "toggle", role: "group", "aria-label": "Mode" }, modeButtons.map(([, b]) => b));
   if (hasVoice()) {
     const wakeText = () => wakeLabel(wakePhrase());
-    askControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText });
-    watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText });
+    const wakeStop = () => wakeStopText(wakePhrase());
+    askControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText, wakeStop });
+    watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText, wakeStop });
   }
   const send = h("button", { type: "button", class: "send", "aria-label": "Send", onclick: () => submit(input.value, false, true) }, icon("chevron"));
   mount(askbar, chipRow, h("div", { class: "row" }, toggle), askControls ? askControls.row : null, h("div", { class: "compose" }, input, askControls ? askControls.mic : null, send));
@@ -839,7 +913,7 @@ async function start() {
   buildAskbar();
   renderStrip();
   renderStage();
-  const bridge = install({ ask: (text, mode, meta) => ask(text, mode, true, null, meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck });
+  const bridge = install({ ask: (text, mode, meta) => ask(text, mode, true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: (level) => { app.spokenDetail = level; } });
   if (hasVoice()) setVoice(currentVoiceState());
   let signedIn = false;
   try {
@@ -862,6 +936,7 @@ async function start() {
   window.addEventListener("pagehide", (event) => {
     if (!event.persisted) along.endOnLeave();
   });
+  trackTextFocus(document);
   applyRoute();
   loadHistory();
   screenLoop();
