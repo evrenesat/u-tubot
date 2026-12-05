@@ -7,22 +7,35 @@ import java.io.IOException
 import java.util.Random
 
 /**
- * Debug builds only: a [MicRecorder] that reads 16 kHz mono PCM16 from a WAV file in real time, 80 ms frames 80 ms apart, then
- * room-level noise (rms [NOISE_RMS]). Found by reflection from the app's microphone opener; release builds do not have this class.
+ * Debug builds only: a [MicRecorder] that delivers room-level noise (rms [NOISE_RMS]) until [play] is called (the debug
+ * broadcast `PLAY_INJECTED`), then reads 16 kHz mono PCM16 from a WAV file from its first frame, in real time, 80 ms frames
+ * 80 ms apart; after the file, noise again. Found by reflection from the app's microphone opener; release builds do not have
+ * this class.
  */
 class InjectedMic(private val file: File) : MicRecorder {
     private var pcm: ShortArray = ShortArray(0)
     private var position = 0
+    private var filePosition = 0
+    private var playing = false
     private var startedAt = 0L
     @Volatile private var stopped = false
+    @Volatile private var playRequested = false
     private val noise = Random(NOISE_SEED)
 
     override fun startRecording() {
         pcm = readPcm16(file.readBytes())
         position = 0
+        filePosition = 0
+        playing = false
         startedAt = System.currentTimeMillis()
         stopped = false
-        Log.i(LOG_TAG, "injected microphone: ${file.path} (${pcm.size} samples, then noise)")
+        playRequested = false
+        current = this
+    }
+
+    /** Starts the file from its first frame at the next 80 ms frame boundary (the debug PLAY_INJECTED broadcast). */
+    fun play() {
+        playRequested = true
     }
 
     override fun read(samples: ShortArray, offset: Int, size: Int): Int {
@@ -32,10 +45,15 @@ class InjectedMic(private val file: File) : MicRecorder {
             val due = startedAt + position * MS_PER_SECOND / SAMPLE_RATE
             val wait = due - System.currentTimeMillis()
             if (wait > 0) Thread.sleep(wait)
+            if (playRequested) {
+                playRequested = false
+                playing = true
+                filePosition = 0
+            }
         }
         val n = minOf(size, CHUNK_SAMPLES - inFrame)
         for (i in 0 until n) {
-            samples[offset + i] = if (position < pcm.size) pcm[position] else noiseSample()
+            samples[offset + i] = if (playing && filePosition < pcm.size) pcm[filePosition++] else noiseSample()
             position++
         }
         return n
@@ -45,13 +63,17 @@ class InjectedMic(private val file: File) : MicRecorder {
 
     override fun stop() {
         stopped = true
+        if (current === this) current = null
     }
 
     override fun release() {
         stopped = true
+        if (current === this) current = null
     }
 
     companion object {
+        @Volatile private var current: InjectedMic? = null
+
         const val NOISE_RMS = 8.0
         private const val NOISE_SEED = 7L
         private const val SAMPLE_RATE = 16_000
@@ -65,6 +87,13 @@ class InjectedMic(private val file: File) : MicRecorder {
             if (external.isFile) return external
             val private = File(context.filesDir, "inject/current.wav")
             return if (private.isFile) private else null
+        }
+
+        /** Asks the running injected recording to start its file now; false when no injected recording is running. */
+        fun playRunning(): Boolean {
+            val mic = current ?: return false
+            mic.play()
+            return true
         }
 
         @JvmStatic

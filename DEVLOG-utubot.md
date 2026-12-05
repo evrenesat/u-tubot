@@ -1,3 +1,9 @@
+## 2026-12-05 (phone: the injected file starts on a signal, the microphone is restored, no false passes, UTB-810)
+
+- `InjectedMic` delivers room noise (rms 8) until a debug PLAY, then the WAV from its first frame in real time, then noise. PLAY is the debug broadcast `dev.utubot.phone.debug.PLAY_INJECTED` (`PlayInjectedReceiver`, debug manifest only, ignored unless debuggable). The tap case sends it after the app shows "Listening. Tap to send."; the wake case sends it right before the wake phrase. Before, the file played during the script's sleeps and the tap started after it had ended.
+- `voice-e2e.sh`: selects `Injected` and restores the previous `mic_source` in an EXIT trap (also on failure); a failed pairing or research read FAILs the case with the error printed; the WAV is copied with the command as one quoted argument and both copies are checked against the WAV's byte size (a stale file no longer passes the `ls`); a failed recording state FAILs the case.
+- Tests: `testDebug/InjectedMicTest` (noise until PLAY, then the file from frame 0 in real time, then noise; no running recording reports false). `MicSourceTest` guard unchanged. `shellcheck` and `bash -n` clean. Not run on a device.
+
 ## 2026-12-04 (phone: the voice end-to-end test with an injected microphone file, UTB-788)
 
 - Debug builds have a fourth microphone source, "Injected file" (`mic_source = Injected`): `FrameCapture` reads 16 kHz PCM16 from `files/inject/current.wav` (external first, app-private second) in real time, 80 ms frames, then rms-8 room noise. The reader and the broadcast receiver `dev.utubot.phone.debug.SetMicSourceReceiver` live in `phone/app/src/debug/` only; the release APK has neither. `MicSource.fromParam` reads `Injected` as VoiceRecognition in a non-debuggable build; Settings lists it only in debug.
