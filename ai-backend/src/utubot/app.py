@@ -2153,6 +2153,7 @@ def create_app(
         svc.screen_frames,
         svc.transcripts,
         svc.research,
+        svc.transcription,
     )
     deps = Deps(
         svc=svc,

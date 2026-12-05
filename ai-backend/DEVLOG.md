@@ -1,3 +1,75 @@
+## 2026-12-05 (UTB-889: shelf tests no longer race the caption worker)
+
+- Flaky CI `test_limit_caps_the_videos_across_the_groups` (`assert [] == [VID1]`): the test env starts the real caption worker, which polls every 50 ms (`job_poll_s = 0.05` in tests). It claimed the test's `queued` row and ran it to `ready` before the request read the shelf, so the row moved groups.
+- Reproduced in isolation: a queued row set by the test is `ready` after 0.3 s and the shelf shows it under `ready`.
+- Fix: `tests/test_shelf.py` stops the caption worker in an autouse `idle_jobs` fixture (the same pattern as `tests/test_audio_fallback.py`). No production code changed, no sleeps or widened tolerances.
+- Regression test `test_queued_rows_stay_queued_while_the_shelf_is_read`: waits 0.2 s and checks the row stays queued. Without the fixture the shelf test file fails 3 of 3 runs; with it, it passes.
+- Not verified: the "Event loop is closed" lines in CI come from other tests' subprocess transports; they are only warnings here and were not changed.
+## 2026-12-05 (UTB-890: review fixes on PR 494, in place)
+
+- Blocker: a piece of a long video with no speech (music, silence) raised `ASR returned no words` and stopped every retry at that piece.
+  The piece loop now passes `silence_ok`: the empty piece is stored with `speechless` = 1 (additive column on `transcript_parts`) and the job
+  goes on. An engine error still fails the piece (`optional_asr` stays False).
+- A subject change cancels the resolver task and clears its retry gate; `_resolve` stores nothing for a subject that is no longer current.
+- Watch-along film research (`no_future`) on a film takes no frame and calls no vision model (`ResearchService._vision(local_only=...)`), so no
+  film frame leaves for a cloud alias. The answer uses the existing no-picture text.
+- A film or another player never reads YouTube's caption limit (`caption_block`), so it never shows the YouTube block message.
+- Phone card: the title shows once (Following line), the session note is not repeated when it equals the heard line.
+- Docs: `ai/CONTRACT.md` names the real film message (`Listening to the video: no transcript`) and the status line's use of the request row and
+  pieces; `docs/server.md` says films too; the devlog names `playback_subject.py` and `tests/test_wa_film.py`.
+- Tests: `tests/test_transcript_parts.py` (silent piece in the middle, engine error in the middle, marker), `tests/test_wa_transcript.py`
+  (switch cancels the old request, old result never reaches a film), `tests/test_research_frames.py` (watch-along film takes no picture),
+  `tests/test_wa_film.py` (no YouTube block on a film), `tests/js/watchalong.test.mjs` (film card shows title and sentence once).
+
+## 2026-12-02 (UTB-745: review fixes on PR 452, film guard)
+
+- `Playhead` carries `subject`; the transcript focus reads `ph.subject.media_id` (no AttributeError on seek).
+- Removed `REASON_SILENT`, `silent_subject`, `picture_seen`, `SILENT_NOTE`: a picture alone never makes a remark. `view["note"]` is `heard.text`.
+- `_resolve_transcript` returns unless `subject_kind == video`: a film never asks YouTube for captions or queues a transcript job.
+- `kind == other` shows "No transcript for this player" in `heard.text`. The "waiting for captions" state is for YouTube videos only.
+- Film `imdb`/`season`/`episode` are accepted and unused beyond the episode key (the TV does not send them yet).
+- Tests: `tests/test_wa_film.py` (no picture-only remark, zero fetches for a film, other player text).
+
+## 2026-12-02 (watch along follows any playback, UTB-672)
+
+- Cause: the session read only `screen == player` with a `video_id`, so a film or series episode showed "nothing is playing" (the v1 plan had scoped checkpoint 1 to YouTube; that was a planning choice).
+- `playback_subject.py`: `PlaybackSubject` and `subject_of(state)` (video, film, series episode by imdb/season/episode when the TV sends them, other titled player by a hash of the title). YouTube keys stay `video:<id>`.
+- Session: playhead, captions, frames and onset go through the subject. A film frame takes its stream address from the TV's latest state; no stream means no picture, not a failed vision call.
+- Film context: a Watched cut's scene analysis loads even before captions (prewatch loaded it only after them). Spoiler guard added to the system prompt of film and other subjects.
+- Quiet degrade: no captions and no picture means no spontaneous remark (gate `no_captions_or_picture`), with the note in the session view.
+- Page: "Following: <title> at <position>"; a film or other player no longer shows "nothing is playing".
+- Tests: `tests/test_wa_film.py`, `tests/js/watchalong.test.mjs` (subject helpers).
+
+## 2026-12-02 (UTB-744: status line on pieces, no database read in the view, resolver lines)
+
+- `WatchSession.segments()` keeps the source of the loaded lines (`_heard_source`: source, caption kind, origin, language); a stored piece
+  (`transcript_parts`) reads as speech to text in the piece's language, so the line is "Listening to the video: transcribed until 12:30 (Turkish, speech to text)" while pieces arrive.
+- `heard_status()` and `view()` read no database: the source is remembered from the reload, and the resolver's `transcript_requests` row is read once
+  per run (`_resolve`, kept as `transcript_row` with the resolution's state and reason).
+- Resolver lines (`hearing.resolver_line`, `TV_WAIT_LINE`): "Getting the captions from the TV" while the TV is asked, "Cannot hear this video yet:
+  <reason>. No remarks." for `unavailable`, "Could not hear this video: <reason>. Remarks pause there." for `failed`.
+- Tests: `tests/test_wa_transcript.py` (one stored piece, no transcript read in the view, one row read per run, the resolver lines).
+
+## 2026-12-02 (watch along: transcript resolver, UTB-698)
+
+- `transcript_source.py`: `TranscriptSources.ensure` walks the cache, one YouTube caption request (only while the metadata and caption classes are
+  healthy), then speech to text queued in the background with trigger `watchalong` (archive when kept, else download). The session asks it once per
+  `caption_retry_s` while it has no timed lines. `WatchAlongService` takes `Transcription`. Table `transcript_requests` (additive).
+- Config: `[watchalong] transcript_retry_s` (900). Captions without timings never count as a transcript; speech to text replaces them.
+- Tests: `tests/test_transcript_source.py` (fake fetcher, fake job service), `tests/test_wa_transcript.py` (session on the stage: one caption request,
+  no request with cached lines, a background job without a user step).
+- Task 3 (wait for the TV first): while a TV plays the video the resolver waits `[watchalong] client_captions_wait_s` (120) for the TV's own
+  caption upload (`TranscriptService.wait_for_client_captions`, same arrival event as a running fetch) before it asks YouTube. The caption
+  request is skipped while the captions class is open or probing (`interactive_ok`), so no server caption request goes out while blocked.
+- Task 4 (pieces and coverage): speech to text of a video longer than `[captions] asr_part_min_s` (3600) is stored piece by piece in
+  `transcript_parts` (video, start, end, lang, engine, model, segments; one row per `asr_part_s` (600) of the video, written when the piece
+  finishes). Shorter videos keep the one run the HQ captions and cuts reuse (`CONTRACT.md` sharing rule; three reuse tests would fail otherwise). The job orders the pieces from
+  the viewer's position forward (`jobs.focus_s`, set by `JobQueue.set_focus` on a seek, read before each piece), then the pieces before it,
+  and skips pieces already stored, so a restart repeats only the piece in flight. The full `transcripts` row is assembled from the pieces when
+  all are done, so research and cuts read it as before. `session.segments()` reads the parts when the full row has no timed lines.
+  `captions/pipeline.py` `_audio` (the archive or download, WAV, duration check) is split out of `_recognise`; `transcribe_parts` is the piece loop.
+  Code: `captions/parts.py` (`PartStore`, `Coverage`, `order_spans`). Tests: `tests/test_transcript_parts.py`, `tests/test_wa_transcript.py`.
+  Coverage gates remarks in task 1 (not yet landed on this branch).
 ## 2026-12-05 (UTB-897: phone self-update, review 2 of PR 552)
 
 - Phone only (no backend change): the saved status is restored against the installed `versionCode` (`restoredState`), so a success after the package is replaced is not offered again and a restart with a newer version known is never "up to date"; the install receiver attaches the store, so failure and cancel results are kept too.
@@ -339,6 +411,15 @@
 - Phone: the Settings window starts at its first tick; the log line reads the live detector gain; the mic source reset is its own write (a failed write is logged, the listening goes on); "Back" replaces "Back without saving" (the sliders save as they move).
 - Refactors with tests: `honouredSource` (fallback and VoiceRecognition failure), `applySliders`, `levelsLogLine`; `theDetectorGainLeavesTheCapturedFrameAndTheRecorderRaw` now runs the recorder on the same frame.
 
+## 2026-12-02 (UTB-701: status line: what has been heard, persona version, remark language)
+
+- Session view: `heard.line` (the transcript's source, language and how far it reaches, from the cached transcript row) reads
+  `Catching up` while the playhead is past the heard point; `persona.language` (name), `persona.rules` (threshold and gap in words, the same gate values).
+- `hearing.py`: `heard_kind`, `heard_line`, `catching_up_line`, `threshold_words`, `gap_words`, `language_name` (the language table of `captions/asr.py`).
+- Page: `heardText` prefers the server's line; `rulesText` prints the remark language and the rules under the status line.
+- Tests: `tests/test_wa_hearing.py` (every line, the view fields); `tests/js/watchalong.test.mjs` (`rulesText`, the line preference). Full suite 2472 passed.
+- Not yet: the sources of tasks 2 to 4 (server caption request, speech to text pieces, the relay). The line shows what the cache holds today.
+
 ## 2026-12-02 (UTB-709: review fixes on wake word diagnostics)
 
 - Phone: sliders apply live to the running detector and are saved on release (the Settings line reacts while dragged). The best score on the Settings line is held for 3 s; with the wake word off it shows "Wake word off" and the 5 s log is skipped. The 5 s log names the source that opened (a refused source falls back to VoiceRecognition and the stored value is reset). A settings change made while the model loads is applied when the detector is ready.
@@ -585,6 +666,13 @@
 - `check_film_meta` accepts the canonical id and the ids older builds derived (`legacy_film_video_ids`: key stripped, key raw), and returns the id to use: a release whose facts are stored under an old id keeps it, so its cuts stay reachable (lookup by source key + release key through the stored facts). A refused id answers `... (got X, expected Y)`.
 - Known gap: `PUT /v1/videos/{id}/cut-choice` has no film facts, so for a release stored under an old id whose key has inner odd whitespace the choice is saved under the canonical id.
 
+## 2026-12-02 (watch along: pieces reload, focus, coverage review, UTB-743)
+
+- Session reloads the timed lines while they came from the stored pieces or the video's transcript job is active (`_reload_due`, `jobs.transcript_active`); the reload stops once the full row is read. `Deps.jobs_active` is wired by `WatchAlongService`.
+- `_resolve` sets the job's `focus_s` to the playhead after the resolver ensures the job, so a viewer resuming at 40:00 is served from there.
+- Coverage gates the hearing (`hear()`): a playhead inside a covered piece is heard even when its last line ends earlier.
+- Test fixes: `play()` keeps the duration set by `tv()`; the caption check of the transcript job is a second YouTube request by design (recheck), so the tests expect two calls.
+- Tests: `tests/test_wa_transcript.py` (later piece reload, focus on resolve, seek through the TV), `tests/test_wa_hearing.py` (coverage gate), `tests/test_transcript_parts.py` (`set_focus`).
 ## 2026-12-03 (UTB-760: phone prompt timeout (off by default) and the spoken-answer level)
 
 - Phone only: the prompt timeout (`prompt_timeout_s`, 0 to 300, 0 = off and the default) is back in the explicit recorder: a tap-started recording ends as if tapped at the timeout, a wake-started one as a draft. The cap `max_record_s` still wins when smaller. The green timer shows `mm:ss / mm:ss` while a timeout is on.

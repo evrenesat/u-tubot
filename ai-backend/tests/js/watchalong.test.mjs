@@ -14,6 +14,7 @@ import {
   dropText,
   heardText,
   gateText,
+  rulesText,
   NO_GAP_MODES,
   personaHeader,
   reloadNotice,
@@ -26,6 +27,8 @@ import {
   parseWatchRoute,
   percentText,
   personaFromForm,
+  followingText,
+  playingSubject,
   playPlan,
   prewatchShare,
   splitItems,
@@ -62,6 +65,18 @@ test("the watch route and the labels", () => {
   assert.equal(stateLabel({ state: "quiet", tv: true }, true), "Quiet");
   assert.equal(stateLabel({ state: "watching", tv: false }, false), "Waiting for a video on the TV");
   assert.equal(stateLabel({ state: "watching", tv: true }, true), "Watching");
+});
+
+test("the page follows a video, a film or episode and any other player, and not a menu", () => {
+  assert.equal(playingSubject({ screen: "player", video_id: "abcdefghijk", title: "A video", position_s: 4 }), "A video");
+  assert.equal(playingSubject({ screen: "film", film: { id: "f1", name: "Farscape S04E13" }, position_s: 1506 }), "Farscape S04E13");
+  assert.equal(playingSubject({ screen: "film", film: { id: "f1" }, position_s: 3 }), "f1");
+  assert.equal(playingSubject({ screen: "other", title: "Live stream", position_s: 9, duration_s: 60 }), "Live stream");
+  assert.equal(playingSubject({ screen: "browse", visible: [], position_s: undefined }), null);
+  assert.equal(playingSubject({ screen: "away", title: "x", position_s: 3, duration_s: 9 }), null);
+  assert.equal(playingSubject(null), null);
+  assert.equal(followingText("Farscape S04E13", 1506), "Following: Farscape S04E13 at 25:06");
+  assert.equal(followingText(null, 5), "");
 });
 
 test("numbers read the way the Engines card shows them", () => {
@@ -433,6 +448,14 @@ test("the persona header carries the version, and a reload notice shows the new 
   assert.equal(reloadNotice({ persona: { name: "Mira", version: 2 } }), "");
 });
 
+test("the status line prefers the server's heard line and the rules read in words", () => {
+  const session = { heard: { state: "ready", text: "Heard up to 00:25", line: "Hearing the video: captions (Turkish, automatic)" }, persona: { language: "Turkish", rules: { threshold: "remarks need interest 0.40 or more", gap: "at most one remark every 90 s of video" } } };
+  assert.equal(heardText(session), "Hearing the video: captions (Turkish, automatic)");
+  assert.equal(heardText({ heard: { text: "Heard up to 00:25" } }), "Heard up to 00:25");
+  assert.equal(rulesText(session), "Remarks in Turkish · remarks need interest 0.40 or more · at most one remark every 90 s of video");
+  assert.equal(rulesText({ persona: {} }), "");
+});
+
 test("the heard line is the server's text, and the no-gap drop reads as shown as text", () => {
   assert.equal(heardText({ heard: { state: "partial", text: "Heard up to 12:30" } }), "Heard up to 12:30");
   assert.equal(heardText({}), "");
@@ -517,4 +540,22 @@ test("watch-along speech is recorded as the page's own voice when the phone says
   view.silence();
   delete globalThis.window.UtubotNative;
   globalThis.fetch = base;
+});
+
+test("a film without captions shows its title and its sentence once on the phone card", async () => {
+  const LINE = "Listening to the video: no transcript";
+  const film = {
+    ...SESSION,
+    video: { id: "f1a2b3c4d5", title: "Farscape S04E13", position_s: 61 },
+    heard: { state: "none", text: LINE, line: LINE, reason: "no_transcript", heard_until_s: null },
+    note: LINE,
+  };
+  fakeServer({ session: film });
+  const { view } = mountView();
+  await view.enter();
+  const shown = byTag(view.root, "SPAN").concat(byTag(view.root, "P")).map(text);
+  assert.equal(shown.filter((t) => t === LINE).length, 1);
+  assert.equal(shown.filter((t) => t.includes("Farscape S04E13") && !t.startsWith("Following")).length, 0);
+  assert.equal(shown.filter((t) => t.startsWith("Following: Farscape S04E13")).length, 1);
+  view.leave();
 });

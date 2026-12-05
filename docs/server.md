@@ -846,7 +846,7 @@ and goes with the task after `keep_days`. A question's picture (`frame`) is clea
 
 ## Watch along
 
-Plan: `ai/CONTRACT.md` ("Watch along"). A persona watches a YouTube video with the viewer on the phone page (`/phone/#/w`). Off by default:
+Plan: `ai/CONTRACT.md` ("Watch along"). A persona watches the video or film the TV plays with the viewer on the phone page (`/phone/#/w`). Off by default:
 set `[watchalong] enabled = true` (see `config.example.toml`). It needs the TV to send its screen state, cached captions for the video (the TV
 uploads them), and, for the picture, the stream lookup that phone research already uses.
 
@@ -860,7 +860,8 @@ uploads them), and, for the picture, the stream lookup that phone research alrea
   a pre-watch job holds one request at a time.
 - **Measuring.** `POST /v1/me/watch/probe` (or a session on `strategy = auto`) sends one 2,000 token prefix twice and once extended to the talker alias and
   stores whether it remembers prompts and the first-token times (`alias_probes`); the Engines card shows live per-role numbers.
-- A film has no transcript on this path, so version 1 is YouTube only. Everything it stores is local: notes (`context_items`), utterances, speech MP3s in
+- A film or series episode follows the TV's playhead too: it takes its captions (keyed by the film id) and the picture from the TV's stream address, and
+  has no YouTube caption request or speech to text of its own. Everything it stores is local: notes (`context_items`), utterances, speech MP3s in
   `<data_dir>/watchalong-speech/` (mode 0700), removed after `keep_days`.
 
 ## Reverse proxy and TLS

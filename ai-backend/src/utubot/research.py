@@ -1537,7 +1537,9 @@ class ResearchService:
         context = "\n\n".join(part for part in (screen if about_screen else "", earlier) if part)
         description = None
         if _has_picture(state) and about_screen and (not quick or is_visual(question)):
-            description = await self._vision(task_id, state, question)
+            description = await self._vision(
+                task_id, state, question, local_only=bool(row["no_future"])
+            )
         queries = (
             await self._plan(
                 task_id, user, question, context if about_screen else "", description, quick
@@ -1616,8 +1618,13 @@ class ResearchService:
                 return "\n".join(near)[: rc.transcript_max_chars]
         return "" if no_future else found.text[: rc.transcript_max_chars]
 
-    async def _vision(self, task_id: int, state: dict[str, Any], question: str) -> str | None:
+    async def _vision(
+        self, task_id: int, state: dict[str, Any], question: str, *, local_only: bool = False
+    ) -> str | None:
         rc = self.cfg.research
+        if local_only and (state.get("screen") or "") == "film":
+            self.step(task_id, STEP_VISION, FILM_NO_PICTURE_STEP)
+            return FILM_NO_PICTURE
         try:
             jpeg = await self.frames.frame(state, exact=True)
         except (FrameUnavailable, YoutubeError) as exc:
