@@ -10,6 +10,21 @@
   `tests/js/ignored.test.mjs` (reason text, blank turn, own-voice echo, notice lifetime).
 - Contract: "Acknowledged input and blank questions (addendum, 2026-12-04, UTB-786)".
 
+## 2026-12-04 (UTB-784: details path plays the remembered stream)
+
+- The TV's Play on a series' details page plays the stored signature's match when it is available (`UtubotStreamPrefs.preferred`), else the ranked first; the "Using your usual stream" line shows only when the remembered stream is the one that plays (`UtubotStreamPrefs.remembered`).
+- Tests: `UtubotStreamPrefsTest` (remembered available, remembered missing, no stored signature). `ai/CONTRACT.md` ("Films stream prefs") updated. Backend unchanged.
+- Merged `origin/main` into the branch; the DEVLOG conflict keeps both entries.
+## 2026-12-04 (UTB-780: films_stream_prefs is device only)
+
+- `films_stream_prefs` (the stream that worked per series on this TV) is not in the synced schema: `ai/CONTRACT.md` has no synced films section for it, and the signature is a local choice of this device. Added to `DEVICE_ONLY` in `tests/test_settings_schema.py` with a comment. This fixes the failing backend CI check on PR 511.
+- Replaces 511 (same commits plus this fix).
+## 2026-12-03 (UTB-769: per-series stream preference on the server)
+
+- New additive table `film_stream_prefs(user, series, signature, updated_ms)` (`db.py`), one signature per user and series.
+- `film_stream_prefs.py`: signature keys checked (known keys only, short strings, height 0 to 4320, `pack` a bool, at most 2000 characters); `GET`, `PUT`, `DELETE /v1/films/stream-prefs/{series}` in `film_state_routes.py`.
+- Tests: `tests/test_film_stream_prefs.py` (store round trip per user, bad input refused, migration of an existing database that has other tables, API round trip and bad input).
+- Contract ("Films stream prefs") updated. The TV does not mirror to this route yet (see the contract).
 ## 2026-12-04 (UTB-783: a quiet microphone is voiced, normalised and never silent)
 
 - No Python changed. The phone voice path is in `DEVLOG-utubot.md` (same date): adaptive voicing, normalised speech, and the "I didn't hear words" / "I didn't catch any words" messages.

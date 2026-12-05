@@ -5,6 +5,7 @@ import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamKeeper;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Playlist;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
@@ -54,6 +55,8 @@ public class VideoStateController extends BasePlayerController {
     private boolean mIncognito;
     private final Runnable mUpdateHistory = this::saveState;
     private long mNewVideoTimeMs;
+    private UtubotStreamKeeper mStreamKeeper;
+    private long mKeptPositionMs;
     @Nullable
     private Boolean mIsRestoreActualLive;
     /**
@@ -234,6 +237,10 @@ public class VideoStateController extends BasePlayerController {
     public void onEngineError(int type, int rendererIndex, Throwable error) {
         if (getPlayer() == null) {
             return;
+        }
+
+        if (mStreamKeeper != null) {
+            mStreamKeeper.onError();
         }
 
         // Oops. Error happens while playing (network lost etc).
@@ -590,6 +597,27 @@ public class VideoStateController extends BasePlayerController {
 
         film.saveProgress(new UtubotFilmsProgress(getContext()), getPlayer().getPositionMs(), getPlayer().getDurationMs(),
                 System.currentTimeMillis());
+        keepStream(film);
+    }
+
+    /** The stream of a series episode is kept once it has played long enough with no error (see UtubotStreamKeeper) */
+    private void keepStream(UtubotFilmPlay film) {
+        if (mStreamKeeper == null || !mStreamKeeper.isFor(film)) {
+            mStreamKeeper = UtubotStreamKeeper.forFilm(UtubotSettings.instance(getContext()), film);
+            mKeptPositionMs = getPlayer().getPositionMs();
+        }
+
+        if (mStreamKeeper == null) {
+            return;
+        }
+
+        long position = getPlayer().getPositionMs();
+
+        if (position > mKeptPositionMs) {
+            mStreamKeeper.onPlayed(position - mKeptPositionMs);
+        }
+
+        mKeptPositionMs = position;
     }
 
     private void restoreFilmPosition(UtubotFilmPlay film) {

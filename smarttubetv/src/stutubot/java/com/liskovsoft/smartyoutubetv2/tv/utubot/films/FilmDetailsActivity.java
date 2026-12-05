@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -35,7 +36,10 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotAutoCuts;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStreamPick;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamChoice;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamKeeper;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamLength;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamPrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStatesSync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMenu;
@@ -86,6 +90,7 @@ public class FilmDetailsActivity extends Activity {
     private LinearLayout mSeasonSlot;
     private LinearLayout mStreamList;
     private TextView mStreamStatus;
+    private LinearLayout mUsualRow;
     private TextView mPlay;
     private static final java.util.Map<String, String> STATE_LABELS = new java.util.HashMap<>();
     private static final java.util.Map<String, Integer> STATE_ICONS = new java.util.HashMap<>();
@@ -289,6 +294,11 @@ public class FilmDetailsActivity extends Activity {
         mStreamStatus = FilmsUi.text(this, item == null ? "Loading..." : "", FilmsUi.BODY_SP, FilmsUi.WARN, false);
         mStreamStatus.setVisibility(item == null ? View.VISIBLE : View.GONE);
         streamHost.addView(mStreamStatus);
+        mUsualRow = new LinearLayout(this);
+        mUsualRow.setOrientation(LinearLayout.HORIZONTAL);
+        mUsualRow.setGravity(Gravity.CENTER_VERTICAL);
+        mUsualRow.setVisibility(View.GONE);
+        streamHost.addView(mUsualRow);
         mStreamList = new LinearLayout(this);
         mStreamList.setOrientation(LinearLayout.VERTICAL);
         streamHost.addView(mStreamList, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -520,6 +530,7 @@ public class FilmDetailsActivity extends Activity {
         mStreams = streams;
         mStreamList.removeAllViews();
         setStreamStatus(streams.isEmpty() ? "The addon returned no playable streams." : "");
+        showUsualStream();
         boolean anyCached = firstCached() != null;
         mPlay.setEnabled(anyCached);
         mCuts.setEnabled(anyCached);
@@ -529,6 +540,7 @@ public class FilmDetailsActivity extends Activity {
             Stream stream = streams.get(i);
             mStreamList.addView(FilmsUi.streamRow(this, stream, i == 0 && !stream.isUncached(), mDevice, v -> {
                 mChosen = stream.isUncached() ? mChosen : stream;
+                rememberManual(stream);
                 play(stream);
             }));
         }
@@ -658,8 +670,46 @@ public class FilmDetailsActivity extends Activity {
         mPlay.setText("▶  " + (resume ? "Resume " + episode + FilmsUi.clock(entry.resumeMs()) : "Play " + episode).trim());
     }
 
+    /** A stream the viewer picked from the list replaces the series' stored signature (a manual choice wins); films keep nothing */
+    private void rememberManual(Stream stream) {
+        if (mItem == null || !mItem.isSeries() || stream.isUncached()) {
+            return;
+        }
+
+        UtubotStreamPrefs.put(mSettings, mItem.id, UtubotStreamChoice.Signature.of(stream, UtubotStreamKeeper.addonId(mSettings.getFilmsAddonUrl())));
+        showUsualStream();
+    }
+
+    /** The series' kept signature, or null for a film, a series without one, or none stored */
+    private UtubotStreamChoice.Signature usualSignature() {
+        return mItem != null && mItem.isSeries() ? UtubotStreamPrefs.get(mSettings, mItem.id) : null;
+    }
+
+    /** "Using your usual stream for this series", with Choose another and Forget; hidden when no signature matches the list */
+    private void showUsualStream() {
+        mUsualRow.removeAllViews();
+        Stream match = UtubotStreamPrefs.remembered(mStreams, usualSignature());
+
+        if (match == null || mChosen != null) {
+            mUsualRow.setVisibility(View.GONE);
+            return;
+        }
+
+        mUsualRow.addView(FilmsUi.text(this, "Using your usual stream for this series", FilmsUi.BODY_SP, FilmsUi.TEXT, false));
+        mUsualRow.addView(FilmsUi.button(this, "Choose another", FilmsUi.BODY_SP, v -> {
+            mChosen = null;
+            showUsualStream();
+            mStreamList.requestFocus();
+        }));
+        mUsualRow.addView(FilmsUi.button(this, "Forget", FilmsUi.BODY_SP, v -> {
+            UtubotStreamPrefs.put(mSettings, mItem.id, null);
+            showUsualStream();
+        }));
+        mUsualRow.setVisibility(View.VISIBLE);
+    }
+
     private void playBest() {
-        Stream best = mChosen != null ? mChosen : firstCached();
+        Stream best = mChosen != null ? mChosen : UtubotStreamPrefs.preferred(mStreams, usualSignature());
 
         if (best != null) {
             play(best);

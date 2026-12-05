@@ -328,7 +328,7 @@ public class UtubotRealDebridClient {
         return new Stream(label.replace('\n', ' '), url, resolutionPixels(label), sizeBytes, uncached);
     }
 
-    private static int resolutionPixels(String text) {
+    static int resolutionPixels(String text) {
         String lower = text.toLowerCase();
 
         if (lower.contains("2160") || lower.contains("4k")) {
@@ -382,28 +382,11 @@ public class UtubotRealDebridClient {
             (stream.isUncached() ? uncached : cached).add(stream);
         }
 
+        UtubotStreamChoice.Limits limits = UtubotStreamChoice.limitsFor(device);
         java.util.Comparator<Stream> order = (a, b) -> {
-            int tier = Integer.compare(a.tier(device, preferredBytes), b.tier(device, preferredBytes));
+            int colour = Integer.compare(a.tier(device, preferredBytes), b.tier(device, preferredBytes));
 
-            if (tier != 0) {
-                return tier;
-            }
-
-            int look = Integer.compare(a.lookRank(device), b.lookRank(device));
-
-            if (look != 0) {
-                return look;
-            }
-
-            if (a.isHeavy(preferredBytes)) {
-                int size = Long.compare(a.shownSizeBytes(), b.shownSizeBytes());
-
-                return size != 0 ? size : Integer.compare(b.resolution, a.resolution);
-            }
-
-            int resolution = Integer.compare(b.resolution, a.resolution);
-
-            return resolution != 0 ? resolution : Long.compare(b.shownSizeBytes(), a.shownSizeBytes());
+            return colour != 0 ? colour : UtubotStreamChoice.compare(a, b, limits, UtubotStreamChoice.EPISODE_SECONDS_DEFAULT);
         };
 
         Collections.sort(cached, order);

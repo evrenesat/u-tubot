@@ -65,6 +65,7 @@ public class UtubotSettings {
     private static final String KEY_FILMS_RD_TOKEN = "films_rd_token";
     private static final String KEY_FILMS_FEW_STREAMS = "films_few_streams";
     private static final String KEY_FILMS_PREFERRED_GB = "films_preferred_gb";
+    private static final String KEY_FILMS_STREAM_PREFS = "films_stream_prefs";
     private static final String KEY_SEARCH_FIXTURE = "search_fixture_url";
     private static final String KEY_FILMS_IMDB = "films_imdb_id";
     private static final String KEY_FILMS_CATALOG = "films_catalog_url";
@@ -837,6 +838,15 @@ public class UtubotSettings {
 
     public void setFilmsPreferredSizeGb(int gb) {
         mPrefs.edit().putInt(KEY_FILMS_PREFERRED_GB, Math.max(1, gb)).apply();
+    }
+
+    /** The stream signature per series, as a JSON object of series id to signature (kept on this TV and on the server, see {@link UtubotStreamPrefs}) */
+    public String getFilmsStreamPrefs() {
+        return mPrefs.getString(KEY_FILMS_STREAM_PREFS, "{}");
+    }
+
+    public void setFilmsStreamPrefs(String json) {
+        mPrefs.edit().putString(KEY_FILMS_STREAM_PREFS, json == null ? "{}" : json).apply();
     }
 
     /**
