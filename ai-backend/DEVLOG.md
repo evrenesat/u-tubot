@@ -1,3 +1,9 @@
+## 2026-12-05 (UTB-853 review 2: a successful put after a resolve during fetch keeps the Stremio base)
+
+- Fix (blocking review 2 of 551): a resolve made during the Stremio library fetch left the base at Stremio's old copy after a successful put, so the next `ask` sync parked a false conflict and `furthest` undid a TV rewind. `save` no longer skips a row stamped after `now_ms`; `sync` reads the base after the fetch; a library fetch error returns without `restore`.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestResolveDuringFetch` (ask: a 25 min move is pushed; furthest: a 5 min rewind is kept) and `TestFailedFetch` (no put, no base write). Probes: removing each of the three changes fails its test.
+- Not verified against a live Stremio account.
+
 ## 2026-12-05 (UTB-853: a freshly parked Stremio conflict is never pushed; replaces 549)
 
 - Fix (blocking review of 549): `reconcile` adds the ids parked by this sync's pull (`_pull_progress` returns them) to `parked` before the push targets and the base are computed. A parked id is never pushed and keeps its old base. An episode parked for a series blocks the other episodes of that title from being pushed over it.
