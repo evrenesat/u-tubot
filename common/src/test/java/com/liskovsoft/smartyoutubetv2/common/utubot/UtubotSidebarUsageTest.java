@@ -198,4 +198,33 @@ public class UtubotSidebarUsageTest {
         assertTrue(UtubotSidebarUsage.isChoice(14));
         assertFalse(UtubotSidebarUsage.isChoice(10));
     }
+
+    /** Settings and Search aren't counted as recent: with them used last, the three before them are the recent ones */
+    @Test
+    public void pinnedIdsDoNotTakeARecentSlot() {
+        UtubotSidebarUsage usage = new UtubotSidebarUsage();
+        usage.hiddenIds(ORDER, none(), 14, T0);
+        for (int id : ORDER) {
+            usage.recordUse(id, T0 - 30 * DAY);
+        }
+        usage.recordUse(HOME, T0 - 1);
+        usage.recordUse(SHORTS, T0 - 2);
+        usage.recordUse(SUBS, T0 - 3);
+        usage.recordUse(SETTINGS, T0);
+
+        Set<Integer> hidden = usage.hiddenIds(ORDER, set(SETTINGS), 14, T0 + 100 * DAY);
+
+        assertFalse(hidden.contains(HOME));
+        assertFalse(hidden.contains(SHORTS));
+        assertFalse(hidden.contains(SUBS));
+        assertTrue(hidden.contains(HISTORY));
+        assertFalse(hidden.contains(SETTINGS));
+    }
+
+    @Test
+    public void expansionItemsAreTheMoreAndLessIds() {
+        assertTrue(UtubotSidebarUsage.isExpansionItem(UtubotSidebarUsage.MORE_ID));
+        assertTrue(UtubotSidebarUsage.isExpansionItem(UtubotSidebarUsage.LESS_ID));
+        assertFalse(UtubotSidebarUsage.isExpansionItem(HOME));
+    }
 }

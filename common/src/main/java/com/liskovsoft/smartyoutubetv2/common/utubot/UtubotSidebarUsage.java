@@ -77,7 +77,7 @@ public final class UtubotSidebarUsage {
 
     /**
      * The sections hidden by use. Protected ones are never hidden: the pinned ids (Search, Settings, the section open and the one
-     * focused) and the most recently used sections, at least MIN_RECENT_VISIBLE of them.
+     * focused) and the most recently used sections, at least MIN_RECENT_VISIBLE of them. The pinned ids don't count as recent.
      *
      * @param sectionIds the enabled sections in sidebar order
      * @param protectedIds the ids never hidden
@@ -95,7 +95,14 @@ public final class UtubotSidebarUsage {
         }
 
         Set<Integer> kept = new HashSet<>(protectedIds);
-        List<Integer> byRecency = new ArrayList<>(sectionIds);
+        List<Integer> byRecency = new ArrayList<>();
+
+        for (int id : sectionIds) {
+            if (!protectedIds.contains(id)) { // pinned ones (Search, Settings) never take one of the recent slots
+                byRecency.add(id);
+            }
+        }
+
         Collections.sort(byRecency, new Comparator<Integer>() {
             @Override
             public int compare(Integer a, Integer b) {
@@ -136,6 +143,10 @@ public final class UtubotSidebarUsage {
         }
 
         return result;
+    }
+
+    public static boolean isExpansionItem(int sectionId) {
+        return sectionId == MORE_ID || sectionId == LESS_ID;
     }
 
     public static boolean isChoice(int days) {

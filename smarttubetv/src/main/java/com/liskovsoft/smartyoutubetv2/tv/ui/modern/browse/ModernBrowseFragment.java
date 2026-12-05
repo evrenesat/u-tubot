@@ -480,8 +480,8 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
 
     @Override
     public void onSectionClicked(int sectionId) {
-        if (sectionId == UtubotSidebarUsage.MORE_ID || sectionId == UtubotSidebarUsage.LESS_ID) {
-            mPresenter.toggleSidebarExpansion(); // the hidden sections show, or go back to hidden (UTB-859)
+        if (UtubotSidebarUsage.isExpansionItem(sectionId)) {
+            mPresenter.toggleSidebarExpansion(); // OK only: the hidden sections show, or go back to hidden (UTB-859)
             return;
         }
 
@@ -507,6 +507,11 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
     @Override
     public void onAccountLongClicked() {
         AccountSettingsPresenter.instance(getContext()).show();
+    }
+
+    @Override
+    public void onFocusLeft() {
+        mPresenter.collapseSidebar(); // leaving the rail collapses the hidden sections again (UTB-859)
     }
 
     @Override

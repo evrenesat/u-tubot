@@ -3,7 +3,10 @@
 - The TV rail hides enabled sections not used for the setting's days (`ui.sidebarHideAfterDays`: Off, 7, 14, 30, 60; 14 by default; synced). Usage is per device in `utubot_sidebar_usage` (`UtubotSidebarUsageStore`), not synced. Search, Settings, the open section and the focused one are never hidden; at least three most recent sections stay visible.
 - A More item (last visible row, only while something is hidden) expands in place and turns into Less. Selecting it, Back, or leaving the rail toggles or collapses it (`BrowsePresenter.toggleSidebarExpansion`, `collapseSidebar`; `ModernBrowseFragment`).
 - Settings > Main UI > Sidebar: "Hide unused sidebar items" picks the days and "Show all items again (reset usage)" clears the usage.
-- Tests: `UtubotSidebarUsageTest`, `UtubotSidebarUsageStoreTest`, `MainUIDataTest.sidebarHideAfterDaysIsPersisted`, `SidebarServiceTest.defaultSidebarEntriesAreUnchanged`. Not yet: the 2 s dwell and 30 s start rule (usage counts on each focus the rail reports), emulator screenshots, the happy-path step for the rail.
+- Review fixes: the index of a section counts the rail as shown (hidden sections left out while collapsed, More or Less last), so a section opened from elsewhere is in the list and selected instead of clamping to More. More and Less toggle on OK only, the rebuild keeps the focus. Leaving the rail collapses the hidden sections (`ModernNavRail.Listener.onFocusLeft`).
+- Usage counts by dwell (`UtubotSidebarDwell`): a focus counts after 2 s resting on it, the section selected at start after 30 s. A focus that moves on before counts nothing. Settings and Search never take one of the three recent slots.
+- Tests: `UtubotSidebarUsageTest`, `UtubotSidebarDwellTest` (fake clock), `UtubotSidebarUsageStoreTest`, `BrowsePresenterSidebarTest` (the reviewer's reproducer, the rail with the feature Off equal to the old list, focus and OK rules), `MainUIDataTest.sidebarHideAfterDaysIsPersisted`, `SidebarServiceTest.defaultSidebarEntriesAreUnchanged`.
+- Not yet: emulator screenshots for the PR body, the happy-path step for the rail.
 
 ## 2026-12-05 (phone: the injected file starts on a signal, the microphone is restored, no false passes, UTB-810)
 

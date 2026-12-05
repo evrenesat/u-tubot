@@ -84,6 +84,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedOpen;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSectionError;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarDwell;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarExpansion;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsage;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsageStore;
@@ -152,6 +153,17 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private BrowseSection mCurrentSection;
     /** The More item's state: expanded shows the sections hidden by use (UTB-859) */
     private final UtubotSidebarExpansion mSidebarExpansion = new UtubotSidebarExpansion();
+    private final UtubotSidebarDwell mSidebarDwell = new UtubotSidebarDwell();
+    private final Runnable mSidebarUseCheck = () -> {
+        int usedId = mSidebarDwell.due(System.currentTimeMillis());
+
+        if (usedId != -1) {
+            UtubotSidebarUsageStore.instance(getContext()).recordUse(usedId, System.currentTimeMillis());
+        }
+    };
+    /** The sections hidden by use in the rail as last built: findSectionIndex counts the rail, not the sections */
+    private Set<Integer> mHiddenSectionIds = new HashSet<>();
+    private boolean mStartDwellPending;
     private int mFocusedSectionId = -1;
     /** The Films section's add-on catalog rows loaded so far, in Stremio's order (see UtubotFilmsCatalogRows) */
     /** One worker for the Films rows' heavy part (JSON parse, library mapping), so rows reach the main thread in the order they were asked for */
@@ -267,6 +279,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         // Move default focus
         int selectedSectionIndex = findSectionIndex(mCurrentSection != null ? mCurrentSection.getId() : mBootstrapSectionId);
         mBootstrapSectionId = -1;
+        mStartDwellPending = true; // the section selected by itself counts after the start dwell (see scheduleSidebarUse)
         getView().selectSection(selectedSectionIndex != -1 ? selectedSectionIndex : mBootSectionIndex, true);
     }
 
@@ -597,6 +610,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         mBootSectionIndex = index;
 
         Set<Integer> hidden = findHiddenSectionIds();
+        mHiddenSectionIds = hidden;
         List<BrowseSection> entries = new ArrayList<>();
 
         for (BrowseSection section : mSections) { // contains sections and pinned items!
@@ -782,6 +796,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         super.onViewDestroyed();
         disposeActions();
         saveSelectedItems();
+        Utils.removeCallbacks(mSidebarUseCheck);
     }
 
     @Override
@@ -1148,16 +1163,15 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
     @Override
     public void onSectionFocused(int sectionId) {
-        if (sectionId == UtubotSidebarUsage.MORE_ID || sectionId == UtubotSidebarUsage.LESS_ID) {
-            toggleSidebarExpansion();
-            return;
+        if (UtubotSidebarUsage.isExpansionItem(sectionId)) {
+            return; // More and Less toggle on OK only (see toggleSidebarExpansion), never on focus
         }
 
         saveSelectedItems(); // save previous state
         mCurrentSection = findSectionById(sectionId);
         mCurrentVideo = null; // fast scroll through the sections (fix empty selected item)
         mFocusedSectionId = sectionId;
-        recordSidebarUse(sectionId);
+        scheduleSidebarUse(sectionId);
 
         // Opening the Inbox marks the caller's results read: the state is on the server, shared across the user's clients,
         // so the new-results badge clears here and on the phone and the extension (see updateInboxBadge)
@@ -1197,14 +1211,16 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     }
 
     /**
-     * Opening a section counts as use (UTB-859): it stays visible until it's unused for the whole period again
+     * A reported focus starts the dwell clock (UTB-859): the section counts as used once the focus has rested on it for 2 s, or
+     * 30 s for the section that is selected by itself at start. Moving on before that counts nothing.
      */
-    private void recordSidebarUse(int sectionId) {
-        if (sectionId == UtubotSidebarUsage.MORE_ID || sectionId == UtubotSidebarUsage.LESS_ID) {
-            return;
-        }
+    private void scheduleSidebarUse(int sectionId) {
+        long dwellMs = mStartDwellPending ? UtubotSidebarDwell.START_DWELL_MS : UtubotSidebarDwell.FOCUS_DWELL_MS;
+        mStartDwellPending = false;
+        long delayMs = mSidebarDwell.focused(sectionId, System.currentTimeMillis(), dwellMs);
 
-        UtubotSidebarUsageStore.instance(getContext()).recordUse(sectionId, System.currentTimeMillis());
+        Utils.removeCallbacks(mSidebarUseCheck);
+        Utils.postDelayed(mSidebarUseCheck, delayMs);
     }
 
     @Override
@@ -2985,11 +3001,18 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         }
 
         for (BrowseSection section : mSections) {
-            if (section.isEnabled()) {
+            if (section.isEnabled() && (mSidebarExpansion.isExpanded() || !mHiddenSectionIds.contains(section.getId()))) {
                 sectionIndex++;
                 if (section.getId() == sectionId) {
                     return sectionIndex;
                 }
+            }
+        }
+
+        if (!mHiddenSectionIds.isEmpty()) {
+            sectionIndex++;
+            if (sectionId == (mSidebarExpansion.isExpanded() ? UtubotSidebarUsage.LESS_ID : UtubotSidebarUsage.MORE_ID)) {
+                return sectionIndex;
             }
         }
 
@@ -3115,6 +3138,12 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         if (getView() == null) {
             mBootstrapSectionId = sectionId;
             return;
+        }
+
+        if (findSectionById(sectionId) != null && mHiddenSectionIds.contains(sectionId)) {
+            // Opened from elsewhere: it joins the visible list (protected as the focused one) until the rail reports it (UTB-859)
+            mFocusedSectionId = sectionId;
+            updateSections();
         }
 
         int sectionIndex = findSectionIndex(sectionId);
