@@ -339,3 +339,60 @@ export function dismissHeld(list, id) {
 export function isHeld(reply) {
   return Boolean(reply && reply.held === true);
 }
+
+// Input the page ignored (a held reason from the server, or the page's own voice): a notice that stays NOTICE_MS, never silence.
+export const NOTICE_MS = 6_000;
+export const OWN_VOICE_MS = 120_000;
+export const BLANK_NOTICE = NO_WORDS_NOTICE;
+const IGNORED_REASON = {
+  filler: "sounds like background noise",
+  "judge-unclear": "not a question",
+  short: "not a question",
+  empty: "empty",
+  wake: "empty",
+  "own-voice": "my own voice",
+};
+
+export function ignoredNotice(text, code) {
+  return `Heard "${String(text || "").trim()}" and ignored it (${IGNORED_REASON[code] || "not a question"})`;
+}
+
+export function normalizeSpeech(text) {
+  return String(text || "").toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+export const OWN_VOICE_MIN_WORDS = 3;
+export const OWN_VOICE_SHARE = 0.8;
+
+function wordsOf(text) {
+  return normalizeSpeech(text).split(" ").filter(Boolean);
+}
+
+// The longest run of words that appear in order (not necessarily next to each other) in both lists.
+function inOrderCount(a, b) {
+  let prev = new Array(b.length + 1).fill(0);
+  for (const x of a) {
+    const row = [0];
+    for (let j = 0; j < b.length; j += 1) row.push(x === b[j] ? prev[j] + 1 : Math.max(prev[j + 1], row[j]));
+    prev = row;
+  }
+  return prev[b.length];
+}
+
+// The page's own spoken answer, heard back as a turn: at least 3 words, and at least 80% of them appear in order in what it
+// said, within 120 s of the speech starting. Whole words only; a shorter turn is never the page's own voice.
+export function isOwnVoice(heard, spoken, now) {
+  if (!spoken || now - spoken.at > OWN_VOICE_MS) return false;
+  const words = wordsOf(heard);
+  if (words.length < OWN_VOICE_MIN_WORDS) return false;
+  return inOrderCount(words, wordsOf(spoken.text)) >= OWN_VOICE_SHARE * words.length;
+}
+
+// What the page does with a question before it asks: "blank" (nothing sent, the chip says so), "own-voice" (the page's own
+// answer heard back: nothing sent), or "send". Only a chip asks for the default question, and it sends that text.
+export function turnCheck(text, { fromVoice = false, defaultQuestion = false, force = false, spoken = null, now = 0 } = {}) {
+  const value = String(text || "").trim();
+  if (!value && !defaultQuestion) return { action: "blank", reason: "empty" };
+  if (!force && fromVoice && isOwnVoice(value, spoken, now)) return { action: "ignored", reason: "own-voice" };
+  return { action: "send", reason: null };
+}

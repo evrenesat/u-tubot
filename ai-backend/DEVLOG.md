@@ -1,10 +1,44 @@
 ## 2026-12-05 (spoken answer levels rebased on main, UTB-828: replaces PR 499)
 
-- `origin/main` merged into the spoken answer levels branch (UTB-761). Conflicts in `research.py`, the phone page's `logic.js` and `main.js` and `tests/js/phone.test.mjs`, resolved keeping both sides.
+- `origin/main` merged into the spoken answer levels branch (UTB-761), up to PR 539. Conflicts in `research.py`, the phone page's `logic.js` and `main.js`, `tests/js/phone.test.mjs` and this DEVLOG, resolved keeping both sides.
 - The two spoken-level implementations meet: main's setting from the shell (`spokenDetail`, `askBody`, `speaksAnswers`, the bridge's `setSpokenDetail`, PR 520) and this branch's per-question level (`spokenDetailFor`, the cue in the question, kept per turn as `hear`). The page speaks an answer only when its own level is not `off`; the old `speaksAnswers(app.spokenDetail)` guard in `speakAnswer` is gone, its one call site checks the turn.
 - The page's "Hear" select (this branch, UTB-761) is dropped: PR 520 shipped the same Off/Short/Medium/Full selector in the phone's Settings and pushes the level to the page, so two controls for one setting would fight (the shell overwrites the page on load and on change). The dead `.hear` rule is removed from `phone.css`; the contract says who chooses the level now.
-- Works with the merged phone code: the level rides in `askBody` with the recorder's onset fields, a held card ("Ask anyway") re-sends with its own level, and the "Heard: ..." / "I didn't catch any words" notices are untouched by it.
-- Tests: `uv run pytest -q` (2834 passed), `node --test tests/js/*.mjs` (143 passed), `uv run ruff check`, `uv run ruff format --check`, `:app:testDebugUnitTest` (288 passed) and `:app:assembleDebug`.
+- Works with the merged phone code: the level rides in `askBody` with the recorder's onset fields, a held card ("Ask anyway") re-sends with its own level, and the notices of PR 520 and PR 539 ("Heard: ...", the ignored-input reasons, "I didn't catch any words") are untouched by it. An ignored turn asks nothing, so it has no level to read.
+- Tests: `tests/js/spoken-level.test.mjs` runs the real `main.js` (the level goes with every question, `off` reads nothing, a cue reads it anyway, an unknown level is medium). `uv run pytest -q` (2838 passed), `node --test tests/js/*.mjs` (163 passed), `uv run ruff check`, `uv run ruff format --check`, `:app:testDebugUnitTest` (288 passed) and `:app:assembleDebug`.
+
+## 2026-12-05 (UTB-822: Ask anyway sends the source voice; replay records the spoken text)
+
+- Bug: "Ask anyway" on an own-voice echo sent `source: "text"` (`askAnyway` passed `fromVoice=false`). It now sends a voice turn with `force: true`, and `turnCheck` skips the own-voice check when `force` is set, so the text is not ignored a second time.
+- The Conversation view (`renderSession`) draws the held cards too, so an ignored echo there has its "Ask anyway" button, as the notice promises. `holdQuestion` redraws that view.
+- "Listen to the answer" records `app.spoken` once its audio really starts (`playSpeech`), so an echo of the replay is caught.
+- Tests: `tests/js/askanyway.test.mjs` runs the real `main.js` with a stubbed DOM and backend (click sends source voice and force, not ignored twice; the Conversation view card; the Listen replay echo). All three fail on the old code.
+- Replaces 534, 530, 523 and 521.
+
+## 2026-12-05 (UTB-812: Ask anyway on the answer view for an ignored own voice)
+
+- Bug: the held card was drawn only on the home view, so an own-voice echo during an answer showed the toast and no button. `main.js` now draws the held cards on the home, answer and document views (`heldSection`), and `holdQuestion` redraws those views.
+- Tests: `tests/js/ignored.test.mjs` (answer-view echo has Ask anyway, click sends the question with `source: "voice"`, `force: true`; the main view and the source of the sections).
+- Replaces 530, 523 and 521.
+
+## 2026-12-05 (UTB-802: own-voice echo matches whole words, only when audio played)
+
+- Own voice (`logic.js` `isOwnVoice`): at least 3 words, at least 80% of them in order in the spoken text (whole words, token sequences), within 120 s. Shorter turns are never own voice, so "Is he?", "who is he", "is Tom", "is her" after a long answer are sent.
+- Own-voice turns keep an "Ask anyway" card in both the answer view and the watch view (`heldAsk` in `watchalong.js`).
+- `app.spoken` is recorded only when audio starts playing (`recordSpoken` in `main.js`); a silent answer (spoken answers off) records nothing. Watch-along speech is recorded too (`spoken` callback of `createWatchAlong`).
+- Tests: `tests/js/ignored.test.mjs` (probes, echo with Ask anyway path, short turns, whole words, nothing spoken), `tests/js/watchalong.test.mjs` (watch-along speech recorded).
+- Replaces 523 (merged the acknowledgement branch with `origin/main`; DEVLOG keeps both entries).
+
+## 2026-12-04 (UTB-786: ignored input is acknowledged, a blank question is never "What am I seeing?")
+
+- Server: a blank or whitespace research question answers `400 {"error":"no question"}` before the intent gate, unless `default_question: true`.
+  The page sends that flag only for the "What am I seeing?" chip.
+- Page: ignored input shows a 6 s notice `Heard "<text>" and ignored it (<reason>)`, reasons from the gate's codes plus `my own voice` (echo of the
+  last answer). A blank voice or typed turn shows `I didn't catch any words` and sends nothing. Watch along shows the same notice for held asks.
+- One notice mechanism (replaces 521's chip, UTB-790): the page toast `showNotice`, with `NOTICE_MS` (6 s) from `logic.js`. The PR 520 notices
+  (`heardNotice`, `NO_WORDS_NOTICE`, `askBody`) use it too, so an ignored input or a blank turn shows one message, never two.
+- Tests: `tests/test_research.py` and `tests/test_intent.py` (blank refused, flag accepted, blank voice creates nothing),
+  `tests/js/ignored.test.mjs` (reason text, blank turn, own-voice echo, notice lifetime).
+- Contract: "Acknowledged input and blank questions (addendum, 2026-12-04, UTB-786)".
 
 ## 2026-12-05 (UTB-794: watch progress shared across TVs, server half)
 
@@ -63,6 +97,7 @@
   call, counters), `tests/js/held.test.mjs` and a watch-along page test (card, no `speak`, force re-send). Eval: `scripts/eval_intent.py`
   (opt-in, calls the fast tier, prints precision and recall on the fixture; not run in CI).
 - `tests/test_wa_ask_warm.py`: the failing-model case asks a clear question now ("Anything?" is held by the gate).
+
 ## 2026-12-02 (UTB-757: browser headers to the film host, and the reason a frame was refused)
 
 - Root cause: the film host (behind Cloudflare) answered 403 to every request without a browser User-Agent, so `FilmSeekProxy` got 403 and ffmpeg 404 within 0.1 s. The proxy now sends browser headers (`browser_headers.py`: the User-Agent shared with research, `Accept: */*`, `Accept-Language`) plus the ffmpeg `Range` on every hop. The TV's headers and cookies are never forwarded.

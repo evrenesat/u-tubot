@@ -229,10 +229,21 @@ def test_the_mode_comes_from_the_toggle_or_a_speed_cue(question, mode, expected)
     assert detect_mode(question, mode) == expected
 
 
-async def test_an_empty_question_asks_what_am_i_seeing_and_a_bad_mode_is_refused(env, world):
-    accepted = await ask(env, "  ")
+async def test_a_blank_question_is_refused_unless_the_default_is_asked_for(env, world):
+    for blank in ["", "  ", "\n\t"]:
+        res = await env.client.post("/v1/me/research", json={"question": blank, "mode": "auto"})
+        assert res.status_code == 400 and res.json() == {"error": "no question"}
+    assert env.svc.db.one("SELECT COUNT(*) AS n FROM research_tasks")["n"] == 0
+    accepted = await ask(env, "  ", default_question=True)
     view = await finished(env, accepted["id"])
     assert view["question"] == research.DEFAULT_QUESTION and accepted["mode"] == "accurate"
+    refused = await env.client.post(
+        "/v1/me/research", json={"question": "", "default_question": False}
+    )
+    assert refused.status_code == 400
+
+
+async def test_a_bad_mode_is_refused(env, world):
     bad = await env.client.post("/v1/me/research", json={"question": "q", "mode": "turbo"})
     assert bad.status_code == 400
     env.cfg.research.question_max_chars = 5
