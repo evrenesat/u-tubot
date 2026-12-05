@@ -167,18 +167,33 @@ public final class UtubotProgressConflicts {
         mPrefs.edit().remove(id).apply();
     }
 
-    /** The position a title plays from while its conflict waits: the furthest of the two, so no progress is lost */
-    public static long furthestMs(@Nullable Conflict conflict) {
-        return conflict == null ? 0 : furthest(conflict.mine, conflict.theirs).positionMs;
-    }
-
-    /** The further position (a finished one counts as the further): the larger position, the newer write on a tie */
+    /**
+     * The further position: a finished title counts as the further (a watched mark is stored as position 1 of 1, so it must not lose to
+     * a position), then the larger position, then the newer write on a tie.
+     */
     public static Entry furthest(Entry mine, Entry theirs) {
+        if (mine.isWatched() != theirs.isWatched()) {
+            return mine.isWatched() ? mine : theirs;
+        }
+
         if (mine.positionMs != theirs.positionMs) {
             return mine.positionMs > theirs.positionMs ? mine : theirs;
         }
 
         return mine.updatedAt >= theirs.updatedAt ? mine : theirs;
+    }
+
+    /**
+     * Whether a write of this TV has passed a conflict: it is watched, or it is at least as far as both parked positions while neither
+     * parked side is watched. Such a conflict is over: the furthest row is what the server keeps.
+     */
+    public static boolean passes(Entry write, Conflict conflict) {
+        if (write.isWatched()) {
+            return true;
+        }
+
+        return !conflict.mine.isWatched() && !conflict.theirs.isWatched()
+                && write.positionMs >= Math.max(conflict.mine.positionMs, conflict.theirs.positionMs);
     }
 
     /**

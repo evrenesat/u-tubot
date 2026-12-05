@@ -219,7 +219,7 @@ public final class UtubotFilmProgressSync {
             }
 
             if (!refused) {
-                List<String> passed = passedConflicts(store, batch, parked);
+                List<String> passed = passedConflicts(store, batch);
                 changed |= parkConflicts(store, parked, batch);
                 changed |= dropPassedConflicts(store, source, passed);
             }
@@ -242,26 +242,17 @@ public final class UtubotFilmProgressSync {
     }
 
     /**
-     * The pending conflicts whose two parked positions this TV's accepted write has passed: the conflict is over, the server keeps the
-     * furthest row and the parked pair is dropped. A write the server parked again is not one of them.
+     * The pending conflicts this TV's sent write has passed: the write is at least as far as both parked positions, so the conflict is over
+     * and the furthest row is kept. The server may park the write again (its base is still the one the conflict was parked from); the
+     * furthest resolve then takes the larger of the parked write, the parked row and the current row, so the position is not lost.
      */
-    private static List<String> passedConflicts(UtubotFilmsProgress store, List<Entry> batch, @Nullable List<UtubotProgressConflicts.Conflict> parked) {
+    private static List<String> passedConflicts(UtubotFilmsProgress store, List<Entry> batch) {
         List<String> ids = new ArrayList<>();
 
         for (Entry entry : batch) {
             UtubotProgressConflicts.Conflict conflict = store.conflicts().get(entry.id);
 
-            if (conflict == null || entry.positionMs < Math.max(conflict.mine.positionMs, conflict.theirs.positionMs)) {
-                continue;
-            }
-
-            boolean parkedAgain = false;
-
-            for (UtubotProgressConflicts.Conflict again : parked == null ? Collections.<UtubotProgressConflicts.Conflict>emptyList() : parked) {
-                parkedAgain |= again.id.equals(entry.id);
-            }
-
-            if (!parkedAgain) {
+            if (conflict != null && UtubotProgressConflicts.passes(entry, conflict)) {
                 ids.add(entry.id);
             }
         }
