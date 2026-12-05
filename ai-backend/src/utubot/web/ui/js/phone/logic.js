@@ -375,6 +375,11 @@ export function normalizeSpeech(text) {
 
 export const OWN_VOICE_MIN_WORDS = 4;
 export const OWN_VOICE_SHARE = 0.8;
+export const OWN_VOICE_WINDOW = 1.5;
+const QUESTION_WORDS = new Set([
+  "what", "who", "whom", "whose", "where", "when", "why", "how", "which", "is", "are", "was", "were", "do", "does", "did",
+  "can", "could", "will", "would", "should", "shall", "may", "might", "have", "has", "had",
+]);
 // The speaking rate the echo window is estimated from, and the tail added after the estimated end of the speech.
 export const SPEECH_WORDS_PER_MIN = 160;
 export const OWN_VOICE_TAIL_MS = 15_000;
@@ -399,20 +404,26 @@ export function ownVoiceWindowMs(text) {
   return Math.ceil((wordsOf(text).length / SPEECH_WORDS_PER_MIN) * 60_000) + OWN_VOICE_TAIL_MS;
 }
 
-// The page's own spoken answer, heard back as a turn: at least 4 words, and at least 80% of them appear in order in a
-// nearby stretch of what it said (a window of at most 2 x the heard words + 3), while the speech and its tail last
-// (`ownVoiceWindowMs`, counted from when the audio started). Whole words only.
+// The page's own spoken answer, heard back as a turn: at least 4 words, the heard words in order, and at least 80% of
+// them inside a nearby window of 1.5 x the heard words of what it said, while the speech and its tail last
+// (`ownVoiceWindowMs`, counted from when the audio started). Whole words only. A question (ends with "?" or starts with a
+// question word) is own voice only when every word matches.
 export function isOwnVoice(heard, spoken, now) {
   if (!spoken || now - spoken.at > ownVoiceWindowMs(spoken.text)) return false;
   const words = wordsOf(heard);
   if (words.length < OWN_VOICE_MIN_WORDS) return false;
   const said = wordsOf(spoken.text);
-  const need = OWN_VOICE_SHARE * words.length;
-  const span = 2 * words.length + 3;
+  const question = isQuestion(heard);
+  const need = question ? words.length : OWN_VOICE_SHARE * words.length;
+  const span = Math.ceil(OWN_VOICE_WINDOW * words.length);
   for (let start = 0; start < Math.max(1, said.length); start += 1) {
     if (inOrderCount(words, said.slice(start, start + span)) >= need) return true;
   }
   return false;
+}
+
+function isQuestion(text) {
+  return /\?\s*$/.test(String(text || "").trim()) || QUESTION_WORDS.has(wordsOf(text)[0]);
 }
 
 // What the page does with a question before it asks: "blank" (nothing sent, the chip says so), "own-voice" (the page's own

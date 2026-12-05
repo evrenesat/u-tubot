@@ -147,6 +147,37 @@ test("after a long answer, questions that only share a few common words are sent
   assert.deepEqual(turnCheck("can you see the opera", { fromVoice: true, spoken, now: minute }), { action: "send", reason: null });
 });
 
+const SYDNEY = "The harbour bridge opened in 1932 and it carries eight lanes of road, two rail tracks, a cycle path and a footpath "
+  + "across the water. From the old quay you can see the white sails of the Opera House on the far shore, and at dusk the "
+  + "arch lights up in steel grey and gold. It was built by a team of engineers from Sydney and London, and the steel came "
+  + "from the north of England. Its deck rises above the ferries that cross the harbour every few minutes, and the tram "
+  + "lines run beside the road towards the city centre. Workers repainted the arch many times since the opening, and the "
+  + "bridge is now a landmark for the whole region. Visitors climb the pylons for a view of the bay, the harbour and the "
+  + "city skyline. Ferries leave from the quay every ten minutes during the day, and on weekends the walkway fills with "
+  + "visitors and street musicians until late.";
+
+test("a question about the scene is sent even when the spoken answer names the same thing", () => {
+  const minute = 60_000;
+  const spoken = { text: SYDNEY, at: 0 };
+  assert.ok(SYDNEY.length >= 850 && SYDNEY.length <= 900, String(SYDNEY.length));
+  assert.equal(isOwnVoice("can you see the opera", spoken, minute), false);
+  assert.deepEqual(turnCheck("can you see the opera", { fromVoice: true, spoken, now: minute }), { action: "send", reason: null });
+  assert.equal(isOwnVoice("you can see the white sails of the opera house", spoken, minute), true);
+  assert.equal(isOwnVoice("who built the bridge?", spoken, minute), false);
+  assert.equal(isOwnVoice("the harbour bridge opened in 1932", spoken, minute), true);
+});
+
+test("a question ending with a question mark is own voice only when every word matches, in order", () => {
+  const spoken = { text: "The film is about a lighthouse keeper and his dog.", at: 0 };
+  assert.equal(isOwnVoice("the film is about a lighthouse keeper?", spoken, 1000), true);
+  assert.equal(isOwnVoice("the film is about a lighthouse?", spoken, 1000), true);
+  assert.equal(isOwnVoice("the film is about a dog?", spoken, 1000), false);
+  assert.equal(isOwnVoice("the film is about a lighthouse keeper", spoken, 1000), true);
+  assert.equal(isOwnVoice("is the film about a lighthouse keeper", spoken, 1000), false);
+  assert.equal(isOwnVoice("is a film about lighthouse keeper?", spoken, 1000), false);
+  assert.equal(isOwnVoice("the film about lighthouse keeper", spoken, 1000), true);
+});
+
 test("a real echo of a stretch of a long answer is ignored, wherever in the answer it is read", () => {
   const minute = 60_000;
   const text = longAnswer(900);
