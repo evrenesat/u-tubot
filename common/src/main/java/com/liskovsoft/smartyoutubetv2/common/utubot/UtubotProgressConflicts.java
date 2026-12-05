@@ -31,6 +31,9 @@ public final class UtubotProgressConflicts {
     public static final String CHOICE_MINE = "mine";
     public static final String CHOICE_THEIRS = "theirs";
 
+    /** The small mark on a Continue watching card whose title has an unanswered conflict */
+    public static final String BADGE = "\u25CF";
+
     private static final String KEY_MINE = "mine";
     private static final String KEY_THEIRS = "theirs";
     private static final String KEY_CREATED = "created";
