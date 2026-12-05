@@ -575,3 +575,9 @@
 - A resolve moves the base to the resolved state, so the next sync pushes the choice to Stremio instead of parking it again.
 - Tests: `tests/test_stremio_progress_conflicts.py` (base equals both sides, no base, sequential, both changed in each mode, small gap / short position, resolve then sync, a Stremio error keeps the base, per-user isolation). Contract: `ai/CONTRACT.md`, "Films progress conflicts", Stremio pull paragraph.
 - Assumption: a furthest-mode winner that is the stored row is pushed to Stremio even though the row is dated now (the row is newer than Stremio's `lastWatched` by design), and a push that would write Stremio's own position back is skipped.
+
+## 2026-12-05 (UTB-879: a resolve during a failed Stremio push survives the restore)
+
+- Reviewer defect on PR 551: `sync()` read the base before the Stremio fetch, so a resolve during the fetch was undone by `restore` after a failing put (the base went back to the pre-resolve row and the same conflict was parked again).
+- `StremioBase.save` skips a row whose `seen_ms` is newer than the sync's start and returns the rows it wrote; `reconcile` reports them through `wrote`; `restore(user, saved, written_ms, wrote)` puts back only rows that are still the sync's own write (`seen_ms` and content), keeps every other row as it stands.
+- Tests: `TestRestore` in `tests/test_stremio_progress_conflicts.py` goes through `sync()` (the resolve hooks the fake Stremio's fetch, `datastorePut` returns 500, the conflict is not parked again); a failed push restores the base it had. The direct `restore` test was replaced.

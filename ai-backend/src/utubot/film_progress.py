@@ -282,37 +282,68 @@ class StremioBase:
             for row in self.db.all("SELECT * FROM film_progress_stremio_base WHERE user=?", [user])
         }
 
-    def save(self, user: str, entries: dict[str, tuple[int, int, int]], now_ms: int) -> None:
-        """Upsert ``id -> (stremio_last_watched, stremio_offset_ms, server_updated_ms)`` in one transaction."""
+    def save(
+        self, user: str, entries: dict[str, tuple[int, int, int]], now_ms: int
+    ) -> dict[str, tuple[int, int, int]]:
+        """Upsert ``id -> (stremio_last_watched, stremio_offset_ms, server_updated_ms)`` in one transaction.
+
+        A row a write changed after ``now_ms`` (a conflict resolved while the sync waited) is kept as it stands. Returns
+        the entries actually written, so the caller knows which rows are its own write.
+        """
+        written: dict[str, tuple[int, int, int]] = {}
+
         if not entries:
-            return
+            return written
 
         with self.db.transaction() as conn:
-            conn.executemany(
-                "INSERT INTO film_progress_stremio_base(user,id,stremio_last_watched,stremio_offset_ms,"
-                "server_updated_ms,seen_ms) VALUES(?,?,?,?,?,?) ON CONFLICT(user,id) DO UPDATE SET"
-                " stremio_last_watched=excluded.stremio_last_watched,"
-                " stremio_offset_ms=excluded.stremio_offset_ms,"
-                " server_updated_ms=excluded.server_updated_ms, seen_ms=excluded.seen_ms",
-                [
-                    [user, item_id, last, offset, server, now_ms]
-                    for item_id, (last, offset, server) in entries.items()
-                ],
-            )
+            for item_id, (last, offset, server) in entries.items():
+                current = conn.execute(
+                    "SELECT seen_ms FROM film_progress_stremio_base WHERE user=? AND id=?",
+                    [user, item_id],
+                ).fetchone()
 
-    def restore(self, user: str, saved: dict[str, dict[str, int]], written_ms: int) -> None:
-        """Put back the rows of ``rows(user)`` as they were (a failed push leaves the base as it was).
+                if current is not None and current["seen_ms"] > now_ms:
+                    continue
 
-        A row another write changed after the sync started (its ``seen_ms`` is neither the saved one nor the sync's own
-        ``written_ms``, e.g. a conflict resolved while the push waited) is kept as it now stands.
+                conn.execute(
+                    "INSERT INTO film_progress_stremio_base(user,id,stremio_last_watched,stremio_offset_ms,"
+                    "server_updated_ms,seen_ms) VALUES(?,?,?,?,?,?) ON CONFLICT(user,id) DO UPDATE SET"
+                    " stremio_last_watched=excluded.stremio_last_watched,"
+                    " stremio_offset_ms=excluded.stremio_offset_ms,"
+                    " server_updated_ms=excluded.server_updated_ms, seen_ms=excluded.seen_ms",
+                    [user, item_id, last, offset, server, now_ms],
+                )
+                written[item_id] = (last, offset, server)
+
+        return written
+
+    def restore(
+        self,
+        user: str,
+        saved: dict[str, dict[str, int]],
+        written_ms: int,
+        wrote: dict[str, tuple[int, int, int]],
+    ) -> None:
+        """Put back the rows as ``saved`` after a failed push, keeping every row another write changed meanwhile.
+
+        A row is the sync's own write only when its ``seen_ms`` is the sync's ``written_ms`` and its content is what
+        ``save`` wrote (``wrote``). Any other row (a conflict resolved while the push waited) stays as it now stands.
         """
-        current = self.rows(user)
-        kept: dict[str, dict[str, int]] = {}
+        final: dict[str, dict[str, int]] = {}
 
-        for item_id, row in current.items():
-            before = saved.get(item_id)
-            if row["seen_ms"] not in (before["seen_ms"] if before else None, written_ms):
-                kept[item_id] = row
+        for item_id, row in self.rows(user).items():
+            content = (
+                row["stremio_last_watched"],
+                row["stremio_offset_ms"],
+                row["server_updated_ms"],
+            )
+            ours = row["seen_ms"] == written_ms and wrote.get(item_id) == content
+
+            if not ours:
+                final[item_id] = row
+
+        for item_id, row in saved.items():
+            final.setdefault(item_id, row)
 
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM film_progress_stremio_base WHERE user=?", [user])
@@ -328,7 +359,7 @@ class StremioBase:
                         row["server_updated_ms"],
                         row["seen_ms"],
                     ]
-                    for item_id, row in {**saved, **kept}.items()
+                    for item_id, row in final.items()
                 ],
             )
 

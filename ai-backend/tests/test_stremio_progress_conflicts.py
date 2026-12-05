@@ -7,7 +7,7 @@ import pytest
 
 from tests.test_stremio import item_at
 from tests.test_stremio_progress import progress_row
-from tests.test_stremio_sync import connect, env_user
+from tests.test_stremio_sync import Datastore, connect, env_user
 from utubot import secretstore as ss
 from utubot.film_progress import FilmProgress, ProgressPrefs, StremioBase
 from utubot.stremio_sync import StremioStateSync, iso_from_ms
@@ -59,6 +59,12 @@ def set_mode(env, mode):
 
 async def sync_stremio(env, item, now=NOW):
     return await StremioStateSync(env.svc).reconcile(env_user(env), [item], now)
+
+
+def connect_store(env, items):
+    store = Datastore(items)
+    env.svc.stremio_transport = store.transport()
+    return store
 
 
 async def first_pull(env, *, offset=5 * MIN):
@@ -417,8 +423,21 @@ class TestParkedNeverPushed:
         assert all(change["state"].get("timeOffset") != 40 * MIN for change in changes)
 
 
+def failing_push(env, item, *, during_get=None):
+    """A fake Stremio: ``datastoreGet`` returns the item (after ``during_get`` ran), ``datastorePut`` answers 500."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("datastorePut"):
+            return httpx.Response(500, text="down")
+        if during_get is not None:
+            during_get()
+        return httpx.Response(200, json={"result": [item]})
+
+    env.svc.stremio_transport = httpx.MockTransport(handler)
+
+
 class TestRestore:
-    async def test_a_resolve_during_a_failed_sync_is_not_undone(self, env):
+    async def test_a_resolve_during_a_failed_push_is_not_undone(self, env):
         await first_pull(env, offset=5 * MIN)
         progress_row(
             env,
@@ -429,19 +448,41 @@ class TestRestore:
             duration=MOVIE_LEN,
             updated=T3,
         )
-        item = stremio(T2, 40 * MIN)
-        await sync_stremio(env, item)
-        saved = StremioBase(env.svc.db).rows(env_user(env))
+        await sync_stremio(env, stremio(T2, 40 * MIN))
+        assert [c["id"] for c in conflicts(env)] == [FILM]
         resolved_at = NOW + 1_000
-        FilmProgress(env.svc.db).resolve(env_user(env), FILM, "mine", resolved_at)
-        after_resolve = base(env)
-        StremioBase(env.svc.db).restore(env_user(env), saved, NOW + 2_000)
-        assert base(env) == after_resolve
-        assert after_resolve["seen_ms"] == resolved_at
 
-    async def test_a_failed_sync_still_restores_an_untouched_base(self, env):
+        def resolve_during_fetch():
+            FilmProgress(env.svc.db).resolve(env_user(env), FILM, "theirs", resolved_at)
+
+        failing_push(env, stremio(T2, 40 * MIN), during_get=resolve_during_fetch)
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW)
+        assert result.error
+        assert base(env)["seen_ms"] == resolved_at
+        assert base(env)["server_updated_ms"] == resolved_at
+        assert base(env)["stremio_last_watched"] == T2
+        assert row(env)["position_ms"] == 20 * MIN
+        assert conflicts(env) == []
+
+        store = connect_store(env, [stremio(T2, 40 * MIN)])
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW + 2_000)
+        assert not result.error and result.progress_parked == 0
+        assert conflicts(env) == []
+        assert store.puts
+
+    async def test_a_failed_push_restores_the_base_it_had(self, env):
         await first_pull(env, offset=5 * MIN)
-        saved = StremioBase(env.svc.db).rows(env_user(env))
-        StremioBase(env.svc.db).save(env_user(env), {FILM: (T3, 1, T3)}, NOW + 2_000)
-        StremioBase(env.svc.db).restore(env_user(env), saved, NOW + 2_000)
-        assert StremioBase(env.svc.db).rows(env_user(env)) == saved
+        before = base(env)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=20 * MIN,
+            duration=MOVIE_LEN,
+            updated=T3,
+        )
+        failing_push(env, stremio(T1, 5 * MIN))
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW)
+        assert result.error
+        assert base(env) == before

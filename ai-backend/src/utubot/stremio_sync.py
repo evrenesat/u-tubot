@@ -328,9 +328,16 @@ class StremioStateSync:
         return {r["title_id"]: r for r in rows}
 
     async def reconcile(
-        self, user: str, raw_items: list[Any], now_ms: int | None = None
+        self,
+        user: str,
+        raw_items: list[Any],
+        now_ms: int | None = None,
+        wrote: dict[str, tuple[int, int, int]] | None = None,
     ) -> tuple[SyncResult, list[dict]]:
-        """Pull what Stremio changed later, and return the library items to push (not yet sent)."""
+        """Pull what Stremio changed later, and return the library items to push (not yet sent).
+
+        ``wrote`` (when given) is filled with the base rows this sync wrote, for a restore after a failed push.
+        """
         now_ms = int(time.time() * MS_PER_S) if now_ms is None else now_ms
         result = SyncResult()
         ours = self._rows(user)
@@ -459,7 +466,10 @@ class StremioStateSync:
                 changes.append(item)
                 final[title_id] = item
 
-        self._save_base(user, remote, final, parked, now_ms)
+        written = self._save_base(user, remote, final, parked, now_ms)
+
+        if wrote is not None:
+            wrote.update(written)
 
         return result, changes
 
@@ -559,9 +569,10 @@ class StremioStateSync:
         final: dict[str, dict[str, Any]],
         parked: dict[str, Any],
         now_ms: int,
-    ) -> None:
+    ) -> dict[str, tuple[int, int, int]]:
         """The base of each playable id at the end of this sync: Stremio's copy as it will be after the push, and the
-        server row's ``updated_ms``. A parked id keeps its old base, so the next sync sees the same divergence again."""
+        server row's ``updated_ms``. A parked id keeps its old base, so the next sync sees the same divergence again.
+        A base row a resolve wrote after this sync started is kept. Returns the rows written."""
         rows = self.progress.rows(user)
         playables = set(rows) | set(self.base.rows(user))
 
@@ -588,7 +599,7 @@ class StremioStateSync:
             row = rows.get(playable_id)
             entries[playable_id] = (last, offset, row["updated_ms"] if row else 0)
 
-        self.base.save(user, entries, now_ms)
+        return self.base.save(user, entries, now_ms)
 
     def _progress_targets(
         self,
@@ -716,17 +727,18 @@ class StremioStateSync:
             return SyncResult(error="Connect your Stremio account first.")
 
         client = StremioClient(self.svc.cfg.films.stremio, transport=self.svc.stremio_transport)
-        saved_base = self.base.rows(user)
         written_ms = int(time.time() * MS_PER_S) if now_ms is None else now_ms
+        saved_base = self.base.rows(user)
+        wrote: dict[str, tuple[int, int, int]] = {}
 
         try:
             raw = raw_items if raw_items is not None else await client.library(auth_key)
-            result, changes = await self.reconcile(user, raw, written_ms)
+            result, changes = await self.reconcile(user, raw, written_ms, wrote)
 
             if changes:
                 await client.put_library(auth_key, changes)
         except StremioError as exc:
-            self.base.restore(user, saved_base, written_ms)
+            self.base.restore(user, saved_base, written_ms, wrote)
             result = SyncResult(error=exc.message)
 
         self.prefs.record(user, result, time.time())
