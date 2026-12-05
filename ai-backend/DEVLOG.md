@@ -6,6 +6,11 @@
 - Tests: `tests/test_film_progress.py` (validation, newest wins, clamp, feed and paging, removal and resurrection, two devices, per-user isolation, API).
 - Contract ("Films progress") updated. The TV and Stremio sync are later tasks; `stremio_sync.py` is untouched.
 
+## 2026-12-04 (UTB-788: the phone voice end-to-end test with an injected microphone file)
+
+- No backend Python changed. The phone side is in `DEVLOG-utubot.md` (same date): the debug-only `Injected file` microphone source, `phone/scripts/voice-e2e.sh`, and the contract addendum "Phone voice end-to-end test". The script reads the research tasks over the existing `GET /v1/me/research`; no route changed.
+- Checks: `uv run ruff check`, `uv run ruff format --check`, `uv run pytest -q`, `node --test tests/js/*.mjs`.
+
 ## 2026-12-04 (UTB-784: details path plays the remembered stream)
 
 - The TV's Play on a series' details page plays the stored signature's match when it is available (`UtubotStreamPrefs.preferred`), else the ranked first; the "Using your usual stream" line shows only when the remembered stream is the one that plays (`UtubotStreamPrefs.remembered`).
@@ -36,6 +41,7 @@
 
 - No backend Python changed. The phone's push-to-talk is now explicit: a recording runs until a second tap, a Cancel, the wake phrase again (last 1.5 s trimmed) or the cap; nothing ends it on silence. The page shows the green recording mic with a level ring, an mm:ss timer and "Listening. Tap to send.", "Understanding..." while transcribing, and a `draft` line for a wake recording at the cap. Empty audio shows "I didn't hear anything" and is never spoken.
 - JS test fixes in `tests/js`: `dom-stub.mjs` gains `style.setProperty` (the level ring was untestable before); `turns.test.mjs` matches the new captions ("Listening. Tap to send." / "Understanding..."), the mm:ss timer, the `draft` view and the corrected live-label DOM selector. `node --test tests/js/*.test.mjs`: 127 pass.
+
 ## 2026-12-02 (UTB-751: intent gate, held card for accidental or partial voice input)
 
 - `intentgate.py`: rules first (empty, filler and speech-engine filler, the wake phrase alone, fragments under `[intent] min_words`), then one

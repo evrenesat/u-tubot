@@ -176,7 +176,7 @@ fun SettingsScreen(
         }
         if (debuggable) {
             Text("Microphone source (debug build)", style = MaterialTheme.typography.titleMedium)
-            MicSource.entries.forEach { option ->
+            MicSource.entries.filter { it != MicSource.Injected || debuggable }.forEach { option ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = source == option, onClick = { source = option })
                     Text(option.label, style = MaterialTheme.typography.bodyLarge)

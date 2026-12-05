@@ -236,7 +236,7 @@ class VoiceService : Service() {
         session { uploadCounts(countStore, UtubotApi(server, token)) }
         val mic: FrameCapture
         try {
-            mic = FrameCapture(settings.micSource).also { capture = it }
+            mic = FrameCapture(settings.micSource, deviceMicOpener(this)).also { capture = it }
             mic.start({ frame -> if (!signalSeen && frame.any { it.toInt() != 0 }) signalSeen = true; levels.frame(frame); voice.onFrame(frame) }, { message -> VoiceHub.fail(message); shutdown() })
         } catch (e: Exception) {
             VoiceHub.fail(errorLine(e))
