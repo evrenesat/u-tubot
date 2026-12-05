@@ -1,3 +1,19 @@
+## 2026-12-05 (UTB-837: progress conflicts resolve by sequence, not by clock; replaces 542)
+
+- Fix (blocking review of 542): `film_progress.resolve` decides "a row written after the parking" by sequence (`current.seq != theirs.seq`, the parked snapshot's seq), not by `updated_ms` against `created_ms`. A fast TV clock no longer keeps its row over a parked `mine`; a slow TV's row saved after the parking is no longer overwritten.
+- The resolved row is dated `max(now, current.updated_ms + 1)`, so a replay of an older write after a resolve stays ignored.
+- Tests: `TestClockSkew` in `tests/test_film_progress_resolve.py` (fast clock and slow clock for `mine`, `theirs`, `furthest`; replay after resolve ignored).
+- Contract: the resolve sentence in "Films progress conflicts" in `ai/CONTRACT.md` says sequence and the dating rule.
+- Not verified against a live server.
+
+## 2026-12-05 (UTB-831 part A: progress conflicts on the server)
+
+- Conflict rule (`film_progress.classify_write`): a write conflicts only with a base the writer knew (`base_updated_ms` > 0), a stored change since that base, both positions >= 30 s, >= 60 s apart, no removal and not both watched. Otherwise the old newest-wins rule.
+- Setting `film_prefs.progress_conflict` (default `ask`, `furthest`, `newest`) at `GET|PUT /v1/films/prefs/progress`. In `ask` a conflict is parked in `film_progress_conflicts` and listed in the PUT reply; `furthest` stores the larger position at once.
+- `GET /v1/films/progress/conflicts` and `POST /v1/films/progress/conflicts/{id}/resolve` (`furthest`, `mine`, `theirs`; new row with device `resolved`; idempotent; `mine`/`theirs` keep a row newer than the conflict).
+- Tests: `tests/test_film_progress_classify.py` (each condition flipped alone), `tests/test_film_progress_conflicts.py` (the setting, the API), `tests/test_film_progress_resolve.py` (park, the three modes, the batch, resolve, newer-row rule, isolation).
+- Not done: the Stremio pull rule (part B) and the TV dialog.
+
 ## 2026-12-05 (UTB-830: old dismissals never override newer progress; replaces 538)
 
 - Replaces 538, 536, 528 and 533 (on top of UTB-821). No server code touched.
