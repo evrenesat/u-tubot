@@ -43,6 +43,20 @@ export function clockText(seconds) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
 }
 
+// What the TV is playing, for the page: a video, a film or episode, or any other player with a title. A menu is nothing.
+export function playingSubject(state) {
+  if (!state || state.screen === "away" || typeof state.position_s !== "number") return null;
+  if (state.screen === "film" && state.film && state.film.id) return state.film.name || state.film.id;
+  if (state.screen === "player" && state.video_id) return state.title || state.video_id;
+  if (state.title && typeof state.duration_s === "number") return state.title;
+  return null;
+}
+
+export function followingText(subject, positionS) {
+  if (!subject) return "";
+  return `Following: ${subject} at ${clockText(positionS)}`;
+}
+
 export function stateLabel(session, playing) {
   if (!session) return "Not watching";
   if (session.state === "quiet") return "Quiet";
@@ -145,7 +159,18 @@ export function reloadNotice(session) {
 }
 
 export function heardText(session) {
-  return session.heard ? session.heard.text : "";
+  if (!session.heard) return "";
+  return session.heard.line || session.heard.text || "";
+}
+
+export function rulesText(session) {
+  const persona = session.persona || {};
+  const rules = persona.rules || {};
+  const parts = [];
+  if (persona.language) parts.push("Remarks in " + persona.language);
+  if (rules.threshold) parts.push(rules.threshold);
+  if (rules.gap) parts.push(rules.gap);
+  return parts.join(" · ");
 }
 
 export function gateText(session) {

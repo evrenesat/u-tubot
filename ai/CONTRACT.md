@@ -524,8 +524,8 @@ contract is built for both. Exceptions, each with its reason:
 - The cut model choice (`models`, `model` on `POST /v1/videos/{id}/cuts` and `PUT /v1/cut-requests/{id}`): TV and phone sheet now. The extension
   has the background plumbing (`cuts.request` takes `model`, the list is parsed) but no cut request UI yet, so its Model select is a
   follow-up row in the plan's parity matrix (`cut-model`) that lands with the "Cut" tab in checkpoint 18.
-- Watch along (`/v1/me/watch`, `/v1/me/personas`): the phone page only in version 1. The persona watches YouTube through the screen state the TV
-  already sends and speaks on the phone, so the TV app needs no change and no release; the extension reaches it by opening the phone page
+- Watch along (`/v1/me/watch`, `/v1/me/personas`): the phone page only in version 1. The persona watches what the TV plays (a video, a film or episode, another
+  titled player) through the screen state the TV already sends and speaks on the phone, so the TV app needs no change and no release; the extension reaches it by opening the phone page
   in a tab, and its row `watch-along` in the plan's parity matrix is the extension side. A persona that speaks on the TV and in the
   extension's tab is a later step.
 - Screen at speech start (F1a: `onset_ago_ms`, the history resolver, `changed_ago_ms`/`sampled_ago_ms`/`speed`/`away`, the About line): phone and TV app. The extension has no TV screen to describe and no phone microphone: not applicable (row `screen-at-speech-start` in the plan's parity matrix).
@@ -2087,7 +2087,12 @@ read from the archive first and download only when the media is missing, so a vi
 
 ### Watch along (version 1, 2026-12-02, UTB-651/652)
 
-A persona watches a YouTube video with the viewer, from the screen state the TV sends (`POST /v1/device/screen`). Off until
+A persona watches what the TV plays with the viewer (a YouTube video, a film or series episode, or another player with a title), from the
+screen state the TV sends (`POST /v1/device/screen`). `ai-backend/src/utubot/playback_subject.py` `subject_of(state)` turns that state into one
+`PlaybackSubject` (`kind` video|film|other, `key`, `title`, `position_s`, `duration_s`, `paused`, `speed`, `media_id`): a `player` with a video id is
+`video:<video_id>` (unchanged), a `film` is `film:<film.id>` or `film:imdb:<tt>:<season>:<episode>` when the TV sends `imdb`, `season` and `episode`,
+any other screen with a title and a duration is `other:<16 hex of sha256(title)>`, and a menu, `away` or a screen without a position is no subject.
+The context store and the notes use `subject.context_key`; the playhead, the frame request, captions and onset all go through the subject. Off until
 `[watchalong] enabled`; `features.watchalong` of `GET /v1/me` says so, and every route below answers 404 while it is off. Plan:
 `ai/WATCH_ALONG_PLAN.md` (checkpoints 1 and 2, with checkpoint 0's cache probe built into the product).
 
@@ -2121,6 +2126,25 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
   `nothing_new`, `budget`, `busy`. A text remark has `drop_reason` `no_gap_text`; a waiting remark `late`, a held one `below_threshold`.
   Persona version changes take effect at the next tick and the view shows `persona.notice` (`Updated to vN`) for `watchalong.reload_notice_s`
   (300 s), then the page drops it.
+- **Status line (UTB-701).** `heard.line` is the 2.4 line from the cached transcript: `Hearing the video: captions (Turkish, automatic)`,
+  `Hearing the video: captions from the TV (...)` (client upload), `Listening to the video: transcribed until 12:30 (Turkish, speech to text)`,
+  and `Catching up: transcribed until 41:00, you are at 43:10. Quiet until then.` when the playhead is past the heard point. `heard.text`
+  stays the short reason text. `persona.language` is the language name; `persona.rules` {`threshold`, `gap`} are the gate's threshold and
+  gap in words (`remarks need interest 0.40 or more`, `at most one remark every 90 s of video`). The page prints both under the status line.
+  While pieces arrive the line reads from the stored piece (speech to text, its language). The view reads no database: the source of the lines
+  is kept when they load and the resolver's `transcript_requests` row once per run. Its states give `Getting the captions from the TV` (waiting
+  for the TV), `Cannot hear this video yet: <reason>. No remarks.` (unavailable) and `Could not hear this video: <reason>. Remarks pause there.` (failed).
+  The session view has `subject` {`kind`, `title`} and `note`: the note is the heard text (`heard.text`), so a picture alone never
+  produces a remark. A film or episode without captions reads `Listening to the video: no transcript` (`heard.reason` `no_transcript`);
+  another player reads `No transcript for this player`; the resolver's line replaces either once a transcript is being asked for.
+- **Film context.** A film or episode gets what the film pipeline has, in this order: its captions (`transcripts` keyed by the film id, which
+  the cut pipeline already uses), the scene analysis a Watched cut stored for that release id (read even before captions arrive), and a
+  picture: the frame request for a film carries the stream address from the TV's latest state; with no stream there is no picture and no
+  failure is counted. Every note keeps `knows_until_s`, so the spoiler rule is the same. The system prompt of a film or other subject adds
+  the guard "You may only use what you have seen up to the current position, from the notes below. Do not use your own memory of the plot,
+  cast changes or later episodes." (`prompts.SPOILER_GUARD`; not added to a YouTube video).
+  The film's `imdb`, `season` and `episode` in the screen state are accepted and used only for the episode key (`film:imdb:<tt>:<season>:<episode>`);
+  the TV does not send them yet, so an episode is keyed by its film id until it does.
 - **Remarks.** Gate (quiet, paused, cooldown, interval, nothing new, budget, busy) then one talker decision `{"interest","say","note",
   "research","fact_check"}` (one repair). It speaks when `interest >= threshold`, linear from 0.95 (talkativeness 0) to 0.35 (100), moved by
   More/Less (15 each) and by `bad`/`late` feedback. A weaker remark is stored `dropped` (shown under "Held back"). A remark is placed in a
@@ -2152,7 +2176,25 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
   remarks stop; questions always pass. A busy answer or a queue wait over `busy_queue_ms` pauses background work for `busy_pause_s`; there is
   no retry on another engine. The model client gains `stream_complete` (time to first token, queue wait, `cached_tokens`).
 - Tables (additive): `personas`, `persona_versions`, `room_sessions`, `context_items`, `prewatch_jobs`, `utterances`, `role_calls`, `alias_probes`,
-  `watch_settings`; `research_tasks` gains `no_future` and `background`.
+  `watch_settings`, `transcript_requests`; `research_tasks` gains `no_future` and `background`.
+- **Transcript resolver** (`transcript_source.py`, UTB-698). When a session meets a video without timed lines, the resolver runs once per
+  `caption_retry_s` in the background: (1) the cache, (2) while a TV plays the video, the TV's own caption upload, waited for
+  `[watchalong] client_captions_wait_s` (120) before YouTube is asked, (3) YouTube captions, one request per video and only while the metadata
+  class is healthy and the captions class is neither open nor probing (no server caption request while blocked), (4) speech to text of the audio,
+  queued at background priority with trigger `{"kind": "watchalong"}`
+  (from the media archive when the audio is kept, else downloaded). Captions without timings never count. A refused caption request
+  waits `[watchalong] transcript_retry_s` (or the TTL of the refusal); a failed speech job is retried after the same time. Each step is
+  recorded in `transcript_requests` (`video_id`, `user`, `source`, `state` `ready|transcribing|failed|unavailable`, `reason`,
+  `captions_next_at`, `next_at`); the status line reads the row's state and reason (`Getting the captions from the TV`, `Cannot hear this video
+  yet: <reason>. No remarks.`, `Could not hear this video: <reason>. Remarks pause there.`); the page shows only the status line, not the row.
+- **Pieces and coverage** (task 4 of the watch-along review). Speech to text of a video longer than `[captions] asr_part_min_s` (3600) is stored in pieces of `asr_part_s` (600) seconds; a shorter video keeps the one run that HQ captions and cuts reuse (see above)
+  in table `transcript_parts` (`video_id`, `start`, `end`, `lang`, `engine`, `model`, `segments` as `[start, end, text]` on the video's timeline, `job_id`;
+  additive). A piece is stored when it finishes; the pieces are done from the viewer's position forward (a seek sets the running job's `focus_s`),
+  then the pieces before it. The whole transcript (`transcripts`, source `asr`) is written when every piece exists, as before. A watch-along session
+  reads the stored pieces while the whole transcript has no timed lines, and the status line reads the stored piece (speech to text,
+  its language). A piece with no speech (music, silence) is stored with `speechless` = 1 and no lines, and the job goes on; an engine
+  error still fails the piece, and a failed piece is not stored.
+  A video over `asr_part_min_s` asked for HQ captions later does not reuse the pieces: the whole speech to text runs again (pieces use `want_words=False` and per-piece cache keys, so the word-timed run of the HQ captions is not made from them).
 - Configuration changes are explicit actions (the form's Save, the Switch confirmation, PUTs); no model call changes a setting.
 
 ### Feature models (admin only)
