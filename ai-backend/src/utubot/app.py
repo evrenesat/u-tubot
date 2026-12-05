@@ -165,7 +165,7 @@ from .youtube_fixtures import OfflineYoutubeFetcher
 log = logging.getLogger("utubot.app")
 # The shape of what the TV keeps on disk (verdicts, summaries): raise it only when that shape changes, never per deploy
 CACHE_SCHEMA = 1
-APK_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}\.apk$")
+APK_RE = appchannel.APK_RE
 APK_MIME = "application/vnd.android.package-archive"
 LANG_RE = LANG_CODE_RE
 TRANSLATE_OFF = TRANSLATE_OFF_VALUES
@@ -1292,6 +1292,14 @@ def create_app(
         if not path.is_file():
             raise HTTPException(404, "no update published")
         return FileResponse(path, media_type="application/json")
+
+    @app.get("/app/phone.json")
+    async def app_phone_feed():
+        """The phone's update feed; a file that fails validation is refused as if missing."""
+        feed = appchannel.load_phone_feed(cfg)
+        if feed is None:
+            raise HTTPException(404, "not found")
+        return JSONResponse(feed, headers={"Cache-Control": "no-cache"})
 
     @app.get("/app/info.json")
     async def app_info():

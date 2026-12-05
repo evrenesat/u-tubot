@@ -1099,6 +1099,9 @@ The ABI comes from the file name. The command copies the files into `app_dir`, r
 - `/app/update.json`, `/app/<file>.apk`
 - `/app/latest/<abi>.apk`: stable redirect to the newest file, for Downloader codes
 - `/app/info.json` and the Download section of `/`: version, links, checksums and your `[app] downloader_codes`
+- `/app/phone.json`: the phone's update feed (see "Phone updates" in `ai/CONTRACT.md`). Written next to the APK by the phone
+  publish tooling; served with `Cache-Control: no-cache`, and a file that fails validation (package, `versionCode`, `file`
+  name, `sha256`, `size`) answers 404 like a missing one.
 
 Publish APKs signed with the same key as the installed app. TVs compare the manifest's `versionCode` with their own (the
 `versionName` decides only when the manifest has no code).

@@ -13,7 +13,7 @@ import dev.utubot.phone.ui.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.voiceStore: DataStore<Preferences> by preferencesDataStore(name = "utubot_voice")
+internal val Context.voiceStore: DataStore<Preferences> by preferencesDataStore(name = "utubot_voice")
 
 /** The longest one recording may run (the cap of `[listen] max_record_s`); 240 s of 16 kHz mono is 7.7 MB, under the 8 MiB upload limit. */
 const val DEFAULT_MAX_RECORD_S = 240
@@ -85,6 +85,8 @@ data class VoiceSettings(
     val themeMode: ThemeMode = ThemeMode.Auto,
     val micSource: MicSource = MicSource.VoiceRecognition,
     val inputGain: Float = DEFAULT_INPUT_GAIN,
+    val autoUpdate: Boolean = true,
+    val wifiOnly: Boolean = true,
     val releaseMicForOtherApps: Boolean = false,
 ) {
     val wakeWordConfigured: Boolean get() = wakeWordEnabled
@@ -123,6 +125,8 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
     private val theme = stringPreferencesKey("theme_mode")
     private val sourceKey = stringPreferencesKey("mic_source")
     private val gain = floatPreferencesKey("input_gain")
+    private val autoUpdateKey = booleanPreferencesKey("auto_update")
+    private val wifiOnlyKey = booleanPreferencesKey("update_wifi_only")
     private val releaseMic = booleanPreferencesKey("release_mic_for_other_apps")
 
     val settings: Flow<VoiceSettings> = store.data.map { prefs ->
@@ -138,6 +142,8 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             themeMode = ThemeMode.fromParam(prefs[theme]),
             micSource = MicSource.fromParam(prefs[sourceKey], debuggable),
             inputGain = clampInputGain(prefs[gain] ?: defaults.inputGain),
+            autoUpdate = prefs[autoUpdateKey] ?: defaults.autoUpdate,
+            wifiOnly = prefs[wifiOnlyKey] ?: defaults.wifiOnly,
             releaseMicForOtherApps = prefs[releaseMic] ?: defaults.releaseMicForOtherApps,
         )
     }
@@ -167,6 +173,8 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             it[theme] = value.themeMode.param
             it[sourceKey] = value.micSource.name
             it[gain] = clampInputGain(value.inputGain)
+            it[autoUpdateKey] = value.autoUpdate
+            it[wifiOnlyKey] = value.wifiOnly
             it[releaseMic] = value.releaseMicForOtherApps
         }
     }
