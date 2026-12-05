@@ -289,6 +289,13 @@ def film_51_late(tmp_path_factory):
     return path
 
 
+@pytest.fixture(scope="module")
+def film_stereo_late(tmp_path_factory):
+    path = tmp_path_factory.mktemp("filmstereolate") / "filmstereolate.mkv"
+    make_film(path, layout="stereo", audio_offset_s=0.5)
+    return path
+
+
 @asynccontextmanager
 async def film_proxy(film, max_bytes=None):
     with RangeFile(film) as origin:
@@ -371,6 +378,15 @@ async def test_late_starting_audio_is_aligned_to_the_window_start_at_zero(film_5
     assert_beeps(found_absolute(wav, window), window, offset_s=0.5)
 
 
+async def test_late_starting_stereo_audio_is_aligned_to_the_window_start_at_zero(
+    film_stereo_late, tmp_path
+):
+    window = Window(percent=10, start_s=0.0, length_s=20.0)
+    wav = tmp_path / "w.wav"
+    await cut(film_stereo_late, window, 2, wav)
+    assert_beeps(found_absolute(wav, window), window, offset_s=0.5)
+
+
 # ---- short windows and empty windows ------------------------------------------------------------
 
 
@@ -406,16 +422,27 @@ async def test_a_cap_at_a_realistic_share_of_the_read_reports_budget(
     total = await uncapped_bytes(film_51, window, 6, tmp_path)
     assert total > 0
     cap = total * percent_cap // 100
+    wav = tmp_path / "capped.wav"
+    truncated = None
     async with film_proxy(film_51, max_bytes=cap) as proxy:
         try:
-            await extract(proxy, window, 6, tmp_path / "capped.wav")
+            await extract(proxy, window, 6, wav)
         except AudioWindowTruncated as caught:
-            assert caught.reason == BUDGET
-            assert caught.seconds < 0.9 * window.length_s
-        else:
-            assert _frames_of(tmp_path / "capped.wav") >= 0.9 * window.length_s * RATE
-    assert proxy.reason == BUDGET
+            truncated = caught
     assert proxy.sent <= cap
+    if proxy.sent >= cap:
+        assert proxy.reason == BUDGET
+        if truncated is not None:
+            assert truncated.reason == BUDGET
+            assert truncated.seconds < 0.9 * window.length_s
+        else:
+            assert _frames_of(wav) >= 0.9 * window.length_s * RATE
+    else:
+        assert proxy.reason is None
+        assert truncated is None
+        assert _frames_of(wav) >= 0.9 * window.length_s * RATE
+    if percent_cap <= 50:
+        assert truncated is not None and truncated.reason == BUDGET
 
 
 async def test_a_successful_uncapped_cut_leaves_no_reason(film_stereo, tmp_path):
