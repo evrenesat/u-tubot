@@ -636,4 +636,106 @@ public class UtubotFilmProgressSyncTest {
         context.getSharedPreferences("utubot_films_dismissed", Context.MODE_PRIVATE).edit().putLong("tt0000009", 700).commit();
         assertNull("the migration runs once", new UtubotFilmsProgress(context).get("tt0000009"));
     }
+
+    private void dismiss(Context context, String id, long at) {
+        context.getSharedPreferences("utubot_films_dismissed", Context.MODE_PRIVATE).edit().putLong(id, at).commit();
+    }
+
+    @Test
+    public void anOldDismissalIsNotSentWhenTheSeriesWasWatchedAgainAfterIt() throws IOException {
+        Context context = tv("m-");
+        clear("m-");
+        dismiss(context, "tt0903747", 500);
+        context.getSharedPreferences("utubot_films_progress", Context.MODE_PRIVATE).edit()
+                .putString("tt0903747:3:7", "{\"type\":\"series\",\"titleId\":\"tt0903747\",\"name\":\"Show\",\"poster\":\"\","
+                        + "\"season\":3,\"episode\":7,\"position\":2400000,\"duration\":2700000,\"updated\":900,\"removed\":false}")
+                .commit();
+        UtubotFilmsProgress store = new UtubotFilmsProgress(context);
+        FakeServer server = new FakeServer();
+
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        assertTrue("the old removal is not sent", server.deleted.isEmpty());
+        assertEquals(1, store.continueRow(NOW).size());
+        assertFalse(store.get("tt0903747") != null && store.get("tt0903747").removed);
+    }
+
+    @Test
+    public void anOldDismissalIsNotSentWhenAnotherTvHasANewerPosition() throws IOException {
+        Context context = tv("m-");
+        clear("m-");
+        dismiss(context, FILM, 500);
+        UtubotFilmsProgress store = new UtubotFilmsProgress(context);
+        FakeServer server = new FakeServer();
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 40 * MINUTE, 100 * MINUTE, 900, "Den", false, 4));
+        server.seq = 4;
+
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        assertTrue("the old removal is not sent", server.deleted.isEmpty());
+        assertFalse(server.find(FILM).removed);
+        assertEquals(40 * MINUTE, server.find(FILM).positionMs);
+        assertEquals(40 * MINUTE, store.get(FILM).positionMs);
+        assertEquals(1, store.continueRow(NOW).size());
+    }
+
+    @Test
+    public void anOldDismissalWithNothingNewerIsSentAndTheTitleStaysHidden() throws IOException {
+        Context context = tv("m-");
+        clear("m-");
+        dismiss(context, FILM, 500);
+        UtubotFilmsProgress store = new UtubotFilmsProgress(context);
+        FakeServer server = new FakeServer();
+
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        assertEquals(Collections.singletonList(FILM), server.deleted);
+        assertTrue(server.find(FILM).removed);
+        assertTrue(store.continueRow(NOW).isEmpty());
+        assertTrue(store.pending().isEmpty());
+    }
+
+    @Test
+    public void anOrdinaryRemovalInTheSameRoundIsSentWithoutWaitingForTheCheck() throws IOException {
+        Context context = tv("m-");
+        clear("m-");
+        dismiss(context, FILM, 500);
+        UtubotFilmsProgress store = new UtubotFilmsProgress(context);
+        store.save("tt0068646", "movie", "tt0068646", "Godfather", "", 0, 0, 10 * MINUTE, 170 * MINUTE, 600);
+        store.clearPending(Collections.singletonList("tt0068646"), 600);
+        FakeServer server = new FakeServer();
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 40 * MINUTE, 100 * MINUTE, 900, "Den", false, 4));
+        server.seq = 4;
+        store.removeFromContinue("tt0068646", 700);
+
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        assertEquals(Collections.singletonList("tt0068646"), server.deleted);
+        assertTrue(server.find("tt0068646").removed);
+    }
+
+    @Test
+    public void aMigratedRemovalIsFlaggedOnlyUntilItIsSent() throws IOException {
+        Context context = tv("m-");
+        clear("m-");
+        dismiss(context, FILM, 500);
+        UtubotFilmsProgress store = new UtubotFilmsProgress(context);
+
+        assertTrue(store.isMigrated(FILM));
+        store.removeFromContinue(FILM, 800);
+        assertFalse("an ordinary removal is not flagged", store.isMigrated(FILM));
+    }
+
+    @Test
+    public void aShortRemovalAtExactlyTheResumeFloorIsQueued() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 30_000, 100 * MINUTE, 100);
+        store.clearPending(Collections.singletonList(FILM), 100);
+
+        store.removeFromContinue(FILM, 200);
+
+        assertEquals("the entry at 30 s gets its own removal", 1, store.pending().size());
+        assertEquals(FILM, store.pending().get(0).id);
+        assertTrue(store.get(FILM).removed);
+    }
 }

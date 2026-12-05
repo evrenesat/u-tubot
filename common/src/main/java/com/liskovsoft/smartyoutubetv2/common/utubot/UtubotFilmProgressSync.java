@@ -137,6 +137,27 @@ public final class UtubotFilmProgressSync {
 
     private static boolean round(UtubotFilmsProgress store, Source source, String deviceName) throws IOException {
         List<Entry> pending = store.pending();
+        List<Entry> migrated = new ArrayList<>();
+        boolean changed = false;
+
+        for (Entry entry : pending) {
+            if (entry.removed && store.isMigrated(entry.id)) {
+                migrated.add(entry);
+            }
+        }
+
+        if (!migrated.isEmpty()) {
+            changed |= pull(store, source);
+
+            for (Entry removal : migrated) {
+                if (store.newerThan(removal.id, removal.updatedAt)) {
+                    store.clearPending(Collections.singletonList(removal.id), Long.MAX_VALUE);
+                }
+            }
+
+            pending = store.pending();
+        }
+
         List<Entry> writes = new ArrayList<>();
         List<Entry> removals = new ArrayList<>();
 
@@ -179,6 +200,13 @@ public final class UtubotFilmProgressSync {
             store.clearPending(Collections.singletonList(removal.id), removal.updatedAt);
         }
 
+        changed |= pull(store, source);
+
+        return changed;
+    }
+
+    /** Takes the server's change feed after the stored cursor, page by page, and merges it */
+    private static boolean pull(UtubotFilmsProgress store, Source source) throws IOException {
         boolean changed = false;
         long since = store.seq();
 

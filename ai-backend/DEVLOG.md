@@ -1,3 +1,12 @@
+## 2026-12-05 (UTB-830: old dismissals never override newer progress; replaces 538)
+
+- Replaces 538, 536, 528 and 533 (on top of UTB-821). No server code touched.
+- Migration: `UtubotFilmsProgress.migrateDismissals` skips a title when any stored entry of it, episodes included, is newer than the old removal (`newerThan`), as before for a finished mark. Migrated removals are flagged in the queue (`isMigrated`).
+- Round: before a flagged removal is sent, `UtubotFilmProgressSync` pulls the feed once (`pull`, shared with the normal pull) and drops the removal when the merged store holds anything newer for the title or its episodes. The DELETE is dated by the server now, so sending a stale removal would hide newer progress (series watched again, another TV's 40:00). Ordinary removals are not flagged and are sent at once.
+- `removeFromContinue` takes an entry at exactly `MIN_RESUME_MS` (`>=`).
+- Tests: `UtubotFilmProgressSyncTest` (series watched again, another TV's newer 40:00, old removal with nothing newer is sent and stays hidden, ordinary removal in the same round sent, flag only while migrated, 30 s removal). The fake server dates DELETE like the backend.
+- Not verified on a device or against a live server.
+
 ## 2026-12-05 (UTB-821: watch progress TV fixes on the UTB-816 pull request: send floor, old dismissals, Stremio rows, device label)
 
 - Replaces 536, 528 and 533 (the TV half of watch progress, on top of UTB-816). No server code touched.

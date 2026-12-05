@@ -96,6 +96,7 @@ public class UtubotFilmsProgress {
     private static final String KEY_PENDING = "pending";
     private static final String KEY_SEQ = "seq";
     private static final String KEY_DISMISSALS_MIGRATED = "dismissals_migrated";
+    private static final String KEY_MIGRATED = "migrated";
 
     private final SharedPreferences mPrefs;
     /** The episode list of each series the viewer opened, so the row can name the next episode without the network */
@@ -133,16 +134,34 @@ public class UtubotFilmsProgress {
             long at = (Long) old.getValue();
             Entry own = get(old.getKey());
 
-            if (own != null && (own.isWatched() || own.updatedAt > at)) {
+            if ((own != null && own.isWatched()) || newerThan(old.getKey(), at)) {
                 continue;
             }
 
             write(new Entry(old.getKey(), own == null ? "" : own.type, old.getKey(), own == null ? "" : own.name,
-                    own == null ? "" : own.poster, 0, 0, 0, own == null ? 0 : own.durationMs, at, "", true, 0));
+                    own == null ? "" : own.poster, 0, 0, 0, own == null ? 0 : own.durationMs, at, "", true, 0), true);
         }
 
         mDismissed.edit().clear().apply();
         mSync.edit().putBoolean(KEY_DISMISSALS_MIGRATED, true).apply();
+    }
+
+    /** Whether any stored entry of the title, its episodes included, was changed after {@code at} */
+    boolean newerThan(String titleId, long at) {
+        for (Entry entry : allEntries()) {
+            if (titleId.equals(entry.titleId) && entry.updatedAt > at) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether a queued removal came from the migration of the old dismissals */
+    boolean isMigrated(String id) {
+        synchronized (LOCK) {
+            return migratedIds().contains(id);
+        }
     }
 
     /** The episode's name this TV kept, "" when it has none */
@@ -261,7 +280,7 @@ public class UtubotFilmsProgress {
         List<Entry> unfinished = new ArrayList<>();
 
         for (Entry entry : allEntries()) {
-            if (titleId.equals(entry.titleId) && !entry.removed && !entry.isWatched() && entry.positionMs > MIN_RESUME_MS) {
+            if (titleId.equals(entry.titleId) && !entry.removed && !entry.isWatched() && entry.positionMs >= MIN_RESUME_MS) {
                 unfinished.add(entry);
             }
         }
@@ -303,6 +322,11 @@ public class UtubotFilmsProgress {
 
     /** Stores an entry and queues its id for the server. Used by local changes only; {@link #merge} does not queue. */
     private void write(Entry entry) {
+        write(entry, false);
+    }
+
+    /** As {@link #write(Entry)}; a migrated removal is flagged so the sync checks the server before it is sent */
+    private void write(Entry entry, boolean migrated) {
         try {
             mPrefs.edit().putString(entry.id, toJson(entry).toString()).apply();
         } catch (JSONException e) {
@@ -313,6 +337,12 @@ public class UtubotFilmsProgress {
             Set<String> pending = pendingIds();
             pending.add(entry.id);
             saveIds(pending);
+
+            Set<String> flagged = migratedIds();
+
+            if (migrated ? flagged.add(entry.id) : flagged.remove(entry.id)) {
+                saveMigratedIds(flagged);
+            }
         }
     }
 
@@ -363,18 +393,25 @@ public class UtubotFilmsProgress {
     public void clearPending(Collection<String> ids, long upToUpdatedAt) {
         synchronized (LOCK) {
             Set<String> pending = pendingIds();
+            Set<String> flagged = migratedIds();
             boolean changed = false;
+            boolean flaggedChanged = false;
 
             for (String id : ids) {
                 Entry entry = get(id);
 
                 if (entry == null || entry.updatedAt <= upToUpdatedAt) {
                     changed |= pending.remove(id);
+                    flaggedChanged |= flagged.remove(id);
                 }
             }
 
             if (changed) {
                 saveIds(pending);
+            }
+
+            if (flaggedChanged) {
+                saveMigratedIds(flagged);
             }
         }
     }
@@ -410,6 +447,31 @@ public class UtubotFilmsProgress {
 
     private void saveIds(Set<String> ids) {
         mSync.edit().putString(KEY_PENDING, new JSONArray(new ArrayList<>(ids)).toString()).apply();
+    }
+
+    private Set<String> migratedIds() {
+        Set<String> ids = new LinkedHashSet<>();
+        String text = mSync.getString(KEY_MIGRATED, null);
+
+        if (text == null) {
+            return ids;
+        }
+
+        try {
+            JSONArray array = new JSONArray(text);
+
+            for (int i = 0; i < array.length(); i++) {
+                ids.add(array.getString(i));
+            }
+        } catch (JSONException e) {
+            ids.clear();
+        }
+
+        return ids;
+    }
+
+    private void saveMigratedIds(Set<String> ids) {
+        mSync.edit().putString(KEY_MIGRATED, new JSONArray(new ArrayList<>(ids)).toString()).apply();
     }
 
     private static JSONObject toJson(Entry entry) throws JSONException {
