@@ -229,6 +229,32 @@ def test_the_mode_comes_from_the_toggle_or_a_speed_cue(question, mode, expected)
     assert detect_mode(question, mode) == expected
 
 
+@pytest.mark.parametrize(
+    ("question", "mode", "setting", "expected_mode", "expected_question"),
+    [
+        ("who is this, briefly", "auto", "medium", "quick", "who is this"),
+        ("briefly, who is this", "auto", "medium", "quick", "who is this"),
+        ("quickly, who is this", "auto", "off", "quick", "who is this"),
+        ("who is this, in short", "auto", "full", "accurate", "who is this"),
+        ("so, in detail, who is this", "auto", "off", "accurate", "so, in detail, who is this"),
+        ("who is this, briefly", "accurate", "medium", "accurate", "who is this"),
+        ("who is this, in detail", "auto", "short", "accurate", "who is this"),
+        ("who is this", "quick", "full", "quick", "who is this"),
+    ],
+)
+async def test_a_speed_cue_selects_quick_through_submit(
+    env, world, question, mode, setting, expected_mode, expected_question
+):
+    accepted = await ask(env, question, mode=mode, spoken_detail=setting)
+    assert accepted["mode"] == expected_mode
+    view = await finished(env, accepted["id"])
+    assert view["mode"] == expected_mode
+    row = env.svc.db.one(
+        "SELECT question, mode FROM research_tasks WHERE id=?", [int(accepted["id"])]
+    )
+    assert row["mode"] == expected_mode and row["question"] == expected_question
+
+
 async def test_a_blank_question_is_refused_unless_the_default_is_asked_for(env, world):
     for blank in ["", "  ", "\n\t"]:
         res = await env.client.post("/v1/me/research", json={"question": blank, "mode": "auto"})

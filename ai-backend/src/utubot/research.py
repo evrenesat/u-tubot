@@ -1173,8 +1173,10 @@ class ResearchService:
             raise ResearchRefused(429, MAX_ACTIVE_ERROR)
         cleaned = clean_question(question)
         looped = is_asr_loop(question)
-        detail, text, _spoken_cue = spoken.resolve_spoken(cleaned, spoken_detail, rc)
-        resolved, text, reason = resolve_mode(text, mode)
+        # the mode is read from the question as asked, before a spoken cue is taken out ("quickly" is both)
+        detail, _spoken_text, _spoken_cue = spoken.resolve_spoken(cleaned, spoken_detail, rc)
+        resolved, mode_text, reason = resolve_mode(cleaned, mode)
+        _detail, text, _spoken_cue = spoken.resolve_spoken(mode_text, detail, rc)
         text = text or DEFAULT_QUESTION
         latest = self.screens.latest(user, device)
         state = (latest or {}).get("state") or {}
