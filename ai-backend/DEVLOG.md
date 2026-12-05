@@ -1,3 +1,10 @@
+## 2026-12-05 (UTB-926: progress conflict retry must not overwrite unsent progress, round 5 on PR 557, in place)
+
+- Round order: the batch's writes and removals go out before the due automatic resolves are retried (`UtubotFilmProgressSync.round`). The retry compares the row as it was sent (snapshot taken when the batch is built), so a save made during the batch is kept.
+- `takeResolved` keeps an unsent local row (queued, and a removal or further than the reply by `furthest`) and only sets the base; an older reply never replaces it, whatever the dialog answer.
+- Tests (TV, `UtubotFilmProgressSyncTest`, 62 pass): a write and a watched mark between a failed resolve and its retry; a save during the batch send; the unsent row with Furthest, This TV and Other. Six of them fail on the previous code. The 30 s clock-ahead test is renamed (it said seventeen seconds).
+- Server: `film_progress.py` is changed in the PR (`furthest` watched-first ranking), not only the TV; the tests of progress and conflicts pass (132).
+
 ## 2026-12-05 (UTB-905: progress conflicts round 3 on PR 557, in place; TV clock ahead)
 
 - Both TV resolve paths (automatic `dropPassedConflicts` and the dialog's `UtubotProgressConflictDialog.resolve`) set the base from the reply and take the reply row through `UtubotFilmsProgress.takeResolved`, unless the row changed after the request (snapshot compare). No TV-clock comparison: a TV clock ahead of the server no longer keeps the old row or reopens the conflict.
