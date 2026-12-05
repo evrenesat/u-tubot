@@ -223,6 +223,17 @@ public final class UtubotFilmPlay {
         }
 
         UtubotFilmsProgress.Entry entry = progress.get(progressId);
-        return entry == null ? 0 : entry.resumeMs();
+
+        if (entry == null) {
+            return 0;
+        }
+
+        UtubotProgressConflicts.Conflict conflict = progress.conflicts().get(progressId);
+
+        if (conflict != null) {
+            return UtubotProgressConflicts.furthest(entry, UtubotProgressConflicts.furthest(conflict.mine, conflict.theirs)).resumeMs();
+        }
+
+        return entry.resumeMs();
     }
 }

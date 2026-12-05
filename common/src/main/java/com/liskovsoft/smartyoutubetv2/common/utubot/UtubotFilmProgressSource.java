@@ -16,12 +16,31 @@ public final class UtubotFilmProgressSource implements UtubotFilmProgressSync.So
     }
 
     @Override
-    public void put(List<Entry> items) throws IOException {
+    public List<UtubotProgressConflicts.Conflict> put(List<Entry> items) throws IOException {
         try {
-            mClient.putProgress(items);
+            return mClient.putProgress(items);
         } catch (HttpException e) {
             throw refusal(e);
         }
+    }
+
+    @Override
+    public List<UtubotProgressConflicts.Conflict> conflicts() throws IOException {
+        return mClient.progressConflicts();
+    }
+
+    @Override
+    public Entry resolve(String id, String choice) throws IOException {
+        try {
+            return mClient.resolveProgressConflict(id, choice);
+        } catch (HttpException e) {
+            throw refusal(e);
+        }
+    }
+
+    @Override
+    public String conflictMode() throws IOException {
+        return mClient.progressConflictMode();
     }
 
     @Override
