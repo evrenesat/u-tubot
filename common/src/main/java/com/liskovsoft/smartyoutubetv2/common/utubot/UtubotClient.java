@@ -431,7 +431,7 @@ public class UtubotClient {
                 .post(json(conflictChoice(choice))), PROGRESS_TIMEOUT_MS);
 
         try {
-            return progressItem(new JSONObject(reply));
+            return progressItem(new JSONObject(reply).getJSONObject("item"));
         } catch (JSONException e) {
             throw new IOException("The resolve answer is not readable");
         }

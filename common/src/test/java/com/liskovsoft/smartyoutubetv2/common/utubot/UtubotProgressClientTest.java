@@ -53,6 +53,12 @@ public class UtubotProgressClientTest {
                 return new TinyHttpServer.Response(mPutCode, "{\"error\":\"bad item " + FILM + "\"}");
             }
 
+            if ("POST".equals(request.method) && request.path.endsWith("/resolve")) {
+                return new TinyHttpServer.Response(200, "{\"ok\":true,\"seq\":9,\"item\":{\"id\":\"" + FILM + "\",\"title_id\":\"" + FILM
+                        + "\",\"type\":\"movie\",\"name\":\"Heat\",\"poster\":\"\",\"season\":0,\"episode\":0,\"position_ms\":900000,"
+                        + "\"duration_ms\":6000000,\"updated_ms\":800,\"device\":\"resolved\",\"watched\":false,\"removed\":false,\"seq\":9}}");
+            }
+
             if ("GET".equals(request.method)) {
                 return new TinyHttpServer.Response(200, "{\"seq\":7,\"more\":false,\"items\":[{\"id\":\"" + FILM + "\",\"title_id\":\"" + FILM
                         + "\",\"type\":\"movie\",\"name\":\"Heat\",\"poster\":\"\",\"season\":0,\"episode\":0,\"position_ms\":600000,"
@@ -164,6 +170,19 @@ public class UtubotProgressClientTest {
         assertEquals("DELETE", mMethod.get());
         assertEquals("/v1/films/progress/" + FILM, mPath.get());
         assertEquals("Bearer " + TOKEN, mAuth.get());
+    }
+
+    @Test
+    public void resolveReadsTheStoredRowFromTheItemOfTheServersReply() throws Exception {
+        Entry stored = new UtubotClient(base(), TOKEN).resolveProgressConflict(FILM, "furthest");
+
+        assertEquals("POST", mMethod.get());
+        assertEquals("/v1/films/progress/conflicts/" + FILM + "/resolve", mPath.get());
+        assertEquals("{\"choice\":\"furthest\"}", mBody.get());
+        assertEquals(FILM, stored.id);
+        assertEquals(900_000, stored.positionMs);
+        assertEquals(800, stored.updatedAt);
+        assertEquals(9, stored.seq);
     }
 
     @Test
