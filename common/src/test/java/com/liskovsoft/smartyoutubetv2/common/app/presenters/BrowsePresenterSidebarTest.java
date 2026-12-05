@@ -5,11 +5,13 @@ import android.app.Activity;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.BrowseSection;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.base.BasePresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.errors.ErrorFragmentData;
-import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
+
 import com.liskovsoft.smartyoutubetv2.common.app.views.BrowseView;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs;
 import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
@@ -17,12 +19,12 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBrowseCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptionStore;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCutNotices;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotDiskCache;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLaterSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsage;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsageStore;
 
@@ -191,6 +193,32 @@ public class BrowsePresenterSidebarTest {
         assertFalse(mView.rail.contains(MediaGroup.TYPE_HISTORY));
     }
 
+    /** The reviewer's cold start: Films was asked for before the screen existed (no view yet), and it must open, not Home */
+    @Test
+    public void aRequestedStartSectionIsNeverHidden() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        UtubotSidebarUsageStore.instance(mView).recordUse(UtubotFilmsSection.ID, NOW - 90 * DAY);
+        setPresenterView(null);
+        mPresenter.selectSection(UtubotFilmsSection.ID);
+        setPresenterView(mView);
+        mView.rail.clear();
+        mPresenter.onViewInitialized();
+
+        assertTrue(mView.rail.contains(UtubotFilmsSection.ID));
+        assertEquals(UtubotFilmsSection.ID, railEntry(mView.selected));
+    }
+
+    /** The section the viewer configured to boot to is never hidden, however unused */
+    @Test
+    public void theConfiguredBootSectionIsNeverHidden() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        UtubotSidebarUsageStore.instance(mView).recordUse(MediaGroup.TYPE_HISTORY, NOW - 90 * DAY);
+        SidebarService.instance(mView).setBootSectionId(MediaGroup.TYPE_HISTORY);
+        mPresenter.updateSections();
+
+        assertTrue(mView.rail.contains(MediaGroup.TYPE_HISTORY));
+    }
+
     /** Every section was last used at the given time, Home and the first ones last of all, so the lists are easy to predict */
     private void useAllSectionsSince(long lastUsedMs) throws Exception {
         UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
@@ -217,6 +245,12 @@ public class BrowsePresenterSidebarTest {
         assertEquals(0, mView.clearCalls);
         assertEquals(0, mView.selectCalls);
         assertTrue(mView.rail.contains(UtubotLaterSection.ID));
+    }
+
+    private void setPresenterView(BrowseView view) throws Exception {
+        Field field = BasePresenter.class.getDeclaredField("mView");
+        field.setAccessible(true);
+        field.set(mPresenter, new java.lang.ref.WeakReference<>(view));
     }
 
     private int railEntry(int index) {

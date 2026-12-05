@@ -39,6 +39,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.provide
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.interfaces.SectionPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.interfaces.VideoGroupPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.GroupReferences;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
 import com.liskovsoft.smartyoutubetv2.common.app.views.BrowseView;
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
 import com.liskovsoft.smartyoutubetv2.common.misc.BrowseProcessorManager;
@@ -698,6 +699,15 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         if (mFocusedSectionId != -1) {
             protectedIds.add(mFocusedSectionId);
+        }
+
+        if (mBootstrapSectionId != -1) {
+            protectedIds.add(mBootstrapSectionId); // the section requested before the screen was shown (selectSection)
+        }
+
+        int bootSectionId = getSidebarService().getBootSectionId();
+        if (bootSectionId != SidebarService.BOOT_SECTION_FIRST) {
+            protectedIds.add(bootSectionId); // the configured boot section always opens
         }
 
         return UtubotSidebarUsageStore.instance(getContext()).hiddenIds(sectionIds, protectedIds, hideAfterDays,
