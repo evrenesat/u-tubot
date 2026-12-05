@@ -243,3 +243,69 @@ async def _settle(env) -> None:
         if task is None or task.done():
             return
         await asyncio.sleep(0.01)
+
+
+OTHER = "bcdefghijkl"
+FILM = {"id": "f1a2b3c4d5", "title": "A film", "stream_url": "https://films.example.com/a.mkv"}
+
+
+async def _tick_until_fresh(stage, **tv) -> None:
+    stage.clock.advance(5)
+    await stage.tv(**tv)
+    await stage.wa.tick_all()
+    await asyncio.sleep(0)
+
+
+async def test_a_switch_to_another_video_cancels_the_old_transcript_request(
+    env, stage, monkeypatch
+):
+    gate = asyncio.Event()
+    calls: list[str] = []
+    real = env.svc.watchalong.deps.sources.ensure
+
+    async def slow_for_the_first(video_id, user, tv_playing=False):
+        calls.append(video_id)
+        if video_id == VIDEO:
+            await gate.wait()
+        return await real(video_id, user, tv_playing=tv_playing)
+
+    monkeypatch.setattr(env.svc.watchalong.deps.sources, "ensure", slow_for_the_first)
+    env.fetcher.text = None
+    await stage.tv(video=VIDEO, position=0)
+    await stage.start(depth="listen", strategy="live")
+    await _tick_until_fresh(stage, video=VIDEO, position=10)
+    old = stage.session()._resolve_task
+    assert calls == [VIDEO] and old is not None and not old.done()
+    await _tick_until_fresh(stage, video=OTHER, position=0, title="Other")
+    await _tick_until_fresh(stage, video=OTHER, position=10, title="Other")
+    assert old.done() and old.cancelled()
+    assert stage.session().video_id == OTHER
+    assert calls == [VIDEO, OTHER]
+    gate.set()
+
+
+async def test_an_old_video_result_does_not_reach_a_film_after_a_switch(env, stage, monkeypatch):
+    gate = asyncio.Event()
+    real = env.svc.watchalong.deps.sources.ensure
+
+    async def slow_for_the_video(video_id, user, tv_playing=False):
+        if video_id == VIDEO:
+            await gate.wait()
+            raise RuntimeError("late failure")
+        return await real(video_id, user, tv_playing=tv_playing)
+
+    monkeypatch.setattr(env.svc.watchalong.deps.sources, "ensure", slow_for_the_video)
+    env.fetcher.text = None
+    await stage.tv(video=VIDEO, position=0)
+    await stage.start(depth="listen", strategy="live")
+    await _tick_until_fresh(stage, video=VIDEO, position=10)
+    await _tick_until_fresh(stage, position=0, film=FILM, duration=2700)
+    await _tick_until_fresh(stage, position=30, film=FILM, duration=2700)
+    gate.set()
+    await asyncio.sleep(0.05)
+    session = stage.session()
+    assert session.subject_kind == "film"
+    assert session.transcript_row == {}
+    view = (await env.client.get("/v1/me/watch")).json()["session"]
+    assert "Cannot hear this video yet" not in view["heard"]["text"]
+    assert "Could not hear this video" not in view["heard"]["text"]

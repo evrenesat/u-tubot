@@ -394,6 +394,9 @@ class WatchSession:
 
     def _new_subject(self, ph: Playhead) -> None:
         subject = ph.subject
+        self._cancel(self._resolve_task)
+        self._resolve_task = None
+        self._resolve_at = -math.inf
         self.subject_key = subject.context_key
         self.video_id = subject.media_id or ""
         self.subject_kind = subject.kind
@@ -588,10 +591,14 @@ class WatchSession:
         if now < self._resolve_at or self._resolving():
             return
         self._resolve_at = now + self.wa.caption_retry_s
-        self._resolve_task = self._spawn(self._resolve(self.video_id), kind="transcript")
+        self._resolve_task = self._spawn(
+            self._resolve(self.video_id, self.subject_key), kind="transcript"
+        )
 
-    async def _resolve(self, video_id: str) -> None:
+    async def _resolve(self, video_id: str, subject: str) -> None:
         resolution = await self.d.sources.ensure(video_id, self.user, tv_playing=self.have_tv)
+        if subject != self.subject_key:
+            return
         self.transcript_row = {
             **self.d.sources.row(video_id),
             "state": resolution.state,
