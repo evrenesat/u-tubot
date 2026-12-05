@@ -8,9 +8,12 @@ import time
 import uuid
 from typing import Any
 
+from ..captions.parts import PartStore
 from ..config import Config
 from ..db import Database
 from ..feature import median_p90
+from ..transcribe import Transcription
+from ..transcript_source import TranscriptSources
 from .budget import Budget
 from .context import ContextStore
 from .deps import Deps
@@ -57,6 +60,7 @@ class WatchAlongService:
         frames,
         transcripts,
         research,
+        transcription: Transcription,
         clock=time.time,
     ):
         self.cfg, self.db, self.auth = cfg, db, auth
@@ -87,6 +91,10 @@ class WatchAlongService:
             screens=screens,
             frames=frames,
             transcripts=transcripts,
+            sources=TranscriptSources(cfg, db, transcripts, transcription, clock),
+            jobs_focus=transcription.jobs.set_focus,
+            jobs_active=transcription.jobs.transcript_active,
+            parts=PartStore(db),
             research=research,
             changed=self.changed,
             clock=clock,

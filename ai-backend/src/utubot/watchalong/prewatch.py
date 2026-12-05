@@ -304,6 +304,7 @@ class PreWatch:
         failures = 0
         self._save(sub, depth, state=STATE_RUNNING, stage=STAGE_CAPTIONS, error=None)
         while session.alive and session.subject_key == sub and session.strategy_used == "prewatch":
+            self.load_scenes(session)
             segments = session.segments()
             if not segments:
                 self._save(
@@ -318,7 +319,6 @@ class PreWatch:
             total = max(segments[-1][1], session.duration_s or 0.0)
             self.load_captions(session, segments)
             self._save(sub, depth, stage=STAGE_SCENES)
-            self.load_scenes(session)
             todo_all = chunks_of(total, wa.digest_chunk_s)
             done = [
                 c for c in todo_all if self.d.ctx.has(sub, KIND_DIGEST, c.start_s, SOURCE_PREWATCH)
