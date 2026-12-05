@@ -40,3 +40,34 @@ test("a voice echo of the page's own answer is ignored, a real question is not",
 test("the notice stays six seconds", () => {
   assert.equal(NOTICE_MS, 6000);
 });
+
+test("the four probe questions after a long answer are real questions, not own voice", () => {
+  const spoken = { text: "This hero is Tom Hanks... who is herding sheep", at: 1000 };
+  for (const q of ["Is he?", "who is he", "is Tom", "is her"]) {
+    assert.equal(isOwnVoice(q, spoken, 5000), false, q);
+    assert.deepEqual(turnCheck(q, { fromVoice: true, spoken, now: 5000 }), { action: "send", reason: null }, q);
+  }
+});
+
+test("a real echo of the spoken answer, 3 or more words, is own voice and keeps the Ask anyway path", () => {
+  const spoken = { text: "This hero is Tom Hanks... who is herding sheep", at: 1000 };
+  assert.equal(isOwnVoice("this hero is Tom Hanks", spoken, 5000), true);
+  assert.equal(isOwnVoice("hero is tom hanks", spoken, 5000), true);
+  assert.equal(isOwnVoice("Tom Hanks who is herding", spoken, 5000), true);
+  assert.deepEqual(turnCheck("this hero is Tom Hanks", { fromVoice: true, spoken, now: 5000 }), { action: "ignored", reason: "own-voice" });
+});
+
+test("a turn shorter than 3 words is never own voice, even when every word is in the answer", () => {
+  const spoken = { text: "Tom Hanks is herding sheep", at: 1000 };
+  for (const q of ["Tom Hanks", "herding sheep", "sheep", "is Tom"]) assert.equal(isOwnVoice(q, spoken, 5000), false, q);
+});
+
+test("whole words only: a word inside another word does not count", () => {
+  const spoken = { text: "The lighthouse keeper waits", at: 1000 };
+  assert.equal(isOwnVoice("light house keep", spoken, 5000), false);
+  assert.equal(isOwnVoice("the light keeper waits", spoken, 5000), false);
+});
+
+test("nothing spoken means nothing is own voice", () => {
+  assert.equal(isOwnVoice("this hero is Tom Hanks", null, 5000), false);
+});

@@ -341,11 +341,31 @@ export function normalizeSpeech(text) {
   return String(text || "").toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, " ").replace(/\s+/g, " ").trim();
 }
 
-// The page's own spoken answer, heard back as a turn: the words are inside what it said, recently.
+export const OWN_VOICE_MIN_WORDS = 3;
+export const OWN_VOICE_SHARE = 0.8;
+
+function wordsOf(text) {
+  return normalizeSpeech(text).split(" ").filter(Boolean);
+}
+
+// The longest run of words that appear in order (not necessarily next to each other) in both lists.
+function inOrderCount(a, b) {
+  let prev = new Array(b.length + 1).fill(0);
+  for (const x of a) {
+    const row = [0];
+    for (let j = 0; j < b.length; j += 1) row.push(x === b[j] ? prev[j] + 1 : Math.max(prev[j + 1], row[j]));
+    prev = row;
+  }
+  return prev[b.length];
+}
+
+// The page's own spoken answer, heard back as a turn: at least 3 words, and at least 80% of them appear in order in what it
+// said, within 120 s of the speech starting. Whole words only; a shorter turn is never the page's own voice.
 export function isOwnVoice(heard, spoken, now) {
   if (!spoken || now - spoken.at > OWN_VOICE_MS) return false;
-  const words = normalizeSpeech(heard);
-  return words.split(" ").length >= 2 && normalizeSpeech(spoken.text).includes(words);
+  const words = wordsOf(heard);
+  if (words.length < OWN_VOICE_MIN_WORDS) return false;
+  return inOrderCount(words, wordsOf(spoken.text)) >= OWN_VOICE_SHARE * words.length;
 }
 
 // What the page does with a question before it asks: "blank" (nothing sent, the chip says so), "own-voice" (the page's own

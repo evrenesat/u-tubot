@@ -61,7 +61,7 @@ function bar(share, thin) {
 
 // `canPlay` says whether the phone may make a sound now (false while the user records or waits for the transcript).
 // `voiceControls` gives the page's mic (the same turn logic as the ask bar); the ask bar is hidden in this view.
-export function createWatchAlong({ getTv, toast, notice = toast, back, changed, canPlay = () => true, voiceControls = () => null }) {
+export function createWatchAlong({ getTv, toast, notice = toast, back, changed, spoken = () => {}, canPlay = () => true, voiceControls = () => null }) {
   const state = {
     entered: false,
     enabled: false,
@@ -256,6 +256,7 @@ export function createWatchAlong({ getTv, toast, notice = toast, back, changed, 
     if (!next) return;
     if (next.plan === "native") {
       speak(next.text);
+      spoken(next.text);
       playing = null;
       playNext();
       return;
@@ -267,6 +268,7 @@ export function createWatchAlong({ getTv, toast, notice = toast, back, changed, 
     audio.play().then(
       () => {
         state.soundBlocked = false;
+        spoken(next.text);
       },
       (err) => {
         playback.end("watch");
@@ -828,6 +830,7 @@ export function createWatchAlong({ getTv, toast, notice = toast, back, changed, 
       }
     },
     ask: (text, onset) => sendAsk(text, onset),
+    heldAsk: holdAsk,
     // The shell lowers the remark audio while it listens for a barge-in; 1 restores it.
     setDuck(level) {
       duck = level;

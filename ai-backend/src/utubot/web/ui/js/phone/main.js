@@ -58,7 +58,7 @@ const onsets = createOnsetTracker();
 const followUp = createFollowUp();
 playback.listen(() => refreshVoice());
 let duck = 1;
-const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), notice: (message) => showNotice(message), back: () => home(), changed: () => renderStrip() });
+const along = createWatchAlong({ spoken: recordSpoken, voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), notice: (message) => showNotice(message), back: () => home(), changed: () => renderStrip() });
 const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -201,7 +201,9 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   const check = turnCheck(text, { fromVoice, defaultQuestion, spoken: app.spoken, now: Date.now() });
   if (check.action !== "send") {
     onsets.take({ fromVoice, meta });
-    showNotice(check.action === "blank" ? NO_WORDS_NOTICE : ignoredNotice(text, check.reason));
+    if (check.action === "blank") showNotice(NO_WORDS_NOTICE);
+    else if (app.route.view === "watch" && along.active()) along.heldAsk(text, check.reason);
+    else holdQuestion(text, check.reason);
     return;
   }
   if (fromVoice) showNotice(heardNotice(text));
@@ -264,7 +266,6 @@ async function watch(id, speakWhenDone, openWhenDone = false, startAfter = 0) {
     renderStage();
     if (view.status === "done" || view.status === "failed") {
       if (view.status === "done" && speakWhenDone && view.answer) {
-        app.spoken = { text: view.answer.spoken, at: Date.now() };
         speakAnswer(id, view.answer.spoken, view.speech);
       }
       loadHistory();
@@ -416,6 +417,11 @@ async function untilUserDone(mine) {
   return mine === app.speechToken;
 }
 
+// What the page has just said aloud, for the own-voice check: only audio that started playing counts.
+function recordSpoken(text) {
+  app.spoken = { text, at: Date.now() };
+}
+
 async function speakAnswer(id, spoken, state) {
   if (!speaksAnswers(app.spokenDetail)) return;
   const mine = ++app.speechToken;
@@ -427,8 +433,12 @@ async function speakAnswer(id, spoken, state) {
       try {
         spoke(spoken);
         await playSpeech(id);
+        recordSpoken(spoken);
       } catch {
-        if (mine === app.speechToken) speak(spoken);
+        if (mine === app.speechToken) {
+          speak(spoken);
+          recordSpoken(spoken);
+        }
       }
       return;
     }
@@ -443,7 +453,10 @@ async function speakAnswer(id, spoken, state) {
   }
   if (mine === app.speechToken) {
     updatePlayers();
-    if (await untilUserDone(mine)) speak(spoken);
+    if (await untilUserDone(mine)) {
+      speak(spoken);
+      recordSpoken(spoken);
+    }
   }
 }
 

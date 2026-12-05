@@ -1824,8 +1824,10 @@ All routes take a user token or browser session (a state-changing call from a se
   model call) unless the body has `default_question: true`. Only the page's "What am I seeing?" chip sends that flag.
 - Ignored input is never silent. The page shows its notice for `NOTICE_MS` (6 s): `Heard "<text>" and ignored it (<reason>)`. Reasons, from the
   gate's reason codes (`held` replies from PR 495 reuse them): `filler` and `judge-unclear`/`short` map to `sounds like background noise` and
-  `not a question`; `empty` and `wake` map to `empty`; a voice echo of the page's own answer (text inside what it said in the last 120 s) is
-  `my own voice`. Nothing is sent to the research engine for these.
+  `not a question`; `empty` and `wake` map to `empty`; a voice echo of the page's own answer is `my own voice`. A voice turn is an echo only when it has at
+  least 3 words, at least 80% of them appear in order (whole words) in the spoken text, and that speech started within the last 120 s. Only
+  audio that actually started playing counts (phone answer or watch-along remark; a silent answer records nothing). An echo keeps the
+  "Ask anyway" card (the watch view too). Nothing is sent to the research engine for these.
 - A blank voice or typed turn shows `I didn't catch any words` (6 s, the same notice as UTB-783) and sends nothing.
 - Clients: phone page (the decision lives in `logic.js` `turnCheck`, the text in `ignoredNotice`, shown by `showNotice` in `main.js`); the held card still shows as before.
   Extension parity: not applicable, the browser extension has no phone page.

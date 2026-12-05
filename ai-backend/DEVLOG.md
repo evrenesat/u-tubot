@@ -1,3 +1,11 @@
+## 2026-12-05 (UTB-802: own-voice echo matches whole words, only when audio played)
+
+- Own voice (`logic.js` `isOwnVoice`): at least 3 words, at least 80% of them in order in the spoken text (whole words, token sequences), within 120 s. Shorter turns are never own voice, so "Is he?", "who is he", "is Tom", "is her" after a long answer are sent.
+- Own-voice turns keep an "Ask anyway" card in both the answer view and the watch view (`heldAsk` in `watchalong.js`).
+- `app.spoken` is recorded only when audio starts playing (`recordSpoken` in `main.js`); a silent answer (spoken answers off) records nothing. Watch-along speech is recorded too (`spoken` callback of `createWatchAlong`).
+- Tests: `tests/js/ignored.test.mjs` (probes, echo with Ask anyway path, short turns, whole words, nothing spoken), `tests/js/watchalong.test.mjs` (watch-along speech recorded).
+- Replaces 523 (merged the acknowledgement branch with `origin/main`; DEVLOG keeps both entries).
+
 ## 2026-12-04 (UTB-786: ignored input is acknowledged, a blank question is never "What am I seeing?")
 
 - Server: a blank or whitespace research question answers `400 {"error":"no question"}` before the intent gate, unless `default_question: true`.
