@@ -95,11 +95,13 @@ class PromptTimeoutTest {
     }
 
     @Test
-    fun noSettingsMeansMediumAndSurvivesASave() = runTest {
+    fun noSettingsMeansNoLevelChosenAndSurvivesASave() = runTest {
         val s = store(raw())
-        assertEquals(SpokenDetail.Medium, s.settings.first().spokenDetail)
+        assertEquals(null, s.settings.first().spokenDetail)
         s.save(VoiceSettings(spokenDetail = SpokenDetail.Short))
         assertEquals(SpokenDetail.Short, s.settings.first().spokenDetail)
+        s.save(VoiceSettings(spokenDetail = null))
+        assertEquals(null, s.settings.first().spokenDetail)
     }
 
     @Test

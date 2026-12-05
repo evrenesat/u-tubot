@@ -2,9 +2,9 @@
 // voiceState, playbackStarted, playbackEnded, micPause, micResume) is feature-detected; the shell calls `window.utubotPhone.ask(text, mode)`,
 // `.setVoiceState(state)`, `.setVoiceLevel(level, elapsedS)` and `.setDuck(level)`. Newer shells also offer `lastOnsetAgoMs()` (see onset.js),
 // `wakePhrase()` (the wake phrase to show), `spoke(text)` (what the page's audio is about to say, for the echo filter) and
-// `setSpokenDetail(level)` (off, short, medium or full: how much of an answer is read aloud and sent with each question).
+// `setSpokenDetail(level)` (off, short, medium or full: how much of an answer is read aloud and sent with each question; `auto` when the phone chose none, so the web setting applies).
 
-import { DEFAULT_SPOKEN_DETAIL, SPOKEN_DETAILS } from "./logic.js";
+import { SPOKEN_AUTO, SPOKEN_DETAILS } from "./logic.js";
 
 export const VOICE_STATES = ["idle", "listening", "recording", "draft", "transcribing", "asking", "speaking", "error"];
 
@@ -201,7 +201,7 @@ export function install(handlers) {
       if (live && live.stopPlayback) live.stopPlayback();
     },
     setSpokenDetail(level) {
-      api.spokenDetail = SPOKEN_DETAILS.includes(level) ? level : DEFAULT_SPOKEN_DETAIL;
+      api.spokenDetail = level === SPOKEN_AUTO || SPOKEN_DETAILS.includes(level) ? level : SPOKEN_AUTO;
       if (live && live.spokenDetail) live.spokenDetail(api.spokenDetail);
     },
     spokenDetail: null,

@@ -1426,7 +1426,7 @@ setting for that task; the same question at another level reuses the stored leve
 "in short", "quickly" for short; "in detail", "tell me everything", "read it all" for full) overrides it for that question only, with the same rule as the speed cue. The cue table is one list: the server's `[research] spoken_short_cues` / `spoken_full_cues`, served to the page as `features.spoken_cues` (`{"short":[...],"full":[...]}`) on `GET /v1/me`, so the page reads the same phrases. A cue counts only at the start or the end of the question. The page sends the level it was given (`auto` when none was set) and never a level the server did not get.
 The level is chosen in the native phone app's Settings and pushed to the page it shows (`window.utubotPhone.setSpokenDetail`, see
 "Phone push to talk"); the page has no selector of its own and sends the level it was given with every question. The old `read_aloud`
-switch migrated to this setting (true is `medium`, false is `off`).
+switch migrated to this setting (true is `medium`, false is `off`). A phone that never chose a level sends `auto` (the stored web setting applies); the phone's Settings shows Medium for that state.
 Clients: the native phone app (its Settings selector, through the page it shows); the browser extension has no phone app, microphone or TV screen, so it does not speak answers.
 
 `PUT /v1/me/settings` (admins: `PUT /v1/users/{name}/settings`) takes a partial document and returns the new one:

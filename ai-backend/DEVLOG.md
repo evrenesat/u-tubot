@@ -1,3 +1,10 @@
+## 2026-12-05 (UTB-854: spoken answers on PR 548 fixes; replaces 548, 543 and 499)
+
+- A broken short line no longer destroys the answer: `spoken_short` is enforced on the first attempt only; the repair keeps every block, and an over-long short line is cut at a sentence end (`research_spoken.cut_short`). "I cannot find", "I can't tell", "I don't know" are honest, not framing. Test: `test_a_broken_short_line_twice_keeps_every_block_and_the_direct_answer`.
+- A remark ("hello") gets its spoken levels (`with_spoken`), so the server reads it: `test_a_remark_gets_its_levels_and_its_spoken_sentence_read_by_the_server`.
+- Own-voice echo: the heard words must be in order with at least 80% inside a window of 1.5 x their count; a heard question (ends with "?" or starts with a question word) is own voice only when every word matches. The realistic test answer (870 characters) names the Opera House; "can you see the opera" is sent.
+- Phone: no level chosen on the phone is `auto` (`VoiceSettings.spokenDetail` is null), so the web setting applies inside the app. The bridge maps an unknown level to `auto`. Tests: `ShellTest` (`aLevelNotChosenOnThePhoneIsSentAsAuto`, `theShellSaysTheSpeechStartedOnlyWhenTheSpeakerReportsIt`), `PromptTimeoutTest`, `phone.test.mjs`, `spoken-level.test.mjs`.
+
 ## 2026-12-05 (UTB-840: spoken answers review fixes; replaces PR 543 and 499)
 
 - Replaces 543 and 499. Speed cues: `submit` reads the mode from the question as asked, before a spoken-level cue is taken out, so "who is this, briefly" and "quickly, who is this" run quick (test through `submit`, with the Quick toggle and each setting).

@@ -165,8 +165,8 @@ test("a cue in the question sets the level for that question only", async () => 
   assert.deepEqual(spokenTexts, ["The harbour bridge opened in 1932."], "and the other way round it is read");
 });
 
-test("an unknown level from the shell is the default, medium", async () => {
+test("an unknown level from the shell, or none chosen on the phone, is auto: the web setting applies", async () => {
   await askOnce("loud", "when did the harbour bridge open");
-  assert.equal(posts()[0].body.spoken_detail, "medium");
+  assert.equal(posts()[0].body.spoken_detail, "auto");
   assert.equal(spokenTexts.length, 1);
 });

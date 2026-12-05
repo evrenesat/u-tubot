@@ -243,14 +243,16 @@ test("the spoken-answer level is off, short, medium or full, medium by default, 
   assert.equal(askBody("who?", "auto", undefined).spoken_detail, "auto");
 });
 
-test("the shell's spoken-answer level reaches the page and an unknown value falls back to medium", () => {
+test("the shell's spoken-answer level reaches the page; no level chosen on the phone, or an unknown one, is auto", () => {
   const seen = [];
   const api = install({ ask: () => {}, spokenDetail: (level) => seen.push(level) });
   api.ready();
   globalThis.window.utubotPhone.setSpokenDetail("off");
+  globalThis.window.utubotPhone.setSpokenDetail("auto");
   globalThis.window.utubotPhone.setSpokenDetail("bogus");
-  assert.deepEqual(seen, ["off", "medium"]);
-  assert.equal(api.spokenDetail, "medium");
+  globalThis.window.utubotPhone.setSpokenDetail(null);
+  assert.deepEqual(seen, ["off", "auto", "auto", "auto"]);
+  assert.equal(api.spokenDetail, "auto");
 });
 
 test("the answer title is the document title, else the question, never the screen", () => {

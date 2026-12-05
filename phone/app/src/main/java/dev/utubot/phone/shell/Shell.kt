@@ -38,9 +38,9 @@ fun jsString(text: String): String =
 fun askScript(text: String, mode: String = "auto"): String =
     "window.utubotPhone && window.utubotPhone.ask(${jsString(text)}, ${jsString(mode)})"
 
-/** Tells the page the spoken-answer level (off, short, medium, full) it sends with every question and speaks by. */
-fun spokenDetailScript(level: SpokenDetail): String =
-    "window.utubotPhone && window.utubotPhone.setSpokenDetail && window.utubotPhone.setSpokenDetail(${jsString(level.param)})"
+/** Tells the page the spoken-answer level (off, short, medium, full) it sends with every question and speaks by; no level chosen on the phone is `auto`, so the web setting applies. */
+fun spokenDetailScript(level: SpokenDetail?): String =
+    "window.utubotPhone && window.utubotPhone.setSpokenDetail && window.utubotPhone.setSpokenDetail(${jsString(level?.param ?: "auto")})"
 
 fun spokeStartedScript(text: String): String =
     "window.utubotPhone && window.utubotPhone.spokeStarted && window.utubotPhone.spokeStarted(${jsString(text)})"
@@ -86,7 +86,7 @@ class PagePort(private val run: (String) -> Unit) {
 
     fun duck(on: Boolean) = run(duckScript(on))
 
-    fun spokenDetail(level: SpokenDetail) = run(spokenDetailScript(level))
+    fun spokenDetail(level: SpokenDetail?) = run(spokenDetailScript(level))
 
     /** The native voice has really started [text]: the page records it for the echo check. */
     fun spokeStarted(text: String) = run(spokeStartedScript(text))

@@ -81,7 +81,7 @@ fun PhoneWebScreen(
     voice: VoiceStatus,
     voiceError: String?,
     wakeConfigured: Boolean,
-    spokenDetail: SpokenDetail,
+    spokenDetail: SpokenDetail?,
     onMic: () -> Unit,
     themeMode: ThemeMode,
     onTranscript: () -> Unit,
@@ -168,7 +168,7 @@ fun PhoneWebScreen(
                         trusted = { sameOrigin(holder.currentUrl, server) },
                         speaker = TtsHolder.get(ctx),
                         scope = scope,
-                        canSpeak = { holder.spokenDetail != SpokenDetail.Off },
+                        canSpeak = { (holder.spokenDetail ?: SpokenDetail.DEFAULT) != SpokenDetail.Off },
                         onStartVoice = { withMic(onMic) },
                         state = { currentVoice.state },
                         gate = VoiceHub.playback,
@@ -248,7 +248,7 @@ internal class ShellHolder {
     var port: PagePort = PagePort { }
     @Volatile var currentUrl: String? = null
     var theme: ThemeMode = ThemeMode.Auto
-    var spokenDetail: SpokenDetail = SpokenDetail.DEFAULT
+    var spokenDetail: SpokenDetail? = null
     private var loadedTheme: ThemeMode? = null
     private var reloginTried = false
 
