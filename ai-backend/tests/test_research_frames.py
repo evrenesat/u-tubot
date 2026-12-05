@@ -225,3 +225,24 @@ def test_frame_keep_days_is_a_setting_with_a_default_of_seven():
     assert ResearchConfig().frame_keep_days == 7
     with pytest.raises(ValueError):
         ResearchConfig(frame_keep_days=0)
+
+
+async def test_a_watch_along_film_question_never_takes_or_sends_a_picture(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env, FILM)
+    taken = []
+
+    async def frame(state, *, exact=False):
+        taken.append(state)
+        return b"\xff\xd8film\xff\xd9"
+
+    monkeypatch.setattr(env.svc.research.frames, "frame", frame)
+    world.replies = [json.dumps(answer_saying("I could not get the picture from the film."))]
+    accepted = env.svc.research.submit(
+        "owner", "What is happening in this scene?", "quick", None, no_future=True
+    )
+    view = await finished(env, int(accepted["id"]))
+    assert taken == []
+    assert view["frame_url"] is None
+    assert _frame_of(env, int(view["id"])) is None
+    assert view["steps"][1]["text"] == "The picture of the film could not be taken"
+    assert NO_PICTURE_SAID in view["answer"]["spoken"].casefold()

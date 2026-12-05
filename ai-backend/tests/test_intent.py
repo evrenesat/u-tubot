@@ -85,7 +85,7 @@ def test_rules_hold_short_fragments_and_clear_question_starts():
     assert rules("my friend and", cfg_intent) is None
     assert rules("play it", cfg_intent) == Verdict(CLEAR, "question-start")
     assert rules("who is", cfg_intent) == Verdict(CLEAR, "question-start")
-    assert rules("who is that?", cfg_intent) is None
+    assert rules("who is that?", cfg_intent) == Verdict(CLEAR, "question-start")
     assert rules("summarize this", cfg_intent) == Verdict(CLEAR, "question-start")
     assert rules("the", cfg_intent) == Verdict(UNCLEAR, "short")
 
@@ -94,6 +94,9 @@ def test_long_texts_are_assumed_clear_without_a_judgement():
     assert rules(
         "so I was thinking about the way we went up the hill " * 2, IntentConfig()
     ) == Verdict(CLEAR, "long")
+
+
+RULE_OVER_LABEL = {"where the store"}
 
 
 def test_the_fixture_is_labelled_and_the_rules_never_contradict_it():
@@ -107,6 +110,9 @@ def test_the_fixture_is_labelled_and_the_rules_never_contradict_it():
         if verdict is None:
             continue
         decided += 1
+        if case["text"] in RULE_OVER_LABEL:
+            assert verdict.clear and verdict.reason == "question-start", case
+            continue
         assert verdict.clear == (case["label"] == "clear"), case
     assert decided >= 6
 
@@ -123,10 +129,10 @@ async def test_a_held_voice_question_creates_no_task_no_speech_and_no_model_answ
     env, judge, research_world
 ):
     judge.answer = {"clear": False, "why": "fragment"}
-    res = await voice(env, "so I was thinking that we")
+    res = await voice(env, "oh and the blue")
     assert res.status_code == 200
     body = res.json()
-    assert body == {"held": True, "text": "so I was thinking that we", "reason": "judge-unclear"}
+    assert body == {"held": True, "text": "oh and the blue", "reason": "judge-unclear"}
     assert tasks(env) == 0
     assert research_world.calls == []
     assert research_world.speech == []
@@ -191,9 +197,9 @@ async def test_the_judge_sees_the_screen_kind_and_title_and_the_text_only(
     _, client = await tv(env)
     await client.post("/v1/device/screen", json={**PLAYER, "title": "A Film"})
     research_world.replies = [model_answer()]
-    await voice(env, "who is he while this plays")
+    await voice(env, "the blue one there")
     payload = json.loads(judge.calls[0][1]["content"])
-    assert payload == {"text": "who is he while this plays", "screen": "player", "title": "A Film"}
+    assert payload == {"text": "the blue one there", "screen": "player", "title": "A Film"}
 
 
 async def test_a_disabled_gate_never_holds(env, judge, research_world):
@@ -236,7 +242,7 @@ async def test_a_watch_along_question_is_gated_and_a_command_is_not(env, stage, 
     judge = FakeJudge(monkeypatch, env, answer={"clear": False, "why": "fragment"})
     calls_before = len(judge.calls)
     res = await env.client.post(
-        "/v1/me/watch/ask", json={"text": "and then the other one with the", "source": "voice"}
+        "/v1/me/watch/ask", json={"text": "and then the other", "source": "voice"}
     )
     assert res.status_code == 200 and res.json()["held"] is True
     assert len(judge.calls) == calls_before + 1
@@ -308,3 +314,115 @@ async def test_a_blank_typed_question_is_refused_unless_default_question_is_set(
     assert ok.status_code == 202
     view = await finished(env, ok.json()["id"])
     assert view["question"] == "What am I seeing?"
+
+
+async def test_a_question_start_with_three_four_or_nine_words_is_clear_without_a_model(
+    env, judge, research_world
+):
+    research_world.replies = [model_answer(), model_answer(), model_answer()]
+    for text in [
+        "who is that actor",
+        "where was this film shot",
+        "what is the name of that song in the film",
+    ]:
+        res = await voice(env, text)
+        assert res.status_code == 202, (text, res.text)
+    assert judge.calls == []
+    counts = {(c["kind"], c["reason"]): c["n"] for c in env.svc.intent.counts()}
+    assert counts == {(CLEAR, "question-start"): 3}
+
+
+async def test_a_command_verb_start_is_clear_without_a_model(env, judge, research_world):
+    assert rules("play the next episode please", IntentConfig()) == Verdict(CLEAR, "question-start")
+    assert rules("summarize what they said", IntentConfig()) == Verdict(CLEAR, "question-start")
+    research_world.replies = [model_answer()]
+    res = await voice(env, "play the next episode")
+    assert res.status_code == 202, res.text
+    assert judge.calls == []
+
+
+def test_a_four_word_statement_still_goes_to_the_judge():
+    assert rules("the blue one there", IntentConfig()) is None
+
+
+def test_a_question_mark_with_min_words_is_clear_by_rule():
+    assert rules("the blue one there?", IntentConfig()) == Verdict(CLEAR, "question-mark")
+    assert rules("the blue?", IntentConfig()) == Verdict(UNCLEAR, "short")
+
+
+def test_the_wake_phrase_before_a_question_is_stripped_before_the_rules():
+    assert rules("hey jarvis who is that", IntentConfig()) == Verdict(CLEAR, "question-start")
+    assert rules("hey jarvis", IntentConfig()) == Verdict(ACCIDENTAL, "wake")
+
+
+async def test_a_judge_unclear_long_text_counts_as_clear(env, judge, research_world):
+    judge.answer = {"clear": False, "why": "fragment"}
+    research_world.replies = [model_answer()]
+    res = await voice(env, "so I was thinking about the blue one by the")
+    assert res.status_code == 202, res.text
+    assert judge.calls == []
+    counts = {(c["kind"], c["reason"]): c["n"] for c in env.svc.intent.counts()}
+    assert counts == {(CLEAR, "long"): 1}
+
+
+async def test_a_judge_unclear_seven_word_text_counts_clear(env, judge, research_world):
+    judge.answer = {"clear": False, "why": "fragment"}
+    research_world.replies = [model_answer()]
+    res = await voice(env, "so I was thinking that we could")
+    assert res.status_code == 202, res.text
+    assert len(judge.calls) == 1
+    counts = {(c["kind"], c["reason"]): c["n"] for c in env.svc.intent.counts()}
+    assert counts == {(CLEAR, "judge-clear"): 1}
+
+
+async def test_a_judge_unclear_three_word_text_holds(env, judge, research_world):
+    judge.answer = {"clear": False, "why": "fragment"}
+    res = await voice(env, "and about the")
+    assert res.json() == {"held": True, "text": "and about the", "reason": "judge-unclear"}
+    assert len(judge.calls) == 1
+
+
+async def test_the_judge_never_holds_a_text_with_a_cue(env, judge, research_world):
+    judge.answer = {"clear": False, "why": "stray"}
+    research_world.replies = [model_answer()]
+    res = await voice(env, "the blue show there")
+    assert res.status_code == 202, res.text
+    assert len(judge.calls) == 1
+    counts = {(c["kind"], c["reason"]): c["n"] for c in env.svc.intent.counts()}
+    assert counts == {(CLEAR, "judge-clear"): 1}
+    res = await voice(env, "the blue one?")
+    assert res.json().get("held") is None
+
+
+async def test_a_held_question_is_logged_with_its_context_and_never_its_text(
+    env, judge, research_world, caplog
+):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="utubot.intent")
+    judge.answer = {"clear": False, "why": "fragment"}
+    await voice(env, "and about the")
+    lines = [r.getMessage() for r in caplog.records if r.name == "utubot.intent"]
+    assert lines == [
+        "intent held kind=unclear reason=judge-unclear words=3 source=voice start=other"
+    ]
+    await voice(env, "bye")
+    assert any("kind=accidental reason=filler" in r.getMessage() for r in caplog.records)
+
+
+async def test_the_listen_source_is_logged_as_listen(env, judge, research_world, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="utubot.intent")
+    await env.client.post("/v1/me/research", json={"question": "bye", "source": "listen"})
+    assert any("source=listen" in r.getMessage() for r in caplog.records)
+
+
+async def test_a_held_question_start_context_is_logged_as_question(
+    env, judge, research_world, caplog
+):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="utubot.intent")
+    await env.client.post("/v1/me/research", json={"question": "hey jarvis", "source": "voice"})
+    assert any("words=0 source=voice start=other" in r.getMessage() for r in caplog.records)

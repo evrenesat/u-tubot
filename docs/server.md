@@ -810,10 +810,12 @@ yt-dlp path as every YouTube request; a film frame is seeked, never downloaded: 
 
 Voice questions that are accidental or partial are held: `POST /v1/me/research` and `POST /v1/me/watch/ask` answer `200 {"held": true, "text", "reason"}`
 with no task, no answer, and no speech, and the phone shows a quiet card with "Ask anyway" (the same text with `force: true`) and "Dismiss". Contract:
-`ai/CONTRACT.md` ("Intent gate"). Rules decide filler, a wake phrase alone and short fragments with no model; a fast-tier call judges up to
-`judge_max_words` (12) words, with `judge_timeout_s` (3 s); a failed or timed-out judgement is clear. Typed text and `force: true` are never gated.
+`ai/CONTRACT.md` ("Intent gate"). Rules decide filler, a wake phrase alone, short fragments, and a question (a question word or command verb first, or a
+question mark, with `min_words` words) with no model; a fast-tier call judges up to `judge_max_words` (8) words, with
+`judge_timeout_s` (3 s), and holds only a short text (up to `judge_hold_max_words`, 5) with no question or command cue.
+A failed or timed-out judgement is clear. Typed text and `force: true` are never gated.
 
-Config `[intent]`: `enabled` (true), `min_words` (3), `judge_max_words` (12), `judge_timeout_s` (3.0), `judge_tier` ("fast"), `question_words`
+Config `[intent]`: `enabled` (true), `min_words` (3), `judge_max_words` (8), `judge_hold_max_words` (5), `judge_timeout_s` (3.0), `judge_tier` ("fast"), `question_words`
 and `command_verbs` (lists). Counts per day, kind and reason are in `intent_verdicts`; `GET /v1/admin/status` returns them as `intent` (7 days).
 The eval against the fixture is `ai-backend/scripts/eval_intent.py` (opt-in, calls the fast tier, not run in CI).
 
@@ -844,7 +846,7 @@ and goes with the task after `keep_days`. A question's picture (`frame`) is clea
 
 ## Watch along
 
-Plan: `ai/CONTRACT.md` ("Watch along"). A persona watches a YouTube video with the viewer on the phone page (`/phone/#/w`). Off by default:
+Plan: `ai/CONTRACT.md` ("Watch along"). A persona watches the video or film the TV plays with the viewer on the phone page (`/phone/#/w`). Off by default:
 set `[watchalong] enabled = true` (see `config.example.toml`). It needs the TV to send its screen state, cached captions for the video (the TV
 uploads them), and, for the picture, the stream lookup that phone research already uses.
 
@@ -858,7 +860,8 @@ uploads them), and, for the picture, the stream lookup that phone research alrea
   a pre-watch job holds one request at a time.
 - **Measuring.** `POST /v1/me/watch/probe` (or a session on `strategy = auto`) sends one 2,000 token prefix twice and once extended to the talker alias and
   stores whether it remembers prompts and the first-token times (`alias_probes`); the Engines card shows live per-role numbers.
-- A film has no transcript on this path, so version 1 is YouTube only. Everything it stores is local: notes (`context_items`), utterances, speech MP3s in
+- A film or series episode follows the TV's playhead too: it takes its captions (keyed by the film id) and the picture from the TV's stream address, and
+  has no YouTube caption request or speech to text of its own. Everything it stores is local: notes (`context_items`), utterances, speech MP3s in
   `<data_dir>/watchalong-speech/` (mode 0700), removed after `keep_days`.
 
 ## Reverse proxy and TLS
@@ -1091,6 +1094,9 @@ The ABI comes from the file name. The command copies the files into `app_dir`, r
 - `/app/update.json`, `/app/<file>.apk`
 - `/app/latest/<abi>.apk`: stable redirect to the newest file, for Downloader codes
 - `/app/info.json` and the Download section of `/`: version, links, checksums and your `[app] downloader_codes`
+- `/app/phone.json`: the phone's update feed (see "Phone updates" in `ai/CONTRACT.md`). Written next to the APK by the phone
+  publish tooling; served with `Cache-Control: no-cache`, and a file that fails validation (package, `versionCode`, `file`
+  name, `sha256`, `size`) answers 404 like a missing one.
 
 Publish APKs signed with the same key as the installed app. TVs compare the manifest's `versionCode` with their own (the
 `versionName` decides only when the manifest has no code).

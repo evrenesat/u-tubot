@@ -537,13 +537,15 @@ SCREEN_PRUNE_INTERVAL_S = 600.0
 class IntentConfig(BaseModel):
     """The intent gate (`intentgate.py`): a voice question that is accidental or partial is held, not answered.
 
-    Rules first; then one small fast-tier judgement for texts up to `judge_max_words`. A failed judgement counts as clear.
+    Rules first; then one small fast-tier judgement for texts up to `judge_max_words` that the rules did not place. The judge
+    holds only a short text (up to `judge_hold_max_words`) with no question or command cue. A failed judgement counts as clear.
     Typed text is never gated.
     """
 
     enabled: bool = True
     min_words: int = Field(3, ge=1)
-    judge_max_words: int = Field(12, ge=1)
+    judge_max_words: int = Field(8, ge=1)
+    judge_hold_max_words: int = Field(5, ge=1)
     judge_timeout_s: float = Field(3.0, gt=0)
     judge_tier: str = "fast"
     question_words: list[str] = Field(
@@ -814,6 +816,12 @@ class WatchAlongConfig(BaseModel):
     poll_idle_end_s: float = Field(600.0, gt=0)
     probe_retry_s: float = Field(60.0, gt=0)
     probe_retry_max_s: float = Field(3600.0, gt=0)
+    # a transcript that failed, or a caption request that was refused, is not tried again before this long
+    transcript_retry_s: float = Field(900.0, gt=0)
+    # while a TV plays the video, the TV's own caption upload is waited for this long before YouTube is asked
+    client_captions_wait_s: float = Field(120.0, gt=0)
+    # after this many failed speech-to-text jobs a video is unavailable for 6 times `transcript_retry_s`
+    transcript_attempts_max: int = Field(3, ge=1)
     # the whole call, queue included, may take at most this long
     call_deadline_s: float = Field(90.0, gt=0)
     # pictures: one frame about every `glance_frame_s` of watching; allowed range per persona and setting
@@ -1124,6 +1132,9 @@ class CaptionsConfig(BaseModel):
     asr_warmup_retry_s: float = Field(default=3.0, gt=0)  # first pause; doubles each retry
     asr_warmup_max_step_s: float = Field(default=20.0, gt=0)  # longest single pause
     asr_chunk_overlap_s: float = 2.0
+    # speech to text of a video longer than `asr_part_min_s` is stored piece by piece: pieces of `asr_part_s` seconds
+    asr_part_s: float = Field(600.0, gt=0)
+    asr_part_min_s: float = Field(3600.0, gt=0)
     asr_backend: Literal["openai", "faster_whisper"] = ASR_KIND_OPENAI
     asr_url: str = "http://127.0.0.1:8000/v1/audio/transcriptions"
     asr_api_key_env: str = "UTUBOT_ASR_API_KEY"
