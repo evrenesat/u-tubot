@@ -560,3 +560,11 @@
 - Bad input is a 400 naming the id: `duration_ms` at most 100 hours, text that cannot be encoded as UTF-8 (`name`, `device`, `id`), a `poster` that does not parse. Before, these raised OverflowError, UnicodeEncodeError or ValueError.
 - Removal dated `max(server clock, stored updated_ms)`: a replay of a fast-clock write after a removal is ignored; a newer write brings the title back.
 - Tests: `TestAtomicBatch`, `TestBadItemsAreRefused`, `TestRemovalDate`, and `test_the_api_answers_400_for_each_bad_item_and_stores_nothing` in `tests/test_film_progress.py`.
+
+## 2026-12-05 (UTB-843: progress conflicts part B, the Stremio pull rule)
+
+- Table `film_progress_stremio_base` (the base of each playable id: Stremio's `lastWatched` and offset and the server row's `updated_ms` at the end of the last successful sync). Written by `StremioStateSync.reconcile`; a Stremio error restores the previous base.
+- `_pull_progress` uses `film_progress.classify_write` (the same rule as the TV and web PUT) with the base as `base_updated_ms`: `ask` parks the Stremio position, `furthest` stores the larger one and the push sends it to Stremio, `newest` keeps the old rule. No base is the old rule. A title with an open conflict is not re-parked by a later sync.
+- A resolve moves the base to the resolved state, so the next sync pushes the choice to Stremio instead of parking it again.
+- Tests: `tests/test_stremio_progress_conflicts.py` (base equals both sides, no base, sequential, both changed in each mode, small gap / short position, resolve then sync, a Stremio error keeps the base, per-user isolation). Contract: `ai/CONTRACT.md`, "Films progress conflicts", Stremio pull paragraph.
+- Assumption: a furthest-mode winner that is the stored row is pushed to Stremio even though the row is dated now (the row is newer than Stremio's `lastWatched` by design), and a push that would write Stremio's own position back is skipped.
