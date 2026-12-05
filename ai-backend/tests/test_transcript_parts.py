@@ -230,13 +230,11 @@ class _Engine:
 
 
 def _real_pipeline(cfg, engine, parts: PartStore):
-    from unittest import mock
-
     from utubot.captions.pipeline import CaptionPipeline
 
     pipeline = CaptionPipeline(cfg, parts.db, asr=engine)
     pipeline._audio = _audio
-    return pipeline, mock
+    return pipeline
 
 
 async def _audio(video_id, requested, work, progress, *, priority, klass):
@@ -246,7 +244,7 @@ async def _audio(video_id, requested, work, progress, *, priority, klass):
 async def _run_real(cfg, parts, engine):
     from unittest import mock
 
-    pipeline, mock = _real_pipeline(cfg, engine, parts)
+    pipeline = _real_pipeline(cfg, engine, parts)
 
     async def fake_thread_to_end(fn, wav, span, piece):
         piece.write_bytes(b"x")
