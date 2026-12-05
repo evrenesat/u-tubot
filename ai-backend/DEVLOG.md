@@ -462,6 +462,21 @@
 - Backend: no change. The server ignores `spoken_detail` until UTB-761 reads it.
 - Tests: `PromptTimeoutTest`, new cases in `PromptRecorderTest` and `VoiceLoopTest`, and `tests/js/phone.test.mjs` (level values, request body, bridge). `ai/CONTRACT.md` has the addendum.
 
+## 2026-12-05 (UTB-796: watch progress travels with the Stremio library, both ways)
+
+- `stremio_sync.py` now syncs the resume position of `film_progress` with Stremio's Continue watching, next to the states. Pull: a newer Continue-watching position (`lastWatched` after the stored `updated_ms`, 5 s tolerance) is stored as device `Stremio`. Push: a newer row is written into `state.timeOffset`, `duration`, `video_id`, `lastWatched`, and a watched row (>= 0.9 duration) also counts as watched and zeroes the offset.
+- A TV or web PUT of progress schedules one Stremio push per user at most every 60 s (`Services.stremio_progress_push`), only with the switch on; errors go to `film_prefs.last_json`, never to the PUT.
+- Tests in `tests/test_stremio_progress.py`; contract in `ai/CONTRACT.md` (the films progress entry).
+
+## 2026-12-05 (UTB-809: Stremio half fixes on PR 527, replaces 527)
+
+- The state wins over an older position: a watched state changed after the row's `updated_ms` (`changed_ms`) is not re-marked and its offset and lastWatched are not overwritten (`StremioStateSync._state_wins`). Both cases (marked after a stop, un-marked after a finish) are tested.
+- A pending progress push checks the switch again when its timer fires; a switch turned off meanwhile writes nothing.
+- `reconcile` re-reads the server's rows after the state pulls (UTB-813): a state Stremio changes in the same sync is seen by the position check, so an un-mark is not re-pushed as `timesWatched=1` and a stop is not written over a watched episode. A pending state push re-checks the switch when its timer fires too.
+- Tests: `test_a_film_unmarked_in_stremio_during_the_sync_is_not_re_marked`, `test_an_episode_marked_watched_in_stremio_during_the_sync_keeps_its_offset`, `test_a_state_push_waiting_for_the_timer_is_dropped_when_the_switch_goes_off`.
+- An undecryptable Stremio key (`SecretsUnavailable`) is logged in `kick_progress`; the PUT still answers 200 with the rows stored.
+- Tests: `TestStateWinsOverPosition`, `test_a_push_waiting_for_the_timer_is_dropped_when_the_switch_goes_off`, `test_an_undecryptable_stremio_key_does_not_fail_the_put` in `tests/test_stremio_progress.py`.
+
 ## 2026-12-05 (UTB-800: watch progress server half, review fixes on PR 525)
 
 - Batch atomic: `FilmProgress.put_many` checks every item, then writes the batch in one `Database.transaction()` (one commit, rollback on any error). A failure partway stores nothing and the seq does not move.
