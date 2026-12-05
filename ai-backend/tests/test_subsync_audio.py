@@ -1,4 +1,5 @@
-"""Audio windows of a film for subtitle auto-sync: the plan table, the centre channel, the container offset and the byte cap.
+"""Audio windows of a film for subtitle auto-sync: the plan table, the centre channel, the container offset, short
+windows and the byte cap.
 
 The film is a synthetic MKV built by ffmpeg (lavfi): a beep of 0.2 s every 5 s at a known time, a 10 s GOP, once with a
 5.1 track whose beep is on the centre channel only (front left carries loud noise, so a plain downmix would not find the
@@ -14,16 +15,18 @@ import shutil
 import subprocess
 import threading
 import wave
+from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
 
-from utubot.screens import BUDGET, FilmSeekProxy
+from utubot.screens import BUDGET, ORIGIN_REFUSED_HOST, FilmSeekProxy
 from utubot.subsync_audio import (
     LONG_FILM_S,
     SYNC_BUDGET_BYTES,
     AudioWindowError,
+    AudioWindowTruncated,
     Window,
     extract_window,
     plan_windows,
@@ -37,7 +40,9 @@ BEEP_EVERY_S = 5.0
 BEEP_FIRST_S = 2.5
 BEEP_S = 0.2
 TOLERANCE_S = 0.05
+BEEP_GAP_S = 0.5
 DURATION_S = 60
+LONG_DURATION_S = 240
 RATE = 16000
 GIB = 1024**3
 
@@ -50,14 +55,16 @@ def beep_times(duration_s: float, offset_s: float = 0.0) -> list[float]:
     return times
 
 
-def make_film(path, *, layout: str, audio_offset_s: float = 0.0) -> None:
-    """A 60 s MKV: video at 25 fps with a 10 s GOP; the beep is at film time BEEP_FIRST_S + k * BEEP_EVERY_S."""
+def make_film(
+    path, *, layout: str, audio_offset_s: float = 0.0, duration_s: int = DURATION_S
+) -> None:
+    """A MKV of `duration_s`: video at 25 fps with a 10 s GOP; the beep is at film time BEEP_FIRST_S + k * BEEP_EVERY_S."""
     beep = f"sin(2*PI*1000*t)*between(mod(t-{BEEP_FIRST_S}\\,{BEEP_EVERY_S})\\,0\\,{BEEP_S})"
     if layout == "5.1":
-        source = f"aevalsrc=0.9*sin(2*PI*300*t)|0|{beep}|0|0|0:s=48000:d={DURATION_S}:c=5.1"
+        source = f"aevalsrc=0.9*sin(2*PI*300*t)|0|{beep}|0|0|0:s=48000:d={duration_s}:c=5.1"
         channels = "6"
     else:
-        source = f"aevalsrc={beep}|{beep}:s=48000:d={DURATION_S}:c=stereo"
+        source = f"aevalsrc={beep}|{beep}:s=48000:d={duration_s}:c=stereo"
         channels = "2"
     args = [
         "ffmpeg",
@@ -68,7 +75,7 @@ def make_film(path, *, layout: str, audio_offset_s: float = 0.0) -> None:
         "-f",
         "lavfi",
         "-i",
-        f"color=c=black:s=160x120:r=25:d={DURATION_S}",
+        f"color=c=black:s=160x120:r=25:d={duration_s}",
         *(["-itsoffset", str(audio_offset_s)] if audio_offset_s else []),
         "-f",
         "lavfi",
@@ -155,7 +162,8 @@ def watched(**extra):
 
 
 def onsets(wav_path) -> list[float]:
-    """Times (s, window-relative) where a beep starts, from the samples of a window WAV."""
+    """Times (s, window-relative) where each beep starts: the first rising edge of every beep, not the half-cycles
+    of its tone (a beep is one onset, the next one starts more than BEEP_GAP_S later)."""
     with wave.open(str(wav_path), "rb") as fh:
         assert fh.getnchannels() == 1 and fh.getframerate() == RATE
         samples = array.array("h", fh.readframes(fh.getnframes()))
@@ -163,21 +171,33 @@ def onsets(wav_path) -> list[float]:
     for i, value in enumerate(samples):
         now = abs(value) > 12000
         if now and not loud:
-            found.append(round(i / RATE, 4))
+            t = round(i / RATE, 4)
+            if not found or t - found[-1] > BEEP_GAP_S:
+                found.append(t)
         loud = now
     return found
 
 
-def assert_beeps(found_film: list[float], window: Window) -> None:
+def beeps_match(
+    found_film: list[float], window: Window, duration_s: float = DURATION_S, offset_s: float = 0.0
+) -> bool:
+    """True when the beeps of the film in the window are exactly the found ones, each within TOLERANCE_S."""
     expected = [
         t
-        for t in beep_times(DURATION_S)
+        for t in beep_times(duration_s, offset_s)
         if window.start_s <= t < window.start_s + window.length_s - 0.5
     ]
-    assert len(found_film) >= 1
-    for want in expected:
-        near = [got for got in found_film if abs(got - want) <= TOLERANCE_S]
-        assert near, f"no beep at film time {want} in window {window}: {found_film}"
+    if len(found_film) != len(expected):
+        return False
+    return all(any(abs(got - want) <= TOLERANCE_S for got in found_film) for want in expected)
+
+
+def assert_beeps(
+    found_film: list[float], window: Window, duration_s: float = DURATION_S, offset_s: float = 0.0
+) -> None:
+    assert beeps_match(found_film, window, duration_s, offset_s), (
+        f"beeps in window {window}: {found_film}"
+    )
 
 
 # ---- the plan table -----------------------------------------------------------------------
@@ -249,90 +269,160 @@ def film_stereo(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def film_51_offset(tmp_path_factory):
-    path = tmp_path_factory.mktemp("film51off") / "film51off.mkv"
+def film_51_long(tmp_path_factory):
+    path = tmp_path_factory.mktemp("film51long") / "film51long.mkv"
+    make_film(path, layout="5.1", duration_s=LONG_DURATION_S)
+    return path
+
+
+@pytest.fixture(scope="module")
+def film_stereo_long(tmp_path_factory):
+    path = tmp_path_factory.mktemp("filmstereolong") / "filmstereolong.mkv"
+    make_film(path, layout="stereo", duration_s=LONG_DURATION_S)
+    return path
+
+
+@pytest.fixture(scope="module")
+def film_51_late(tmp_path_factory):
+    path = tmp_path_factory.mktemp("film51late") / "film51late.mkv"
     make_film(path, layout="5.1", audio_offset_s=0.5)
     return path
 
 
-async def cut(film, window, channels, tmp_path, *, audio_offset_s=0.0):
+@asynccontextmanager
+async def film_proxy(film, max_bytes=None):
     with RangeFile(film) as origin:
-        async with FilmSeekProxy(origin.url, watched()) as proxy:
-            target = tmp_path / f"w{window.percent}.wav"
-            await asyncio.to_thread(
-                extract_window, proxy.url, window, channels=channels, target=target
-            )
-    return target
+        async with FilmSeekProxy(origin.url, watched(), max_bytes=max_bytes) as proxy:
+            yield proxy
+
+
+async def extract(proxy, window, channels, target):
+    return await asyncio.to_thread(
+        extract_window, proxy.url, window, channels=channels, target=target, proxy=proxy
+    )
+
+
+async def cut(film, window, channels, target, max_bytes=None):
+    async with film_proxy(film, max_bytes) as proxy:
+        await extract(proxy, window, channels, target)
+    return proxy
+
+
+def found_absolute(wav, window) -> list[float]:
+    return [round(window.start_s + t, 3) for t in onsets(wav)]
 
 
 async def test_a_5_1_window_takes_the_centre_channel_and_finds_every_beep(film_51, tmp_path):
     window = Window(percent=50, start_s=20.0, length_s=20.0)
-    wav = await cut(film_51, window, 6, tmp_path)
-    assert_beeps([round(window.start_s + t, 3) for t in onsets(wav)], window)
+    wav = tmp_path / "w.wav"
+    await cut(film_51, window, 6, wav)
+    assert_beeps(found_absolute(wav, window), window)
 
 
 async def test_a_stereo_window_is_a_downmix_and_finds_every_beep(film_stereo, tmp_path):
     window = Window(percent=50, start_s=20.0, length_s=20.0)
-    wav = await cut(film_stereo, window, 2, tmp_path)
-    assert_beeps([round(window.start_s + t, 3) for t in onsets(wav)], window)
+    wav = tmp_path / "w.wav"
+    await cut(film_stereo, window, 2, wav)
+    assert_beeps(found_absolute(wav, window), window)
 
 
-async def test_a_container_audio_offset_keeps_the_beep_on_the_film_timeline(
-    film_51_offset, tmp_path
+@pytest.mark.parametrize("film_name, channels", [("film_51_long", 6), ("film_stereo_long", 2)])
+async def test_every_planned_window_of_a_4_minute_film_finds_every_beep(
+    request, film_name, channels, tmp_path
 ):
-    window = Window(percent=30, start_s=12.0, length_s=20.0)
-    wav = await cut(film_51_offset, window, 6, tmp_path)
-    found = [round(window.start_s + t, 3) for t in onsets(wav)]
-    assert found, "no beep in the window"
-    expected = [
-        t + 0.5 for t in beep_times(DURATION_S) if window.start_s <= t + 0.5 < window.start_s + 19.5
-    ]
-    for want in expected:
-        assert any(abs(got - want) <= TOLERANCE_S for got in found), (want, found)
+    film = request.getfixturevalue(film_name)
+    windows = plan_windows(LONG_DURATION_S, size_bytes=None)
+    assert len(windows) == 4
+    for window in windows:
+        wav = tmp_path / f"w{window.percent}.wav"
+        await cut(film, window, channels, wav)
+        assert_beeps(found_absolute(wav, window), window, LONG_DURATION_S)
 
 
-async def test_the_window_is_removed_with_its_scratch_directory(film_stereo, tmp_path):
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
-    window = Window(percent=10, start_s=0.0, length_s=5.0)
-    wav = await cut(film_stereo, window, 2, scratch)
-    assert wav.is_file() and wav.stat().st_size > 44
-
-
-# ---- errors: classified, no address anywhere -------------------------------------------------
-
-
-async def test_a_refused_proxy_gives_a_fixed_error_without_the_address(tmp_path, caplog):
-    caplog.set_level(logging.DEBUG)
-    source = "http://127.0.0.1:9/film.mkv"
-    window = Window(percent=10, start_s=0.0, length_s=5.0)
-    async with FilmSeekProxy(source, watched()) as proxy:
-        with pytest.raises(AudioWindowError) as caught:
-            await asyncio.to_thread(
-                extract_window, proxy.url, window, channels=2, target=tmp_path / "x.wav"
-            )
-    text = str(caught.value)
-    assert "127.0.0.1" not in text and "film.mkv" not in text and proxy.url not in text
-    assert caught.value.__cause__ is None and caught.value.__suppress_context__
-    ours = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("utubot"))
-    assert "127.0.0.1" not in ours and "film.mkv" not in ours
-
-
-# ---- the byte cap in FilmSeekProxy --------------------------------------------------------
-
-
-async def test_the_byte_cap_stops_the_read_and_reports_budget(film_stereo, tmp_path):
+async def test_a_window_cut_200_ms_late_fails_the_50_ms_tolerance(film_51, tmp_path):
     window = Window(percent=50, start_s=20.0, length_s=20.0)
-    with RangeFile(film_stereo) as origin:
-        async with FilmSeekProxy(origin.url, watched(), max_bytes=64 * 1024) as proxy:
-            try:
-                await asyncio.to_thread(
-                    extract_window, proxy.url, window, channels=2, target=tmp_path / "capped.wav"
-                )
-            except AudioWindowError:
-                pass
-            assert proxy.reason == BUDGET
-            assert proxy.sent <= 64 * 1024
+    shifted = Window(percent=50, start_s=window.start_s + 0.2, length_s=window.length_s)
+    wav = tmp_path / "w.wav"
+    await cut(film_51, shifted, 6, wav)
+    assert not beeps_match(found_absolute(wav, window), window)
+    assert beeps_match(found_absolute(wav, shifted), shifted)
+
+
+async def test_a_window_is_one_onset_per_beep_not_per_tone_half_cycle(film_stereo, tmp_path):
+    window = Window(percent=50, start_s=20.0, length_s=20.0)
+    wav = tmp_path / "w.wav"
+    await cut(film_stereo, window, 2, wav)
+    found = onsets(wav)
+    assert len(found) == len([t for t in beep_times(DURATION_S) if 20.0 <= t < 39.5])
+    assert all(b - a > BEEP_GAP_S for a, b in zip(found, found[1:], strict=False))
+
+
+async def test_a_container_audio_offset_keeps_the_beep_on_the_film_timeline(film_51_late, tmp_path):
+    window = Window(percent=30, start_s=12.0, length_s=20.0)
+    wav = tmp_path / "w.wav"
+    await cut(film_51_late, window, 6, wav)
+    assert_beeps(found_absolute(wav, window), window, offset_s=0.5)
+
+
+async def test_late_starting_audio_is_aligned_to_the_window_start_at_zero(film_51_late, tmp_path):
+    window = Window(percent=10, start_s=0.0, length_s=20.0)
+    wav = tmp_path / "w.wav"
+    await cut(film_51_late, window, 6, wav)
+    assert_beeps(found_absolute(wav, window), window, offset_s=0.5)
+
+
+# ---- short windows and empty windows ------------------------------------------------------------
+
+
+async def test_a_window_past_the_end_of_the_film_is_empty_and_fails(film_stereo, tmp_path):
+    window = Window(percent=99, start_s=float(DURATION_S) + 10.0, length_s=5.0)
+    with pytest.raises(AudioWindowTruncated) as caught:
+        await cut(film_stereo, window, 2, tmp_path / "past.wav")
+    assert caught.value.seconds == 0
+
+
+async def test_a_window_that_runs_past_the_end_is_truncated_as_short(film_stereo, tmp_path):
+    window = Window(percent=90, start_s=DURATION_S - 5.0, length_s=20.0)
+    with pytest.raises(AudioWindowTruncated) as caught:
+        await cut(film_stereo, window, 2, tmp_path / "short.wav")
+    assert caught.value.reason == "short"
+    assert 0 < caught.value.seconds < 0.9 * window.length_s
+
+
+# ---- the byte cap, with realistic caps --------------------------------------------------------
+
+
+async def uncapped_bytes(film, window, channels, tmp_path) -> int:
+    proxy = await cut(film, window, channels, tmp_path / "uncapped.wav")
+    assert proxy.reason is None
+    return proxy.sent
+
+
+@pytest.mark.parametrize("percent_cap", [30, 50, 70, 90])
+async def test_a_cap_at_a_realistic_share_of_the_read_reports_budget(
+    film_51, tmp_path, percent_cap
+):
+    window = Window(percent=50, start_s=20.0, length_s=20.0)
+    total = await uncapped_bytes(film_51, window, 6, tmp_path)
+    assert total > 0
+    cap = total * percent_cap // 100
+    async with film_proxy(film_51, max_bytes=cap) as proxy:
+        try:
+            await extract(proxy, window, 6, tmp_path / "capped.wav")
+        except AudioWindowTruncated as caught:
+            assert caught.reason == BUDGET
+            assert caught.seconds < 0.9 * window.length_s
+        else:
+            assert _frames_of(tmp_path / "capped.wav") >= 0.9 * window.length_s * RATE
+    assert proxy.reason == BUDGET
+    assert proxy.sent <= cap
+
+
+async def test_a_successful_uncapped_cut_leaves_no_reason(film_stereo, tmp_path):
+    window = Window(percent=50, start_s=20.0, length_s=20.0)
+    proxy = await cut(film_stereo, window, 2, tmp_path / "ok.wav")
+    assert proxy.reason is None
+    assert _frames_of(tmp_path / "ok.wav") >= 0.9 * window.length_s * RATE
 
 
 async def test_read_range_is_capped_and_reports_budget(film_stereo):
@@ -350,3 +440,33 @@ async def test_without_a_cap_the_proxy_reads_as_before(film_stereo):
             assert len(await proxy.read_range(0, 4000)) == 4000
             assert proxy.reason is None
             assert proxy.max_bytes is None
+
+
+# ---- errors: classified, no address anywhere -------------------------------------------------
+
+
+async def test_a_refused_proxy_gives_a_fixed_error_without_the_address(tmp_path, caplog):
+    caplog.set_level(logging.DEBUG)
+    source = "http://127.0.0.1:9/film.mkv"
+    window = Window(percent=10, start_s=0.0, length_s=5.0)
+    async with FilmSeekProxy(source, watched()) as proxy:
+        with pytest.raises(AudioWindowError) as caught:
+            await extract(proxy, window, 2, tmp_path / "x.wav")
+    text = str(caught.value)
+    assert "127.0.0.1" not in text and "film.mkv" not in text and proxy.url not in text
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert proxy.reason == ORIGIN_REFUSED_HOST
+    ours = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("utubot"))
+    assert "127.0.0.1" not in ours and "film.mkv" not in ours
+
+
+async def test_the_window_is_written_into_the_target_directory(film_stereo, tmp_path):
+    window = Window(percent=10, start_s=0.0, length_s=5.0)
+    wav = tmp_path / "w.wav"
+    await cut(film_stereo, window, 2, wav)
+    assert wav.is_file() and _frames_of(wav) >= 0.9 * 5.0 * RATE
+
+
+def _frames_of(path) -> int:
+    with wave.open(str(path), "rb") as fh:
+        return fh.getnframes()

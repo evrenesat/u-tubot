@@ -776,19 +776,22 @@ class FilmSeekProxy:
                     self._refuse(_origin_code(resp.status_code, range_header))
                     await self._respond(writer, 404, b"")
                     return
-                await self._respond_head(writer, resp)
-                if method == "HEAD":
+                try:
+                    await self._respond_head(writer, resp)
+                    if method == "HEAD":
+                        return
+                    async for chunk in resp.aiter_bytes(STREAM_CHUNK_BYTES):
+                        room = self._room()
+                        if room is not None:
+                            chunk = chunk[:room]
+                        self.sent += len(chunk)
+                        writer.write(chunk)
+                        await writer.drain()
+                        if room is not None and len(chunk) >= room:
+                            self._spent()
+                            break
+                except ConnectionError:
                     return
-                async for chunk in resp.aiter_bytes(STREAM_CHUNK_BYTES):
-                    room = self._room()
-                    if room is not None:
-                        chunk = chunk[:room]
-                    self.sent += len(chunk)
-                    writer.write(chunk)
-                    await writer.drain()
-                    if room is not None and len(chunk) >= room:
-                        self._spent()
-                        break
         except httpx.TimeoutException:
             self._refuse(ORIGIN_TIMEOUT)
             await self._respond(writer, 404, b"")
@@ -815,8 +818,11 @@ class FilmSeekProxy:
     async def _respond(self, writer: asyncio.StreamWriter, status: int, body: bytes) -> None:
         reason = "OK" if status == HTTP_OK else "Not Found" if status == 404 else "Partial Content"
         lines = [f"HTTP/1.1 {status} {reason}", "Connection: close", f"Content-Length: {len(body)}"]
-        writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body)
-        await writer.drain()
+        try:
+            writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body)
+            await writer.drain()
+        except ConnectionError:
+            return
 
 
 def _origin_code(status: int, range_header: str) -> str:

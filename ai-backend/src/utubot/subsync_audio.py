@@ -9,10 +9,11 @@ what the film costs; this module never reads the film itself.
 from __future__ import annotations
 
 import math
+import wave
 from dataclasses import dataclass
 from pathlib import Path
 
-from .screens import FILM_FORMATS, FILM_PROTOCOLS
+from .screens import BUDGET, FILM_FORMATS, FILM_PROTOCOLS, FilmSeekProxy
 from .watch import ffmpeg
 
 SYNC_BUDGET_BYTES = 2 * 1024**3
@@ -24,12 +25,27 @@ PERCENTS_SHORT = (10, 35, 60, 85)
 SAMPLE_RATE = 16000
 CENTRE_MIN_CHANNELS = 6
 CENTRE_FILTER = "pan=mono|c0=FC"
+START_ALIGN = "aresample=first_pts=0"
+SHORT = "short"
+SHORT_FRACTION = 0.9
 FFMPEG_TIMEOUT_S = 45.0
 FFMPEG_THREADS = 1
 
 
 class AudioWindowError(RuntimeError):
     """A window could not be cut; the message is fixed and never holds an address."""
+
+
+class AudioWindowTruncated(AudioWindowError):
+    """A window came back shorter than planned (or empty): `reason` is `budget` when the byte cap was spent, else `short`.
+
+    `seconds` is the audio that did arrive; the WAV stays at the target so the caller can decide what to do with it.
+    """
+
+    def __init__(self, reason: str, seconds: float):
+        super().__init__(f"the film audio window is truncated ({reason})")
+        self.reason = reason
+        self.seconds = seconds
 
 
 @dataclass(frozen=True)
@@ -74,12 +90,15 @@ def extract_window(
     target: Path,
     audio_index: int = 0,
     timeout_s: float = FFMPEG_TIMEOUT_S,
+    proxy: FilmSeekProxy | None = None,
 ) -> Path:
     """The window as a 16 kHz mono WAV at `target`. Blocking; ffmpeg's output never leaves here.
 
-    `url` must be a loopback `FilmSeekProxy` address: ffmpeg may speak only http and tcp to it and read only the
-    plain containers of a film. `-ss` before `-i` seeks in the film's own timeline, so a container start offset
-    keeps the window aligned with the film.
+    `url` must be a loopback `FilmSeekProxy` address (`proxy`, when given, is the same proxy: its spent byte cap is
+    how a short window is told from a failed one): ffmpeg may speak only http and tcp to it and read only the plain
+    containers of a film. `-ss` before `-i` seeks in the film's own timeline, so a container start offset keeps the
+    window aligned with the film; `aresample=first_pts=0` starts the samples at the window's own zero even when the
+    film's audio begins late.
     """
     args = [
         "-hide_banner",
@@ -100,7 +119,8 @@ def extract_window(
         f"0:a:{audio_index}",
         "-vn",
         "-sn",
-        *(["-af", CENTRE_FILTER] if channels >= CENTRE_MIN_CHANNELS else []),
+        "-af",
+        f"{CENTRE_FILTER},{START_ALIGN}" if channels >= CENTRE_MIN_CHANNELS else START_ALIGN,
         "-ar",
         str(SAMPLE_RATE),
         "-ac",
@@ -110,12 +130,25 @@ def extract_window(
         "-y",
         str(target),
     ]
+    failed = False
     try:
         ffmpeg.run(args, threads=FFMPEG_THREADS, timeout_s=timeout_s)
-    except ffmpeg.FfmpegError:
+    except (ffmpeg.FfmpegError, OSError):
+        failed = True
+    spent = proxy is not None and proxy.reason == BUDGET
+    if failed and not spent:
         raise AudioWindowError("the film audio window could not be read") from None
-    except OSError:
-        raise AudioWindowError("the film audio window could not be read") from None
-    if not target.is_file() or target.stat().st_size <= 44:
-        raise AudioWindowError("the film audio window is empty")
-    return target
+    frames = _frames(target)
+    planned = round(window.length_s * SAMPLE_RATE)
+    if frames > 0 and frames >= SHORT_FRACTION * planned:
+        return target
+    raise AudioWindowTruncated(BUDGET if spent else SHORT, frames / SAMPLE_RATE)
+
+
+def _frames(path: Path) -> int:
+    """The audio frames a WAV holds; 0 when there is no file or no readable WAV (ffmpeg writes an empty one)."""
+    try:
+        with wave.open(str(path), "rb") as fh:
+            return fh.getnframes()
+    except (wave.Error, EOFError, OSError):
+        return 0
