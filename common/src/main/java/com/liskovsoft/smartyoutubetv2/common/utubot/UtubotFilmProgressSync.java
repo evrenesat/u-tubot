@@ -6,9 +6,13 @@ import android.os.Build;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Entry;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -69,9 +73,33 @@ public final class UtubotFilmProgressSync {
         }
     }
 
-    /** The name this TV reports for itself, the device of the positions it sends (the same name the pairing uses) */
-    public static String deviceName() {
-        return Build.MODEL;
+    /**
+     * The label this TV reports for itself, the device of the positions it sends: its model and the first 4 hex characters of the hash of
+     * its pairing token (the pairing gives no device id, and the token itself is never sent)
+     */
+    public static String deviceName(Context context) {
+        return deviceLabel(Build.MODEL, UtubotSettings.instance(context).getToken());
+    }
+
+    static String deviceLabel(String model, String token) {
+        String name = model == null ? "" : model.trim();
+
+        return name + " (" + tokenHashPrefix(token) + ")";
+    }
+
+    private static String tokenHashPrefix(String token) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest((token == null ? "" : token).getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+
+            for (byte b : digest) {
+                hex.append(String.format(Locale.US, "%02x", b & 0xff));
+            }
+
+            return hex.substring(0, 4);
+        } catch (NoSuchAlgorithmException e) {
+            return "????";
+        }
     }
 
     /** Runs a round unless one ran less than {@code minAgeMs} ago. A failed round is logged and tried at the next one. */
@@ -94,7 +122,7 @@ public final class UtubotFilmProgressSync {
 
         try {
             return sync(new UtubotFilmsProgress(context), new UtubotFilmProgressSource(new UtubotClient(settings.getUrl(), settings.getToken())
-                    .quiet()), deviceName());
+                    .quiet()), deviceName(context));
         } catch (IOException e) {
             UtubotFilmLog.failed("progress sync", null, e);
             return false;
@@ -113,7 +141,13 @@ public final class UtubotFilmProgressSync {
         List<Entry> removals = new ArrayList<>();
 
         for (Entry entry : pending) {
-            (entry.removed ? removals : writes).add(entry);
+            if (entry.removed) {
+                removals.add(entry);
+            } else if (entry.isWatched() || entry.positionMs >= UtubotFilmsProgress.MIN_RESUME_MS) {
+                writes.add(entry);
+            } else {
+                store.clearPending(Collections.singletonList(entry.id), entry.updatedAt);
+            }
         }
 
         for (int from = 0; from < writes.size(); from += BATCH) {

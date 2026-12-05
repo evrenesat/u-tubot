@@ -668,7 +668,7 @@ public class FilmDetailsActivity extends Activity {
         Entry entry = mProgress.get(videoId());
         boolean resume = entry != null && entry.resumeMs() > 0;
         String episode = mItem.isSeries() && mEpisode != null ? "S" + mEpisode.season + " E" + mEpisode.number + "  " : "";
-        String from = UtubotFilmsProgress.resumedFrom(entry, UtubotFilmProgressSync.deviceName());
+        String from = UtubotFilmsProgress.resumedFrom(entry, UtubotFilmProgressSync.deviceName(this));
         String label = !from.isEmpty() ? episode + from : resume ? "Resume " + episode + FilmsUi.clock(entry.resumeMs()) : "Play " + episode;
         mPlay.setText("▶  " + label.trim());
     }

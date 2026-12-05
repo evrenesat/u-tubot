@@ -503,4 +503,137 @@ public class UtubotFilmProgressSyncTest {
         assertEquals(40 * MINUTE, b.get(FILM).positionMs);
         assertEquals("A", b.get(FILM).device);
     }
+
+    @Test
+    public void aShortPositionIsNotSentAndLeavesTheQueue() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        store.save("tt0000001", "movie", "tt0000001", "N", "", 0, 0, 3_000, 100 * MINUTE, 100);
+        store.save("tt0000002", "movie", "tt0000002", "N", "", 0, 0, 0, 100 * MINUTE, 100);
+        store.save("tt0000003", "movie", "tt0000003", "N", "", 0, 0, 29_999, 100 * MINUTE, 100);
+        store.save("tt0000004", "movie", "tt0000004", "N", "", 0, 0, 30_000, 100 * MINUTE, 100);
+
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        List<String> sent = new ArrayList<>();
+        for (List<Entry> batch : server.received) {
+            for (Entry entry : batch) {
+                sent.add(entry.id);
+            }
+        }
+
+        assertEquals("only the position of 30 s and more is sent", Collections.singletonList("tt0000004"), sent);
+        assertTrue("the short ones are dropped from the queue", store.pending().isEmpty());
+    }
+
+    @Test
+    public void aShortStartDoesNotOverwriteTheServersPosition() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 40 * MINUTE, 100 * MINUTE, 100, "Den", false, 4));
+        server.seq = 4;
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 3_000, 100 * MINUTE, 300);
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        assertTrue("nothing sent for the 3 s start", server.received.isEmpty());
+        assertEquals(40 * MINUTE, server.find(FILM).positionMs);
+    }
+
+    @Test
+    public void aWatchedMarkIsSentWhateverItsPosition() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        store.markWatched(FILM, "movie", "Name", "", 300);
+
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        assertEquals(1, server.received.size());
+        assertEquals(1, server.received.get(0).size());
+        assertEquals(1, server.received.get(0).get(0).positionMs);
+        assertEquals(1, server.received.get(0).get(0).durationMs);
+        assertTrue(server.find(FILM).isWatched());
+    }
+
+    @Test
+    public void aRemovalIsSentWhateverTheStoredPosition() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 3_000, 100 * MINUTE, 100);
+        store.removeFromContinue(FILM, 300);
+
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        assertEquals(Collections.singletonList(FILM), server.deleted);
+        assertTrue(store.pending().isEmpty());
+    }
+
+    @Test
+    public void theDeviceLabelIsTheModelAndFourCharactersOfTheTokenHash() {
+        String a = UtubotFilmProgressSync.deviceLabel("Shield", "utb_token_one");
+        String b = UtubotFilmProgressSync.deviceLabel("Shield", "utb_token_two");
+
+        assertTrue(a.matches("Shield \\([0-9a-f]{4}\\)"));
+        assertTrue(b.matches("Shield \\([0-9a-f]{4}\\)"));
+        assertFalse("two TVs of one model get different labels", a.equals(b));
+        assertFalse(a.contains("utb_token_one"));
+        assertEquals(a, UtubotFilmProgressSync.deviceLabel("Shield", "utb_token_one"));
+    }
+
+    @Test
+    public void twoTvsOfTheSameModelShowWhichOneStoppedThePosition() throws IOException {
+        Context aContext = tv("");
+        Context bContext = tv("b-");
+        UtubotFilmsProgress a = new UtubotFilmsProgress(aContext);
+        UtubotFilmsProgress b = new UtubotFilmsProgress(bContext);
+        FakeServer server = new FakeServer();
+        String labelA = UtubotFilmProgressSync.deviceLabel("Shield", "utb_token_one");
+        String labelB = UtubotFilmProgressSync.deviceLabel("Shield", "utb_token_two");
+
+        a.save(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE + 34_000, 100 * MINUTE, 100);
+        UtubotFilmProgressSync.sync(a, server, labelA);
+        UtubotFilmProgressSync.sync(b, server, labelB);
+
+        assertEquals("Resumed from " + labelA + " at 12:34", UtubotFilmsProgress.resumedFrom(b.get(FILM), labelB));
+        assertEquals("", UtubotFilmsProgress.resumedFrom(a.get(FILM), labelA));
+    }
+
+    private static List<String> ids(List<Entry> entries) {
+        List<String> ids = new ArrayList<>();
+
+        for (Entry entry : entries) {
+            ids.add(entry.id);
+        }
+
+        Collections.sort(ids);
+
+        return ids;
+    }
+
+    @Test
+    public void theOldDismissalsMigrateOnceToTitleRemovals() throws IOException {
+        Context context = tv("m-");
+        clear("m-");
+        context.getSharedPreferences("utubot_films_dismissed", Context.MODE_PRIVATE).edit()
+                .putLong("tt0120737", 500).putLong("tt0068646", 600).commit();
+        context.getSharedPreferences("utubot_films_progress", Context.MODE_PRIVATE).edit()
+                .putString("tt0068646", "{\"type\":\"movie\",\"titleId\":\"tt0068646\",\"name\":\"Godfather\",\"poster\":\"\","
+                        + "\"season\":0,\"episode\":0,\"position\":3000000,\"duration\":6000000,\"updated\":900,\"removed\":false}")
+                .commit();
+        UtubotFilmsProgress store = new UtubotFilmsProgress(context);
+
+        assertTrue("the old removal hides the title", store.get("tt0120737").removed);
+        assertEquals(500, store.get("tt0120737").updatedAt);
+        assertFalse("newer progress beats an old removal", store.get("tt0068646").removed);
+        assertEquals(Collections.singletonList("tt0120737"), ids(store.pending()));
+        assertTrue(context.getSharedPreferences("utubot_films_dismissed", Context.MODE_PRIVATE).getAll().isEmpty());
+
+        FakeServer server = new FakeServer();
+        UtubotFilmProgressSync.sync(store, server, "TV");
+        assertEquals(Collections.singletonList("tt0120737"), server.deleted);
+
+        context.getSharedPreferences("utubot_films_dismissed", Context.MODE_PRIVATE).edit().putLong("tt0000009", 700).commit();
+        assertNull("the migration runs once", new UtubotFilmsProgress(context).get("tt0000009"));
+    }
 }

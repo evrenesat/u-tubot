@@ -91,15 +91,19 @@ public class UtubotFilmsProgress {
 
     private static final String EPISODES_PREFS = "utubot_films_episodes";
     private static final String EPISODE_NAMES_PREFS = "utubot_films_episode_names";
+    private static final String DISMISSED_PREFS = "utubot_films_dismissed";
     private static final String SYNC_PREFS = "utubot_films_progress_sync";
     private static final String KEY_PENDING = "pending";
     private static final String KEY_SEQ = "seq";
+    private static final String KEY_DISMISSALS_MIGRATED = "dismissals_migrated";
 
     private final SharedPreferences mPrefs;
     /** The episode list of each series the viewer opened, so the row can name the next episode without the network */
     private final SharedPreferences mEpisodes;
     /** The name of each episode the viewer played or found, by {@code tt0000000:season:episode} */
     private final SharedPreferences mEpisodeNames;
+    /** The titles removed from the row before watch progress moved to the server: read once, by {@link #migrateDismissals} */
+    private final SharedPreferences mDismissed;
     /** The ids changed on this TV and not yet taken by the server, and the change-feed cursor */
     private final SharedPreferences mSync;
 
@@ -108,6 +112,37 @@ public class UtubotFilmsProgress {
         mSync = context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE);
         mEpisodes = context.getSharedPreferences(EPISODES_PREFS, Context.MODE_PRIVATE);
         mEpisodeNames = context.getSharedPreferences(EPISODE_NAMES_PREFS, Context.MODE_PRIVATE);
+        mDismissed = context.getSharedPreferences(DISMISSED_PREFS, Context.MODE_PRIVATE);
+        migrateDismissals();
+    }
+
+    /**
+     * Once: every title the viewer removed before this version becomes a title-level removal, dated by the old removal and queued for the
+     * server. A title with a finished mark or with progress newer than the removal keeps it; the old store is then cleared.
+     */
+    private void migrateDismissals() {
+        if (mSync.getBoolean(KEY_DISMISSALS_MIGRATED, false)) {
+            return;
+        }
+
+        for (Map.Entry<String, ?> old : mDismissed.getAll().entrySet()) {
+            if (!(old.getValue() instanceof Long) || old.getKey().isEmpty()) {
+                continue;
+            }
+
+            long at = (Long) old.getValue();
+            Entry own = get(old.getKey());
+
+            if (own != null && (own.isWatched() || own.updatedAt > at)) {
+                continue;
+            }
+
+            write(new Entry(old.getKey(), own == null ? "" : own.type, old.getKey(), own == null ? "" : own.name,
+                    own == null ? "" : own.poster, 0, 0, 0, own == null ? 0 : own.durationMs, at, "", true, 0));
+        }
+
+        mDismissed.edit().clear().apply();
+        mSync.edit().putBoolean(KEY_DISMISSALS_MIGRATED, true).apply();
     }
 
     /** The episode's name this TV kept, "" when it has none */
@@ -449,6 +484,11 @@ public class UtubotFilmsProgress {
         Entry dismissal = get(titleId);
 
         return dismissal != null && dismissal.removed ? dismissal.updatedAt : -1;
+    }
+
+    /** Whether the title was taken out of the row after {@code updatedAt}: a row dated before that stays hidden */
+    public boolean dismissedAfter(String titleId, long updatedAt) {
+        return dismissedAt(titleId) > updatedAt;
     }
 
     private List<Entry> allEntries() {

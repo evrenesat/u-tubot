@@ -1,3 +1,14 @@
+## 2026-12-05 (UTB-821: watch progress TV fixes on the UTB-816 pull request: send floor, old dismissals, Stremio rows, device label)
+
+- Replaces 536, 528 and 533 (the TV half of watch progress, on top of UTB-816). No server code touched.
+- Send floor: `UtubotFilmProgressSync` no longer sends an unwatched position below 30 s; such an entry is cleared from the queue. A watched mark and a removal are still sent. Fixes a 3 s start overwriting a 40:00 position from another TV.
+- Old dismissals: the `utubot_films_dismissed` store is migrated once to title-level removals (dated by the old removal, queued); newer progress or a finished mark keeps the title.
+- Stremio rows: a Stremio Continue row is hidden when its title has a removal newer than the row's `lastWatched`.
+- Device label: `<model> (<4 hex of the SHA-256 of the pairing token>)`. The pairing reply has no device id, so the token hash is used; the token is never sent.
+- Tests: `UtubotFilmProgressSyncTest` (3 s, 0, 29_999, 30_000, watched mark, removal, server keeps 40:00, label for two TVs of one model, migration runs once), `UtubotFilmsProgressTest` (Stremio row hidden by a newer removal, shown when newer than the removal).
+- Assumption: the pairing token hash prefix is the device label suffix; a re-paired TV gets a new label.
+- Not verified on a device or against a live server.
+
 ## 2026-12-05 (UTB-816: watch progress removal keeps watched marks, TV half steps 1 and 2)
 
 - Replaces 528 and 533. `UtubotFilmsProgress.removeFromContinue` no longer rewrites finished entries: unfinished entries of the title become removals (queued), and a title-level removal (the title's IMDb id) is stored and queued. The row hides a title whose title-level removal is newer than its newest progress; new progress brings it back. A remote removal never overwrites a watched entry.

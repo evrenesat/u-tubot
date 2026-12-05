@@ -11,6 +11,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -225,5 +226,37 @@ public class UtubotFilmsProgressTest {
         finish(1, 1, 1);
 
         assertTrue(mProgress.continueRow(NOW).isEmpty());
+    }
+
+    @Test
+    public void aStremioRowIsHiddenWhenTheTitleWasRemovedAfterItsLastWatch() {
+        Context context = RuntimeEnvironment.application;
+        context.getSharedPreferences("utubot_films_watchlist", Context.MODE_PRIVATE).edit().clear().commit();
+        UtubotFilmsWatchlist watchlist = new UtubotFilmsWatchlist(context);
+        UtubotStremioClient.ImportedItem gone = new UtubotStremioClient.ImportedItem("tt1", "movie", "tt1", "One", "", 0, 0, 20 * MINUTE,
+                false, 100, 90 * MINUTE, 1);
+        UtubotStremioClient.ImportedItem kept = new UtubotStremioClient.ImportedItem("tt2", "movie", "tt2", "Two", "", 0, 0, 20 * MINUTE,
+                false, 100, 90 * MINUTE, 1);
+        watchlist.apply(new UtubotStremioClient.ImportResult(2, 2, 0, 0, Arrays.asList(gone, kept),
+                Arrays.asList(gone, kept), true));
+        mProgress.removeFromContinue("tt1", 200);
+
+        List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(mProgress, watchlist, NOW);
+
+        assertEquals("a removal newer than the Stremio entry hides it", 1, rows.get(0).cards.size());
+        assertEquals("tt2", rows.get(0).cards.get(0).filmCard.id);
+    }
+
+    @Test
+    public void aStremioRowNewerThanTheRemovalShowsAgain() {
+        Context context = RuntimeEnvironment.application;
+        context.getSharedPreferences("utubot_films_watchlist", Context.MODE_PRIVATE).edit().clear().commit();
+        UtubotFilmsWatchlist watchlist = new UtubotFilmsWatchlist(context);
+        UtubotStremioClient.ImportedItem one = new UtubotStremioClient.ImportedItem("tt1", "movie", "tt1", "One", "", 0, 0, 20 * MINUTE,
+                false, 500, 90 * MINUTE, 1);
+        watchlist.apply(new UtubotStremioClient.ImportResult(1, 1, 0, 0, Arrays.asList(one), Arrays.asList(one), true));
+        mProgress.removeFromContinue("tt1", 200);
+
+        assertEquals(1, UtubotFilmsBrowse.libraryRows(mProgress, watchlist, NOW).get(0).cards.size());
     }
 }
