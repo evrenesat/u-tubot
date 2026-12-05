@@ -1,3 +1,11 @@
+## 2026-12-05 (UTB-889: shelf tests no longer race the caption worker)
+
+- Flaky CI `test_limit_caps_the_videos_across_the_groups` (`assert [] == [VID1]`): the test env starts the real caption worker, which polls every 50 ms (`job_poll_s = 0.05` in tests). It claimed the test's `queued` row and ran it to `ready` before the request read the shelf, so the row moved groups.
+- Reproduced in isolation: a queued row set by the test is `ready` after 0.3 s and the shelf shows it under `ready`.
+- Fix: `tests/test_shelf.py` stops the caption worker in an autouse `idle_jobs` fixture (the same pattern as `tests/test_audio_fallback.py`). No production code changed, no sleeps or widened tolerances.
+- Regression test `test_queued_rows_stay_queued_while_the_shelf_is_read`: waits 0.2 s and checks the row stays queued. Without the fixture the shelf test file fails 3 of 3 runs; with it, it passes.
+- Not verified: the "Event loop is closed" lines in CI come from other tests' subprocess transports; they are only warnings here and were not changed.
+
 ## 2026-12-05 (UTB-884: in-place fix of PR 558 review; judge-unclear reason wording)
 
 - Reviewer finding: the page showed `Heard "..." and ignored it (not a question)` for a judge-held text, repeating the owner's complaint.

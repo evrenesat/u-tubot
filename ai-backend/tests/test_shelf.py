@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 
 import httpx
+import pytest
 
 from tests.conftest import OTHER_TOKEN
 
@@ -12,6 +14,12 @@ VID1 = "abcdefghijk"
 VID2 = "bcdefghijkl"
 VID3 = "cdefghijklm"
 VID4 = "defghijklmn"
+
+
+@pytest.fixture(autouse=True)
+async def idle_jobs(env):
+    """The caption worker polls every 50 ms in tests and would claim the queued rows a test sets."""
+    await env.svc.jobs.stop()
 
 
 def add_job(
@@ -279,3 +287,12 @@ async def test_limit_outside_the_range_is_refused(env):
         r = await env.client.get("/v1/shelf", params={"limit": limit})
         assert r.status_code == 400, r.text
         assert r.json()["error"]
+
+
+async def test_queued_rows_stay_queued_while_the_shelf_is_read(env):
+    base = time.time()
+    add_job(env, VID1, status="queued", updated_at=base)
+    await asyncio.sleep(0.2)
+    assert [row["status"] for row in env.svc.db.all("SELECT status FROM jobs")] == ["queued"]
+    body = (await env.client.get("/v1/shelf")).json()
+    assert [v["video_id"] for v in groups(body)["waiting"]] == [VID1]
