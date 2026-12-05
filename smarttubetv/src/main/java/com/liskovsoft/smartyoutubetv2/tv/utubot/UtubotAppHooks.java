@@ -9,6 +9,7 @@ import android.os.Looper;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.AnrWatchdog;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.ReportUploader;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCutNotices;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProgressConflictDialog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreen;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
@@ -107,6 +108,7 @@ public final class UtubotAppHooks {
                         // The player closed or the app came back: an update that was found meanwhile is offered now
                         UtubotUpdates.onScreenAvailable();
                         UtubotSettingsSyncRunner.requestNow(activity);
+                        UtubotProgressConflictDialog.showNext(activity);
                     }
 
                     // A cut or its failure that arrived while no screen was up is shown on this one

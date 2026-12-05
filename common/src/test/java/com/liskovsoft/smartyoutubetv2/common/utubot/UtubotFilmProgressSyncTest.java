@@ -69,6 +69,8 @@ public class UtubotFilmProgressSyncTest {
         final List<Entry> stored = new ArrayList<>();
         final List<List<Entry>> received = new ArrayList<>();
         final List<String> deleted = new ArrayList<>();
+        final List<UtubotProgressConflicts.Conflict> conflicts = new ArrayList<>();
+        String conflictMode = "ask";
         long seq;
         int pageSize = 200;
         String refuseId;
@@ -92,7 +94,7 @@ public class UtubotFilmProgressSyncTest {
         }
 
         @Override
-        public void put(List<Entry> items) throws IOException {
+        public List<UtubotProgressConflicts.Conflict> put(List<Entry> items) throws IOException {
             if (failure != null) {
                 throw failure;
             }
@@ -104,6 +106,7 @@ public class UtubotFilmProgressSyncTest {
             }
 
             received.add(new ArrayList<>(items));
+            List<UtubotProgressConflicts.Conflict> parked = new ArrayList<>();
 
             for (Entry item : items) {
                 Entry current = find(item.id);
@@ -113,11 +116,61 @@ public class UtubotFilmProgressSyncTest {
                     continue;
                 }
 
+                if (current != null && item.baseUpdatedAt > 0 && current.updatedAt > item.baseUpdatedAt && conflictMode.equals("ask")
+                        && differs(item, current)) {
+                    parked.add(new UtubotProgressConflicts.Conflict(item.id, item, current, SERVER_NOW));
+                    conflicts.add(new UtubotProgressConflicts.Conflict(item.id, item, current, SERVER_NOW));
+                    continue;
+                }
+
                 stored.remove(current);
                 seq++;
                 stored.add(new Entry(item.id, item.type, item.titleId, item.name, item.poster, item.season, item.episode, item.positionMs,
                         item.durationMs, item.updatedAt, item.device, item.removed, seq));
             }
+
+            return parked;
+        }
+
+        private static boolean differs(Entry a, Entry b) {
+            return Math.abs(a.positionMs - b.positionMs) >= MINUTE && Math.min(a.positionMs, b.positionMs) >= UtubotFilmsProgress.MIN_RESUME_MS;
+        }
+
+        @Override
+        public List<UtubotProgressConflicts.Conflict> conflicts() {
+            return new ArrayList<>(conflicts);
+        }
+
+        @Override
+        public Entry resolve(String id, String choice) throws IOException {
+            UtubotProgressConflicts.Conflict open = null;
+
+            for (UtubotProgressConflicts.Conflict conflict : conflicts) {
+                if (conflict.id.equals(id)) {
+                    open = conflict;
+                }
+            }
+
+            if (open == null) {
+                return find(id);
+            }
+
+            conflicts.remove(open);
+            Entry winner = UtubotProgressConflicts.furthest(open.mine, open.theirs);
+
+            if (choice.equals("mine")) {
+                winner = open.mine;
+            } else if (choice.equals("theirs")) {
+                winner = open.theirs;
+            }
+
+            stored.remove(find(id));
+            seq++;
+            Entry row = new Entry(id, winner.type, winner.titleId, winner.name, winner.poster, winner.season, winner.episode, winner.positionMs,
+                    winner.durationMs, SERVER_NOW, "resolved", false, seq);
+            stored.add(row);
+
+            return row;
         }
 
         @Override
