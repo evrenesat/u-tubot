@@ -69,6 +69,9 @@ public class UtubotFilmProgressSyncTest {
         final List<Entry> stored = new ArrayList<>();
         final List<List<Entry>> received = new ArrayList<>();
         final List<String> deleted = new ArrayList<>();
+        final List<UtubotProgressConflicts.Conflict> conflicts = new ArrayList<>();
+        String conflictMode = "ask";
+        String ruleMode = "ask";
         long seq;
         int pageSize = 200;
         String refuseId;
@@ -92,7 +95,7 @@ public class UtubotFilmProgressSyncTest {
         }
 
         @Override
-        public void put(List<Entry> items) throws IOException {
+        public List<UtubotProgressConflicts.Conflict> put(List<Entry> items) throws IOException {
             if (failure != null) {
                 throw failure;
             }
@@ -104,6 +107,7 @@ public class UtubotFilmProgressSyncTest {
             }
 
             received.add(new ArrayList<>(items));
+            List<UtubotProgressConflicts.Conflict> parked = new ArrayList<>();
 
             for (Entry item : items) {
                 Entry current = find(item.id);
@@ -113,11 +117,70 @@ public class UtubotFilmProgressSyncTest {
                     continue;
                 }
 
+                if (current != null && item.baseUpdatedAt > 0 && current.updatedAt > item.baseUpdatedAt && conflictMode.equals("ask")
+                        && differs(item, current)) {
+                    parked.add(new UtubotProgressConflicts.Conflict(item.id, item, current, SERVER_NOW));
+                    conflicts.add(new UtubotProgressConflicts.Conflict(item.id, item, current, SERVER_NOW));
+                    continue;
+                }
+
                 stored.remove(current);
                 seq++;
                 stored.add(new Entry(item.id, item.type, item.titleId, item.name, item.poster, item.season, item.episode, item.positionMs,
                         item.durationMs, item.updatedAt, item.device, item.removed, seq));
             }
+
+            return parked;
+        }
+
+        private static boolean differs(Entry a, Entry b) {
+            return Math.abs(a.positionMs - b.positionMs) >= MINUTE && Math.min(a.positionMs, b.positionMs) >= UtubotFilmsProgress.MIN_RESUME_MS;
+        }
+
+        @Override
+        public List<UtubotProgressConflicts.Conflict> conflicts() {
+            return new ArrayList<>(conflicts);
+        }
+
+        @Override
+        public Entry resolve(String id, String choice) throws IOException {
+            UtubotProgressConflicts.Conflict open = null;
+
+            for (UtubotProgressConflicts.Conflict conflict : conflicts) {
+                if (conflict.id.equals(id)) {
+                    open = conflict;
+                }
+            }
+
+            if (open == null) {
+                return find(id);
+            }
+
+            conflicts.remove(open);
+            Entry winner = UtubotProgressConflicts.furthest(open.mine, open.theirs);
+
+            if (choice.equals("mine")) {
+                winner = open.mine;
+            } else if (choice.equals("theirs")) {
+                winner = open.theirs;
+            }
+
+            stored.remove(find(id));
+            seq++;
+            Entry row = new Entry(id, winner.type, winner.titleId, winner.name, winner.poster, winner.season, winner.episode, winner.positionMs,
+                    winner.durationMs, SERVER_NOW, "resolved", false, seq);
+            stored.add(row);
+
+            return row;
+        }
+
+        @Override
+        public String conflictMode() throws IOException {
+            if (failure != null) {
+                throw failure;
+            }
+
+            return ruleMode;
         }
 
         @Override
@@ -141,7 +204,7 @@ public class UtubotFilmProgressSyncTest {
             return new Feed(seq, more, new ArrayList<>(page));
         }
 
-        private Entry find(String id) {
+        Entry find(String id) {
             for (Entry entry : stored) {
                 if (entry.id.equals(id)) {
                     return entry;
@@ -317,6 +380,63 @@ public class UtubotFilmProgressSyncTest {
 
         assertEquals(Collections.singletonList(FILM), server.deleted);
         assertTrue(store.pending().isEmpty());
+    }
+
+    @Test
+    public void anUnsentWriteKeepsTheBaseOfTheServerCopyItReplaced() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        server.conflictMode = "ask";
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 10 * MINUTE, 100 * MINUTE, 1000, "Hall", false, 1));
+        server.seq = 1;
+        store.merge(server.find(FILM));
+        store.setSeq(1);
+
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 11 * MINUTE, 100 * MINUTE, 1900);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 2000);
+        server.stored.remove(server.find(FILM));
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 30 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 2));
+        server.seq = 2;
+
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertEquals(1000, server.received.get(server.received.size() - 1).get(0).baseUpdatedAt);
+        assertEquals(1, store.conflicts().pending().size());
+        assertEquals(30 * MINUTE, store.conflicts().get(FILM).theirs.positionMs);
+    }
+
+    @Test
+    public void aBaseIsOnlyMovedByAServerValueNewerThanIt() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.merge(remote(FILM, 10 * MINUTE, 1000, "Hall"));
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 2000);
+        store.merge(remote(FILM, 5 * MINUTE, 500, "Hall"));
+
+        assertEquals(1000, store.baseOf(FILM));
+    }
+
+    @Test
+    public void theAccountsRuleIsReadFromTheServerAndKeptOnThisTv() {
+        FakeServer server = new FakeServer();
+        server.ruleMode = "furthest";
+        UtubotSettings settings = UtubotSettings.instance(mContext);
+        settings.setFilmsProgressConflict("ask");
+
+        UtubotFilmProgressSync.mirrorConflictMode(settings, server);
+
+        assertEquals("furthest", settings.getFilmsProgressConflict());
+    }
+
+    @Test
+    public void aFailedRuleReadKeepsThisTvsCopy() throws IOException {
+        FakeServer server = new FakeServer();
+        server.failure = new IOException("offline");
+        UtubotSettings settings = UtubotSettings.instance(mContext);
+        settings.setFilmsProgressConflict("newest");
+
+        UtubotFilmProgressSync.mirrorConflictMode(settings, server);
+
+        assertEquals("newest", settings.getFilmsProgressConflict());
     }
 
     @Test

@@ -63,6 +63,7 @@ import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBrowseCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalogRows;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProgressConflictDialog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsLibrarySync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
@@ -1643,7 +1644,9 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private void updateFilmsRows(BrowseSection section) {
         disposeActions();
         getView().showProgressBar(false);
+        UtubotProgressConflictDialog.wake();
         showFilmsRows(section);
+        UtubotProgressConflictDialog.showNext(getContext());
 
         Context appContext = getContext().getApplicationContext();
         Disposable sync = UtubotRx.fromCallable(() -> UtubotFilmsLibrarySync.outcomeInApp(appContext, UtubotFilmsLibrarySync.OPEN_MIN_AGE_MS))
@@ -1659,6 +1662,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                     } else if (outcome.changed) {
                         showFilmsRows(section);
                     }
+
+                    UtubotProgressConflictDialog.showNext(getContext());
                 }, error -> Log.e(TAG, "Films sync failed: %s", error.getMessage()));
 
         mActions.add(sync);

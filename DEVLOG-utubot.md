@@ -1,3 +1,12 @@
+## 2026-12-05 (UTB-845: progress conflicts TV fixes on PR 546, replaces 546)
+
+- Resolve reads the row from `item` of the server's `{"ok","seq","item"}` (it always failed before with "not readable"). A client test answers the real shape.
+- The base of a title is the last server copy received (`merge`) and only moves forward; a local write no longer replaces it, and `startFrom` is removed.
+- The rule `films_progress_conflict` is read each sync round from `GET /v1/films/prefs/progress` and saved from the films settings with `PUT`; classified device-only in both schema tests.
+- Remember my choice is shown only on Furthest and sets `furthest`; This TV and Other never change the rule. Back snoozes a conflict; one resolve at a time; the dialog opens on films browse open and after a sync round.
+- Tests: the films settings list has six options; `UtubotProgressConflictsTest` (remember rule, snooze and in-flight, the answers); `UtubotProgressClientTest` (resolve item, rule route); `UtubotFilmProgressSyncTest` (rule mirror, base).
+- Not run on a device.
+
 ## 2026-12-05 (phone: the injected file starts on a signal, the microphone is restored, no false passes, UTB-810)
 
 - `InjectedMic` delivers room noise (rms 8) until a debug PLAY, then the WAV from its first frame in real time, then noise. PLAY is the debug broadcast `dev.utubot.phone.debug.PLAY_INJECTED` (`PlayInjectedReceiver`, debug manifest only, ignored unless debuggable). The tap case sends it after the app shows "Listening. Tap to send."; the wake case sends it right before the wake phrase. Before, the file played during the script's sleeps and the tap started after it had ended.

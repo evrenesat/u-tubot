@@ -5,6 +5,8 @@ import android.os.Build;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Entry;
 
+import androidx.annotation.Nullable;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -32,11 +34,21 @@ public final class UtubotFilmProgressSync {
 
     /** The server's side; the backend client in the app, a fake in tests */
     public interface Source {
-        void put(List<Entry> items) throws IOException;
+        /** Sends the items; returns the conflicts the server parked for them (none when the server has no conflict) */
+        List<UtubotProgressConflicts.Conflict> put(List<Entry> items) throws IOException;
 
         void delete(String id) throws IOException;
 
         Feed progress(long since) throws IOException;
+
+        /** The conflicts the server still holds for this TV's user, unresolved */
+        List<UtubotProgressConflicts.Conflict> conflicts() throws IOException;
+
+        /** Applies the viewer's choice on the server; returns the row the server stored */
+        Entry resolve(String id, String choice) throws IOException;
+
+        /** The account's rule for conflicting progress: ask, furthest or newest */
+        String conflictMode() throws IOException;
     }
 
     /** A batch the server refused for good; the batch's entries leave the queue */
@@ -121,11 +133,24 @@ public final class UtubotFilmProgressSync {
         }
 
         try {
-            return sync(new UtubotFilmsProgress(context), new UtubotFilmProgressSource(new UtubotClient(settings.getUrl(), settings.getToken())
-                    .quiet()), deviceName(context));
+            UtubotFilmProgressSource source = new UtubotFilmProgressSource(new UtubotClient(settings.getUrl(), settings.getToken()).quiet());
+            mirrorConflictMode(settings, source);
+
+            return sync(new UtubotFilmsProgress(context), source, deviceName(context));
         } catch (IOException e) {
             UtubotFilmLog.failed("progress sync", null, e);
             return false;
+        }
+    }
+
+    /**
+     * Keeps this TV's copy of the account's rule in step with the server, which decides; a failed read keeps the copy.
+     */
+    static void mirrorConflictMode(UtubotSettings settings, Source source) {
+        try {
+            settings.setFilmsProgressConflict(source.conflictMode());
+        } catch (IOException e) {
+            UtubotFilmLog.failed("progress rule", null, e);
         }
     }
 
@@ -176,11 +201,13 @@ public final class UtubotFilmProgressSync {
 
             for (Entry entry : writes.subList(from, Math.min(writes.size(), from + BATCH))) {
                 batch.add(new Entry(entry.id, entry.type, entry.titleId, entry.name, entry.poster, entry.season, entry.episode, entry.positionMs,
-                        entry.durationMs, entry.updatedAt, deviceName, false, 0));
+                        entry.durationMs, entry.updatedAt, deviceName, false, 0, store.baseOf(entry.id)));
             }
 
+            List<UtubotProgressConflicts.Conflict> parked = null;
+
             try {
-                source.put(batch);
+                parked = source.put(batch);
             } catch (Refused e) {
                 UtubotFilmLog.skipped("progress send", "batch of " + batch.size() + " refused: the server does not take these positions");
             }
@@ -188,6 +215,8 @@ public final class UtubotFilmProgressSync {
             for (Entry entry : batch) {
                 store.clearPending(Collections.singletonList(entry.id), entry.updatedAt);
             }
+
+            changed |= parkConflicts(store, parked, batch);
         }
 
         for (Entry removal : removals) {
@@ -201,8 +230,42 @@ public final class UtubotFilmProgressSync {
         }
 
         changed |= pull(store, source);
+        changed |= reconcileConflicts(store, source);
 
         return changed;
+    }
+
+    /**
+     * Keeps the conflicts the server reported in a batch. A sent write that was not parked is the server's copy now, so it becomes the base of
+     * the id's next write; a parked one keeps its base, since the server's row is still the other copy.
+     */
+    private static boolean parkConflicts(UtubotFilmsProgress store, @Nullable List<UtubotProgressConflicts.Conflict> parked, List<Entry> batch) {
+        List<String> parkedIds = new ArrayList<>();
+
+        for (UtubotProgressConflicts.Conflict conflict : parked == null ? Collections.<UtubotProgressConflicts.Conflict>emptyList() : parked) {
+            store.conflicts().add(conflict);
+            parkedIds.add(conflict.id);
+        }
+
+        for (Entry entry : batch) {
+            if (!parkedIds.contains(entry.id)) {
+                store.setBase(entry.id, entry.updatedAt);
+            }
+        }
+
+        return !parkedIds.isEmpty();
+    }
+
+    /**
+     * Takes the server's list of unresolved conflicts: what the server holds is what this TV shows. Conflicts the server no longer
+     * lists (resolved on another device) leave this TV's list.
+     */
+    private static boolean reconcileConflicts(UtubotFilmsProgress store, Source source) throws IOException {
+        List<UtubotProgressConflicts.Conflict> open = source.conflicts();
+        int before = store.conflicts().pending().size();
+        store.conflicts().replace(open);
+
+        return store.conflicts().pending().size() != before;
     }
 
     /** Takes the server's change feed after the stored cursor, page by page, and merges it */

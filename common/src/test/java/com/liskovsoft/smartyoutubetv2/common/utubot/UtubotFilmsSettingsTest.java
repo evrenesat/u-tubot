@@ -32,7 +32,7 @@ public class UtubotFilmsSettingsTest {
     }
 
     @Test
-    public void theSectionHasTheFiveFilmsOptionsInOrder() {
+    public void theSectionHasTheSixFilmsOptionsInOrder() {
         List<OptionCategory> categories = UtubotFilmsSettingsPresenter.instance(mActivity).buildCategories();
         List<String> titles = new ArrayList<>();
         List<Integer> types = new ArrayList<>();
@@ -45,13 +45,14 @@ public class UtubotFilmsSettingsTest {
         assertEquals(Arrays.asList(
                 mActivity.getString(R.string.utubot_films_show_disliked),
                 mActivity.getString(R.string.utubot_films_clock),
+                mActivity.getString(R.string.utubot_films_progress_conflict),
                 mActivity.getString(R.string.utubot_films_few_streams),
                 mActivity.getString(R.string.utubot_films_addon),
                 mActivity.getString(R.string.utubot_films_stremio_sync)), titles);
 
-        // The two preferences that flip a state are switches; the threshold, the addon note and the sync status are rows to open
+        // The two preferences that flip a state are switches; the rule, the threshold, the addon note and the sync status are rows to open
         assertEquals(Arrays.asList(OptionCategory.TYPE_SINGLE_SWITCH, OptionCategory.TYPE_SINGLE_SWITCH, OptionCategory.TYPE_SINGLE_BUTTON,
-                OptionCategory.TYPE_SINGLE_BUTTON, OptionCategory.TYPE_SINGLE_BUTTON), types);
+                OptionCategory.TYPE_SINGLE_BUTTON, OptionCategory.TYPE_SINGLE_BUTTON, OptionCategory.TYPE_SINGLE_BUTTON), types);
     }
 
     @Test
@@ -60,11 +61,11 @@ public class UtubotFilmsSettingsTest {
 
         settings.setFilmsFewStreams(10);
         assertEquals(mActivity.getString(R.string.utubot_films_few_streams_value, 10),
-                categories().get(2).options.get(0).getDescription().toString());
+                categories().get(3).options.get(0).getDescription().toString());
 
         settings.setFilmsFewStreams(1);
         assertEquals(mActivity.getString(R.string.utubot_films_few_streams_value, 1),
-                categories().get(2).options.get(0).getDescription().toString());
+                categories().get(3).options.get(0).getDescription().toString());
     }
 
     private List<OptionCategory> categories() {
