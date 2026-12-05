@@ -81,6 +81,7 @@ public class UtubotFilmProgressSyncTest {
         long seq;
         int pageSize = 200;
         String refuseId;
+        Runnable duringPut;
         IOException failure;
         IOException resolveFailure;
 
@@ -105,6 +106,12 @@ public class UtubotFilmProgressSyncTest {
         public List<UtubotProgressConflicts.Conflict> put(List<Entry> items) throws IOException {
             if (failure != null) {
                 throw failure;
+            }
+
+            if (duringPut != null) {
+                Runnable hook = duringPut;
+                duringPut = null;
+                hook.run();
             }
 
             for (Entry item : items) {
@@ -1189,7 +1196,7 @@ public class UtubotFilmProgressSyncTest {
     }
 
     @Test
-    public void aTvAheadBySeventeenSecondsResolvedAtOnceWithFurthestResumesAtFortyOne() throws Exception {
+    public void aTvAheadBy30SecondsResolvedAtOnceWithFurthestResumesAtFortyOne() throws Exception {
         UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
         FakeServer server = new FakeServer();
         parkTwelveAgainstFortyOne(store, server, tvClock(30_000));
@@ -1231,6 +1238,146 @@ public class UtubotFilmProgressSyncTest {
         assertTrue(server.conflicts.isEmpty());
         assertEquals(70 * MINUTE, server.find(FILM).positionMs);
         assertEquals(70 * MINUTE, store.get(FILM).positionMs);
+    }
+
+    /** This TV wrote 70:00 against the other TV's 12:00 and the automatic resolve failed on the network: the conflict stays due */
+    private static void failTheAutomaticResolveAt70(UtubotFilmsProgress store, FakeServer server) throws IOException {
+        store.merge(remote(FILM, 41 * MINUTE, 1000, "Den"));
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
+        server.seq = 1;
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE + 30_000, 100 * MINUTE, FakeServer.SERVER_NOW + 2_000);
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 70 * MINUTE, 100 * MINUTE, FakeServer.SERVER_NOW + 3_000);
+        server.resolveFailure = new IOException("offline");
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertEquals(1, store.resolveDue().size());
+    }
+
+    @Test
+    public void aWriteMadeAfterAFailedResolveIsSentBeforeTheRetryAndKept() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        failTheAutomaticResolveAt70(store, server);
+
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 90 * MINUTE, 100 * MINUTE, FakeServer.SERVER_NOW + 4_000);
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertTrue(store.conflicts().pending().isEmpty());
+        assertTrue(store.resolveDue().isEmpty());
+        assertTrue(server.conflicts.isEmpty());
+        assertEquals("the later write reaches the server", 90 * MINUTE, server.find(FILM).positionMs);
+        assertEquals("this TV keeps the later write", 90 * MINUTE, store.get(FILM).positionMs);
+        assertTrue(store.pending().isEmpty());
+    }
+
+    @Test
+    public void aWatchedMarkMadeAfterAFailedResolveIsSentBeforeTheRetryAndKept() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        failTheAutomaticResolveAt70(store, server);
+
+        store.markWatched(FILM, "movie", "Name", "", FakeServer.SERVER_NOW + 4_000);
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertTrue(store.conflicts().pending().isEmpty());
+        assertTrue(server.conflicts.isEmpty());
+        assertTrue("the watched mark reaches the server", server.find(FILM).isWatched());
+        assertTrue("this TV keeps the watched mark", store.get(FILM).isWatched());
+        assertTrue(store.pending().isEmpty());
+    }
+
+    @Test
+    public void aSaveMadeWhileTheBatchIsInFlightIsKeptAfterThePassedResolve() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        store.merge(remote(FILM, 41 * MINUTE, 1000, "Den"));
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
+        server.seq = 1;
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE + 30_000, 100 * MINUTE, FakeServer.SERVER_NOW + 2_000);
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 70 * MINUTE, 100 * MINUTE, FakeServer.SERVER_NOW + 3_000);
+        server.duringPut = () -> store.save(FILM, "movie", FILM, "Name", "", 0, 0, 90 * MINUTE, 100 * MINUTE, FakeServer.SERVER_NOW + 4_000);
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertEquals("the save made in flight stays", 90 * MINUTE, store.get(FILM).positionMs);
+        assertEquals("it is still queued", 1, store.pending().size());
+
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertTrue(store.pending().isEmpty());
+        assertTrue(store.conflicts().pending().isEmpty());
+        assertEquals(90 * MINUTE, server.find(FILM).positionMs);
+        assertEquals(90 * MINUTE, store.get(FILM).positionMs);
+    }
+
+    /** The other TV's 41:00 is on the server with an open conflict against 12:00; this TV holds an unsent 45:00 */
+    private static void unsentFortyFiveAgainstFortyOne(UtubotFilmsProgress store, FakeServer server) {
+        Entry other = remote(FILM, 12 * MINUTE, 1000, "Den");
+        store.merge(other);
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
+        server.seq = 1;
+        server.conflicts.add(new Conflict(FILM, other, server.find(FILM), FakeServer.SERVER_NOW));
+        store.conflicts().add(new Conflict(FILM, other, server.find(FILM), FakeServer.SERVER_NOW));
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 45 * MINUTE, 100 * MINUTE, FakeServer.SERVER_NOW + 2_000);
+    }
+
+    private void answerDialogWithUnsentRow(UtubotFilmsProgress store, FakeServer server, String choice) throws Exception {
+        TinyHttpServer http = resolveRoute(server, null);
+        try {
+            pointSettingsAt(http);
+            UtubotProgressConflictDialog.resolve(mContext, FILM, choice, false);
+        } finally {
+            http.stop();
+        }
+    }
+
+    @Test
+    public void anUnsentRowIsKeptWhenTheDialogAnswerIsFurthestAndItIsTheFurther() throws Exception {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        unsentFortyFiveAgainstFortyOne(store, server);
+
+        answerDialogWithUnsentRow(store, server, UtubotProgressConflicts.CHOICE_FURTHEST);
+
+        assertTrue(store.conflicts().pending().isEmpty());
+        assertEquals("45:00 beats the other side's 41:00", 45 * MINUTE, store.get(FILM).positionMs);
+        assertEquals("it stays queued", 1, store.pending().size());
+        assertEquals("the base is the server's reply time", FakeServer.SERVER_NOW, store.baseOf(FILM));
+
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertTrue(store.pending().isEmpty());
+        assertEquals(45 * MINUTE, server.find(FILM).positionMs);
+    }
+
+    @Test
+    public void anUnsentRowIsNotReplacedByAnOlderReplyForTheOtherSide() throws Exception {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        unsentFortyFiveAgainstFortyOne(store, server);
+
+        answerDialogWithUnsentRow(store, server, UtubotProgressConflicts.CHOICE_THEIRS);
+
+        assertTrue(store.conflicts().pending().isEmpty());
+        assertEquals("the older reply does not replace the unsent row", 45 * MINUTE, store.get(FILM).positionMs);
+        assertEquals(1, store.pending().size());
+        assertEquals("the base is the server's reply time", FakeServer.SERVER_NOW, store.baseOf(FILM));
+    }
+
+    @Test
+    public void anUnsentRowIsNotReplacedByAnOlderReplyForThisTv() throws Exception {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        unsentFortyFiveAgainstFortyOne(store, server);
+
+        answerDialogWithUnsentRow(store, server, UtubotProgressConflicts.CHOICE_MINE);
+
+        assertTrue(store.conflicts().pending().isEmpty());
+        assertEquals("the older reply does not replace the unsent row", 45 * MINUTE, store.get(FILM).positionMs);
+        assertEquals(1, store.pending().size());
     }
 
     @Test

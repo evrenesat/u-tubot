@@ -157,7 +157,10 @@ public class UtubotFilmsProgress {
      * stays queued. The id's conflict leaves the list.
      */
     void takeResolved(String id, @Nullable String before, Entry reply) {
-        if (Objects.equals(before, snapshot(id))) {
+        Entry local = get(id);
+        boolean unsentAhead = isPending(id) && local != null && (local.removed || UtubotProgressConflicts.furthest(local, reply) == local);
+
+        if (Objects.equals(before, snapshot(id)) && !unsentAhead) {
             try {
                 mPrefs.edit().putString(id, toJson(reply).toString()).apply();
                 clearPending(Collections.singletonList(id), Long.MAX_VALUE);
@@ -169,6 +172,13 @@ public class UtubotFilmsProgress {
         mBases.edit().putLong(id, reply.updatedAt).apply();
         conflicts().remove(id);
         clearResolveDue(id);
+    }
+
+    /** Whether the id's local change is queued and not yet taken by the server */
+    boolean isPending(String id) {
+        synchronized (LOCK) {
+            return pendingIds().contains(id);
+        }
     }
 
     /** A conflict whose automatic resolve failed on the network: the next round sends it again */

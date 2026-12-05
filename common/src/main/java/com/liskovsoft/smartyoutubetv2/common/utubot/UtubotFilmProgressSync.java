@@ -13,8 +13,10 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -161,7 +163,9 @@ public final class UtubotFilmProgressSync {
     }
 
     private static boolean round(UtubotFilmsProgress store, Source source, String deviceName) throws IOException {
-        boolean changed = retryDueResolves(store, source);
+        List<String> due = store.resolveDue();
+        Map<String, String> sent = new HashMap<>();
+        boolean changed = false;
         List<Entry> pending = store.pending();
         List<Entry> migrated = new ArrayList<>();
 
@@ -191,6 +195,7 @@ public final class UtubotFilmProgressSync {
                 removals.add(entry);
             } else if (entry.isWatched() || entry.positionMs >= UtubotFilmsProgress.MIN_RESUME_MS) {
                 writes.add(entry);
+                sent.put(entry.id, store.snapshot(entry.id));
             } else {
                 store.clearPending(Collections.singletonList(entry.id), entry.updatedAt);
             }
@@ -221,7 +226,7 @@ public final class UtubotFilmProgressSync {
             if (!refused) {
                 List<String> passed = passedConflicts(store, batch);
                 changed |= parkConflicts(store, parked, batch);
-                changed |= dropPassedConflicts(store, source, passed);
+                changed |= dropPassedConflicts(store, source, passed, sent);
             }
         }
 
@@ -237,6 +242,7 @@ public final class UtubotFilmProgressSync {
 
         changed |= pull(store, source);
         changed |= reconcileConflicts(store, source);
+        changed |= retryDueResolves(store, source, due, sent);
 
         return changed;
     }
@@ -260,11 +266,11 @@ public final class UtubotFilmProgressSync {
         return ids;
     }
 
-    private static boolean dropPassedConflicts(UtubotFilmsProgress store, Source source, List<String> ids) {
+    private static boolean dropPassedConflicts(UtubotFilmsProgress store, Source source, List<String> ids, Map<String, String> sent) {
         boolean changed = false;
 
         for (String id : ids) {
-            changed |= resolvePassed(store, source, id);
+            changed |= resolvePassed(store, source, id, sent.get(id));
         }
 
         return changed;
@@ -274,9 +280,7 @@ public final class UtubotFilmProgressSync {
      * Resolves one passed conflict as Furthest. A network failure keeps the id due, so the next round sends it again; a refusal for good
      * drops the due mark and leaves the conflict for the viewer.
      */
-    private static boolean resolvePassed(UtubotFilmsProgress store, Source source, String id) {
-        String before = store.snapshot(id);
-
+    private static boolean resolvePassed(UtubotFilmsProgress store, Source source, String id, @Nullable String before) {
         try {
             store.takeResolved(id, before, source.resolve(id, UtubotProgressConflicts.CHOICE_FURTHEST));
         } catch (Refused e) {
@@ -294,11 +298,14 @@ public final class UtubotFilmProgressSync {
         return true;
     }
 
-    /** The conflicts whose automatic resolve failed on the network: sent again while the local row still passes them */
-    private static boolean retryDueResolves(UtubotFilmsProgress store, Source source) {
+    /**
+     * The conflicts whose automatic resolve failed on the network, due at the start of the round: sent again after this round's writes and
+     * removals went out, while the local row still passes them. The row compared is the one sent this round, else the one stored now.
+     */
+    private static boolean retryDueResolves(UtubotFilmsProgress store, Source source, List<String> due, Map<String, String> sent) {
         boolean changed = false;
 
-        for (String id : store.resolveDue()) {
+        for (String id : due) {
             UtubotProgressConflicts.Conflict conflict = store.conflicts().get(id);
             Entry local = store.get(id);
 
@@ -307,7 +314,7 @@ public final class UtubotFilmProgressSync {
                 continue;
             }
 
-            changed |= resolvePassed(store, source, id);
+            changed |= resolvePassed(store, source, id, sent.containsKey(id) ? sent.get(id) : store.snapshot(id));
         }
 
         return changed;
