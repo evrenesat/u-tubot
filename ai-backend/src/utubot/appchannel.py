@@ -186,7 +186,7 @@ def public_info(cfg: Config) -> dict:
 def record_sync(
     cfg: Config, status: str, version_name: str | None = None, error: str | None = None
 ) -> None:
-    """Remember the last real `sync-github` run (when, outcome) for the web UI."""
+    """Remember the last real `sync-release` run (when, outcome) for the web UI."""
     try:
         cfg.app_dir.mkdir(parents=True, exist_ok=True)
         (cfg.app_dir / SYNC_FILE).write_text(
