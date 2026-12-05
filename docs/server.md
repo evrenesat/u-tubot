@@ -49,6 +49,8 @@ utubot app publish APK... --version-name V --version-code N [--changelog TEXT] [
 utubot app sync-release [--repo OWNER/NAME] [--forge github|forgejo] [--prerelease] [--dry-run]
                                     publish the newest release of the app from GitHub or Forgejo (see Updates)
 utubot app sync-github ...          alias of sync-release --forge github (the CD script's name)
+utubot app ci-state --sha SHA [--repo OWNER/NAME] [--forge github|forgejo]
+                                    print a commit's CI state: success, pending or failure (exit 0, 2, 1)
 utubot prompts validate FILE        check a prompt set file
 ```
 
@@ -1017,9 +1019,10 @@ TVs poll `/app/update.json` on your server, so the update channel is whatever is
 
 ### From GitHub Releases (automatic)
 
-The same sync reads a Forgejo server's releases when `[app] forge = "forgejo"` (or `UTUBOT_FORGE=forgejo`) and `forgejo_url` is set;
-a token for either forge comes from `UTUBOT_FORGE_TOKEN` (GitHub also takes `github_token_env`). The variables for the deploy
-script are in `ai-backend/deploy/README.md`, "Forge switch". The default stays GitHub.
+The same sync reads a Forgejo server's releases when `[app] forge = "forgejo"` (or `UTUBOT_FORGE=forgejo`) and `forgejo_url` is set.
+GitHub takes its token only from `[app] github_token_env`; the Forgejo token is `UTUBOT_FORGE_TOKEN` and goes only to the Forgejo
+host and port (also for asset downloads). The variables for the deploy script are in `ai-backend/deploy/README.md`, "Forge switch".
+The default stays GitHub.
 
 The project's release workflow publishes a GitHub Release for every app change merged to `main` (tag `utubot-v<major>.<minor>.<patch>`):
 signed APKs per ABI, `SHA256SUMS` and `release.json` (version, versionCode, ABIs, SHA-256 per file). One command pulls the newest
@@ -1045,7 +1048,8 @@ What a run does:
    variable named by `github_token_env`, `UTUBOT_GITHUB_TOKEN` by default, is the preferred setup because it raises the rate limit)
    and takes the highest `utubot-vX.Y.Z` that is not a draft (prereleases only with `--prerelease`). The request carries the last
    ETag (`If-None-Match`), so an unchanged list answers `304` and does not count against the rate limit. The ETag, the last list and
-   GitHub's `X-RateLimit-Reset` are kept in `app_dir/sync-state.json`; while a reset is in the future the command exits `75`
+   GitHub's `X-RateLimit-Reset` are kept in `app_dir/sync-state.json` (GitHub at the top level; each other forge and repository under
+   `sources`, so one forge's backoff never blocks another); while a reset is in the future the command exits `75`
    without asking GitHub and prints one warning when the limit is first hit, not on every run.
    GitHub's release list can lag a freshly published release, so the sync also asks for the latest release and for the tags a few
    steps after the channel's current one (`/releases/latest`, `/releases/tags/<tag>`) and takes the newest of everything by version;

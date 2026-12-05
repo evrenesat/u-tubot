@@ -2,8 +2,9 @@
 
 The release sync and the deploy script's CI check both go through a `Forge`. GitHub behaves as the sync always has.
 Forgejo serves the same release shape (`tag_name`, `draft`, `prerelease`, `assets[].browser_download_url`) under
-`/api/v1`. The token is read from the environment, sent only in the Authorization header to the forge's own API and
-never put in a log line or an exception text.
+`/api/v1`. Each forge reads only its own token: GitHub `[app] github_token_env`, Forgejo `UTUBOT_FORGE_TOKEN`. The
+Forgejo token is sent in the Authorization header to the Forgejo API and to asset downloads on the same host and port;
+no token goes to any other host. A token is never put in a log line or an exception text (the traceback is cut with `from None`).
 """
 
 from __future__ import annotations
@@ -173,7 +174,7 @@ class Forge:
 
     def latest_release(self, client: httpx.Client, repo: str) -> dict | None:
         """The newest published release: GitHub's `/releases/latest`; on Forgejo the first non-draft, non-prerelease
-        entry of the list (Forgejo has no latest endpoint). None when there is none."""
+        entry of the release list. None when there is none."""
         if not self.is_forgejo:
             data = _json(
                 self.request(client, f"{self.repos_api}/{repo}/releases/latest"), self.label
