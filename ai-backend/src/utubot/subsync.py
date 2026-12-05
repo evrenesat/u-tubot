@@ -13,6 +13,7 @@ Pure Python, no fitting here (checkpoint 2 turns anchors into an offset and a ve
 from __future__ import annotations
 
 import re
+import statistics
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -28,13 +29,13 @@ MIN_CUE_TOKENS = 3
 CONFIRM_RATIO = 0.7  # difflib ratio of the cue tokens against the film's tokens at the match
 DELTA_BIN_S = 0.25  # histogram bin of cue start minus film time
 DELTA_KEEP_S = 0.6  # anchors further than this from the window's most common delta are dropped
-DEFAULT_WORD_S = 0.3  # mean word length when the window has no timed words
+DEFAULT_WORD_S = 0.3  # median word length when the window has no timed words
 
 TOKEN_RE = re.compile(r"[^\W_]+")
 SDH_BRACKET_RE = re.compile(r"\[[^\]]*\]|\([^)]*\)")
 MUSIC_NOTE_RE = re.compile(r"[\u266a\u266b\u266c\u2669]+")
 LEADING_DASH_RE = re.compile(r"^\s*-+\s*")
-SPEAKER_RE = re.compile(r"^\s*[A-Z][A-Z0-9 .'-]+:\s*")
+SPEAKER_RE = re.compile(r"(?:^|(?<=\s))(?:-+\s*)?([^\W_][\w #.']*?)\s*:\s*")
 
 
 @dataclass(frozen=True)
@@ -49,14 +50,21 @@ class TextAnchor:
         return self.sub_s - self.film_s
 
 
+def _is_speaker(name: str) -> bool:
+    return len(name) >= 2 and any(ch.isalpha() for ch in name) and name.isupper()
+
+
+def _drop_speaker(match: re.Match[str]) -> str:
+    return "" if _is_speaker(match.group(1)) else match.group(0)
+
+
 def strip_sdh(text: str) -> str:
     """Cue text without markup, sound captions, speaker names, music notes and leading dashes."""
+    whole = SDH_BRACKET_RE.sub(" ", MARKUP_RE.sub("", text))
     kept: list[str] = []
-    for line in MARKUP_RE.sub("", text).splitlines():
-        line = SDH_BRACKET_RE.sub(" ", line)
-        line = MUSIC_NOTE_RE.sub(" ", line)
+    for line in MUSIC_NOTE_RE.sub(" ", whole).splitlines():
         line = LEADING_DASH_RE.sub("", line)
-        line = SPEAKER_RE.sub("", line).strip()
+        line = SPEAKER_RE.sub(_drop_speaker, line).strip()
         if line:
             kept.append(line)
     return " ".join(kept)
@@ -70,7 +78,7 @@ def normalize(text: str) -> list[str]:
 
 
 def cue_tokens(cue: Cue) -> list[str]:
-    return normalize(strip_sdh(" ".join(cue.lines)))
+    return normalize(strip_sdh("\n".join(cue.lines)))
 
 
 def gram_index(per_cue: list[list[str]]) -> dict[tuple[str, ...], list[tuple[int, int]]]:
@@ -93,8 +101,8 @@ def _film_tokens(words: list[Word]) -> tuple[list[str], list[float], float]:
             tokens.append(token)
             starts.append(word.start)
     lengths = [w.end - w.start for w in words if w.end > w.start]
-    mean_len = sum(lengths) / len(lengths) if lengths else DEFAULT_WORD_S
-    return tokens, starts, mean_len
+    word_s = statistics.median(lengths) if lengths else DEFAULT_WORD_S
+    return tokens, starts, word_s
 
 
 def _confirm(cue: list[str], film: list[str], start: int) -> tuple[float, int, int] | None:
@@ -111,7 +119,7 @@ def _confirm(cue: list[str], film: list[str], start: int) -> tuple[float, int, i
 
 
 def _cue_anchors(
-    cues: list[Cue], per_cue: list[list[str]], film: list[str], starts: list[float], mean_len: float
+    cues: list[Cue], per_cue: list[list[str]], film: list[str], starts: list[float], word_s: float
 ) -> list[TextAnchor]:
     index = gram_index(per_cue)
     candidates: dict[int, set[int]] = defaultdict(set)
@@ -132,7 +140,7 @@ def _cue_anchors(
         if best is None:
             continue
         ratio, cue_at, film_at = best
-        film_s = starts[film_at] - cue_at * mean_len
+        film_s = starts[film_at] - cue_at * word_s
         anchors.append(TextAnchor(number, cues[number].start, film_s, ratio))
     return anchors
 
@@ -150,7 +158,7 @@ def _common_delta(anchors: list[TextAnchor]) -> list[TextAnchor]:
 def text_anchors(words: list[Word], cues: list[Cue]) -> list[TextAnchor]:
     """Anchors of one window of ASR words against the whole subtitle file."""
     per_cue = [cue_tokens(cue) for cue in cues]
-    film, starts, mean_len = _film_tokens(words)
+    film, starts, word_s = _film_tokens(words)
     if not film:
         return []
-    return _common_delta(_cue_anchors(cues, per_cue, film, starts, mean_len))
+    return _common_delta(_cue_anchors(cues, per_cue, film, starts, word_s))

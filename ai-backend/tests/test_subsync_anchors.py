@@ -106,6 +106,68 @@ class TestStripSdh:
         assert clean_cue("<i>Watch</i>\nthe road") == "Watch the road"
 
 
+class TestSpeakerAndCaptionLines:
+    @pytest.mark.parametrize(
+        ("lines", "tokens"),
+        [
+            (["JOHN: Where were you?", "MARY: At home."], ["where", "were", "you", "at", "home"]),
+            (["- JOHN: Go.", "- MARY: Away now."], ["go", "away", "now"]),
+            (["JOHN: Go. - MARY: Away now."], ["go", "away", "now"]),
+            (["JOSÉ: Hola.", "ÉLISE: Bonjour."], ["hola", "bonjour"]),
+            (["MAN #1: Yes.", "WOMAN 2: No."], ["yes", "no"]),
+            (["[door", "slams] Get out."], ["get", "out"]),
+            (["(sighs", "heavily) I know."], ["i", "know"]),
+            (["Note: this is it."], ["note", "this", "is", "it"]),
+        ],
+    )
+    def test_cue_tokens_strip_speakers_and_captions_on_every_line(self, lines, tokens):
+        assert cue_tokens(Cue(0.0, 1.0, lines)) == tokens
+
+    def test_two_speakers_anchor_on_their_speech(self, truth):
+        group = phrases(truth)[10]
+        half = len(group) // 2
+        first = " ".join(w.text for w in group[:half])
+        second = " ".join(w.text for w in group[half:])
+        cues = [
+            Cue(
+                group[0].start + SHIFT_S,
+                group[-1].end + SHIFT_S,
+                [f"JOHN: {first}", f"MARY: {second}"],
+            )
+        ]
+        anchors = text_anchors(_asr_words(truth, DURATION_S), cues)
+        assert len(anchors) == 1
+        assert abs(anchors[0].delta - SHIFT_S) <= MEDIAN_ERROR_CEIL_S
+
+    @pytest.mark.parametrize("prefix", ["- JOHN: ", "JOSÉ: ", "MAN #1: "])
+    def test_speaker_prefixes_do_not_shift_the_anchor(self, truth, prefix):
+        group = phrases(truth)[12]
+        text = " ".join(w.text for w in group)
+        cues = [Cue(group[0].start + SHIFT_S, group[-1].end + SHIFT_S, [prefix + text])]
+        anchors = text_anchors(_asr_words(truth, DURATION_S), cues)
+        assert len(anchors) == 1
+        assert abs(anchors[0].delta - SHIFT_S) <= MEDIAN_ERROR_CEIL_S
+
+    def test_caption_spanning_two_lines_anchors(self, truth):
+        group = phrases(truth)[14]
+        half = len(group) // 2
+        first = " ".join(w.text for w in group[:half])
+        second = " ".join(w.text for w in group[half:])
+        cues = [
+            Cue(
+                group[0].start + SHIFT_S,
+                group[-1].end + SHIFT_S,
+                ["[door slams", "loudly] " + first, second + " (sighs)"],
+            )
+        ]
+        anchors = text_anchors(_asr_words(truth, DURATION_S), cues)
+        assert len(anchors) == 1
+        assert abs(anchors[0].delta - SHIFT_S) <= MEDIAN_ERROR_CEIL_S
+
+    def test_mid_line_speaker_does_not_pollute_the_tokens(self):
+        assert "mary" not in cue_tokens(Cue(0.0, 1.0, ["- JOHN: Go. - MARY: Away now."]))
+
+
 class TestGramIndex:
     def test_keeps_grams_of_at_most_max_cues(self):
         per_cue = [["a", "b", "c", "d"], ["b", "c", "d", "e"], ["x", "b", "c", "d"]]
@@ -188,6 +250,25 @@ class TestTextAnchors:
     def test_a_single_repeated_line_in_two_cues_is_still_indexed(self):
         per_cue = [["yes", "sir", "we", "go"], ["yes", "sir", "we", "go"]]
         assert ("yes", "sir", "we") in gram_index(per_cue)
+
+    def test_median_word_length_corrects_unmatched_first_words(self, truth):
+        stretched = [
+            Word(w.start, w.end + 1.0, w.text) if i % 4 == 0 else w for i, w in enumerate(truth)
+        ]
+        median_s = statistics.median(w.end - w.start for w in stretched)
+        group = phrases(truth)[16]
+        prefix_words = 2
+        cues = [
+            Cue(
+                group[0].start + SHIFT_S,
+                group[-1].end + SHIFT_S,
+                ["zzq vrt " + " ".join(w.text for w in group)],
+            )
+        ]
+        anchors = text_anchors(_asr_words(stretched, DURATION_S), cues)
+        assert len(anchors) == 1
+        expected = SHIFT_S + prefix_words * median_s
+        assert abs(anchors[0].delta - expected) <= MEDIAN_ERROR_CEIL_S
 
     def test_common_delta_drops_far_anchors(self, truth, shifted_cues, film_words):
         anchors = text_anchors(film_words, shifted_cues)
