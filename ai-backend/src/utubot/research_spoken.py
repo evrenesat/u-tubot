@@ -228,6 +228,17 @@ def framing_problems(short: str, question: str, rc: ResearchConfig) -> list[str]
     return problems
 
 
+def cut_short(short: str, limit: int) -> str:
+    """The short line within `limit` characters: whole sentences while they fit, else the first words that fit."""
+    if len(short) <= limit:
+        return short
+    ends = [m.end() for m in re.finditer(r"[.!?](?=\s|$)", short) if m.end() <= limit]
+    if ends:
+        return short[: ends[-1]]
+    cut = short[:limit].rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:-") or short[:limit]
+
+
 def _cue_in(text: str, phrases: list[str]) -> tuple[str, str] | None:
     """`(phrase, rest)` when the text starts or ends with one of the phrases; the longest phrase wins."""
     for phrase in sorted(phrases, key=len, reverse=True):

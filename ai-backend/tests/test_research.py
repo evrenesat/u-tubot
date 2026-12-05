@@ -1383,6 +1383,22 @@ async def test_a_framing_opener_is_repaired_once(env, world):
     assert "framing" in world.last_messages[-1]["content"]
 
 
+async def test_a_broken_short_line_twice_keeps_every_block_and_the_direct_answer(env, world):
+    world.replies = [
+        json.dumps({**GOOD, "spoken_short": "You're watching the harbour bridge in Sydney."}),
+        json.dumps({**GOOD, "spoken_short": "You're watching the harbour bridge in Sydney. " * 10}),
+    ]
+    view = await finished(env, (await ask(env, "who built this bridge?"))["id"])
+    assert view["status"] == "done"
+    assert not view["answer"].get("fallback")
+    kinds = [b["type"] for b in view["answer"]["blocks"]]
+    assert "card" in kinds and "links" in kinds and "text" in kinds
+    levels = view["answer"]["spoken_levels"]
+    assert levels["short"].startswith("You're watching the harbour bridge in Sydney.")
+    assert levels["short"].endswith("Sydney.") and len(levels["short"]) <= 400
+    assert world.kinds().count("write") == 2
+
+
 async def test_a_framing_opener_is_kept_when_the_question_asks_what_is_playing(env, world):
     world.replies = [
         json.dumps({**GOOD, "spoken_short": "You're watching Stargate SG-1, season one."}),

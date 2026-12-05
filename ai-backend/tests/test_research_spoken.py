@@ -53,7 +53,6 @@ def test_the_short_level_is_the_direct_answer_and_starts_with_the_answer():
         "You're watching the bridge.",
         "you are watching the bridge.",
         "You're paused on the bridge.",
-        "I can't tell who built it.",
         "As an AI, I think it is the bridge.",
     ],
 )
@@ -262,3 +261,26 @@ def test_the_medium_level_does_not_read_quotes_or_tables():
         ],
     }
     assert spoken.speech_text(answer, "medium", RC) == "The answer."
+
+
+@pytest.mark.parametrize(
+    "honest",
+    [
+        "I cannot find who built this bridge.",
+        "I can't tell who built this bridge.",
+        "I don't know who built this bridge.",
+    ],
+)
+def test_an_honest_sentence_of_not_knowing_is_not_framing(honest):
+    assert spoken.framing_problems(honest, "who built this bridge?", RC) == []
+
+
+def test_a_long_short_line_is_cut_at_a_sentence_end_and_never_dropped():
+    rc = ResearchConfig(spoken_short_max_chars=60)
+    cut = spoken.cut_short("The bridge opened in 1932. It spans 503 metres across the harbour.", 60)
+    assert cut == "The bridge opened in 1932."
+    assert (
+        spoken.cut_short("one two three four five six seven eight nine ten", 20)
+        == "one two three four"
+    )
+    assert spoken.cut_short("short line.", rc.spoken_short_max_chars) == "short line."

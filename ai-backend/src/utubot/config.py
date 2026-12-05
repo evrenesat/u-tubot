@@ -742,13 +742,19 @@ class ResearchConfig(BaseModel):
     spoken_framing_asks: list[str] = Field(
         default_factory=lambda: ["playing", "watching", "showing", "on screen", "on the tv"]
     )
-    # one honest sentence when the answer truly could not be found is never repaired
+    # one honest sentence when the answer truly could not be found is never repaired (and never cut to fit)
     spoken_not_found_phrases: list[str] = Field(
         default_factory=lambda: [
             "could not find",
             "couldn't find",
             "could not tell",
             "couldn't tell",
+            "cannot find",
+            "can't find",
+            "cannot tell",
+            "can't tell",
+            "don't know",
+            "do not know",
             "not sure",
         ]
     )

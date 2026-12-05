@@ -653,10 +653,16 @@ def _text(value: Any, limit: int) -> str | None:
 
 
 def validate_answer(
-    doc: Any, cfg: ResearchConfig, found: Found, question: str = "", strict_document: bool = True
+    doc: Any,
+    cfg: ResearchConfig,
+    found: Found,
+    question: str = "",
+    strict_document: bool = True,
+    strict_short: bool = True,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """`(answer, [])` for a valid reply, else `(None, problems)`. Only known keys are kept; urls must come from
-    the sources and images the writer was given; citations must point at a links item."""
+    the sources and images the writer was given; citations must point at a links item. The spoken short line is
+    checked only when `strict_short`; otherwise an over-long one is cut at a sentence end and kept."""
     problems: list[str] = []
     if not isinstance(doc, dict):
         return None, ["the reply must be a JSON object with spoken and blocks"]
@@ -693,8 +699,10 @@ def validate_answer(
     elif found.sources:
         problems.append("add a links block with the sources you used and cite them as [n]")
     short = " ".join(str(doc.get(spoken.SHORT_KEY) or "").split())
-    if short:
+    if short and strict_short:
         problems += spoken.framing_problems(short, question, cfg)
+    elif short:
+        short = spoken.cut_short(short, cfg.spoken_short_max_chars)
     if problems:
         return None, problems
     answer: dict[str, Any] = {"blocks": blocks}
@@ -1574,7 +1582,7 @@ class ResearchService:
                 STEP_CONTEXT,
                 f'Asked: "{row["raw_question"] or question}". Only a remark, no search',
             )
-            return chatter_answer()
+            return with_spoken(chatter_answer(), row["spoken_detail"], rc)
         screen = self._context(
             task_id, state, row["raw_question"], no_future=bool(row["no_future"])
         )
@@ -1944,7 +1952,12 @@ class ResearchService:
                 break
             try:
                 answer, problems = validate_answer(
-                    extract_json(raw), rc, found, question, strict_document=attempt == 0
+                    extract_json(raw),
+                    rc,
+                    found,
+                    question,
+                    strict_document=attempt == 0,
+                    strict_short=attempt == 0,
                 )
             except ValueError:
                 answer, problems = None, ["the reply was not valid JSON"]
