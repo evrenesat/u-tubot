@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import dev.utubot.phone.update.UpdateSettingsBlock
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,6 +74,8 @@ fun SettingsScreen(
     onSave: (VoiceSettings) -> Unit,
     onForget: () -> Unit,
     onBack: () -> Unit,
+    onCheckUpdates: () -> Unit = {},
+    onInstallUpdate: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val phrase = remember { bundledWakePhrase(context) }
@@ -106,7 +109,7 @@ fun SettingsScreen(
     val currentSettings by rememberUpdatedState(settings)
     fun persistSliders() = onSave(currentSettings.copy(sensitivity = sensitivity, inputGain = clampInputGain(gain)))
     fun save() = onSave(
-        VoiceSettings(
+        settings.copy(
             wakeWordEnabled = wake,
             sensitivity = sensitivity,
             maxRecordS = clampMaxRecord(maxRecord.toIntOrNull() ?: settings.maxRecordS),
@@ -126,6 +129,8 @@ fun SettingsScreen(
         Text("Server", style = MaterialTheme.typography.titleMedium)
         Text(server, style = MaterialTheme.typography.bodyMedium)
         TextButton(onClick = onForget) { Text("Unpair this phone") }
+        Spacer(Modifier.height(8.dp))
+        UpdateSettingsBlock(settings, onSave, onCheckUpdates, onInstallUpdate)
         Spacer(Modifier.height(8.dp))
         Text("Voice", style = MaterialTheme.typography.titleMedium)
         ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", wake) {

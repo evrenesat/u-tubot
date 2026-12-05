@@ -1,3 +1,26 @@
+## 2026-12-05 (UTB-848 fixed in place: update banner, saved status, notification question, texts, tests)
+
+- Main screen: "Update X available" or "Update X ready" banner with an Install button, hidden during a voice turn. Install runs the Settings pass.
+- Questions on the main screen, once per version: notifications (POST_NOTIFICATIONS, when not allowed) first, then install permission. Both are recorded only after the answer. Settings no longer shows the install dialog.
+- Status (state, latest feed, last check, failure reason) is saved in `utubot_update` and restored at start; transient states are not saved.
+- Feed checks run on mobile data; only the APK download obeys "Only on Wi-Fi". `WorkManager` constraint is now CONNECTED for every pass.
+- Texts: "Update X available", "waiting for your confirmation", "No connection" when offline, the 30 s rule named for Ready. Settings has Install.
+- Notification tap consumed once (saved intent extra). Concurrent downloads make one network call (the second reuses the verified file under the lock).
+- Lint: the `startForeground` type call is guarded for API 29 (`VoiceService`).
+- Tests: `UpdateStatusStoreTest` (7), `UpdatePolicyTest` (22), `UpdateDownloaderTest` (7, the concurrency test counts requests). Phone suite, lint and assembleDebug pass.
+- Not verified on a device: the banner on a real screen, the permission dialog flow, a real install of a newer build and the Wi-Fi-only behaviour on mobile data.
+- Parity: not applicable (phone only).
+
+## 2026-12-02 (UTB-750: phone updates itself)
+
+- Server: `GET /app/phone.json` serves the phone's feed (public, `no-cache`), validated on every read; a bad or missing feed is a plain 404. The feed route is listed as public in `tests/test_webui.py`.
+- Phone: `update/` package. `UpdateFeed` validates the feed, `UpdateChecker` fetches it, `UpdateDownloader` downloads into `cacheDir/updates/` and checks size and sha256 before use, `UpdateInstaller` installs through a `PackageInstaller` session (unattended on Android 12+).
+- Schedule: WorkManager every 6 h (Wi-Fi only by setting) plus one check 60 s after start; "Check now" runs at once. Auto install waits for an idle voice loop and 30 s in background, retries in 10 min. Manual mode: one notification per version, tap installs.
+- Settings: "App updates" block (versions, last check, state, two toggles, Check now, install permission). Install results show there, never spoken.
+- Tests: `UpdateFeedTest`, `UpdatePolicyTest`, `UpdateDownloaderTest` (18). Full phone suite 195 tests, 0 failures. Backend: `test_app_phone_feed.py` (6).
+- Not verified on a device: the real install of a newer build, the unattended install path and the install permission page.
+- Parity: not applicable (phone only).
+
 ## 2026-12-05 (phone: review fixes for the microphone coexistence, UTB-891)
 
 - A tap while the microphone is given up never records: `VoiceLoop.beginPrompt` refuses (loop pause flag or `VoiceHub.paused`) and reports "Microphone <status>. Recording did not start." through `onError`. Test per pause kind in `VoiceLoopTest`.
