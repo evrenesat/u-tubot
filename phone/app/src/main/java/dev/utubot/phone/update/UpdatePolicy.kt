@@ -37,6 +37,9 @@ fun backgroundElapsedMs(lastBackgroundMs: Long, now: Long): Long =
 /** One notification per version: a feed newer than the last version notified is announced, the same one never again. */
 fun shouldNotify(notifiedCode: Int, feed: UpdateFeed): Boolean = feed.versionCode > notifiedCode
 
+/** The install-permission dialog is shown once for each newer version. */
+fun shouldAskPermission(askedCode: Int, feed: UpdateFeed): Boolean = feed.versionCode > askedCode
+
 fun networkFor(wifiOnly: Boolean): NetworkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
 
 /** "Check now" asks once before a download over mobile data: only when Wi-Fi only is on and no unmetered network is up. */

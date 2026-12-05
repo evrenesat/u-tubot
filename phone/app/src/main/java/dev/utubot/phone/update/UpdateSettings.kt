@@ -46,6 +46,7 @@ fun UpdateSettingsBlock(
 ) {
     val context = LocalContext.current
     val status by UpdateHub.status.collectAsState()
+    val permissionAsk by UpdateHub.permissionAsk.collectAsState()
     var allowed by remember { mutableStateOf(context.packageManager.canRequestPackageInstalls()) }
     var mobileAsk by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -69,18 +70,18 @@ fun UpdateSettingsBlock(
             Text("Allow installs from this app")
         }
     }
-    if (status.state == UpdateState.Available && !allowed && !permissionExplained(context)) {
+    if (permissionAsk && !allowed) {
         AlertDialog(
-            onDismissRequest = { markPermissionExplained(context) },
+            onDismissRequest = { UpdateHub.dismissPermissionAsk() },
             title = { Text("Install updates") },
             text = { Text("Allow u·tubot to install its own updates? You still confirm every install.") },
             confirmButton = {
                 TextButton(onClick = {
-                    markPermissionExplained(context)
+                    UpdateHub.dismissPermissionAsk()
                     openInstallSettings(context)
                 }) { Text("Allow") }
             },
-            dismissButton = { TextButton(onClick = { markPermissionExplained(context) }) { Text("Not now") } },
+            dismissButton = { TextButton(onClick = { UpdateHub.dismissPermissionAsk() }) { Text("Not now") } },
         )
     }
     if (!settings.autoUpdate && status.state == UpdateState.Available) {
@@ -110,15 +111,6 @@ private fun openInstallSettings(context: Context) {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
     )
 }
-
-private fun permissionExplained(context: Context): Boolean =
-    context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE).getBoolean(PERMISSION_EXPLAINED, false)
-
-private fun markPermissionExplained(context: Context) {
-    context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE).edit().putBoolean(PERMISSION_EXPLAINED, true).apply()
-}
-
-private const val PERMISSION_EXPLAINED = "permission_explained"
 
 /**
  * Runs [run] at once when "Only on Wi-Fi" is off or an unmetered network is up; otherwise [ask] shows the one question

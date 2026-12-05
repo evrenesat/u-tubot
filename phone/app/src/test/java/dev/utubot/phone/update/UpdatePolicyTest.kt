@@ -111,4 +111,21 @@ class UpdatePolicyTest {
         val codes = listOf(UPDATE_TAP_REQUEST, CONFIRM_REQUEST, PERMISSION_REQUEST, VOICE_OPEN_REQUEST)
         assertEquals(codes.size, codes.toSet().size)
     }
+
+    @Test
+    fun permissionDialogIsAskedOncePerVersionInAnyMode() {
+        assertTrue(shouldAskPermission(askedCode = 0, feed = feed))
+        assertFalse(shouldAskPermission(askedCode = 12, feed = feed))
+        assertTrue(shouldAskPermission(askedCode = 11, feed = feed))
+    }
+
+    @Test
+    fun permissionDialogStateClosesAtOnce() {
+        UpdateHub.dismissPermissionAsk()
+        assertFalse(UpdateHub.permissionAsk.value)
+        UpdateHub.showPermissionAsk()
+        assertTrue(UpdateHub.permissionAsk.value)
+        UpdateHub.dismissPermissionAsk()
+        assertFalse(UpdateHub.permissionAsk.value)
+    }
 }

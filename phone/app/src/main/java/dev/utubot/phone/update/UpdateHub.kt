@@ -41,6 +41,26 @@ object UpdateHub {
         confirmFlow.value = intent
     }
 
+    private val permissionFlow = MutableStateFlow(false)
+
+    /** True while the Settings dialog asks to allow installs from this app; closing it sets this back to false at once. */
+    val permissionAsk: StateFlow<Boolean> = permissionFlow.asStateFlow()
+
+    fun showPermissionAsk() {
+        permissionFlow.value = true
+    }
+
+    fun dismissPermissionAsk() {
+        permissionFlow.value = false
+    }
+
+    /** Asks once per update version (in automatic mode too), the first time a newer build is ready and installs are not allowed. */
+    fun offerPermission(prefs: SharedPreferences, feed: UpdateFeed) {
+        if (!shouldAskPermission(prefs.getInt(PERMISSION_ASKED_CODE, 0), feed)) return
+        prefs.edit().putInt(PERMISSION_ASKED_CODE, feed.versionCode).apply()
+        showPermissionAsk()
+    }
+
     fun update(transform: (UpdateStatus) -> UpdateStatus) = statusFlow.update(transform)
 
     /** Time in the background is measured from the last time the app left the foreground, persisted so a restarted process still knows it. */
@@ -56,4 +76,5 @@ object UpdateHub {
         backgroundElapsedMs(prefs.getLong(LAST_BACKGROUND_MS, NOT_IN_BACKGROUND), now)
 
     private const val LAST_BACKGROUND_MS = "last_background_ms"
+    private const val PERMISSION_ASKED_CODE = "permission_asked_code"
 }

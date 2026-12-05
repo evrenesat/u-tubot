@@ -57,6 +57,9 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             UpdateHub.update { it.copy(state = UpdateState.Failed(reason(e))) }
             return Result.success()
         }
+        if (!applicationContext.packageManager.canRequestPackageInstalls()) {
+            UpdateHub.offerPermission(applicationContext.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE), feed)
+        }
         if (!settings.autoUpdate && !manual) {
             UpdateNotifier.announce(applicationContext, feed)
             UpdateHub.update { it.copy(state = UpdateState.Available) }
