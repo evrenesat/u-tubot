@@ -47,6 +47,15 @@
   `captions/pipeline.py` `_audio` (the archive or download, WAV, duration check) is split out of `_recognise`; `transcribe_parts` is the piece loop.
   Code: `captions/parts.py` (`PartStore`, `Coverage`, `order_spans`). Tests: `tests/test_transcript_parts.py`, `tests/test_wa_transcript.py`.
   Coverage gates remarks in task 1 (not yet landed on this branch).
+## 2026-12-05 (UTB-856: subtitle auto-sync checkpoint 1, text anchors)
+
+- New `src/utubot/subsync.py`, pure stdlib (no numpy): `normalize` (lower case, NFKD without diacritics, tokens `[^\W_]+`), `strip_sdh` (markup via `films.MARKUP_RE`, `[sound]`/`(sound)` captions, `SPEAKER:` names, music notes, leading dashes; markup and captions are removed from the whole cue text first, then dashes and speakers line by line, with accented and digit names and `#` (`MAN #1:`) accepted), `gram_index` (3-grams that occur in at most `MAX_GRAM_CUES` = 2 cues of the file), and `text_anchors(words, cues)`.
+- `text_anchors`: 3-gram votes per film window, candidate cues confirmed with `difflib.SequenceMatcher` on tokens (ratio >= 0.7, cue >= 3 tokens and >= 10 characters, `cutalign.MIN_TEXT_CHARS`). An anchor is `TextAnchor(cue, sub_s, film_s, ratio)`; film time is the first matched word's start minus the median word length (the mean was pulled up by stretched words) for unmatched leading tokens. Anchors are kept within `DELTA_KEEP_S` (0.6 s) of the window's delta mode (0.25 s bins).
+- Named constants at the top of the module, to move into `FilmSyncConfig` in checkpoint 2.
+- Measured on the synthetic talk with fake Whisper flaws, +2.4 s shift, 300 s, seeds 1, 2, 3, 7: coverage 100 % of phrases with >= 3 words, median |delta - 2.4| about 3 ms, max 0.41 s (the flawed squeezed run).
+- Fix (review of this checkpoint): `cue_tokens` joins cue lines with a newline, so a speaker name is stripped on every line (`JOHN: ...` / `MARY: ...`, `- MARY:` mid-line anchors); `text_anchors` tests cover two speakers, dash lines, accented names, `MAN #1:`, a caption over two lines, and the median word length.
+- Tests: `tests/test_subsync_anchors.py` (40 cases: normalise, SDH and markup, speaker and caption lines, index limit, confirm, coverage and median on the shift, repeated line, far offset, median word length).
+- No wire change: `ai/CONTRACT.md` is not touched in this checkpoint (internal module only). Nothing reaches a client yet.
 
 ## 2026-12-05 (UTB-837: progress conflicts resolve by sequence, not by clock; replaces 542)
 
