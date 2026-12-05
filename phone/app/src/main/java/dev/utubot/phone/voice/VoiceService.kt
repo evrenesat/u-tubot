@@ -16,6 +16,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.content.ContextCompat
@@ -105,11 +106,7 @@ class VoiceService : Service() {
 
     private fun begin(reason: String) {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-            } else {
-                startForeground(NOTIFICATION_ID, notification())
-            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) foregroundMicrophone() else startForeground(NOTIFICATION_ID, notification())
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Voice service not started in the foreground: ${e.message}")
             stopSelf()
@@ -129,6 +126,11 @@ class VoiceService : Service() {
         VoiceHub.serviceRunning = true
         VoiceHub.startSent = false
         machine.requestStart(reason)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun foregroundMicrophone() {
+        startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
     }
 
     private suspend fun open(reason: String, generation: Int) {
