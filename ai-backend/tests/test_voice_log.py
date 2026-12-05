@@ -72,6 +72,7 @@ async def test_the_read_is_limited_to_the_owner_of_the_phone(env):
     device_id, client = await phone(env)
     await client.post("/v1/me/voice-log", content=LOG.encode())
     env.svc.voice_logs.save("someone", "other-device", "", b"theirs")
+    assert (await client.get(f"/v1/me/voice-log?device={device_id}")).status_code == 403
     own = await env.client.get(
         f"/v1/me/voice-log?device={device_id}", headers={"Authorization": f"Bearer {TOKEN}"}
     )
@@ -83,6 +84,25 @@ async def test_the_read_is_limited_to_the_owner_of_the_phone(env):
     assert missing.status_code == 404
     assert (await env.client.get("/v1/me/voice-log")).status_code == 400
     assert (await anon_client(env).get(f"/v1/me/voice-log?device={device_id}")).status_code == 401
+
+
+async def test_a_paired_phone_cannot_read_its_own_or_another_phones_log(env):
+    first, first_client = await phone(env, "Pixel")
+    second, _ = await phone(env, "Spare")
+    await first_client.post("/v1/me/voice-log", content=LOG.encode())
+    assert (await first_client.get(f"/v1/me/voice-log?device={first}")).status_code == 403
+    assert (await first_client.get(f"/v1/me/voice-log?device={second}")).status_code == 403
+
+
+async def test_revoking_a_phone_deletes_its_logs(env):
+    device_id, client = await phone(env)
+    await client.post("/v1/me/voice-log", content=LOG.encode())
+    await client.post("/v1/me/voice-log", content=LOG.encode())
+    assert len(env.svc.voice_logs.latest("owner", device_id)) == 2
+    assert env.svc.auth.revoke(device_id, "owner")
+    assert env.svc.voice_logs.latest("owner", device_id) == []
+    rows = env.svc.db.all("SELECT id FROM device_voice_logs WHERE device_id=?", [device_id])
+    assert rows == []
 
 
 def test_the_store_keeps_the_newest_five_and_stamps_the_time(env):

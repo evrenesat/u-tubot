@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
+from .auth import Forbidden
 from .db import Database
 
 MAX_BODY_BYTES = 64 * 1024
@@ -73,8 +74,10 @@ def install_voice_log_routes(app: FastAPI, d: Any) -> None:
         return {"id": str(log_id)}
 
     @app.get("/v1/me/voice-log")
-    async def voice_log_get(device: str = "", user=Depends(current_user)):
-        """The last voice logs of one of the caller's phones, latest first, as plain text."""
+    async def voice_log_get(request: Request, device: str = "", user=Depends(current_user)):
+        """The last voice logs of one of the caller's phones, latest first, as plain text; a phone cannot read logs (the owner's browser does)."""
+        if svc.auth.device_id_of(getattr(request.state, "principal", None)) is not None:
+            raise Forbidden
         if not device:
             raise HTTPException(400, "device is required")
         logs = svc.voice_logs.latest(user.name, device)
