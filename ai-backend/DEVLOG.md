@@ -1,3 +1,10 @@
+## 2026-12-05 (UTB-841: phone self-update, the nine findings; replaces 544, 540, 493)
+
+- Phone only (no backend change): the install asks the user every time (`USER_ACTION_REQUIRED`), the prompt opens from an Activity or a notification, `Draft` and every update path wait for a voice turn to end, the downloaded APK and partial files are deleted after each install outcome, Wi-Fi only covers every download path, the 30 s background rule uses a persisted leave time, one download at a time with unique part names, and a one-time install-permission dialog.
+- Tests: `UpdatePolicyTest` (Draft, manual install during a recording, user-action required, Wi-Fi, persisted background time), `UpdateDownloaderTest` (cleanup, concurrent downloads queue).
+- Contract: "Phone updates" in `ai/CONTRACT.md`.
+- Not verified on a device (no adb run); the system prompt and the notification tap are unexercised on Android.
+
 ## 2026-12-05 (UTB-837: progress conflicts resolve by sequence, not by clock; replaces 542)
 
 - Fix (blocking review of 542): `film_progress.resolve` decides "a row written after the parking" by sequence (`current.seq != theirs.seq`, the parked snapshot's seq), not by `updated_ms` against `created_ms`. A fast TV clock no longer keeps its row over a parked `mine`; a slow TV's row saved after the parking is no longer overwritten.
