@@ -1,3 +1,9 @@
+## 2026-12-05 (UTB-848: phone self-update fixes on PR 547; replaces 547, 544, 540, 493)
+
+- Phone: IntentCompat for the install confirm extra (minSdk 26 crash), the notification tap follows "Only on Wi-Fi" (asks once), distinct PendingIntent request codes, the permission dialog closes at once and is asked once per version in every mode.
+- Tests: `UpdatePolicyTest` (tap decision, Draft refused for manual install, request codes differ, permission ask once per version, dialog state flow).
+- Parity: not applicable (phone only).
+
 ## 2026-12-05 (UTB-841: phone self-update, the nine findings; replaces 544, 540, 493)
 
 - Phone only (no backend change): the install asks the user every time (`USER_ACTION_REQUIRED`), the prompt opens from an Activity or a notification, `Draft` and every update path wait for a voice turn to end, the downloaded APK and partial files are deleted after each install outcome, Wi-Fi only covers every download path, the 30 s background rule uses a persisted leave time, one download at a time with unique part names, and a one-time install-permission dialog.

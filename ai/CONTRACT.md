@@ -2199,8 +2199,10 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
   always appears and the user confirms every install (no silent install; the manifest has no `UPDATE_PACKAGES_WITHOUT_USER_ACTION`).
   The prompt is started from an Activity, never from a broadcast receiver. Without "install unknown apps" for the app
   the Settings row says "Allow installs from this app" and opens that system page. The first time an update is found, Settings asks once
-  in a dialog ("Allow u·tubot to install its own updates? You still confirm every install."). In automatic mode with no permission, a
-  notification "Update ready, install not allowed" opens that page when tapped. Results (success, failure text, signature
+  in a dialog ("Allow u·tubot to install its own updates? You still confirm every install."); the dialog is shown once per newer version
+  in every mode (automatic included) and "Not now" closes it at once (state flow `UpdateHub.permissionAsk`). In automatic mode with no permission, a
+  notification "Update ready, install not allowed" opens that page when tapped. Each notification has its own PendingIntent request code
+  (update tap 10, confirm 11, permission 12, voice open 0), so a tap on one never starts another's action. Results (success, failure text, signature
   mismatch) show in the Settings row, never spoken.
 - Schedule: periodic check every 6 h (WorkManager; connected network, unmetered when "Only on Wi-Fi" is on) plus one check 60 s
   after app start; "Check now" runs it at once and, when a newer build is found, downloads it and opens the installer prompt
@@ -2210,7 +2212,7 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
   the voice loop is idle (no recording, transcribing, asking, speaking or capturing), retry in 10 minutes otherwise, and never before the
   app has been in the background for 30 s (the time since the app last left the foreground, stored in `utubot_update` preferences, so a
   restarted process keeps counting; a manual install ignores the 30 s). Manual: one notification "Update X available" (channel `updates`, low importance, once per
-  version); its tap downloads and installs.
+  version); its tap downloads and installs. The tap follows "Only on Wi-Fi": with it on and no unmetered network it asks "Download over mobile data?" once, never silently.
 - Parity: not applicable (phone only).
 
 ## Phone microphone (addendum, UTB-773)
