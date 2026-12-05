@@ -71,6 +71,7 @@ public class UtubotFilmProgressSyncTest {
         final List<String> deleted = new ArrayList<>();
         final List<UtubotProgressConflicts.Conflict> conflicts = new ArrayList<>();
         String conflictMode = "ask";
+        String ruleMode = "ask";
         long seq;
         int pageSize = 200;
         String refuseId;
@@ -171,6 +172,15 @@ public class UtubotFilmProgressSyncTest {
             stored.add(row);
 
             return row;
+        }
+
+        @Override
+        public String conflictMode() throws IOException {
+            if (failure != null) {
+                throw failure;
+            }
+
+            return ruleMode;
         }
 
         @Override
@@ -403,6 +413,30 @@ public class UtubotFilmProgressSyncTest {
         store.merge(remote(FILM, 5 * MINUTE, 500, "Hall"));
 
         assertEquals(1000, store.baseOf(FILM));
+    }
+
+    @Test
+    public void theAccountsRuleIsReadFromTheServerAndKeptOnThisTv() {
+        FakeServer server = new FakeServer();
+        server.ruleMode = "furthest";
+        UtubotSettings settings = UtubotSettings.instance(mContext);
+        settings.setFilmsProgressConflict("ask");
+
+        UtubotFilmProgressSync.mirrorConflictMode(settings, server);
+
+        assertEquals("furthest", settings.getFilmsProgressConflict());
+    }
+
+    @Test
+    public void aFailedRuleReadKeepsThisTvsCopy() throws IOException {
+        FakeServer server = new FakeServer();
+        server.failure = new IOException("offline");
+        UtubotSettings settings = UtubotSettings.instance(mContext);
+        settings.setFilmsProgressConflict("newest");
+
+        UtubotFilmProgressSync.mirrorConflictMode(settings, server);
+
+        assertEquals("newest", settings.getFilmsProgressConflict());
     }
 
     @Test

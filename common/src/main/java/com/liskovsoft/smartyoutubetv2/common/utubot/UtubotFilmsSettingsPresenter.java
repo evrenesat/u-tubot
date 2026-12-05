@@ -104,8 +104,7 @@ public class UtubotFilmsSettingsPresenter extends BasePresenter<Void> {
         for (int i = 0; i < modes.length; i++) {
             String mode = modes[i];
             options.add(UiOptionItem.from(context.getString(labels[i]), option -> {
-                mSettings.setFilmsProgressConflict(mode);
-                UtubotSettingsSyncRunner.requestNow(context);
+                saveProgressConflict(mode);
                 dialog.closeDialog();
                 show();
             }, mode.equals(mSettings.getFilmsProgressConflict())));
@@ -113,6 +112,22 @@ public class UtubotFilmsSettingsPresenter extends BasePresenter<Void> {
 
         dialog.appendRadioCategory(context.getString(R.string.utubot_films_progress_conflict), options);
         dialog.showDialog(context.getString(R.string.utubot_films_progress_conflict));
+    }
+
+    /** Keeps the rule on this TV and sends it to the server, which decides the conflicts; a failed send is shown and the TV keeps its choice */
+    void saveProgressConflict(String mode) {
+        Context context = getContext();
+        mSettings.setFilmsProgressConflict(mode);
+        RxHelper.disposeActions(mAction);
+        mAction = Single.fromCallable(() -> {
+            UtubotClient client = new UtubotClient(mSettings.getUrl(), mSettings.getToken()).quiet();
+
+            return client.setProgressConflictMode(mode);
+        })
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(kept -> {
+                }, error -> MessageHelpers.showLongMessage(context, error.getMessage()));
     }
 
     private void showFewStreams() {

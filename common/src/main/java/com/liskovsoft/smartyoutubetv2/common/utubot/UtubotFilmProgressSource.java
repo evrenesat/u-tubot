@@ -39,6 +39,11 @@ public final class UtubotFilmProgressSource implements UtubotFilmProgressSync.So
     }
 
     @Override
+    public String conflictMode() throws IOException {
+        return mClient.progressConflictMode();
+    }
+
+    @Override
     public void delete(String id) throws IOException {
         try {
             mClient.deleteProgress(id);

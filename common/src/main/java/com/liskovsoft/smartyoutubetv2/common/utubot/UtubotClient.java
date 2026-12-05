@@ -414,6 +414,36 @@ public class UtubotClient {
         }
     }
 
+    /** The account's rule for conflicting progress, `ask`, `furthest` or `newest` (`GET /v1/films/prefs/progress`) */
+    public String progressConflictMode() throws IOException {
+        String body = send(authorized(urlBuilder("/films/prefs/progress")), PROGRESS_TIMEOUT_MS);
+
+        try {
+            return new JSONObject(body).getString("progress_conflict");
+        } catch (JSONException e) {
+            throw new IOException("The progress rule answer is not readable");
+        }
+    }
+
+    /** Saves the account's rule for conflicting progress (`PUT /v1/films/prefs/progress`); returns the mode the server kept */
+    public String setProgressConflictMode(String mode) throws IOException {
+        JSONObject body;
+
+        try {
+            body = new JSONObject().put("progress_conflict", mode);
+        } catch (JSONException e) {
+            throw new IOException("Bad progress rule", e);
+        }
+
+        String reply = send(authorized(urlBuilder("/films/prefs/progress")).put(json(body)), PROGRESS_TIMEOUT_MS);
+
+        try {
+            return new JSONObject(reply).getString("progress_conflict");
+        } catch (JSONException e) {
+            throw new IOException("The progress rule answer is not readable");
+        }
+    }
+
     /** The conflicts the server holds unresolved for this user (`GET /v1/films/progress/conflicts`, at most 50) */
     public List<UtubotProgressConflicts.Conflict> progressConflicts() throws IOException {
         String body = send(authorized(urlBuilder("/films/progress/conflicts")), PROGRESS_TIMEOUT_MS);

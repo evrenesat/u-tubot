@@ -32,12 +32,19 @@ public class UtubotProgressClientTest {
     private final AtomicReference<String> mQuery = new AtomicReference<>();
     private final AtomicReference<String> mBody = new AtomicReference<>();
     private final AtomicReference<String> mAuth = new AtomicReference<>();
+    private final AtomicReference<String> mPrefsBody = new AtomicReference<>();
     private volatile int mPutCode = 200;
     private volatile int mDeleteCode = 200;
 
     @Before
     public void start() throws IOException {
         mServer = new TinyHttpServer();
+        mServer.on("/v1/films/prefs/progress", request -> {
+            mPath.set(request.path);
+            mPrefsBody.set(request.body);
+
+            return new TinyHttpServer.Response(200, "{\"progress_conflict\":\"furthest\"}");
+        });
         mServer.on("/v1/films/progress", request -> {
             mMethod.set(request.method);
             mPath.set(request.path);
@@ -183,6 +190,15 @@ public class UtubotProgressClientTest {
         assertEquals(900_000, stored.positionMs);
         assertEquals(800, stored.updatedAt);
         assertEquals(9, stored.seq);
+    }
+
+    @Test
+    public void theRuleIsReadAndSavedOnTheAccountsPrefsRoute() throws Exception {
+        UtubotClient client = new UtubotClient(base(), TOKEN);
+
+        assertEquals("furthest", client.setProgressConflictMode("furthest"));
+        assertTrue(mPrefsBody.get().contains("\"progress_conflict\":\"furthest\""));
+        assertEquals("/v1/films/prefs/progress", mPath.get());
     }
 
     @Test

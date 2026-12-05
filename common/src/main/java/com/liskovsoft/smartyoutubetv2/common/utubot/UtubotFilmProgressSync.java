@@ -46,6 +46,9 @@ public final class UtubotFilmProgressSync {
 
         /** Applies the viewer's choice on the server; returns the row the server stored */
         Entry resolve(String id, String choice) throws IOException;
+
+        /** The account's rule for conflicting progress: ask, furthest or newest */
+        String conflictMode() throws IOException;
     }
 
     /** A batch the server refused for good; the batch's entries leave the queue */
@@ -130,11 +133,24 @@ public final class UtubotFilmProgressSync {
         }
 
         try {
-            return sync(new UtubotFilmsProgress(context), new UtubotFilmProgressSource(new UtubotClient(settings.getUrl(), settings.getToken())
-                    .quiet()), deviceName(context));
+            UtubotFilmProgressSource source = new UtubotFilmProgressSource(new UtubotClient(settings.getUrl(), settings.getToken()).quiet());
+            mirrorConflictMode(settings, source);
+
+            return sync(new UtubotFilmsProgress(context), source, deviceName(context));
         } catch (IOException e) {
             UtubotFilmLog.failed("progress sync", null, e);
             return false;
+        }
+    }
+
+    /**
+     * Keeps this TV's copy of the account's rule in step with the server, which decides; a failed read keeps the copy.
+     */
+    static void mirrorConflictMode(UtubotSettings settings, Source source) {
+        try {
+            settings.setFilmsProgressConflict(source.conflictMode());
+        } catch (IOException e) {
+            UtubotFilmLog.failed("progress rule", null, e);
         }
     }
 
