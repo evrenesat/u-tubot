@@ -824,12 +824,14 @@ auto_captions = true
 
 # The intent gate: a voice question (source "voice" or "listen") that is accidental or partial is held, with no task,
 # no answer and no speech, and the phone shows a quiet card. Rules first (filler, a wake phrase alone, fragments under
-# min_words); then one fast-tier judgement for texts up to judge_max_words. A failed or timed-out judgement counts as
-# clear. Typed text and `force: true` are never gated. Verdict counts: `GET /v1/admin/status` ("intent").
+# min_words; a question word, a command verb or a question mark with min_words words is clear); then one fast-tier
+# judgement for texts up to judge_max_words, which holds only a short text (judge_hold_max_words) with no cue. A failed
+# or timed-out judgement counts as clear. Typed text and `force: true` are never gated. Verdict counts: `GET /v1/admin/status` ("intent").
 [intent]
 enabled = true
 min_words = 3
-judge_max_words = 12
+judge_max_words = 8
+judge_hold_max_words = 5
 judge_timeout_s = 3.0
 judge_tier = "fast"
 question_words = ["who", "what", "where", "when", "why", "how", "which", "is", "are", "was", "were", "does", "do", "did", "can", "could", "should", "would", "will", "has", "have", "kim", "bu", "bunu", "ne", "nerede", "nasıl", "neden", "hangi", "mi", "mı", "mu", "mü"]
