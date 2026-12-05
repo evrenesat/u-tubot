@@ -1,3 +1,16 @@
+## 2026-12-05 (UTB-848 fixed in place: update banner, saved status, notification question, texts, tests)
+
+- Main screen: "Update X available" or "Update X ready" banner with an Install button, hidden during a voice turn. Install runs the Settings pass.
+- Questions on the main screen, once per version: notifications (POST_NOTIFICATIONS, when not allowed) first, then install permission. Both are recorded only after the answer. Settings no longer shows the install dialog.
+- Status (state, latest feed, last check, failure reason) is saved in `utubot_update` and restored at start; transient states are not saved.
+- Feed checks run on mobile data; only the APK download obeys "Only on Wi-Fi". `WorkManager` constraint is now CONNECTED for every pass.
+- Texts: "Update X available", "waiting for your confirmation", "No connection" when offline, the 30 s rule named for Ready. Settings has Install.
+- Notification tap consumed once (saved intent extra). Concurrent downloads make one network call (the second reuses the verified file under the lock).
+- Lint: the `startForeground` type call is guarded for API 29 (`VoiceService`).
+- Tests: `UpdateStatusStoreTest` (7), `UpdatePolicyTest` (22), `UpdateDownloaderTest` (7, the concurrency test counts requests). Phone suite, lint and assembleDebug pass.
+- Not verified on a device: the banner on a real screen, the permission dialog flow, a real install of a newer build and the Wi-Fi-only behaviour on mobile data.
+- Parity: not applicable (phone only).
+
 ## 2026-12-02 (UTB-750: phone updates itself)
 
 - Server: `GET /app/phone.json` serves the phone's feed (public, `no-cache`), validated on every read; a bad or missing feed is a plain 404. The feed route is listed as public in `tests/test_webui.py`.
