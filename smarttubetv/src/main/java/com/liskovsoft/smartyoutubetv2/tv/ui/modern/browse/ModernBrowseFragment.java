@@ -511,7 +511,13 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
 
     @Override
     public void onFocusLeft() {
+        mPresenter.cancelSidebarUse();
         mPresenter.collapseSidebar(); // leaving the rail collapses the hidden sections again (UTB-859)
+    }
+
+    @Override
+    public void onFocusOnNonSection() {
+        mPresenter.cancelSidebarUse(); // the account item, More or Less: the section left counts nothing (UTB-859)
     }
 
     @Override

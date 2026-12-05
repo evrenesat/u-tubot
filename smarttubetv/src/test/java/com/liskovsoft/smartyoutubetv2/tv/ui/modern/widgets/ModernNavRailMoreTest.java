@@ -70,6 +70,10 @@ public class ModernNavRailMoreTest {
             @Override
             public void onFocusLeft() {
             }
+
+            @Override
+            public void onFocusOnNonSection() {
+            }
         });
         activity.setContentView(mRail);
     }
@@ -108,6 +112,7 @@ public class ModernNavRailMoreTest {
             @Override public void onAccountLongClicked() { }
             @Override public void onExpandChanged(float fraction) { }
             @Override public void onFocusLeft() { left.add(true); }
+            @Override public void onFocusOnNonSection() { }
         });
         mRail.setModel(model(HOME, UtubotSidebarUsage.MORE_ID));
         findRow(UtubotSidebarUsage.MORE_ID).requestFocus();

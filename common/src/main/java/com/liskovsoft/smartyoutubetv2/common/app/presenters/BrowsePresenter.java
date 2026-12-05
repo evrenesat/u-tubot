@@ -1205,6 +1205,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     @Override
     public void onSectionFocused(int sectionId) {
         if (UtubotSidebarUsage.isExpansionItem(sectionId)) {
+            cancelSidebarUse(); // the previous section was left: it counts nothing (UTB-859)
             return; // More and Less toggle on OK only (see toggleSidebarExpansion), never on focus
         }
 
@@ -1275,6 +1276,14 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         Utils.removeCallbacks(mSidebarUseCheck);
         Utils.postDelayed(mSidebarUseCheck, delayMs);
+    }
+
+    /**
+     * The focus left the section (More, Less, the account item): its pending use is dropped, it counts nothing (UTB-859)
+     */
+    public void cancelSidebarUse() {
+        mSidebarDwell.focused(-1, System.currentTimeMillis(), 0);
+        Utils.removeCallbacks(mSidebarUseCheck);
     }
 
     @Override
