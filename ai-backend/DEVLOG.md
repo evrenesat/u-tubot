@@ -1,3 +1,19 @@
+## 2026-12-05 (UTB-890: review fixes on PR 494, in place)
+
+- Blocker: a piece of a long video with no speech (music, silence) raised `ASR returned no words` and stopped every retry at that piece.
+  The piece loop now passes `silence_ok`: the empty piece is stored with `speechless` = 1 (additive column on `transcript_parts`) and the job
+  goes on. An engine error still fails the piece (`optional_asr` stays False).
+- A subject change cancels the resolver task and clears its retry gate; `_resolve` stores nothing for a subject that is no longer current.
+- Watch-along film research (`no_future`) on a film takes no frame and calls no vision model (`ResearchService._vision(local_only=...)`), so no
+  film frame leaves for a cloud alias. The answer uses the existing no-picture text.
+- A film or another player never reads YouTube's caption limit (`caption_block`), so it never shows the YouTube block message.
+- Phone card: the title shows once (Following line), the session note is not repeated when it equals the heard line.
+- Docs: `ai/CONTRACT.md` names the real film message (`Listening to the video: no transcript`) and the status line's use of the request row and
+  pieces; `docs/server.md` says films too; the devlog names `playback_subject.py` and `tests/test_wa_film.py`.
+- Tests: `tests/test_transcript_parts.py` (silent piece in the middle, engine error in the middle, marker), `tests/test_wa_transcript.py`
+  (switch cancels the old request, old result never reaches a film), `tests/test_research_frames.py` (watch-along film takes no picture),
+  `tests/test_wa_film.py` (no YouTube block on a film), `tests/js/watchalong.test.mjs` (film card shows title and sentence once).
+
 ## 2026-12-02 (UTB-745: review fixes on PR 452, film guard)
 
 - `Playhead` carries `subject`; the transcript focus reads `ph.subject.media_id` (no AttributeError on seek).
@@ -10,12 +26,12 @@
 ## 2026-12-02 (watch along follows any playback, UTB-672)
 
 - Cause: the session read only `screen == player` with a `video_id`, so a film or series episode showed "nothing is playing" (the v1 plan had scoped checkpoint 1 to YouTube; that was a planning choice).
-- `playback.py`: `PlaybackSubject` and `subject_of(state)` (video, film, series episode by imdb/season/episode when the TV sends them, other titled player by a hash of the title). YouTube keys stay `video:<id>`.
+- `playback_subject.py`: `PlaybackSubject` and `subject_of(state)` (video, film, series episode by imdb/season/episode when the TV sends them, other titled player by a hash of the title). YouTube keys stay `video:<id>`.
 - Session: playhead, captions, frames and onset go through the subject. A film frame takes its stream address from the TV's latest state; no stream means no picture, not a failed vision call.
 - Film context: a Watched cut's scene analysis loads even before captions (prewatch loaded it only after them). Spoiler guard added to the system prompt of film and other subjects.
 - Quiet degrade: no captions and no picture means no spontaneous remark (gate `no_captions_or_picture`), with the note in the session view.
 - Page: "Following: <title> at <position>"; a film or other player no longer shows "nothing is playing".
-- Tests: `tests/test_playback.py`, `tests/test_wa_film.py`, `tests/js/watchalong.test.mjs` (subject helpers).
+- Tests: `tests/test_wa_film.py`, `tests/js/watchalong.test.mjs` (subject helpers).
 
 ## 2026-12-02 (UTB-744: status line on pieces, no database read in the view, resolver lines)
 

@@ -2128,7 +2128,8 @@ The context store and the notes use `subject.context_key`; the playhead, the fra
   is kept when they load and the resolver's `transcript_requests` row once per run. Its states give `Getting the captions from the TV` (waiting
   for the TV), `Cannot hear this video yet: <reason>. No remarks.` (unavailable) and `Could not hear this video: <reason>. Remarks pause there.` (failed).
   The session view has `subject` {`kind`, `title`} and `note`: the note is the heard text (`heard.text`), so a picture alone never
-  produces a remark; a film subject without captions says "No transcript for this player" or the resolver's line.
+  produces a remark. A film or episode without captions reads `Listening to the video: no transcript` (`heard.reason` `no_transcript`);
+  another player reads `No transcript for this player`; the resolver's line replaces either once a transcript is being asked for.
 - **Film context.** A film or episode gets what the film pipeline has, in this order: its captions (`transcripts` keyed by the film id, which
   the cut pipeline already uses), the scene analysis a Watched cut stored for that release id (read even before captions arrive), and a
   picture: the frame request for a film carries the stream address from the TV's latest state; with no stream there is no picture and no
@@ -2177,12 +2178,15 @@ The context store and the notes use `subject.context_key`; the playhead, the fra
   (from the media archive when the audio is kept, else downloaded). Captions without timings never count. A refused caption request
   waits `[watchalong] transcript_retry_s` (or the TTL of the refusal); a failed speech job is retried after the same time. Each step is
   recorded in `transcript_requests` (`video_id`, `user`, `source`, `state` `ready|transcribing|failed|unavailable`, `reason`,
-  `captions_next_at`, `next_at`); nothing of it is returned to the page yet (task 5 of the watch-along review).
+  `captions_next_at`, `next_at`); the status line reads the row's state and reason (`Getting the captions from the TV`, `Cannot hear this video
+  yet: <reason>. No remarks.`, `Could not hear this video: <reason>. Remarks pause there.`); the page shows only the status line, not the row.
 - **Pieces and coverage** (task 4 of the watch-along review). Speech to text of a video longer than `[captions] asr_part_min_s` (3600) is stored in pieces of `asr_part_s` (600) seconds; a shorter video keeps the one run that HQ captions and cuts reuse (see above)
   in table `transcript_parts` (`video_id`, `start`, `end`, `lang`, `engine`, `model`, `segments` as `[start, end, text]` on the video's timeline, `job_id`;
   additive). A piece is stored when it finishes; the pieces are done from the viewer's position forward (a seek sets the running job's `focus_s`),
   then the pieces before it. The whole transcript (`transcripts`, source `asr`) is written when every piece exists, as before. A watch-along session
-  reads the stored pieces while the whole transcript has no timed lines. Nothing about pieces is returned to the page yet (task 5).
+  reads the stored pieces while the whole transcript has no timed lines, and the status line reads the stored piece (speech to text,
+  its language). A piece with no speech (music, silence) is stored with `speechless` = 1 and no lines, and the job goes on; an engine
+  error still fails the piece, and a failed piece is not stored.
   A video over `asr_part_min_s` asked for HQ captions later does not reuse the pieces: the whole speech to text runs again (pieces use `want_words=False` and per-piece cache keys, so the word-timed run of the HQ captions is not made from them).
 - Configuration changes are explicit actions (the form's Save, the Switch confirmation, PUTs); no model call changes a setting.
 
