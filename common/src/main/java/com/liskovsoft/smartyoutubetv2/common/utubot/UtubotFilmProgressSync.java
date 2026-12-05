@@ -1,11 +1,16 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import android.content.Context;
+import android.os.Build;
+
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Entry;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Brings this TV's watch progress and the server's together: sends the queued positions in batches, then takes the server's change feed and
@@ -14,12 +19,18 @@ import java.util.List;
  */
 public final class UtubotFilmProgressSync {
     static final int BATCH = 50;
+    /** The scheduler's pull is due this long after the last round (a films screen opens its own round at once) */
+    public static final long PULL_MIN_AGE_MS = 5 * 60_000L;
     private static final int MAX_ROUNDS = 20;
     private static final Object SYNC_LOCK = new Object();
+    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private static long sLastRoundMs;
 
     /** The server's side; the backend client in the app, a fake in tests */
     public interface Source {
         void put(List<Entry> items) throws IOException;
+
+        void delete(String id) throws IOException;
 
         Feed progress(long since) throws IOException;
     }
@@ -58,15 +69,54 @@ public final class UtubotFilmProgressSync {
         }
     }
 
+    /** Runs a round unless one ran less than {@code minAgeMs} ago. A failed round is logged and tried at the next one. */
+    public static boolean runInApp(Context context, long minAgeMs) {
+        UtubotSettings settings = UtubotSettings.instance(context);
+
+        if (settings.getUrl().isEmpty()) {
+            return false;
+        }
+
+        synchronized (SYNC_LOCK) {
+            long now = System.currentTimeMillis();
+
+            if (now - sLastRoundMs < minAgeMs) {
+                return false;
+            }
+
+            sLastRoundMs = now;
+        }
+
+        try {
+            return sync(new UtubotFilmsProgress(context), new UtubotFilmProgressSource(new UtubotClient(settings.getUrl(), settings.getToken())
+                    .background()), Build.MODEL);
+        } catch (IOException e) {
+            UtubotFilmLog.failed("progress sync", null, e);
+            return false;
+        }
+    }
+
+    /** Sends this TV's changes now, in the background (a pause, a stop, a finish, a removal, a mark) */
+    public static void flushAsync(Context context) {
+        Context app = context.getApplicationContext();
+        IO.execute(() -> runInApp(app, 0));
+    }
+
     private static boolean round(UtubotFilmsProgress store, Source source, String deviceName) throws IOException {
         List<Entry> pending = store.pending();
+        List<Entry> writes = new ArrayList<>();
+        List<Entry> removals = new ArrayList<>();
 
-        for (int from = 0; from < pending.size(); from += BATCH) {
+        for (Entry entry : pending) {
+            (entry.removed ? removals : writes).add(entry);
+        }
+
+        for (int from = 0; from < writes.size(); from += BATCH) {
             List<Entry> batch = new ArrayList<>();
 
-            for (Entry entry : pending.subList(from, Math.min(pending.size(), from + BATCH))) {
+            for (Entry entry : writes.subList(from, Math.min(writes.size(), from + BATCH))) {
                 batch.add(new Entry(entry.id, entry.type, entry.titleId, entry.name, entry.poster, entry.season, entry.episode, entry.positionMs,
-                        entry.durationMs, entry.updatedAt, deviceName, entry.removed, 0));
+                        entry.durationMs, entry.updatedAt, deviceName, false, 0));
             }
 
             try {
@@ -78,6 +128,16 @@ public final class UtubotFilmProgressSync {
             for (Entry entry : batch) {
                 store.clearPending(Collections.singletonList(entry.id), entry.updatedAt);
             }
+        }
+
+        for (Entry removal : removals) {
+            try {
+                source.delete(removal.id);
+            } catch (Refused e) {
+                UtubotFilmLog.skipped("progress removal", "the server refused a removal: it is dropped");
+            }
+
+            store.clearPending(Collections.singletonList(removal.id), removal.updatedAt);
         }
 
         boolean changed = false;
