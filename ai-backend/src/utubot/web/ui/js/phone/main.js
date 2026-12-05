@@ -10,7 +10,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, spokenDetailFor, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, addHeld, answerTitle, askBody, dismissHeld, docHash, heardNotice, ignoredNotice, isHeld, micAction, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, SPOKEN_AUTO, spokenDetailFor, setSpokenCues, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, addHeld, answerTitle, askBody, dismissHeld, docHash, heardNotice, ignoredNotice, isHeld, micAction, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -27,7 +27,7 @@ const shell = document.getElementById("phone");
 const app = {
   tv: null,
   toggle: ACCURATE,
-  spokenDetail: DEFAULT_SPOKEN_DETAIL,
+  spokenDetail: null,
   current: null,
   sessions: [],
   sessionsNext: null,
@@ -235,7 +235,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     renderStage();
     return;
   }
-  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice, hear: spokenDetailFor(app.spokenDetail, text) };
+  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice, hear: spokenDetailFor(app.spokenDetail || SPOKEN_AUTO, text) };
   renderStage();
   watch(accepted.id, true, true);
 }
@@ -947,7 +947,9 @@ async function start() {
   }
   bridge.ready();
   try {
-    app.features = (await api("/v1/me")).features || {};
+    const me = await api("/v1/me");
+    app.features = me.features || {};
+    setSpokenCues(app.features.spoken_cues);
   } catch {
     app.features = {};
   }

@@ -13,10 +13,12 @@ export function heardNotice(text) {
 // How much of a spoken answer is read aloud: off, short (the direct answer), medium (the answer and the key facts), full (all of it).
 export const SPOKEN_DETAILS = ["off", "short", "medium", "full"];
 export const DEFAULT_SPOKEN_DETAIL = "medium";
+export const SPOKEN_AUTO = "auto";
 
-// The same cues as the backend (`research.detect_mode`); the backend is the judge, this only decides which toggle
-// value to send so a typed cue wins over the toggle. Several-word cues count anywhere; a bare word only at the start
-// or end of the question or set off by punctuation, and not before a conjunction ("Fast and Furious").
+// The same cues as the backend: the speed cues are fixed here, the spoken-level cues come from `/v1/me` (`spoken_cues`,
+// the server's `research_spoken.spoken_cues`), so the page and the server read one table. The backend is the judge; this
+// only decides which toggle value to send and which level a typed cue picks. Several-word cues count anywhere; a bare
+// word only at the start or end of the question or set off by punctuation, and not before a conjunction ("Fast and Furious").
 const MULTI_CUE = /(^|[^\p{L}\p{N}_])(be\s+quick|short\s+answer|in\s+one\s+line|k[ıiIİ]saca\s+anlat)(?![\p{L}\p{N}_])/iu;
 const SINGLE_CUE = /(^|[^\p{L}\p{N}_])(quickly|quick|fast|briefly|h[ıiIİ]zl[ıiIİ]|k[ıiIİ]saca)(?![\p{L}\p{N}_])/giu;
 const TITLE_JOINERS = new Set(["and", "ve", "the", "&", "or", "of", "a", "an", "ile"]);
@@ -43,9 +45,6 @@ export function modeToSend(toggle, text) {
   return toggle === QUICK ? QUICK : AUTO;
 }
 
-const SPOKEN_CUE = /(^|[^\p{L}\p{N}_])(briefly|in\s+short|quickly|in\s+detail|tell\s+me\s+everything|read\s+it\s+all)(?![\p{L}\p{N}_])/giu;
-const SPOKEN_CUE_DETAIL = { briefly: "short", "in short": "short", quickly: "short", "in detail": "full", "tell me everything": "full", "read it all": "full" };
-
 // The level the shell or the stored setting names; anything else is the default.
 export function spokenDetailOf(value) {
   return SPOKEN_DETAILS.includes(value) ? value : DEFAULT_SPOKEN_DETAIL;
@@ -55,26 +54,40 @@ export function speaksAnswers(level) {
   return spokenDetailOf(level) !== "off";
 }
 
-// The body of `POST /v1/me/research`: the spoken-answer level goes with every question.
+// The body of `POST /v1/me/research`: the level the user set goes with every question; `auto` (no level set on this
+// page) lets the server use the stored setting.
 export function askBody(question, mode, spokenDetail, extra = {}) {
-  return { question, mode, spoken_detail: spokenDetailOf(spokenDetail), ...extra };
+  const level = SPOKEN_DETAILS.includes(spokenDetail) ? spokenDetail : SPOKEN_AUTO;
+  return { question, mode, spoken_detail: level, ...extra };
 }
 
-// The length of the spoken answer for one question: a cue in the question ("briefly", "in detail") wins over the
-// setting for that question only; the same cue rule as the backend (`research_spoken.resolve_spoken`).
+// The spoken-level cues of the server, `{ short: [...], full: [...] }`; the built-in ones until `/v1/me` has answered.
+export let spokenCues = { short: ["briefly", "in short", "quickly"], full: ["in detail", "tell me everything", "read it all"] };
+export function setSpokenCues(cues) {
+  if (cues && Array.isArray(cues.short) && Array.isArray(cues.full)) spokenCues = cues;
+}
+
+// A cue's words, joined by any spaces, as a regular expression source.
+function cueSource(phrase) {
+  return phrase.split(/\s+/).map(escapeRegex).join("\\s+");
+}
+
+function escapeRegex(word) {
+  return word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// The level a typed cue picks, the rule of `research_spoken.resolve_spoken`: a cue at the start or the end of the question
+// (the longest cue of both lists wins), for this question only; the setting stands otherwise.
 export function spokenDetailFor(setting, text) {
   const value = String(text || "").replace(/\s+/g, " ").trim();
-  let detail = spokenDetailOf(setting);
-  for (const m of value.matchAll(SPOKEN_CUE)) {
-    const start = m.index + m[1].length;
-    const end = start + m[2].length;
-    const before = value.slice(0, start).trimEnd();
-    const after = value.slice(end).trimStart();
-    const setOff = /[,;:!?.(-]$/.test(before) || /^[,;:!?.)-]/.test(after);
-    const atEdge = before === "" || after.replace(/[ .!?]+/g, "") === "";
-    if (setOff || atEdge) detail = SPOKEN_CUE_DETAIL[m[2].toLowerCase().replace(/\s+/g, " ")] || detail;
+  const cues = [...spokenCues.short.map((p) => [p, "short"]), ...spokenCues.full.map((p) => [p, "full"])].sort((a, b) => b[0].length - a[0].length);
+  for (const [phrase, level] of cues) {
+    const body = cueSource(phrase);
+    const head = new RegExp(`^${body}(?![\\p{L}\\p{N}_])`, "iu").test(value);
+    const tail = new RegExp(`(?<![\\p{L}\\p{N}_])${body}[\\s.!?]*$`, "iu").test(value);
+    if (head || tail) return level;
   }
-  return detail;
+  return SPOKEN_DETAILS.includes(setting) ? setting : SPOKEN_AUTO;
 }
 
 export function clock(seconds) {

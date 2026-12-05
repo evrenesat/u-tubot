@@ -4,7 +4,7 @@
 // `wakePhrase()` (the wake phrase to show), `spoke(text)` (what the page's audio is about to say, for the echo filter) and
 // `setSpokenDetail(level)` (off, short, medium or full: how much of an answer is read aloud and sent with each question).
 
-import { DEFAULT_SPOKEN_DETAIL, spokenDetailOf } from "./logic.js";
+import { DEFAULT_SPOKEN_DETAIL, SPOKEN_DETAILS } from "./logic.js";
 
 export const VOICE_STATES = ["idle", "listening", "recording", "draft", "transcribing", "asking", "speaking", "error"];
 
@@ -201,10 +201,10 @@ export function install(handlers) {
       if (live && live.stopPlayback) live.stopPlayback();
     },
     setSpokenDetail(level) {
-      api.spokenDetail = spokenDetailOf(level);
+      api.spokenDetail = SPOKEN_DETAILS.includes(level) ? level : DEFAULT_SPOKEN_DETAIL;
       if (live && live.spokenDetail) live.spokenDetail(api.spokenDetail);
     },
-    spokenDetail: DEFAULT_SPOKEN_DETAIL,
+    spokenDetail: null,
     pendingVoice: null,
     pendingDuck: null,
     ready() {

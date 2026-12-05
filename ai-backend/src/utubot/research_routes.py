@@ -66,10 +66,10 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
         if isinstance(offset, bool) or not isinstance(offset, int):
             raise HTTPException(400, "utc_offset_min must be a whole number of minutes")
         detail = body.get("spoken_detail")
-        if detail is None:
+        if detail is None or detail == spoken.AUTO:
             detail = user.policy.spoken_detail
         if detail not in spoken.DETAILS:
-            raise HTTPException(400, "spoken_detail must be off, short, medium or full")
+            raise HTTPException(400, "spoken_detail must be auto, off, short, medium or full")
         try:
             return svc.research.submit(
                 user.name,

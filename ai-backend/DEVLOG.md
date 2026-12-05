@@ -1,3 +1,13 @@
+## 2026-12-05 (UTB-840: spoken answers review fixes; replaces PR 543 and 499)
+
+- Replaces 543 and 499. Speed cues: `submit` reads the mode from the question as asked, before a spoken-level cue is taken out, so "who is this, briefly" and "quickly, who is this" run quick (test through `submit`, with the Quick toggle and each setting).
+- Own-voice echo: the window is the estimated speaking time of the spoken text (160 words a minute) plus 15 s, from when the audio started; the in-order match runs in a nearby window (at most 2 x the heard words + 3) and the heard text needs 4 words. A 6000-character answer is covered at 3 and 6 minutes; "what is the city" and "can you see the opera" after a long answer are sent.
+- Phone speaker: `AndroidSpeaker` cuts text into sentence chunks under 3500 characters and queues them; the shell reports the first chunk's start (`spokeStarted`), and the page records its own-voice text only then. Tests: `SpeechChunksTest`, `BridgeTest`, `phone.test.mjs`.
+- Full reads quotes, table rows ("label: value, ...") and timeline items (At <time>, <label>.), with tests per block type.
+- The setting is honoured: the page sends the level it was given and `auto` only when none was set; the server treats `auto` as the stored setting. A plain browser no longer sends `medium` over Off.
+- One cue table: the server's `spoken_short_cues` / `spoken_full_cues` are served as `features.spoken_cues` on `GET /v1/me`; the page's `spokenDetailFor` reads them and follows the server's edge rule. Tests check the same phrases on both sides.
+- Not verified on a device (no adb per the task). Gradle `:app:testDebugUnitTest :app:assembleDebug` passes.
+
 ## 2026-12-05 (spoken answer levels rebased on main, UTB-828: replaces PR 499)
 
 - `origin/main` merged into the spoken answer levels branch (UTB-761), up to PR 541. Conflicts in `research.py`, the phone page's `logic.js` and `main.js`, `tests/js/phone.test.mjs` and this DEVLOG, resolved keeping both sides.

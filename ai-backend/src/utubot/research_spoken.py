@@ -14,6 +14,7 @@ from .config import ResearchConfig
 LEVEL_SHORT, LEVEL_MEDIUM, LEVEL_FULL = "short", "medium", "full"
 LEVELS = (LEVEL_SHORT, LEVEL_MEDIUM, LEVEL_FULL)
 SPOKEN_OFF = "off"
+AUTO = "auto"
 DETAILS = (SPOKEN_OFF, *LEVELS)
 DEFAULT_LEVEL = LEVEL_MEDIUM
 SHORT_KEY = "spoken_short"
@@ -238,6 +239,15 @@ def _cue_in(text: str, phrases: list[str]) -> tuple[str, str] | None:
         if tail:
             return phrase, text[: tail.start()]
     return None
+
+
+def spoken_cues(rc: ResearchConfig) -> dict[str, list[str]]:
+    """The voice cues of the spoken level, the one table the server and the phone page both read: `short` and `full`,
+    as the configuration lists them (lower case)."""
+    return {
+        LEVEL_SHORT: [" ".join(p.split()).casefold() for p in rc.spoken_short_cues],
+        LEVEL_FULL: [" ".join(p.split()).casefold() for p in rc.spoken_full_cues],
+    }
 
 
 def resolve_spoken(question: str, detail: str, rc: ResearchConfig) -> tuple[str, str, str]:

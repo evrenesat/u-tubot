@@ -13,6 +13,7 @@ import pytest
 from tests.conftest import OTHER_TOKEN, anon_client
 from tests.test_screens import JPEG, PLAYER, tv
 from utubot import research
+from utubot import research_spoken as spoken
 from utubot.browser_headers import BROWSER_USER_AGENT
 from utubot.config import ResearchConfig
 from utubot.research import (
@@ -1250,6 +1251,51 @@ async def test_a_bad_spoken_detail_is_refused(env, world):
         "/v1/me/research", json={"question": "who?", "spoken_detail": "brief"}
     )
     assert r.status_code == 400 and "spoken_detail" in r.text
+
+
+async def test_the_stored_setting_is_sent_as_it_is_and_auto_means_it_is_unset(env, world):
+    version = (await env.client.get("/v1/me/settings")).json()["version"]
+    r = await env.client.put(
+        "/v1/me/settings",
+        json={"version": version, "settings": {"voice": {"spoken_detail": "off"}}},
+    )
+    assert r.status_code == 200, r.text
+    off = (await ask(env, "who built this bridge?", spoken_detail="off"))["id"]
+    assert (
+        env.svc.db.one("SELECT spoken_detail FROM research_tasks WHERE id=?", [int(off)])[
+            "spoken_detail"
+        ]
+        == "off"
+    )
+    unset = (await ask(env, "who built this bridge, now?", spoken_detail="auto"))["id"]
+    assert (
+        env.svc.db.one("SELECT spoken_detail FROM research_tasks WHERE id=?", [int(unset)])[
+            "spoken_detail"
+        ]
+        == "off"
+    )
+    bare = (await ask(env, "who built this bridge, again?"))["id"]
+    assert (
+        env.svc.db.one("SELECT spoken_detail FROM research_tasks WHERE id=?", [int(bare)])[
+            "spoken_detail"
+        ]
+        == "off"
+    )
+
+
+async def test_the_spoken_cues_are_served_once_for_the_page_and_the_server(env, world):
+    me = (await env.client.get("/v1/me")).json()
+    cues = me["features"]["spoken_cues"]
+    assert cues == {
+        "short": ["briefly", "in short", "quickly"],
+        "full": ["in detail", "tell me everything", "read it all"],
+    }
+    assert spoken.spoken_cues(ResearchConfig()) == cues
+    for phrase in cues["full"]:
+        level, _text, _cue = spoken.resolve_spoken(
+            f"{phrase}: who built this", "off", ResearchConfig()
+        )
+        assert level == "full"
 
 
 async def test_off_makes_no_speech_and_synthesises_nothing(env, world):
