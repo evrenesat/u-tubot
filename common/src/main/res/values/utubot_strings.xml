@@ -71,6 +71,16 @@
     <string name="utubot_films_few_streams_desc">When the addon returns fewer cached streams than this, the films list also asks for the uncached ones.</string>
     <string name="utubot_films_few_streams_value">%1$d streams</string>
     <string name="utubot_films_stremio_sync">Stremio sync</string>
+    <string name="utubot_films_progress_conflict">When progress differs</string>
+    <string name="utubot_films_progress_conflict_ask">Ask me</string>
+    <string name="utubot_films_progress_conflict_furthest">Always the furthest</string>
+    <string name="utubot_films_progress_conflict_newest">Always the newest</string>
+    <string name="utubot_progress_conflict_title">Different progress for %1$s</string>
+    <string name="utubot_progress_conflict_furthest">Furthest: %1$s</string>
+    <string name="utubot_progress_conflict_this_tv">This TV: %1$s</string>
+    <string name="utubot_progress_conflict_other">Other: %1$s</string>
+    <string name="utubot_progress_conflict_remember">Remember my choice</string>
+    <string name="utubot_progress_conflict_badge">Progress differs</string>
     <string name="utubot_films_stremio_sync_off">Not signed in to your u\u00b7tubot server</string>
     <string name="utubot_films_stremio_sync_none">Not synced yet</string>
     <string name="utubot_films_stremio_sync_ok">Synced %1$s</string>

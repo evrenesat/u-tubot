@@ -385,8 +385,11 @@ public class UtubotClient {
         send(authorized(urlBuilder("/films/episode-title")).post(RequestBody.create(body.toString(), JSON)), timeoutMs);
     }
 
-    /** Sends this TV's positions (`PUT /v1/films/progress`, 1 to 50 items); the server keeps the newest of each id */
-    public void putProgress(List<UtubotFilmsProgress.Entry> items) throws IOException {
+    /**
+     * Sends this TV's positions (`PUT /v1/films/progress`, 1 to 50 items); the server keeps the newest of each id. Each item carries the
+     * {@code base_updated_ms} it started from (0 for none). Returns the conflicts the server parked in the reply.
+     */
+    public List<UtubotProgressConflicts.Conflict> putProgress(List<UtubotFilmsProgress.Entry> items) throws IOException {
         JSONArray list = new JSONArray();
 
         try {
@@ -394,7 +397,7 @@ public class UtubotClient {
                 JSONObject o = new JSONObject().put("id", item.id).put("title_id", item.titleId).put("type", item.type)
                         .put("name", item.name).put("poster", item.poster == null ? "" : item.poster)
                         .put("position_ms", item.positionMs).put("duration_ms", item.durationMs).put("updated_ms", item.updatedAt)
-                        .put("device", item.device);
+                        .put("device", item.device).put("base_updated_ms", item.baseUpdatedAt);
 
                 if (item.season > 0) {
                     o.put("season", item.season).put("episode", item.episode);
@@ -403,10 +406,63 @@ public class UtubotClient {
                 list.put(o);
             }
 
-            send(authorized(urlBuilder("/films/progress")).put(json(new JSONObject().put("items", list))), PROGRESS_TIMEOUT_MS);
+            String reply = send(authorized(urlBuilder("/films/progress")).put(json(new JSONObject().put("items", list))), PROGRESS_TIMEOUT_MS);
+
+            return parseConflicts(new JSONObject(reply).optJSONArray("conflicts"));
         } catch (JSONException e) {
             throw new IOException("Bad progress body: " + e.getMessage(), e);
         }
+    }
+
+    /** The conflicts the server holds unresolved for this user (`GET /v1/films/progress/conflicts`, at most 50) */
+    public List<UtubotProgressConflicts.Conflict> progressConflicts() throws IOException {
+        String body = send(authorized(urlBuilder("/films/progress/conflicts")), PROGRESS_TIMEOUT_MS);
+
+        try {
+            return parseConflicts(new JSONObject(body).optJSONArray("items"));
+        } catch (JSONException e) {
+            throw new IOException("The progress conflicts answer is not readable");
+        }
+    }
+
+    /** Applies the viewer's choice (`POST /v1/films/progress/conflicts/{id}/resolve`); returns the row the server stored */
+    public UtubotFilmsProgress.Entry resolveProgressConflict(String id, String choice) throws IOException {
+        String reply = send(authorized(urlBuilder("/films/progress/conflicts").addPathSegment(id).addPathSegment("resolve"))
+                .post(json(conflictChoice(choice))), PROGRESS_TIMEOUT_MS);
+
+        try {
+            return progressItem(new JSONObject(reply));
+        } catch (JSONException e) {
+            throw new IOException("The resolve answer is not readable");
+        }
+    }
+
+    private static JSONObject conflictChoice(String choice) throws IOException {
+        try {
+            return new JSONObject().put("choice", choice);
+        } catch (JSONException e) {
+            throw new IOException("Bad conflict choice", e);
+        }
+    }
+
+    private static List<UtubotProgressConflicts.Conflict> parseConflicts(@Nullable JSONArray list) throws JSONException {
+        List<UtubotProgressConflicts.Conflict> conflicts = new ArrayList<>();
+
+        for (int i = 0; list != null && i < list.length(); i++) {
+            JSONObject o = list.getJSONObject(i);
+            conflicts.add(new UtubotProgressConflicts.Conflict(o.getString("id"), progressItem(o.getJSONObject("mine")),
+                    progressItem(o.getJSONObject("theirs")), o.optLong("created_ms", 0)));
+        }
+
+        return conflicts;
+    }
+
+    /** One progress item of the server's JSON (`mine`, `theirs`, a feed item) */
+    static UtubotFilmsProgress.Entry progressItem(JSONObject o) throws JSONException {
+        return new UtubotFilmsProgress.Entry(o.getString("id"), o.optString("type", "movie"), o.optString("title_id", o.getString("id")),
+                o.optString("name", ""), o.optString("poster", ""), o.optInt("season", 0), o.optInt("episode", 0),
+                o.optLong("position_ms", 0), o.optLong("duration_ms", 0), o.optLong("updated_ms", 0), o.optString("device", ""),
+                o.optBoolean("removed", false), o.optLong("seq", 0));
     }
 
     /** The change feed of the progress after {@code since} (`GET /v1/films/progress?since=`), removals included, one page */
@@ -420,11 +476,7 @@ public class UtubotClient {
             List<UtubotFilmsProgress.Entry> items = new ArrayList<>();
 
             for (int i = 0; list != null && i < list.length(); i++) {
-                JSONObject o = list.getJSONObject(i);
-                items.add(new UtubotFilmsProgress.Entry(o.getString("id"), o.optString("type", "movie"), o.optString("title_id", o.getString("id")),
-                        o.optString("name", ""), o.optString("poster", ""), o.optInt("season", 0), o.optInt("episode", 0),
-                        o.optLong("position_ms", 0), o.optLong("duration_ms", 0), o.optLong("updated_ms", 0), o.optString("device", ""),
-                        o.optBoolean("removed", false), o.optLong("seq", 0)));
+                items.add(progressItem(list.getJSONObject(i)));
             }
 
             return new UtubotFilmProgressSync.Feed(root.optLong("seq", Math.max(since, 0)), root.optBoolean("more", false), items);
