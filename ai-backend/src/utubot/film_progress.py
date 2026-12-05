@@ -30,6 +30,11 @@ WATCHED_SHARE = 0.9
 POSITION_SLACK = 1.1
 MAX_CLOCK_SKEW_MS = 5 * 60_000
 MAX_DURATION_MS = 100 * 3600 * 1000
+ASK = "ask"
+FURTHEST = "furthest"
+NEWEST = "newest"
+CONFLICT_MODES = (ASK, FURTHEST, NEWEST)
+DEFAULT_CONFLICT_MODE = ASK
 
 
 class ProgressError(ValueError):
@@ -179,6 +184,30 @@ def check_id(item_id: str) -> Clean:
         )
 
     return Clean(item_id, title_id, kind, "", "", season, number, 0, 0, 0, "")
+
+
+class ProgressPrefs:
+    """The per-user conflict rule, kept on ``film_prefs.progress_conflict`` next to the Stremio switch."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    def conflict_mode(self, user: str) -> str:
+        row = self.db.one("SELECT progress_conflict FROM film_prefs WHERE user=?", [user])
+
+        return row["progress_conflict"] if row else DEFAULT_CONFLICT_MODE
+
+    def set_conflict_mode(self, user: str, mode: str) -> str:
+        if mode not in CONFLICT_MODES:
+            raise ProgressError("progress_conflict is ask, furthest or newest.")
+
+        self.db.execute(
+            "INSERT INTO film_prefs(user, progress_conflict) VALUES(?,?)"
+            " ON CONFLICT(user) DO UPDATE SET progress_conflict=excluded.progress_conflict",
+            [user, mode],
+        )
+
+        return mode
 
 
 class FilmProgress:
