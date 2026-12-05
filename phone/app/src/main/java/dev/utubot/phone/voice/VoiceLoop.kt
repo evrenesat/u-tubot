@@ -457,7 +457,7 @@ class VoiceLoop(
                 throw e
             } catch (e: Exception) {
                 if (fromWake != null && isNoSpeech(e)) falseTrigger(fromWake)
-                log("speech error: ${errorLine(e)}")
+                log("speech error: ${errorNote(e)}")
                 if (!isNoSpeech(e)) onVoiceLogTrigger(VoiceLogTrigger.SpeechRouteError)
                 onError(errorLine(e))
             } finally {

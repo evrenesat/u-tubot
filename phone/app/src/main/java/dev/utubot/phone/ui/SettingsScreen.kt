@@ -126,7 +126,7 @@ fun SettingsScreen(
         Text(server, style = MaterialTheme.typography.bodyMedium)
         TextButton(onClick = onForget) { Text("Unpair this phone") }
         OutlinedButton(
-            onClick = { onSendVoiceLog { error -> Toast.makeText(context, error ?: "Sent", Toast.LENGTH_SHORT).show() } },
+            onClick = { onSendVoiceLog { message -> Toast.makeText(context, message ?: "Sent", Toast.LENGTH_SHORT).show() } },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Send voice log now") }
         Text(

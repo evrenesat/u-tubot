@@ -1,6 +1,7 @@
 package dev.utubot.phone.voice
 
 import dev.utubot.phone.model.Ask
+import dev.utubot.phone.net.ApiException
 import dev.utubot.phone.model.AskCreated
 import dev.utubot.phone.model.ScreenView
 import dev.utubot.phone.net.PhoneApi
@@ -8,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.io.IOException
 
@@ -25,6 +27,13 @@ private class LogApi(private val fail: Boolean = false) : PhoneApi {
 }
 
 class VoiceLogTest {
+    @Before
+    fun fresh() {
+        VoiceLogWindow.forgetForTests()
+        VoiceLogBuffer.shared.clear()
+        VoiceLog.console = { _, _, _ -> }
+    }
+
     @Test
     fun theBufferKeepsTheLastLinesOldestFirst() {
         val buffer = VoiceLogBuffer(capacity = 3)
@@ -62,14 +71,61 @@ class VoiceLogTest {
 
     @Test
     fun theLoggedLinesCarryNoTokensAddressesQuestionsOrTranscripts() {
-        val banned = Regex("(?i)(token|bearer|authorization|https?://|question=|transcript|spoken|text=)")
+        val banned = Regex("(?i)(token|bearer|authorization|https?://|question=|transcript|spoken|text=|\\\$\\{?[a-zA-Z]*\\.message|\\bmessage\\b)")
         val voiceSources = java.io.File("src/main/java/dev/utubot/phone/voice").listFiles()!!.filter { it.name.endsWith(".kt") }
         val calls = voiceSources.flatMap { file ->
-            file.readLines().filter { it.contains("VoiceLog.i(") || it.contains("VoiceLog.w(") }.map { file.name to it }
+            file.readLines().filter { Regex("VoiceLog\\.[iw]\\(|(^|\\s)log\\(|\\bfailed\\(").containsMatchIn(it) }.map { file.name to it }
         }
         assertTrue("the voice code logs through VoiceLog", calls.size >= 10)
         val leaks = calls.filter { (_, line) -> banned.containsMatchIn(line) }
         assertEquals("voice log lines with a secret-looking word: $leaks", emptyList<Pair<String, String>>(), leaks)
+    }
+
+    @Test
+    fun aFailedRequestLeavesOnlyItsClassAndStatusInTheBuffer() = runBlocking {
+        val refused = IOException("Failed to connect to /127.0.0.1:1")
+        VoiceLog.failed("Voice log not sent", refused)
+        val server = ApiException(503, "upstream said https://private.example.com token=abc")
+        VoiceLog.failed("Wake report not sent", server)
+        VoiceLog.w("speech error: ${errorNote(server)}")
+        val lines = VoiceLogBuffer.shared.snapshot().joinToString("\n")
+        assertTrue(lines, lines.contains("Voice log not sent: IOException"))
+        assertTrue(lines, lines.contains("Wake report not sent: ApiException status=503"))
+        listOf("127.0.0.1", "Failed to connect", "private.example", "token", "upstream").forEach {
+            assertFalse("$it leaked into $lines", lines.contains(it))
+        }
+    }
+
+    @Test
+    fun theLinesAreStampedWithTheTime() {
+        VoiceLog.i("hello")
+        assertTrue(Regex("^\\d{2}:\\d{2}:\\d{2}\\.\\d{3} I hello$").matches(VoiceLogBuffer.shared.snapshot().single()))
+    }
+
+    @Test
+    fun theWindowIsSharedAcrossSendersAndOpens() = runBlocking {
+        var now = 1_000_000L
+        val api = LogApi()
+        val buffer = VoiceLogBuffer(capacity = 10).also { it.add("I one") }
+        assertTrue(VoiceLogSender(buffer, { api }, { "1" }, clock = { now }).sendFor(VoiceLogTrigger.MicOpenFailed))
+        now += 1_000
+        val reopened = VoiceLogSender(buffer, { api }, { "1" }, clock = { now })
+        assertFalse("a second microphone open shares the window", reopened.sendFor(VoiceLogTrigger.MicOpenFailed))
+        assertFalse(reopened.sendFor(VoiceLogTrigger.ResumeFailed))
+        assertEquals(1, api.sent.size)
+    }
+
+    @Test
+    fun anEmptyBufferSendsNothingAndTakesNoWindow() = runBlocking {
+        var now = 0L
+        val api = LogApi()
+        val buffer = VoiceLogBuffer(capacity = 10)
+        val sender = VoiceLogSender(buffer, { api }, { "1" }, clock = { now })
+        assertFalse(sender.sendFor(VoiceLogTrigger.MicOpenFailed))
+        assertFalse(sender.sendNow())
+        buffer.add("I late")
+        assertTrue("the window was not used by the empty buffer", sender.sendFor(VoiceLogTrigger.MicOpenFailed))
+        assertEquals(1, api.sent.size)
     }
 
     @Test
@@ -109,12 +165,12 @@ class VoiceLogTest {
         val api = LogApi()
         val buffer = VoiceLogBuffer(capacity = 4)
         val sender = VoiceLogSender(buffer, { api }, { "2" }, clock = { 5L })
-        sender.sendNow()
-        assertTrue("nothing logged yet", api.sent.isEmpty())
+        assertFalse("nothing logged yet", sender.sendNow())
+        assertTrue(api.sent.isEmpty())
         buffer.add("I one")
         buffer.add("W two")
-        sender.sendFor(VoiceLogTrigger.SilentMicrophone)
-        sender.sendNow()
+        assertTrue(sender.sendNow())
+        assertTrue(sender.sendFor(VoiceLogTrigger.SilentMicrophone))
         assertEquals(2, api.sent.size)
         assertEquals("I one\nW two", api.sent.first().first)
     }

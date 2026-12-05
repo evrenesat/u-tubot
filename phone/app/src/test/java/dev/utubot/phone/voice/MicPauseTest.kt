@@ -100,6 +100,26 @@ class MicPauseTest {
     }
 
     @Test
+    fun aFailedReopenAfterAPauseTellsTheCallerOnce() = runTest {
+        val capture = FakeCapture(failures = 3)
+        capture.clock = { testScheduler.currentTime }
+        val paused = MutableStateFlow(false)
+        var failed = 0
+        val control = MicPauseControl(this, capture, paused) { }
+        control.onResumeFailed = { failed++ }
+        control.start()
+        paused.value = true
+        advanceUntilIdle()
+        paused.value = false
+        advanceUntilIdle()
+        testScheduler.advanceTimeBy(60_000)
+        testScheduler.runCurrent()
+        assertEquals("one report for the first failed reopen", 1, failed)
+        assertEquals(4, capture.times.size)
+        control.stop()
+    }
+
+    @Test
     fun pausingAgainDuringRetriesStopsThemAndAResumeStartsOver() = runTest {
         val capture = FakeCapture(failures = 100)
         capture.clock = { testScheduler.currentTime }

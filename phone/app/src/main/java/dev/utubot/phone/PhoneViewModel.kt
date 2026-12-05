@@ -17,6 +17,7 @@ import dev.utubot.phone.state.errorLine
 import dev.utubot.phone.voice.ListeningController
 import dev.utubot.phone.voice.ServiceVoiceControl
 import dev.utubot.phone.voice.VoiceHub
+import dev.utubot.phone.voice.VoiceLog
 import dev.utubot.phone.voice.VoiceLogBuffer
 import dev.utubot.phone.voice.VoiceLogSender
 import dev.utubot.phone.voice.VoiceService
@@ -134,14 +135,15 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Sends the voice log now; [onDone] gets null when the server took it, else the error text. */
+    /** Sends the voice log now; [onDone] gets null when the server took it, else the text to show. */
     fun sendVoiceLog(onDone: (String?) -> Unit) {
         val value = paired.value ?: return onDone("Pair this phone first.")
         val server = UtubotApi.parseBaseUrl(value.server) ?: return onDone("Pair this phone first.")
         val sender = VoiceLogSender(VoiceLogBuffer.shared, { UtubotApi(server, value.token) }, { appVersion() })
         viewModelScope.launch {
-            val error = runCatching { sender.sendNow() }.exceptionOrNull()?.let { errorLine(it) }
-            onDone(error)
+            val result = runCatching { sender.sendNow() }
+            onDone(result.exceptionOrNull()?.let { VoiceLog.failed("Voice log not sent", it); errorLine(it) }
+                ?: if (result.getOrNull() == true) null else NOTHING_TO_SEND)
         }
     }
 
@@ -199,6 +201,9 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
 
     fun ask(question: String, onSent: () -> Unit = {}) = model.ask(question, onSent)
 }
+
+/** The text the Settings button shows when the voice log is empty and nothing was uploaded. */
+const val NOTHING_TO_SEND = "Nothing to send"
 
 private fun Pairing.baseUrl() = UtubotApi.parseBaseUrl(server)!!
 

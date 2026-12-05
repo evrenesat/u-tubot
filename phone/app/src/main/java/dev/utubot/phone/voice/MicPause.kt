@@ -132,7 +132,7 @@ class GuardedRegistration(
             active = true
             true
         } catch (e: RuntimeException) {
-            log("Registration not started: ${e.message}")
+            log("Registration not started: ${errorNote(e)}")
             false
         }
     }
@@ -144,7 +144,7 @@ class GuardedRegistration(
         try {
             unregister()
         } catch (e: RuntimeException) {
-            log("Registration not removed: ${e.message}")
+            log("Registration not removed: ${errorNote(e)}")
         }
     }
 }
@@ -160,6 +160,8 @@ class MicPauseControl(
     private val paused: StateFlow<Boolean>,
     private val onPausedChanged: (Boolean) -> Unit,
 ) {
+    /** Called once when a reopen after a pause fails for the first time; set before [start]. */
+    var onResumeFailed: () -> Unit = {}
     private val lock = Mutex()
     private var collector: Job? = null
     private var job: Job? = null
@@ -203,7 +205,8 @@ class MicPauseControl(
                 onPausedChanged(false)
                 return
             } catch (e: IOException) {
-                delay(retryDelayMs(attempt++))
+                if (attempt++ == 0) onResumeFailed()
+                delay(retryDelayMs(attempt - 1))
             }
         }
     }
