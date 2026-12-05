@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -105,6 +106,7 @@ public class UtubotFilmsProgress {
     private static final String KEY_SEQ = "seq";
     private static final String KEY_DISMISSALS_MIGRATED = "dismissals_migrated";
     private static final String KEY_MIGRATED = "migrated";
+    private static final String KEY_RESOLVE_DUE = "resolve_due";
     private static final String BASE_PREFS = "utubot_films_progress_base";
     private static final String CONFLICT_PREFS = "utubot_films_progress_conflicts";
 
@@ -141,6 +143,57 @@ public class UtubotFilmsProgress {
     /** The base of the id's next write (0 when it started from nothing) */
     public long baseOf(String id) {
         return mBases.getLong(id, 0);
+    }
+
+    /** The stored copy of the id as text: a resolve compares it before and after its request, so any local write shows */
+    @Nullable
+    String snapshot(String id) {
+        return mPrefs.getString(id, null);
+    }
+
+    /**
+     * Applies the row the server stored for a resolved conflict. The base becomes the reply's time (the server's clock, never this TV's).
+     * The row is replaced unless this TV changed it after {@code before} (its {@link #snapshot} at the request); then the local change
+     * stays queued. The id's conflict leaves the list.
+     */
+    void takeResolved(String id, @Nullable String before, Entry reply) {
+        if (Objects.equals(before, snapshot(id))) {
+            try {
+                mPrefs.edit().putString(id, toJson(reply).toString()).apply();
+                clearPending(Collections.singletonList(id), Long.MAX_VALUE);
+            } catch (JSONException e) {
+                return;
+            }
+        }
+
+        mBases.edit().putLong(id, reply.updatedAt).apply();
+        conflicts().remove(id);
+        clearResolveDue(id);
+    }
+
+    /** A conflict whose automatic resolve failed on the network: the next round sends it again */
+    void markResolveDue(String id) {
+        synchronized (LOCK) {
+            Set<String> ids = readIds(KEY_RESOLVE_DUE);
+            ids.add(id);
+            writeIds(KEY_RESOLVE_DUE, ids);
+        }
+    }
+
+    void clearResolveDue(String id) {
+        synchronized (LOCK) {
+            Set<String> ids = readIds(KEY_RESOLVE_DUE);
+
+            if (ids.remove(id)) {
+                writeIds(KEY_RESOLVE_DUE, ids);
+            }
+        }
+    }
+
+    List<String> resolveDue() {
+        synchronized (LOCK) {
+            return new ArrayList<>(readIds(KEY_RESOLVE_DUE));
+        }
     }
 
     /**
@@ -493,8 +546,16 @@ public class UtubotFilmsProgress {
     }
 
     private Set<String> migratedIds() {
+        return readIds(KEY_MIGRATED);
+    }
+
+    private void saveMigratedIds(Set<String> ids) {
+        writeIds(KEY_MIGRATED, ids);
+    }
+
+    private Set<String> readIds(String key) {
         Set<String> ids = new LinkedHashSet<>();
-        String text = mSync.getString(KEY_MIGRATED, null);
+        String text = mSync.getString(key, null);
 
         if (text == null) {
             return ids;
@@ -513,8 +574,8 @@ public class UtubotFilmsProgress {
         return ids;
     }
 
-    private void saveMigratedIds(Set<String> ids) {
-        mSync.edit().putString(KEY_MIGRATED, new JSONArray(new ArrayList<>(ids)).toString()).apply();
+    private void writeIds(String key, Set<String> ids) {
+        mSync.edit().putString(key, new JSONArray(new ArrayList<>(ids)).toString()).apply();
     }
 
     static JSONObject toJson(Entry entry) throws JSONException {

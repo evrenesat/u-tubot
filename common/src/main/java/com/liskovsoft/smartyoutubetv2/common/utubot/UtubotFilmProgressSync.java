@@ -161,9 +161,9 @@ public final class UtubotFilmProgressSync {
     }
 
     private static boolean round(UtubotFilmsProgress store, Source source, String deviceName) throws IOException {
+        boolean changed = retryDueResolves(store, source);
         List<Entry> pending = store.pending();
         List<Entry> migrated = new ArrayList<>();
-        boolean changed = false;
 
         for (Entry entry : pending) {
             if (entry.removed && store.isMigrated(entry.id)) {
@@ -264,15 +264,50 @@ public final class UtubotFilmProgressSync {
         boolean changed = false;
 
         for (String id : ids) {
-            try {
-                store.merge(source.resolve(id, UtubotProgressConflicts.CHOICE_FURTHEST));
-            } catch (IOException e) {
-                UtubotFilmLog.failed("progress conflict", null, e);
+            changed |= resolvePassed(store, source, id);
+        }
+
+        return changed;
+    }
+
+    /**
+     * Resolves one passed conflict as Furthest. A network failure keeps the id due, so the next round sends it again; a refusal for good
+     * drops the due mark and leaves the conflict for the viewer.
+     */
+    private static boolean resolvePassed(UtubotFilmsProgress store, Source source, String id) {
+        String before = store.snapshot(id);
+
+        try {
+            store.takeResolved(id, before, source.resolve(id, UtubotProgressConflicts.CHOICE_FURTHEST));
+        } catch (Refused e) {
+            store.clearResolveDue(id);
+            UtubotFilmLog.skipped("progress conflict", "the server refused the furthest resolve");
+
+            return false;
+        } catch (IOException e) {
+            store.markResolveDue(id);
+            UtubotFilmLog.failed("progress conflict", null, e);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /** The conflicts whose automatic resolve failed on the network: sent again while the local row still passes them */
+    private static boolean retryDueResolves(UtubotFilmsProgress store, Source source) {
+        boolean changed = false;
+
+        for (String id : store.resolveDue()) {
+            UtubotProgressConflicts.Conflict conflict = store.conflicts().get(id);
+            Entry local = store.get(id);
+
+            if (conflict == null || local == null || !UtubotProgressConflicts.passes(local, conflict)) {
+                store.clearResolveDue(id);
                 continue;
             }
 
-            store.conflicts().remove(id);
-            changed = true;
+            changed |= resolvePassed(store, source, id);
         }
 
         return changed;

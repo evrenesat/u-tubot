@@ -39,14 +39,24 @@ public final class UtubotProgressConflictDialog {
     private UtubotProgressConflictDialog() {
     }
 
-    /** Called on app start and when the films browse opens: the snoozed conflicts come back */
+    /** Called on app start: the snoozed conflicts come back */
     public static void wake() {
         sSnoozed.clear();
+    }
+
+    /** Called when the films browse opens: the snoozed conflicts come back, then the first pending one may show */
+    public static void filmsBrowseOpened() {
+        wake();
     }
 
     /** Called by the Back of a conflict's dialog: it stays hidden until {@link #wake} */
     static void snooze(String id) {
         sSnoozed.add(id);
+    }
+
+    /** The Back action of a conflict's dialog: snoozes that conflict */
+    static Runnable backOf(Conflict conflict) {
+        return () -> snooze(conflict.id);
     }
 
     static Set<String> snoozed() {
@@ -125,7 +135,7 @@ public final class UtubotProgressConflictDialog {
 
         dialog.enableTransparent(true);
         dialog.enableExpandable(false);
-        dialog.showDialog(title, () -> snooze(conflict.id));
+        dialog.showDialog(title, backOf(conflict));
     }
 
     /** The Furthest answer asks once more, with the remember switch that sets the rule to furthest */
@@ -139,7 +149,7 @@ public final class UtubotProgressConflictDialog {
                 item -> answer(screen, conflict, UtubotProgressConflicts.CHOICE_FURTHEST, remember[0])));
         dialog.enableTransparent(true);
         dialog.enableExpandable(false);
-        dialog.showDialog(screen.getString(R.string.utubot_progress_conflict_title, conflict.name()), () -> snooze(conflict.id));
+        dialog.showDialog(screen.getString(R.string.utubot_progress_conflict_title, conflict.name()), backOf(conflict));
     }
 
     /**
@@ -177,10 +187,10 @@ public final class UtubotProgressConflictDialog {
         UtubotSettings settings = UtubotSettings.instance(app);
         UtubotClient client = new UtubotClient(settings.getUrl(), settings.getToken()).quiet();
         UtubotFilmsProgress progress = new UtubotFilmsProgress(app);
+        String before = progress.snapshot(id);
         UtubotFilmsProgress.Entry stored = client.resolveProgressConflict(id, choice);
 
-        progress.merge(stored);
-        progress.conflicts().remove(id);
+        progress.takeResolved(id, before, stored);
 
         if (remember) {
             client.setProgressConflictMode(UtubotProgressConflicts.MODE_FURTHEST);
