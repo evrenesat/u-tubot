@@ -342,7 +342,6 @@ export function isHeld(reply) {
 
 // Input the page ignored (a held reason from the server, or the page's own voice): a notice that stays NOTICE_MS, never silence.
 export const NOTICE_MS = 6_000;
-export const OWN_VOICE_MS = 120_000;
 export const BLANK_NOTICE = NO_WORDS_NOTICE;
 const IGNORED_REASON = {
   filler: "sounds like background noise",
@@ -361,8 +360,11 @@ export function normalizeSpeech(text) {
   return String(text || "").toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, " ").replace(/\s+/g, " ").trim();
 }
 
-export const OWN_VOICE_MIN_WORDS = 3;
+export const OWN_VOICE_MIN_WORDS = 4;
 export const OWN_VOICE_SHARE = 0.8;
+// The speaking rate the echo window is estimated from, and the tail added after the estimated end of the speech.
+export const SPEECH_WORDS_PER_MIN = 160;
+export const OWN_VOICE_TAIL_MS = 15_000;
 
 function wordsOf(text) {
   return normalizeSpeech(text).split(" ").filter(Boolean);
@@ -379,13 +381,25 @@ function inOrderCount(a, b) {
   return prev[b.length];
 }
 
-// The page's own spoken answer, heard back as a turn: at least 3 words, and at least 80% of them appear in order in what it
-// said, within 120 s of the speech starting. Whole words only; a shorter turn is never the page's own voice.
+// How long the spoken text takes to say, plus the tail: the window in which its echo can still come back.
+export function ownVoiceWindowMs(text) {
+  return Math.ceil((wordsOf(text).length / SPEECH_WORDS_PER_MIN) * 60_000) + OWN_VOICE_TAIL_MS;
+}
+
+// The page's own spoken answer, heard back as a turn: at least 4 words, and at least 80% of them appear in order in a
+// nearby stretch of what it said (a window of at most 2 x the heard words + 3), while the speech and its tail last
+// (`ownVoiceWindowMs`, counted from when the audio started). Whole words only.
 export function isOwnVoice(heard, spoken, now) {
-  if (!spoken || now - spoken.at > OWN_VOICE_MS) return false;
+  if (!spoken || now - spoken.at > ownVoiceWindowMs(spoken.text)) return false;
   const words = wordsOf(heard);
   if (words.length < OWN_VOICE_MIN_WORDS) return false;
-  return inOrderCount(words, wordsOf(spoken.text)) >= OWN_VOICE_SHARE * words.length;
+  const said = wordsOf(spoken.text);
+  const need = OWN_VOICE_SHARE * words.length;
+  const span = 2 * words.length + 3;
+  for (let start = 0; start < Math.max(1, said.length); start += 1) {
+    if (inOrderCount(words, said.slice(start, start + span)) >= need) return true;
+  }
+  return false;
 }
 
 // What the page does with a question before it asks: "blank" (nothing sent, the chip says so), "own-voice" (the page's own
