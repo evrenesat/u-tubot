@@ -2193,7 +2193,8 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
   them as updates of each other.
 - The phone checks the feed through its paired server (the URL is `<server>/app/phone.json`; never logged with a query or token),
   compares `versionCode` with its own, downloads the APK to `cacheDir/updates/`, checks size and sha256 against the feed before
-  use, and deletes older downloads.
+  use, and deletes older downloads. One download at a time: a process mutex plus a `download.lock` file in that folder; each download
+  writes its own uniquely named `.part` file.
 - Install: `PackageInstaller` session with `setRequireUserAction(USER_ACTION_REQUIRED)` on Android 12+, so the system installer prompt
   always appears and the user confirms every install (no silent install; the manifest has no `UPDATE_PACKAGES_WITHOUT_USER_ACTION`).
   The prompt is started from an Activity, never from a broadcast receiver. Without "install unknown apps" for the app
