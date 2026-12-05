@@ -10,6 +10,13 @@
 - `StremioBase.restore(user, saved, written_ms)` keeps a base row another write changed after the sync started (its `seen_ms` is neither the saved one nor the sync's start); a resolve now stamps `seen_ms`.
 - Tests: `TestParkedNeverPushed` and `TestRestore` in `tests/test_stremio_progress_conflicts.py` (the 40 min / 20 min sequence, the series case, a resolve during a failed sync). The parked tests fail on the 549 code.
 - Not verified against a live Stremio account.
+## 2026-12-05 (UTB-889: shelf tests no longer race the caption worker)
+
+- Flaky CI `test_limit_caps_the_videos_across_the_groups` (`assert [] == [VID1]`): the test env starts the real caption worker, which polls every 50 ms (`job_poll_s = 0.05` in tests). It claimed the test's `queued` row and ran it to `ready` before the request read the shelf, so the row moved groups.
+- Reproduced in isolation: a queued row set by the test is `ready` after 0.3 s and the shelf shows it under `ready`.
+- Fix: `tests/test_shelf.py` stops the caption worker in an autouse `idle_jobs` fixture (the same pattern as `tests/test_audio_fallback.py`). No production code changed, no sleeps or widened tolerances.
+- Regression test `test_queued_rows_stay_queued_while_the_shelf_is_read`: waits 0.2 s and checks the row stays queued. Without the fixture the shelf test file fails 3 of 3 runs; with it, it passes.
+- Not verified: the "Event loop is closed" lines in CI come from other tests' subprocess transports; they are only warnings here and were not changed.
 ## 2026-12-05 (UTB-890: review fixes on PR 494, in place)
 
 - Blocker: a piece of a long video with no speech (music, silence) raised `ASR returned no words` and stopped every retry at that piece.
