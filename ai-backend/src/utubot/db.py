@@ -299,6 +299,11 @@ CREATE TABLE IF NOT EXISTS film_progress(
    removed INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, id));
 CREATE INDEX IF NOT EXISTS film_progress_seq ON film_progress(user, seq);
+CREATE TABLE IF NOT EXISTS film_progress_conflicts(
+   user TEXT NOT NULL, id TEXT NOT NULL, mine_json TEXT NOT NULL, theirs_json TEXT NOT NULL,
+   created_ms INTEGER NOT NULL DEFAULT 0, resolved_ms INTEGER, resolution TEXT NOT NULL DEFAULT '',
+   PRIMARY KEY(user, id));
+CREATE INDEX IF NOT EXISTS film_progress_conflicts_open ON film_progress_conflicts(user, resolved_ms);
 CREATE TABLE IF NOT EXISTS user_usage(
    user TEXT NOT NULL, day TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, day));
@@ -360,7 +365,10 @@ TRANSCRIPT_COLUMNS = {
 }
 CAPTION_COLUMNS = {"job_id": "TEXT", "timing_version": "INTEGER", "timing": "TEXT"}
 ARCHIVE_COLUMNS = {"last_used_at": "REAL"}
-FILM_PREFS_COLUMNS = {"subtitle_json": "TEXT NOT NULL DEFAULT ''"}
+FILM_PREFS_COLUMNS = {
+    "subtitle_json": "TEXT NOT NULL DEFAULT ''",
+    "progress_conflict": "TEXT NOT NULL DEFAULT 'ask'",
+}
 PERSONA_COLUMNS = {"no_gap_mode": "TEXT NOT NULL DEFAULT 'speak'"}
 SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
 RESEARCH_COLUMNS = {

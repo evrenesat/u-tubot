@@ -15,6 +15,21 @@
 - The page's "Hear" select (this branch, UTB-761) is dropped: PR 520 shipped the same Off/Short/Medium/Full selector in the phone's Settings and pushes the level to the page, so two controls for one setting would fight (the shell overwrites the page on load and on change). The dead `.hear` rule is removed from `phone.css`; the contract says who chooses the level now.
 - Works with the merged phone code: the level rides in `askBody` with the recorder's onset fields, a held card ("Ask anyway") re-sends with its own level, and the notices of PR 520 and PR 539 ("Heard: ...", the ignored-input reasons, "I didn't catch any words") are untouched by it. An ignored turn asks nothing, so it has no level to read.
 - Tests: `tests/js/spoken-level.test.mjs` runs the real `main.js` (the level goes with every question, `off` reads nothing, a cue reads it anyway, an unknown level is medium). `uv run pytest -q`, `node --test tests/js/*.mjs`, `uv run ruff check`, `uv run ruff format --check`, `:app:testDebugUnitTest` and `:app:assembleDebug`.
+## 2026-12-05 (UTB-837: progress conflicts resolve by sequence, not by clock; replaces 542)
+
+- Fix (blocking review of 542): `film_progress.resolve` decides "a row written after the parking" by sequence (`current.seq != theirs.seq`, the parked snapshot's seq), not by `updated_ms` against `created_ms`. A fast TV clock no longer keeps its row over a parked `mine`; a slow TV's row saved after the parking is no longer overwritten.
+- The resolved row is dated `max(now, current.updated_ms + 1)`, so a replay of an older write after a resolve stays ignored.
+- Tests: `TestClockSkew` in `tests/test_film_progress_resolve.py` (fast clock and slow clock for `mine`, `theirs`, `furthest`; replay after resolve ignored).
+- Contract: the resolve sentence in "Films progress conflicts" in `ai/CONTRACT.md` says sequence and the dating rule.
+- Not verified against a live server.
+
+## 2026-12-05 (UTB-831 part A: progress conflicts on the server)
+
+- Conflict rule (`film_progress.classify_write`): a write conflicts only with a base the writer knew (`base_updated_ms` > 0), a stored change since that base, both positions >= 30 s, >= 60 s apart, no removal and not both watched. Otherwise the old newest-wins rule.
+- Setting `film_prefs.progress_conflict` (default `ask`, `furthest`, `newest`) at `GET|PUT /v1/films/prefs/progress`. In `ask` a conflict is parked in `film_progress_conflicts` and listed in the PUT reply; `furthest` stores the larger position at once.
+- `GET /v1/films/progress/conflicts` and `POST /v1/films/progress/conflicts/{id}/resolve` (`furthest`, `mine`, `theirs`; new row with device `resolved`; idempotent; `mine`/`theirs` keep a row newer than the conflict).
+- Tests: `tests/test_film_progress_classify.py` (each condition flipped alone), `tests/test_film_progress_conflicts.py` (the setting, the API), `tests/test_film_progress_resolve.py` (park, the three modes, the batch, resolve, newer-row rule, isolation).
+- Not done: the Stremio pull rule (part B) and the TV dialog.
 
 ## 2026-12-05 (UTB-830: old dismissals never override newer progress; replaces 538)
 
