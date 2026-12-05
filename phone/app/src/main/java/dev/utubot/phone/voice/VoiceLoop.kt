@@ -120,6 +120,7 @@ class VoiceLoop(
     private val echo: SpokenEcho = SpokenEcho(),
     private val promptTimeoutS: () -> Int = { DEFAULT_PROMPT_TIMEOUT_S },
     private val log: (String) -> Unit = {},
+    private val onVoiceLogTrigger: (VoiceLogTrigger) -> Unit = {},
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -431,6 +432,7 @@ class VoiceLoop(
         if (result.voicedMs < MIN_VOICED_MS) {
             logEnd(result, "dropped:no-voice")
             fromWake?.let(::falseTrigger)
+            onVoiceLogTrigger(VoiceLogTrigger.TooLittleVoice)
             onError(nothingHeard(result.rms, result.threshold))
             rest()
             return
@@ -456,6 +458,7 @@ class VoiceLoop(
             } catch (e: Exception) {
                 if (fromWake != null && isNoSpeech(e)) falseTrigger(fromWake)
                 log("speech error: ${errorLine(e)}")
+                if (!isNoSpeech(e)) onVoiceLogTrigger(VoiceLogTrigger.SpeechRouteError)
                 onError(errorLine(e))
             } finally {
                 backToListening()

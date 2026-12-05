@@ -1,6 +1,5 @@
 package dev.utubot.phone.voice
 
-import android.util.Log
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -51,6 +50,7 @@ class VoiceService : Service() {
     private var recordingRegistration: GuardedRegistration? = null
     private val pauses = PauseLedger()
     @Volatile private var signalSeen = false
+    @Volatile private var voiceLogSender: VoiceLogSender? = null
     @Volatile private var detector: OpenWakeWordDetector? = null
     private var counts: WakeCountStore? = null
     private var cue: AndroidCue? = null
@@ -97,7 +97,7 @@ class VoiceService : Service() {
         try {
             startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } catch (e: Exception) {
-            Log.w(LOG_TAG, "Voice service not started in the foreground: ${e.message}")
+            VoiceLog.w("Voice service not started in the foreground: ${e.message}")
             stopSelf()
             return
         }
@@ -140,9 +140,9 @@ class VoiceService : Service() {
         val levels = WakeMeter()
         val loaded = if (settings.wakeWordConfigured) {
             runCatching { loadWakeDetector(this, settings.sensitivity) }
-                .onSuccess { Log.i(LOG_TAG, "Wake word \"${it.meta.phrase}\" ${it.meta.version} loaded, window ${it.meta.inputShape}") }
+                .onSuccess { VoiceLog.i("Wake word \"${it.meta.phrase}\" ${it.meta.version} loaded, window ${it.meta.inputShape}") }
                 .onFailure {
-                    Log.w(LOG_TAG, "Wake word start failed", it)
+                    VoiceLog.w("Wake word start failed", it)
                     VoiceHub.fail("Wake word off: ${wakeWordErrorText(it)}")
                 }
                 .getOrNull()
@@ -163,7 +163,7 @@ class VoiceService : Service() {
         }
         if (!machine.opened(generation, reason)) return
         if (mic.honoured != mic.requested) {
-            runCatching { store.saveMicSource(mic.honoured) }.onFailure { Log.w(LOG_TAG, "micSource not reset: ${it.message}") }
+            runCatching { store.saveMicSource(mic.honoured) }.onFailure { VoiceLog.w("micSource not reset: ${it.message}") }
         }
     }
 
@@ -191,6 +191,7 @@ class VoiceService : Service() {
         session {
             store.settings.collect { releaseWatch(it.releaseMicForOtherApps) }
         }
+        voiceLogSender = VoiceLogSender(VoiceLogBuffer.shared, { UtubotApi(server, token) }, { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() })
         val speaker = TtsHolder.get(this)
         val cue = AndroidCue(this).also { this.cue = it }
         val voice = VoiceLoop(
@@ -209,7 +210,8 @@ class VoiceService : Service() {
             wakePhrase = detector?.meta?.phrase.orEmpty(),
             onTriggerAudio = triggerClipSink(),
             onDuck = { VoiceHub.duckPage?.invoke(it) },
-            log = { Log.i(LOG_TAG, it) },
+            log = { VoiceLog.i(it) },
+            onVoiceLogTrigger = { sendVoiceLog(it) },
         )
         loop = voice
         VoiceHub.loop = voice
@@ -240,6 +242,7 @@ class VoiceService : Service() {
             mic.start({ frame -> if (!signalSeen && frame.any { it.toInt() != 0 }) signalSeen = true; levels.frame(frame); voice.onFrame(frame) }, { message -> VoiceHub.fail(message); shutdown() })
         } catch (e: Exception) {
             VoiceHub.fail(errorLine(e))
+            sendVoiceLog(VoiceLogTrigger.MicOpenFailed)
             return null
         }
         voice.start()
@@ -293,7 +296,17 @@ class VoiceService : Service() {
         delay(SELF_CHECK_DELAY_MS)
         val live = FrameCapture.liveCount()
         val line = "captures live=$live loops=${VoiceLoop.aliveCount()} pausesLast60s=${pauses.countSince(SELF_CHECK_WINDOW_MS)} rms>0=$signalSeen"
-        if (live == 1) Log.i(LOG_TAG, "selfcheck OK: $line") else Log.w(LOG_TAG, "selfcheck FAIL: $line")
+        if (live == 1) VoiceLog.i("selfcheck OK: $line") else VoiceLog.w("selfcheck FAIL: $line")
+    }
+
+    /** The voice log to the server for a trigger, at most once per window; a failed upload is logged and left for the next trigger. */
+    private fun sendVoiceLog(trigger: VoiceLogTrigger) {
+        val sender = voiceLogSender ?: return
+        scope.launch {
+            runCatching { sender.sendFor(trigger) }
+                .onSuccess { if (it) VoiceLog.i("voice log sent for ${trigger.name}") }
+                .onFailure { VoiceLog.w("Voice log not sent: ${it.message}") }
+        }
     }
 
     /** Debug builds keep the audio before each trigger on the phone; release builds keep none. */
@@ -308,7 +321,7 @@ class VoiceService : Service() {
             delay(COUNT_INTERVAL_MS)
             val d = detector
             store.add(voice.stats.drain(d?.overruns ?: 0))
-            if (d != null) Log.i(LOG_TAG, "wake: ${d.chunks} chunks, slowest ${d.slowestChunkMs} ms, ${d.overruns} over ${CHUNK_BUDGET_MS} ms")
+            if (d != null) VoiceLog.i("wake: ${d.chunks} chunks, slowest ${d.slowestChunkMs} ms, ${d.overruns} over ${CHUNK_BUDGET_MS} ms")
         }
     }
 
@@ -317,15 +330,15 @@ class VoiceService : Service() {
             delay(LEVEL_LOG_INTERVAL_MS)
             if (detector == null) continue
             val source = capture?.honoured ?: settings.micSource
-            Log.i(LOG_TAG, levelsLogLine(levels.logWindow(), detector?.gain ?: settings.inputGain, source))
-            Log.i(LOG_TAG, "captures: ${FrameCapture.liveCount()} live, state ${machine.current.name}")
+            VoiceLog.i(levelsLogLine(levels.logWindow(), detector?.gain ?: settings.inputGain, source))
+            VoiceLog.i("captures: ${FrameCapture.liveCount()} live, state ${machine.current.name}")
         }
     }
 
     private suspend fun uploadCounts(store: WakeCountStore, api: UtubotApi) {
         val reporter = WakeReporter(store, api, ::reportContext)
         while (true) {
-            runCatching { reporter.flush() }.onFailure { Log.w(LOG_TAG, "Wake report not sent: ${it.message}") }
+            runCatching { reporter.flush() }.onFailure { VoiceLog.w("Wake report not sent: ${it.message}") }
             delay(REPORT_INTERVAL_MS)
         }
     }
@@ -456,7 +469,7 @@ class VoiceService : Service() {
         /** Android 12 and later may refuse a microphone service started from the background; the wake word then waits for the next app open. */
         fun start(context: Context): Boolean =
             runCatching { ContextCompat.startForegroundService(context, intent(context, ACTION_START)) }
-                .onFailure { Log.w(LOG_TAG, "Wake word not started: ${it.message}") }
+                .onFailure { VoiceLog.w("Wake word not started: ${it.message}") }
                 .isSuccess
 
         fun wakeOff(context: Context) {

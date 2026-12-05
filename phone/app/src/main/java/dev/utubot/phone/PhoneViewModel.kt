@@ -17,6 +17,8 @@ import dev.utubot.phone.state.errorLine
 import dev.utubot.phone.voice.ListeningController
 import dev.utubot.phone.voice.ServiceVoiceControl
 import dev.utubot.phone.voice.VoiceHub
+import dev.utubot.phone.voice.VoiceLogBuffer
+import dev.utubot.phone.voice.VoiceLogSender
 import dev.utubot.phone.voice.VoiceService
 import dev.utubot.phone.voice.microphoneGranted
 import dev.utubot.phone.voice.VoiceSettings
@@ -131,6 +133,20 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             model.disconnect()
         }
     }
+
+    /** Sends the voice log now; [onDone] gets null when the server took it, else the error text. */
+    fun sendVoiceLog(onDone: (String?) -> Unit) {
+        val value = paired.value ?: return onDone("Pair this phone first.")
+        val server = UtubotApi.parseBaseUrl(value.server) ?: return onDone("Pair this phone first.")
+        val sender = VoiceLogSender(VoiceLogBuffer.shared, { UtubotApi(server, value.token) }, { appVersion() })
+        viewModelScope.launch {
+            val error = runCatching { sender.sendNow() }.exceptionOrNull()?.let { errorLine(it) }
+            onDone(error)
+        }
+    }
+
+    private fun appVersion(): String = getApplication<Application>().packageManager
+        .getPackageInfo(getApplication<Application>().packageName, 0).versionName.orEmpty()
 
     private val voiceStore = VoiceSettingsStore(application)
     val voiceSettings: StateFlow<VoiceSettings> = voiceStore.settings

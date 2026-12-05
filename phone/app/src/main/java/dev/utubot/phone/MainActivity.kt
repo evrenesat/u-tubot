@@ -119,6 +119,7 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                         server = pairing?.server.orEmpty(),
                         onSave = vm::saveVoiceSettings,
                         onForget = { showSettings = false; vm.forget() },
+                        onSendVoiceLog = vm::sendVoiceLog,
                         onBack = { showSettings = false },
                     )
                 }
