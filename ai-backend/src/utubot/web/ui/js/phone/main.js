@@ -10,7 +10,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, QUICK, heardNotice, answerTitle, askBody, docHash, speaksAnswers, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, addHeld, dismissHeld, isHeld } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, addHeld, answerTitle, askBody, dismissHeld, docHash, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -46,6 +46,7 @@ const app = {
   inApp: false,
   features: {},
   held: [],
+  spoken: null,
 };
 
 const SPEECH_POLL_MS = 1_000;
@@ -57,7 +58,7 @@ const onsets = createOnsetTracker();
 const followUp = createFollowUp();
 playback.listen(() => refreshVoice());
 let duck = 1;
-const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
+const along = createWatchAlong({ spoken: recordSpoken, voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), notice: (message) => showNotice(message), back: () => home(), changed: () => renderStrip() });
 const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -178,14 +179,19 @@ async function screenLoop() {
 
 // `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
 // A voice question the intent gate held: a quiet card on the home view, nothing spoken and no navigation.
-function holdQuestion(text) {
+function holdQuestion(text, reason) {
   app.held = addHeld(app.held, text, Date.now());
-  if (app.route.view === "home" && !app.current) renderStage();
+  showNotice(ignoredNotice(text, reason));
+  if (["home", "doc", "session"].includes(app.route.view)) renderStage();
+}
+
+function heldSection() {
+  return heldCards(app.held, { now: Date.now(), onAsk: askAnyway, onDismiss: dismissHeldCard });
 }
 
 function askAnyway(card) {
   app.held = dismissHeld(app.held, card.id);
-  ask(card.text, "auto", false, null, null, { force: true });
+  ask(card.text, "auto", true, null, null, { force: true });
 }
 
 function dismissHeldCard(card) {
@@ -193,11 +199,15 @@ function dismissHeldCard(card) {
   renderStage();
 }
 
-async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null, force = false } = {}) {
+async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null, force = false, defaultQuestion = false } = {}) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
-  if (fromVoice && !text) {
-    showNotice(NO_WORDS_NOTICE);
+  const check = turnCheck(text, { fromVoice, defaultQuestion, force, spoken: app.spoken, now: Date.now() });
+  if (check.action !== "send") {
+    onsets.take({ fromVoice, meta });
+    if (check.action === "blank") showNotice(NO_WORDS_NOTICE);
+    else if (app.route.view === "watch" && along.active()) along.heldAsk(text, check.reason);
+    else holdQuestion(text, check.reason);
     return;
   }
   if (fromVoice) showNotice(heardNotice(text));
@@ -214,9 +224,9 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   }
   let accepted;
   try {
-    accepted = await api("/v1/me/research", { method: "POST", body: askBody(text, mode, app.spokenDetail, { device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, source: fromVoice ? "voice" : "text", force: force || undefined, ...onset }) });
+    accepted = await api("/v1/me/research", { method: "POST", body: askBody(text, mode, app.spokenDetail, { device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, source: fromVoice ? "voice" : "text", force: force || undefined, default_question: defaultQuestion || undefined, ...onset }) });
     if (isHeld(accepted)) {
-      holdQuestion(text);
+      holdQuestion(text, accepted.reason);
       return;
     }
   } catch (err) {
@@ -259,7 +269,9 @@ async function watch(id, speakWhenDone, openWhenDone = false, startAfter = 0) {
     Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, about: view.about, created_at: view.created_at, speech: view.speech, session_id: view.session_id, parent_id: view.parent_id });
     renderStage();
     if (view.status === "done" || view.status === "failed") {
-      if (view.status === "done" && speakWhenDone && view.answer) speakAnswer(id, view.answer.spoken, view.speech);
+      if (view.status === "done" && speakWhenDone && view.answer) {
+        speakAnswer(id, view.answer.spoken, view.speech);
+      }
       loadHistory();
       if (view.status === "done" && openWhenDone && app.route.view === "home") openDocument(id);
       return;
@@ -386,16 +398,20 @@ function stopAudio() {
   updatePlayers();
 }
 
-function playSpeech(id) {
+// The spoken text is recorded only once the audio has really started, so its echo is caught as the page's own voice.
+function playSpeech(id, spoken) {
   if (app.audioId !== id) {
     audio.src = speechUrl(id);
     app.audioId = id;
   }
   playback.start("answer");
-  return audio.play().catch((err) => {
-    playback.end("answer");
-    throw err;
-  });
+  return audio.play().then(
+    () => recordSpoken(spoken),
+    (err) => {
+      playback.end("answer");
+      throw err;
+    },
+  );
 }
 
 // The server makes the voice a moment after the answer; play it when it is ready, the phone's own voice only if not.
@@ -409,6 +425,11 @@ async function untilUserDone(mine) {
   return mine === app.speechToken;
 }
 
+// What the page has just said aloud, for the own-voice check: only audio that started playing counts.
+function recordSpoken(text) {
+  app.spoken = { text, at: Date.now() };
+}
+
 async function speakAnswer(id, spoken, state) {
   if (!speaksAnswers(app.spokenDetail)) return;
   const mine = ++app.speechToken;
@@ -419,9 +440,12 @@ async function speakAnswer(id, spoken, state) {
       if (!(await untilUserDone(mine))) return;
       try {
         spoke(spoken);
-        await playSpeech(id);
+        await playSpeech(id, spoken);
       } catch {
-        if (mine === app.speechToken) speak(spoken);
+        if (mine === app.speechToken) {
+          speak(spoken);
+          recordSpoken(spoken);
+        }
       }
       return;
     }
@@ -436,7 +460,10 @@ async function speakAnswer(id, spoken, state) {
   }
   if (mine === app.speechToken) {
     updatePlayers();
-    if (await untilUserDone(mine)) speak(spoken);
+    if (await untilUserDone(mine)) {
+      speak(spoken);
+      recordSpoken(spoken);
+    }
   }
 }
 
@@ -475,7 +502,7 @@ function renderPlayer(cur) {
   const node = h(
     "div",
     { class: "player", dataset: { id: cur.id } },
-    h("button", { type: "button", class: "play-btn", onclick: () => (userHasTurn(currentView()) ? null : app.audioId === cur.id && !audio.paused ? audio.pause() : playSpeech(cur.id).catch(() => {})) }),
+    h("button", { type: "button", class: "play-btn", onclick: () => (userHasTurn(currentView()) ? null : app.audioId === cur.id && !audio.paused ? audio.pause() : playSpeech(cur.id, cur.answer && cur.answer.spoken).catch(() => {})) }),
     h("div", { class: "player-body" }, h("span", { class: "player-text" }), h("span", { class: "bar" }, h("span", { class: "fill" }))),
   );
   if (cur.speech && !(cur.id in app.speech)) app.speech[cur.id] = cur.speech;
@@ -530,7 +557,7 @@ function renderIdle() {
   return h(
     "div",
     { class: "idle-view rise" },
-    heldCards(app.held, { now: Date.now(), onAsk: askAnyway, onDismiss: dismissHeldCard }),
+    heldSection(),
     h("h1", { text: state ? "Ask about what you see" : "Waiting for your TV" }),
     h("p", { class: "muted", text: state ? "Who is that, where is this, is it true. Answers come with sources." : "Open u·tubot on the TV and it shows up here." }),
     app.features.watchalong
@@ -567,6 +594,7 @@ function renderAnswer(cur) {
     "article",
     { class: "answer" },
     h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: dismissAnswer }, icon("back")), h("div", { class: "answer-title" }, h("h1", { class: "q", text: answerTitle(cur.question, cur.answer) }), asked(cur.question) !== answerTitle(cur.question, cur.answer) ? h("p", { class: "doc-q", text: asked(cur.question) }) : null, aboutNode(cur.about), h("div", { class: "meta" }, meta))),
+    heldSection(),
     failed ? h("div", { class: "fail rise" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")) : null,
     !done && !failed ? renderSteps(cur) : null,
     done ? h("div", { class: "blocks" }, renderBlocks(cur.answer && cur.answer.blocks, ctx)) : null,
@@ -577,7 +605,6 @@ function renderAnswer(cur) {
 
 const FLASH_MS = 1600;
 const TOAST_MS = 2400;
-const NOTICE_MS = 5000;
 
 function scrollToSource(n) {
   const el = document.getElementById(sourceId(n));
@@ -678,7 +705,7 @@ function renderDocument(cur) {
     body.push(h("div", { class: "blocks" }, renderBlocks(answer.blocks, { links })));
   }
   const player = cur.status === "done" && cur.speech && cur.speech !== "none" ? renderPlayer(cur) : null;
-  const out = h("article", { class: "doc" }, bar, heroBox, docMeta(cur), player, body, cur.status === "done" ? renderFollowUp(cur) : null);
+  const out = h("article", { class: "doc" }, bar, heroBox, docMeta(cur), player, heldSection(), body, cur.status === "done" ? renderFollowUp(cur) : null);
   if (player) setTimeout(updatePlayers, 0);
   return out;
 }
@@ -714,7 +741,7 @@ function renderSession(session) {
     : session.missing
       ? h("div", { class: "fail" }, h("strong", { text: "This conversation was not found" }), h("p", { class: "muted", text: "It may have expired." }))
       : h("section", { class: "thread" }, h("h1", { class: "q", text: session.title }), h("p", { class: "muted", text: plural(session.count, "question", "questions") }), h("ul", { class: "tree root" }, session.tasks.map((t) => renderNode(t, 0))));
-  return h("article", { class: "session" }, bar, body);
+  return h("article", { class: "session" }, bar, heldSection(), body);
 }
 
 function renderFollowUp(cur) {
@@ -770,14 +797,14 @@ let watchControls = null;
 let followUpControls = null;
 
 // `fromField` is a question typed in the ask field: its text, mark and field go; a chip leaves a draft in the field alone.
-function submit(text, fromVoice = false, fromField = false) {
+function submit(text, fromVoice = false, fromField = false, defaultQuestion = false) {
   const value = String(text || "").trim();
   const typedOnset = fromField ? onsets.take({ fromVoice: false }) : null;
   if (fromField) {
     input.value = "";
     autosize();
   }
-  ask(value, modeToSend(app.toggle, value), fromVoice, null, null, { typedOnset });
+  ask(value, modeToSend(app.toggle, value), fromVoice, null, null, { typedOnset, defaultQuestion });
 }
 
 function autosize() {
@@ -790,7 +817,7 @@ function autosize() {
 function renderChips() {
   if (!chipRow) return;
   const list = suggestions(app.tv && app.tv.state);
-  mount(chipRow, list.map((text) => h("button", { class: "chip-btn", type: "button", onclick: () => submit(text) }, text)));
+  mount(chipRow, list.map((text) => h("button", { class: "chip-btn", type: "button", onclick: () => submit(text, false, false, text === DEFAULT_QUESTION) }, text)));
 }
 
 function setToggle(mode) {
