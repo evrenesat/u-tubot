@@ -565,3 +565,10 @@
 
 - Server code unchanged. `films_progress_conflict` is listed device-only in `tests/test_settings_schema.py` (the rule has its own route, `/v1/films/prefs/progress`); the TV keeps the same classification in `UtubotSettingsSchemaTest`.
 - Contract: the TV half is in `ai/CONTRACT.md` ("Films progress conflicts", TV half).
+
+## 2026-12-05 (UTB-865: progress conflicts on the TV, fixes on PR 550)
+
+- Server code unchanged. The three TV defects are fixed in the app: resume from the furthest of the local entry and both parked sides; a passed conflict is resolved `furthest` on the server; the dialog gate checks the player and the foreground in `showNext`; a refused batch keeps its base.
+- Tests: the probes in `UtubotFilmPlayTest`, `UtubotFilmProgressSyncTest` (refused base, passed conflict, resolve round), `UtubotProgressClientTest` (rule GET and PUT), `UtubotProgressConflictsTest` (dialog gate, snooze).
+- Contract: `ai/CONTRACT.md` ("Films progress conflicts", TV half, UTB-865 lines).
+

@@ -2032,6 +2032,8 @@ A conflict is two independent changes of the same title since the last state bot
   - Base: a title's base is the `updatedAt` of the last server copy the TV received (`merge`) or sent (`parkConflicts`). It only moves forward; a local write or a playback start never replaces it. A write carries it as `base_updated_ms` (0 when none).
   - Dialog "Different progress for <title>": Furthest (focused), This TV, Other. Only Furthest asks again with "Remember my choice" (it sets the rule to `furthest`); This TV and Other answer at once and never change the rule (`UtubotProgressConflicts.rememberedRule`). Back snoozes that conflict until the films browse opens or the app starts (`UtubotProgressConflictDialog.wake`). A single resolve runs at a time on its own subscription and the dialog is not shown while it runs.
   - When it shows: on the films browse open, after a sync round (in front, not in the player), and on resume outside the player. Never during playback.
+  - Resume (UTB-865): a conflicted title resumes from the furthest of the local entry and both parked sides (`UtubotFilmPlay.resumeFrom`). A normal write of this TV that passes both parked positions makes the TV ask the server to resolve `furthest` (`UtubotFilmProgressSync.passedConflicts`), so the conflict does not stay open. A refused batch leaves the base unchanged.
+  - The dialog gate is one choke point: `UtubotProgressConflictDialog.showNext` checks foreground and the player flag itself (`mayShow`). The films browse sync callback is ignored once the browse view paused.
 
 ### Devices, prompts, videos
 
