@@ -200,7 +200,7 @@ public final class UtubotFilmProgressSync {
                 store.clearPending(Collections.singletonList(entry.id), entry.updatedAt);
             }
 
-            changed |= parkConflicts(store, parked);
+            changed |= parkConflicts(store, parked, batch);
         }
 
         for (Entry removal : removals) {
@@ -220,30 +220,36 @@ public final class UtubotFilmProgressSync {
     }
 
     /**
-     * Keeps the conflicts the server reported in a write. A parked write is not in the server's row, so its id stays queued until the
-     * viewer answers: the base of the entry is the stored copy, unchanged.
+     * Keeps the conflicts the server reported in a batch. A sent write that was not parked is the server's copy now, so it becomes the base of
+     * the id's next write; a parked one keeps its base, since the server's row is still the other copy.
      */
-    private static boolean parkConflicts(UtubotFilmsProgress store, @Nullable List<UtubotProgressConflicts.Conflict> parked) {
-        if (parked == null || parked.isEmpty()) {
-            return false;
-        }
+    private static boolean parkConflicts(UtubotFilmsProgress store, @Nullable List<UtubotProgressConflicts.Conflict> parked, List<Entry> batch) {
+        List<String> parkedIds = new ArrayList<>();
 
-        for (UtubotProgressConflicts.Conflict conflict : parked) {
+        for (UtubotProgressConflicts.Conflict conflict : parked == null ? Collections.<UtubotProgressConflicts.Conflict>emptyList() : parked) {
             store.conflicts().add(conflict);
+            parkedIds.add(conflict.id);
         }
 
-        return false;
+        for (Entry entry : batch) {
+            if (!parkedIds.contains(entry.id)) {
+                store.setBase(entry.id, entry.updatedAt);
+            }
+        }
+
+        return !parkedIds.isEmpty();
     }
 
     /**
      * Takes the server's list of unresolved conflicts: what the server holds is what this TV shows. Conflicts the server no longer
      * lists (resolved on another device) leave this TV's list.
      */
-    private static boolean reconcileConflicts(UtubotFilmsProgress store, UtubotFilmProgressSync.Source source) throws IOException {
+    private static boolean reconcileConflicts(UtubotFilmsProgress store, Source source) throws IOException {
         List<UtubotProgressConflicts.Conflict> open = source.conflicts();
+        int before = store.conflicts().pending().size();
         store.conflicts().replace(open);
 
-        return false;
+        return store.conflicts().pending().size() != before;
     }
 
     /** Takes the server's change feed after the stored cursor, page by page, and merges it */
