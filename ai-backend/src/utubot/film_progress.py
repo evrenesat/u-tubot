@@ -200,6 +200,13 @@ class FilmProgress:
 
         return int(row["top"])
 
+    def rows(self, user: str) -> dict[str, Any]:
+        """Every row of the user (removals too) by playable id."""
+        return {
+            row["id"]: row
+            for row in self.db.all("SELECT * FROM film_progress WHERE user=?", [user])
+        }
+
     @staticmethod
     def _row(conn: sqlite3.Connection, user: str, item_id: str):
         return conn.execute(

@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, Query
 from fastapi.responses import JSONResponse
 
 from .film_progress import MAX_ITEMS, FilmProgress, ProgressError, check_id, clean_item
+from .stremio_sync import StremioStateSync
 
 MS_PER_S = 1000
 
@@ -53,7 +54,12 @@ def install_film_progress_routes(app: FastAPI, d: Any) -> None:
             except ProgressError as exc:
                 return bad(str(exc))
 
-        return {"ok": True, **progress.put_many(user.name, checked)}
+        result = progress.put_many(user.name, checked)
+
+        if result["stored"]:
+            StremioStateSync(svc).kick_progress(user.name)
+
+        return {"ok": True, **result}
 
     @app.get("/v1/films/progress")
     async def films_progress_get(

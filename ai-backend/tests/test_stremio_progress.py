@@ -13,7 +13,13 @@ from utubot import secretstore as ss
 from utubot.film_progress import FilmProgress, clean_item
 from utubot.film_states import WANT_TO_WATCH, WATCHED
 from utubot.secretstore import SecretsUnavailable
-from utubot.stremio_sync import PROGRESS_PUSH_MIN_GAP_S, StremioStateSync, iso_from_ms
+from utubot.stremio import parse_watched_field
+from utubot.stremio_sync import (
+    PROGRESS_PUSH_MIN_GAP_S,
+    StremioStateSync,
+    iso_from_ms,
+    place_episode,
+)
 
 
 @pytest.fixture
@@ -240,7 +246,6 @@ class TestPush:
         )
         _, [item] = await StremioStateSync(env.svc).reconcile(user, [raw], NOW)
         assert item["state"]["timeOffset"] == 0
-        from utubot.stremio import parse_watched_field
 
         assert parse_watched_field(item["state"]["watched"]).get(1)
 
@@ -341,6 +346,56 @@ class TestStateWinsOverPosition:
         _, [item] = await StremioStateSync(env.svc).reconcile(user, [raw], NOW)
         assert item["state"]["timesWatched"] == 0
 
+    async def test_a_film_unmarked_in_stremio_during_the_sync_is_not_re_marked(self, env):
+        user = env_user(env)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=int(MOVIE_LEN * 0.95),
+            duration=MOVIE_LEN,
+            updated=NOW - 5_000,
+            name="Shawshank",
+        )
+        states_of(env).set(
+            user,
+            FILM,
+            WATCHED,
+            True,
+            type="movie",
+            name="Shawshank",
+            at_ms=NOW - 10_000,
+            now_ms=NOW,
+        )
+        raw = stremio_item(FILM, "movie", "Shawshank", last=OLDER, offset=0, duration=MOVIE_LEN)
+        raw["state"]["timesWatched"] = 0
+        raw["_mtime"] = iso_from_ms(NOW - 1_000)
+        _, changes = await StremioStateSync(env.svc).reconcile(user, [raw], NOW)
+        assert all(c["state"].get("timesWatched", 0) == 0 for c in changes)
+        assert all(c["state"].get("timeOffset", 0) == 0 for c in changes)
+
+    async def test_an_episode_marked_watched_in_stremio_during_the_sync_keeps_its_offset(self, env):
+        user = env_user(env)
+        progress_row(
+            env,
+            item_id=f"{SHOW}:1:2",
+            title_id=SHOW,
+            kind="series",
+            position=18 * MIN,
+            duration=EP_LEN,
+            updated=NOW - 5_000,
+            name="Show",
+            season=1,
+            episode=2,
+        )
+        raw = stremio_item(SHOW, "series", "Show", last=OLDER, offset=0, duration=0)
+        place_episode(raw["state"], SHOW, 1, 2, True)
+        raw["_mtime"] = iso_from_ms(NOW - 1_000)
+        _, changes = await StremioStateSync(env.svc).reconcile(user, [raw], NOW)
+        assert all(c["state"].get("lastWatched") != iso_from_ms(NOW - 5_000) for c in changes)
+        assert all(c["state"].get("timeOffset", 0) == 0 for c in changes)
+
 
 class TestSwitchAndDebounce:
     async def test_a_push_waiting_for_the_timer_is_dropped_when_the_switch_goes_off(self, env):
@@ -364,6 +419,30 @@ class TestSwitchAndDebounce:
         await asyncio.sleep(0.2)
         assert store.puts == []
         assert env.svc.stremio_progress_push[user]["timer"] is None
+
+    async def test_a_state_push_waiting_for_the_timer_is_dropped_when_the_switch_goes_off(
+        self, env
+    ):
+        env.cfg.films.stremio.push_delay_s = 0.05
+        store = await connect(env, [])
+        user = env_user(env)
+        await env.client.put("/v1/films/stremio/sync", json={"enabled": True})
+        states_of(env).set(
+            user,
+            FILM,
+            WANT_TO_WATCH,
+            True,
+            type="movie",
+            name="Shawshank",
+            at_ms=NOW - 1_000,
+            now_ms=NOW,
+        )
+        sync = StremioStateSync(env.svc)
+        sync.kick(user)
+        sync.prefs.set_enabled(user, False)
+        await asyncio.sleep(0.2)
+        assert store.puts == []
+        assert user not in sync._timers
 
     async def test_an_undecryptable_stremio_key_does_not_fail_the_put(self, env, monkeypatch):
         env.cfg.films.stremio.push_delay_s = 0.01

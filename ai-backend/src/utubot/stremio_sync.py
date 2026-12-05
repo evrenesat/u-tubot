@@ -358,6 +358,7 @@ class StremioStateSync:
                 elif action == "push" and row is not None:
                     pushes.setdefault(title_id, []).append((WATCHED, video_id, row[0]))
 
+        ours = self._rows(user)
         self._pull_progress(user, remote, now_ms, result)
         targets = self._progress_targets(user, remote, ours, now_ms)
         changes: list[dict] = []
@@ -626,6 +627,8 @@ class StremioStateSync:
 
         def run() -> None:
             self._timers.pop(user, None)
+            if not self._switched_on(user):
+                return
             task = loop.create_task(self._kicked(user))
             task.add_done_callback(lambda t: t.exception())
 
