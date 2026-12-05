@@ -334,8 +334,9 @@ class WatchSession:
 
     def caption_block(self) -> tuple[float | None, bool]:
         """(the seconds until YouTube asks the server again for the caption class, whether the video is known to have
-        no captions). Read from the gate and the cache: no request is sent from here."""
-        if not self.video_id:
+        no captions). Read from the gate and the cache: no request is sent from here. Only a YouTube video is under
+        YouTube's caption limit; a film or another player never is."""
+        if not self.video_id or self.subject_kind != KIND_VIDEO:
             return None, False
         transcripts = self.d.transcripts
         no_captions = bool(transcripts.no_captions(self.video_id))

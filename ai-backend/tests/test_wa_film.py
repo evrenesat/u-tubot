@@ -245,3 +245,16 @@ async def test_a_film_uses_the_scene_analysis_a_watched_cut_stored_for_its_relea
     scenes = stage.session().visible(kinds=["scene"])
     assert scenes and "A crane lifts a girder." in scenes[0].text
     assert stage.script.of("frame") == []
+
+
+async def test_a_film_never_shows_the_youtube_block_message(env, stage):
+    from tests.test_audio_fallback import CAPTION_COOLDOWN_S
+    from utubot.youtube import CLASS_CAPTIONS, REASON_RATE_LIMITED
+
+    env.svc.gate.report_block(REASON_RATE_LIMITED, CAPTION_COOLDOWN_S, CLASS_CAPTIONS)
+    await stage.tv(position=0, film=FILM, duration=2700)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(30, film=FILM)
+    view = (await env.client.get("/v1/me/watch")).json()["session"]
+    assert "YouTube" not in view["heard"]["text"]
+    assert view["heard"]["reason"] != "blocked"
