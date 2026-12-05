@@ -83,6 +83,23 @@ mkdir -p "$W/media"
 [ -f "$W/media/film.mp4" ] || ffmpeg -loglevel error -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 300 \
   -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -movflags +faststart "$W/media/film.mp4"
 
+# --- the subtitle film: the same picture and sound with three embedded SubRip tracks (English, Czech, Czech forced) and one
+# image track when this ffmpeg can make one (a DVB subtitle; no image track otherwise)
+SUBS="$W/media/film-subs.mkv"
+if [ ! -f "$SUBS" ]; then
+  mkdir -p "$W/media/srt"
+  printf '1\n00:00:02,000 --> 00:00:06,000\nHello from the embedded English track\n\n2\n00:00:08,000 --> 00:00:12,000\nThe second English line\n\n' > "$W/media/srt/en.srt"
+  printf '1\n00:00:02,000 --> 00:00:06,000\nZdravím z vložené české stopy\n\n2\n00:00:08,000 --> 00:00:12,000\nDruhý český řádek\n\n' > "$W/media/srt/cs.srt"
+  printf '1\n00:00:02,000 --> 00:00:06,000\nJen cizí řeč\n\n' > "$W/media/srt/forced.srt"
+  ffmpeg -loglevel error -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 \
+    -i "$W/media/srt/en.srt" -i "$W/media/srt/cs.srt" -i "$W/media/srt/forced.srt" -t 300 \
+    -map 0:v -map 1:a -map 2 -map 3 -map 4 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -c:s srt \
+    -metadata:s:s:0 language=eng -metadata:s:s:0 title="English [CC]" \
+    -metadata:s:s:1 language=cze -metadata:s:s:1 title="Čeština" \
+    -metadata:s:s:2 language=cze -metadata:s:s:2 title="Čeština[Forced]" -disposition:s:s:2 forced \
+    "$SUBS" || echo "the subtitle film could not be made"
+fi
+
 # --- the AVD (created once)
 mkdir -p "$W/uhome" "$W/avdhome"
 if [ ! -d "$W/avdhome/tv.avd" ]; then
@@ -99,7 +116,7 @@ sed -e "s#@@W@@#$W#g" -e "s#@@TOKEN_SHA@@#$(printf %s happy-path-token | sha256s
 export UTUBOT_SECRETS_KEY=$(python3 -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())")
 export UTUBOT_CONFIG=$W/config.toml
 (cd "$REPO/ai-backend" && uv sync --quiet --offline >/dev/null 2>&1 || true)
-python3 "$REPO/scripts/emulator_mock_films.py" --port $FILMS_PORT --media "$W/media/film.mp4" --duration-s 300 >"$RUN/films.log" 2>&1 & PIDS+=($!)
+python3 "$REPO/scripts/emulator_mock_films.py" --port $FILMS_PORT --media "$W/media/film.mp4" --subs-media "$SUBS" --duration-s 300 >"$RUN/films.log" 2>&1 & PIDS+=($!)
 (cd "$REPO/ai-backend" && exec uv run --offline python ../scripts/happy_path/backend.py model $MODEL_PORT 3) >"$RUN/model.log" 2>&1 & PIDS+=($!)
 (cd "$REPO/ai-backend" && exec uv run --offline python ../scripts/happy_path/backend.py serve "$W/config.toml" $BACKEND_PORT) >"$RUN/backend.log" 2>&1 & PIDS+=($!)
 for _ in $(seq 60); do curl -sf -H "Authorization: Bearer happy-path-token" localhost:$BACKEND_PORT/v1/me >/dev/null && break; sleep 0.5; done

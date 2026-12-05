@@ -63,6 +63,7 @@ STORY_LINES = [
     "The sea keeps what it is given.", "Count the lanterns twice.", "We sail at dawn, with or without them.",
     "The map ends here, and the water does not.",
 ]
+SUBS_FILM = "tt0000003"
 SUB_CUE_S = 7.0
 SUB_CUE_LENGTH_S = 3.5
 FRAME_DRIFT = 25.0 / 23.976
@@ -152,8 +153,10 @@ def yt_rows(text, port):
 
 class Handler(BaseHTTPRequestHandler):
     media = None
+    subs_media = None
     youtube_delay_s = 0.0
     media_latency_s = 0.0
+    subs_stream_on = False
     duration_s = 300.0
 
     def log_message(self, *args):
@@ -167,10 +170,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_media(self, head):
+    def send_media(self, head, path):
         """The film file with byte ranges, the way a debrid link answers; every answer waits `media_latency_s` first."""
         time.sleep(Handler.media_latency_s)
-        size = os.path.getsize(self.media)
+        size = os.path.getsize(path)
         start, end = 0, size - 1
         match = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
         if match:
@@ -181,7 +184,7 @@ class Handler(BaseHTTPRequestHandler):
                 start = max(0, size - int(match.group(2)))
         partial = bool(match)
         self.send_response(206 if partial else 200)
-        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Type", "video/x-matroska" if path.endswith(".mkv") else "video/mp4")
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
         if partial:
@@ -190,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
         if head:
             return
         try:
-            with open(self.media, "rb") as handle:
+            with open(path, "rb") as handle:
                 handle.seek(start)
                 left = end - start + 1
                 while left > 0:
@@ -202,9 +205,16 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def media_file(self, path):
+        """The file behind a /media/ address: film.mp4 (--media) or film-subs.mkv (--subs-media); None for any other path"""
+        name = path.split("?")[0].removeprefix("/media/")
+        target = {"film.mp4": self.media, "film-subs.mkv": self.subs_media}.get(name)
+        return target if target and os.path.exists(target) else None
+
     def do_HEAD(self):
-        if self.path.split("?")[0].startswith("/media/") and self.media and os.path.exists(self.media):
-            return self.send_media(head=True)
+        target = self.media_file(urllib.parse.unquote(self.path))
+        if target:
+            return self.send_media(head=True, path=target)
         self.send_response(404)
         self.end_headers()
 
@@ -226,12 +236,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(yt_thumb(parts[1].removeprefix("yt-").removesuffix(".png")), "image/png")
         if parts[0] == "img" and len(parts) == 2:
             return self.send(image(parts[1]), "image/png")
+        if parts[0] == "__mock" and parts[-1] == "subs":
+            Handler.subs_stream_on = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("on", ["0"])[0] == "1"
+            return self.send(json.dumps({"subs_stream": Handler.subs_stream_on}).encode())
         if parts[0] == "__mock" and parts[-1] == "media":
             latency = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("latency", ["0"])[0]
             Handler.media_latency_s = float(latency)
             return self.send(json.dumps({"latency_s": Handler.media_latency_s}).encode())
-        if parts[0] == "media" and self.media and os.path.exists(self.media):
-            return self.send_media(head=False)
+        if parts[0] == "media" and self.media_file(path):
+            return self.send_media(head=False, path=self.media_file(path))
         if parts[0] == "catalog" and len(parts) >= 3:
             kind, rest = parts[1], "/".join(parts[2:])
             rows = entries(kind)
@@ -255,6 +268,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(json.dumps({"subtitles": items}).encode())
         if parts[0] == "subs" and len(parts) == 2:
             return self.send(subtitle_file(parts[1].removesuffix(".srt"), self.duration_s), "application/x-subrip")
+        if parts[0] == "stream" and parts[-1].removesuffix(".json") == SUBS_FILM and Handler.subs_stream_on and Handler.subs_media:
+            stream = {"name": "Mock\n1080p MKV", "title": "Glass.Lighthouse.1080p.BluRay.x264-SUBS\n\U0001F464 12 \U0001F4BE 3 GB",
+                      "url": f"http://10.0.2.2:{port}/media/film-subs.mkv", "behaviorHints": {"videoSize": 3 * 1024 ** 3}}
+            return self.send(json.dumps({"streams": [stream]}).encode())
         if parts[0] == "stream":
             streams = [{"name": name, "title": title + "\n\U0001F464 12 \U0001F4BE " + str(size >> 30) + " GB",
                         "url": f"http://10.0.2.2:{port}/media/film.mp4?s={i}", "behaviorHints": {"videoSize": size}}
@@ -267,9 +284,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=18791)
     parser.add_argument("--media")
+    parser.add_argument("--subs-media", help="an MKV with embedded subtitle tracks, the only stream of %s while /__mock/subs?on=1" % SUBS_FILM)
     parser.add_argument("--duration-s", type=float, default=300.0, help="the length of the media file, for the generated subtitles")
     args = parser.parse_args()
     Handler.media = args.media
+    Handler.subs_media = args.subs_media
     Handler.duration_s = args.duration_s
     ThreadingHTTPServer(("0.0.0.0", args.port), Handler).serve_forever()
 
