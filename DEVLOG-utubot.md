@@ -1,3 +1,19 @@
+## 2026-12-05 (UTB-934: in-place fix of PR 559 after review round 3, refused tap shutdown and contract text)
+
+- A tap that started the service and is refused now shuts it down with the wake word off: `idleAction` takes `tapPending` (the tap holds the decision off until the loop answered it), `VoiceLoop` reports the refusal through `onRefused`, and `ServiceIdle` settles after the message is set. A tap accepted in Speaking is never settled.
+- The pause watch moved into `ServiceIdle` (`attach`, `watchPauses`): a pause already held when the watch starts counts as a change (`ServiceIdleTest`, both orders).
+- Tests: `VoiceIdleTest` (tap pending cases; the duplicate test removed), `ServiceIdleTest` (6). Phone voice suite: 277 tests, 0 failures.
+- Contract: the shutdown rule, the countdown (page) and the fixed notification text are stated as the code does them. Round 2's "Recording did not start" notice is on the page only while the status is silent.
+- Not verified on a device (no adb). The wiring of `idle.attach(::session)` in `VoiceService` is a one-line call that no unit test runs.
+
+## 2026-12-05 (UTB-927: in place fix of PR 559, review round 2)
+
+- Shutdown rule is a plain function (`idleAction`, `VoiceIdle.kt`): with the wake word off a pause that drops a recording shuts the service down when it ends, not only at the capture's end; a silent microphone keeps it up for its retry. `stopWhenIdle` and `reopenWhenIdle` are honoured under pauses too.
+- A refused tap during playback leaves the loop Idle, so `resume()` scores the wake word again.
+- Errors carry an id (`VoiceError`); the page dismisses by id, so a repeated message shows again.
+- The notification reads "Microphone in use by another app" from the silent state (the countdown stays on the page).
+- `SilenceWatch` resets the run of signal on a gap too.
+
 ## 2026-12-05 (UTB-848 fixed in place: update banner, saved status, notification question, texts, tests)
 
 - Main screen: "Update X available" or "Update X ready" banner with an Install button, hidden during a voice turn. Install runs the Settings pass.
@@ -24,7 +40,7 @@
 ## 2026-12-05 (phone: review fixes for the microphone coexistence, UTB-891)
 
 - A tap while the microphone is given up never records: `VoiceLoop.beginPrompt` refuses (loop pause flag or `VoiceHub.paused`) and reports "Microphone <status>. Recording did not start." through `onError`. Test per pause kind in `VoiceLoopTest`.
-- A silenced microphone shows "Microphone in use by another app. Retrying in <n> s." on the page and in the notification, and the service stays up with the wake word off.
+- A silenced microphone shows "Microphone in use by another app. Retrying in <n> s." on the page (the notification shows the fixed silent text), and the service stays up with the wake word off.
 - `micStatusOf`: the owner's pause wins over a silence, so a pause made while silent shows after the retry clears it. `VoiceHub` drops the courtesy (call, screen-off) release when the setting is off.
 - The main page status line always shows, "off" included.
 - `SilenceWatch` uses plain longs with NOT_SET, no boxing; the back-off restarts only after 5 s of sustained signal. `HotPathAllocationTest` covers the frame path (0 bytes per frame).
