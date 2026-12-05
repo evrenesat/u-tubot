@@ -31,6 +31,8 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.HomeRowsData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.HomeRowsData.Row;
 import com.liskovsoft.smartyoutubetv2.common.prefs.HomeScreenPlaylistsData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsage;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsageStore;
 import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData.ColorScheme;
 import com.liskovsoft.smartyoutubetv2.common.misc.MotherActivity;
 import com.liskovsoft.smartyoutubetv2.common.misc.Skins;
@@ -218,8 +220,36 @@ public class MainUISettingsPresenter extends BasePresenter<Void> {
         dialog.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.side_panel_sections), option -> showEnabledSections()));
         dialog.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.sidebar_order), option -> showSidebarOrder()));
         dialog.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.boot_to_section), option -> showBootToSection()));
+        dialog.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.sidebar_hide_unused), option -> showHideUnused()));
 
         dialog.showDialog(getContext().getString(R.string.sidebar));
+    }
+
+    /**
+     * How long a section can go unused before it's hidden behind the More item (UTB-859), and the reset of its usage
+     */
+    private void showHideUnused() {
+        AppDialogPresenter settingsPresenter = AppDialogPresenter.instance(getContext());
+
+        List<OptionItem> options = new ArrayList<>();
+        int current = mMainUIData.getSidebarHideAfterDays();
+
+        for (int days : UtubotSidebarUsage.HIDE_AFTER_DAYS_CHOICES) {
+            String title = days == 0 ? getContext().getString(R.string.sidebar_hide_off)
+                    : getContext().getString(R.string.sidebar_hide_days, days);
+            options.add(UiOptionItem.from(title, optionItem -> {
+                mMainUIData.setSidebarHideAfterDays(days);
+                BrowsePresenter.instance(getContext()).updateSections();
+            }, current == days));
+        }
+
+        settingsPresenter.appendRadioCategory(getContext().getString(R.string.sidebar_hide_unused), options);
+        settingsPresenter.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.sidebar_show_all_again), option -> {
+            UtubotSidebarUsageStore.instance(getContext()).reset();
+            BrowsePresenter.instance(getContext()).updateSections();
+        }));
+
+        settingsPresenter.showDialog(getContext().getString(R.string.sidebar_hide_unused), mOnFinish);
     }
 
     private void showBootToSection() {

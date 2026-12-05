@@ -2034,6 +2034,15 @@ A conflict is two independent changes of the same title since the last state bot
 - A newer normal write after the parking does not delete the conflict; it stays in the list until resolved.
 - Clients: the TV (`stutubot`) shows the dialog; the browser extension has no films section (Not applicable). Until the TV lands, nothing reads these routes.
 
+### Sidebar hide by use (addendum, 2026-12-05, UTB-859)
+
+TV only, no wire change. The setting `ui.sidebarHideAfterDays` (0 Off, 7, 14, 30, 60; 14 by default) is synced like the other UI settings. The usage is per device (`utubot_sidebar_usage`, not synced) and never reaches the server.
+
+- Hidden: an enabled section not opened for the setting's days, counted from the later of its first sight and its last use. Settings and Search are never hidden; the section open and the focused one are protected too. Pinned ids (Search, Settings) don't take one of the three most recent slots: the three most recently used other sections stay visible.
+- Usage counts a section when the rail's focus rests on it: 2 s for a focus the viewer moves to, 30 s for the section selected by itself when the screen opens. A focus that moves on before the dwell counts nothing. Opening a hidden section from elsewhere (`selectSection`) shows it in the list at once; the use counts when its focus rests.
+- More and Less (negative ids -2 and -3) toggle on OK only, never on focus. A rebuild of the rail keeps the focus on the More or Less item. Leaving the rail collapses the hidden sections again.
+- Clients: the TV (`stutubot`) only. The browser extension has no sidebar, so it is Not applicable; the rule is not part of the parity matrix.
+
 ### Devices, prompts, videos
 
 - Voice control additions to the web UI: see [Voice control](#voice-control-addendum-2026-11-26).

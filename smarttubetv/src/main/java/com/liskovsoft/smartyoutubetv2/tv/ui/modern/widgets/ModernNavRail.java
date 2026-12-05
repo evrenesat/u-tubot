@@ -24,6 +24,7 @@ import androidx.core.widget.ImageViewCompat;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.resource.bitmap.CircleCrop;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.BrowseSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsage;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.ui.modern.browse.RailModel;
 import com.liskovsoft.smartyoutubetv2.tv.ui.modern.common.ModernColorScheme;
@@ -58,6 +59,7 @@ public class ModernNavRail extends FrameLayout {
     private int mSelectedId = -1;
     private boolean mIsExpanded;
     private boolean mHasAvatar;
+    private boolean mRebuilding;
     private float mExpandFraction;
     private ValueAnimator mAnimator;
     private Runnable mPendingFocus;
@@ -70,6 +72,7 @@ public class ModernNavRail extends FrameLayout {
         void onAccountClicked();
         void onAccountLongClicked();
         void onExpandChanged(float fraction);
+        void onFocusLeft();
     }
 
     private static final class Entry {
@@ -153,6 +156,7 @@ public class ModernNavRail extends FrameLayout {
         View focused = findFocus();
         Entry focusedEntry = focused != null ? findEntry(focused) : null;
 
+        mRebuilding = true; // the focus leaving the removed items is not the viewer leaving the rail
         mList.removeAllViews();
         mItems.clear();
         mItems.add(mAccountItem);
@@ -166,10 +170,15 @@ public class ModernNavRail extends FrameLayout {
 
         if (focusedEntry != null) {
             View restored = findItem(focusedEntry.type, focusedEntry.id);
+            if (restored == null && focusedEntry.type == TYPE_SECTION && UtubotSidebarUsage.isExpansionItem(focusedEntry.id)) {
+                restored = findItem(TYPE_SECTION, focusedEntry.id == UtubotSidebarUsage.MORE_ID ? UtubotSidebarUsage.LESS_ID : UtubotSidebarUsage.MORE_ID);
+            }
             if (restored != null) {
                 restored.requestFocus();
             }
         }
+
+        mRebuilding = false;
     }
 
     public void setSelectedSection(int sectionId) {
@@ -309,6 +318,10 @@ public class ModernNavRail extends FrameLayout {
     }
 
     private void onFocusMoved(View newFocus) {
+        if (mRebuilding) {
+            return;
+        }
+
         boolean inside = newFocus != null && isDescendant(newFocus);
 
         if (inside != mIsExpanded) {
@@ -324,6 +337,9 @@ public class ModernNavRail extends FrameLayout {
 
         if (!inside) {
             mHandler.removeCallbacks(mPendingFocus);
+            if (mListener != null) {
+                mListener.onFocusLeft();
+            }
             return;
         }
 
@@ -331,7 +347,8 @@ public class ModernNavRail extends FrameLayout {
 
         mHandler.removeCallbacks(mPendingFocus);
 
-        if (entry != null && entry.type == TYPE_SECTION && entry.id != mSelectedId) {
+        // More and Less change the list on OK only (see onSectionClicked), they are never a section to show
+        if (entry != null && entry.type == TYPE_SECTION && entry.id != mSelectedId && !UtubotSidebarUsage.isExpansionItem(entry.id)) {
             mPendingFocus = () -> {
                 mSelectedId = entry.id;
                 mListener.onSectionFocused(entry.id);
