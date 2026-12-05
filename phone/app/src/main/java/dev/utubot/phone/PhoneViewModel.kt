@@ -16,8 +16,10 @@ import dev.utubot.phone.state.PhoneModel
 import dev.utubot.phone.state.PhoneUi
 import dev.utubot.phone.state.errorLine
 import dev.utubot.phone.update.UPDATE_PREFS
+import dev.utubot.phone.update.TapAction
 import dev.utubot.phone.update.UpdateHub
 import dev.utubot.phone.update.UpdateScheduler
+import dev.utubot.phone.update.tapAction
 import dev.utubot.phone.voice.ListeningController
 import dev.utubot.phone.voice.ServiceVoiceControl
 import dev.utubot.phone.voice.VoiceHub
@@ -177,6 +179,27 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
 
     fun installUpdate(wifiOnly: Boolean, mobileOk: Boolean = false) =
         UpdateScheduler.checkNow(getApplication(), installNow = true, wifiOnly = wifiOnly && !mobileOk)
+
+    private val tapMobileAsk = MutableStateFlow<Boolean?>(null)
+
+    /** Set while the notification tap waits for the mobile-data answer; null when no question is open. */
+    val tapAsk: StateFlow<Boolean?> = tapMobileAsk.asStateFlow()
+
+    /** The notification tap follows "Only on Wi-Fi": with no Wi-Fi it asks once, never downloads silently over mobile data. */
+    fun updateTapped(unmeteredNow: Boolean) {
+        viewModelScope.launch {
+            val wifi = voiceStore.settings.first().wifiOnly
+            when (val action = tapAction(wifi, unmeteredNow)) {
+                TapAction.Ask -> tapMobileAsk.value = true
+                is TapAction.Run -> UpdateScheduler.checkNow(getApplication(), installNow = true, wifiOnly = action.wifiOnly)
+            }
+        }
+    }
+
+    fun tapMobileAnswer(mobileOk: Boolean) {
+        tapMobileAsk.value = null
+        if (mobileOk) UpdateScheduler.checkNow(getApplication(), installNow = true, wifiOnly = false)
+    }
 
     fun backgrounded() = UpdateHub.backgrounded(updatePrefs(), System.currentTimeMillis())
 

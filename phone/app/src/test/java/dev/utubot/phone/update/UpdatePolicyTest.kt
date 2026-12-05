@@ -92,4 +92,16 @@ class UpdatePolicyTest {
     fun installAlwaysRequiresTheUserToConfirm() {
         assertEquals(PackageInstaller.SessionParams.USER_ACTION_REQUIRED, sessionUserAction())
     }
+
+    @Test
+    fun notificationTapNeverDownloadsOverMobileDataSilently() {
+        assertEquals(TapAction.Ask, tapAction(wifiOnly = true, unmeteredNow = false))
+        assertEquals(TapAction.Run(wifiOnly = true), tapAction(wifiOnly = true, unmeteredNow = true))
+        assertEquals(TapAction.Run(wifiOnly = false), tapAction(wifiOnly = false, unmeteredNow = false))
+    }
+
+    @Test
+    fun manualInstallIsRefusedWhileDrafting() {
+        assertFalse(installAllowed(VoiceState.Draft, manual = true, backgroundMs = 0L))
+    }
 }

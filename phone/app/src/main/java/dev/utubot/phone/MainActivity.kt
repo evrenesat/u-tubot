@@ -6,10 +6,14 @@ import android.os.Bundle
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.ViewModelProvider
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,7 +74,7 @@ class MainActivity : AppCompatActivity() {
     /** The "update available" notification's tap: download now and show the installer prompt from here. */
     private fun onUpdateTap(intent: Intent?) {
         if (intent?.getBooleanExtra(UPDATE_INSTALL_EXTRA, false) == true) {
-            UpdateScheduler.checkNow(this, installNow = true, wifiOnly = false)
+            ViewModelProvider(this)[PhoneViewModel::class.java].updateTapped(UpdateScheduler.onUnmetered(this))
         }
     }
 }
@@ -92,6 +96,7 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
     val pairError by vm.pairErrorText.collectAsState()
     val askMic by vm.askMic.collectAsState()
     val confirm by UpdateHub.confirm.collectAsState()
+    val tapAsk by vm.tapAsk.collectAsState()
     val context = LocalContext.current
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.micAnswered() }
     LaunchedEffect(askMic) {
@@ -146,6 +151,14 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                 onMic = vm::micTap,
                 onSettings = { showSettings = true },
             )
+            tapAsk?.let {
+                AlertDialog(
+                    onDismissRequest = { vm.tapMobileAnswer(false) },
+                    text = { Text("Download over mobile data? Only on Wi-Fi is on and no Wi-Fi is connected.") },
+                    confirmButton = { TextButton(onClick = { vm.tapMobileAnswer(true) }) { Text("Use mobile data") } },
+                    dismissButton = { TextButton(onClick = { vm.tapMobileAnswer(false) }) { Text("Not now") } },
+                )
+            }
             if (showSettings) {
                 BackHandler { showSettings = false }
                 Surface(modifier = Modifier.fillMaxSize()) {

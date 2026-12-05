@@ -42,5 +42,14 @@ fun networkFor(wifiOnly: Boolean): NetworkType = if (wifiOnly) NetworkType.UNMET
 /** "Check now" asks once before a download over mobile data: only when Wi-Fi only is on and no unmetered network is up. */
 fun needsMobileConfirm(wifiOnly: Boolean, unmeteredNow: Boolean): Boolean = wifiOnly && !unmeteredNow
 
+/** What the notification tap does: ask first when a download over mobile data needs the user's word, else run with the setting. */
+sealed interface TapAction {
+    data object Ask : TapAction
+    data class Run(val wifiOnly: Boolean) : TapAction
+}
+
+fun tapAction(wifiOnly: Boolean, unmeteredNow: Boolean): TapAction =
+    if (needsMobileConfirm(wifiOnly, unmeteredNow)) TapAction.Ask else TapAction.Run(wifiOnly)
+
 /** Every install asks the user through the system prompt; an update never goes through without a confirm. */
 fun sessionUserAction(): Int = PackageInstaller.SessionParams.USER_ACTION_REQUIRED
