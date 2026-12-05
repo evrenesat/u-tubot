@@ -3,6 +3,21 @@
 - No backend Python changed. The phone side is in `DEVLOG-utubot.md` (same date): the debug-only `Injected file` microphone source, `phone/scripts/voice-e2e.sh`, and the contract addendum "Phone voice end-to-end test". The script reads the research tasks over the existing `GET /v1/me/research`; no route changed.
 - Checks: `uv run ruff check`, `uv run ruff format --check`, `uv run pytest -q`, `node --test tests/js/*.mjs`.
 
+## 2026-12-04 (UTB-784: details path plays the remembered stream)
+
+- The TV's Play on a series' details page plays the stored signature's match when it is available (`UtubotStreamPrefs.preferred`), else the ranked first; the "Using your usual stream" line shows only when the remembered stream is the one that plays (`UtubotStreamPrefs.remembered`).
+- Tests: `UtubotStreamPrefsTest` (remembered available, remembered missing, no stored signature). `ai/CONTRACT.md` ("Films stream prefs") updated. Backend unchanged.
+- Merged `origin/main` into the branch; the DEVLOG conflict keeps both entries.
+## 2026-12-04 (UTB-780: films_stream_prefs is device only)
+
+- `films_stream_prefs` (the stream that worked per series on this TV) is not in the synced schema: `ai/CONTRACT.md` has no synced films section for it, and the signature is a local choice of this device. Added to `DEVICE_ONLY` in `tests/test_settings_schema.py` with a comment. This fixes the failing backend CI check on PR 511.
+- Replaces 511 (same commits plus this fix).
+## 2026-12-03 (UTB-769: per-series stream preference on the server)
+
+- New additive table `film_stream_prefs(user, series, signature, updated_ms)` (`db.py`), one signature per user and series.
+- `film_stream_prefs.py`: signature keys checked (known keys only, short strings, height 0 to 4320, `pack` a bool, at most 2000 characters); `GET`, `PUT`, `DELETE /v1/films/stream-prefs/{series}` in `film_state_routes.py`.
+- Tests: `tests/test_film_stream_prefs.py` (store round trip per user, bad input refused, migration of an existing database that has other tables, API round trip and bad input).
+- Contract ("Films stream prefs") updated. The TV does not mirror to this route yet (see the contract).
 ## 2026-12-04 (UTB-783: a quiet microphone is voiced, normalised and never silent)
 
 - No Python changed. The phone voice path is in `DEVLOG-utubot.md` (same date): adaptive voicing, normalised speech, and the "I didn't hear words" / "I didn't catch any words" messages.
@@ -19,6 +34,19 @@
 - No backend Python changed. The phone's push-to-talk is now explicit: a recording runs until a second tap, a Cancel, the wake phrase again (last 1.5 s trimmed) or the cap; nothing ends it on silence. The page shows the green recording mic with a level ring, an mm:ss timer and "Listening. Tap to send.", "Understanding..." while transcribing, and a `draft` line for a wake recording at the cap. Empty audio shows "I didn't hear anything" and is never spoken.
 - JS test fixes in `tests/js`: `dom-stub.mjs` gains `style.setProperty` (the level ring was untestable before); `turns.test.mjs` matches the new captions ("Listening. Tap to send." / "Understanding..."), the mm:ss timer, the `draft` view and the corrected live-label DOM selector. `node --test tests/js/*.test.mjs`: 127 pass.
 
+## 2026-12-02 (UTB-751: intent gate, held card for accidental or partial voice input)
+
+- `intentgate.py`: rules first (empty, filler and speech-engine filler, the wake phrase alone, fragments under `[intent] min_words`), then one
+  fast-tier judgement for up to `judge_max_words` (12) words, timeout `judge_timeout_s` (3 s). A failed or timed-out judgement is clear.
+- Gated: `POST /v1/me/research` and `POST /v1/me/watch/ask` with `source` `voice` or `listen`, unless `force: true`. A held request answers
+  `200 {"held","text","reason"}` with no task, no answer, no speech. Typed text is never gated. The existing `no_question` check is untouched.
+- Page: a held card "I wasn't sure this was a question" (Ask anyway = same text with `force`, Dismiss), nothing spoken, last 5 kept, 24 h.
+- Counters: `intent_verdicts(day, kind, reason, n)`. Read them with `GET /v1/admin/status` (`intent`, last 7 days): the rows show how often the
+  gate holds, by kind (`accidental`, `unclear`) and reason code. The text is never stored or logged.
+- Tests: `tests/test_intent.py` (rules, the 70 + 12 fixture, judge fake, timeout and error as clear, force, typed, held creates no task or model
+  call, counters), `tests/js/held.test.mjs` and a watch-along page test (card, no `speak`, force re-send). Eval: `scripts/eval_intent.py`
+  (opt-in, calls the fast tier, prints precision and recall on the fixture; not run in CI).
+- `tests/test_wa_ask_warm.py`: the failing-model case asks a clear question now ("Anything?" is held by the gate).
 ## 2026-12-02 (UTB-757: browser headers to the film host, and the reason a frame was refused)
 
 - Root cause: the film host (behind Cloudflare) answered 403 to every request without a browser User-Agent, so `FilmSeekProxy` got 403 and ffmpeg 404 within 0.1 s. The proxy now sends browser headers (`browser_headers.py`: the User-Agent shared with research, `Accept: */*`, `Accept-Language`) plus the ffmpeg `Range` on every hop. The TV's headers and cookies are never forwarded.

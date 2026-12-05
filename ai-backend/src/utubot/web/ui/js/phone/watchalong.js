@@ -5,7 +5,8 @@ import { ApiError, api, session } from "../api.js";
 import { clear, h, icon, mount } from "../dom.js";
 import { createOnsetTracker } from "./onset.js";
 import { hasVoice, playback, speak, spoke, stopSpeaking } from "./bridge.js";
-import { heldSpeechPlan } from "./logic.js";
+import { addHeld, dismissHeld, heldSpeechPlan, isHeld } from "./logic.js";
+import { heldCards } from "./held.js";
 import {
   DEPTHS,
   FRAME_CHOICES,
@@ -64,6 +65,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
   const state = {
     entered: false,
     enabled: false,
+    held: [],
     personas: [],
     voices: [],
     voiceOn: false,
@@ -370,10 +372,36 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
     if (text === undefined) onset = typed.take({ fromVoice: false }) || {};
     askField.value = "";
     const reply = await guarded(() => api(WATCH_API + "/ask", { method: "POST", body: { text: value, source: text === undefined ? "text" : "voice", ...onset } }));
+    if (isHeld(reply)) {
+      holdAsk(value);
+      return;
+    }
     if (reply && reply.command) {
       await loadStatus().catch(() => {});
       render();
     }
+  }
+
+  // A voice question the intent gate held: a card here, nothing spoken, the view stays where it is.
+  function holdAsk(text) {
+    state.held = addHeld(state.held, text, Date.now());
+    render();
+  }
+
+  async function askAnyway(card) {
+    state.held = dismissHeld(state.held, card.id);
+    await sendForced(card.text);
+  }
+
+  async function sendForced(text) {
+    const reply = await guarded(() => api(WATCH_API + "/ask", { method: "POST", body: { text, source: "voice", force: true } }));
+    if (reply && reply.command) await loadStatus().catch(() => {});
+    render();
+  }
+
+  function dismissHeldCard(card) {
+    state.held = dismissHeld(state.held, card.id);
+    render();
   }
 
   async function feedback(item, value) {
@@ -743,6 +771,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
       h("div", { class: "doc-bar inline" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: back }, icon("back"), h("span", { text: "Back" })), h("strong", { text: "Watch along" })),
       state.session ? sessionView() : pickerView(),
       state.session ? askView() : null,
+      heldCards(state.held, { now: Date.now(), onAsk: askAnyway, onDismiss: dismissHeldCard }),
       threadView(),
       enginesView(),
     );

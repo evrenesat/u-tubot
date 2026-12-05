@@ -453,3 +453,40 @@ test("no_gap_mode round-trips through the persona form and defaults to speak", (
   assert.equal(personaFromForm(form).no_gap_mode, "text");
   assert.equal(personaFromForm({ ...form, no_gap_mode: "bogus" }).no_gap_mode, "speak");
 });
+
+test("a held voice question shows a quiet card: nothing spoken, Ask anyway re-sends with force", async () => {
+  const said = [];
+  globalThis.window = globalThis.window || {};
+  globalThis.window.UtubotNative = { speak: (t) => said.push(t) };
+  const calls = fakeServer({ session: SESSION, items: [] });
+  const base = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    if (String(url) === "/v1/me/watch/ask" && !body.force) {
+      calls.push({ method: "POST", path: "/v1/me/watch/ask", body });
+      return { ok: true, status: 200, json: async () => ({ held: true, text: body.text, reason: "judge-unclear" }) };
+    }
+    return base(url, init);
+  };
+  const { view } = mountView();
+  await view.enter();
+  await view.ask("and then the", {});
+  await settle();
+  assert.deepEqual(said, []);
+  const card = byClass(view.root, "held-card")[0];
+  assert.ok(card, "the held card is shown");
+  assert.ok(text(card).includes("\u201Cand then the\u201D"));
+  assert.deepEqual(buttons(card, "Ask anyway").length, 1);
+  assert.deepEqual(buttons(card, "Dismiss").length, 1);
+  buttons(card, "Ask anyway")[0].dispatch("click");
+  await settle();
+  const forced = calls.filter((c) => c.path === "/v1/me/watch/ask" && c.body.force === true);
+  assert.equal(forced.length, 1);
+  assert.equal(forced[0].body.text, "and then the");
+  assert.equal(byClass(view.root, "held-card").length, 0);
+  assert.deepEqual(said, []);
+  delete globalThis.window.UtubotNative;
+  view.leave();
+  view.silence();
+  globalThis.fetch = base;
+});

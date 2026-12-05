@@ -30,6 +30,8 @@ import com.liskovsoft.smartyoutubetv2.common.diagnostics.PlayerFailure;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmDevice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmFormat;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamKeeper;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamPrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
@@ -288,7 +290,9 @@ public class VideoLoaderController extends BasePlayerController {
 
             List<UtubotRealDebridClient.Stream> all =
                     UtubotRealDebridClient.sortedFor(addon.streams(film.type, episode.videoId(film.titleId)), device, settings.getFilmsPreferredSizeBytes());
-            UtubotRealDebridClient.Stream first = UtubotRealDebridClient.firstPlayable(all, 0, addon::resolvesToPlaceholder, null);
+            List<UtubotRealDebridClient.Stream> usual = UtubotStreamPrefs.candidates(all, UtubotStreamPrefs.get(settings, film.titleId),
+                    UtubotStreamKeeper.addonId(settings.getFilmsAddonUrl()));
+            UtubotRealDebridClient.Stream first = UtubotRealDebridClient.firstPlayable(usual, 0, addon::resolvesToPlaceholder, null);
             List<UtubotRealDebridClient.Stream> streams = first != null ? java.util.Collections.singletonList(first) : java.util.Collections.<UtubotRealDebridClient.Stream>emptyList();
 
             if (streams.isEmpty()) {

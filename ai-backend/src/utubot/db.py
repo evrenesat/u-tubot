@@ -287,6 +287,9 @@ CREATE TABLE IF NOT EXISTS film_prefs(
    user TEXT PRIMARY KEY, stremio_sync INTEGER NOT NULL DEFAULT 0, synced_at REAL,
    last_json TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS film_states_seq ON film_states(user, seq);
+CREATE TABLE IF NOT EXISTS film_stream_prefs(
+   user TEXT NOT NULL, series TEXT NOT NULL, signature TEXT NOT NULL, updated_ms INTEGER NOT NULL DEFAULT 0,
+   PRIMARY KEY(user, series));
 CREATE TABLE IF NOT EXISTS user_usage(
    user TEXT NOT NULL, day TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, day));
@@ -321,6 +324,9 @@ CREATE TABLE IF NOT EXISTS research_steps(
 CREATE TABLE IF NOT EXISTS research_urls(
   user TEXT NOT NULL, url TEXT NOT NULL, task_id INTEGER NOT NULL, PRIMARY KEY(user, url));
 CREATE INDEX IF NOT EXISTS research_urls_task ON research_urls(task_id);
+CREATE TABLE IF NOT EXISTS intent_verdicts(
+  day TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(day, kind, reason));
 """
 
 JOB_COLUMNS = {

@@ -298,3 +298,24 @@ export function meterBars(level, bars = 5) {
 export function heldSpeechPlan(heldMs, maxMs = HOLD_MAX_MS) {
   return heldMs > maxMs ? "text" : "play";
 }
+
+// A question the intent gate held (`{held, text, reason}` from the server): the card's state, kept for the page.
+export const HELD_TTL_MS = 24 * 60 * 60 * 1000;
+export const HELD_KEEP = 5;
+
+export function addHeld(list, text, now) {
+  const card = { id: now + ":" + text, text: String(text || ""), at: now };
+  return [card, ...list.filter((c) => c.text !== card.text)].slice(0, HELD_KEEP);
+}
+
+export function liveHeld(list, now) {
+  return list.filter((c) => now - c.at < HELD_TTL_MS);
+}
+
+export function dismissHeld(list, id) {
+  return list.filter((c) => c.id !== id);
+}
+
+export function isHeld(reply) {
+  return Boolean(reply && reply.held === true);
+}

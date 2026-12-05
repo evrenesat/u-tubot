@@ -806,6 +806,17 @@ yt-dlp path as every YouTube request; a film frame is seeked, never downloaded: 
 `ask_workers`, `ask_keep_days`; see `config.example.toml`). Tables `screen_state`, `screen_history` and `screen_asks` are
 `CREATE IF NOT EXISTS`: a rollback to the previous revision needs no database step. Asks still `working` at a restart are queued again.
 
+## Intent gate
+
+Voice questions that are accidental or partial are held: `POST /v1/me/research` and `POST /v1/me/watch/ask` answer `200 {"held": true, "text", "reason"}`
+with no task, no answer, and no speech, and the phone shows a quiet card with "Ask anyway" (the same text with `force: true`) and "Dismiss". Contract:
+`ai/CONTRACT.md` ("Intent gate"). Rules decide filler, a wake phrase alone and short fragments with no model; a fast-tier call judges up to
+`judge_max_words` (12) words, with `judge_timeout_s` (3 s); a failed or timed-out judgement is clear. Typed text and `force: true` are never gated.
+
+Config `[intent]`: `enabled` (true), `min_words` (3), `judge_max_words` (12), `judge_timeout_s` (3.0), `judge_tier` ("fast"), `question_words`
+and `command_verbs` (lists). Counts per day, kind and reason are in `intent_verdicts`; `GET /v1/admin/status` returns them as `intent` (7 days).
+The eval against the fixture is `ai-backend/scripts/eval_intent.py` (opt-in, calls the fast tier, not run in CI).
+
 ## Phone research
 
 Plan: `ai/CONTRACT.md` ("Phone research"). The phone page (`/phone/`, static, signs in with the session cookie like the control page) asks a question

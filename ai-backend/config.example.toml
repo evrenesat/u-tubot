@@ -822,6 +822,19 @@ answer_in_menu = true
 summary_panel = false
 auto_captions = true
 
+# The intent gate: a voice question (source "voice" or "listen") that is accidental or partial is held, with no task,
+# no answer and no speech, and the phone shows a quiet card. Rules first (filler, a wake phrase alone, fragments under
+# min_words); then one fast-tier judgement for texts up to judge_max_words. A failed or timed-out judgement counts as
+# clear. Typed text and `force: true` are never gated. Verdict counts: `GET /v1/admin/status` ("intent").
+[intent]
+enabled = true
+min_words = 3
+judge_max_words = 12
+judge_timeout_s = 3.0
+judge_tier = "fast"
+question_words = ["who", "what", "where", "when", "why", "how", "which", "is", "are", "was", "were", "does", "do", "did", "can", "could", "should", "would", "will", "has", "have", "kim", "bu", "bunu", "ne", "nerede", "nasıl", "neden", "hangi", "mi", "mı", "mu", "mü"]
+command_verbs = ["play", "pause", "stop", "summarize", "summarise", "explain", "tell", "show", "find", "search", "open", "skip", "rewind", "repeat", "translate", "define", "describe", "remind", "list", "name", "give", "read", "turn", "set", "go", "oynat", "durdur", "özetle", "anlat", "göster", "bul", "aç", "söyle"]
+
 # The error ledger: every failure the backend and the clients (TV, extension) report, so the admin
 # page can count them per category per day and triage the ones whose cause is not yet sorted.
 # The ledger is always on; `keep_days` only bounds the table (the sweep drops failures older than it).

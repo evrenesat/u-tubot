@@ -19,10 +19,12 @@ trap 'rm -rf "$WORK"' EXIT
 
 SERIAL=""
 FAILED=0
+SKIPPED=()
 
 log() { printf '%s\n' "$*"; }
 fail() { FAILED=1; log "  FAIL: $*"; }
 ok() { log "  ok: $*"; }
+skip() { SKIPPED+=("$*"); log "  SKIP: $*"; }
 adb_s() { adb -s "$SERIAL" "$@"; }
 
 usage() {
@@ -33,6 +35,11 @@ usage() {
 
 wav_seconds() {
   python3 -c 'import sys,wave; w=wave.open(sys.argv[1]); print(round(w.getnframes()/w.getframerate(),3))' "$1"
+}
+
+# Writes $2 seconds of digital silence (16 kHz mono PCM16) to $1.
+make_silence() {
+  python3 -c 'import sys,wave; w=wave.open(sys.argv[1],"wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b"\x00\x00"*int(16000*float(sys.argv[2]))); w.close()' "$1" "$2"
 }
 
 # Puts the WAV where the debug build reads it: the external files dir (adb-pushable), and the app-private copy when run-as works.
@@ -100,7 +107,7 @@ tap_mic() {
   local node
   node="$(wait_node 'Tap the mic to ask|or tap the mic|Listening\. Tap to send|hit its limit|Tap to send' 20)" || { fail "no mic button on the page"; return 1; }
   local xy="${node%%	*}"
-  adb_s shell input tap ${xy%% *} ${xy##* } >/dev/null 2>&1
+  adb_s shell input tap "${xy%% *}" "${xy##* }" >/dev/null 2>&1
   log "  tapped the mic at ${xy}"
 }
 
@@ -264,37 +271,43 @@ case_room_noise() {
   if end="$(wait_log 30 'recording end .* -> dropped')"; then ok "log: ${end##*recording end }"; else fail "log has no 'dropped' recording end"; fi
   if wait_node "I didn't hear words" 20 >/dev/null; then ok "page: I didn't hear words"; else fail "the page never showed \"I didn't hear words\""; fi
   sleep 5
-  if [ -n "$(adb_s logcat -d -s UtubotVoice:I 2>/dev/null | grep -E 'recording end .* -> sending')" ]; then fail "room noise was sent to speech"; fi
+  if adb_s logcat -d -s UtubotVoice:I 2>/dev/null | grep -Eq 'recording end .* -> sending'; then fail "room noise was sent to speech"; fi
   if new_question_matches "$before" "." >/dev/null; then fail "room noise made a research task"; else ok "no new research task"; fi
 }
 
-# Twelve seconds of silence inside a tap capture: the capture must not end by itself.
+# Twelve seconds of silence inside a tap capture: the capture stays open (there is no silence endpoint) and ends only on the tap.
 case_silence_in_tap() {
-  local wav="$1"
-  log "case silence-in-tap: $(basename "$wav") (12 s of silence): the capture stays open"
-  prepare "$wav" || return 1
+  local silence="$WORK/silence-12s.wav"
+  log "case silence-in-tap: 12 s of silence inside a tap: the capture stays open"
+  make_silence "$silence" 12 || { fail "could not write the silence fixture"; return 1; }
+  prepare "$silence" || return 1
   clear_log
   tap_mic || return 1
   wait_recording
   sleep 12
-  if wait_node 'Listening\. Tap to send' 3 >/dev/null; then ok "still recording after 12 s"; else fail "the capture ended during 12 s of silence"; fi
+  if wait_node 'Listening\. Tap to send' 3 >/dev/null; then ok "still recording after 12 s of silence"; else fail "the capture ended during 12 s of silence"; fi
   if adb_s logcat -d -s UtubotVoice:I 2>/dev/null | grep -q 'recording end'; then fail "the log has a recording end before the tap"; else ok "no recording end before the tap"; fi
   tap_mic || return 1
-  if wait_log 30 'recording end .* -> dropped' >/dev/null; then ok "stopped by the tap, dropped as no voice"; else fail "the tap did not end the capture"; fi
+  if wait_log 30 'recording end reason=user .* -> dropped' >/dev/null; then ok "ended by the tap, dropped as no voice"; else fail "the tap did not end the capture"; fi
 }
 
-# A wake phrase flow: the fixture starts with the wake phrase. Skipped while no synthetic wake audio exists.
+# A wake-started recording: the wake phrase opens it and only the user's tap ends it. Skipped while no synthetic wake audio exists.
 case_wake_phrase() {
-  local wav="$1" expected="$2"
+  local wav="$1" expected="$2" length
   if [ ! -f "$wav" ]; then
-    log "case wake-phrase: SKIP (no synthetic wake audio at $wav; the XCover7 wake frames are levels only)"
+    skip "wake-phrase: no synthetic wake audio at $wav (the XCover7 wake frames are levels only); not run"
     return 0
   fi
   log "case wake-phrase: $(basename "$wav") expects \"$expected\""
+  length="$(wav_seconds "$wav")"
   prepare "$wav" || return 1
   if wait_log 40 'capture#[0-9]+ start' >/dev/null; then ok "wake listening started"; else fail "the wake word did not listen"; fi
-  if wait_log 40 'recording end .* -> sending' >/dev/null; then ok "the wake phrase started a recording that was sent"; else fail "no sent recording after the wake phrase"; fi
-  if wait_node "Heard: .*$expected" 40 >/dev/null; then ok "page showed Heard: $expected"; else fail "the page never showed Heard: $expected"; fi
+  clear_log
+  sleep "$(python3 -c "print($length + 0.5)")"
+  if wait_node 'Listening\. Tap to send' 10 >/dev/null; then ok "the wake phrase started a recording"; else fail "the wake phrase did not start a recording"; fi
+  tap_mic || return 1
+  if wait_log 30 'recording end reason=user .* -> sending' >/dev/null; then ok "the tap ended it and it was sent"; else fail "no sent recording after the tap"; fi
+  if wait_node "Heard: .*$(python3 -c 'import re,sys; print(re.escape(sys.argv[1]))' "$expected")" 40 >/dev/null; then ok "page showed Heard: $expected"; else fail "the page never showed Heard: $expected"; fi
 }
 
 run_all() {
@@ -302,7 +315,7 @@ run_all() {
   case_tap_speech "$FIXTURES/speech-capital-quiet.wav" "capital of France" || rc=1
   case_wake_phrase "$wake" "capital of France" || rc=1
   case_room_noise "$FIXTURES/room-noise.wav" || rc=1
-  case_silence_in_tap "$FIXTURES/speech-capital-quiet.wav" || rc=1
+  case_silence_in_tap || rc=1
   return $rc
 }
 
@@ -318,6 +331,8 @@ main() {
     FAILED=0
     case_tap_speech "$2" "$3" || FAILED=1
   fi
+  local item
+  for item in "${SKIPPED[@]+"${SKIPPED[@]}"}"; do log "SKIPPED: $item"; done
   if [ "$FAILED" -eq 0 ]; then log "PASS"; exit 0; fi
   log "FAIL"
   exit 1

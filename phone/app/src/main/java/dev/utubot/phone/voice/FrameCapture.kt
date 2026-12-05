@@ -200,7 +200,7 @@ class FrameCapture(
 private var echoLogged = false
 
 @SuppressLint("MissingPermission")
-internal fun androidRecorder(source: MicSource): MicRecorder? {
+private fun androidRecorder(source: MicSource): MicRecorder? {
     val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
     if (minBuffer <= 0) return null
     val record = runCatching {
