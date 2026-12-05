@@ -35,6 +35,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotAutoCuts;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmProgressSync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStreamPick;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamChoice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamKeeper;
@@ -667,7 +668,9 @@ public class FilmDetailsActivity extends Activity {
         Entry entry = mProgress.get(videoId());
         boolean resume = entry != null && entry.resumeMs() > 0;
         String episode = mItem.isSeries() && mEpisode != null ? "S" + mEpisode.season + " E" + mEpisode.number + "  " : "";
-        mPlay.setText("▶  " + (resume ? "Resume " + episode + FilmsUi.clock(entry.resumeMs()) : "Play " + episode).trim());
+        String from = UtubotFilmsProgress.resumedFrom(entry, UtubotFilmProgressSync.deviceName());
+        String label = !from.isEmpty() ? episode + from : resume ? "Resume " + episode + FilmsUi.clock(entry.resumeMs()) : "Play " + episode;
+        mPlay.setText("▶  " + label.trim());
     }
 
     /** A stream the viewer picked from the list replaces the series' stored signature (a manual choice wins); films keep nothing */

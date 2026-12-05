@@ -451,6 +451,25 @@ public class UtubotFilmsProgress {
         return null;
     }
 
+    /** Where the position was left on another TV: "Resumed from Den at 12:34"; empty when this TV stopped it or the device is unknown */
+    public static String resumedFrom(@Nullable Entry entry, String thisDevice) {
+        if (entry == null || entry.device.isEmpty() || entry.device.equals(thisDevice) || entry.resumeMs() <= 0) {
+            return "";
+        }
+
+        return "Resumed from " + entry.device + " at " + clock(entry.resumeMs());
+    }
+
+    /** "12:34" or "1:02:03" */
+    public static String clock(long millis) {
+        long seconds = millis / 1000;
+        long hours = seconds / 3600;
+        long minutes = seconds % 3600 / 60;
+
+        return hours > 0 ? String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds % 60)
+                : String.format(java.util.Locale.US, "%d:%02d", minutes, seconds % 60);
+    }
+
     /** "40 min left" (rounded up to a whole minute), "1 h 5 min left"; empty for no time left */
     public static String timeLeft(long leftMs) {
         if (leftMs <= 0) {

@@ -69,6 +69,11 @@ public final class UtubotFilmProgressSync {
         }
     }
 
+    /** The name this TV reports for itself, the device of the positions it sends (the same name the pairing uses) */
+    public static String deviceName() {
+        return Build.MODEL;
+    }
+
     /** Runs a round unless one ran less than {@code minAgeMs} ago. A failed round is logged and tried at the next one. */
     public static boolean runInApp(Context context, long minAgeMs) {
         UtubotSettings settings = UtubotSettings.instance(context);
@@ -89,7 +94,7 @@ public final class UtubotFilmProgressSync {
 
         try {
             return sync(new UtubotFilmsProgress(context), new UtubotFilmProgressSource(new UtubotClient(settings.getUrl(), settings.getToken())
-                    .background()), Build.MODEL);
+                    .quiet()), deviceName());
         } catch (IOException e) {
             UtubotFilmLog.failed("progress sync", null, e);
             return false;

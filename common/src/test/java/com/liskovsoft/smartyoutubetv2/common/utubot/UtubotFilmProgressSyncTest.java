@@ -66,10 +66,28 @@ public class UtubotFilmProgressSyncTest {
     private static final class FakeServer implements UtubotFilmProgressSync.Source {
         final List<Entry> stored = new ArrayList<>();
         final List<List<Entry>> received = new ArrayList<>();
+        final List<String> deleted = new ArrayList<>();
         long seq;
         int pageSize = 200;
         String refuseId;
         IOException failure;
+
+        @Override
+        public void delete(String id) throws IOException {
+            if (failure != null) {
+                throw failure;
+            }
+
+            deleted.add(id);
+            Entry current = find(id);
+
+            if (current != null) {
+                stored.remove(current);
+                seq++;
+                stored.add(new Entry(id, current.type, current.titleId, current.name, current.poster, current.season, current.episode, 0,
+                        current.durationMs, current.updatedAt, current.device, true, seq));
+            }
+        }
 
         @Override
         public void put(List<Entry> items) throws IOException {
@@ -212,6 +230,48 @@ public class UtubotFilmProgressSyncTest {
     }
 
     @Test
+    public void aRemovalIsSentAsADeleteAndNotAsAPut() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 10 * MINUTE, 100 * MINUTE, 100);
+        FakeServer server = new FakeServer();
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        store.removeFromContinue(FILM, 300);
+        server.received.clear();
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        assertEquals(Collections.singletonList(FILM), server.deleted);
+        assertTrue("a removal is not put again", server.received.isEmpty());
+        assertTrue(store.pending().isEmpty());
+        assertTrue(store.get(FILM).removed);
+        assertTrue(server.find(FILM).removed);
+    }
+
+    @Test
+    public void aRemovalLeftOnTheQueueAfterAFailureIsSentNextTime() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 10 * MINUTE, 100 * MINUTE, 100);
+        FakeServer server = new FakeServer();
+        UtubotFilmProgressSync.sync(store, server, "TV");
+        store.removeFromContinue(FILM, 300);
+        server.failure = new IOException("The backend could not be reached (IOException)");
+
+        try {
+            UtubotFilmProgressSync.sync(store, server, "TV");
+            fail("a failed round says so");
+        } catch (IOException expected) {
+            // stays queued
+        }
+
+        assertEquals(1, store.pending().size());
+        server.failure = null;
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        assertEquals(Collections.singletonList(FILM), server.deleted);
+        assertTrue(store.pending().isEmpty());
+    }
+
+    @Test
     public void aRoundPushesThenPullsAndRemembersTheCursor() throws IOException {
         UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
         store.save(FILM, "movie", FILM, "Name", "", 0, 0, 10 * MINUTE, 100 * MINUTE, 100);
@@ -334,5 +394,38 @@ public class UtubotFilmProgressSyncTest {
         assertTrue(policy.sendNow(7_000, UtubotProgressSendPolicy.Reason.FINISHED));
         assertTrue(policy.sendNow(7_100, UtubotProgressSendPolicy.Reason.EXIT));
         assertTrue("20 s after the last send, playing is due again", policy.sendNow(27_100, UtubotProgressSendPolicy.Reason.PLAYING));
+    }
+
+    @Test
+    public void theResumeLabelNamesTheOtherDeviceAndOnlyThat() {
+        Entry other = new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE + 34_000, 100 * MINUTE, 100, "Den", false, 0);
+        Entry here = new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE + 34_000, 100 * MINUTE, 100, "Living room", false, 0);
+        Entry tooShort = new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 5_000, 100 * MINUTE, 100, "Den", false, 0);
+
+        assertEquals("Resumed from Den at 12:34", UtubotFilmsProgress.resumedFrom(other, "Living room"));
+        assertEquals("", UtubotFilmsProgress.resumedFrom(here, "Living room"));
+        assertEquals("nothing to resume from, no label", "", UtubotFilmsProgress.resumedFrom(tooShort, "Living room"));
+        assertEquals("", UtubotFilmsProgress.resumedFrom(null, "Living room"));
+        assertEquals("an unknown device gives no label", "", UtubotFilmsProgress.resumedFrom(
+                new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 100, "", false, 0), "Living room"));
+    }
+
+    @Test
+    public void aTitleWatchedOnAnotherTvAppearsInContinueWatchingAfterOnePull() throws IOException {
+        Context aContext = tv("");
+        Context bContext = tv("b-");
+        UtubotFilmsProgress a = new UtubotFilmsProgress(aContext);
+        UtubotFilmsProgress b = new UtubotFilmsProgress(bContext);
+        FakeServer server = new FakeServer();
+
+        a.save(FILM, "movie", FILM, "Name", "", 0, 0, 40 * MINUTE, 100 * MINUTE, 500);
+        UtubotFilmProgressSync.sync(a, server, "A");
+        assertTrue(b.continueRow(NOW).isEmpty());
+
+        UtubotFilmProgressSync.sync(b, server, "B");
+
+        assertEquals(1, b.continueRow(NOW).size());
+        assertEquals(40 * MINUTE, b.get(FILM).positionMs);
+        assertEquals("A", b.get(FILM).device);
     }
 }

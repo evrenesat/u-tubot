@@ -1,3 +1,14 @@
+## 2026-12-05 (UTB-801: watch progress, TV half step 2: HTTP client, player send, pulls, resume label, removal)
+
+- TV only (no server code). `UtubotClient.putProgress` / `progress(since)` / `deleteProgress` and `UtubotFilmProgressSource` (a 400 is `Refused`). The round sends the queue (PUT for positions, DELETE for removals), then pulls the feed.
+- Player: `VideoStateController.saveFilmProgress` takes the send reason (PLAYING on each tickle, PAUSED on pause, FINISHED on play end, EXIT on engine release) and flushes through `UtubotFilmProgressSync.flushAsync` when `UtubotProgressSendPolicy` says it is due.
+- Pulls: the settings cycle and the films browse run the progress round after the states round (`UtubotFilmsLibrarySync.outcomeInApp`); the 5-minute gate reuses the existing scheduler.
+- Resume line: `Resumed from <device> at mm:ss` when the entry came from another TV (`UtubotFilmsProgress.resumedFrom`).
+- Assumption: the player's tickle is one minute, so PLAYING sends happen about once a minute, not every 20 s; the policy still caps them at 20 s.
+- Assumption: a removal's DELETE is queued like a PUT and retried on failure.
+- Tests: `UtubotProgressClientTest` (request shapes, 400 is a refusal, 500 is not, feed, delete), `UtubotFilmProgressSyncTest` (+ removal sends DELETE, retry after failure, resume label for another device, a title watched on another TV in Continue watching after one pull). Full `:common:testStutubotDebugUnitTest --tests '*utubot*'`: 1365 tests, 0 failures, 1 skipped. `:smarttubetv:compileStutubotDebugJavaWithJavac` passes.
+- Not verified on a device or against the server (the server half is not in this branch).
+
 ## 2026-12-05 (UTB-801: watch progress shared between TVs, Stremio and the server, TV half step 1)
 
 - TV side only in this step: `UtubotFilmsProgress` gains `device`, `removed` entries, a pending queue and `merge`; `UtubotFilmProgressSync` (batches of 50, a 400 batch is dropped, paged feed from the stored seq) and `UtubotProgressSendPolicy` (playing at most every 20 s). No HTTP and no player wiring yet (step 2).
