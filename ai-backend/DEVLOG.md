@@ -437,3 +437,10 @@
 - Assumption: the timeout setting was removed by UTB-740 (replaced by `max_record_s`); it is reintroduced under its old key `prompt_timeout_s`.
 - Backend: no change. The server ignores `spoken_detail` until UTB-761 reads it.
 - Tests: `PromptTimeoutTest`, new cases in `PromptRecorderTest` and `VoiceLoopTest`, and `tests/js/phone.test.mjs` (level values, request body, bridge). `ai/CONTRACT.md` has the addendum.
+
+## 2026-12-05 (UTB-800: watch progress server half, review fixes on PR 525)
+
+- Batch atomic: `FilmProgress.put_many` checks every item, then writes the batch in one `Database.transaction()` (one commit, rollback on any error). A failure partway stores nothing and the seq does not move.
+- Bad input is a 400 naming the id: `duration_ms` at most 100 hours, text that cannot be encoded as UTF-8 (`name`, `device`, `id`), a `poster` that does not parse. Before, these raised OverflowError, UnicodeEncodeError or ValueError.
+- Removal dated `max(server clock, stored updated_ms)`: a replay of a fast-clock write after a removal is ignored; a newer write brings the title back.
+- Tests: `TestAtomicBatch`, `TestBadItemsAreRefused`, `TestRemovalDate`, and `test_the_api_answers_400_for_each_bad_item_and_stores_nothing` in `tests/test_film_progress.py`.

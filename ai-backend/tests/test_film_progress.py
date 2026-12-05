@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from utubot.db import Database
@@ -236,6 +238,131 @@ async def test_the_api_refuses_bad_input_and_stores_nothing(env):
     assert bad.status_code == 400 and FILM in bad.json()["error"]
     assert (await c.get("/v1/films/progress")).json()["items"] == []
     assert (await c.delete("/v1/films/progress/x")).status_code == 400
+
+
+class CommitSpy:
+    def __init__(self, conn):
+        self.conn = conn
+        self.commits = 0
+
+    def __getattr__(self, name):
+        return getattr(self.conn, name)
+
+    def commit(self):
+        self.commits += 1
+        self.conn.commit()
+
+
+def snapshot_table(store):
+    rows = store.db.all("SELECT * FROM film_progress ORDER BY user, id")
+    return [dict(row) for row in rows]
+
+
+class TestAtomicBatch:
+    def test_a_failure_partway_stores_nothing_and_the_seq_does_not_move(self, store, monkeypatch):
+        put(store, item(id="tt0000009", title_id="tt0000009", updated_ms=NOW - MIN))
+        before_rows = snapshot_table(store)
+        before_seq = store.top_seq("u")
+        original = FilmProgress._write
+        calls = []
+
+        def flaky(self, conn, user, item, *, removed):
+            calls.append(item.id)
+            if len(calls) == 2:
+                raise RuntimeError("disk full")
+            return original(self, conn, user, item, removed=removed)
+
+        monkeypatch.setattr(FilmProgress, "_write", flaky)
+        batch = [
+            clean_item(item(id=f"tt000000{n}", title_id=f"tt000000{n}"), NOW + 1000)
+            for n in (1, 2, 3)
+        ]
+        with pytest.raises(RuntimeError):
+            store.put_many("u", batch)
+
+        assert snapshot_table(store) == before_rows
+        assert store.top_seq("u") == before_seq
+
+    def test_the_batch_makes_exactly_one_commit(self, store):
+        spy = CommitSpy(store.db._conn)
+        store.db._conn = spy
+        batch = [
+            clean_item(item(id=f"tt000000{n}", title_id=f"tt000000{n}"), NOW + 1000)
+            for n in (1, 2, 3)
+        ]
+        result = store.put_many("u", batch)
+        assert result["stored"] == 3 and result["seq"] == 3
+        assert spy.commits == 1
+
+    def test_a_removal_is_one_commit(self, store):
+        put(store, item())
+        spy = CommitSpy(store.db._conn)
+        store.db._conn = spy
+        store.remove("u", FILM, NOW)
+        assert spy.commits == 1
+
+
+class TestBadItemsAreRefused:
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"duration_ms": 10**30},
+            {"duration_ms": 10**400},
+            {"duration_ms": 100 * 3600 * 1000 + 1},
+            {"position_ms": 10**30, "duration_ms": 10**30},
+            {"name": "x\ud800"},
+            {"device": "tv\udfff"},
+            {"poster": "http://["},
+            {"poster": "https://images.metahub.space/\ud800.jpg"},
+        ],
+    )
+    def test_each_is_a_value_error_naming_the_id(self, change):
+        with pytest.raises(ProgressError, match=FILM):
+            clean_item(item(**change), NOW)
+
+    def test_a_100_hour_duration_is_allowed(self):
+        assert clean_item(item(duration_ms=100 * 3600 * 1000), NOW).duration_ms == 100 * 3600 * 1000
+
+    def test_an_unencodable_id_is_refused_without_crashing(self):
+        with pytest.raises(ProgressError):
+            clean_item(item(id="tt0000001\ud800", title_id="tt0000001\ud800"), NOW)
+
+
+class TestRemovalDate:
+    def test_a_replayed_fast_clock_write_after_a_removal_is_ignored(self, store):
+        fast = NOW + 2 * MIN
+        put(store, item(position_ms=20 * MIN, updated_ms=fast), now=NOW)
+        store.remove("u", FILM, NOW + 10_000)
+        replay = put(store, item(position_ms=20 * MIN, updated_ms=fast), now=NOW + 10_000)
+        assert (replay["stored"], replay["ignored"]) == (0, 1)
+        assert store.snapshot("u")["items"] == []
+
+    def test_a_genuinely_newer_write_after_a_fast_removal_resurrects(self, store):
+        fast = NOW + 2 * MIN
+        put(store, item(position_ms=20 * MIN, updated_ms=fast), now=NOW)
+        store.remove("u", FILM, NOW + 10_000)
+        newer = put(store, item(position_ms=40 * MIN, updated_ms=fast + MIN), now=NOW + 10_000)
+        assert newer["stored"] == 1
+        assert ids(store.snapshot("u")) == [FILM]
+
+
+async def test_the_api_answers_400_for_each_bad_item_and_stores_nothing(env):
+    c = env.client
+    bad_items = [
+        item(duration_ms=10**30),
+        item(duration_ms=10**400),
+        item(name="x\ud800"),
+        item(poster="http://["),
+    ]
+    for bad in bad_items:
+        body = json.dumps({"items": [item(), bad]})
+        r = await c.put(
+            "/v1/films/progress", content=body, headers={"content-type": "application/json"}
+        )
+        assert r.status_code == 400, bad
+        assert FILM in r.json()["error"]
+    assert (await c.get("/v1/films/progress")).json()["items"] == []
+    assert (await c.get("/v1/films/progress")).json()["seq"] == 0
 
 
 async def test_the_api_needs_a_signed_in_user(env):

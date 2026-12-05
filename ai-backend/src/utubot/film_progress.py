@@ -12,8 +12,10 @@ item back, a newer one does.
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from .db import Database
 from .film_states import IMDB_RE, MOVIE, SERIES, TYPES, parse_episode
@@ -27,6 +29,7 @@ MAX_DEVICE_CHARS = 100
 WATCHED_SHARE = 0.9
 POSITION_SLACK = 1.1
 MAX_CLOCK_SKEW_MS = 5 * 60_000
+MAX_DURATION_MS = 100 * 3600 * 1000
 
 
 class ProgressError(ValueError):
@@ -48,11 +51,34 @@ class Clean:
     device: str
 
 
+def _encodable(value: str) -> bool:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+
+    return True
+
+
+def _ident(value: Any) -> str:
+    """The id as it may appear in an error message: text that cannot be sent as UTF-8 is shown as ``?``."""
+    return value if isinstance(value, str) and _encodable(value) else "?"
+
+
 def _int(value: Any, field: str, ident: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ProgressError(f"{ident}: {field} is a whole number of milliseconds.")
 
     return value
+
+
+def _poster_parses(poster: str) -> bool:
+    try:
+        urlsplit(poster)
+    except ValueError:
+        return False
+
+    return True
 
 
 def clean_item(raw: Any, now_ms: int, poster_ok: Any = None) -> Clean:
@@ -62,9 +88,11 @@ def clean_item(raw: Any, now_ms: int, poster_ok: Any = None) -> Clean:
 
     item_id = raw.get("id")
     title_id = raw.get("title_id")
-    ident = item_id if isinstance(item_id, str) else "?"
+    ident = _ident(item_id)
 
     if not isinstance(item_id, str) or not isinstance(title_id, str):
+        raise ProgressError(f"{ident}: id and title_id are text.")
+    if not _encodable(item_id) or not _encodable(title_id):
         raise ProgressError(f"{ident}: id and title_id are text.")
     if not IMDB_RE.match(title_id):
         raise ProgressError(f"{ident}: title_id is not an IMDb id.")
@@ -89,8 +117,8 @@ def clean_item(raw: Any, now_ms: int, poster_ok: Any = None) -> Clean:
     position = _int(raw.get("position_ms"), "position_ms", ident)
     updated = _int(raw.get("updated_ms"), "updated_ms", ident)
 
-    if duration <= 0:
-        raise ProgressError(f"{ident}: duration_ms is more than zero.")
+    if duration <= 0 or duration > MAX_DURATION_MS:
+        raise ProgressError(f"{ident}: duration_ms is more than zero and at most 100 hours.")
     if position < 0 or position > duration * POSITION_SLACK:
         raise ProgressError(f"{ident}: position_ms is between 0 and the duration.")
     if updated < 0:
@@ -101,11 +129,15 @@ def clean_item(raw: Any, now_ms: int, poster_ok: Any = None) -> Clean:
 
     if not isinstance(name, str) or not isinstance(device, str):
         raise ProgressError(f"{ident}: name and device are text.")
+    if not _encodable(name) or not _encodable(device):
+        raise ProgressError(f"{ident}: name and device are text.")
 
     poster = raw.get("poster") or ""
 
     if not isinstance(poster, str):
         raise ProgressError(f"{ident}: poster is text.")
+    if not _encodable(poster) or not _poster_parses(poster):
+        raise ProgressError(f"{ident}: poster is not a web address.")
     if poster_ok is not None and not poster_ok(poster):
         poster = ""
 
@@ -142,7 +174,9 @@ def check_id(item_id: str) -> Clean:
     elif IMDB_RE.match(item_id or ""):
         title_id, kind, season, number = item_id, MOVIE, None, None
     else:
-        raise ProgressError(f"{item_id}: the id is an IMDb id or <imdb>:<season>:<episode>.")
+        raise ProgressError(
+            f"{_ident(item_id)}: the id is an IMDb id or <imdb>:<season>:<episode>."
+        )
 
     return Clean(item_id, title_id, kind, "", "", season, number, 0, 0, 0, "")
 
@@ -151,58 +185,76 @@ class FilmProgress:
     def __init__(self, db: Database) -> None:
         self.db = db
 
-    def _next_seq(self, user: str) -> int:
-        row = self.db.one(
+    @staticmethod
+    def _next_seq(conn: sqlite3.Connection, user: str) -> int:
+        row = conn.execute(
             "SELECT COALESCE(MAX(seq), 0) AS top FROM film_progress WHERE user=?", [user]
-        )
+        ).fetchone()
 
         return int(row["top"]) + 1
 
     def top_seq(self, user: str) -> int:
-        return self._next_seq(user) - 1
+        row = self.db.one(
+            "SELECT COALESCE(MAX(seq), 0) AS top FROM film_progress WHERE user=?", [user]
+        )
 
-    def _row(self, user: str, item_id: str):
-        return self.db.one(
+        return int(row["top"])
+
+    @staticmethod
+    def _row(conn: sqlite3.Connection, user: str, item_id: str):
+        return conn.execute(
             "SELECT position_ms, duration_ms, updated_ms, removed FROM film_progress"
             " WHERE user=? AND id=?",
             [user, item_id],
-        )
+        ).fetchone()
 
     def put_many(self, user: str, items: list[Clean]) -> dict[str, int]:
-        """Store the checked items; the newest ``updated_ms`` wins, an equal one keeps the larger position."""
+        """Store the checked items in one transaction: the newest ``updated_ms`` wins, an equal one keeps the larger position."""
         stored = 0
         ignored = 0
 
-        for item in items:
-            mine = self._row(user, item.id)
+        with self.db.transaction() as conn:
+            for item in items:
+                mine = self._row(conn, user, item.id)
 
-            if mine is not None:
-                if mine["updated_ms"] > item.updated_ms:
-                    ignored += 1
-                    continue
-                if mine["updated_ms"] == item.updated_ms and (
-                    mine["removed"] or mine["position_ms"] >= item.position_ms
-                ):
-                    ignored += 1
-                    continue
+                if mine is not None:
+                    if mine["updated_ms"] > item.updated_ms:
+                        ignored += 1
+                        continue
+                    if mine["updated_ms"] == item.updated_ms and (
+                        mine["removed"] or mine["position_ms"] >= item.position_ms
+                    ):
+                        ignored += 1
+                        continue
 
-            self._write(user, item, removed=False)
-            stored += 1
+                self._write(conn, user, item, removed=False)
+                stored += 1
 
-        return {"stored": stored, "ignored": ignored, "seq": self.top_seq(user)}
+            seq = self._top(conn, user)
+
+        return {"stored": stored, "ignored": ignored, "seq": seq}
 
     def remove(self, user: str, item_id: str, now_ms: int) -> int:
-        """Drop an item from continue watching on every TV: a removal row with a new seq. Returns the seq."""
+        """Drop an item from continue watching on every TV: a removal row with a new seq. Returns the seq.
+
+        Dated no earlier than the stored row, so a replay of an older write (a TV whose clock runs fast) stays ignored.
+        """
         target = check_id(item_id)
-        mine = self._row(user, item_id)
-        target.duration_ms = mine["duration_ms"] if mine is not None else 0
-        target.updated_ms = now_ms
-        self._write(user, target, removed=True)
 
-        return self.top_seq(user)
+        with self.db.transaction() as conn:
+            mine = self._row(conn, user, item_id)
+            target.duration_ms = mine["duration_ms"] if mine is not None else 0
+            target.updated_ms = max(now_ms, mine["updated_ms"]) if mine is not None else now_ms
+            self._write(conn, user, target, removed=True)
+            seq = self._top(conn, user)
 
-    def _write(self, user: str, item: Clean, *, removed: bool) -> None:
-        seq = self._next_seq(user)
+        return seq
+
+    def _top(self, conn: sqlite3.Connection, user: str) -> int:
+        return self._next_seq(conn, user) - 1
+
+    def _write(self, conn: sqlite3.Connection, user: str, item: Clean, *, removed: bool) -> None:
+        seq = self._next_seq(conn, user)
         values = [
             user,
             item.id,
@@ -219,7 +271,7 @@ class FilmProgress:
             int(removed),
             seq,
         ]
-        self.db.execute(
+        conn.execute(
             "INSERT INTO film_progress(user,id,title_id,type,name,poster,season,episode,position_ms,"
             "duration_ms,updated_ms,device,removed,seq) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
             " ON CONFLICT(user,id) DO UPDATE SET title_id=excluded.title_id, type=excluded.type,"
