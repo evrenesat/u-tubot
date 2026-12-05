@@ -16,6 +16,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * The progress conflicts the server parked for this user: two TVs (or Stremio) changed the same title from the same base and the
@@ -192,6 +193,34 @@ public final class UtubotProgressConflicts {
         options.add(new Option(CHOICE_THEIRS, label(otherPrefix, conflict.theirs, nowMs), conflict.theirs));
 
         return options;
+    }
+
+    /**
+     * The conflict to show next: the oldest pending one that is not snoozed (Back closed it for now). Nothing while a resolve runs, so an
+     * answer is never shown again before its request is done. Null when there is nothing to show.
+     */
+    @Nullable
+    public static Conflict nextToShow(List<Conflict> pending, Set<String> snoozed, boolean resolving) {
+        if (resolving) {
+            return null;
+        }
+
+        for (Conflict conflict : pending) {
+            if (!snoozed.contains(conflict.id)) {
+                return conflict;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The rule a viewer's answer sets when "Remember my choice" is on: only the Furthest answer remembers (the rule becomes furthest). This TV
+     * and Other are one-time answers and never change the rule; a null means no change.
+     */
+    @Nullable
+    public static String rememberedRule(String choice, boolean remember) {
+        return remember && CHOICE_FURTHEST.equals(choice) ? MODE_FURTHEST : null;
     }
 
     /** "Furthest: 41:20 (TCL 55C805, today 20:40)"; without a device, "(today 20:40)" */
