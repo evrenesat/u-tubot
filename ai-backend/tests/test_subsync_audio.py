@@ -21,6 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from utubot import screens
 from utubot.screens import BUDGET, ORIGIN_REFUSED_HOST, FilmSeekProxy
 from utubot.subsync_audio import (
     LONG_FILM_S,
@@ -508,6 +509,43 @@ async def test_an_old_window_at_the_target_is_not_returned_when_the_cap_is_spent
             await extract(proxy, window, 2, wav)
     assert caught.value.reason == BUDGET
     assert caught.value.seconds == 0
+
+
+async def test_the_cap_is_recorded_even_when_the_client_drops_on_the_chunk_that_spends_it(
+    film_stereo, monkeypatch
+):
+    body = b"x" * 100
+    headers = {"content-type": "video/x-matroska", "content-length": str(len(body))}
+
+    async def chunks():
+        yield body
+
+    @asynccontextmanager
+    async def fake_get(*args, **kwargs):
+        yield SimpleNamespace(
+            status_code=206,
+            reason_phrase="Partial Content",
+            headers=headers,
+            aiter_bytes=lambda size: chunks(),
+        )
+
+    class DropWriter:
+        def __init__(self):
+            self.drains = 0
+
+        def write(self, data):
+            return None
+
+        async def drain(self):
+            self.drains += 1
+            if self.drains > 1:
+                raise ConnectionResetError("client gone")
+
+    monkeypatch.setattr(screens, "guarded_get", fake_get)
+    async with FilmSeekProxy("http://127.0.0.1:9/film.mkv", watched(), max_bytes=100) as proxy:
+        await proxy._forward(DropWriter(), "GET", "bytes=0-99")
+    assert proxy.sent == 100
+    assert proxy.reason == BUDGET
 
 
 def _frames_of(path) -> int:

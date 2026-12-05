@@ -799,10 +799,12 @@ class FilmSeekProxy:
                         if room is not None:
                             chunk = chunk[:room]
                         self.sent += len(chunk)
+                        last = room is not None and len(chunk) >= room
+                        if last:
+                            self._spent()
                         writer.write(chunk)
                         await writer.drain()
-                        if room is not None and len(chunk) >= room:
-                            self._spent()
+                        if last:
                             break
                 except ConnectionError:
                     return
