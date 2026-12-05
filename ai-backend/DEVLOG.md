@@ -1,3 +1,9 @@
+## 2026-12-05 (UTB-812: Ask anyway on the answer view for an ignored own voice)
+
+- Bug: the held card was drawn only on the home view, so an own-voice echo during an answer showed the toast and no button. `main.js` now draws the held cards on the home, answer and document views (`heldSection`), and `holdQuestion` redraws those views.
+- Tests: `tests/js/ignored.test.mjs` (answer-view echo has Ask anyway, click sends the question with `source: "voice"`, `force: true`; the main view and the source of the sections).
+- Replaces 530, 523 and 521.
+
 ## 2026-12-05 (UTB-802: own-voice echo matches whole words, only when audio played)
 
 - Own voice (`logic.js` `isOwnVoice`): at least 3 words, at least 80% of them in order in the spoken text (whole words, token sequences), within 120 s. Shorter turns are never own voice, so "Is he?", "who is he", "is Tom", "is her" after a long answer are sent.

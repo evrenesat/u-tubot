@@ -182,7 +182,11 @@ async function screenLoop() {
 function holdQuestion(text, reason) {
   app.held = addHeld(app.held, text, Date.now());
   showNotice(ignoredNotice(text, reason));
-  if (app.route.view === "home" && !app.current) renderStage();
+  if (app.route.view === "home" || app.route.view === "doc") renderStage();
+}
+
+function heldSection() {
+  return heldCards(app.held, { now: Date.now(), onAsk: askAnyway, onDismiss: dismissHeldCard });
 }
 
 function askAnyway(card) {
@@ -550,7 +554,7 @@ function renderIdle() {
   return h(
     "div",
     { class: "idle-view rise" },
-    heldCards(app.held, { now: Date.now(), onAsk: askAnyway, onDismiss: dismissHeldCard }),
+    heldSection(),
     h("h1", { text: state ? "Ask about what you see" : "Waiting for your TV" }),
     h("p", { class: "muted", text: state ? "Who is that, where is this, is it true. Answers come with sources." : "Open u·tubot on the TV and it shows up here." }),
     app.features.watchalong
@@ -587,6 +591,7 @@ function renderAnswer(cur) {
     "article",
     { class: "answer" },
     h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: dismissAnswer }, icon("back")), h("div", { class: "answer-title" }, h("h1", { class: "q", text: answerTitle(cur.question, cur.answer) }), asked(cur.question) !== answerTitle(cur.question, cur.answer) ? h("p", { class: "doc-q", text: asked(cur.question) }) : null, aboutNode(cur.about), h("div", { class: "meta" }, meta))),
+    heldSection(),
     failed ? h("div", { class: "fail rise" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")) : null,
     !done && !failed ? renderSteps(cur) : null,
     done ? h("div", { class: "blocks" }, renderBlocks(cur.answer && cur.answer.blocks, ctx)) : null,
@@ -697,7 +702,7 @@ function renderDocument(cur) {
     body.push(h("div", { class: "blocks" }, renderBlocks(answer.blocks, { links })));
   }
   const player = cur.status === "done" && cur.speech && cur.speech !== "none" ? renderPlayer(cur) : null;
-  const out = h("article", { class: "doc" }, bar, heroBox, docMeta(cur), player, body, cur.status === "done" ? renderFollowUp(cur) : null);
+  const out = h("article", { class: "doc" }, bar, heroBox, docMeta(cur), player, heldSection(), body, cur.status === "done" ? renderFollowUp(cur) : null);
   if (player) setTimeout(updatePlayers, 0);
   return out;
 }

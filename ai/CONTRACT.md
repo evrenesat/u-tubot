@@ -1827,9 +1827,9 @@ All routes take a user token or browser session (a state-changing call from a se
   `not a question`; `empty` and `wake` map to `empty`; a voice echo of the page's own answer is `my own voice`. A voice turn is an echo only when it has at
   least 3 words, at least 80% of them appear in order (whole words) in the spoken text, and that speech started within the last 120 s. Only
   audio that actually started playing counts (phone answer or watch-along remark; a silent answer records nothing). An echo keeps the
-  "Ask anyway" card (the watch view too). Nothing is sent to the research engine for these.
+  "Ask anyway" card (the watch view, the answer view and the document view too: every ignored turn draws its card where the notice shows, `heldSection` in `main.js`). Nothing is sent to the research engine for these.
 - A blank voice or typed turn shows `I didn't catch any words` (6 s, the same notice as UTB-783) and sends nothing.
-- Clients: phone page (the decision lives in `logic.js` `turnCheck`, the text in `ignoredNotice`, shown by `showNotice` in `main.js`); the held card still shows as before.
+- Clients: phone page (the decision lives in `logic.js` `turnCheck`, the text in `ignoredNotice`, shown by `showNotice` in `main.js`); the held card shows on the home, answer and document views and in watch along.
   Extension parity: not applicable, the browser extension has no phone page.
 
 ### Phone research: the words lead, chatter, clean transcripts (addendum, 2026-12-02, UTB-758)

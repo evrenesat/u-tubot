@@ -2,8 +2,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { readFileSync } from "node:fs";
+
 import "./dom-stub.mjs";
-import { BLANK_NOTICE, NOTICE_MS, ignoredNotice, isOwnVoice, turnCheck } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { BLANK_NOTICE, NOTICE_MS, addHeld, ignoredNotice, isOwnVoice, turnCheck } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { heldCards } from "../../src/utubot/web/ui/js/phone/held.js";
+
+function* walk(node) {
+  yield node;
+  for (const c of node.children || []) yield* walk(c);
+}
+const all = (node) => [...walk(node)];
 
 test("each ignored reason maps to its plain chip text", () => {
   assert.equal(ignoredNotice("Thank you.", "filler"), 'Heard "Thank you." and ignored it (sounds like background noise)');
@@ -70,4 +79,25 @@ test("whole words only: a word inside another word does not count", () => {
 
 test("nothing spoken means nothing is own voice", () => {
   assert.equal(isOwnVoice("this hero is Tom Hanks", null, 5000), false);
+});
+
+test("an own-voice echo on the answer view gets the Ask anyway card and the click sends the question forced", () => {
+  const spoken = { text: "The film is about a lighthouse keeper.", at: 1000 };
+  const heard = "the film is about a lighthouse";
+  assert.deepEqual(turnCheck(heard, { fromVoice: true, spoken, now: 5000 }), { action: "ignored", reason: "own-voice" });
+  const list = addHeld([], heard, 5000);
+  const sent = [];
+  const card = heldCards(list, { now: 5000, onAsk: (c) => sent.push({ text: c.text, source: "voice", force: true }), onDismiss() {} });
+  assert.ok(card, "the card is rendered on the answer view");
+  const ask = all(card).find((n) => n.tagName === "BUTTON" && n.textContent === "Ask anyway");
+  assert.ok(ask, "the Ask anyway button is there");
+  ask.dispatch("click");
+  assert.deepEqual(sent, [{ text: heard, source: "voice", force: true }]);
+});
+
+test("the answer and document views draw the held cards, and a held question redraws them", () => {
+  const source = readFileSync(new URL("../../src/utubot/web/ui/js/phone/main.js", import.meta.url), "utf8");
+  assert.equal(source.split("heldSection()").length - 1, 4, "idle, answer, document and definition");
+  assert.ok(source.includes('if (app.route.view === "home" || app.route.view === "doc") renderStage();'));
+  assert.ok(!source.includes("innerHTML"));
 });
