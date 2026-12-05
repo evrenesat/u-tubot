@@ -21,6 +21,14 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val settings = VoiceSettingsStore(applicationContext).settings.first()
         val manual = inputData.getString(MODE_KEY) == MODE_INSTALL_NOW
         val server = UtubotApi.parseBaseUrl(pairing.server) ?: return Result.success()
+        if (!mayInstallNow(VoiceHub.status.value.state)) {
+            if (manual) {
+                UpdateHub.update { it.copy(state = UpdateState.Failed("a voice turn is running; try again when it ends")) }
+            } else {
+                UpdateScheduler.retryInstall(applicationContext)
+            }
+            return Result.success()
+        }
         val http = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
@@ -53,8 +61,8 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             UpdateHub.update { it.copy(state = UpdateState.Available) }
             return Result.success()
         }
-        val safe = canInstallNow(loopBusy(VoiceHub.status.value.state), UpdateHub.backgroundMs(System.currentTimeMillis()))
-        if (!manual && !safe) {
+        val safe = installAllowed(VoiceHub.status.value.state, manual, UpdateHub.backgroundMs(System.currentTimeMillis()))
+        if (!safe) {
             UpdateHub.update { it.copy(state = UpdateState.Ready) }
             UpdateScheduler.retryInstall(applicationContext)
             return Result.success()

@@ -14,6 +14,7 @@ class UpdatePolicyTest {
     @Test
     fun busyStatesDeferTheInstall() {
         assertTrue(loopBusy(VoiceState.Recording))
+        assertTrue(loopBusy(VoiceState.Draft))
         assertTrue(loopBusy(VoiceState.Transcribing))
         assertTrue(loopBusy(VoiceState.Asking))
         assertTrue(loopBusy(VoiceState.Speaking))
@@ -22,10 +23,19 @@ class UpdatePolicyTest {
     }
 
     @Test
-    fun installWaitsForIdleLoopAndThirtySecondsInBackground() {
-        assertFalse(canInstallNow(loopBusy = true, backgroundMs = 60_000L))
-        assertFalse(canInstallNow(loopBusy = false, backgroundMs = 29_999L))
-        assertTrue(canInstallNow(loopBusy = false, backgroundMs = 30_000L))
+    fun automaticInstallWaitsForIdleLoopAndThirtySecondsInBackground() {
+        assertFalse(installAllowed(VoiceState.Recording, manual = false, backgroundMs = 60_000L))
+        assertFalse(installAllowed(VoiceState.Idle, manual = false, backgroundMs = 29_999L))
+        assertTrue(installAllowed(VoiceState.Idle, manual = false, backgroundMs = 30_000L))
+    }
+
+    @Test
+    fun draftAndManualInstallDuringARecordingAreRefused() {
+        assertFalse(mayInstallNow(VoiceState.Draft))
+        assertFalse(mayInstallNow(VoiceState.Recording))
+        assertFalse(installAllowed(VoiceState.Recording, manual = true, backgroundMs = 0L))
+        assertFalse(installAllowed(VoiceState.Draft, manual = true, backgroundMs = 0L))
+        assertTrue(installAllowed(VoiceState.Idle, manual = true, backgroundMs = 0L))
     }
 
     @Test
