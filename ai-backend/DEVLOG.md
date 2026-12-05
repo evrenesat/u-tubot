@@ -1,3 +1,47 @@
+## 2026-12-05 (UTB-830: old dismissals never override newer progress; replaces 538)
+
+- Replaces 538, 536, 528 and 533 (on top of UTB-821). No server code touched.
+- Migration: `UtubotFilmsProgress.migrateDismissals` skips a title when any stored entry of it, episodes included, is newer than the old removal (`newerThan`), as before for a finished mark. Migrated removals are flagged in the queue (`isMigrated`).
+- Round: before a flagged removal is sent, `UtubotFilmProgressSync` pulls the feed once (`pull`, shared with the normal pull) and drops the removal when the merged store holds anything newer for the title or its episodes. The DELETE is dated by the server now, so sending a stale removal would hide newer progress (series watched again, another TV's 40:00). Ordinary removals are not flagged and are sent at once.
+- `removeFromContinue` takes an entry at exactly `MIN_RESUME_MS` (`>=`).
+- Tests: `UtubotFilmProgressSyncTest` (series watched again, another TV's newer 40:00, old removal with nothing newer is sent and stays hidden, ordinary removal in the same round sent, flag only while migrated, 30 s removal). The fake server dates DELETE like the backend.
+- Not verified on a device or against a live server.
+
+## 2026-12-05 (UTB-821: watch progress TV fixes on the UTB-816 pull request: send floor, old dismissals, Stremio rows, device label)
+
+- Replaces 536, 528 and 533 (the TV half of watch progress, on top of UTB-816). No server code touched.
+- Send floor: `UtubotFilmProgressSync` no longer sends an unwatched position below 30 s; such an entry is cleared from the queue. A watched mark and a removal are still sent. Fixes a 3 s start overwriting a 40:00 position from another TV.
+- Old dismissals: the `utubot_films_dismissed` store is migrated once to title-level removals (dated by the old removal, queued); newer progress or a finished mark keeps the title.
+- Stremio rows: a Stremio Continue row is hidden when its title has a removal newer than the row's `lastWatched`.
+- Device label: `<model> (<4 hex of the SHA-256 of the pairing token>)`. The pairing reply has no device id, so the token hash is used; the token is never sent.
+- Tests: `UtubotFilmProgressSyncTest` (3 s, 0, 29_999, 30_000, watched mark, removal, server keeps 40:00, label for two TVs of one model, migration runs once), `UtubotFilmsProgressTest` (Stremio row hidden by a newer removal, shown when newer than the removal).
+- Assumption: the pairing token hash prefix is the device label suffix; a re-paired TV gets a new label.
+- Not verified on a device or against a live server.
+
+## 2026-12-05 (UTB-816: watch progress removal keeps watched marks, TV half steps 1 and 2)
+
+- Replaces 528 and 533. `UtubotFilmsProgress.removeFromContinue` no longer rewrites finished entries: unfinished entries of the title become removals (queued), and a title-level removal (the title's IMDb id) is stored and queued. The row hides a title whose title-level removal is newer than its newest progress; new progress brings it back. A remote removal never overwrites a watched entry.
+- Tests: `UtubotFilmsProgressTest` (series removal keeps finished marks, "Next:" card hidden by the dismissal and back after new progress, film removal keeps its mark), `UtubotFilmProgressSyncTest` (queue of a series removal, remote title removal merge, two TVs: removal leaves B's row and keeps its marks). Fake server dates a DELETE with its own clock, as the backend does.
+- TV unit tests `:common:testStutubotDebugUnitTest --tests '*utubot*'`: 1373 run, 0 failed, 1 skipped. `:smarttubetv:compileStutubotDebugJavaWithJavac` passes.
+- Not verified on a device or against a live server.
+
+## 2026-12-05 (UTB-801: watch progress, TV half step 2: HTTP client, player send, pulls, resume label, removal)
+
+- TV only (no server code). `UtubotClient.putProgress` / `progress(since)` / `deleteProgress` and `UtubotFilmProgressSource` (a 400 is `Refused`). The round sends the queue (PUT for positions, DELETE for removals), then pulls the feed.
+- Player: `VideoStateController.saveFilmProgress` takes the send reason (PLAYING on each tickle, PAUSED on pause, FINISHED on play end, EXIT on engine release) and flushes through `UtubotFilmProgressSync.flushAsync` when `UtubotProgressSendPolicy` says it is due.
+- Pulls: the settings cycle and the films browse run the progress round after the states round (`UtubotFilmsLibrarySync.outcomeInApp`); the 5-minute gate reuses the existing scheduler.
+- Resume line: `Resumed from <device> at mm:ss` when the entry came from another TV (`UtubotFilmsProgress.resumedFrom`).
+- Assumption: the player's tickle is one minute, so PLAYING sends happen about once a minute, not every 20 s; the policy still caps them at 20 s.
+- Assumption: a removal's DELETE is queued like a PUT and retried on failure.
+- Tests: `UtubotProgressClientTest` (request shapes, 400 is a refusal, 500 is not, feed, delete), `UtubotFilmProgressSyncTest` (+ removal sends DELETE, retry after failure, resume label for another device, a title watched on another TV in Continue watching after one pull). Full `:common:testStutubotDebugUnitTest --tests '*utubot*'`: 1365 tests, 0 failures, 1 skipped. `:smarttubetv:compileStutubotDebugJavaWithJavac` passes.
+- Not verified on a device or against the server (the server half is not in this branch).
+
+## 2026-12-05 (UTB-801: watch progress shared between TVs, Stremio and the server, TV half step 1)
+
+- TV side only in this step: `UtubotFilmsProgress` gains `device`, `removed` entries, a pending queue and `merge`; `UtubotFilmProgressSync` (batches of 50, a 400 batch is dropped, paged feed from the stored seq) and `UtubotProgressSendPolicy` (playing at most every 20 s). No HTTP and no player wiring yet (step 2).
+- Tests: `UtubotFilmProgressSyncTest` (13: merge rules, pending and clearPending, removal, round, paging, refused batch, failed round, two TVs through one fake server, old-format parse, send policy). `UtubotFilmsProgressTest` and `UtubotFilmStatesTest` still pass.
+- Contract: "Watch progress (UTB-801)" in `ai/CONTRACT.md`. The backend half of this task is not in this branch.
+
 ## 2026-12-05 (UTB-822: Ask anyway sends the source voice; replay records the spoken text)
 
 - Bug: "Ask anyway" on an own-voice echo sent `source: "text"` (`askAnyway` passed `fromVoice=false`). It now sends a voice turn with `force: true`, and `turnCheck` skips the own-voice check when `force` is set, so the text is not ignored a second time.
