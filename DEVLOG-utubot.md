@@ -1,3 +1,10 @@
+## 2026-12-05 (TV: hide unused sidebar sections behind a More item, UTB-859)
+
+- The TV rail hides enabled sections not used for the setting's days (`ui.sidebarHideAfterDays`: Off, 7, 14, 30, 60; 14 by default; synced). Usage is per device in `utubot_sidebar_usage` (`UtubotSidebarUsageStore`), not synced. Search, Settings, the open section and the focused one are never hidden; at least three most recent sections stay visible.
+- A More item (last visible row, only while something is hidden) expands in place and turns into Less. Selecting it, Back, or leaving the rail toggles or collapses it (`BrowsePresenter.toggleSidebarExpansion`, `collapseSidebar`; `ModernBrowseFragment`).
+- Settings > Main UI > Sidebar: "Hide unused sidebar items" picks the days and "Show all items again (reset usage)" clears the usage.
+- Tests: `UtubotSidebarUsageTest`, `UtubotSidebarUsageStoreTest`, `MainUIDataTest.sidebarHideAfterDaysIsPersisted`, `SidebarServiceTest.defaultSidebarEntriesAreUnchanged`. Not yet: the 2 s dwell and 30 s start rule (usage counts on each focus the rail reports), emulator screenshots, the happy-path step for the rail.
+
 ## 2026-12-05 (phone: the injected file starts on a signal, the microphone is restored, no false passes, UTB-810)
 
 - `InjectedMic` delivers room noise (rms 8) until a debug PLAY, then the WAV from its first frame in real time, then noise. PLAY is the debug broadcast `dev.utubot.phone.debug.PLAY_INJECTED` (`PlayInjectedReceiver`, debug manifest only, ignored unless debuggable). The tap case sends it after the app shows "Listening. Tap to send."; the wake case sends it right before the wake phrase. Before, the file played during the script's sleeps and the tap started after it had ended.

@@ -645,6 +645,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             }
         }
 
+        protectedIds.add(MediaGroup.TYPE_SEARCH);
         protectedIds.add(MediaGroup.TYPE_SETTINGS);
         if (mCurrentSection != null) {
             protectedIds.add(mCurrentSection.getId());
