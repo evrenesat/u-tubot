@@ -1,3 +1,11 @@
+## 2026-12-05 (UTB-857: subtitle auto-sync checkpoint 3: window plan, audio windows, byte cap)
+
+- New `subsync_audio.py`: `plan_windows(duration_s, size_bytes, budget_bytes)` (4 windows at 10/35/60/85 % under an hour, 6 at 8/24/40/56/72/88 % from an hour, 90 s windows shrunk by the 2 GiB budget to 40..90 s) and `extract_window(url, window, channels=, target=)` (ffmpeg through the loopback proxy, `-ss` before `-i`, centre channel `pan=mono|c0=FC` for 6+ channels, plain downmix otherwise, 16 kHz mono WAV). Errors are classified (`AudioWindowError`, `from None`).
+- `FilmSeekProxy(max_bytes=None)`: opt-in byte cap. A spent cap stops the read and sets `reason` to `budget`; default none, so frame grabs are unchanged.
+- Tests: `tests/test_subsync_audio.py` (14). Synthetic MKVs from ffmpeg lavfi: 5.1 with the beep on the centre channel only, stereo, and 5.1 with a 0.5 s container audio offset; beeps found within 50 ms in each extracted window; plan table for 30 min, 2 h and 60 GB; cap and `read_range` cap; no address in an error or in `utubot` log records.
+- Not measured: bytes and seconds on a live stream (M0, owner only).
+- Not verified: `tests/test_shelf.py::test_another_users_pipeline_is_not_visible` failed once in the full run and passes alone and on main; not investigated further.
+
 ## 2026-12-05 (UTB-837: progress conflicts resolve by sequence, not by clock; replaces 542)
 
 - Fix (blocking review of 542): `film_progress.resolve` decides "a row written after the parking" by sequence (`current.seq != theirs.seq`, the parked snapshot's seq), not by `updated_ms` against `created_ms`. A fast TV clock no longer keeps its row over a parked `mine`; a slow TV's row saved after the parking is no longer overwritten.

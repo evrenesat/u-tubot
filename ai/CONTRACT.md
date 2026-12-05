@@ -1642,6 +1642,10 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
     `-protocol_whitelist http,tcp -format_whitelist mov,matroska,mpegts,avi`, so it can open nothing but the proxy. The JPEG is capped at
     `[screens] frame_max_bytes` (8 MiB). The frame is cached per film (its `film.id`, or the address when the id is missing, so a
     re-signed address of the same film shares it) and 5 s bucket. One frame is given up after `frame_total_timeout_s` (180 s).
+    Subtitle sync (checkpoint 3, `subsync_audio.py`): `FilmSeekProxy(max_bytes=...)` caps the film bytes one proxy may pass on; the
+    default is none (frames unchanged). When the cap is spent the proxy stops the read and records `reason` `budget`. `plan_windows`
+    gives the sample windows of a film (4 at 10/35/60/85 % under an hour, 6 at 8/24/40/56/72/88 % from an hour; 90 s shrunk by the
+    2 GiB budget to 40..90 s); `extract_window` cuts one into a 16 kHz mono WAV (centre channel for 6+ channels, else downmix).
     Every request the proxy makes to the film host carries browser headers (`User-Agent` as the research fetches, `Accept: */*`,
     `Accept-Language`) and the `Range` ffmpeg asked for; the TV's own headers and no cookie are never forwarded (`browser_headers.py`).
     When the origin's answer is not the expected one, the grab records one reason code on the frame error (`FrameUnavailable.reason`),
