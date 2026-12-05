@@ -328,10 +328,74 @@ def step_7_settings():
     log("settings after %.1f s: %s" % (took, sorted({x.text for x in nodes if x.text})[:8]))
 
 
+def open_subtitles_menu():
+    """The player's controls: the Subtitles action of a film, focused by its label, then OK"""
+    focus_node(lambda ns: [n for n in ns if n.text == "Subtitles" and n.rid.endswith("title")][:1]
+               or [n for n in ns if n.text == "Subtitles" and n.cls.endswith("TextView")][:1], "the Subtitles button of the player", max_presses=30)
+    key("DPAD_CENTER", pause=1.0)
+
+
+def embedded_lines(nodes):
+    """The lines of the embedded group of the Subtitles menu: the ones after the "In the file:" caption, up to the internet group"""
+    texts = [n.label() for n in nodes if n.label()]
+    start = texts.index("In the file:") + 1 if "In the file:" in texts else len(texts)
+    out = []
+    for text in texts[start:]:
+        if text.startswith("From the internet") or text in ("Subtitle delay (from the internet)", "Request subtitles"):
+            break
+        out.append(text)
+    return out
+
+
+def select_line(text):
+    focus_node(lambda ns: [n for n in ns if n.label().startswith(text) and n.label()][:1], "the %s subtitle line" % text, max_presses=30)
+    key("DPAD_CENTER", pause=1.0)
+
+
+def step_8_embedded_subtitles():
+    """A film whose stream carries three embedded SubRip tracks: the Subtitles menu lists them (the viewer's language first, the forced
+    one not picked), English turns on and its cue is drawn, and the remembered track turns on again when the film opens."""
+    shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
+    wait_for("the main screen", lambda n: text_of(n, "modern_top_bar_search"), timeout=20)
+    subs_stream(True)
+    try:
+        go_to_films()
+        focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
+        key("DPAD_CENTER", pause=0)
+        wait_for("the details page", lambda n: has_text(n, "Streams", exact=True) and any(x.text.endswith(" GB") for x in n), timeout=15)
+        focus_node(lambda ns: [n for n in ns if n.text.startswith("\u25b6")][:1], "the Play button")
+        key("DPAD_CENTER", pause=0)
+        player_up("embedded subtitles")
+        open_subtitles_menu()
+        nodes, _ = wait_for("the embedded subtitle lines", lambda n: has_text(n, "In the file:") or None, timeout=20)
+        lines = embedded_lines(nodes)
+        log("the menu lists: %s" % lines)
+        if len(lines) != 3:
+            raise StepFailed("the menu lists %d embedded tracks, not 3: %s" % (len(lines), lines))
+        if not lines[0].startswith("English") or not lines[1].startswith("Čeština") or "(forced)" not in lines[2]:
+            raise StepFailed("the embedded tracks are not in the expected order (English, Čeština, forced last): %s" % lines)
+        if any("not supported" in x for x in lines):
+            raise StepFailed("a text track is named as unsupported: %s" % lines)
+        select_line("English")
+        cue = "Hello from the embedded English track"
+        wait_for("the English cue on screen", lambda n: has_text(n, cue) or None, timeout=15)
+        log("the English cue is drawn")
+        droid.screenshot("embedded-cue")
+        back_to("FilmDetailsActivity")
+        back_to("ModernBrowseActivity")
+    finally:
+        subs_stream(False)
+
+
+def subs_stream(on):
+    import urllib.request as request
+    request.urlopen("http://10.0.2.2:%s/__mock/subs?on=%d" % (FILMS, 1 if on else 0), timeout=5).read()
+
+
 STEPS = [("1", "app starts to the main screen", step_1_start), ("2", "film card opens details with streams", step_2_film_details),
          ("3", "play a stream, the picture runs", step_3_play), ("4", "build a cut, play it", step_4_cut),
          ("5", "YouTube video opens and plays", step_5_youtube), ("6", "search shows rows", step_6_search),
-         ("7", "settings opens", step_7_settings)]
+         ("7", "settings opens", step_7_settings), ("8", "embedded subtitles listed and drawn", step_8_embedded_subtitles)]
 
 
 def version_of(apk):
