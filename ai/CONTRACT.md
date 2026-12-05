@@ -2203,7 +2203,8 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
   notification "Update ready, install not allowed" opens that page when tapped. Results (success, failure text, signature
   mismatch) show in the Settings row, never spoken.
 - Schedule: periodic check every 6 h (WorkManager; connected network, unmetered when "Only on Wi-Fi" is on) plus one check 60 s
-  after app start; "Check now" runs it at once. "Only on Wi-Fi" applies to every download path (periodic, first check, retry, "Check now",
+  after app start; "Check now" runs it at once and, when a newer build is found, downloads it and opens the installer prompt
+  (a manual install: it ignores the 30 s background rule, but never a voice turn). "Only on Wi-Fi" applies to every download path (periodic, first check, retry, "Check now",
   notification): with it on and no unmetered network, "Check now" first asks "Download over mobile data?" once.
 - Settings: "Update automatically" (default on), "Only on Wi-Fi" (default on). Automatic: download in the background; install only when
   the voice loop is idle (no recording, transcribing, asking, speaking or capturing), retry in 10 minutes otherwise, and never before the

@@ -173,7 +173,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
 
     /** "Check now": with "Only on Wi-Fi" on and no unmetered network, the Settings dialog asks first; [mobileOk] is that answer. */
     fun checkUpdates(wifiOnly: Boolean, mobileOk: Boolean = false) =
-        UpdateScheduler.checkNow(getApplication(), wifiOnly = wifiOnly && !mobileOk)
+        UpdateScheduler.checkNow(getApplication(), installNow = true, wifiOnly = wifiOnly && !mobileOk)
 
     fun installUpdate(wifiOnly: Boolean, mobileOk: Boolean = false) =
         UpdateScheduler.checkNow(getApplication(), installNow = true, wifiOnly = wifiOnly && !mobileOk)
