@@ -3,11 +3,15 @@
 #
 #   phone/scripts/voice-e2e.sh <serial> <wav> <expected-substring>   tap flow with one fixture (PASS/FAIL)
 #   phone/scripts/voice-e2e.sh <serial> --all                        every case, with the fixtures in $FIXTURES
+#   phone/scripts/voice-e2e.sh --self-test                           no phone: a fake adb proves the restore on every path
 #
 # The serial is always passed in; the script never touches another device. It needs a debug build (the Injected source, the
 # SET_MIC_SOURCE and PLAY_INJECTED receivers exist only there), adb, python3, and the app paired to a server. The token is read
-# from the app's own store with run-as and is never printed. The microphone source is restored on exit.
+# from the app's own store with run-as and is never printed. The microphone source is restored on every exit (success, failure,
+# Ctrl-C). ADB overrides the adb binary (the self-test uses a fake one).
 set -u
+
+ADB="${ADB:-adb}"
 
 PKG="dev.utubot.phone"
 RECEIVER="$PKG/dev.utubot.phone.debug.SetMicSourceReceiver"
@@ -21,29 +25,46 @@ SERIAL=""
 FAILED=0
 SKIPPED=()
 PREVIOUS_SOURCE=""
+RESTORED=0
 
 log() { printf '%s\n' "$*"; }
 fail() { FAILED=1; log "  FAIL: $*"; }
 ok() { log "  ok: $*"; }
 skip() { SKIPPED+=("$*"); log "  SKIP: $*"; }
-adb_s() { adb -s "$SERIAL" "$@"; }
+adb_s() { "$ADB" -s "$SERIAL" "$@"; }
 
-# shellcheck disable=SC2317  # the EXIT trap calls cleanup
-cleanup() {
-  local restore_failed=0
-  if [ -n "$PREVIOUS_SOURCE" ] && [ -n "$SERIAL" ]; then
-    if adb_s shell am broadcast -n "$RECEIVER" -a dev.utubot.phone.debug.SET_MIC_SOURCE --es source "$PREVIOUS_SOURCE" >"$WORK/restore.txt" 2>&1 &&
-      grep -q "Broadcast completed" "$WORK/restore.txt"; then
+# Restores the microphone source recorded before Injected was selected, once, and reads it back. Returns 1 (with a loud warning)
+# when the phone does not read the previous source. Runs from the EXIT trap, so it covers every path.
+# shellcheck disable=SC2317  # called from the trap in finish
+restore_source() {
+  local now
+  [ "$RESTORED" -eq 0 ] || return 0
+  [ -n "$PREVIOUS_SOURCE" ] && [ -n "$SERIAL" ] || return 0
+  RESTORED=1
+  if adb_s shell am broadcast -n "$RECEIVER" -a dev.utubot.phone.debug.SET_MIC_SOURCE --es source "$PREVIOUS_SOURCE" >"$WORK/restore.txt" 2>&1 &&
+    grep -q "Broadcast completed" "$WORK/restore.txt"; then
+    now="$(stored_voice_setting mic_source 2>/dev/null)"
+    if [ "$now" = "$PREVIOUS_SOURCE" ]; then
       log "microphone source restored to $PREVIOUS_SOURCE"
-    else
-      restore_failed=1
-      log "  FAIL: could not restore the microphone source to $PREVIOUS_SOURCE"
+      return 0
     fi
+    log "WARNING: the microphone source reads back as '${now:-none}', not '$PREVIOUS_SOURCE'" >&2
   fi
-  rm -rf "$WORK"
-  [ "$restore_failed" -eq 0 ] || exit 1
+  log "WARNING: THE MICROPHONE IS NOT RESTORED: set the phone's microphone source back to '$PREVIOUS_SOURCE' by hand" >&2
+  return 1
 }
-trap cleanup EXIT
+
+# The one EXIT path: restores the source, removes the work dir and exits with the status (non-zero when the restore failed).
+# shellcheck disable=SC2317  # called from the trap
+finish() {
+  local rc="$1"
+  restore_source || rc=1
+  rm -rf "$WORK"
+  exit "$rc"
+}
+trap 'finish $?' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 usage() {
   log "usage: $0 <serial> <wav> <expected-substring>"
@@ -133,10 +154,12 @@ for num, entry in fields(data):
 PY
 }
 
-# Stores the Injected source and remembers the one to restore on exit (VoiceRecognition when none is stored).
+# Stores the Injected source. The source to restore is read once, before the first Injected (VoiceRecognition when none is stored).
 select_injected() {
-  PREVIOUS_SOURCE="$(stored_voice_setting mic_source 2>/dev/null)"
-  [ -n "$PREVIOUS_SOURCE" ] || PREVIOUS_SOURCE="VoiceRecognition"
+  if [ -z "$PREVIOUS_SOURCE" ]; then
+    PREVIOUS_SOURCE="$(stored_voice_setting mic_source 2>/dev/null)"
+    [ -n "$PREVIOUS_SOURCE" ] || PREVIOUS_SOURCE="VoiceRecognition"
+  fi
   adb_s shell am broadcast -n "$RECEIVER" -a dev.utubot.phone.debug.SET_MIC_SOURCE --es source Injected >"$WORK/bcast.txt" 2>&1
   if grep -q "Broadcast completed" "$WORK/bcast.txt"; then
     ok "microphone source set to Injected (was $PREVIOUS_SOURCE, restored on exit)"
@@ -433,7 +456,123 @@ run_all() {
   return $rc
 }
 
+# Proves the restore on every path with a fake adb (ADB): a fake phone whose microphone source lives in a file. Checks: --all with
+# failing cases exits non-zero, runs the later cases and restores the source once (to the one read before the first Injected);
+# a success restores it; a restore the phone does not confirm warns loudly and exits non-zero. No device is touched.
+self_test() {
+  local dir fixtures fake state rc out pass=0 total=0
+  dir="$WORK/selftest"
+  fixtures="$dir/fixtures"
+  mkdir -p "$fixtures" || return 1
+  make_silence "$fixtures/speech-capital-quiet.wav" 1 || return 1
+  make_silence "$fixtures/room-noise.wav" 1 || return 1
+  fake="$dir/fake-adb.sh"
+  cat >"$fake" <<'FAKE'
+#!/usr/bin/env bash
+# Fake adb for the self-test. Phone paths (/sdcard, /data/local/tmp) live under $FAKE_STATE/fs, the app's files under $FAKE_STATE/app.
+# The microphone source is kept in $FAKE_STATE/mic and the broadcasts are logged to $FAKE_STATE/calls.
+state="$FAKE_STATE"
+mkdir -p "$state/fs/sdcard" "$state/fs/data/local/tmp" "$state/app"
+[ "$1" = "-s" ] && shift 2
+cmd="$1"
+shift
+rebase() {
+  local p="$1"
+  p="${p//\/sdcard\//$state/fs/sdcard/}"
+  p="${p//\/data\/local\/tmp\//$state/fs/data/local/tmp/}"
+  printf '%s' "$p"
+}
+case "$cmd" in
+  push)
+    mkdir -p "$(dirname "$(rebase "$2")")"
+    cp "$1" "$(rebase "$2")"
+    ;;
+  exec-out)
+    case "$*" in
+      *utubot_voice*)
+        python3 -c '
+import sys
+def varint(n):
+    out = b""
+    while True:
+        b = n & 0x7f
+        n >>= 7
+        if n:
+            out += bytes([b | 0x80])
+        else:
+            return out + bytes([b])
+def ld(num, b):
+    return varint((num << 3) | 2) + varint(len(b)) + b
+entry = ld(1, b"mic_source") + ld(2, ld(5, sys.argv[1].encode()))
+sys.stdout.buffer.write(ld(1, entry))
+' "$(cat "$state/mic")"
+        ;;
+      *utubot_phone*) ;;
+      *) cat "$(rebase "$(printf '%s' "$*" | sed 's/.*\(\/sdcard\/[^ ]*\).*/\1/')")" 2>/dev/null ;;
+    esac
+    ;;
+  shell)
+    line="$*"
+    case "$line" in
+      *"am broadcast"*SET_MIC_SOURCE*)
+        src="${line##*--es source }"
+        src="${src%% *}"
+        echo "SET $src" >>"$state/calls"
+        if [ "${FAKE_STUCK:-0}" != 1 ] || [ "$src" = Injected ]; then printf '%s' "$src" >"$state/mic"; fi
+        echo "Broadcast completed"
+        ;;
+      "am broadcast"*) echo "Broadcast completed" ;;
+      "run-as "*)
+        rest="${line#run-as * }"
+        (cd "$state/app" && eval "$(rebase "$rest")") 2>/dev/null
+        ;;
+      rm\ *|mkdir\ *|wc\ *) eval "$(rebase "$line")" 2>/dev/null ;;
+      *) ;;
+    esac
+    ;;
+esac
+exit 0
+FAKE
+  chmod +x "$fake"
+
+  check() {
+    total=$((total + 1))
+    if [ "$2" -eq 0 ]; then pass=$((pass + 1)); ok "$1"; else fail "$1"; fi
+  }
+
+  state="$dir/all"
+  mkdir -p "$state" && printf 'Camcorder' >"$state/mic"
+  out="$(ADB="$fake" FAKE_STATE="$state" FIXTURES="$fixtures" bash "$0" selftest-serial --all 2>&1)"
+  rc=$?
+  [ "$rc" -ne 0 ]; check "--all with failing cases exits non-zero (rc $rc)" $?
+  printf '%s' "$out" | grep -q "case room-noise"; check "--all still ran the cases after the first failed" $?
+  [ "$(grep -c "^SET Camcorder$" "$state/calls")" -eq 1 ]; check "the source was restored once, to the one read before Injected" $?
+  [ "$(tail -1 "$state/calls")" = "SET Camcorder" ]; check "the restore is the last change of the source" $?
+  [ "$(cat "$state/mic")" = Camcorder ]; check "the phone reads the previous source after --all" $?
+
+  state="$dir/success"
+  mkdir -p "$state" && printf 'Camcorder' >"$state/mic"
+  ADB="$fake" FAKE_STATE="$state" bash -c 'source "$1"; SERIAL=selftest-serial; select_injected && finish 0' _ "$0" >/dev/null 2>&1
+  rc=$?
+  [ "$rc" -eq 0 ]; check "a success exits zero (rc $rc)" $?
+  [ "$(cat "$state/mic")" = Camcorder ] && [ "$(grep -c "^SET Camcorder$" "$state/calls")" -eq 1 ]; check "a success restores the previous source" $?
+
+  state="$dir/stuck"
+  mkdir -p "$state" && printf 'Camcorder' >"$state/mic"
+  out="$(FAKE_STUCK=1 ADB="$fake" FAKE_STATE="$state" bash -c 'source "$1"; SERIAL=selftest-serial; select_injected && finish 0' _ "$0" 2>&1)"
+  rc=$?
+  [ "$rc" -ne 0 ]; check "an unconfirmed restore exits non-zero (rc $rc)" $?
+  printf '%s' "$out" | grep -q "THE MICROPHONE IS NOT RESTORED"; check "an unconfirmed restore prints the loud warning" $?
+
+  log "self-test: $pass of $total checks passed"
+  [ "$pass" -eq "$total" ]
+}
+
 main() {
+  if [ "${1:-}" = "--self-test" ]; then
+    self_test
+    exit $?
+  fi
   [ $# -ge 2 ] || usage
   SERIAL="$1"
   if [ "$2" = "--all" ]; then
@@ -450,4 +589,4 @@ main() {
   exit 1
 }
 
-main "$@"
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi
