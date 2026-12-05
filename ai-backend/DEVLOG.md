@@ -1,3 +1,9 @@
+## 2026-12-05 (UTB-884: in-place fix of PR 558 review; judge-unclear reason wording)
+
+- Reviewer finding: the page showed `Heard "..." and ignored it (not a question)` for a judge-held text, repeating the owner's complaint.
+- `judge-unclear` now reads `didn't sound like a finished question`; `short` keeps `not a question`. Changed in `phone/logic.js`, `tests/js/ignored.test.mjs` and `ai/CONTRACT.md`.
+- Not verified against a live server or the phone.
+
 ## 2026-12-05 (UTB-866: the intent gate clears real questions by rule; the judge holds only short unclear texts)
 
 - Owner report: a real spoken question was held as "not a question" by the fast-tier judge (`judge-unclear` on texts of 4 to 12 words).

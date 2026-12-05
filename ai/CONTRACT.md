@@ -1827,7 +1827,7 @@ All routes take a user token or browser session (a state-changing call from a se
 - Blank questions: `POST /v1/me/research` with a blank or whitespace `question` answers `400 {"error":"no question"}` (no task, no gate, no
   model call) unless the body has `default_question: true`. Only the page's "What am I seeing?" chip sends that flag.
 - Ignored input is never silent. The page shows its notice for `NOTICE_MS` (6 s): `Heard "<text>" and ignored it (<reason>)`. Reasons, from the
-  gate's reason codes (`held` replies from PR 495 reuse them): `filler` and `judge-unclear`/`short` map to `sounds like background noise` and
+  gate's reason codes (`held` replies from PR 495 reuse them): `filler` maps to `sounds like background noise`, `judge-unclear` to `didn't sound like a finished question`, and `short` to
   `not a question`; `empty` and `wake` map to `empty`; a voice echo of the page's own answer is `my own voice`. A voice turn is an echo only when it has at
   least 3 words, at least 80% of them appear in order (whole words) in the spoken text, and that speech started within the last 120 s. Only
   audio that actually started playing counts (phone answer, the "Listen to the answer" replay, or watch-along remark; a silent answer records nothing). An echo keeps the
