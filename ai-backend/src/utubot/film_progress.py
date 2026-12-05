@@ -433,14 +433,15 @@ class FilmProgress:
             mine = json.loads(conflict["mine_json"])
             theirs = json.loads(conflict["theirs_json"])
             candidates = [mine, theirs] + ([_row_dict(current)] if current is not None else [])
-            newer = current is not None and current["updated_ms"] > conflict["created_ms"]
+            newer = current is not None and current["seq"] != theirs["seq"]
+            dated = now_ms if current is None else max(now_ms, current["updated_ms"] + 1)
 
             if choice == FURTHEST:
                 winner = max(candidates, key=lambda side: side["position_ms"])
-                self._write(conn, user, _from_side(winner, now_ms), removed=False)
+                self._write(conn, user, _from_side(winner, dated), removed=False)
             elif not newer:
                 side = mine if choice == MINE else theirs
-                self._write(conn, user, _from_side(side, now_ms), removed=False)
+                self._write(conn, user, _from_side(side, dated), removed=False)
 
             conn.execute(
                 "UPDATE film_progress_conflicts SET resolved_ms=?, resolution=? WHERE user=? AND id=?",

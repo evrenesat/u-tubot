@@ -232,6 +232,100 @@ class TestNewerRow:
         assert row(store)["position_ms"] == 50 * MIN
 
 
+class TestClockSkew:
+    """Dates come from TV clocks; the decision whether a row was written after the parking is by sequence."""
+
+    T = 1_800_000_000_000
+
+    def park_fast(self, store):
+        """TV A is 2 min fast and saves 10 min; TV B (base T-10 min) writes 100 s at T+1 min and is parked."""
+        write(
+            store, raw(position_ms=10 * MIN, updated_ms=self.T + 2 * MIN, device="tv-a"), now=self.T
+        )
+        return write(
+            store,
+            raw(
+                position_ms=100_000,
+                updated_ms=self.T + MIN,
+                device="tv-b",
+                base_updated_ms=self.T - 10 * MIN,
+            ),
+            now=self.T + MIN,
+        )
+
+    def park_slow(self, store):
+        """TV A saves 30 min at T+1 min; TV B (base T-10 min) writes 50 min at T+4 min and is parked; then slow TV A saves 10:40 dated T+3 min, after the parking."""
+        write(
+            store,
+            raw(position_ms=30 * MIN, updated_ms=self.T + MIN, device="tv-a"),
+            now=self.T + MIN,
+        )
+        write(
+            store,
+            raw(
+                position_ms=50 * MIN,
+                updated_ms=self.T + 4 * MIN,
+                device="tv-b",
+                base_updated_ms=self.T - 10 * MIN,
+            ),
+            now=self.T + 4 * MIN,
+        )
+        write(
+            store,
+            raw(position_ms=640_000, updated_ms=self.T + 3 * MIN, device="tv-a"),
+            now=self.T + 5 * MIN,
+        )
+
+    def test_fast_clock_mine_keeps_the_parked_write(self, store):
+        assert len(self.park_fast(store)["conflicts"]) == 1
+        store.resolve("u", FILM, "mine", self.T + MIN + 1000)
+        stored = row(store)
+        assert (stored["position_ms"], stored["device"]) == (100_000, "resolved")
+        assert conflict(store)["resolution"] == "mine"
+
+    def test_fast_clock_theirs_keeps_the_stored_side(self, store):
+        self.park_fast(store)
+        store.resolve("u", FILM, "theirs", self.T + MIN + 1000)
+        assert row(store)["position_ms"] == 10 * MIN
+        assert conflict(store)["resolution"] == "theirs"
+
+    def test_fast_clock_furthest_takes_the_larger(self, store):
+        self.park_fast(store)
+        store.resolve("u", FILM, "furthest", self.T + MIN + 1000)
+        assert row(store)["position_ms"] == 10 * MIN and row(store)["device"] == "resolved"
+
+    def test_slow_clock_mine_overwrites_nothing_newer(self, store):
+        self.park_slow(store)
+        assert [i["id"] for i in store.conflicts("u")] == [FILM]
+        store.resolve("u", FILM, "mine", self.T + 6 * MIN)
+        stored = row(store)
+        assert (stored["position_ms"], stored["device"]) == (640_000, "tv-a")
+        assert conflict(store)["resolution"] == "kept"
+
+    def test_slow_clock_theirs_overwrites_nothing_newer(self, store):
+        self.park_slow(store)
+        store.resolve("u", FILM, "theirs", self.T + 6 * MIN)
+        assert row(store)["position_ms"] == 640_000
+        assert conflict(store)["resolution"] == "kept"
+
+    def test_slow_clock_furthest_takes_the_larger_of_all_three(self, store):
+        self.park_slow(store)
+        store.resolve("u", FILM, "furthest", self.T + 6 * MIN)
+        assert row(store)["position_ms"] == 50 * MIN and row(store)["device"] == "resolved"
+
+    def test_a_replay_of_an_older_write_after_a_resolve_is_ignored(self, store):
+        self.park_fast(store)
+        store.resolve("u", FILM, "mine", self.T + MIN + 1000)
+        assert row(store)["updated_ms"] == self.T + 2 * MIN + 1
+        replay = write(
+            store,
+            raw(position_ms=15 * MIN, updated_ms=self.T + 2 * MIN, device="tv-a"),
+            now=self.T + 7 * MIN,
+        )
+        assert (replay["stored"], replay["ignored"]) == (0, 1)
+        assert row(store)["position_ms"] == 100_000 and row(store)["device"] == "resolved"
+
+
 class TestIsolation:
     def test_another_user_cannot_resolve_or_see_the_conflict(self, store):
         Setup.park(store)
