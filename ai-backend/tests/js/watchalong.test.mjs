@@ -541,3 +541,21 @@ test("watch-along speech is recorded as the page's own voice when the phone says
   delete globalThis.window.UtubotNative;
   globalThis.fetch = base;
 });
+
+test("a film without captions shows its title and its sentence once on the phone card", async () => {
+  const LINE = "Listening to the video: no transcript";
+  const film = {
+    ...SESSION,
+    video: { id: "f1a2b3c4d5", title: "Farscape S04E13", position_s: 61 },
+    heard: { state: "none", text: LINE, line: LINE, reason: "no_transcript", heard_until_s: null },
+    note: LINE,
+  };
+  fakeServer({ session: film });
+  const { view } = mountView();
+  await view.enter();
+  const shown = byTag(view.root, "SPAN").concat(byTag(view.root, "P")).map(text);
+  assert.equal(shown.filter((t) => t === LINE).length, 1);
+  assert.equal(shown.filter((t) => t.includes("Farscape S04E13") && !t.startsWith("Following")).length, 0);
+  assert.equal(shown.filter((t) => t.startsWith("Following: Farscape S04E13")).length, 1);
+  view.leave();
+});
