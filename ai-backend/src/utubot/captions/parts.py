@@ -62,14 +62,17 @@ class PartStore:
         return {float(row["start"]) for row in rows}
 
     def put(self, video_id: str, span: Span, result: ASRResult, job_id: str | None) -> None:
-        """Keep one finished piece; `result` times are relative to the piece and are moved onto the video."""
+        """Keep one finished piece; `result` times are relative to the piece and are moved onto the video.
+
+        A piece without speech is kept too (`speechless`, no lines), so the job moves on past music or silence.
+        """
         lines = [
             [round(seg.start + span.start, 2), round(seg.end + span.start, 2), seg.text]
             for seg in result.segments
         ]
         self.db.execute(
             "INSERT OR REPLACE INTO transcript_parts"
-            "(video_id,start,end,lang,engine,model,segments,job_id) VALUES(?,?,?,?,?,?,?,?)",
+            "(video_id,start,end,lang,engine,model,segments,job_id,speechless) VALUES(?,?,?,?,?,?,?,?,?)",
             [
                 video_id,
                 round(span.start, 3),
@@ -79,12 +82,13 @@ class PartStore:
                 result.model,
                 json.dumps(lines),
                 job_id,
+                0 if lines else 1,
             ],
         )
 
     def rows(self, video_id: str) -> list[dict[str, Any]]:
         found = self.db.all(
-            "SELECT start,end,lang,engine,model FROM transcript_parts WHERE video_id=? ORDER BY start",
+            "SELECT start,end,lang,engine,model,speechless FROM transcript_parts WHERE video_id=? ORDER BY start",
             [video_id],
         )
         return [dict(row) for row in found]

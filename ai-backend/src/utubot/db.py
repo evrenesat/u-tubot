@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS transcript_requests(
   next_at REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS transcript_parts(
   video_id TEXT NOT NULL, start REAL NOT NULL, end REAL NOT NULL, lang TEXT, engine TEXT, model TEXT,
-  segments TEXT NOT NULL, job_id TEXT, PRIMARY KEY(video_id, start));
+  segments TEXT NOT NULL, job_id TEXT, speechless INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(video_id, start));
 CREATE TABLE IF NOT EXISTS no_captions(
   video_id TEXT PRIMARY KEY, checked_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS video_holds(
@@ -373,6 +373,7 @@ TRANSCRIPT_COLUMNS = {
 }
 CAPTION_COLUMNS = {"job_id": "TEXT", "timing_version": "INTEGER", "timing": "TEXT"}
 ARCHIVE_COLUMNS = {"last_used_at": "REAL"}
+PART_COLUMNS = {"speechless": "INTEGER NOT NULL DEFAULT 0"}
 TRANSCRIPT_REQUEST_COLUMNS = {"attempts": "INTEGER NOT NULL DEFAULT 0"}
 FILM_PREFS_COLUMNS = {
     "subtitle_json": "TEXT NOT NULL DEFAULT ''",
@@ -469,6 +470,7 @@ class Database:
         self._add_missing_columns("captions", CAPTION_COLUMNS)
         self._add_missing_columns("media_archive", ARCHIVE_COLUMNS)
         self._add_missing_columns("transcript_requests", TRANSCRIPT_REQUEST_COLUMNS)
+        self._add_missing_columns("transcript_parts", PART_COLUMNS)
         self._add_missing_columns("film_prefs", FILM_PREFS_COLUMNS)
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
         self._add_missing_columns("personas", PERSONA_COLUMNS)

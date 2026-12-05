@@ -564,6 +564,7 @@ class CaptionPipeline:
         priority: int = BACKGROUND,
         want_words: bool = True,
         optional_asr: bool = False,
+        silence_ok: bool = False,
         klass: str = NORMAL,
         yield_check: Callable[[], Awaitable[None]] | None = None,
     ) -> tuple[ASRResult, Path]:
@@ -592,7 +593,7 @@ class CaptionPipeline:
                     reused_from_job=cached.get("job"),
                     saved_s=round(saved_s, 1) if saved_s else None,
                 )
-            self._require_speech(result, want_words, optional_asr)
+            self._require_speech(result, want_words, optional_asr, silence_ok)
             progress(0.85)
             return result, wav
         if self.cfg.captions.separation != "off":
@@ -635,6 +636,7 @@ class CaptionPipeline:
             priority=priority,
             want_words=want_words,
             optional_asr=optional_asr,
+            silence_ok=silence_ok,
             audio_sha=audio_sha,
             separation=c.separation,
             klass=klass,
@@ -654,6 +656,7 @@ class CaptionPipeline:
         optional_asr: bool,
         audio_sha: str,
         separation: str,
+        silence_ok: bool = False,
         klass: str = NORMAL,
         yield_check: Callable[[], Awaitable[None]] | None = None,
     ) -> ASRResult:
@@ -670,7 +673,7 @@ class CaptionPipeline:
                     reused_from_job=cached.get("job"),
                     saved_s=round(saved_s, 1) if saved_s else None,
                 )
-            self._require_speech(result, want_words, optional_asr)
+            self._require_speech(result, want_words, optional_asr, silence_ok)
             return result
         try:
             with events.stage(events.ASR, requested_language=requested) as st:
@@ -705,7 +708,7 @@ class CaptionPipeline:
                 message="No speech engine could transcribe the audio; the caption text is kept as it is.",
             )
             return ASRResult(words=[], language=None, segments=[], engine=None, model=None)
-        self._require_speech(result, want_words, optional_asr)
+        self._require_speech(result, want_words, optional_asr, silence_ok)
         return result
 
     def _expected_language(self, video_id: str, requested: str | None) -> str | None:
@@ -785,15 +788,19 @@ class CaptionPipeline:
             return None
         return estimate(audio_s, requested, priority)
 
-    def _require_speech(self, result: ASRResult, want_words: bool, optional_asr: bool) -> None:
+    def _require_speech(
+        self, result: ASRResult, want_words: bool, optional_asr: bool, silence_ok: bool = False
+    ) -> None:
         """The audio path needs recognised speech; the captions-improvement path does not.
 
         A video whose audio carries no recognisable speech (music) still has usable captions to
-        improve, so with `optional_asr` the empty answer only warns.
+        improve, so with `optional_asr` the empty answer only warns. A speech-to-text piece of a long
+        video (`silence_ok`) is the same: a piece without speech is a finished piece. An engine error
+        is not an empty answer and still fails the piece.
         """
         if not self._asr_empty(result, want_words):
             return
-        if not optional_asr:
+        if not (optional_asr or silence_ok):
             raise PipelineError("ASR returned no words")
         events.emit(
             events.ASR,
@@ -966,6 +973,7 @@ class CaptionPipeline:
                     priority=priority,
                     want_words=False,
                     optional_asr=False,
+                    silence_ok=True,
                     audio_sha=f"{audio_sha}:{round(span.start, 3)}",
                     separation=c.separation,
                     klass=klass,

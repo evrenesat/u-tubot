@@ -203,3 +203,86 @@ def test_set_focus_moves_the_queued_transcript_job_and_nothing_else(env_jobs):
     assert jobs.set_focus(VID, 1500.0) is True
     assert jobs.db.one("SELECT focus_s FROM jobs WHERE id=?", [job["id"]])["focus_s"] == 1500.0
     assert jobs.set_focus("otherotherot", 10.0) is False
+
+
+class _Engine:
+    """A speech engine for the pieces: `silent` pieces hear no speech, `broken` pieces raise."""
+
+    def __init__(self, silent=(), broken=()):
+        from utubot.captions.asr import ASRError
+
+        self.silent = set(silent)
+        self.broken = set(broken)
+        self.error = ASRError
+        self.asked: list[float] = []
+
+    async def transcribe(self, wav, requested, progress, **kw):
+        start = float(wav.stem.removeprefix("part")) * 600.0
+        self.asked.append(start)
+        if start in self.broken:
+            raise self.error("engine down")
+        if start in self.silent:
+            return ASRResult(words=[], language=None, segments=[], engine="mac", model="m")
+        return _result([(1.0, 2.0, f"piece {int(start)}")])
+
+    def estimate_s(self, *args):
+        return None
+
+
+def _real_pipeline(cfg, engine, parts: PartStore):
+    from unittest import mock
+
+    from utubot.captions.pipeline import CaptionPipeline
+
+    pipeline = CaptionPipeline(cfg, parts.db, asr=engine)
+    pipeline._audio = _audio
+    return pipeline, mock
+
+
+async def _audio(video_id, requested, work, progress, *, priority, klass):
+    return work / "audio.wav", "sha", 1800.0
+
+
+async def _run_real(cfg, parts, engine):
+    from unittest import mock
+
+    pipeline, mock = _real_pipeline(cfg, engine, parts)
+
+    async def fake_thread_to_end(fn, wav, span, piece):
+        piece.write_bytes(b"x")
+        return piece
+
+    with mock.patch("utubot.captions.pipeline.thread_to_end", fake_thread_to_end):
+        await pipeline.transcribe_parts(VID, lambda f: None, focus=lambda: None, parts=parts)
+
+
+async def test_a_piece_without_speech_is_stored_as_done_and_the_job_goes_on(piece_cfg, tmp_path):
+    parts = PartStore(Database(tmp_path / "t.sqlite"))
+    engine = _Engine(silent={600.0})
+    await _run_real(piece_cfg, parts, engine)
+    assert engine.asked == [0.0, 600.0, 1200.0]
+    assert parts.coverage(VID).intervals == ((0.0, 1800.0),)
+    marks = {
+        row["start"]: row["speechless"]
+        for row in parts.db.all("SELECT start, speechless FROM transcript_parts")
+    }
+    assert marks == {0.0: 0, 600.0: 1, 1200.0: 0}
+    assert [text for _, _, text in parts.lines(VID)] == ["piece 0", "piece 1200"]
+
+
+async def test_an_engine_error_in_the_middle_still_fails_the_piece(piece_cfg, tmp_path):
+    from utubot.captions.asr import ASRError
+
+    parts = PartStore(Database(tmp_path / "t.sqlite"))
+    engine = _Engine(broken={600.0})
+    with pytest.raises(ASRError):
+        await _run_real(piece_cfg, parts, engine)
+    assert parts.coverage(VID).intervals == ((0.0, 600.0),)
+
+
+def test_a_silent_piece_is_stored_with_no_lines_and_marked(tmp_path):
+    parts = PartStore(Database(tmp_path / "t.sqlite"))
+    parts.put(VID, Span(1, 600.0, 1200.0), _result([]), None)
+    assert parts.lines(VID) == []
+    assert parts.coverage(VID).intervals == ((600.0, 1200.0),)
+    assert parts.rows(VID)[0]["speechless"] == 1
