@@ -1,3 +1,9 @@
+## 2026-12-05 (UTB-801: watch progress shared between TVs, Stremio and the server, TV half step 1)
+
+- TV side only in this step: `UtubotFilmsProgress` gains `device`, `removed` entries, a pending queue and `merge`; `UtubotFilmProgressSync` (batches of 50, a 400 batch is dropped, paged feed from the stored seq) and `UtubotProgressSendPolicy` (playing at most every 20 s). No HTTP and no player wiring yet (step 2).
+- Tests: `UtubotFilmProgressSyncTest` (13: merge rules, pending and clearPending, removal, round, paging, refused batch, failed round, two TVs through one fake server, old-format parse, send policy). `UtubotFilmsProgressTest` and `UtubotFilmStatesTest` still pass.
+- Contract: "Watch progress (UTB-801)" in `ai/CONTRACT.md`. The backend half of this task is not in this branch.
+
 ## 2026-12-04 (UTB-784: details path plays the remembered stream)
 
 - The TV's Play on a series' details page plays the stored signature's match when it is available (`UtubotStreamPrefs.preferred`), else the ranked first; the "Using your usual stream" line shows only when the remembered stream is the one that plays (`UtubotStreamPrefs.remembered`).
