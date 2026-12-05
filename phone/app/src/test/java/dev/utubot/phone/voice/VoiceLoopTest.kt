@@ -142,6 +142,51 @@ class VoiceLoopTest {
     }
 
     @Test
+    fun aRefusedTapDuringPlaybackRecoversAfterThePauseEnds() = runTest {
+        val wake = FakeWake()
+        val errors = mutableListOf<String>()
+        val loop = VoiceLoop(
+            this, FakeApi(), wake, FakeSpeaker(), FakeCue(), { 15 }, null, { error("unexpected $it") }, { errors += it },
+            isPaused = { VoiceHub.paused.value }, pausedText = { VoiceHub.pausedText() },
+        )
+        loop.start()
+        VoiceHub.pause(PAUSE_REASON_PAGE)
+        loop.pause()
+        loop.playbackStarted()
+        loop.playbackEnded()
+        loop.tap()
+        assertEquals("the refused tap is told why", 1, errors.size)
+        assertEquals("a refused tap leaves Idle, not Speaking", VoiceState.Idle, loop.state.value.state)
+        VoiceHub.resume(PAUSE_REASON_PAGE)
+        loop.resume()
+        assertEquals(VoiceState.Listening, loop.state.value.state)
+        assertFalse("the barge-in threshold is back to normal", wake.bargeOn)
+        loop.onFrame(LOUD)
+        assertEquals("the wake word is scored again", 1, wake.detected)
+        loop.stop()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun aRefusedTapWhileTheAppStillPlaysKeepsSpeaking() = runTest {
+        val wake = FakeWake()
+        val loop = VoiceLoop(
+            this, FakeApi(), wake, FakeSpeaker(), FakeCue(), { 15 }, null, { error("unexpected $it") }, { },
+            isPaused = { true }, pausedText = { "paused" },
+        )
+        loop.start()
+        loop.playbackStarted()
+        loop.pause()
+        loop.tap()
+        assertEquals(VoiceState.Idle, loop.state.value.state)
+        loop.playbackStarted()
+        loop.resume()
+        assertEquals(VoiceState.Speaking, loop.state.value.state)
+        loop.stop()
+        advanceUntilIdle()
+    }
+
+    @Test
     fun aRecordingIsNeverStartedWhileTheMicrophoneIsGivenUpByAnyPause() = runTest {
         val errors = mutableListOf<String>()
         val loop = VoiceLoop(this, FakeApi(), FakeWake(), FakeSpeaker(), FakeCue(), { 15 }, null, { error("unexpected $it") }, { errors += it }, isPaused = { true })

@@ -158,7 +158,7 @@ class VoiceLoop(
     private fun rest() {
         val next = when {
             appPlaying -> VoiceState.Speaking
-            wake != null -> VoiceState.Listening
+            wake != null && !paused -> VoiceState.Listening
             else -> VoiceState.Idle
         }
         if (next == VoiceState.Listening) {
@@ -382,6 +382,7 @@ class VoiceLoop(
             pendingWake = null
             promptAfterStop = false
             onError(pausedText())
+            if (status.value.state == VoiceState.Speaking && !appPlaying) set(VoiceState.Idle)
             return
         }
         job?.cancel()

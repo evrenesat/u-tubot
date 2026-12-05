@@ -51,7 +51,10 @@ class SilenceWatch(private val windowMs: Long = SILENCE_WINDOW_MS) {
     fun frame(allZero: Boolean, now: Long): SilenceEvent {
         val previous = lastFrame
         lastFrame = now
-        if (previous != NOT_SET && now - previous > SILENCE_GAP_MS) zeroSince = NOT_SET
+        if (previous != NOT_SET && now - previous > SILENCE_GAP_MS) {
+            zeroSince = NOT_SET
+            signalSince = NOT_SET
+        }
         if (!allZero) {
             zeroSince = NOT_SET
             if (signalSince == NOT_SET) signalSince = now

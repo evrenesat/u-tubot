@@ -245,12 +245,15 @@ class VoiceService : Service() {
                 val captureEnded = isCapture(previous) && !isCapture(status.state)
                 machine.loop(capturing = status.state == VoiceState.Recording, reason = status.state.name.lowercase())
                 previous = status.state
-                when {
-                    !captureEnded -> Unit
-                    VoiceHub.paused.value -> Unit
-                    stopWhenIdle || !settings.wakeWordEnabled -> shutdown()
-                    reopenWhenIdle -> reopen()
-                }
+                if (captureEnded) settleIdle()
+            }
+        }
+        session {
+            var previous = VoiceHub.pausesHeld.value
+            VoiceHub.pausesHeld.collect { held ->
+                if (held == previous) return@collect
+                previous = held
+                settleIdle()
             }
         }
         session { voice.level.collect { VoiceHub.setLevel(it) } }
@@ -306,7 +309,7 @@ class VoiceService : Service() {
                 Log.i(LOG_TAG, "mic retry ok")
                 VoiceHub.silentChanged(false, "retry ok")
                 VoiceHub.fail(null)
-                if (!settings.wakeWordEnabled && !captureRunning()) scope.launch { shutdown() }
+                scope.launch { settleIdle() }
             }
         }
     }
@@ -417,6 +420,24 @@ class VoiceService : Service() {
         }
     }
 
+    /** Decides by [idleAction] whether the service stays up, shuts down or reopens the wake word, now that no capture runs. */
+    private fun settleIdle() {
+        when (
+            idleAction(
+                captureRunning = captureRunning(),
+                wakeEnabled = settings.wakeWordEnabled,
+                stopWhenIdle = stopWhenIdle,
+                reopenWhenIdle = reopenWhenIdle,
+                silenced = VoiceHub.silenced(),
+                otherPauses = VoiceHub.pausesHeld.value - PAUSE_REASON_SILENT,
+            )
+        ) {
+            IdleAction.Stay -> Unit
+            IdleAction.Shutdown -> shutdown()
+            IdleAction.Reopen -> reopen()
+        }
+    }
+
     /** A running service whose loop is not listening for the wake word (a tap started it, wake was off) reopens it; a capture defers that. */
     private fun wakeOn() {
         scope.launch {
@@ -521,12 +542,13 @@ class VoiceService : Service() {
     private fun notification(message: String? = null): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Voice", NotificationManager.IMPORTANCE_LOW))
+        val text = if (VoiceHub.mic.value == MicStatus.Silent) SILENT_TEXT else (message ?: "Microphone: ${VoiceHub.mic.value.label}")
         val open = PendingIntent.getActivity(this, VOICE_OPEN_REQUEST, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, intent(this, ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val pause = PendingIntent.getService(this, 2, intent(this, ACTION_PAUSE_USER), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("u·tubot voice is ready")
-            .setContentText(message ?: "Microphone: ${VoiceHub.mic.value.label}")
+            .setContentText(text)
             .setSubText(detector?.meta?.phrase?.let { "Say $it or tap the mic" } ?: "Tap the mic to ask")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(open)
@@ -538,6 +560,7 @@ class VoiceService : Service() {
 
     companion object {
         private const val MESSAGE_HOLD_MS = 5_000L
+        private const val SILENT_TEXT = "Microphone in use by another app"
         private const val COUNT_INTERVAL_MS = 60_000L
         private const val LEVEL_LOG_INTERVAL_MS = 5_000L
         private const val REPORT_INTERVAL_MS = 6 * 60 * 60 * 1000L
