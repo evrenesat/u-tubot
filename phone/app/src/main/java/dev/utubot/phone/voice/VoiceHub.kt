@@ -9,6 +9,12 @@ import kotlinx.coroutines.flow.asStateFlow
 
 private const val ASK_BUFFER = 8
 
+/** The pauses the setting "release the microphone when another app records" controls. */
+private val SETTING_PAUSES = setOf(PAUSE_REASON_PAGE, PAUSE_REASON_OTHER_APP)
+
+/** The pauses the voice service owns: they end with the service's capture, so a new capture starts unpaused. */
+private val SERVICE_PAUSES = setOf(PAUSE_REASON_SILENT, PAUSE_REASON_COURTESY, PAUSE_REASON_USER)
+
 /** Process-wide channel between the voice service and the screen. */
 object VoiceHub {
     private val statusFlow = MutableStateFlow(VoiceStatus())
@@ -47,35 +53,77 @@ object VoiceHub {
     /** Asks the page to duck (true) or restore (false) its audio volume; set by the screen that holds the WebView. */
     @Volatile var duckPage: ((Boolean) -> Unit)? = null
 
-    /** The setting "release the microphone when another app records" (on by default); the page's pause requests are ignored while off. */
-    @Volatile var releaseEnabled = false
+    /** The setting "release the microphone when another app records" (on by default); it gates the page's and the other apps' pauses. */
+    @Volatile var releaseEnabled = true
         private set
 
-    /** Turns the setting on or off; off drops every pause at once, so the microphone is never left released. */
+    /** Turns the setting on or off; off drops the page's and other apps' pauses, the other reasons (silence, a call, the pause button) stay. */
     @Synchronized
     fun setReleaseEnabled(on: Boolean) {
         releaseEnabled = on
-        if (on || pauseReasons.isEmpty()) return
-        pauseReasons.clear()
-        pausedFlow.value = false
+        if (on) return
+        pauseReasons.remove(PAUSE_REASON_PAGE)
+        pauseReasons.remove(PAUSE_REASON_OTHER_APP)
+        pausedFlow.value = pauseReasons.isNotEmpty()
+        refreshMic("release off")
     }
 
-    /** True while the microphone is given up: the page holds focus in a text field, or another app records (see [MicPauseControl]). */
+    /** Where the microphone transitions go; the service sets it to the voice log, so the tests stay free of Android logging. */
+    @Volatile var micLog: (String) -> Unit = {}
+
+    private val micTracker = MicStatusTracker { micLog(it) }
+    private val micFlow = MutableStateFlow(MicStatus.Off)
+    private var listenNow = ListenState.Stopped
+    private var silentNow = false
+
+    /** True while the microphone is given up: the page holds focus in a text field, another app records, it is silenced, in a call, or paused by the owner. */
     val paused: StateFlow<Boolean> = pausedFlow.asStateFlow()
+
+    /** The microphone status the Settings screen, the main page and the notification show; each change is logged once. */
+    val mic: StateFlow<MicStatus> = micFlow.asStateFlow()
 
     /** Gives the microphone up for [reason]; the loop rests in Idle until every reason is [resume]d. */
     @Synchronized
     fun pause(reason: String) {
-        if (!releaseEnabled) return
+        if (!releaseEnabled && reason in SETTING_PAUSES) return
         if (!pauseReasons.add(reason)) return
         pausedFlow.value = true
+        refreshMic(reason)
     }
 
     @Synchronized
     fun resume(reason: String) {
         if (!pauseReasons.remove(reason)) return
+        refreshMic("$reason ended")
         if (pauseReasons.isNotEmpty()) return
         pausedFlow.value = false
+    }
+
+    @Synchronized
+    fun isPaused(reason: String): Boolean = reason in pauseReasons
+
+    @Synchronized
+    fun clearServicePauses() {
+        if (!pauseReasons.removeAll(SERVICE_PAUSES)) return
+        pausedFlow.value = pauseReasons.isNotEmpty()
+        refreshMic("service stopped")
+    }
+
+    @Synchronized
+    fun listenChanged(state: ListenState, reason: String) {
+        listenNow = state
+        refreshMic(reason)
+    }
+
+    @Synchronized
+    fun silentChanged(on: Boolean, reason: String) {
+        silentNow = on
+        refreshMic(reason)
+    }
+
+    @Synchronized
+    private fun refreshMic(reason: String) {
+        micFlow.value = micTracker.update(micStatusOf(listenNow, silentNow, pauseReasons.toSet()), reason)
     }
 
     fun setLevel(value: Int) {

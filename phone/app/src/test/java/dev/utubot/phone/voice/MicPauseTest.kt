@@ -177,4 +177,49 @@ class MicPauseTest {
         VoiceHub.setReleaseEnabled(false)
         assertFalse(VoiceHub.paused.value)
     }
+
+    @Test
+    fun theReleaseCanBeSwitchedOnAndOff() {
+        VoiceHub.setReleaseEnabled(true)
+        assertTrue(VoiceHub.releaseEnabled)
+        VoiceHub.setReleaseEnabled(false)
+        assertFalse(VoiceHub.releaseEnabled)
+        VoiceHub.setReleaseEnabled(true)
+    }
+
+    @Test
+    fun theOwnersPauseHoldsWhileTheSettingIsOff() {
+        VoiceHub.setReleaseEnabled(false)
+        VoiceHub.pause(PAUSE_REASON_USER)
+        assertTrue(VoiceHub.paused.value)
+        VoiceHub.resume(PAUSE_REASON_USER)
+        assertFalse(VoiceHub.paused.value)
+        VoiceHub.setReleaseEnabled(true)
+    }
+
+    @Test
+    fun aSilencedMicrophoneIsPausedAndShownAsSilent() {
+        VoiceHub.setReleaseEnabled(true)
+        VoiceHub.listenChanged(ListenState.Listening, "test")
+        VoiceHub.pause(PAUSE_REASON_SILENT)
+        VoiceHub.silentChanged(true, "silent")
+        assertEquals(MicStatus.Silent, VoiceHub.mic.value)
+        VoiceHub.resume(PAUSE_REASON_SILENT)
+        VoiceHub.silentChanged(false, "retry ok")
+        assertEquals(MicStatus.Listening, VoiceHub.mic.value)
+        VoiceHub.listenChanged(ListenState.Stopped, "shutdown")
+    }
+
+    @Test
+    fun aServiceStopDropsItsOwnPausesOnly() {
+        VoiceHub.setReleaseEnabled(true)
+        VoiceHub.pause(PAUSE_REASON_PAGE)
+        VoiceHub.pause(PAUSE_REASON_USER)
+        VoiceHub.pause(PAUSE_REASON_COURTESY)
+        VoiceHub.clearServicePauses()
+        assertTrue("the page's pause is not the service's", VoiceHub.paused.value)
+        assertFalse(VoiceHub.isPaused(PAUSE_REASON_USER))
+        VoiceHub.resume(PAUSE_REASON_PAGE)
+        assertFalse(VoiceHub.paused.value)
+    }
 }

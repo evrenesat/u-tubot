@@ -9,6 +9,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.os.PowerManager
 import android.os.Handler
 import android.os.Looper
 import android.content.pm.ApplicationInfo
@@ -47,6 +48,8 @@ class VoiceService : Service() {
     private var loop: VoiceLoop? = null
     @Volatile private var capture: FrameCapture? = null
     private var micControl: MicPauseControl? = null
+    @Volatile private var retryJob: Job? = null
+    @Volatile private var userPauseJob: Job? = null
     private var recordingWatch: OtherAppRecording? = null
     private var recordingRegistration: GuardedRegistration? = null
     private val pauses = PauseLedger()
@@ -63,7 +66,13 @@ class VoiceService : Service() {
     private val machine = ListeningMachine(
         open = { reason, generation -> starting = scope.launch { open(reason, generation) } },
         close = { release() },
+        onState = { state, reason -> VoiceHub.listenChanged(state, reason) },
     )
+
+    override fun onCreate() {
+        super.onCreate()
+        VoiceHub.micLog = { Log.i(LOG_TAG, it) }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -71,6 +80,7 @@ class VoiceService : Service() {
         when (intent?.action) {
             ACTION_STOP -> shutdown()
             ACTION_WAKE_OFF -> if (captureRunning()) stopWhenIdle = true else shutdown()
+            ACTION_PAUSE_USER -> pauseForUser()
             ACTION_TAP -> {
                 begin("tap")
                 scope.launch {
@@ -95,7 +105,11 @@ class VoiceService : Service() {
 
     private fun begin(reason: String) {
         try {
-            startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIFICATION_ID, notification())
+            }
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Voice service not started in the foreground: ${e.message}")
             stopSelf()
@@ -191,6 +205,8 @@ class VoiceService : Service() {
         session {
             store.settings.collect { releaseWatch(it.releaseMicForOtherApps) }
         }
+        session { courtesy() }
+        session { VoiceHub.mic.collect { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification()) } }
         val speaker = TtsHolder.get(this)
         val cue = AndroidCue(this).also { this.cue = it }
         val voice = VoiceLoop(
@@ -237,7 +253,14 @@ class VoiceService : Service() {
         val mic: FrameCapture
         try {
             mic = FrameCapture(settings.micSource, deviceMicOpener(this)).also { capture = it }
-            mic.start({ frame -> if (!signalSeen && frame.any { it.toInt() != 0 }) signalSeen = true; levels.frame(frame); voice.onFrame(frame) }, { message -> VoiceHub.fail(message); shutdown() })
+            val watch = SilenceWatch()
+            val silenceChecked = settings.micSource != MicSource.Injected
+            mic.start({ frame ->
+                if (!signalSeen && frame.any { it.toInt() != 0 }) signalSeen = true
+                if (silenceChecked && !VoiceHub.paused.value) onSilence(watch.frame(allZero(frame), System.currentTimeMillis()), watch)
+                levels.frame(frame)
+                voice.onFrame(frame)
+            }, { message -> VoiceHub.fail(message); shutdown() })
         } catch (e: Exception) {
             VoiceHub.fail(errorLine(e))
             return null
@@ -245,11 +268,70 @@ class VoiceService : Service() {
         voice.start()
         if (VoiceHub.playback.playing()) voice.playbackStarted()
         releaseWatch(settings.releaseMicForOtherApps)
+        micControl?.stop()
+        val control = MicPauseControl(scope, mic, VoiceHub.paused) { paused ->
+            if (paused) pauses.record()
+            machine.paused(paused, if (paused) "page or other app" else "released")
+            if (paused) loop?.pause() else loop?.resume()
+        }
+        micControl = control
+        control.start()
         session { selfCheck(mic) }
         return mic
     }
 
-    /** Starts or stops the microphone release for other apps; with the setting off no callback, control or pause exists. */
+    /** A live capture that delivers only zeros for [SILENCE_WINDOW_MS] is taken by another app: release it and retry with back-off. */
+    private fun onSilence(event: SilenceEvent, watch: SilenceWatch) {
+        when (event) {
+            SilenceEvent.None -> Unit
+            SilenceEvent.Silenced -> {
+                Log.i(LOG_TAG, "mic silent ${SILENCE_WINDOW_MS / 1000}s -> released")
+                VoiceHub.silentChanged(true, "silent")
+                VoiceHub.pause(PAUSE_REASON_SILENT)
+                scheduleRetry(watch.retryDelayMs())
+            }
+            SilenceEvent.Recovered -> {
+                Log.i(LOG_TAG, "mic retry ok")
+                VoiceHub.silentChanged(false, "retry ok")
+            }
+        }
+    }
+
+    private fun scheduleRetry(delayMs: Long) {
+        retryJob?.cancel()
+        retryJob = scope.launch {
+            delay(delayMs)
+            Log.i(LOG_TAG, "mic retry")
+            VoiceHub.resume(PAUSE_REASON_SILENT)
+        }
+    }
+
+    /** Releases the microphone while in a call, or with the screen off and the wake word off; the release ends when neither holds. */
+    private suspend fun courtesy() {
+        val audio = getSystemService(AudioManager::class.java)
+        val power = getSystemService(PowerManager::class.java)
+        while (true) {
+            if (releaseForCourtesy(isCallMode(audio.mode), power.isInteractive, settings.wakeWordEnabled)) {
+                VoiceHub.pause(PAUSE_REASON_COURTESY)
+            } else {
+                VoiceHub.resume(PAUSE_REASON_COURTESY)
+            }
+            delay(COURTESY_POLL_MS)
+        }
+    }
+
+    /** The notification's and Settings' pause: the microphone stays released for [USER_PAUSE_MS], then listening resumes by itself. */
+    private fun pauseForUser() {
+        if (loop == null) return
+        VoiceHub.pause(PAUSE_REASON_USER)
+        userPauseJob?.cancel()
+        userPauseJob = scope.launch {
+            delay(USER_PAUSE_MS)
+            VoiceHub.resume(PAUSE_REASON_USER)
+        }
+    }
+
+    /** Starts or stops the watch of other apps' recordings; with the setting off no callback exists. */
     @Synchronized
     private fun releaseWatch(on: Boolean) {
         VoiceHub.setReleaseEnabled(on)
@@ -258,19 +340,10 @@ class VoiceService : Service() {
             recordingRegistration = null
             recordingWatch?.stop()
             recordingWatch = null
-            micControl?.stop()
-            micControl = null
             return
         }
-        val capture = capture ?: return
         if (recordingWatch != null) return
-        val control = MicPauseControl(scope, capture, VoiceHub.paused) { paused ->
-            if (paused) pauses.record()
-            machine.paused(paused, if (paused) "page or other app" else "released")
-            if (paused) loop?.pause() else loop?.resume()
-        }
-        micControl = control
-        control.start()
+        val capture = capture ?: return
         val policy = MicPausePolicy(enabled = true)
         val manager = getSystemService(AudioManager::class.java)
         val recording = OtherAppRecording(
@@ -396,6 +469,14 @@ class VoiceService : Service() {
         VoiceHub.loop = null
         VoiceHub.meter = null
         releaseWatch(false)
+        micControl?.stop()
+        micControl = null
+        retryJob?.cancel()
+        retryJob = null
+        userPauseJob?.cancel()
+        userPauseJob = null
+        VoiceHub.clearServicePauses()
+        VoiceHub.silentChanged(false, "released")
         signalSeen = false
         capture?.stop()
         capture = null
@@ -428,11 +509,14 @@ class VoiceService : Service() {
         manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Voice", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, intent(this, ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        val pause = PendingIntent.getService(this, 2, intent(this, ACTION_PAUSE_USER), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("u·tubot voice is ready")
-            .setContentText(message ?: detector?.meta?.phrase?.let { "Say $it or tap the mic" } ?: "Tap the mic to ask")
+            .setContentText(message ?: "Microphone: ${VoiceHub.mic.value.label}")
+            .setSubText(detector?.meta?.phrase?.let { "Say $it or tap the mic" } ?: "Tap the mic to ask")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(open)
+            .addAction(0, "Pause 10 min", pause)
             .addAction(0, "Stop", stop)
             .setOngoing(true)
             .build()
@@ -449,6 +533,7 @@ class VoiceService : Service() {
         private const val ACTION_STOP = "dev.utubot.phone.voice.STOP"
         private const val ACTION_TAP = "dev.utubot.phone.voice.TAP"
         private const val ACTION_WAKE_OFF = "dev.utubot.phone.voice.WAKE_OFF"
+        private const val ACTION_PAUSE_USER = "dev.utubot.phone.voice.PAUSE_USER"
 
         private fun intent(context: Context, action: String) =
             Intent(context, VoiceService::class.java).setAction(action)
@@ -463,5 +548,12 @@ class VoiceService : Service() {
             context.startService(intent(context, ACTION_WAKE_OFF))
         }
         fun tap(context: Context) = ContextCompat.startForegroundService(context, intent(context, ACTION_TAP))
+
+        /** Pauses a running voice service for [USER_PAUSE_MS]; a service that is not running has nothing to pause. */
+        fun pauseForTenMinutes(context: Context) {
+            if (!VoiceHub.serviceRunning) return
+            runCatching { context.startService(intent(context, ACTION_PAUSE_USER)) }
+                .onFailure { Log.w(LOG_TAG, "Pause not sent: ${it.message}") }
+        }
     }
 }

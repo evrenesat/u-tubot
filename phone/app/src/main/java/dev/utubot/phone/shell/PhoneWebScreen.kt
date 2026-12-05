@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,8 +59,8 @@ import dev.utubot.phone.ui.childCanScrollUp
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import dev.utubot.phone.ui.stateText
 import dev.utubot.phone.voice.PAUSE_REASON_PAGE
+import dev.utubot.phone.voice.MicStatus
 import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.TtsHolder
@@ -80,7 +81,6 @@ fun PhoneWebScreen(
     pairing: Pairing,
     voice: VoiceStatus,
     voiceError: String?,
-    wakeConfigured: Boolean,
     spokenDetail: SpokenDetail,
     onMic: () -> Unit,
     themeMode: ThemeMode,
@@ -205,7 +205,8 @@ fun PhoneWebScreen(
             }
         }
         val shownError = errorLine?.takeIf { it != dismissed }
-        if (shownError != null) {
+        val mic by VoiceHub.mic.collectAsState()
+        if (shownError != null || mic != MicStatus.Off) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = if (shownError != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
@@ -213,7 +214,7 @@ fun PhoneWebScreen(
                     .clip(RoundedCornerShape(16.dp)).clickable { dismissed = errorLine },
             ) {
                 Text(
-                    shownError ?: stateText(voice, wakeConfigured),
+                    shownError ?: "Microphone: ${mic.label}",
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (shownError != null) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,

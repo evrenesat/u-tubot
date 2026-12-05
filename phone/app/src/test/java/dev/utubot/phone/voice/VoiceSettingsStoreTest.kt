@@ -99,12 +99,6 @@ class ReleaseMicSettingTest {
         assertTrue(store.settings.first().releaseMicForOtherApps)
     }
 
-    @Test
-    fun anExplicitOffSurvivesARestart() = runTest {
-        val file = folder.newFile("utubot_off_${System.nanoTime()}.preferences_pb")
-        VoiceSettingsStore(PreferenceDataStoreFactory.create { file }).save(VoiceSettings(releaseMicForOtherApps = false))
-        assertFalse(VoiceSettingsStore(PreferenceDataStoreFactory.create { file }).settings.first().releaseMicForOtherApps)
-    }
 
     @Test
     fun releaseMicSurvivesASaveAndARead() = runTest {
