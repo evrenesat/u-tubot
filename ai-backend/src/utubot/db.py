@@ -129,10 +129,6 @@ CREATE TABLE IF NOT EXISTS device_reports(
   crashes INTEGER NOT NULL DEFAULT 0, anrs INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0,
   size INTEGER NOT NULL, body BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS device_reports_user ON device_reports(user, id);
-CREATE TABLE IF NOT EXISTS device_voice_logs(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, device_id TEXT NOT NULL,
-  received_ms INTEGER NOT NULL, app_version TEXT NOT NULL DEFAULT '', body BLOB NOT NULL);
-CREATE INDEX IF NOT EXISTS device_voice_logs_device ON device_voice_logs(user, device_id, id);
 CREATE TABLE IF NOT EXISTS user_passwords(
   user TEXT PRIMARY KEY, hash TEXT NOT NULL, updated_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(
@@ -255,6 +251,10 @@ CREATE TABLE IF NOT EXISTS device_voice(
   listen_mode TEXT NOT NULL DEFAULT 'push', speak INTEGER NOT NULL DEFAULT 0,
   consent_version INTEGER, consented_at REAL, updated_at REAL NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS device_voice_user ON device_voice(user);
+CREATE TABLE IF NOT EXISTS device_voice_logs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, device_id TEXT NOT NULL,
+  received_ms INTEGER NOT NULL, app_version TEXT NOT NULL DEFAULT '', body BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS device_voice_logs_device ON device_voice_logs(user, device_id, id);
 CREATE TABLE IF NOT EXISTS user_voice(
   user TEXT PRIMARY KEY, retention_days INTEGER, updated_at REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS voice_commands(
