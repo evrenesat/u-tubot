@@ -16,7 +16,7 @@ const all = (node) => [...walk(node)];
 
 test("each ignored reason maps to its plain chip text", () => {
   assert.equal(ignoredNotice("Thank you.", "filler"), 'Heard "Thank you." and ignored it (sounds like background noise)');
-  assert.equal(ignoredNotice("so I was thinking", "judge-unclear"), 'Heard "so I was thinking" and ignored it (not a question)');
+  assert.equal(ignoredNotice("so I was thinking", "judge-unclear"), 'Heard "so I was thinking" and ignored it (didn\'t sound like a finished question)');
   assert.equal(ignoredNotice("the", "short"), 'Heard "the" and ignored it (not a question)');
   assert.equal(ignoredNotice("um", "empty"), 'Heard "um" and ignored it (empty)');
   assert.equal(ignoredNotice("the film is about a lighthouse", "own-voice"), 'Heard "the film is about a lighthouse" and ignored it (my own voice)');
