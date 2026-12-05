@@ -1,3 +1,28 @@
+## 2026-12-05 (UTB-884: in-place fix of PR 558 review; judge-unclear reason wording)
+
+- Reviewer finding: the page showed `Heard "..." and ignored it (not a question)` for a judge-held text, repeating the owner's complaint.
+- `judge-unclear` now reads `didn't sound like a finished question`; `short` keeps `not a question`. Changed in `phone/logic.js`, `tests/js/ignored.test.mjs` and `ai/CONTRACT.md`.
+- Not verified against a live server or the phone.
+
+## 2026-12-05 (UTB-866: the intent gate clears real questions by rule; the judge holds only short unclear texts)
+
+- Owner report: a real spoken question was held as "not a question" by the fast-tier judge (`judge-unclear` on texts of 4 to 12 words).
+- `intentgate.rules`: a text that starts with a question word or a command verb, or ends with a question mark, and has `min_words` words is clear by rule (`question-start`, `question-mark`); no model call. The wake phrase is stripped first.
+- The judge holds only when it says `clear: false`, the text has at most `judge_hold_max_words` (new, 5) words and no question word or command verb. Otherwise `judge-clear`. `judge_max_words` default lowered from 12 to 8.
+- Log line on a held verdict: `intent held kind reason words=<n> source=<voice|listen> start=<question|command|other>`. Never the text.
+- Known conflict: fixture `where the store` is labelled unclear, but the question-start rule (spec) clears it. The fixture test accepts that one case explicitly (`RULE_OVER_LABEL`).
+- Tests: `tests/test_intent.py` (question-start at 3, 4, 9 words without a model; command verb; four-word statement to the judge; question mark; wake phrase; judge hold at 3 words, clear at 7; cue never held; log context).
+- Not verified against a live server or the phone.
+## 2026-12-05 (UTB-856: subtitle auto-sync checkpoint 1, text anchors)
+
+- New `src/utubot/subsync.py`, pure stdlib (no numpy): `normalize` (lower case, NFKD without diacritics, tokens `[^\W_]+`), `strip_sdh` (markup via `films.MARKUP_RE`, `[sound]`/`(sound)` captions, `SPEAKER:` names, music notes, leading dashes; markup and captions are removed from the whole cue text first, then dashes and speakers line by line, with accented and digit names and `#` (`MAN #1:`) accepted), `gram_index` (3-grams that occur in at most `MAX_GRAM_CUES` = 2 cues of the file), and `text_anchors(words, cues)`.
+- `text_anchors`: 3-gram votes per film window, candidate cues confirmed with `difflib.SequenceMatcher` on tokens (ratio >= 0.7, cue >= 3 tokens and >= 10 characters, `cutalign.MIN_TEXT_CHARS`). An anchor is `TextAnchor(cue, sub_s, film_s, ratio)`; film time is the first matched word's start minus the median word length (the mean was pulled up by stretched words) for unmatched leading tokens. Anchors are kept within `DELTA_KEEP_S` (0.6 s) of the window's delta mode (0.25 s bins).
+- Named constants at the top of the module, to move into `FilmSyncConfig` in checkpoint 2.
+- Measured on the synthetic talk with fake Whisper flaws, +2.4 s shift, 300 s, seeds 1, 2, 3, 7: coverage 100 % of phrases with >= 3 words, median |delta - 2.4| about 3 ms, max 0.41 s (the flawed squeezed run).
+- Fix (review of this checkpoint): `cue_tokens` joins cue lines with a newline, so a speaker name is stripped on every line (`JOHN: ...` / `MARY: ...`, `- MARY:` mid-line anchors); `text_anchors` tests cover two speakers, dash lines, accented names, `MAN #1:`, a caption over two lines, and the median word length.
+- Tests: `tests/test_subsync_anchors.py` (40 cases: normalise, SDH and markup, speaker and caption lines, index limit, confirm, coverage and median on the shift, repeated line, far offset, median word length).
+- No wire change: `ai/CONTRACT.md` is not touched in this checkpoint (internal module only). Nothing reaches a client yet.
+
 ## 2026-12-05 (UTB-837: progress conflicts resolve by sequence, not by clock; replaces 542)
 
 - Fix (blocking review of 542): `film_progress.resolve` decides "a row written after the parking" by sequence (`current.seq != theirs.seq`, the parked snapshot's seq), not by `updated_ms` against `created_ms`. A fast TV clock no longer keeps its row over a parked `mine`; a slow TV's row saved after the parking is no longer overwritten.
