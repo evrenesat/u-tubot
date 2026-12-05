@@ -105,6 +105,7 @@ ORIGIN_NOT_RANGE = "origin_not_range"
 ORIGIN_TIMEOUT = "origin_timeout"
 ORIGIN_REFUSED_HOST = "origin_refused_host"
 NOT_MEDIA = "not_media"
+BUDGET = "budget"
 NOT_OFFLINE = "the frame is not available offline"
 ASK_TOO_LONG = "the answer took too long"
 ASK_FAILED_TEXT = "the answer could not be made"
@@ -655,10 +656,14 @@ class FilmSeekProxy:
     a 404 and ffmpeg fails. Requests are served only while the frame grab runs.
     """
 
-    def __init__(self, source: str, watched, resolver=system_resolver):
+    def __init__(
+        self, source: str, watched, resolver=system_resolver, *, max_bytes: int | None = None
+    ):
         self.source = source
         self.watched = watched
         self.resolver = resolver
+        self.max_bytes = max_bytes
+        self.sent = 0
         self.token = secrets.token_urlsafe(FILM_SEEK_TOKEN_BYTES)
         self.port = 0
         self.reason: str | None = None
@@ -714,6 +719,9 @@ class FilmSeekProxy:
         Only a 206 answer is trusted; anything else (or a playlist, or a refused address) reads as nothing, and
         the caller then gives up the hash. The bytes are never stored or logged.
         """
+        room = self._room()
+        if room is not None:
+            length = min(length, room)
         if length <= 0 or urlsplit(self.source).path.lower().endswith(PLAYLIST_SUFFIXES):
             return b""
         watched = self.watched
@@ -737,12 +745,29 @@ class FilmSeekProxy:
                     body.extend(chunk)
                     if len(body) > length:
                         break
-                return bytes(body[:length])
+                data = bytes(body[:length])
+                self.sent += len(data)
+                if self.max_bytes is not None and self.sent >= self.max_bytes:
+                    self._spent()
+                return data
         except (UrlRejected, httpx.HTTPError, httpx.InvalidURL, OSError):
             return b""
 
+    def _room(self) -> int | None:
+        """Bytes the byte cap still allows (None without a cap)."""
+        if self.max_bytes is None:
+            return None
+        return max(self.max_bytes - self.sent, 0)
+
+    def _spent(self) -> None:
+        self._refuse(BUDGET)
+
     async def _forward(self, writer: asyncio.StreamWriter, method: str, range_header: str) -> None:
         watched = self.watched
+        if self._room() == 0:
+            self._spent()
+            await self._respond(writer, 404, b"")
+            return
         request_headers = (
             {**browser_headers(), "Range": range_header} if range_header else browser_headers()
         )
@@ -765,12 +790,24 @@ class FilmSeekProxy:
                     self._refuse(_origin_code(resp.status_code, range_header))
                     await self._respond(writer, 404, b"")
                     return
-                await self._respond_head(writer, resp)
-                if method == "HEAD":
+                try:
+                    await self._respond_head(writer, resp)
+                    if method == "HEAD":
+                        return
+                    async for chunk in resp.aiter_bytes(STREAM_CHUNK_BYTES):
+                        room = self._room()
+                        if room is not None:
+                            chunk = chunk[:room]
+                        self.sent += len(chunk)
+                        last = room is not None and len(chunk) >= room
+                        if last:
+                            self._spent()
+                        writer.write(chunk)
+                        await writer.drain()
+                        if last:
+                            break
+                except ConnectionError:
                     return
-                async for chunk in resp.aiter_bytes(STREAM_CHUNK_BYTES):
-                    writer.write(chunk)
-                    await writer.drain()
         except httpx.TimeoutException:
             self._refuse(ORIGIN_TIMEOUT)
             await self._respond(writer, 404, b"")
@@ -797,8 +834,11 @@ class FilmSeekProxy:
     async def _respond(self, writer: asyncio.StreamWriter, status: int, body: bytes) -> None:
         reason = "OK" if status == HTTP_OK else "Not Found" if status == 404 else "Partial Content"
         lines = [f"HTTP/1.1 {status} {reason}", "Connection: close", f"Content-Length: {len(body)}"]
-        writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body)
-        await writer.drain()
+        try:
+            writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body)
+            await writer.drain()
+        except ConnectionError:
+            return
 
 
 def _origin_code(status: int, range_header: str) -> str:
