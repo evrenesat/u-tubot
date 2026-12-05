@@ -27,6 +27,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.BrowseSection;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsage;
 import com.liskovsoft.smartyoutubetv2.common.app.models.errors.ErrorFragmentData;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SearchData;
@@ -140,6 +141,8 @@ public class BrowseFragment extends BrowseSupportFragment implements BrowseView 
                     if (getHeadersSupportFragment().getSelectedPosition() != newPosition) {
                         // touch screen support
                         getHeadersSupportFragment().setSelectedPosition(newPosition);
+                    } else if (UtubotSidebarUsage.isExpansionItem((int) headerId)) {
+                        mBrowsePresenter.toggleSidebarExpansion(); // More and Less toggle on OK only (UTB-859)
                     } else {
                         // update section when clicked or pressed
                         mBrowsePresenter.onSectionFocused((int) headerId);
@@ -353,6 +356,7 @@ public class BrowseFragment extends BrowseSupportFragment implements BrowseView 
     @Override
     public void focusOnContent() {
         startHeadersTransitionSafe(false);
+        mBrowsePresenter.collapseSidebar(); // the content takes the focus: the hidden sections go back to hidden (UTB-859)
         if (getMainFragment() != null && getMainFragment().getView() != null) {
             getMainFragment().getView().requestFocus();
         }
