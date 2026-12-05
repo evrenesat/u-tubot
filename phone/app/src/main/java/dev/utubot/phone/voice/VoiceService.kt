@@ -41,6 +41,9 @@ fun isCapture(state: VoiceState): Boolean =
     state == VoiceState.Recording || state == VoiceState.Draft || state == VoiceState.Transcribing || state == VoiceState.Asking
 private const val NOTIFICATION_ID = 1
 
+/** The voice notification's open PendingIntent request code; the update notifications use their own (see UpdateNotifier). */
+const val VOICE_OPEN_REQUEST = 0
+
 /** Foreground service that keeps the microphone open for the wake word and runs the voice loop. */
 class VoiceService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -95,7 +98,12 @@ class VoiceService : Service() {
 
     private fun begin(reason: String) {
         try {
-            startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            val notification = notification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Voice service not started in the foreground: ${e.message}")
             stopSelf()
@@ -426,7 +434,7 @@ class VoiceService : Service() {
     private fun notification(message: String? = null): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Voice", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, VOICE_OPEN_REQUEST, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, intent(this, ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("u·tubot voice is ready")
