@@ -494,6 +494,22 @@ async def test_the_window_is_written_into_the_target_directory(film_stereo, tmp_
     assert wav.is_file() and _frames_of(wav) >= 0.9 * 5.0 * RATE
 
 
+async def test_an_old_window_at_the_target_is_not_returned_when_the_cap_is_spent(
+    film_stereo, tmp_path
+):
+    window = Window(percent=50, start_s=20.0, length_s=20.0)
+    wav = tmp_path / "old.wav"
+    await cut(film_stereo, window, 2, wav)
+    assert _frames_of(wav) >= 0.9 * window.length_s * RATE
+    async with film_proxy(film_stereo, max_bytes=1000) as proxy:
+        assert len(await proxy.read_range(0, 4000)) == 1000
+        assert proxy.reason == BUDGET
+        with pytest.raises(AudioWindowTruncated) as caught:
+            await extract(proxy, window, 2, wav)
+    assert caught.value.reason == BUDGET
+    assert caught.value.seconds == 0
+
+
 def _frames_of(path) -> int:
     with wave.open(str(path), "rb") as fh:
         return fh.getnframes()

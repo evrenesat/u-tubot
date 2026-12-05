@@ -130,6 +130,7 @@ def extract_window(
         "-y",
         str(target),
     ]
+    target.unlink(missing_ok=True)
     failed = False
     try:
         ffmpeg.run(args, threads=FFMPEG_THREADS, timeout_s=timeout_s)
