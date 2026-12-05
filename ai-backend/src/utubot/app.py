@@ -51,7 +51,6 @@ from .content import ContentService
 from .cuts import CUT_JSON_RULES, CUT_SYSTEM, CutRefused, CutService
 from .db import MAX_CHANNEL_ID_CHARS, Database
 from .devicereports import DeviceReports, install_report_routes
-from .voicelogs import VoiceLogs, install_voice_log_routes
 from .devicesettings import DeviceSettings, install_settings_routes
 from .episode_titles import EpisodeTitles
 from .feature import feature_run
@@ -148,6 +147,7 @@ from .usage import METRIC_YOUTUBE_FORBIDDEN, Usage
 from .userproviders import UserBudgetError, UserProvider, UserProviders, bind_call
 from .videoref import VIDEO_ID_RE
 from .voice import VoiceService, install_voice_routes
+from .voicelogs import VoiceLogs, install_voice_log_routes
 from .watchalong.routes import install_watchalong_routes
 from .watchalong.service import WatchAlongService
 from .webauth import (
