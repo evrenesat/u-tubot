@@ -894,13 +894,16 @@ user_requests_per_min = 0   # requests per user per minute; 0 = follow the globa
 # Downloader (AFTVnews) short codes, shown when non-empty; keys are ABIs.
 [app]
 downloader_codes = { arm64-v8a = "", armeabi-v7a = "" }
-# `utubot app sync-github` copies new GitHub Releases of the app into the update channel (APKs, update.json).
+# `utubot app sync-release` (alias `sync-github`) copies new releases of the app into the update channel (APKs, update.json).
+# forge = "github"                          # "github" (default) or "forgejo"; env UTUBOT_FORGE overrides it
+# forgejo_url = "https://forge.example.com" # required for forge = "forgejo": the Forgejo server's base address
 # github_repo = "owner/repo"                # example; the repository whose utubot-v* releases are published
 # signing_cert_sha256 = "<64 hex digits>"   # required to sync: SHA-256 of the release signing certificate
 #                                           # (`apksigner verify --print-certs APK`); every APK must match it
 # apksigner_path = "/path/to/android-sdk/build-tools/<version>/apksigner"
 #                                           # optional: verify with apksigner; unset uses the built-in v2/v3 verifier (RSA keys)
 # github_token_env = "UTUBOT_GITHUB_TOKEN"  # preferred: env var with a GitHub token, raises the API rate limit
+#                                           # (GitHub only; Forgejo's token is UTUBOT_FORGE_TOKEN, which GitHub never reads)
 #                                           # without one the sync uses ETag/304 and skips runs until X-RateLimit-Reset
 # keep_versions = 0                         # newest N APK versions kept in app_dir after a sync; in addition, the
 #                                           # version each paired TV reports is always kept (a paired TV keeps its own
