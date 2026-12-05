@@ -15,15 +15,20 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -119,8 +124,10 @@ public class UtubotFilmProgressSyncTest {
 
                 if (current != null && item.baseUpdatedAt > 0 && current.updatedAt > item.baseUpdatedAt && conflictMode.equals("ask")
                         && differs(item, current)) {
-                    parked.add(new UtubotProgressConflicts.Conflict(item.id, item, current, SERVER_NOW));
-                    conflicts.add(new UtubotProgressConflicts.Conflict(item.id, item, current, SERVER_NOW));
+                    UtubotProgressConflicts.Conflict conflict = new UtubotProgressConflicts.Conflict(item.id, item, current, SERVER_NOW);
+                    parked.add(conflict);
+                    dropConflict(item.id);
+                    conflicts.add(conflict);
                     continue;
                 }
 
@@ -156,7 +163,7 @@ public class UtubotFilmProgressSyncTest {
                 return find(id);
             }
 
-            conflicts.remove(open);
+            dropConflict(id);
             Entry winner = UtubotProgressConflicts.furthest(UtubotProgressConflicts.furthest(open.mine, open.theirs), find(id));
 
             if (choice.equals("mine")) {
@@ -202,6 +209,15 @@ public class UtubotFilmProgressSyncTest {
             List<Entry> page = more ? changes.subList(0, pageSize) : changes;
 
             return new Feed(seq, more, new ArrayList<>(page));
+        }
+
+        /** One open conflict per id, as the server keeps it: a new parking replaces the older one */
+        private void dropConflict(String id) {
+            for (int i = conflicts.size() - 1; i >= 0; i--) {
+                if (conflicts.get(i).id.equals(id)) {
+                    conflicts.remove(i);
+                }
+            }
         }
 
         Entry find(String id) {
@@ -891,29 +907,115 @@ public class UtubotFilmProgressSyncTest {
         assertEquals(1, store.conflicts().pending().size());
     }
 
+    /** The wire shape of a row, as the server's reply carries it (the fields the client reads) */
+    private static JSONObject wire(Entry e) throws JSONException {
+        return new JSONObject().put("id", e.id).put("title_id", e.titleId).put("type", e.type).put("name", e.name).put("poster", e.poster)
+                .put("season", e.season).put("episode", e.episode).put("position_ms", e.positionMs).put("duration_ms", e.durationMs)
+                .put("updated_ms", e.updatedAt).put("device", e.device).put("watched", e.isWatched()).put("removed", e.removed).put("seq", e.seq);
+    }
+
+    /** This TV holds 41:30 (written from base 1000) and the server holds 12:00 written later: the first send parks it */
+    private static void parkTheFirstWrite(UtubotFilmsProgress store, FakeServer server) throws IOException {
+        store.merge(remote(FILM, 41 * MINUTE, 1000, "Den"));
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE + 30_000, 100 * MINUTE, 2000);
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
+        server.seq = 1;
+        UtubotFilmProgressSync.sync(store, server, "Den");
+        assertEquals("the first write is parked", 1, store.conflicts().pending().size());
+        assertEquals("the server keeps its 12:00 row", 12 * MINUTE, server.find(FILM).positionMs);
+    }
+
     @Test
-    public void aConflictPassedByALocalWriteIsDroppedAtTheServer() throws IOException {
+    public void aWritePassingTheParkedPairIsResolvedFurthestWhenThisTvWasTheFurther() throws IOException {
         UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
         FakeServer server = new FakeServer();
-        store.merge(remote(FILM, 12 * MINUTE, 1000, "Hall"));
-        store.merge(remote(FILM, 41 * MINUTE, 1500, "Hall"));
-        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
-        server.seq = 1;
-        Entry mine = remote(FILM, 12 * MINUTE, 2000, "Den");
-        server.conflicts.add(new UtubotProgressConflicts.Conflict(FILM, mine, server.find(FILM), 2000));
-        store.conflicts().add(new UtubotProgressConflicts.Conflict(FILM, mine, server.find(FILM), 2000));
+        parkTheFirstWrite(store, server);
 
         store.save(FILM, "movie", FILM, "Name", "", 0, 0, 70 * MINUTE, 100 * MINUTE, 3000);
         UtubotFilmProgressSync.sync(store, server, "Den");
 
-        assertTrue("the conflict is resolved on the server", server.conflicts.isEmpty());
+        assertTrue("the conflict is closed on the server", server.conflicts.isEmpty());
         assertTrue(store.conflicts().pending().isEmpty());
-        assertEquals("the furthest row stays", 70 * MINUTE, server.find(FILM).positionMs);
+        assertEquals("the server ends at 70:00", 70 * MINUTE, server.find(FILM).positionMs);
         assertEquals(70 * MINUTE, store.get(FILM).positionMs);
     }
 
     @Test
-    public void theResolveRoundMergesTheServersRowAndClearsTheConflict() throws IOException {
+    public void thisTvBehindTheOtherTvsPairEndsAtTheFurthestWithoutAConflict() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        store.merge(remote(FILM, 12 * MINUTE, 1000, "Den"));
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
+        server.seq = 1;
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE + 30_000, 100 * MINUTE, 2000);
+        UtubotFilmProgressSync.sync(store, server, "Den");
+        assertTrue("41:30 is within a minute of 41:00: no conflict", store.conflicts().pending().isEmpty());
+
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 70 * MINUTE, 100 * MINUTE, 3000);
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertTrue(store.conflicts().pending().isEmpty());
+        assertEquals("the server ends at 70:00", 70 * MINUTE, server.find(FILM).positionMs);
+    }
+
+    @Test
+    public void aWritePassingTheParkedPairIsResolvedWhenTheServerParksItAgain() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        store.merge(remote(FILM, 12 * MINUTE, 1000, "Den"));
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE + 30_000, 100 * MINUTE, 2000);
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
+        server.seq = 1;
+        UtubotFilmProgressSync.sync(store, server, "Den");
+        assertEquals(1, store.conflicts().pending().size());
+        assertEquals("the server keeps its 12:00 row", 12 * MINUTE, server.find(FILM).positionMs);
+
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 70 * MINUTE, 100 * MINUTE, 3000);
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertTrue("the second write is parked again and then resolved", server.conflicts.isEmpty());
+        assertTrue(store.conflicts().pending().isEmpty());
+        assertEquals("the server ends at 70:00", 70 * MINUTE, server.find(FILM).positionMs);
+        assertEquals(70 * MINUTE, store.get(FILM).positionMs);
+    }
+
+    @Test
+    public void aSkipAheadBeforeTheFirstSendPassingTheParkedPairIsResolved() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        store.merge(remote(FILM, 12 * MINUTE, 1000, "Den"));
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
+        server.seq = 1;
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 45 * MINUTE, 100 * MINUTE, 2000);
+        UtubotFilmProgressSync.sync(store, server, "Den");
+        assertEquals("45:00 is parked against 41:00", 1, store.conflicts().pending().size());
+        assertEquals(41 * MINUTE, server.find(FILM).positionMs);
+
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 70 * MINUTE, 100 * MINUTE, 3000);
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertTrue(server.conflicts.isEmpty());
+        assertTrue(store.conflicts().pending().isEmpty());
+        assertEquals("the server ends at 70:00", 70 * MINUTE, server.find(FILM).positionMs);
+    }
+
+    @Test
+    public void aWatchedMarkWhileAConflictIsOpenWinsOverThePositions() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        parkTheFirstWrite(store, server);
+
+        store.markWatched(FILM, "movie", "Name", "", 3000);
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertTrue(server.conflicts.isEmpty());
+        assertTrue(store.conflicts().pending().isEmpty());
+        assertTrue("the server keeps the finished mark", server.find(FILM).isWatched());
+        assertEquals(0, store.get(FILM).resumeMs());
+    }
+
+    @Test
+    public void theResolveRoundTakesTheServersRowThroughTheRealReply() throws Exception {
         UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
         FakeServer server = new FakeServer();
         server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 30 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
@@ -922,13 +1024,67 @@ public class UtubotFilmProgressSyncTest {
         server.conflicts.add(new UtubotProgressConflicts.Conflict(FILM, mine, server.find(FILM), 2000));
         store.conflicts().add(new UtubotProgressConflicts.Conflict(FILM, mine, server.find(FILM), 2000));
 
-        Entry stored = server.resolve(FILM, "furthest");
-        store.merge(stored);
-        store.conflicts().remove(FILM);
+        TinyHttpServer http = new TinyHttpServer();
+        try {
+            http.on("/v1/films/progress/conflicts/", request -> {
+                try {
+                    String choice = new JSONObject(request.body).getString("choice");
+                    Entry stored = server.resolve(FILM, choice);
 
-        assertEquals("resolved", stored.device);
-        assertEquals(30 * MINUTE, store.get(FILM).positionMs);
-        assertTrue(server.conflicts.isEmpty());
-        assertTrue(store.conflicts().pending().isEmpty());
+                    return new TinyHttpServer.Response(200, new JSONObject().put("ok", true).put("seq", stored.seq).put("item", wire(stored))
+                            .toString());
+                } catch (Exception e) {
+                    return new TinyHttpServer.Response(500, "{\"error\":\"" + e.getMessage() + "\"}");
+                }
+            });
+            UtubotClient client = new UtubotClient("http://127.0.0.1:" + http.getPort() + "/", "token");
+            Entry stored = client.resolveProgressConflict(FILM, "furthest");
+            store.merge(stored);
+            store.conflicts().remove(FILM);
+
+            assertEquals("resolved", stored.device);
+            assertEquals(30 * MINUTE, store.get(FILM).positionMs);
+            assertTrue(server.conflicts.isEmpty());
+            assertTrue(store.conflicts().pending().isEmpty());
+        } finally {
+            http.stop();
+        }
+    }
+
+    @Test
+    public void aParkedConflictIsPendingAfterASyncRoundAndShownOnlyWhenTheTriggersAllow() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        store.merge(remote(FILM, 10 * MINUTE, 1000, "Den"));
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 40 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
+        server.seq = 1;
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 2000);
+
+        assertTrue("the round reports the parked conflict as a change", UtubotFilmProgressSync.sync(store, server, "Den"));
+        List<UtubotProgressConflicts.Conflict> pending = store.conflicts().pending();
+        assertEquals(1, pending.size());
+
+        assertSame(pending.get(0), UtubotProgressConflictDialog.nextToShow(true, false, "ask", pending, new HashSet<String>(), false, false));
+        assertNull("never during playback", UtubotProgressConflictDialog.nextToShow(true, true, "ask", pending, new HashSet<String>(), false, false));
+        assertNull("never in the background", UtubotProgressConflictDialog.nextToShow(false, false, "ask", pending, new HashSet<String>(), false, false));
+        assertNull("not while the rule is furthest", UtubotProgressConflictDialog.nextToShow(true, false, "furthest", pending, new HashSet<String>(), false, false));
+        assertNull("not over a dialog already up", UtubotProgressConflictDialog.nextToShow(true, false, "ask", pending, new HashSet<String>(), false, true));
+    }
+
+    @Test
+    public void theFilmsBrowseOpenWakesASnoozedConflict() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        parkTheFirstWrite(store, server);
+        List<UtubotProgressConflicts.Conflict> pending = store.conflicts().pending();
+
+        UtubotProgressConflictDialog.wake();
+        UtubotProgressConflictDialog.snooze(FILM);
+        assertNull("Back keeps it hidden", UtubotProgressConflictDialog.nextToShow(true, false, "ask", pending,
+                UtubotProgressConflictDialog.snoozed(), false, false));
+
+        UtubotProgressConflictDialog.wake();
+        assertSame("the films browse opening shows it again", pending.get(0), UtubotProgressConflictDialog.nextToShow(true, false, "ask",
+                pending, UtubotProgressConflictDialog.snoozed(), false, false));
     }
 }

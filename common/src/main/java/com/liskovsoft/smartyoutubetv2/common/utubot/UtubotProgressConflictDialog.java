@@ -2,6 +2,8 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.content.Context;
 
+import androidx.annotation.Nullable;
+
 import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
@@ -42,6 +44,15 @@ public final class UtubotProgressConflictDialog {
         sSnoozed.clear();
     }
 
+    /** Called by the Back of a conflict's dialog: it stays hidden until {@link #wake} */
+    static void snooze(String id) {
+        sSnoozed.add(id);
+    }
+
+    static Set<String> snoozed() {
+        return sSnoozed;
+    }
+
     /**
      * The one choke point of the dialog: it is never shown during playback nor while the app is in the background. Pure, so the rule is
      * tested with the flags set.
@@ -50,21 +61,28 @@ public final class UtubotProgressConflictDialog {
         return inForeground && !playerScreen;
     }
 
+    /**
+     * The conflict the dialog shows now, or null: none while the app is in the background or the player is up, none unless the rule is
+     * ask, none while a dialog or a resolve is up, and never a snoozed one. Pure: the callers pass the flags and the state.
+     */
+    @Nullable
+    static Conflict nextToShow(boolean inForeground, boolean playerScreen, String mode, List<Conflict> pending, Set<String> snoozed,
+                               boolean resolving, boolean dialogShown) {
+        if (!mayShow(inForeground, playerScreen) || !UtubotProgressConflicts.MODE_ASK.equals(mode) || dialogShown) {
+            return null;
+        }
+
+        return UtubotProgressConflicts.nextToShow(pending, snoozed, resolving);
+    }
+
     /** Shows the first pending conflict on this screen; false when there is none, a dialog is up, a resolve is running, or the player or background is up */
     public static boolean showNext(Context screen) {
-        if (!mayShow(Utils.isAppInForegroundFixed(), UtubotUiHost.isPlayerScreen())) {
-            return false;
-        }
-
         UtubotFilmsProgress progress = new UtubotFilmsProgress(screen);
+        Conflict next = nextToShow(Utils.isAppInForegroundFixed(), UtubotUiHost.isPlayerScreen(),
+                UtubotSettings.instance(screen).getFilmsProgressConflict(), progress.conflicts().pending(), sSnoozed, sResolving.get(),
+                AppDialogPresenter.instance(screen).isDialogShown());
 
-        if (!UtubotSettings.instance(screen).getFilmsProgressConflict().equals(UtubotProgressConflicts.MODE_ASK)) {
-            return false;
-        }
-
-        Conflict next = UtubotProgressConflicts.nextToShow(progress.conflicts().pending(), sSnoozed, sResolving.get());
-
-        if (next == null || AppDialogPresenter.instance(screen).isDialogShown()) {
+        if (next == null) {
             return false;
         }
 
@@ -107,7 +125,7 @@ public final class UtubotProgressConflictDialog {
 
         dialog.enableTransparent(true);
         dialog.enableExpandable(false);
-        dialog.showDialog(title, () -> sSnoozed.add(conflict.id));
+        dialog.showDialog(title, () -> snooze(conflict.id));
     }
 
     /** The Furthest answer asks once more, with the remember switch that sets the rule to furthest */
@@ -121,7 +139,7 @@ public final class UtubotProgressConflictDialog {
                 item -> answer(screen, conflict, UtubotProgressConflicts.CHOICE_FURTHEST, remember[0])));
         dialog.enableTransparent(true);
         dialog.enableExpandable(false);
-        dialog.showDialog(screen.getString(R.string.utubot_progress_conflict_title, conflict.name()), () -> sSnoozed.add(conflict.id));
+        dialog.showDialog(screen.getString(R.string.utubot_progress_conflict_title, conflict.name()), () -> snooze(conflict.id));
     }
 
     /**

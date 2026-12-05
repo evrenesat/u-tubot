@@ -90,4 +90,25 @@ public class UtubotProgressConflictsTest {
         snoozed.clear();
         assertSame("the films browse opening wakes it", first, UtubotProgressConflicts.nextToShow(Collections.singletonList(first), snoozed, false));
     }
+
+    @Test
+    public void aWatchedMarkIsTheFurthestWhateverThePositionOfTheOtherSide() {
+        Entry watched = new Entry("tt1", "movie", "tt1", "Heat", "", 0, 0, 1, 1, 1000, "Den", false, 0);
+        Entry parked = new Entry("tt1", "movie", "tt1", "Heat", "", 0, 0, 41 * MINUTE, 100 * MINUTE, 2000, "Hall", false, 0);
+
+        assertSame(watched, UtubotProgressConflicts.furthest(watched, parked));
+        assertSame(watched, UtubotProgressConflicts.furthest(parked, watched));
+    }
+
+    @Test
+    public void aWriteIsPastAConflictWhenItIsWatchedOrAtOrBeyondBothParkedPositions() {
+        Conflict conflict = conflict("tt1", 40 * MINUTE, 41 * MINUTE + 20_000);
+        Entry at = new Entry("tt1", "movie", "tt1", "Heat", "", 0, 0, 41 * MINUTE + 20_000, 100 * MINUTE, 3000, "Den", false, 0);
+        Entry below = new Entry("tt1", "movie", "tt1", "Heat", "", 0, 0, 41 * MINUTE, 100 * MINUTE, 3000, "Den", false, 0);
+        Entry watched = new Entry("tt1", "movie", "tt1", "Heat", "", 0, 0, 1, 1, 3000, "Den", false, 0);
+
+        assertTrue(UtubotProgressConflicts.passes(at, conflict));
+        assertFalse(UtubotProgressConflicts.passes(below, conflict));
+        assertTrue(UtubotProgressConflicts.passes(watched, conflict));
+    }
 }
