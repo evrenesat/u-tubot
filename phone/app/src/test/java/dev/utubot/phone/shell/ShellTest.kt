@@ -4,6 +4,7 @@ import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.net.ApiException
 import dev.utubot.phone.voice.Speaker
 import dev.utubot.phone.voice.PlaybackGate
+import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.VoiceState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -200,6 +201,39 @@ class PageHandOffTest {
     fun injectedQuestionCannotBreakOutOfTheString() {
         val evil = "\"); alert(1); (\""
         assertEquals("window.utubotPhone && window.utubotPhone.ask(\"\\\"); alert(1); (\\\"\", \"auto\")", askScript(evil))
+    }
+
+    @Test
+    fun aLevelNotChosenOnThePhoneIsSentAsAuto() {
+        assertEquals(
+            "window.utubotPhone && window.utubotPhone.setSpokenDetail && window.utubotPhone.setSpokenDetail(\"auto\")",
+            spokenDetailScript(null),
+        )
+        assertEquals(
+            "window.utubotPhone && window.utubotPhone.setSpokenDetail && window.utubotPhone.setSpokenDetail(\"short\")",
+            spokenDetailScript(SpokenDetail.Short),
+        )
+    }
+
+    @Test
+    fun theShellSaysTheSpeechStartedOnlyWhenTheSpeakerReportsIt() = runTest {
+        val speaker = object : Speaker {
+            override suspend fun speak(text: String) {}
+            override suspend fun speak(text: String, onStart: () -> Unit) {
+                onStart()
+                speak(text)
+            }
+            override fun stop() {}
+        }
+        val started = mutableListOf<String>()
+        val b = NativeBridge({ true }, speaker, this, { true }, {}, { VoiceState.Idle }, PlaybackGate { }, { "" }, { }, { started += it })
+        b.speak("The film is about a lighthouse keeper.")
+        advanceUntilIdle()
+        assertEquals(listOf("The film is about a lighthouse keeper."), started)
+        val silent = NativeBridge({ false }, speaker, this, { true }, {}, { VoiceState.Idle }, PlaybackGate { }, { "" }, { }, { started += it })
+        silent.speak("nope")
+        advanceUntilIdle()
+        assertEquals(1, started.size)
     }
 
     @Test

@@ -191,10 +191,10 @@ fun SettingsScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Text("Spoken answers: ${spoken.label}", style = MaterialTheme.typography.titleMedium)
+        Text("Spoken answers: ${(spoken ?: SpokenDetail.DEFAULT).label}", style = MaterialTheme.typography.titleMedium)
         SpokenDetail.entries.forEach { option ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = spoken == option, onClick = { spoken = option })
+                RadioButton(selected = (spoken ?: SpokenDetail.DEFAULT) == option, onClick = { spoken = option })
                 Text(option.label, style = MaterialTheme.typography.bodyLarge)
             }
         }

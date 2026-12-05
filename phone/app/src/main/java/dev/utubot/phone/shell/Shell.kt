@@ -38,9 +38,12 @@ fun jsString(text: String): String =
 fun askScript(text: String, mode: String = "auto"): String =
     "window.utubotPhone && window.utubotPhone.ask(${jsString(text)}, ${jsString(mode)})"
 
-/** Tells the page the spoken-answer level (off, short, medium, full) it sends with every question and speaks by. */
-fun spokenDetailScript(level: SpokenDetail): String =
-    "window.utubotPhone && window.utubotPhone.setSpokenDetail && window.utubotPhone.setSpokenDetail(${jsString(level.param)})"
+/** Tells the page the spoken-answer level (off, short, medium, full) it sends with every question and speaks by; no level chosen on the phone is `auto`, so the web setting applies. */
+fun spokenDetailScript(level: SpokenDetail?): String =
+    "window.utubotPhone && window.utubotPhone.setSpokenDetail && window.utubotPhone.setSpokenDetail(${jsString(level?.param ?: "auto")})"
+
+fun spokeStartedScript(text: String): String =
+    "window.utubotPhone && window.utubotPhone.spokeStarted && window.utubotPhone.spokeStarted(${jsString(text)})"
 
 fun voiceStateScript(state: String): String =
     "window.utubotPhone && window.utubotPhone.setVoiceState(${jsString(state)})"
@@ -83,7 +86,10 @@ class PagePort(private val run: (String) -> Unit) {
 
     fun duck(on: Boolean) = run(duckScript(on))
 
-    fun spokenDetail(level: SpokenDetail) = run(spokenDetailScript(level))
+    fun spokenDetail(level: SpokenDetail?) = run(spokenDetailScript(level))
+
+    /** The native voice has really started [text]: the page records it for the echo check. */
+    fun spokeStarted(text: String) = run(spokeStartedScript(text))
 
     /** After a page load the page has forgotten the state. */
     fun resend() {
@@ -103,6 +109,7 @@ class NativeBridge(
     private val gate: PlaybackGate = PlaybackGate { },
     private val phrase: () -> String = { "" },
     private val onSpoke: (String) -> Unit = { },
+    private val onStarted: (String) -> Unit = { },
     private val onCancelVoice: () -> Unit = { },
 ) {
     @Volatile private var speaking: Job? = null
@@ -118,7 +125,7 @@ class NativeBridge(
         gate.start(PlaybackGate.TTS)
         speaking = scope.launch {
             try {
-                speaker.speak(text)
+                speaker.speak(text) { onStarted(text) }
             } finally {
                 if (mine == generation.get()) gate.end(PlaybackGate.TTS)
             }

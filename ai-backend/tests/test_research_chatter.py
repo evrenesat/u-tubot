@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from tests.test_research import ask, finished, with_tv, world  # noqa: F401  (the `world` fixture)
+from tests.test_research import ask, finished, speech_ready, with_tv, world  # noqa: F401  (the `world` fixture)
 from utubot import research
 from utubot.config import ResearchConfig
 from utubot.research import (
@@ -145,6 +145,14 @@ async def test_a_chatter_phrase_short_circuits_before_any_model_call(env, world,
     monkeypatch.setattr(env.svc.research.llm, "chat", spy)
     view = await finished(env, (await ask(env, "hello"))["id"])
     assert view["answer"]["spoken"] == CHATTER_ANSWER and calls == []
+
+
+async def test_a_remark_gets_its_levels_and_its_spoken_sentence_read_by_the_server(env, world):  # noqa: F811
+    view = await finished(env, (await ask(env, "hello"))["id"])
+    assert view["answer"]["spoken_levels"]["short"] == CHATTER_ANSWER
+    spoken_view = await speech_ready(env, int(view["id"]))
+    assert spoken_view["speech"] == "ready"
+    assert " ".join(r["input"] for r in world.speech) == CHATTER_ANSWER
 
 
 async def test_a_chatter_list_from_config_is_the_one_used(env, world):  # noqa: F811

@@ -81,7 +81,8 @@ data class VoiceSettings(
     val sensitivity: Sensitivity = Sensitivity.Medium,
     val maxRecordS: Int = DEFAULT_MAX_RECORD_S,
     val promptTimeoutS: Int = DEFAULT_PROMPT_TIMEOUT_S,
-    val spokenDetail: SpokenDetail = SpokenDetail.DEFAULT,
+    /** Null when no level was chosen on the phone: the page then sends `auto` and the web setting applies. */
+    val spokenDetail: SpokenDetail? = null,
     val themeMode: ThemeMode = ThemeMode.Auto,
     val micSource: MicSource = MicSource.VoiceRecognition,
     val inputGain: Float = DEFAULT_INPUT_GAIN,
@@ -133,8 +134,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             maxRecordS = clampMaxRecord(prefs[maxRecord] ?: defaults.maxRecordS),
             promptTimeoutS = clampTimeout(promptTimeout(prefs[timeout], prefs[timeoutSet] == true) ?: defaults.promptTimeoutS),
             spokenDetail = prefs[spoken]?.let { SpokenDetail.fromParam(it) }
-                ?: prefs[aloud]?.let { SpokenDetail.fromReadAloud(it) }
-                ?: defaults.spokenDetail,
+                ?: prefs[aloud]?.let { SpokenDetail.fromReadAloud(it) },
             themeMode = ThemeMode.fromParam(prefs[theme]),
             micSource = MicSource.fromParam(prefs[sourceKey], debuggable),
             inputGain = clampInputGain(prefs[gain] ?: defaults.inputGain),
@@ -163,7 +163,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             it[maxRecord] = clampMaxRecord(value.maxRecordS)
             it[timeout] = clampTimeout(value.promptTimeoutS)
             it[timeoutSet] = true
-            it[spoken] = value.spokenDetail.param
+            value.spokenDetail?.let { level -> it[spoken] = level.param } ?: it.remove(spoken)
             it[theme] = value.themeMode.param
             it[sourceKey] = value.micSource.name
             it[gain] = clampInputGain(value.inputGain)

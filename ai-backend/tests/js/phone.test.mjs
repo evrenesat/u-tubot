@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import "./dom-stub.mjs";
 import { renderBlocks, linksOf } from "../../src/utubot/web/ui/js/phone/blocks.js";
 import { install, speak, hasVoice, currentVoiceState } from "../../src/utubot/web/ui/js/phone/bridge.js";
-import { answerTitle, clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, stripContent, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { answerTitle, clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, spokenDetailFor, stateLine, stripContent, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { galleryImages, inlineImages, renderArticle, renderSources } from "../../src/utubot/web/ui/js/phone/article.js";
 import { renderMarkdown } from "../../src/utubot/web/ui/js/phone/markdown.js";
 
@@ -16,6 +16,17 @@ function* walk(node) {
 const all = (nodes) => [...walk({ children: [].concat(nodes) })];
 const tags = (nodes, tag) => all(nodes).filter((n) => n.tagName === tag);
 const text = (nodes) => [].concat(nodes).map((n) => n.textContent).join("|");
+
+test("the spoken length is the setting, and a cue in the question overrides it for that question", () => {
+  for (const setting of ["off", "short", "medium", "full"]) assert.equal(spokenDetailFor(setting, "who is this"), setting);
+  assert.equal(spokenDetailFor(undefined, "who is this"), "auto");
+  assert.equal(spokenDetailFor("medium", "briefly, who built this bridge"), "short");
+  assert.equal(spokenDetailFor("off", "who built this, in short"), "short");
+  assert.equal(spokenDetailFor("short", "tell me everything about this film"), "full");
+  assert.equal(spokenDetailFor("short", "read it all: who built this"), "full");
+  assert.equal(spokenDetailFor("medium", "is the in detail series good?"), "medium");
+  assert.equal(spokenDetailFor("bogus", "who is this"), "auto");
+});
 
 test("speed cues in English and Turkish win over the toggle", () => {
   for (const q of ["be quick, who is this", "Who is this briefly", "hızlı söyle", "HIZLI söyle", "kısaca bu ne", "give a short answer"]) {
@@ -228,17 +239,20 @@ test("the spoken-answer level is off, short, medium or full, medium by default, 
   assert.equal(speaksAnswers("off"), false);
   assert.equal(speaksAnswers("short"), true);
   assert.deepEqual(askBody("who?", "auto", "short", { device: "d1" }), { question: "who?", mode: "auto", spoken_detail: "short", device: "d1" });
-  assert.equal(askBody("who?", "auto", "nonsense").spoken_detail, "medium");
+  assert.equal(askBody("who?", "auto", "nonsense").spoken_detail, "auto");
+  assert.equal(askBody("who?", "auto", undefined).spoken_detail, "auto");
 });
 
-test("the shell's spoken-answer level reaches the page and an unknown value falls back to medium", () => {
+test("the shell's spoken-answer level reaches the page; no level chosen on the phone, or an unknown one, is auto", () => {
   const seen = [];
   const api = install({ ask: () => {}, spokenDetail: (level) => seen.push(level) });
   api.ready();
   globalThis.window.utubotPhone.setSpokenDetail("off");
+  globalThis.window.utubotPhone.setSpokenDetail("auto");
   globalThis.window.utubotPhone.setSpokenDetail("bogus");
-  assert.deepEqual(seen, ["off", "medium"]);
-  assert.equal(api.spokenDetail, "medium");
+  globalThis.window.utubotPhone.setSpokenDetail(null);
+  assert.deepEqual(seen, ["off", "auto", "auto", "auto"]);
+  assert.equal(api.spokenDetail, "auto");
 });
 
 test("the answer title is the document title, else the question, never the screen", () => {
@@ -280,4 +294,45 @@ test("a voice turn says what it heard, and a blank one says it caught no words",
   const { heardNotice, NO_WORDS_NOTICE } = await import("../../src/utubot/web/ui/js/phone/logic.js");
   assert.equal(heardNotice("  what is the capital of France "), "Heard: what is the capital of France");
   assert.equal(NO_WORDS_NOTICE, "I didn't catch any words");
+});
+
+test("the shell reports the native voice has started a text, and the page hears it only then", () => {
+  const started = [];
+  const api = install({ ask: () => {}, spokeStarted: (text) => started.push(text) });
+  api.ready();
+  globalThis.window.utubotPhone.spokeStarted("The film is about a lighthouse keeper.");
+  assert.deepEqual(started, ["The film is about a lighthouse keeper."]);
+  globalThis.window.utubotPhone.spokeStarted("");
+  assert.deepEqual(started, ["The film is about a lighthouse keeper.", ""]);
+});
+
+test("a setting of Off is sent as off, and auto goes only when nothing is set", async () => {
+  const { askBody, spokenDetailFor } = await import("../../src/utubot/web/ui/js/phone/logic.js");
+  assert.equal(askBody("who?", "auto", "off").spoken_detail, "off");
+  assert.equal(askBody("who?", "auto", null).spoken_detail, "auto");
+  assert.equal(spokenDetailFor(null, "who is this, in detail"), "full");
+  assert.equal(spokenDetailFor("off", "so, in detail, what happened"), "off");
+});
+
+test("the page and the server read the same spoken cues: the server's list from /v1/me is the one the page uses", async () => {
+  const { setSpokenCues, spokenDetailFor } = await import("../../src/utubot/web/ui/js/phone/logic.js");
+  const served = { short: ["briefly", "in short", "quickly"], full: ["in detail", "tell me everything", "read it all"] };
+  setSpokenCues(served);
+  const phrases = [
+    ["briefly, who built this bridge", "short"],
+    ["who built this bridge, in short", "short"],
+    ["quickly, who built this bridge", "short"],
+    ["in detail, who built this bridge", "full"],
+    ["tell me everything about the bridge", "full"],
+    ["read it all: who built this bridge", "full"],
+    ["so, in detail, what happened", "off"],
+    ["is the in detail series good?", "off"],
+    ["a Quickly Band review", "off"],
+  ];
+  for (const [question, level] of phrases) assert.equal(spokenDetailFor("off", question), level, question);
+  setSpokenCues({ short: ["be brief"], full: ["the lot"] });
+  assert.equal(spokenDetailFor("off", "the lot please"), "full", "a cue at the start counts, as on the server");
+  assert.equal(spokenDetailFor("off", "is the lot a film"), "off", "a cue in the middle does not");
+  assert.equal(spokenDetailFor("off", "the lot"), "full", "the list the server sent is the one the page reads");
+  setSpokenCues(served);
 });

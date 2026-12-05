@@ -115,6 +115,7 @@ from .prompts import (
 )
 from .research import ResearchService
 from .research_routes import install_research_routes
+from .research_spoken import spoken_cues
 from .screens import ScreenAsks, ScreenFrames, ScreenStore, install_screen_routes
 from .secretstore import SecretStore, SecretsUnavailable
 from .security import (
@@ -1045,6 +1046,7 @@ def create_app(
                 "speech_long_s": cfg.speech.long_record_s,
                 "voice": cfg.voice.enabled,
                 "watchalong": cfg.watchalong.enabled,
+                "spoken_cues": spoken_cues(cfg.research),
                 **({"settings_sync": True} if cfg.settings_sync.enabled else {}),
             },
             **voice_me(request, user),

@@ -194,7 +194,7 @@ async def test_the_users_own_voice_backend_is_the_alias_sent(env):
         "/v1/me/settings", json={"settings": {"voice": {"speech_alias": "stt-xtx"}}}
     )
     assert r.status_code == 200, r.text
-    assert r.json()["settings"]["voice"] == {"speech_alias": "stt-xtx"}
+    assert r.json()["settings"]["voice"] == {"speech_alias": "stt-xtx", "spoken_detail": "medium"}
 
     r = await env.client.post("/v1/speech", files={"audio": ("c.webm", b"bytes", "audio/webm")})
 
@@ -205,7 +205,7 @@ async def test_the_users_own_voice_backend_is_the_alias_sent(env):
 async def test_without_a_choice_the_voice_backend_follows_the_server_alias(env):
     speech_cfg(env)
     doc = (await env.client.get("/v1/me/settings")).json()
-    assert doc["settings"]["voice"] == {"speech_alias": "stt"}
+    assert doc["settings"]["voice"] == {"speech_alias": "stt", "spoken_detail": "medium"}
     assert doc["overrides"] == {}
 
 
@@ -226,7 +226,7 @@ async def test_resetting_the_voice_backend_returns_to_the_server_alias(env):
     r = await env.client.put(
         "/v1/me/settings", json={"settings": {"voice": {"speech_alias": None}}}
     )
-    assert r.json()["settings"]["voice"] == {"speech_alias": "stt"}
+    assert r.json()["settings"]["voice"] == {"speech_alias": "stt", "spoken_detail": "medium"}
 
 
 async def test_backends_lists_the_speech_aliases_with_their_engines(env):

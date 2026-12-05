@@ -1,3 +1,27 @@
+## 2026-12-05 (UTB-854: spoken answers on PR 548 fixes; replaces 548, 543 and 499)
+
+- A broken short line no longer destroys the answer: `spoken_short` is enforced on the first attempt only; the repair keeps every block, and an over-long short line is cut at a sentence end (`research_spoken.cut_short`). "I cannot find", "I can't tell", "I don't know" are honest, not framing. Test: `test_a_broken_short_line_twice_keeps_every_block_and_the_direct_answer`.
+- A remark ("hello") gets its spoken levels (`with_spoken`), so the server reads it: `test_a_remark_gets_its_levels_and_its_spoken_sentence_read_by_the_server`.
+- Own-voice echo: the heard words must be in order with at least 80% inside a window of 1.5 x their count; a heard question (ends with "?" or starts with a question word) is own voice only when every word matches. The realistic test answer (870 characters) names the Opera House; "can you see the opera" is sent.
+- Phone: no level chosen on the phone is `auto` (`VoiceSettings.spokenDetail` is null), so the web setting applies inside the app. The bridge maps an unknown level to `auto`. Tests: `ShellTest` (`aLevelNotChosenOnThePhoneIsSentAsAuto`, `theShellSaysTheSpeechStartedOnlyWhenTheSpeakerReportsIt`), `PromptTimeoutTest`, `phone.test.mjs`, `spoken-level.test.mjs`.
+
+## 2026-12-05 (UTB-840: spoken answers review fixes; replaces PR 543 and 499)
+
+- Replaces 543 and 499. Speed cues: `submit` reads the mode from the question as asked, before a spoken-level cue is taken out, so "who is this, briefly" and "quickly, who is this" run quick (test through `submit`, with the Quick toggle and each setting).
+- Own-voice echo: the window is the estimated speaking time of the spoken text (160 words a minute) plus 15 s, from when the audio started; the in-order match runs in a nearby window (at most 2 x the heard words + 3) and the heard text needs 4 words. A 6000-character answer is covered at 3 and 6 minutes; "what is the city" and "can you see the opera" after a long answer are sent.
+- Phone speaker: `AndroidSpeaker` cuts text into sentence chunks under 3500 characters and queues them; the shell reports the first chunk's start (`spokeStarted`), and the page records its own-voice text only then. Tests: `SpeechChunksTest`, `BridgeTest`, `phone.test.mjs`.
+- Full reads quotes, table rows ("label: value, ...") and timeline items (At <time>, <label>.), with tests per block type.
+- The setting is honoured: the page sends the level it was given and `auto` only when none was set; the server treats `auto` as the stored setting. A plain browser no longer sends `medium` over Off.
+- One cue table: the server's `spoken_short_cues` / `spoken_full_cues` are served as `features.spoken_cues` on `GET /v1/me`; the page's `spokenDetailFor` reads them and follows the server's edge rule. Tests check the same phrases on both sides.
+- Not verified on a device (no adb per the task). Gradle `:app:testDebugUnitTest :app:assembleDebug` passes.
+
+## 2026-12-05 (spoken answer levels rebased on main, UTB-828: replaces PR 499)
+
+- `origin/main` merged into the spoken answer levels branch (UTB-761), up to PR 541. Conflicts in `research.py`, the phone page's `logic.js` and `main.js`, `tests/js/phone.test.mjs` and this DEVLOG, resolved keeping both sides.
+- The two spoken-level implementations meet: main's setting from the shell (`spokenDetail`, `askBody`, `speaksAnswers`, the bridge's `setSpokenDetail`, PR 520) and this branch's per-question level (`spokenDetailFor`, the cue in the question, kept per turn as `hear`). The page speaks an answer only when its own level is not `off`; the old `speaksAnswers(app.spokenDetail)` guard in `speakAnswer` is gone, its one call site checks the turn.
+- The page's "Hear" select (this branch, UTB-761) is dropped: PR 520 shipped the same Off/Short/Medium/Full selector in the phone's Settings and pushes the level to the page, so two controls for one setting would fight (the shell overwrites the page on load and on change). The dead `.hear` rule is removed from `phone.css`; the contract says who chooses the level now.
+- Works with the merged phone code: the level rides in `askBody` with the recorder's onset fields, a held card ("Ask anyway") re-sends with its own level, and the notices of PR 520 and PR 539 ("Heard: ...", the ignored-input reasons, "I didn't catch any words") are untouched by it. An ignored turn asks nothing, so it has no level to read.
+- Tests: `tests/js/spoken-level.test.mjs` runs the real `main.js` (the level goes with every question, `off` reads nothing, a cue reads it anyway, an unknown level is medium). `uv run pytest -q`, `node --test tests/js/*.mjs`, `uv run ruff check`, `uv run ruff format --check`, `:app:testDebugUnitTest` and `:app:assembleDebug`.
 ## 2026-12-05 (UTB-837: progress conflicts resolve by sequence, not by clock; replaces 542)
 
 - Fix (blocking review of 542): `film_progress.resolve` decides "a row written after the parking" by sequence (`current.seq != theirs.seq`, the parked snapshot's seq), not by `updated_ms` against `created_ms`. A fast TV clock no longer keeps its row over a parked `mine`; a slow TV's row saved after the parking is no longer overwritten.
@@ -299,6 +323,23 @@
   the device log decides between a quiet microphone and a wrong input scale.
 - Tests: `WakeMeterTest`, `WakeInputTest` (sine of known amplitude through the chunker), `MicSourceTest`, live sensitivity and meta threshold tests.
 - Contract: "Phone wake word diagnostics and input" addendum.
+
+## 2026-12-03 (spoken answers: the short answer first, three levels, UTB-761)
+
+- The writer returns `spoken_short`, the direct answer, first in the answer (one or two sentences); a framing opener ("you're watching...") is repaired once unless the question asks what is playing (`research_spoken.framing_problems`).
+- Levels `short`, `medium`, `full` are built from the answer (`research_spoken.build_levels`) and stored in `spoken_levels` with each answer; `answer.spoken` is the level asked for. The same question at another level reuses the stored levels: no model call, no new column.
+- `voice.spoken_detail` is `off`, `short`, `medium` (default), `full`. Voice cues set the level for one question: "briefly", "in short", "quickly" (short); "in detail", "tell me everything", "read it all" (full).
+- The page's "Hear" select and `spokenDetailFor` use the new levels and cues; `brief`/`normal` are gone.
+- Removed the unused `spoken_max_chars` and `tts_full_max_chars`; new `[research] spoken_*` keys in `config.example.toml`.
+- Tests: `tests/test_research_spoken.py` (levels, cuts, cues, framing, prompt rule), `tests/test_research.py` (per-level speech, off, stored levels, framing repair), `tests/js/phone.test.mjs`.
+
+## 2026-12-02 (spoken answer detail setting, UTB-682)
+
+- Setting `voice.spoken_detail` (off, brief, normal, full; default normal) in `ai/settings/schema.json` and `UserPolicy`; `research_routes` passes it to each task.
+- Writer prompt: the spoken length per value (`SPOKEN_STYLE`); `full` reads the article through `_full_text`, cut at `tts_full_max_chars`; `off` starts no speech.
+- Cues "be brief" and "tell me more" override the setting for one question (`resolve_spoken`, same rule as the speed cue).
+- Phone page: "Hear" select beside Quick/Accurate loads and saves the setting; `spokenDetailFor` mirrors the cue; `off` also silences the native fallback.
+- Tests: writer prompt per value, cue override, off without a speech task (`tests/test_research.py`), `tests/js/phone.test.mjs`.
 
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 

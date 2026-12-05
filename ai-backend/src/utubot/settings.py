@@ -38,9 +38,10 @@ SECTION_FIELDS: dict[str, tuple[str, ...]] = {
     "transcripts": ("auto_transcribe", "auto_transcribe_max_minutes", "captions_translate_to"),
     "tv": ("summary_delay_ms", "summary_panel", "auto_captions", "update_checks"),
     "cuts": ("cut_mode", "cuts_model"),
-    "voice": ("speech_alias",),
+    "voice": ("speech_alias", "spoken_detail"),
 }
 PROMPT_KEYS = ("default", "panel_default")
+SPOKEN_DETAIL = ("off", "short", "medium", "full")
 SECTIONS = ("models", "prompts", *SECTION_FIELDS)
 FIELD_SECTION = {f: s for s, fields in SECTION_FIELDS.items() for f in fields}
 
@@ -175,6 +176,7 @@ class SettingsService:
                 "auto_transcribe": ["off", "on_dwell", "on_open"],
                 "cut_mode": ["quick", "watched"],
                 "cuts_model": self._cut_model_choices(),
+                "spoken_detail": list(SPOKEN_DETAIL),
             },
             **({"values": self.sync.document_values(name)} if self.sync is not None else {}),
         }
