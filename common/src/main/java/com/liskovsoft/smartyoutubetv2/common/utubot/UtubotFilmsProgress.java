@@ -10,9 +10,13 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Where the owner stopped in each film or episode, kept on this TV: the resume position, the "watched" mark, and the "Continue watching" row.
@@ -38,9 +42,15 @@ public class UtubotFilmsProgress {
         public final long positionMs;
         public final long durationMs;
         public final long updatedAt;
+        /** The device that stopped here; "" when unknown */
+        public final String device;
+        /** A removal from Continue watching: kept with position 0 so it can be sent and can win over an older copy */
+        public final boolean removed;
+        /** The server's change-feed position; 0 for an entry that did not come from the feed */
+        public final long seq;
 
         Entry(String id, String type, String titleId, String name, String poster, int season, int episode, long positionMs, long durationMs,
-              long updatedAt) {
+              long updatedAt, String device, boolean removed, long seq) {
             this.id = id;
             this.type = type;
             this.titleId = titleId;
@@ -51,6 +61,9 @@ public class UtubotFilmsProgress {
             this.positionMs = positionMs;
             this.durationMs = durationMs;
             this.updatedAt = updatedAt;
+            this.device = device == null ? "" : device;
+            this.removed = removed;
+            this.seq = seq;
         }
 
         public boolean isWatched() {
@@ -72,26 +85,83 @@ public class UtubotFilmsProgress {
         }
     }
 
+    private static final Object LOCK = new Object();
     private static final long MINUTE_MS = 60_000;
     private static final long HOUR_MINUTES = 60;
 
     private static final String EPISODES_PREFS = "utubot_films_episodes";
-    private static final String DISMISSED_PREFS = "utubot_films_dismissed";
     private static final String EPISODE_NAMES_PREFS = "utubot_films_episode_names";
+    private static final String DISMISSED_PREFS = "utubot_films_dismissed";
+    private static final String SYNC_PREFS = "utubot_films_progress_sync";
+    private static final String KEY_PENDING = "pending";
+    private static final String KEY_SEQ = "seq";
+    private static final String KEY_DISMISSALS_MIGRATED = "dismissals_migrated";
+    private static final String KEY_MIGRATED = "migrated";
 
     private final SharedPreferences mPrefs;
     /** The episode list of each series the viewer opened, so the row can name the next episode without the network */
     private final SharedPreferences mEpisodes;
-    /** When the viewer removed a title from the row; watching it again brings it back */
-    private final SharedPreferences mDismissed;
     /** The name of each episode the viewer played or found, by {@code tt0000000:season:episode} */
     private final SharedPreferences mEpisodeNames;
+    /** The titles removed from the row before watch progress moved to the server: read once, by {@link #migrateDismissals} */
+    private final SharedPreferences mDismissed;
+    /** The ids changed on this TV and not yet taken by the server, and the change-feed cursor */
+    private final SharedPreferences mSync;
 
     public UtubotFilmsProgress(Context context) {
         mPrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        mSync = context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE);
         mEpisodes = context.getSharedPreferences(EPISODES_PREFS, Context.MODE_PRIVATE);
-        mDismissed = context.getSharedPreferences(DISMISSED_PREFS, Context.MODE_PRIVATE);
         mEpisodeNames = context.getSharedPreferences(EPISODE_NAMES_PREFS, Context.MODE_PRIVATE);
+        mDismissed = context.getSharedPreferences(DISMISSED_PREFS, Context.MODE_PRIVATE);
+        migrateDismissals();
+    }
+
+    /**
+     * Once: every title the viewer removed before this version becomes a title-level removal, dated by the old removal and queued for the
+     * server. A title with a finished mark or with progress newer than the removal keeps it; the old store is then cleared.
+     */
+    private void migrateDismissals() {
+        if (mSync.getBoolean(KEY_DISMISSALS_MIGRATED, false)) {
+            return;
+        }
+
+        for (Map.Entry<String, ?> old : mDismissed.getAll().entrySet()) {
+            if (!(old.getValue() instanceof Long) || old.getKey().isEmpty()) {
+                continue;
+            }
+
+            long at = (Long) old.getValue();
+            Entry own = get(old.getKey());
+
+            if ((own != null && own.isWatched()) || newerThan(old.getKey(), at)) {
+                continue;
+            }
+
+            write(new Entry(old.getKey(), own == null ? "" : own.type, old.getKey(), own == null ? "" : own.name,
+                    own == null ? "" : own.poster, 0, 0, 0, own == null ? 0 : own.durationMs, at, "", true, 0), true);
+        }
+
+        mDismissed.edit().clear().apply();
+        mSync.edit().putBoolean(KEY_DISMISSALS_MIGRATED, true).apply();
+    }
+
+    /** Whether any stored entry of the title, its episodes included, was changed after {@code at} */
+    boolean newerThan(String titleId, long at) {
+        for (Entry entry : allEntries()) {
+            if (titleId.equals(entry.titleId) && entry.updatedAt > at) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether a queued removal came from the migration of the old dismissals */
+    boolean isMigrated(String id) {
+        synchronized (LOCK) {
+            return migratedIds().contains(id);
+        }
     }
 
     /** The episode's name this TV kept, "" when it has none */
@@ -198,10 +268,41 @@ public class UtubotFilmsProgress {
         return episodes;
     }
 
-    /** Takes a title out of the row; watching it again puts it back */
+    /**
+     * Takes a title out of the row; watching it again puts it back. Finished entries keep their marks: every unfinished entry of the title
+     * becomes a removal, and a title-level removal (id = the title's IMDb id) is stored and queued. A film marked watched is left alone.
+     */
     public void removeFromContinue(String titleId, long now) {
-        if (titleId != null && !titleId.isEmpty()) {
-            mDismissed.edit().putLong(titleId, now).apply();
+        if (titleId == null || titleId.isEmpty()) {
+            return;
+        }
+
+        List<Entry> unfinished = new ArrayList<>();
+
+        for (Entry entry : allEntries()) {
+            if (titleId.equals(entry.titleId) && !entry.removed && !entry.isWatched() && entry.positionMs >= MIN_RESUME_MS) {
+                unfinished.add(entry);
+            }
+        }
+
+        for (Entry entry : unfinished) {
+            write(new Entry(entry.id, entry.type, entry.titleId, entry.name, entry.poster, entry.season, entry.episode, 0, entry.durationMs,
+                    now, "", true, 0));
+        }
+
+        Entry own = get(titleId);
+
+        if (own == null || !own.isWatched()) {
+            Entry shape = own;
+
+            for (Entry entry : allEntries()) {
+                if (shape == null && titleId.equals(entry.titleId)) {
+                    shape = entry;
+                }
+            }
+
+            write(new Entry(titleId, shape == null ? "" : shape.type, titleId, shape == null ? "" : shape.name, shape == null ? "" : shape.poster,
+                    0, 0, 0, shape == null ? 0 : shape.durationMs, now, "", true, 0));
         }
     }
 
@@ -216,14 +317,168 @@ public class UtubotFilmsProgress {
             return;
         }
 
+        write(new Entry(id, type, titleId, name, poster, season, episode, positionMs, durationMs, now, "", false, 0));
+    }
+
+    /** Stores an entry and queues its id for the server. Used by local changes only; {@link #merge} does not queue. */
+    private void write(Entry entry) {
+        write(entry, false);
+    }
+
+    /** As {@link #write(Entry)}; a migrated removal is flagged so the sync checks the server before it is sent */
+    private void write(Entry entry, boolean migrated) {
         try {
-            JSONObject json = new JSONObject()
-                    .put("type", type).put("titleId", titleId).put("name", name).put("poster", poster == null ? "" : poster)
-                    .put("season", season).put("episode", episode).put("position", positionMs).put("duration", durationMs).put("updated", now);
-            mPrefs.edit().putString(id, json.toString()).apply();
+            mPrefs.edit().putString(entry.id, toJson(entry).toString()).apply();
         } catch (JSONException e) {
-            // a title with unusable text is not remembered
+            return;
         }
+
+        synchronized (LOCK) {
+            Set<String> pending = pendingIds();
+            pending.add(entry.id);
+            saveIds(pending);
+
+            Set<String> flagged = migratedIds();
+
+            if (migrated ? flagged.add(entry.id) : flagged.remove(entry.id)) {
+                saveMigratedIds(flagged);
+            }
+        }
+    }
+
+    /** A change from the server: the newer change wins, an equal time keeps the larger position. Never queued. */
+    public boolean merge(Entry remote) {
+        if (remote == null || remote.id == null || remote.id.isEmpty()) {
+            return false;
+        }
+
+        Entry local = get(remote.id);
+
+        if (local != null && (remote.updatedAt < local.updatedAt
+                || (remote.updatedAt == local.updatedAt && remote.positionMs <= local.positionMs))) {
+            return false;
+        }
+
+        if (remote.removed && local != null && local.isWatched()) {
+            return false;
+        }
+
+        try {
+            mPrefs.edit().putString(remote.id, toJson(remote).toString()).apply();
+        } catch (JSONException e) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /** The changes made on this TV that the server has not taken yet, the newest state of each id */
+    public List<Entry> pending() {
+        List<Entry> entries = new ArrayList<>();
+
+        synchronized (LOCK) {
+            for (String id : pendingIds()) {
+                Entry entry = get(id);
+
+                if (entry != null) {
+                    entries.add(entry);
+                }
+            }
+        }
+
+        return entries;
+    }
+
+    /** Drops ids the server took, unless the id changed after {@code upToUpdatedAt} (a newer change stays queued) */
+    public void clearPending(Collection<String> ids, long upToUpdatedAt) {
+        synchronized (LOCK) {
+            Set<String> pending = pendingIds();
+            Set<String> flagged = migratedIds();
+            boolean changed = false;
+            boolean flaggedChanged = false;
+
+            for (String id : ids) {
+                Entry entry = get(id);
+
+                if (entry == null || entry.updatedAt <= upToUpdatedAt) {
+                    changed |= pending.remove(id);
+                    flaggedChanged |= flagged.remove(id);
+                }
+            }
+
+            if (changed) {
+                saveIds(pending);
+            }
+
+            if (flaggedChanged) {
+                saveMigratedIds(flagged);
+            }
+        }
+    }
+
+    public long seq() {
+        return mSync.getLong(KEY_SEQ, 0);
+    }
+
+    void setSeq(long seq) {
+        mSync.edit().putLong(KEY_SEQ, Math.max(seq, seq())).apply();
+    }
+
+    private Set<String> pendingIds() {
+        Set<String> ids = new LinkedHashSet<>();
+        String text = mSync.getString(KEY_PENDING, null);
+
+        if (text == null) {
+            return ids;
+        }
+
+        try {
+            JSONArray array = new JSONArray(text);
+
+            for (int i = 0; i < array.length(); i++) {
+                ids.add(array.getString(i));
+            }
+        } catch (JSONException e) {
+            ids.clear();
+        }
+
+        return ids;
+    }
+
+    private void saveIds(Set<String> ids) {
+        mSync.edit().putString(KEY_PENDING, new JSONArray(new ArrayList<>(ids)).toString()).apply();
+    }
+
+    private Set<String> migratedIds() {
+        Set<String> ids = new LinkedHashSet<>();
+        String text = mSync.getString(KEY_MIGRATED, null);
+
+        if (text == null) {
+            return ids;
+        }
+
+        try {
+            JSONArray array = new JSONArray(text);
+
+            for (int i = 0; i < array.length(); i++) {
+                ids.add(array.getString(i));
+            }
+        } catch (JSONException e) {
+            ids.clear();
+        }
+
+        return ids;
+    }
+
+    private void saveMigratedIds(Set<String> ids) {
+        mSync.edit().putString(KEY_MIGRATED, new JSONArray(new ArrayList<>(ids)).toString()).apply();
+    }
+
+    private static JSONObject toJson(Entry entry) throws JSONException {
+        return new JSONObject()
+                .put("type", entry.type).put("titleId", entry.titleId).put("name", entry.name).put("poster", entry.poster == null ? "" : entry.poster)
+                .put("season", entry.season).put("episode", entry.episode).put("position", entry.positionMs).put("duration", entry.durationMs)
+                .put("updated", entry.updatedAt).put("device", entry.device).put("removed", entry.removed);
     }
 
     @Nullable
@@ -239,16 +494,18 @@ public class UtubotFilmsProgress {
 
     /**
      * The "Continue watching" row, newest first. A film stays while it is unfinished. A series stays after a finished episode with the next
-     * aired episode as its card ("Next: S01E02 ..."), and leaves when its last aired episode is finished or the viewer removes it.
+     * aired episode as its card ("Next: S01E02 ..."), and leaves when its last aired episode is finished or the viewer removes it. A title
+     * removed from the row stays out until progress newer than the removal is stored.
      */
     public List<Row> continueRow(long now) {
         List<Entry> entries = new ArrayList<>();
+        Map<String, Long> newest = new HashMap<>();
 
-        for (Map.Entry<String, ?> stored : mPrefs.getAll().entrySet()) {
-            Entry entry = stored.getValue() instanceof String ? parse(stored.getKey(), (String) stored.getValue()) : null;
-
-            if (entry != null) {
+        for (Entry entry : allEntries()) {
+            if (!entry.removed) {
                 entries.add(entry);
+                Long known = newest.get(entry.titleId);
+                newest.put(entry.titleId, known == null ? entry.updatedAt : Math.max(known, entry.updatedAt));
             }
         }
 
@@ -264,7 +521,7 @@ public class UtubotFilmsProgress {
 
             seen.add(entry.titleId);
 
-            if (entry.updatedAt <= mDismissed.getLong(entry.titleId, -1)) {
+            if (dismissedAt(entry.titleId) > newest.get(entry.titleId)) {
                 continue;
             }
 
@@ -282,6 +539,32 @@ public class UtubotFilmsProgress {
         }
 
         return result;
+    }
+
+    /** When the title was taken out of the row, -1 when it was not; the title's own entry carries the removal for a film */
+    private long dismissedAt(String titleId) {
+        Entry dismissal = get(titleId);
+
+        return dismissal != null && dismissal.removed ? dismissal.updatedAt : -1;
+    }
+
+    /** Whether the title was taken out of the row after {@code updatedAt}: a row dated before that stays hidden */
+    public boolean dismissedAfter(String titleId, long updatedAt) {
+        return dismissedAt(titleId) > updatedAt;
+    }
+
+    private List<Entry> allEntries() {
+        List<Entry> entries = new ArrayList<>();
+
+        for (Map.Entry<String, ?> stored : mPrefs.getAll().entrySet()) {
+            Entry entry = stored.getValue() instanceof String ? parse(stored.getKey(), (String) stored.getValue()) : null;
+
+            if (entry != null) {
+                entries.add(entry);
+            }
+        }
+
+        return entries;
     }
 
     private String episodeTitle(Entry entry, int season, int number) {
@@ -305,6 +588,25 @@ public class UtubotFilmsProgress {
         }
 
         return null;
+    }
+
+    /** Where the position was left on another TV: "Resumed from Den at 12:34"; empty when this TV stopped it or the device is unknown */
+    public static String resumedFrom(@Nullable Entry entry, String thisDevice) {
+        if (entry == null || entry.device.isEmpty() || entry.device.equals(thisDevice) || entry.resumeMs() <= 0) {
+            return "";
+        }
+
+        return "Resumed from " + entry.device + " at " + clock(entry.resumeMs());
+    }
+
+    /** "12:34" or "1:02:03" */
+    public static String clock(long millis) {
+        long seconds = millis / 1000;
+        long hours = seconds / 3600;
+        long minutes = seconds % 3600 / 60;
+
+        return hours > 0 ? String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds % 60)
+                : String.format(java.util.Locale.US, "%d:%02d", minutes, seconds % 60);
     }
 
     /** "40 min left" (rounded up to a whole minute), "1 h 5 min left"; empty for no time left */
@@ -334,7 +636,8 @@ public class UtubotFilmsProgress {
             JSONObject json = new JSONObject(text);
 
             return new Entry(id, json.optString("type"), json.optString("titleId", id), json.optString("name"), json.optString("poster"),
-                    json.optInt("season"), json.optInt("episode"), json.optLong("position"), json.optLong("duration"), json.optLong("updated"));
+                    json.optInt("season"), json.optInt("episode"), json.optLong("position"), json.optLong("duration"), json.optLong("updated"),
+                    json.optString("device"), json.optBoolean("removed", false), 0);
         } catch (JSONException e) {
             return null;
         }

@@ -1,3 +1,81 @@
+## 2026-12-05 (UTB-830: old dismissals never override newer progress; replaces 538)
+
+- Replaces 538, 536, 528 and 533 (on top of UTB-821). No server code touched.
+- Migration: `UtubotFilmsProgress.migrateDismissals` skips a title when any stored entry of it, episodes included, is newer than the old removal (`newerThan`), as before for a finished mark. Migrated removals are flagged in the queue (`isMigrated`).
+- Round: before a flagged removal is sent, `UtubotFilmProgressSync` pulls the feed once (`pull`, shared with the normal pull) and drops the removal when the merged store holds anything newer for the title or its episodes. The DELETE is dated by the server now, so sending a stale removal would hide newer progress (series watched again, another TV's 40:00). Ordinary removals are not flagged and are sent at once.
+- `removeFromContinue` takes an entry at exactly `MIN_RESUME_MS` (`>=`).
+- Tests: `UtubotFilmProgressSyncTest` (series watched again, another TV's newer 40:00, old removal with nothing newer is sent and stays hidden, ordinary removal in the same round sent, flag only while migrated, 30 s removal). The fake server dates DELETE like the backend.
+- Not verified on a device or against a live server.
+
+## 2026-12-05 (UTB-821: watch progress TV fixes on the UTB-816 pull request: send floor, old dismissals, Stremio rows, device label)
+
+- Replaces 536, 528 and 533 (the TV half of watch progress, on top of UTB-816). No server code touched.
+- Send floor: `UtubotFilmProgressSync` no longer sends an unwatched position below 30 s; such an entry is cleared from the queue. A watched mark and a removal are still sent. Fixes a 3 s start overwriting a 40:00 position from another TV.
+- Old dismissals: the `utubot_films_dismissed` store is migrated once to title-level removals (dated by the old removal, queued); newer progress or a finished mark keeps the title.
+- Stremio rows: a Stremio Continue row is hidden when its title has a removal newer than the row's `lastWatched`.
+- Device label: `<model> (<4 hex of the SHA-256 of the pairing token>)`. The pairing reply has no device id, so the token hash is used; the token is never sent.
+- Tests: `UtubotFilmProgressSyncTest` (3 s, 0, 29_999, 30_000, watched mark, removal, server keeps 40:00, label for two TVs of one model, migration runs once), `UtubotFilmsProgressTest` (Stremio row hidden by a newer removal, shown when newer than the removal).
+- Assumption: the pairing token hash prefix is the device label suffix; a re-paired TV gets a new label.
+- Not verified on a device or against a live server.
+
+## 2026-12-05 (UTB-816: watch progress removal keeps watched marks, TV half steps 1 and 2)
+
+- Replaces 528 and 533. `UtubotFilmsProgress.removeFromContinue` no longer rewrites finished entries: unfinished entries of the title become removals (queued), and a title-level removal (the title's IMDb id) is stored and queued. The row hides a title whose title-level removal is newer than its newest progress; new progress brings it back. A remote removal never overwrites a watched entry.
+- Tests: `UtubotFilmsProgressTest` (series removal keeps finished marks, "Next:" card hidden by the dismissal and back after new progress, film removal keeps its mark), `UtubotFilmProgressSyncTest` (queue of a series removal, remote title removal merge, two TVs: removal leaves B's row and keeps its marks). Fake server dates a DELETE with its own clock, as the backend does.
+- TV unit tests `:common:testStutubotDebugUnitTest --tests '*utubot*'`: 1373 run, 0 failed, 1 skipped. `:smarttubetv:compileStutubotDebugJavaWithJavac` passes.
+- Not verified on a device or against a live server.
+
+## 2026-12-05 (UTB-801: watch progress, TV half step 2: HTTP client, player send, pulls, resume label, removal)
+
+- TV only (no server code). `UtubotClient.putProgress` / `progress(since)` / `deleteProgress` and `UtubotFilmProgressSource` (a 400 is `Refused`). The round sends the queue (PUT for positions, DELETE for removals), then pulls the feed.
+- Player: `VideoStateController.saveFilmProgress` takes the send reason (PLAYING on each tickle, PAUSED on pause, FINISHED on play end, EXIT on engine release) and flushes through `UtubotFilmProgressSync.flushAsync` when `UtubotProgressSendPolicy` says it is due.
+- Pulls: the settings cycle and the films browse run the progress round after the states round (`UtubotFilmsLibrarySync.outcomeInApp`); the 5-minute gate reuses the existing scheduler.
+- Resume line: `Resumed from <device> at mm:ss` when the entry came from another TV (`UtubotFilmsProgress.resumedFrom`).
+- Assumption: the player's tickle is one minute, so PLAYING sends happen about once a minute, not every 20 s; the policy still caps them at 20 s.
+- Assumption: a removal's DELETE is queued like a PUT and retried on failure.
+- Tests: `UtubotProgressClientTest` (request shapes, 400 is a refusal, 500 is not, feed, delete), `UtubotFilmProgressSyncTest` (+ removal sends DELETE, retry after failure, resume label for another device, a title watched on another TV in Continue watching after one pull). Full `:common:testStutubotDebugUnitTest --tests '*utubot*'`: 1365 tests, 0 failures, 1 skipped. `:smarttubetv:compileStutubotDebugJavaWithJavac` passes.
+- Not verified on a device or against the server (the server half is not in this branch).
+
+## 2026-12-05 (UTB-801: watch progress shared between TVs, Stremio and the server, TV half step 1)
+
+- TV side only in this step: `UtubotFilmsProgress` gains `device`, `removed` entries, a pending queue and `merge`; `UtubotFilmProgressSync` (batches of 50, a 400 batch is dropped, paged feed from the stored seq) and `UtubotProgressSendPolicy` (playing at most every 20 s). No HTTP and no player wiring yet (step 2).
+- Tests: `UtubotFilmProgressSyncTest` (13: merge rules, pending and clearPending, removal, round, paging, refused batch, failed round, two TVs through one fake server, old-format parse, send policy). `UtubotFilmsProgressTest` and `UtubotFilmStatesTest` still pass.
+- Contract: "Watch progress (UTB-801)" in `ai/CONTRACT.md`. The backend half of this task is not in this branch.
+
+## 2026-12-05 (UTB-822: Ask anyway sends the source voice; replay records the spoken text)
+
+- Bug: "Ask anyway" on an own-voice echo sent `source: "text"` (`askAnyway` passed `fromVoice=false`). It now sends a voice turn with `force: true`, and `turnCheck` skips the own-voice check when `force` is set, so the text is not ignored a second time.
+- The Conversation view (`renderSession`) draws the held cards too, so an ignored echo there has its "Ask anyway" button, as the notice promises. `holdQuestion` redraws that view.
+- "Listen to the answer" records `app.spoken` once its audio really starts (`playSpeech`), so an echo of the replay is caught.
+- Tests: `tests/js/askanyway.test.mjs` runs the real `main.js` with a stubbed DOM and backend (click sends source voice and force, not ignored twice; the Conversation view card; the Listen replay echo). All three fail on the old code.
+- Replaces 534, 530, 523 and 521.
+
+## 2026-12-05 (UTB-812: Ask anyway on the answer view for an ignored own voice)
+
+- Bug: the held card was drawn only on the home view, so an own-voice echo during an answer showed the toast and no button. `main.js` now draws the held cards on the home, answer and document views (`heldSection`), and `holdQuestion` redraws those views.
+- Tests: `tests/js/ignored.test.mjs` (answer-view echo has Ask anyway, click sends the question with `source: "voice"`, `force: true`; the main view and the source of the sections).
+- Replaces 530, 523 and 521.
+
+## 2026-12-05 (UTB-802: own-voice echo matches whole words, only when audio played)
+
+- Own voice (`logic.js` `isOwnVoice`): at least 3 words, at least 80% of them in order in the spoken text (whole words, token sequences), within 120 s. Shorter turns are never own voice, so "Is he?", "who is he", "is Tom", "is her" after a long answer are sent.
+- Own-voice turns keep an "Ask anyway" card in both the answer view and the watch view (`heldAsk` in `watchalong.js`).
+- `app.spoken` is recorded only when audio starts playing (`recordSpoken` in `main.js`); a silent answer (spoken answers off) records nothing. Watch-along speech is recorded too (`spoken` callback of `createWatchAlong`).
+- Tests: `tests/js/ignored.test.mjs` (probes, echo with Ask anyway path, short turns, whole words, nothing spoken), `tests/js/watchalong.test.mjs` (watch-along speech recorded).
+- Replaces 523 (merged the acknowledgement branch with `origin/main`; DEVLOG keeps both entries).
+
+## 2026-12-04 (UTB-786: ignored input is acknowledged, a blank question is never "What am I seeing?")
+
+- Server: a blank or whitespace research question answers `400 {"error":"no question"}` before the intent gate, unless `default_question: true`.
+  The page sends that flag only for the "What am I seeing?" chip.
+- Page: ignored input shows a 6 s notice `Heard "<text>" and ignored it (<reason>)`, reasons from the gate's codes plus `my own voice` (echo of the
+  last answer). A blank voice or typed turn shows `I didn't catch any words` and sends nothing. Watch along shows the same notice for held asks.
+- One notice mechanism (replaces 521's chip, UTB-790): the page toast `showNotice`, with `NOTICE_MS` (6 s) from `logic.js`. The PR 520 notices
+  (`heardNotice`, `NO_WORDS_NOTICE`, `askBody`) use it too, so an ignored input or a blank turn shows one message, never two.
+- Tests: `tests/test_research.py` and `tests/test_intent.py` (blank refused, flag accepted, blank voice creates nothing),
+  `tests/js/ignored.test.mjs` (reason text, blank turn, own-voice echo, notice lifetime).
+- Contract: "Acknowledged input and blank questions (addendum, 2026-12-04, UTB-786)".
+
 ## 2026-12-05 (UTB-794: watch progress shared across TVs, server half)
 
 - New additive table `film_progress` (`db.py`), keyed by user and id (an IMDb id or `<imdb>:<season>:<episode>`), with `seq` and an index for the change feed.
@@ -55,6 +133,7 @@
   call, counters), `tests/js/held.test.mjs` and a watch-along page test (card, no `speak`, force re-send). Eval: `scripts/eval_intent.py`
   (opt-in, calls the fast tier, prints precision and recall on the fixture; not run in CI).
 - `tests/test_wa_ask_warm.py`: the failing-model case asks a clear question now ("Anything?" is held by the gate).
+
 ## 2026-12-02 (UTB-757: browser headers to the film host, and the reason a frame was refused)
 
 - Root cause: the film host (behind Cloudflare) answered 403 to every request without a browser User-Agent, so `FilmSeekProxy` got 403 and ffmpeg 404 within 0.1 s. The proxy now sends browser headers (`browser_headers.py`: the User-Agent shared with research, `Accept: */*`, `Accept-Language`) plus the ffmpeg `Range` on every hop. The TV's headers and cookies are never forwarded.

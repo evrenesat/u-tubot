@@ -32,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.net.ConnectException;
 import java.net.Proxy;
 import java.net.UnknownHostException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -68,6 +69,7 @@ public class UtubotClient {
     private static final int LONG_POLL_SLACK_MS = 10_000;
     private static final int IMPORT_TIMEOUT_MS = 30_000;
     private static final int CLIENT_CAPTIONS_TIMEOUT_MS = 30_000;
+    private static final int PROGRESS_TIMEOUT_MS = 20_000;
     private static final int MAX_ERROR_CHARS = 120;
     private static final int CHUNK_BYTES = 4096;
     private static final long MAX_SETUP_BYTES = 64 * 1024;
@@ -381,6 +383,59 @@ public class UtubotClient {
         }
 
         send(authorized(urlBuilder("/films/episode-title")).post(RequestBody.create(body.toString(), JSON)), timeoutMs);
+    }
+
+    /** Sends this TV's positions (`PUT /v1/films/progress`, 1 to 50 items); the server keeps the newest of each id */
+    public void putProgress(List<UtubotFilmsProgress.Entry> items) throws IOException {
+        JSONArray list = new JSONArray();
+
+        try {
+            for (UtubotFilmsProgress.Entry item : items) {
+                JSONObject o = new JSONObject().put("id", item.id).put("title_id", item.titleId).put("type", item.type)
+                        .put("name", item.name).put("poster", item.poster == null ? "" : item.poster)
+                        .put("position_ms", item.positionMs).put("duration_ms", item.durationMs).put("updated_ms", item.updatedAt)
+                        .put("device", item.device);
+
+                if (item.season > 0) {
+                    o.put("season", item.season).put("episode", item.episode);
+                }
+
+                list.put(o);
+            }
+
+            send(authorized(urlBuilder("/films/progress")).put(json(new JSONObject().put("items", list))), PROGRESS_TIMEOUT_MS);
+        } catch (JSONException e) {
+            throw new IOException("Bad progress body: " + e.getMessage(), e);
+        }
+    }
+
+    /** The change feed of the progress after {@code since} (`GET /v1/films/progress?since=`), removals included, one page */
+    public UtubotFilmProgressSync.Feed progress(long since) throws IOException {
+        HttpUrl.Builder url = urlBuilder("/films/progress").addQueryParameter("since", String.valueOf(since));
+        String body = send(authorized(url), PROGRESS_TIMEOUT_MS);
+
+        try {
+            JSONObject root = new JSONObject(body);
+            JSONArray list = root.optJSONArray("items");
+            List<UtubotFilmsProgress.Entry> items = new ArrayList<>();
+
+            for (int i = 0; list != null && i < list.length(); i++) {
+                JSONObject o = list.getJSONObject(i);
+                items.add(new UtubotFilmsProgress.Entry(o.getString("id"), o.optString("type", "movie"), o.optString("title_id", o.getString("id")),
+                        o.optString("name", ""), o.optString("poster", ""), o.optInt("season", 0), o.optInt("episode", 0),
+                        o.optLong("position_ms", 0), o.optLong("duration_ms", 0), o.optLong("updated_ms", 0), o.optString("device", ""),
+                        o.optBoolean("removed", false), o.optLong("seq", 0)));
+            }
+
+            return new UtubotFilmProgressSync.Feed(root.optLong("seq", Math.max(since, 0)), root.optBoolean("more", false), items);
+        } catch (JSONException e) {
+            throw new IOException("The progress answer is not readable");
+        }
+    }
+
+    /** Removes a title from Continue watching on every TV (`DELETE /v1/films/progress/{id}`); the server keeps it as a removal */
+    public void deleteProgress(String id) throws IOException {
+        send(authorized(urlBuilder("/films/progress").addPathSegment(id)).delete(), PROGRESS_TIMEOUT_MS);
     }
 
     private static void addFilmSubtitleFacts(HttpUrl.Builder url, UtubotFilmPlay film) {
