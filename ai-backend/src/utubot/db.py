@@ -4,7 +4,8 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -290,6 +291,14 @@ CREATE INDEX IF NOT EXISTS film_states_seq ON film_states(user, seq);
 CREATE TABLE IF NOT EXISTS film_stream_prefs(
    user TEXT NOT NULL, series TEXT NOT NULL, signature TEXT NOT NULL, updated_ms INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, series));
+CREATE TABLE IF NOT EXISTS film_progress(
+   user TEXT NOT NULL, id TEXT NOT NULL, title_id TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'movie',
+   name TEXT NOT NULL DEFAULT '', poster TEXT NOT NULL DEFAULT '', season INTEGER, episode INTEGER,
+   position_ms INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
+   updated_ms INTEGER NOT NULL DEFAULT 0, device TEXT NOT NULL DEFAULT '',
+   removed INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL DEFAULT 0,
+   PRIMARY KEY(user, id));
+CREATE INDEX IF NOT EXISTS film_progress_seq ON film_progress(user, seq);
 CREATE TABLE IF NOT EXISTS user_usage(
    user TEXT NOT NULL, day TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, day));
@@ -519,6 +528,17 @@ class Database:
                 " VALUES(?,?,?,?,?)",
                 [video_id, "asr", key, blob, created_at],
             )
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """Several statements as one commit: all of them land, or none does (the lock is held throughout)."""
+        with self._lock:
+            try:
+                yield self._conn
+                self._conn.commit()
+            except BaseException:
+                self._conn.rollback()
+                raise
 
     def execute(self, sql: str, params: Iterable[Any] = ()) -> None:
         with self._lock:

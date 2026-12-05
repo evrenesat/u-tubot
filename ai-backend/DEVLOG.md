@@ -1,3 +1,11 @@
+## 2026-12-05 (UTB-794: watch progress shared across TVs, server half)
+
+- New additive table `film_progress` (`db.py`), keyed by user and id (an IMDb id or `<imdb>:<season>:<episode>`), with `seq` and an index for the change feed.
+- `film_progress.py` (`FilmProgress`: `put_many`, `snapshot`, `changes`, `remove`; item checks in `clean_item`): newest `updated_ms` wins, equal keeps the larger position, a far-future clock is clamped, removals are rows with `removed` and position 0.
+- `film_progress_routes.py`: `PUT`, `GET` (snapshot and `since` feed, 200 per page), `DELETE /v1/films/progress/{id}`; installed after the film state routes in `app.py`.
+- Tests: `tests/test_film_progress.py` (validation, newest wins, clamp, feed and paging, removal and resurrection, two devices, per-user isolation, API).
+- Contract ("Films progress") updated. The TV and Stremio sync are later tasks; `stremio_sync.py` is untouched.
+
 ## 2026-12-04 (UTB-784: details path plays the remembered stream)
 
 - The TV's Play on a series' details page plays the stored signature's match when it is available (`UtubotStreamPrefs.preferred`), else the ranked first; the "Using your usual stream" line shows only when the remembered stream is the one that plays (`UtubotStreamPrefs.remembered`).
@@ -429,3 +437,10 @@
 - Assumption: the timeout setting was removed by UTB-740 (replaced by `max_record_s`); it is reintroduced under its old key `prompt_timeout_s`.
 - Backend: no change. The server ignores `spoken_detail` until UTB-761 reads it.
 - Tests: `PromptTimeoutTest`, new cases in `PromptRecorderTest` and `VoiceLoopTest`, and `tests/js/phone.test.mjs` (level values, request body, bridge). `ai/CONTRACT.md` has the addendum.
+
+## 2026-12-05 (UTB-800: watch progress server half, review fixes on PR 525)
+
+- Batch atomic: `FilmProgress.put_many` checks every item, then writes the batch in one `Database.transaction()` (one commit, rollback on any error). A failure partway stores nothing and the seq does not move.
+- Bad input is a 400 naming the id: `duration_ms` at most 100 hours, text that cannot be encoded as UTF-8 (`name`, `device`, `id`), a `poster` that does not parse. Before, these raised OverflowError, UnicodeEncodeError or ValueError.
+- Removal dated `max(server clock, stored updated_ms)`: a replay of a fast-clock write after a removal is ignored; a newer write brings the title back.
+- Tests: `TestAtomicBatch`, `TestBadItemsAreRefused`, `TestRemovalDate`, and `test_the_api_answers_400_for_each_bad_item_and_stores_nothing` in `tests/test_film_progress.py`.
