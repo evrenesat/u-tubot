@@ -40,6 +40,12 @@ FURTHEST = "furthest"
 NEWEST = "newest"
 CONFLICT_MODES = (ASK, FURTHEST, NEWEST)
 DEFAULT_CONFLICT_MODE = ASK
+FURTHEST_CHOICE = "furthest"
+MINE = "mine"
+THEIRS = "theirs"
+RESOLVE_CHOICES = (FURTHEST_CHOICE, MINE, THEIRS)
+MAX_CONFLICTS = 50
+RESOLVED_DEVICE = "resolved"
 
 
 class ProgressError(ValueError):
@@ -387,6 +393,64 @@ class FilmProgress:
             [user, item_id, json.dumps(mine), json.dumps(theirs), now],
         )
 
+    def conflicts(self, user: str) -> list[dict[str, Any]]:
+        """The unresolved conflicts, newest first (at most ``MAX_CONFLICTS``)."""
+        rows = self.db.all(
+            "SELECT * FROM film_progress_conflicts WHERE user=? AND resolved_ms IS NULL"
+            " ORDER BY created_ms DESC, id LIMIT ?",
+            [user, MAX_CONFLICTS],
+        )
+
+        return [conflict_json(row) for row in rows]
+
+    def resolve(self, user: str, item_id: str, choice: str, now_ms: int) -> dict[str, Any] | None:
+        """Apply the user's choice as a new row and mark the conflict resolved; None when there is no such conflict.
+
+        ``furthest`` stores the largest position of the parked write, the parked row and the current row. ``mine`` and
+        ``theirs`` store the chosen side, unless the current row was written after the conflict was parked: then the
+        current row stays (a newer write is not overwritten) and only the conflict is closed. Resolving a closed
+        conflict changes nothing and returns the stored row.
+        """
+        if choice not in RESOLVE_CHOICES:
+            raise ProgressError("choice is furthest, mine or theirs.")
+
+        with self.db.transaction() as conn:
+            conflict = conn.execute(
+                "SELECT * FROM film_progress_conflicts WHERE user=? AND id=?", [user, item_id]
+            ).fetchone()
+
+            if conflict is None:
+                return None
+
+            current = self._row(conn, user, item_id)
+
+            if conflict["resolved_ms"] is not None:
+                return {
+                    "item": progress_json(current) if current is not None else None,
+                    "seq": self._top(conn, user),
+                }
+
+            mine = json.loads(conflict["mine_json"])
+            theirs = json.loads(conflict["theirs_json"])
+            candidates = [mine, theirs] + ([_row_dict(current)] if current is not None else [])
+            newer = current is not None and current["updated_ms"] > conflict["created_ms"]
+
+            if choice == FURTHEST:
+                winner = max(candidates, key=lambda side: side["position_ms"])
+                self._write(conn, user, _from_side(winner, now_ms), removed=False)
+            elif not newer:
+                side = mine if choice == MINE else theirs
+                self._write(conn, user, _from_side(side, now_ms), removed=False)
+
+            conn.execute(
+                "UPDATE film_progress_conflicts SET resolved_ms=?, resolution=? WHERE user=? AND id=?",
+                [now_ms, choice if not newer or choice == FURTHEST else "kept", user, item_id],
+            )
+            row = self._row(conn, user, item_id)
+            seq = self._top(conn, user)
+
+        return {"item": progress_json(row), "seq": seq}
+
     def remove(self, user: str, item_id: str, now_ms: int) -> int:
         """Drop an item from continue watching on every TV: a removal row with a new seq. Returns the seq.
 
@@ -459,6 +523,56 @@ class FilmProgress:
         top = items[-1]["seq"] if items else since
 
         return {"seq": top, "more": more, "items": items}
+
+
+def _row_dict(row: Any) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "title_id": row["title_id"],
+        "type": row["type"] or MOVIE,
+        "name": row["name"] or "",
+        "poster": row["poster"] or "",
+        "season": row["season"],
+        "episode": row["episode"],
+        "position_ms": row["position_ms"],
+        "duration_ms": row["duration_ms"],
+        "updated_ms": row["updated_ms"],
+        "device": row["device"] or "",
+    }
+
+
+def _from_side(side: dict[str, Any], now_ms: int) -> Clean:
+    """A parked or stored side written again as a new row: dated now, device ``resolved``."""
+    return Clean(
+        id=side["id"],
+        title_id=side["title_id"],
+        type=side["type"],
+        name=side["name"],
+        poster=side["poster"],
+        season=side["season"],
+        episode=side["episode"],
+        position_ms=side["position_ms"],
+        duration_ms=side["duration_ms"],
+        updated_ms=now_ms,
+        device=RESOLVED_DEVICE,
+    )
+
+
+def conflict_json(row: Any) -> dict[str, Any]:
+    mine = json.loads(row["mine_json"])
+    theirs = json.loads(row["theirs_json"])
+
+    return {
+        "id": row["id"],
+        "title_id": mine["title_id"],
+        "name": mine["name"] or theirs["name"],
+        "type": mine["type"],
+        "season": mine["season"],
+        "episode": mine["episode"],
+        "mine": mine,
+        "theirs": theirs,
+        "created_ms": row["created_ms"],
+    }
 
 
 def _position(row: Any) -> Position:

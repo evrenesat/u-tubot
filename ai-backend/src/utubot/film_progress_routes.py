@@ -3,6 +3,8 @@
 - ``PUT    /v1/films/progress``            ``{"items":[{"id","title_id","type","name","poster"?,"season"?,"episode"?,"position_ms","duration_ms","updated_ms","device"}]}`` (1 to 50 items); ``{"stored","ignored","seq"}``.
 - ``GET    /v1/films/progress``            every title with a position (at most 500, newest first) as ``{"seq","items"}``; with ``since=<seq>`` the changes after it as ``{"seq","more","items"}`` (removals included, ``removed:true``).
 - ``DELETE /v1/films/progress/{id}``       remove from continue watching: a removal with a new seq, so every TV drops it.
+- ``GET    /v1/films/progress/conflicts``  the unresolved progress conflicts (at most 50) as ``{"items"}``.
+- ``POST   /v1/films/progress/conflicts/{id}/resolve``  ``{"choice":"furthest"|"mine"|"theirs"}`` -> ``{"ok","seq","item"}``; a resolved conflict is a no-op.
 - ``GET|PUT /v1/films/prefs/progress``     ``{"progress_conflict":"ask|furthest|newest"}``, the rule for conflicting positions (default ``ask``).
 """
 
@@ -17,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 from .film_progress import (
     MAX_ITEMS,
+    RESOLVE_CHOICES,
     FilmProgress,
     ProgressError,
     ProgressPrefs,
@@ -93,6 +96,28 @@ def install_film_progress_routes(app: FastAPI, d: Any) -> None:
             return progress.snapshot(user.name)
 
         return progress.changes(user.name, since)
+
+    @app.get("/v1/films/progress/conflicts")
+    async def films_progress_conflicts(user=Depends(current_user)) -> dict[str, Any]:
+        """The unresolved progress conflicts of the user, newest first (at most 50)."""
+        return {"items": progress.conflicts(user.name)}
+
+    @app.post("/v1/films/progress/conflicts/{item_id}/resolve")
+    async def films_progress_resolve(
+        item_id: str, body: dict[str, Any], user=Depends(current_user)
+    ) -> Any:
+        """Apply `choice` (furthest, mine or theirs) as a new row and close the conflict; resolving again is a no-op."""
+        choice = body.get("choice") if isinstance(body, dict) else None
+
+        if choice not in RESOLVE_CHOICES:
+            return bad("choice is furthest, mine or theirs.")
+
+        result = progress.resolve(user.name, item_id, choice, now_ms())
+
+        if result is None:
+            return JSONResponse({"error": "No such progress conflict."}, status_code=404)
+
+        return {"ok": True, "seq": result["seq"], "item": result["item"]}
 
     @app.delete("/v1/films/progress/{item_id}")
     async def films_progress_remove(item_id: str, user=Depends(current_user)) -> Any:
