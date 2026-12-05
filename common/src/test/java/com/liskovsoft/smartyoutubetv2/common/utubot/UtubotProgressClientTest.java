@@ -202,6 +202,12 @@ public class UtubotProgressClientTest {
     }
 
     @Test
+    public void theRuleIsReadFromThePrefsRouteToo() throws Exception {
+        assertEquals("furthest", new UtubotClient(base(), TOKEN).progressConflictMode());
+        assertEquals("/v1/films/prefs/progress", mPath.get());
+    }
+
+    @Test
     public void aDeleteRefusedWith400IsARefusal() throws Exception {
         mDeleteCode = 400;
 

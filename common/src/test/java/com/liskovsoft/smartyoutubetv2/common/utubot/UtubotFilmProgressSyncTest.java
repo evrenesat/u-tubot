@@ -157,7 +157,7 @@ public class UtubotFilmProgressSyncTest {
             }
 
             conflicts.remove(open);
-            Entry winner = UtubotProgressConflicts.furthest(open.mine, open.theirs);
+            Entry winner = UtubotProgressConflicts.furthest(UtubotProgressConflicts.furthest(open.mine, open.theirs), find(id));
 
             if (choice.equals("mine")) {
                 winner = open.mine;
@@ -857,5 +857,78 @@ public class UtubotFilmProgressSyncTest {
         assertEquals("the entry at 30 s gets its own removal", 1, store.pending().size());
         assertEquals(FILM, store.pending().get(0).id);
         assertTrue(store.get(FILM).removed);
+    }
+
+    @Test
+    public void aRefusedBatchLeavesTheBaseWhereItWas() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.merge(remote(FILM, 10 * MINUTE, 1000, "Hall"));
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 14 * MINUTE, 100 * MINUTE, 2000);
+        FakeServer server = new FakeServer();
+        server.refuseId = FILM;
+
+        UtubotFilmProgressSync.sync(store, server, "TV");
+
+        assertEquals("a refused write moves no base to its unsent time", 1000, store.baseOf(FILM));
+    }
+
+    @Test
+    public void aWriteAfterARefusedOneStillParksAgainstTheOtherTvsPosition() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.merge(remote(FILM, 10 * MINUTE, 1000, "Hall"));
+        FakeServer server = new FakeServer();
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 30 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
+        server.seq = 1;
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 14 * MINUTE, 100 * MINUTE, 2000);
+        server.refuseId = FILM;
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        server.refuseId = null;
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 14 * MINUTE, 100 * MINUTE, 2100);
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertEquals("the other TV's 30 min is not replaced", 30 * MINUTE, server.find(FILM).positionMs);
+        assertEquals(1, store.conflicts().pending().size());
+    }
+
+    @Test
+    public void aConflictPassedByALocalWriteIsDroppedAtTheServer() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        store.merge(remote(FILM, 12 * MINUTE, 1000, "Hall"));
+        store.merge(remote(FILM, 41 * MINUTE, 1500, "Hall"));
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 41 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
+        server.seq = 1;
+        Entry mine = remote(FILM, 12 * MINUTE, 2000, "Den");
+        server.conflicts.add(new UtubotProgressConflicts.Conflict(FILM, mine, server.find(FILM), 2000));
+        store.conflicts().add(new UtubotProgressConflicts.Conflict(FILM, mine, server.find(FILM), 2000));
+
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 70 * MINUTE, 100 * MINUTE, 3000);
+        UtubotFilmProgressSync.sync(store, server, "Den");
+
+        assertTrue("the conflict is resolved on the server", server.conflicts.isEmpty());
+        assertTrue(store.conflicts().pending().isEmpty());
+        assertEquals("the furthest row stays", 70 * MINUTE, server.find(FILM).positionMs);
+        assertEquals(70 * MINUTE, store.get(FILM).positionMs);
+    }
+
+    @Test
+    public void theResolveRoundMergesTheServersRowAndClearsTheConflict() throws IOException {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        FakeServer server = new FakeServer();
+        server.stored.add(new Entry(FILM, "movie", FILM, "Name", "", 0, 0, 30 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1));
+        server.seq = 1;
+        Entry mine = remote(FILM, 10 * MINUTE, 2000, "Den");
+        server.conflicts.add(new UtubotProgressConflicts.Conflict(FILM, mine, server.find(FILM), 2000));
+        store.conflicts().add(new UtubotProgressConflicts.Conflict(FILM, mine, server.find(FILM), 2000));
+
+        Entry stored = server.resolve(FILM, "furthest");
+        store.merge(stored);
+        store.conflicts().remove(FILM);
+
+        assertEquals("resolved", stored.device);
+        assertEquals(30 * MINUTE, store.get(FILM).positionMs);
+        assertTrue(server.conflicts.isEmpty());
+        assertTrue(store.conflicts().pending().isEmpty());
     }
 }

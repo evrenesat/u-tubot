@@ -231,7 +231,7 @@ public final class UtubotFilmPlay {
         UtubotProgressConflicts.Conflict conflict = progress.conflicts().get(progressId);
 
         if (conflict != null) {
-            return UtubotProgressConflicts.furthest(conflict.mine, conflict.theirs).resumeMs();
+            return UtubotProgressConflicts.furthest(entry, UtubotProgressConflicts.furthest(conflict.mine, conflict.theirs)).resumeMs();
         }
 
         return entry.resumeMs();

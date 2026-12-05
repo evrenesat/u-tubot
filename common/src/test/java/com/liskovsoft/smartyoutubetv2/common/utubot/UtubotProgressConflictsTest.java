@@ -12,10 +12,13 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 
 /** The conflict dialog's pure rules: what Remember my choice sets, which conflict comes next, and the three answers. */
 @RunWith(RobolectricTestRunner.class)
@@ -69,5 +72,22 @@ public class UtubotProgressConflictsTest {
 
         assertNull(UtubotProgressConflicts.nextToShow(pending, new HashSet<String>(), true));
         assertSame(pending.get(0), UtubotProgressConflicts.nextToShow(pending, new HashSet<String>(), false));
+    }
+
+    @Test
+    public void theDialogIsNeverShownOverThePlayerOrInTheBackground() {
+        assertTrue(UtubotProgressConflictDialog.mayShow(true, false));
+        assertFalse("the player flag blocks the dialog", UtubotProgressConflictDialog.mayShow(true, true));
+        assertFalse("a paused or background app blocks the dialog", UtubotProgressConflictDialog.mayShow(false, false));
+    }
+
+    @Test
+    public void aBackSnoozedConflictComesBackOnlyAfterWake() {
+        Conflict first = conflict("tt1", 10 * MINUTE, 20 * MINUTE);
+        Set<String> snoozed = new HashSet<>(Collections.singletonList(first.id));
+
+        assertNull("Back hides it for now", UtubotProgressConflicts.nextToShow(Collections.singletonList(first), snoozed, false));
+        snoozed.clear();
+        assertSame("the films browse opening wakes it", first, UtubotProgressConflicts.nextToShow(Collections.singletonList(first), snoozed, false));
     }
 }

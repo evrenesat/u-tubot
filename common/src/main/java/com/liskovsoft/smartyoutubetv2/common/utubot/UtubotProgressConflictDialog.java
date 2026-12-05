@@ -7,6 +7,7 @@ import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProgressConflicts.Conflict;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProgressConflicts.Option;
 
@@ -41,17 +42,27 @@ public final class UtubotProgressConflictDialog {
         sSnoozed.clear();
     }
 
-    /** Shows the first pending conflict on this screen; false when there is none, a dialog is up, or a resolve is running */
+    /**
+     * The one choke point of the dialog: it is never shown during playback nor while the app is in the background. Pure, so the rule is
+     * tested with the flags set.
+     */
+    static boolean mayShow(boolean inForeground, boolean playerScreen) {
+        return inForeground && !playerScreen;
+    }
+
+    /** Shows the first pending conflict on this screen; false when there is none, a dialog is up, a resolve is running, or the player or background is up */
     public static boolean showNext(Context screen) {
+        if (!mayShow(Utils.isAppInForegroundFixed(), UtubotUiHost.isPlayerScreen())) {
+            return false;
+        }
+
         UtubotFilmsProgress progress = new UtubotFilmsProgress(screen);
 
         if (!UtubotSettings.instance(screen).getFilmsProgressConflict().equals(UtubotProgressConflicts.MODE_ASK)) {
             return false;
         }
 
-        Conflict next;
-
-        next = UtubotProgressConflicts.nextToShow(progress.conflicts().pending(), sSnoozed, sResolving.get());
+        Conflict next = UtubotProgressConflicts.nextToShow(progress.conflicts().pending(), sSnoozed, sResolving.get());
 
         if (next == null || AppDialogPresenter.instance(screen).isDialogShown()) {
             return false;

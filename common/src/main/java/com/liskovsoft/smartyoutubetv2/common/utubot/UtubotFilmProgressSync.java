@@ -205,10 +205,12 @@ public final class UtubotFilmProgressSync {
             }
 
             List<UtubotProgressConflicts.Conflict> parked = null;
+            boolean refused = false;
 
             try {
                 parked = source.put(batch);
             } catch (Refused e) {
+                refused = true;
                 UtubotFilmLog.skipped("progress send", "batch of " + batch.size() + " refused: the server does not take these positions");
             }
 
@@ -216,7 +218,11 @@ public final class UtubotFilmProgressSync {
                 store.clearPending(Collections.singletonList(entry.id), entry.updatedAt);
             }
 
-            changed |= parkConflicts(store, parked, batch);
+            if (!refused) {
+                List<String> passed = passedConflicts(store, batch, parked);
+                changed |= parkConflicts(store, parked, batch);
+                changed |= dropPassedConflicts(store, source, passed);
+            }
         }
 
         for (Entry removal : removals) {
@@ -231,6 +237,52 @@ public final class UtubotFilmProgressSync {
 
         changed |= pull(store, source);
         changed |= reconcileConflicts(store, source);
+
+        return changed;
+    }
+
+    /**
+     * The pending conflicts whose two parked positions this TV's accepted write has passed: the conflict is over, the server keeps the
+     * furthest row and the parked pair is dropped. A write the server parked again is not one of them.
+     */
+    private static List<String> passedConflicts(UtubotFilmsProgress store, List<Entry> batch, @Nullable List<UtubotProgressConflicts.Conflict> parked) {
+        List<String> ids = new ArrayList<>();
+
+        for (Entry entry : batch) {
+            UtubotProgressConflicts.Conflict conflict = store.conflicts().get(entry.id);
+
+            if (conflict == null || entry.positionMs < Math.max(conflict.mine.positionMs, conflict.theirs.positionMs)) {
+                continue;
+            }
+
+            boolean parkedAgain = false;
+
+            for (UtubotProgressConflicts.Conflict again : parked == null ? Collections.<UtubotProgressConflicts.Conflict>emptyList() : parked) {
+                parkedAgain |= again.id.equals(entry.id);
+            }
+
+            if (!parkedAgain) {
+                ids.add(entry.id);
+            }
+        }
+
+        return ids;
+    }
+
+    private static boolean dropPassedConflicts(UtubotFilmsProgress store, Source source, List<String> ids) {
+        boolean changed = false;
+
+        for (String id : ids) {
+            try {
+                store.merge(source.resolve(id, UtubotProgressConflicts.CHOICE_FURTHEST));
+            } catch (IOException e) {
+                UtubotFilmLog.failed("progress conflict", null, e);
+                continue;
+            }
+
+            store.conflicts().remove(id);
+            changed = true;
+        }
 
         return changed;
     }
