@@ -1648,7 +1648,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private void updateFilmsRows(BrowseSection section) {
         disposeActions();
         getView().showProgressBar(false);
-        UtubotProgressConflictDialog.wake();
+        UtubotProgressConflictDialog.filmsBrowseOpened();
         showFilmsRows(section);
         UtubotProgressConflictDialog.showNext(getContext());
 
