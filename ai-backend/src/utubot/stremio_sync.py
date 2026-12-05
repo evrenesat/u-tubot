@@ -337,8 +337,8 @@ class StremioStateSync:
         """Pull what Stremio changed later, and return the library items to push (not yet sent).
 
         ``undo`` (when given) is filled for a restore after a failed push: ``wrote`` the base rows this sync wrote,
-        ``titles`` the titles it pushes, ``rollback`` the base of a pushed title the pull also stored (Stremio's copy as
-        fetched and the server row as pulled), since the push did not land.
+        ``titles`` the titles it pushes, ``rollback`` the base of a pushed playable id the pull also stored (Stremio's copy
+        as fetched and the server row as pulled), since the push did not land.
         """
         now_ms = int(time.time() * MS_PER_S) if now_ms is None else now_ms
         result = SyncResult()
@@ -477,7 +477,7 @@ class StremioStateSync:
             undo["rollback"] = {
                 playable_id: entry
                 for playable_id, entry in plain.items()
-                if _title_of(playable_id) in pulled and _title_of(playable_id) in final
+                if playable_id in pulled and _title_of(playable_id) in final
             }
 
         return result, changes
@@ -497,9 +497,12 @@ class StremioStateSync:
         A position is a conflict when Stremio changed since the base and the row changed since the base (see
         ``film_progress.classify_write``): it goes to the conflict rule of the user's mode instead of the newest-wins rule.
         Returns the titles whose stored row won a furthest decision (those reach Stremio whatever their dates), the
-        playable ids parked by this pull (they are never pushed in this sync) and the titles this pull stored.
+        playable ids parked by this pull (they are never pushed in this sync) and the playable ids this pull stored: a
+        row whose ``seq`` changed and that now holds Stremio's position (a furthest conflict Stremio wins is stamped
+        with the current time, so its ``updated_ms`` is not the pulled one).
         """
         mine = self.progress.rows(user)
+        seq_before = {playable_id: row["seq"] for playable_id, row in mine.items()}
         batch: list[Clean] = []
         forced: set[str] = set()
 
@@ -563,11 +566,11 @@ class StremioStateSync:
             parked_now = {conflict["id"]: conflict["mine"] for conflict in stored["conflicts"]}
             stored_rows = self.progress.rows(user)
             pulled = {
-                clean.title_id
+                clean.id
                 for clean in batch
                 if clean.id in stored_rows
+                and stored_rows[clean.id]["seq"] != seq_before.get(clean.id)
                 and stored_rows[clean.id]["device"] == STREMIO_DEVICE
-                and stored_rows[clean.id]["updated_ms"] == clean.updated_ms
             }
 
         return forced, parked_now, pulled

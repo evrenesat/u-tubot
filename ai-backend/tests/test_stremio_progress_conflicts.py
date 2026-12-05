@@ -747,3 +747,82 @@ class TestResolveDuringFailedPut:
         assert not result.error and result.progress_parked == 0
         assert conflicts(env) == []
         assert store.puts
+
+
+class TestPulledPlayableAfterAFailedPut:
+    @pytest.mark.parametrize(
+        "mode, expected",
+        [("ask", 40 * MIN), ("furthest", 40 * MIN)],
+    )
+    async def test_an_unsent_episode_position_is_not_marked_synced_by_a_failed_put(
+        self, env, mode, expected
+    ):
+        """Episode 2 is pulled, episode 1 (40 min on the TV) is pushed and the put fails: episode 1's base stays the
+        one it had, so Stremio's later move of episode 1 is a conflict (ask) or the larger position wins (furthest)."""
+        set_mode(env, mode)
+        ep_one = f"{SHOW}:1:1"
+        ep_two = f"{SHOW}:1:2"
+        first = episode_stremio(T1, 5 * MIN, ep_one)
+        await connect(env, [first])
+        await sync_stremio(env, first, T1 + 1_000)
+        progress_row(
+            env,
+            item_id=ep_one,
+            title_id=SHOW,
+            kind="series",
+            position=40 * MIN,
+            duration=EP_LEN,
+            updated=T3,
+            season=1,
+            episode=1,
+        )
+        failing_put_during(env, episode_stremio(T2, 20 * MIN, ep_two))
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW)
+        assert result.error
+        assert FilmProgress(env.svc.db).rows(env_user(env))[ep_two]["position_ms"] == 20 * MIN
+        assert StremioBase(env.svc.db).rows(env_user(env))[ep_one]["stremio_offset_ms"] == 5 * MIN
+
+        store = connect_store(env, [episode_stremio(T3, 12 * MIN, ep_one)])
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW + 2_000)
+        assert not result.error
+        assert FilmProgress(env.svc.db).rows(env_user(env))[ep_one]["position_ms"] == expected
+        if mode == "ask":
+            assert [c["id"] for c in conflicts(env)] == [ep_one]
+        else:
+            assert conflicts(env) == []
+            assert pushed_item(store.puts)["state"]["timeOffset"] == 40 * MIN
+
+
+class TestFurthestWonPullInAFailedPut:
+    async def test_a_rewind_after_a_furthest_pull_in_a_failed_put_is_not_pushed_back(self, env):
+        """Base 5 min; the TV moves to 10 min and Stremio to 20 min, so furthest stores 20 (stamped now). The same title
+        is in a failed put (a watchlist change), so its base is the fetched copy plus the pulled row. Stremio then
+        rewinds to 12 min: the server keeps the pulled 20 and nothing is pushed back over the rewind."""
+        set_mode(env, "furthest")
+        await first_pull(env, offset=5 * MIN)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=10 * MIN,
+            duration=MOVIE_LEN,
+            updated=T1 + 2_000,
+        )
+        put(env, FILM, WANT_TO_WATCH, False, T3, name="Shawshank")
+        failing_put_during(env, stremio(T2, 20 * MIN))
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW)
+        assert result.error
+        assert row(env)["position_ms"] == 20 * MIN
+
+        rewind_at = NOW + 60_000
+        store = connect_store(env, [stremio(rewind_at, 12 * MIN)])
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW + 120_000)
+        assert not result.error
+        assert row(env)["position_ms"] == 12 * MIN
+        assert conflicts(env) == []
+        assert all(
+            change["state"].get("timeOffset") != 20 * MIN
+            for put_body in store.puts
+            for change in put_body["changes"]
+        )
