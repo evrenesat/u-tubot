@@ -124,7 +124,7 @@ class FilmsLibrary:
             # Two-way: pull what Stremio changed later, push what changed here (stremio_sync.py)
             outcome = await sync.sync(user, raw)
 
-            if outcome.pushed:
+            if outcome.pushed or outcome.progress_pushed:
                 raw = await client.library(auth_key)
 
         payload = build_payload(raw)

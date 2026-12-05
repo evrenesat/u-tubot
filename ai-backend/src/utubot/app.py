@@ -288,6 +288,7 @@ class Services:
     secrets: Any = None
     stremio_transport: Any = None
     stremio_resolver: Any = None
+    stremio_progress_push: dict = field(default_factory=dict)
     build: buildinfo.Build = field(default_factory=buildinfo.detect)
 
 
