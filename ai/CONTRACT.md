@@ -2194,8 +2194,9 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - The phone checks the feed through its paired server (the URL is `<server>/app/phone.json`; never logged with a query or token),
   compares `versionCode` with its own, downloads the APK to `cacheDir/updates/`, checks size and sha256 against the feed before
   use, and deletes older downloads.
-- Install: `PackageInstaller` session. On Android 12+ `setRequireUserAction(USER_ACTION_NOT_REQUIRED)` is set, so an update of the
-  app itself needs no tap when the install is ours; otherwise Android shows its prompt. Without "install unknown apps" for the app
+- Install: `PackageInstaller` session with `setRequireUserAction(USER_ACTION_REQUIRED)` on Android 12+, so the system installer prompt
+  always appears and the user confirms every install (no silent install; the manifest has no `UPDATE_PACKAGES_WITHOUT_USER_ACTION`).
+  The prompt is started from an Activity, never from a broadcast receiver. Without "install unknown apps" for the app
   the Settings row says "Allow installs from this app" and opens that system page. Results (success, failure text, signature
   mismatch) show in the Settings row, never spoken.
 - Schedule: periodic check every 6 h (WorkManager; connected network, unmetered when "Only on Wi-Fi" is on) plus one check 60 s

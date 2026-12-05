@@ -1,5 +1,6 @@
 package dev.utubot.phone.update
 
+import android.content.pm.PackageInstaller
 import androidx.work.NetworkType
 import dev.utubot.phone.voice.VoiceState
 import org.junit.Assert.assertEquals
@@ -43,5 +44,10 @@ class UpdatePolicyTest {
         assertTrue(shouldNotify(notifiedCode = 11, feed = feed))
         assertFalse(shouldNotify(notifiedCode = 12, feed = feed))
         assertFalse(shouldNotify(notifiedCode = 13, feed = feed))
+    }
+
+    @Test
+    fun installAlwaysRequiresTheUserToConfirm() {
+        assertEquals(PackageInstaller.SessionParams.USER_ACTION_REQUIRED, sessionUserAction())
     }
 }

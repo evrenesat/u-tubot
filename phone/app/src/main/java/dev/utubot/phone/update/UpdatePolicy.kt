@@ -1,5 +1,6 @@
 package dev.utubot.phone.update
 
+import android.content.pm.PackageInstaller
 import androidx.work.NetworkType
 import dev.utubot.phone.voice.VoiceState
 
@@ -20,3 +21,6 @@ fun canInstallNow(loopBusy: Boolean, backgroundMs: Long): Boolean =
 fun shouldNotify(notifiedCode: Int, feed: UpdateFeed): Boolean = feed.versionCode > notifiedCode
 
 fun networkFor(wifiOnly: Boolean): NetworkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+
+/** Every install asks the user through the system prompt; an update never goes through without a confirm. */
+fun sessionUserAction(): Int = PackageInstaller.SessionParams.USER_ACTION_REQUIRED
