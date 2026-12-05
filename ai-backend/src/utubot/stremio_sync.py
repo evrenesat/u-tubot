@@ -41,7 +41,17 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from .film_progress import MAX_CLOCK_SKEW_MS, Clean, FilmProgress, watched
+from .film_progress import (
+    MAX_CLOCK_SKEW_MS,
+    Clean,
+    Decision,
+    FilmProgress,
+    Position,
+    ProgressPrefs,
+    StremioBase,
+    classify_write,
+    watched,
+)
 from .film_states import MOVIE, SERIES, WANT_TO_WATCH, WATCHED, FilmStates, parse_episode
 from .secretstore import SecretsUnavailable
 from .stremio import (
@@ -76,6 +86,7 @@ class SyncResult:
     skipped: int = 0
     progress_pulled: int = 0
     progress_pushed: int = 0
+    progress_parked: int = 0
     error: str = ""
 
 
@@ -176,6 +187,42 @@ def place_episode(
     return True
 
 
+def _playable(item: LibraryItem) -> tuple[str, int | None, int | None] | None:
+    """The playable id a Stremio item carries as its resume position (a movie's id, a series' ``video_id``), with its
+    season and episode; None when the item has no playable episode."""
+    if item.type != SERIES:
+        return item.id, None, None
+
+    episode = parse_episode_id(item.video_id)
+
+    if episode is None or episode[0] != item.id:
+        return None
+
+    return item.video_id, episode[1], episode[2]
+
+
+def _stremio_side(item: LibraryItem | None, playable: str) -> tuple[int, int]:
+    """(``lastWatched`` in epoch ms, ``timeOffset``) of Stremio's copy of one playable id; (0, 0) when Stremio has none."""
+    if item is None:
+        return 0, 0
+
+    if item.type == SERIES and item.video_id != playable:
+        return 0, 0
+    if item.type != SERIES and item.id != playable:
+        return 0, 0
+
+    return iso_to_ms(item.last_watched), item.time_offset_ms
+
+
+def _stored_position(row: Any) -> Position:
+    return Position(
+        position_ms=row["position_ms"],
+        duration_ms=row["duration_ms"],
+        updated_ms=row["updated_ms"],
+        removed=bool(row["removed"]),
+    )
+
+
 def decide(ours: tuple[bool, int] | None, remote_on: bool | None, remote_at: int) -> str | None:
     """``pull``, ``push`` or None for one state. ``ours`` is (value, changed_ms); ``remote_on`` None means Stremio
     cannot say (an episode it does not prove watched)."""
@@ -240,6 +287,8 @@ class StremioStateSync:
         self.states = FilmStates(svc.db)
         self.progress = FilmProgress(svc.db)
         self.prefs = FilmPrefs(svc.db)
+        self.base = StremioBase(svc.db)
+        self.conflict_prefs = ProgressPrefs(svc.db)
 
     def connected(self, user: str) -> bool:
         secrets = self.svc.secrets
@@ -294,6 +343,8 @@ class StremioStateSync:
                 remote[parsed.id] = (parsed, raw)
 
         pushes: dict[str, list[tuple[str, str, bool]]] = {}
+        bases = self.base.rows(user)
+        mode = self.conflict_prefs.conflict_mode(user)
 
         def pull(
             title_id: str, video_id: str, state: str, on: bool, at: int, item: LibraryItem
@@ -359,9 +410,11 @@ class StremioStateSync:
                     pushes.setdefault(title_id, []).append((WATCHED, video_id, row[0]))
 
         ours = self._rows(user)
-        self._pull_progress(user, remote, now_ms, result)
-        targets = self._progress_targets(user, remote, ours, now_ms)
+        parked = self.progress.open_conflicts(user)
+        forced = self._pull_progress(user, remote, bases, mode, parked, now_ms, result)
+        targets = self._progress_targets(user, remote, ours, now_ms, parked, forced)
         changes: list[dict] = []
+        final: dict[str, dict[str, Any]] = {}
 
         for title_id in sorted(set(pushes) | set(targets)):
             ops = pushes.get(title_id, [])
@@ -395,6 +448,9 @@ class StremioStateSync:
             if changed:
                 item["_mtime"] = iso_from_ms(now_ms)
                 changes.append(item)
+                final[title_id] = item
+
+        self._save_base(user, remote, final, parked, now_ms)
 
         return result, changes
 
@@ -402,12 +458,21 @@ class StremioStateSync:
         self,
         user: str,
         remote: dict[str, tuple[LibraryItem, dict]],
+        bases: dict[str, dict[str, int]],
+        mode: str,
+        parked: dict[str, Any],
         now_ms: int,
         result: SyncResult,
-    ) -> None:
-        """Store the resume positions of Stremio's Continue watching that are newer than ours (dated by lastWatched)."""
+    ) -> set[str]:
+        """Store the resume positions of Stremio's Continue watching that are newer than ours (dated by lastWatched).
+
+        A position is a conflict when Stremio changed since the base and the row changed since the base (see
+        ``film_progress.classify_write``): it goes to the conflict rule of the user's mode instead of the newest-wins rule.
+        Returns the titles whose stored row won a furthest decision: those reach Stremio whatever their dates.
+        """
         mine = self.progress.rows(user)
         batch: list[Clean] = []
+        forced: set[str] = set()
 
         for item, _raw in remote.values():
             if not is_in_continue_watching(item) or item.time_offset_ms < MIN_RESUME_MS:
@@ -416,38 +481,102 @@ class StremioStateSync:
                 continue
 
             at = iso_to_ms(item.last_watched)
-            playable, season, number = item.id, None, None
+            playable = _playable(item)
 
-            if item.type == SERIES:
-                episode = parse_episode_id(item.video_id)
-
-                if episode is None or episode[0] != item.id:
-                    continue
-                playable, season, number = item.video_id, episode[1], episode[2]
-
-            if at <= 0:
-                continue
-            if playable in mine and at - mine[playable]["updated_ms"] <= TIME_TOLERANCE_MS:
+            if playable is None or at <= 0:
                 continue
 
-            batch.append(
-                Clean(
-                    id=playable,
-                    title_id=item.id,
-                    type=item.type,
-                    name=item.name,
-                    poster=item.poster if self._poster_ok(item.poster) else "",
-                    season=season,
-                    episode=number,
-                    position_ms=item.time_offset_ms,
-                    duration_ms=item.duration_ms,
-                    updated_ms=min(at, now_ms + MAX_CLOCK_SKEW_MS),
-                    device=STREMIO_DEVICE,
-                )
+            playable_id, season, number = playable
+            clean = Clean(
+                id=playable_id,
+                title_id=item.id,
+                type=item.type,
+                name=item.name,
+                poster=item.poster if self._poster_ok(item.poster) else "",
+                season=season,
+                episode=number,
+                position_ms=item.time_offset_ms,
+                duration_ms=item.duration_ms,
+                updated_ms=min(at, now_ms + MAX_CLOCK_SKEW_MS),
+                device=STREMIO_DEVICE,
             )
+            if playable_id in parked:
+                continue
+
+            stored = mine.get(playable_id)
+            base = bases.get(playable_id)
+
+            if stored is not None and base is not None and self._changed_since(base, at, item):
+                base_ms = max(base["server_updated_ms"], 1)
+                incoming = Position(clean.position_ms, clean.duration_ms, clean.updated_ms)
+                decision = classify_write(_stored_position(stored), incoming, base_ms, mode)
+
+                if decision is not Decision.OLD_RULE:
+                    clean.base_updated_ms = base_ms
+                    batch.append(clean)
+
+                    if decision is Decision.FURTHEST and clean.position_ms < stored["position_ms"]:
+                        forced.add(item.id)
+                    continue
+
+            if playable_id in mine and at - mine[playable_id]["updated_ms"] <= TIME_TOLERANCE_MS:
+                continue
+
+            batch.append(clean)
 
         if batch:
-            result.progress_pulled += self.progress.put_many(user, batch)["stored"]
+            stored = self.progress.put_many(user, batch, now_ms)
+            result.progress_pulled += stored["stored"]
+            result.progress_parked += len(stored["conflicts"])
+
+        return forced
+
+    @staticmethod
+    def _changed_since(base: dict[str, int], at: int, item: LibraryItem) -> bool:
+        """Stremio's position changed since the base: its ``lastWatched`` or its offset differ from the base's."""
+        return (at, item.time_offset_ms) != (
+            base["stremio_last_watched"],
+            base["stremio_offset_ms"],
+        )
+
+    def _save_base(
+        self,
+        user: str,
+        remote: dict[str, tuple[LibraryItem, dict]],
+        final: dict[str, dict[str, Any]],
+        parked: dict[str, Any],
+        now_ms: int,
+    ) -> None:
+        """The base of each playable id at the end of this sync: Stremio's copy as it will be after the push, and the
+        server row's ``updated_ms``. A parked id keeps its old base, so the next sync sees the same divergence again."""
+        rows = self.progress.rows(user)
+        playables = set(rows) | set(self.base.rows(user))
+
+        for item, _raw in remote.values():
+            playable = _playable(item) if is_in_continue_watching(item) else None
+
+            if playable is not None:
+                playables.add(playable[0])
+
+        entries: dict[str, tuple[int, int, int]] = {}
+
+        for playable_id in playables:
+            if playable_id in parked:
+                continue
+
+            episode = parse_episode(playable_id)
+            title_id = episode[0] if episode else playable_id
+
+            if title_id in final:
+                stremio = LibraryItem.parse(final[title_id])
+            else:
+                stremio = remote[title_id][0] if title_id in remote else None
+
+            last, offset = _stremio_side(stremio, playable_id)
+            row = rows.get(playable_id)
+            entries[playable_id] = (last, offset, row["updated_ms"] if row else 0)
+
+        self.base.save(user, entries, now_ms)
 
     def _progress_targets(
         self,
@@ -455,13 +584,16 @@ class StremioStateSync:
         remote: dict[str, tuple[LibraryItem, dict]],
         ours: dict[tuple[str, str, str], tuple[bool, int]],
         now_ms: int,
+        parked: dict[str, Any],
+        forced: set[str],
     ) -> dict[str, Any]:
         """The newest position of each title that is newer than Stremio's copy (or a title Stremio lacks and the
-        owner wants or has played on: a position of at least ``MIN_RESUME_MS``)."""
+        owner wants or has played on: a position of at least ``MIN_RESUME_MS``). A parked conflict pushes nothing; a
+        title in ``forced`` (its stored position won a furthest decision) is pushed whatever its date."""
         newest: dict[str, Any] = {}
 
         for row in self.progress.rows(user).values():
-            if row["updated_ms"] <= 0:
+            if row["updated_ms"] <= 0 or row["id"] in parked:
                 continue
             known = newest.get(row["title_id"])
             if known is None or row["updated_ms"] > known["updated_ms"]:
@@ -472,8 +604,13 @@ class StremioStateSync:
         for title_id, row in newest.items():
             stremio = remote.get(title_id)
 
-            if stremio is not None:
+            if stremio is not None and title_id not in forced:
                 if row["updated_ms"] - iso_to_ms(stremio[0].last_watched) <= TIME_TOLERANCE_MS:
+                    continue
+                if (
+                    row["device"] == STREMIO_DEVICE
+                    and row["position_ms"] == stremio[0].time_offset_ms
+                ):
                     continue
             else:
                 want = ours.get((title_id, "", WANT_TO_WATCH))
@@ -566,6 +703,7 @@ class StremioStateSync:
             return SyncResult(error="Connect your Stremio account first.")
 
         client = StremioClient(self.svc.cfg.films.stremio, transport=self.svc.stremio_transport)
+        saved_base = self.base.rows(user)
 
         try:
             raw = raw_items if raw_items is not None else await client.library(auth_key)
@@ -574,6 +712,7 @@ class StremioStateSync:
             if changes:
                 await client.put_library(auth_key, changes)
         except StremioError as exc:
+            self.base.restore(user, saved_base)
             result = SyncResult(error=exc.message)
 
         self.prefs.record(user, result, time.time())
