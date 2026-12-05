@@ -12,14 +12,18 @@ item back, a newer one does.
 
 from __future__ import annotations
 
+import json
 import sqlite3
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any
 from urllib.parse import urlsplit
 
 from .db import Database
 from .film_states import IMDB_RE, MOVIE, SERIES, TYPES, parse_episode
+
+MS_PER_S = 1000
 
 MAX_ITEMS = 50
 MAX_LIST_ROWS = 500
@@ -55,6 +59,7 @@ class Clean:
     duration_ms: int
     updated_ms: int
     device: str
+    base_updated_ms: int = 0
 
 
 def _encodable(value: str) -> bool:
@@ -147,6 +152,15 @@ def clean_item(raw: Any, now_ms: int, poster_ok: Any = None) -> Clean:
     if poster_ok is not None and not poster_ok(poster):
         poster = ""
 
+    base = raw.get("base_updated_ms")
+
+    if base is None:
+        base = 0
+    if isinstance(base, bool) or not isinstance(base, int) or base < 0:
+        raise ProgressError(
+            f"{ident}: base_updated_ms is a whole number of milliseconds, not negative."
+        )
+
     season = episode[1] if episode else None
     number = episode[2] if episode else None
 
@@ -168,6 +182,7 @@ def clean_item(raw: Any, now_ms: int, poster_ok: Any = None) -> Clean:
         duration_ms=duration,
         updated_ms=min(updated, now_ms + MAX_CLOCK_SKEW_MS),
         device=device.strip()[:MAX_DEVICE_CHARS],
+        base_updated_ms=base,
     )
 
 
@@ -294,21 +309,52 @@ class FilmProgress:
     @staticmethod
     def _row(conn: sqlite3.Connection, user: str, item_id: str):
         return conn.execute(
-            "SELECT position_ms, duration_ms, updated_ms, removed FROM film_progress"
-            " WHERE user=? AND id=?",
-            [user, item_id],
+            "SELECT * FROM film_progress WHERE user=? AND id=?", [user, item_id]
         ).fetchone()
 
-    def put_many(self, user: str, items: list[Clean]) -> dict[str, int]:
-        """Store the checked items in one transaction: the newest ``updated_ms`` wins, an equal one keeps the larger position."""
+    @staticmethod
+    def _mode(conn: sqlite3.Connection, user: str) -> str:
+        row = conn.execute(
+            "SELECT progress_conflict FROM film_prefs WHERE user=?", [user]
+        ).fetchone()
+
+        return row["progress_conflict"] if row else DEFAULT_CONFLICT_MODE
+
+    def put_many(self, user: str, items: list[Clean], now_ms: int | None = None) -> dict[str, Any]:
+        """Store the checked items in one transaction: the newest ``updated_ms`` wins, an equal one keeps the larger position.
+
+        A write that conflicts with a change since its base (``classify_write``) is parked in ``ask`` mode (the row is not
+        touched; the item counts as ignored and is listed under ``conflicts``) or resolved to the larger position in
+        ``furthest`` mode; ``newest`` keeps the old rule.
+        """
+        now = int(time.time() * MS_PER_S) if now_ms is None else now_ms
         stored = 0
         ignored = 0
+        conflicts: list[dict[str, Any]] = []
 
         with self.db.transaction() as conn:
+            mode = self._mode(conn, user)
+
             for item in items:
                 mine = self._row(conn, user, item.id)
 
                 if mine is not None:
+                    decision = classify_write(
+                        _position(mine), _incoming(item), item.base_updated_ms, mode
+                    )
+
+                    if decision is Decision.PARK:
+                        theirs = progress_json(mine)
+                        mine_json = clean_json(item)
+                        self._park(conn, user, item.id, mine_json, theirs, now)
+                        conflicts.append({"id": item.id, "mine": mine_json, "theirs": theirs})
+                        ignored += 1
+                        continue
+                    if decision is Decision.FURTHEST:
+                        self._write(conn, user, _furthest(item, mine, now), removed=False)
+                        stored += 1
+                        continue
+
                     if mine["updated_ms"] > item.updated_ms:
                         ignored += 1
                         continue
@@ -323,7 +369,23 @@ class FilmProgress:
 
             seq = self._top(conn, user)
 
-        return {"stored": stored, "ignored": ignored, "seq": seq}
+        return {"stored": stored, "ignored": ignored, "seq": seq, "conflicts": conflicts}
+
+    @staticmethod
+    def _park(
+        conn: sqlite3.Connection,
+        user: str,
+        item_id: str,
+        mine: dict[str, Any],
+        theirs: dict[str, Any],
+        now: int,
+    ) -> None:
+        conn.execute(
+            "INSERT INTO film_progress_conflicts(user,id,mine_json,theirs_json,created_ms,resolved_ms,resolution)"
+            " VALUES(?,?,?,?,?,NULL,'') ON CONFLICT(user,id) DO UPDATE SET mine_json=excluded.mine_json,"
+            " theirs_json=excluded.theirs_json, created_ms=excluded.created_ms, resolved_ms=NULL, resolution=''",
+            [user, item_id, json.dumps(mine), json.dumps(theirs), now],
+        )
 
     def remove(self, user: str, item_id: str, now_ms: int) -> int:
         """Drop an item from continue watching on every TV: a removal row with a new seq. Returns the seq.
@@ -397,6 +459,58 @@ class FilmProgress:
         top = items[-1]["seq"] if items else since
 
         return {"seq": top, "more": more, "items": items}
+
+
+def _position(row: Any) -> Position:
+    return Position(
+        position_ms=row["position_ms"],
+        duration_ms=row["duration_ms"],
+        updated_ms=row["updated_ms"],
+        removed=bool(row["removed"]),
+    )
+
+
+def _incoming(item: Clean) -> Position:
+    return Position(item.position_ms, item.duration_ms, item.updated_ms)
+
+
+def _furthest(item: Clean, mine: Any, now: int) -> Clean:
+    """The larger of the incoming item and the stored row, dated now, with the device of the winner."""
+    if item.position_ms > mine["position_ms"]:
+        return replace(item, updated_ms=now)
+
+    return Clean(
+        id=mine["id"],
+        title_id=mine["title_id"],
+        type=mine["type"] or MOVIE,
+        name=mine["name"] or "",
+        poster=mine["poster"] or "",
+        season=mine["season"],
+        episode=mine["episode"],
+        position_ms=mine["position_ms"],
+        duration_ms=mine["duration_ms"],
+        updated_ms=now,
+        device=mine["device"] or "",
+    )
+
+
+def clean_json(item: Clean) -> dict[str, Any]:
+    """An incoming item as the conflict reply shows it (the same fields as a stored row, without ``seq``)."""
+    return {
+        "id": item.id,
+        "title_id": item.title_id,
+        "type": item.type,
+        "name": item.name,
+        "poster": item.poster,
+        "season": item.season,
+        "episode": item.episode,
+        "position_ms": item.position_ms,
+        "duration_ms": item.duration_ms,
+        "updated_ms": item.updated_ms,
+        "device": item.device,
+        "watched": watched(item.position_ms, item.duration_ms, False),
+        "removed": False,
+    }
 
 
 def watched(position_ms: int, duration_ms: int, removed: bool) -> bool:

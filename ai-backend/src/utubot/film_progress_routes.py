@@ -78,7 +78,7 @@ def install_film_progress_routes(app: FastAPI, d: Any) -> None:
             except ProgressError as exc:
                 return bad(str(exc))
 
-        result = progress.put_many(user.name, checked)
+        result = progress.put_many(user.name, checked, now)
 
         if result["stored"]:
             StremioStateSync(svc).kick_progress(user.name)
