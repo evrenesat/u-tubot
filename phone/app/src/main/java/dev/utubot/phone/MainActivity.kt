@@ -36,6 +36,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.content.Context
+import android.content.Intent
+import androidx.compose.ui.platform.LocalContext
+import dev.utubot.phone.update.UPDATE_INSTALL_EXTRA
+import dev.utubot.phone.update.UpdateHub
+import dev.utubot.phone.update.UpdateScheduler
+import dev.utubot.phone.update.mayInstallNow
+import dev.utubot.phone.voice.VoiceStatus
 
 class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,6 +52,7 @@ class MainActivity : AppCompatActivity() {
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        onUpdateTap(intent)
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -52,6 +61,22 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        onUpdateTap(intent)
+    }
+
+    /** The "update available" notification's tap: download now and show the installer prompt from here. */
+    private fun onUpdateTap(intent: Intent?) {
+        if (intent?.getBooleanExtra(UPDATE_INSTALL_EXTRA, false) == true) UpdateScheduler.checkNow(this, installNow = true)
+    }
+}
+
+/** Shows the installer's confirm screen only while the app is resumed and no voice turn is running; otherwise it waits for the notification. */
+private fun Context.showUpdatePrompt(lifecycle: Lifecycle, voice: VoiceStatus) {
+    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || !mayInstallNow(voice.state)) return
+    UpdateHub.takeConfirm()?.let { startActivity(it) }
 }
 
 @Composable
@@ -64,18 +89,24 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
     var showSettings by remember { mutableStateOf(false) }
     val pairError by vm.pairErrorText.collectAsState()
     val askMic by vm.askMic.collectAsState()
+    val confirm by UpdateHub.confirm.collectAsState()
+    val context = LocalContext.current
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.micAnswered() }
     LaunchedEffect(askMic) {
         if (askMic) micPermission.launch(Manifest.permission.RECORD_AUDIO)
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(confirm, voice.state) {
+        if (confirm != null) context.showUpdatePrompt(lifecycle, voice)
+    }
     DisposableEffect(lifecycle, pairing) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     vm.resume()
                     vm.openListening(ask = false)
+                    context.showUpdatePrompt(lifecycle, vm.voice.value)
                 }
                 Lifecycle.Event.ON_PAUSE -> vm.pause()
                 Lifecycle.Event.ON_START -> vm.foregrounded()

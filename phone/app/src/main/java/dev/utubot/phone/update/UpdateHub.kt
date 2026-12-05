@@ -1,8 +1,10 @@
 package dev.utubot.phone.update
 
+import android.content.Intent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 
 sealed interface UpdateState {
@@ -27,7 +29,19 @@ object UpdateHub {
     private val statusFlow = MutableStateFlow(UpdateStatus())
     val status: StateFlow<UpdateStatus> = statusFlow.asStateFlow()
 
+    private val confirmFlow = MutableStateFlow<Intent?>(null)
+
+    /** The installer's confirm screen, waiting for the app to show it (in the foreground, when no voice turn is running). */
+    val confirm: StateFlow<Intent?> = confirmFlow.asStateFlow()
+
+    fun takeConfirm(): Intent? = confirmFlow.getAndUpdate { null }
+
     @Volatile private var backgroundSince: Long? = System.currentTimeMillis()
+
+    fun offerConfirm(intent: Intent) {
+        confirmFlow.value = intent
+    }
+
 
     fun update(transform: (UpdateStatus) -> UpdateStatus) = statusFlow.update(transform)
 

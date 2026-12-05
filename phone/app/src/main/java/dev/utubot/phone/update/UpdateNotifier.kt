@@ -6,34 +6,53 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import dev.utubot.phone.MainActivity
 
 private const val CHANNEL_ID = "updates"
 private const val NOTIFICATION_ID = 2
+private const val CONFIRM_ID = 3
 private const val PREFS = "utubot_update"
 private const val NOTIFIED_CODE = "notified_code"
 
-/** Announces a newer build once per version; the tap installs it through [UpdateActionReceiver]. */
+/** The extra that makes the notification tap start the install from the app's own Activity. */
+const val UPDATE_INSTALL_EXTRA = "dev.utubot.phone.update.INSTALL_NOW"
+
+/** Announces a newer build once per version; the tap opens the app, which starts the download and the installer prompt. */
 object UpdateNotifier {
     fun announce(context: Context, feed: UpdateFeed) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!shouldNotify(prefs.getInt(NOTIFIED_CODE, 0), feed)) return
-        val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "App updates", NotificationManager.IMPORTANCE_LOW))
-        val tap = PendingIntent.getBroadcast(
+        val tap = PendingIntent.getActivity(
             context,
             0,
-            Intent(context, UpdateActionReceiver::class.java),
-            PendingIntent.FLAG_IMMUTABLE,
+            Intent(context, MainActivity::class.java).putExtra(UPDATE_INSTALL_EXTRA, true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        post(context, NOTIFICATION_ID, "Update ${feed.versionName} available", "Tap to download and install", tap)
+        prefs.edit().putInt(NOTIFIED_CODE, feed.versionCode).apply()
+    }
+
+    /** The installer's own confirm screen as the tap target: the user still confirms the install there. */
+    fun announceInstall(context: Context, confirm: Intent) {
+        val tap = PendingIntent.getActivity(context, CONFIRM_ID, confirm, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        post(context, CONFIRM_ID, "Update ready", "Tap to confirm the install", tap)
+    }
+
+    fun cancel(context: Context, id: Int) {
+        context.getSystemService(NotificationManager::class.java).cancel(id)
+    }
+
+    private fun post(context: Context, id: Int, title: String, text: String, tap: PendingIntent) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "App updates", NotificationManager.IMPORTANCE_LOW))
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setContentTitle("Update ${feed.versionName} available")
-            .setContentText("Tap to download and install")
+            .setContentTitle(title)
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentIntent(tap)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
-        manager.notify(NOTIFICATION_ID, notification)
-        prefs.edit().putInt(NOTIFIED_CODE, feed.versionCode).apply()
+        manager.notify(id, notification)
     }
 }

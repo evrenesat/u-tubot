@@ -14,6 +14,9 @@ fun loopBusy(state: VoiceState): Boolean =
     state == VoiceState.Recording || state == VoiceState.Transcribing ||
         state == VoiceState.Asking || state == VoiceState.Speaking
 
+/** The one rule for every install path (automatic, Check now, notification tap, the confirm prompt): never during a voice turn. */
+fun mayInstallNow(state: VoiceState): Boolean = !loopBusy(state)
+
 fun canInstallNow(loopBusy: Boolean, backgroundMs: Long): Boolean =
     !loopBusy && backgroundMs >= BACKGROUND_BEFORE_INSTALL_MS
 

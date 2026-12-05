@@ -5,18 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 
-/** Receives the install result; a failure text is shown in Settings, never spoken. */
+/** Receives the install result; the confirm screen is offered to the app or the notification, never started from here. */
 class UpdateInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_SUCCESS -> UpdateHub.update { it.copy(state = UpdateState.UpToDate) }
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-                if (confirm != null) {
-                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(confirm)
-                }
+                val confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) ?: return
+                confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                UpdateNotifier.announceInstall(context, confirm)
+                UpdateHub.offerConfirm(confirm)
             }
+            PackageInstaller.STATUS_SUCCESS -> UpdateHub.update { it.copy(state = UpdateState.UpToDate) }
             else -> UpdateHub.update {
                 it.copy(state = UpdateState.Failed(installFailure(status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))))
             }
