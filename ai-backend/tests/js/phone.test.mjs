@@ -291,3 +291,13 @@ test("a voice turn says what it heard, and a blank one says it caught no words",
   assert.equal(heardNotice("  what is the capital of France "), "Heard: what is the capital of France");
   assert.equal(NO_WORDS_NOTICE, "I didn't catch any words");
 });
+
+test("the shell reports the native voice has started a text, and the page hears it only then", () => {
+  const started = [];
+  const api = install({ ask: () => {}, spokeStarted: (text) => started.push(text) });
+  api.ready();
+  globalThis.window.utubotPhone.spokeStarted("The film is about a lighthouse keeper.");
+  assert.deepEqual(started, ["The film is about a lighthouse keeper."]);
+  globalThis.window.utubotPhone.spokeStarted("");
+  assert.deepEqual(started, ["The film is about a lighthouse keeper.", ""]);
+});

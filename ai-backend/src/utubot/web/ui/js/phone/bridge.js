@@ -189,6 +189,10 @@ export function install(handlers) {
       if (live && live.level) live.level(Number(level) || 0, Number(elapsedS) || 0);
     },
     // The shell lowers the page's audio while it listens for a barge-in (about 0.7) and restores it with 1.
+    // The shell says the native voice has really started the text: the page then counts it as its own voice for the echo check.
+    spokeStarted(text) {
+      if (live && live.spokeStarted) live.spokeStarted(String(text || ""));
+    },
     setDuck(level) {
       if (live && live.duck) live.duck(level);
       else api.pendingDuck = level;

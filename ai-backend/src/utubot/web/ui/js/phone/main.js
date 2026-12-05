@@ -441,10 +441,7 @@ async function speakAnswer(id, spoken, state) {
         spoke(spoken);
         await playSpeech(id, spoken);
       } catch {
-        if (mine === app.speechToken) {
-          speak(spoken);
-          recordSpoken(spoken);
-        }
+        if (mine === app.speechToken) speak(spoken);
       }
       return;
     }
@@ -459,10 +456,7 @@ async function speakAnswer(id, spoken, state) {
   }
   if (mine === app.speechToken) {
     updatePlayers();
-    if (await untilUserDone(mine)) {
-      speak(spoken);
-      recordSpoken(spoken);
-    }
+    if (await untilUserDone(mine)) speak(spoken);
   }
 }
 
@@ -939,7 +933,7 @@ async function start() {
   buildAskbar();
   renderStrip();
   renderStage();
-  const bridge = install({ ask: (text, mode, meta) => ask(text, mode, true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: (level) => { app.spokenDetail = level; } });
+  const bridge = install({ ask: (text, mode, meta) => ask(text, mode, true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: (level) => { app.spokenDetail = level; }, spokeStarted: recordSpoken });
   if (hasVoice()) setVoice(currentVoiceState());
   let signedIn = false;
   try {
