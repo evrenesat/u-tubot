@@ -24,6 +24,13 @@ fun mayInstallNow(state: VoiceState): Boolean = !loopBusy(state)
 fun installAllowed(state: VoiceState, manual: Boolean, backgroundMs: Long): Boolean =
     mayInstallNow(state) && (manual || backgroundMs >= BACKGROUND_BEFORE_INSTALL_MS)
 
+/** The stored value meaning "the app is in the foreground" (no background start is recorded). */
+const val NOT_IN_BACKGROUND = -1L
+
+/** Milliseconds since the app left the foreground at [lastBackgroundMs]; 0 when it is in the foreground. Survives a process restart. */
+fun backgroundElapsedMs(lastBackgroundMs: Long, now: Long): Long =
+    if (lastBackgroundMs == NOT_IN_BACKGROUND) 0L else (now - lastBackgroundMs).coerceAtLeast(0L)
+
 /** One notification per version: a feed newer than the last version notified is announced, the same one never again. */
 fun shouldNotify(notifiedCode: Int, feed: UpdateFeed): Boolean = feed.versionCode > notifiedCode
 

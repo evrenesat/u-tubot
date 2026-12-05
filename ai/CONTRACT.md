@@ -2204,7 +2204,8 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
   notification): with it on and no unmetered network, "Check now" first asks "Download over mobile data?" once.
 - Settings: "Update automatically" (default on), "Only on Wi-Fi" (default on). Automatic: download in the background; install only when
   the voice loop is idle (no recording, transcribing, asking, speaking or capturing), retry in 10 minutes otherwise, and never before the
-  app has been in the background for 30 s. Manual: one notification "Update X available" (channel `updates`, low importance, once per
+  app has been in the background for 30 s (the time since the app last left the foreground, stored in `utubot_update` preferences, so a
+  restarted process keeps counting; a manual install ignores the 30 s). Manual: one notification "Update X available" (channel `updates`, low importance, once per
   version); its tap downloads and installs.
 - Parity: not applicable (phone only).
 

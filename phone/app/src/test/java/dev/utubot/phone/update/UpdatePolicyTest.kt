@@ -39,6 +39,20 @@ class UpdatePolicyTest {
     }
 
     @Test
+    fun backgroundTimeComesFromThePersistedLeaveTime() {
+        assertEquals(0L, backgroundElapsedMs(NOT_IN_BACKGROUND, now = 1_000_000L))
+        assertEquals(45_000L, backgroundElapsedMs(lastBackgroundMs = 955_000L, now = 1_000_000L))
+        assertEquals(0L, backgroundElapsedMs(lastBackgroundMs = 1_000_500L, now = 1_000_000L))
+    }
+
+    @Test
+    fun aCachedApkInAFreshProcessInstallsOnceThePersistedTimeIsEnough() {
+        val leftAt = 1_000_000L
+        assertFalse(installAllowed(VoiceState.Idle, manual = false, backgroundMs = backgroundElapsedMs(leftAt, leftAt + 10_000L)))
+        assertTrue(installAllowed(VoiceState.Idle, manual = false, backgroundMs = backgroundElapsedMs(leftAt, leftAt + 30_000L)))
+    }
+
+    @Test
     fun retryIsTenMinutesLater() {
         assertEquals(10 * 60_000L, INSTALL_RETRY_MS)
     }

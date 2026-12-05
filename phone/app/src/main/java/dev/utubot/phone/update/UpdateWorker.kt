@@ -62,7 +62,8 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             UpdateHub.update { it.copy(state = UpdateState.Available) }
             return Result.success()
         }
-        val safe = installAllowed(VoiceHub.status.value.state, manual, UpdateHub.backgroundMs(System.currentTimeMillis()))
+        val prefs = applicationContext.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
+        val safe = installAllowed(VoiceHub.status.value.state, manual, UpdateHub.backgroundMs(prefs, System.currentTimeMillis()))
         if (!safe) {
             UpdateHub.update { it.copy(state = UpdateState.Ready) }
             UpdateScheduler.retryInstall(applicationContext, settings.wifiOnly)

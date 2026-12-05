@@ -1,6 +1,7 @@
 package dev.utubot.phone
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,6 +15,7 @@ import dev.utubot.phone.qr.readQrFromImage
 import dev.utubot.phone.state.PhoneModel
 import dev.utubot.phone.state.PhoneUi
 import dev.utubot.phone.state.errorLine
+import dev.utubot.phone.update.UPDATE_PREFS
 import dev.utubot.phone.update.UpdateHub
 import dev.utubot.phone.update.UpdateScheduler
 import dev.utubot.phone.voice.ListeningController
@@ -176,9 +178,11 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     fun installUpdate(wifiOnly: Boolean, mobileOk: Boolean = false) =
         UpdateScheduler.checkNow(getApplication(), installNow = true, wifiOnly = wifiOnly && !mobileOk)
 
-    fun backgrounded() = UpdateHub.backgrounded(System.currentTimeMillis())
+    fun backgrounded() = UpdateHub.backgrounded(updatePrefs(), System.currentTimeMillis())
 
-    fun foregrounded() = UpdateHub.foregrounded()
+    fun foregrounded() = UpdateHub.foregrounded(updatePrefs())
+
+    private fun updatePrefs() = getApplication<Application>().getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
 
     /** The answer to the microphone request: a grant starts the wake word; a denial leaves it off until the next app open. */
     fun micAnswered() {

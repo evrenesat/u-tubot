@@ -1,6 +1,7 @@
 package dev.utubot.phone.update
 
 import android.content.Intent
+import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,22 +37,23 @@ object UpdateHub {
 
     fun takeConfirm(): Intent? = confirmFlow.getAndUpdate { null }
 
-    @Volatile private var backgroundSince: Long? = System.currentTimeMillis()
-
     fun offerConfirm(intent: Intent) {
         confirmFlow.value = intent
     }
 
-
     fun update(transform: (UpdateStatus) -> UpdateStatus) = statusFlow.update(transform)
 
-    fun backgrounded(now: Long) {
-        backgroundSince = now
+    /** Time in the background is measured from the last time the app left the foreground, persisted so a restarted process still knows it. */
+    fun backgrounded(prefs: SharedPreferences, now: Long) {
+        prefs.edit().putLong(LAST_BACKGROUND_MS, now).apply()
     }
 
-    fun foregrounded() {
-        backgroundSince = null
+    fun foregrounded(prefs: SharedPreferences) {
+        prefs.edit().putLong(LAST_BACKGROUND_MS, NOT_IN_BACKGROUND).apply()
     }
 
-    fun backgroundMs(now: Long): Long = backgroundSince?.let { now - it } ?: 0L
+    fun backgroundMs(prefs: SharedPreferences, now: Long): Long =
+        backgroundElapsedMs(prefs.getLong(LAST_BACKGROUND_MS, NOT_IN_BACKGROUND), now)
+
+    private const val LAST_BACKGROUND_MS = "last_background_ms"
 }

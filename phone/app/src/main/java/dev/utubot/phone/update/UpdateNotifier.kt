@@ -11,8 +11,10 @@ import dev.utubot.phone.MainActivity
 private const val CHANNEL_ID = "updates"
 private const val NOTIFICATION_ID = 2
 private const val CONFIRM_ID = 3
-private const val PREFS = "utubot_update"
 private const val NOTIFIED_CODE = "notified_code"
+
+/** The update preferences: the notified version and the persisted last-background time. */
+const val UPDATE_PREFS = "utubot_update"
 
 /** The extra that makes the notification tap start the install from the app's own Activity. */
 const val UPDATE_INSTALL_EXTRA = "dev.utubot.phone.update.INSTALL_NOW"
@@ -20,7 +22,7 @@ const val UPDATE_INSTALL_EXTRA = "dev.utubot.phone.update.INSTALL_NOW"
 /** Announces a newer build once per version; the tap opens the app, which starts the download and the installer prompt. */
 object UpdateNotifier {
     fun announce(context: Context, feed: UpdateFeed) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
         if (!shouldNotify(prefs.getInt(NOTIFIED_CODE, 0), feed)) return
         val tap = PendingIntent.getActivity(
             context,
