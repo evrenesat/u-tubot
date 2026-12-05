@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 private const val ASK_BUFFER = 8
 
+/** One voice error shown to the owner; every error is a new event with its own id, so a repeated message shows again. */
+data class VoiceError(val id: Long, val message: String)
+
 /** The pauses the setting "release the microphone when another app records" controls (calls and the screen-off release included). */
 private val SETTING_PAUSES = setOf(PAUSE_REASON_PAGE, PAUSE_REASON_OTHER_APP, PAUSE_REASON_COURTESY)
 
@@ -19,10 +22,17 @@ private val SERVICE_PAUSES = setOf(PAUSE_REASON_SILENT, PAUSE_REASON_COURTESY, P
 object VoiceHub {
     private val statusFlow = MutableStateFlow(VoiceStatus())
     private val levelFlow = MutableStateFlow(0)
-    private val errorFlow = MutableStateFlow<String?>(null)
+    private val errorFlow = MutableStateFlow<VoiceError?>(null)
+    private var errorCount = 0L
+    private val pauseReasonsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val transcriptFlow = MutableSharedFlow<String>(extraBufferCapacity = ASK_BUFFER)
     private val pauseReasons = linkedSetOf<String>()
     private val pausedFlow = MutableStateFlow(false)
+
+    private fun publishPauses() {
+        pausedFlow.value = pauseReasons.isNotEmpty()
+        pauseReasonsFlow.value = pauseReasons.toSet()
+    }
 
     /** True from the voice service's start until it stops (listening for the wake word, or a capture the user started). */
     @Volatile var serviceRunning = false
@@ -65,7 +75,7 @@ object VoiceHub {
         pauseReasons.remove(PAUSE_REASON_PAGE)
         pauseReasons.remove(PAUSE_REASON_OTHER_APP)
         pauseReasons.remove(PAUSE_REASON_COURTESY)
-        pausedFlow.value = pauseReasons.isNotEmpty()
+        publishPauses()
         refreshMic("release off")
     }
 
@@ -88,7 +98,7 @@ object VoiceHub {
     fun pause(reason: String) {
         if (!releaseEnabled && reason in SETTING_PAUSES) return
         if (!pauseReasons.add(reason)) return
-        pausedFlow.value = true
+        publishPauses()
         refreshMic(reason)
     }
 
@@ -96,12 +106,14 @@ object VoiceHub {
     fun resume(reason: String) {
         if (!pauseReasons.remove(reason)) return
         refreshMic("$reason ended")
-        if (pauseReasons.isNotEmpty()) return
-        pausedFlow.value = false
+        publishPauses()
     }
 
     @Synchronized
     fun isPaused(reason: String): Boolean = reason in pauseReasons
+
+    @Synchronized
+    fun silenced(): Boolean = silentNow
 
     /** What a tap is told while the microphone is given up: the recording does not start, and the status says why. */
     @Synchronized
@@ -110,7 +122,7 @@ object VoiceHub {
     @Synchronized
     fun clearServicePauses() {
         if (!pauseReasons.removeAll(SERVICE_PAUSES)) return
-        pausedFlow.value = pauseReasons.isNotEmpty()
+        publishPauses()
         refreshMic("service stopped")
     }
 
@@ -136,7 +148,10 @@ object VoiceHub {
     }
 
     val status: StateFlow<VoiceStatus> = statusFlow.asStateFlow()
-    val error: StateFlow<String?> = errorFlow.asStateFlow()
+    val error: StateFlow<VoiceError?> = errorFlow.asStateFlow()
+
+    /** The pause reasons that hold the microphone now; the service decides on each change whether to stay up. */
+    val pausesHeld: StateFlow<Set<String>> = pauseReasonsFlow.asStateFlow()
     val transcripts: SharedFlow<String> = transcriptFlow.asSharedFlow()
 
     fun publish(value: VoiceStatus) {
@@ -144,7 +159,7 @@ object VoiceHub {
     }
 
     fun fail(message: String?) {
-        errorFlow.value = message
+        errorFlow.value = message?.let { VoiceError(++errorCount, it) }
     }
 
     fun transcribed(text: String) {

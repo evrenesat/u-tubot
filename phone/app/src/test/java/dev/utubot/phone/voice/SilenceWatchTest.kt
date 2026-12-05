@@ -53,6 +53,18 @@ class SilenceWatchTest {
     }
 
     @Test
+    fun aLongGapAlsoResetsTheRunOfSignal() {
+        val watch = SilenceWatch()
+        feed(watch, zero = true, ms = SILENCE_WINDOW_MS + FRAME_MS)
+        feed(watch, zero = false, ms = 4_000)
+        clock += 10 * 60_000L
+        feed(watch, zero = false, ms = FRAME_MS)
+        assertEquals(1, watch.silencedCount)
+        assertEquals(listOf(SilenceEvent.Silenced), feed(watch, zero = true, ms = SILENCE_WINDOW_MS + FRAME_MS))
+        assertEquals(2, watch.silencedCount)
+    }
+
+    @Test
     fun aSignalAfterASilenceIsRecovered() {
         val watch = SilenceWatch()
         feed(watch, zero = true, ms = SILENCE_WINDOW_MS + FRAME_MS)
