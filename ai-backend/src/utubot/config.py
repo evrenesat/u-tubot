@@ -537,13 +537,15 @@ SCREEN_PRUNE_INTERVAL_S = 600.0
 class IntentConfig(BaseModel):
     """The intent gate (`intentgate.py`): a voice question that is accidental or partial is held, not answered.
 
-    Rules first; then one small fast-tier judgement for texts up to `judge_max_words`. A failed judgement counts as clear.
+    Rules first; then one small fast-tier judgement for texts up to `judge_max_words` that the rules did not place. The judge
+    holds only a short text (up to `judge_hold_max_words`) with no question or command cue. A failed judgement counts as clear.
     Typed text is never gated.
     """
 
     enabled: bool = True
     min_words: int = Field(3, ge=1)
-    judge_max_words: int = Field(12, ge=1)
+    judge_max_words: int = Field(8, ge=1)
+    judge_hold_max_words: int = Field(5, ge=1)
     judge_timeout_s: float = Field(3.0, gt=0)
     judge_tier: str = "fast"
     question_words: list[str] = Field(

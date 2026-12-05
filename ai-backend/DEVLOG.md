@@ -63,6 +63,21 @@
   `captions/pipeline.py` `_audio` (the archive or download, WAV, duration check) is split out of `_recognise`; `transcribe_parts` is the piece loop.
   Code: `captions/parts.py` (`PartStore`, `Coverage`, `order_spans`). Tests: `tests/test_transcript_parts.py`, `tests/test_wa_transcript.py`.
   Coverage gates remarks in task 1 (not yet landed on this branch).
+## 2026-12-05 (UTB-884: in-place fix of PR 558 review; judge-unclear reason wording)
+
+- Reviewer finding: the page showed `Heard "..." and ignored it (not a question)` for a judge-held text, repeating the owner's complaint.
+- `judge-unclear` now reads `didn't sound like a finished question`; `short` keeps `not a question`. Changed in `phone/logic.js`, `tests/js/ignored.test.mjs` and `ai/CONTRACT.md`.
+- Not verified against a live server or the phone.
+
+## 2026-12-05 (UTB-866: the intent gate clears real questions by rule; the judge holds only short unclear texts)
+
+- Owner report: a real spoken question was held as "not a question" by the fast-tier judge (`judge-unclear` on texts of 4 to 12 words).
+- `intentgate.rules`: a text that starts with a question word or a command verb, or ends with a question mark, and has `min_words` words is clear by rule (`question-start`, `question-mark`); no model call. The wake phrase is stripped first.
+- The judge holds only when it says `clear: false`, the text has at most `judge_hold_max_words` (new, 5) words and no question word or command verb. Otherwise `judge-clear`. `judge_max_words` default lowered from 12 to 8.
+- Log line on a held verdict: `intent held kind reason words=<n> source=<voice|listen> start=<question|command|other>`. Never the text.
+- Known conflict: fixture `where the store` is labelled unclear, but the question-start rule (spec) clears it. The fixture test accepts that one case explicitly (`RULE_OVER_LABEL`).
+- Tests: `tests/test_intent.py` (question-start at 3, 4, 9 words without a model; command verb; four-word statement to the judge; question mark; wake phrase; judge hold at 3 words, clear at 7; cue never held; log context).
+- Not verified against a live server or the phone.
 ## 2026-12-05 (UTB-856: subtitle auto-sync checkpoint 1, text anchors)
 
 - New `src/utubot/subsync.py`, pure stdlib (no numpy): `normalize` (lower case, NFKD without diacritics, tokens `[^\W_]+`), `strip_sdh` (markup via `films.MARKUP_RE`, `[sound]`/`(sound)` captions, `SPEAKER:` names, music notes, leading dashes; markup and captions are removed from the whole cue text first, then dashes and speakers line by line, with accented and digit names and `#` (`MAN #1:`) accepted), `gram_index` (3-grams that occur in at most `MAX_GRAM_CUES` = 2 cues of the file), and `text_anchors(words, cues)`.
