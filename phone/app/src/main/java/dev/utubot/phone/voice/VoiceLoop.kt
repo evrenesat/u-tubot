@@ -15,6 +15,9 @@ import kotlinx.coroutines.launch
 
 enum class VoiceState { Idle, Listening, Recording, Draft, Transcribing, Asking, Speaking }
 
+/** What a tap is told when the microphone is given up and the recording therefore does not start. */
+const val DEFAULT_PAUSED_TEXT = "Microphone released. Recording did not start."
+
 data class VoiceStatus(
     val state: VoiceState = VoiceState.Idle,
     val elapsedS: Int = 0,
@@ -120,6 +123,8 @@ class VoiceLoop(
     private val echo: SpokenEcho = SpokenEcho(),
     private val promptTimeoutS: () -> Int = { DEFAULT_PROMPT_TIMEOUT_S },
     private val log: (String) -> Unit = {},
+    private val isPaused: () -> Boolean = { false },
+    private val pausedText: () -> String = { DEFAULT_PAUSED_TEXT },
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -147,6 +152,7 @@ class VoiceLoop(
     private var lastLevelAtMs = -LEVEL_INTERVAL_MS
     private var watchdog: Job? = null
     private var stopWait: Job? = null
+    private var paused = false
 
     /** Where a turn ends: Speaking while the app still plays audio, else Listening (wake word on) or Idle. */
     private fun rest() {
@@ -170,6 +176,7 @@ class VoiceLoop(
     /** The microphone is given to another client: any turn in progress is dropped and the loop rests in Idle until [resume]. */
     @Synchronized
     fun pause() {
+        paused = true
         job?.cancel()
         job = null
         recorder = null
@@ -185,6 +192,7 @@ class VoiceLoop(
     /** The microphone is ours again: rest as a fresh turn would (Listening with a wake word, else Idle or Speaking). */
     @Synchronized
     fun resume() {
+        paused = false
         if (status.value.state == VoiceState.Idle) rest()
     }
 
@@ -370,6 +378,12 @@ class VoiceLoop(
     }
 
     private fun beginPrompt() {
+        if (paused || isPaused()) {
+            pendingWake = null
+            promptAfterStop = false
+            onError(pausedText())
+            return
+        }
         job?.cancel()
         job = null
         stopWait?.cancel()

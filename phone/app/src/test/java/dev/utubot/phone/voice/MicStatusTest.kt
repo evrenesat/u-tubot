@@ -22,6 +22,12 @@ class MicStatusTest {
     }
 
     @Test
+    fun theOwnersPauseShowsWhileTheMicrophoneIsStillSilent() {
+        assertEquals(MicStatus.UserPaused, micStatusOf(ListenState.Paused, silent = true, pauses = setOf(PAUSE_REASON_USER, PAUSE_REASON_SILENT)))
+        assertEquals(MicStatus.UserPaused, micStatusOf(ListenState.Paused, silent = false, pauses = setOf(PAUSE_REASON_USER)))
+    }
+
+    @Test
     fun theOwnersPauseIsToldApartFromOtherPauses() {
         assertEquals(MicStatus.UserPaused, micStatusOf(ListenState.Paused, silent = false, pauses = setOf(PAUSE_REASON_USER)))
         assertEquals(MicStatus.Released, micStatusOf(ListenState.Paused, silent = false, pauses = setOf(PAUSE_REASON_COURTESY)))
@@ -33,6 +39,7 @@ class MicStatusTest {
         assertEquals("released for another app", MicStatus.Released.label)
         assertEquals("silent (another app has priority)", MicStatus.Silent.label)
         assertEquals("off", MicStatus.Off.label)
+        assertEquals("paused-by-you", MicStatus.UserPaused.key)
     }
 
     @Test

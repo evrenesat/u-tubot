@@ -119,6 +119,43 @@ class VoiceLoopTest {
     }
 
     @Test
+    fun aTapWhilePausedNeverRecordsAndSaysSoForEveryPauseKind() = runTest {
+        for (reason in listOf(PAUSE_REASON_SILENT, PAUSE_REASON_COURTESY, PAUSE_REASON_USER, PAUSE_REASON_PAGE, PAUSE_REASON_OTHER_APP)) {
+            val errors = mutableListOf<String>()
+            val loop = VoiceLoop(
+                this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, { error("unexpected $it") }, { errors += it },
+                isPaused = { VoiceHub.paused.value }, pausedText = { VoiceHub.pausedText() },
+            )
+            loop.start()
+            VoiceHub.pause(reason)
+            loop.pause()
+            loop.tap()
+            assertEquals("$reason: the loop never records while paused", VoiceState.Idle, loop.state.value.state)
+            assertEquals("$reason: the page is told why", 1, errors.size)
+            VoiceHub.resume(reason)
+            loop.resume()
+            loop.tap()
+            assertEquals("$reason: a tap records once the microphone is ours", VoiceState.Recording, loop.state.value.state)
+            loop.stop()
+            advanceUntilIdle()
+        }
+    }
+
+    @Test
+    fun aRecordingIsNeverStartedWhileTheMicrophoneIsGivenUpByAnyPause() = runTest {
+        val errors = mutableListOf<String>()
+        val loop = VoiceLoop(this, FakeApi(), FakeWake(), FakeSpeaker(), FakeCue(), { 15 }, null, { error("unexpected $it") }, { errors += it }, isPaused = { true })
+        loop.start()
+        loop.pause()
+        loop.onFrame(LOUD)
+        loop.tap()
+        assertEquals(VoiceState.Idle, loop.state.value.state)
+        assertEquals(1, errors.size)
+        loop.stop()
+        advanceUntilIdle()
+    }
+
+    @Test
     fun tapWorksWithoutWakeWordAndSecondTapEndsTheRecording() = runTest {
         val api = FakeApi()
         val speaker = FakeSpeaker()

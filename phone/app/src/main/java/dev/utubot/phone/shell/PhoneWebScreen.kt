@@ -206,20 +206,18 @@ fun PhoneWebScreen(
         }
         val shownError = errorLine?.takeIf { it != dismissed }
         val mic by VoiceHub.mic.collectAsState()
-        if (shownError != null || mic != MicStatus.Off) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = if (shownError != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
-                modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 8.dp, end = 56.dp)
-                    .clip(RoundedCornerShape(16.dp)).clickable { dismissed = errorLine },
-            ) {
-                Text(
-                    shownError ?: "Microphone: ${mic.label}",
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (shownError != null) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (shownError != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 8.dp, end = 56.dp)
+                .clip(RoundedCornerShape(16.dp)).clickable { dismissed = errorLine },
+        ) {
+            Text(
+                shownError ?: "Microphone: ${mic.label}",
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (shownError != null) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         error?.let { message ->
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

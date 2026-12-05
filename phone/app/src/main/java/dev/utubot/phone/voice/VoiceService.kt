@@ -226,6 +226,8 @@ class VoiceService : Service() {
             onTriggerAudio = triggerClipSink(),
             onDuck = { VoiceHub.duckPage?.invoke(it) },
             log = { Log.i(LOG_TAG, it) },
+            isPaused = { VoiceHub.paused.value },
+            pausedText = { VoiceHub.pausedText() },
         )
         loop = voice
         VoiceHub.loop = voice
@@ -240,6 +242,7 @@ class VoiceService : Service() {
                 previous = status.state
                 when {
                     !captureEnded -> Unit
+                    VoiceHub.paused.value -> Unit
                     stopWhenIdle || !settings.wakeWordEnabled -> shutdown()
                     reopenWhenIdle -> reopen()
                 }
@@ -288,11 +291,17 @@ class VoiceService : Service() {
                 Log.i(LOG_TAG, "mic silent ${SILENCE_WINDOW_MS / 1000}s -> released")
                 VoiceHub.silentChanged(true, "silent")
                 VoiceHub.pause(PAUSE_REASON_SILENT)
-                scheduleRetry(watch.retryDelayMs())
+                val retry = watch.retryDelayMs()
+                val message = "Microphone in use by another app. Retrying in ${retry / 1000} s."
+                VoiceHub.fail(message)
+                notifyMessage(message)
+                scheduleRetry(retry)
             }
             SilenceEvent.Recovered -> {
                 Log.i(LOG_TAG, "mic retry ok")
                 VoiceHub.silentChanged(false, "retry ok")
+                VoiceHub.fail(null)
+                if (!settings.wakeWordEnabled && !captureRunning()) scope.launch { shutdown() }
             }
         }
     }

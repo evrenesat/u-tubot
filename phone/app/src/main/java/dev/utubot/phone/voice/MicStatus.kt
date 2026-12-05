@@ -22,13 +22,13 @@ enum class MicStatus(val key: String, val label: String) {
 }
 
 /**
- * The status the user sees. A silenced microphone wins over the pauses; a pause that the owner asked for is told apart from the
- * others; Stopped and Starting are off.
+ * The status the user sees. A pause that the owner asked for wins, so it shows while a silence is still on; a silenced microphone
+ * wins over the other pauses; Stopped and Starting are off.
  */
 fun micStatusOf(listen: ListenState, silent: Boolean, pauses: Set<String>): MicStatus = when {
     listen == ListenState.Stopped || listen == ListenState.Starting -> MicStatus.Off
-    silent -> MicStatus.Silent
     PAUSE_REASON_USER in pauses -> MicStatus.UserPaused
+    silent -> MicStatus.Silent
     pauses.isNotEmpty() -> MicStatus.Released
     else -> MicStatus.Listening
 }
@@ -49,7 +49,7 @@ class MicStatusTracker(private val log: (String) -> Unit = { Log.i(LOG_TAG, it) 
 
 /**
  * Releases the microphone while the phone is in a call, or while the screen is off and the wake word is off (nobody speaks to it
- * then). The owner's setting that allows any release is checked by the caller.
+ * then). The owner's setting that allows any release is checked by [VoiceHub.pause], which drops this reason when the setting is off.
  */
 fun releaseForCourtesy(inCall: Boolean, screenOn: Boolean, wakeEnabled: Boolean): Boolean = inCall || (!screenOn && !wakeEnabled)
 

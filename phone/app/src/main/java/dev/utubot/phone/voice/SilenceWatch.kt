@@ -22,39 +22,48 @@ fun allZero(frame: ShortArray): Boolean {
 /** Frames are 80 ms apart; a longer gap (a pause, a release) breaks a run of zeros, so a reopened capture is judged from its own frames. */
 const val SILENCE_GAP_MS = 1_000L
 
+/** A signal that lasts this long after a silence means the microphone is ours again: only then does the back-off restart. */
+const val SIGNAL_SUSTAIN_MS = 5_000L
+
+private const val NOT_SET = Long.MIN_VALUE
+
 enum class SilenceEvent { None, Silenced, Recovered }
 
 /**
  * Tells a silenced microphone from a quiet room. Every live frame is fed with its time. A run of zero frames of at least [windowMs]
  * is [SilenceEvent.Silenced]: the owner releases the microphone, and a retry (a reopened capture) is judged again the same way.
- * A frame with signal after a silence is [SilenceEvent.Recovered].
+ * A frame with signal after a silence is [SilenceEvent.Recovered]; the back-off restarts only after [SIGNAL_SUSTAIN_MS] of signal.
+ * Times are plain longs (NOT_SET marks none), so a frame allocates nothing.
  */
 class SilenceWatch(private val windowMs: Long = SILENCE_WINDOW_MS) {
-    private var zeroSince: Long? = null
-    private var lastFrame: Long? = null
+    private var zeroSince = NOT_SET
+    private var lastFrame = NOT_SET
+    private var signalSince = NOT_SET
 
     /** True from a silenced event until a frame with signal. */
     var silent: Boolean = false
         private set
 
-    /** How many retries have failed since the last signal: the back-off of the next retry grows with it. */
+    /** How many retries have failed since the last sustained signal: the back-off of the next retry grows with it. */
     var silencedCount: Int = 0
         private set
 
     fun frame(allZero: Boolean, now: Long): SilenceEvent {
         val previous = lastFrame
         lastFrame = now
-        if (previous != null && now - previous > SILENCE_GAP_MS) zeroSince = null
+        if (previous != NOT_SET && now - previous > SILENCE_GAP_MS) zeroSince = NOT_SET
         if (!allZero) {
-            zeroSince = null
+            zeroSince = NOT_SET
+            if (signalSince == NOT_SET) signalSince = now
+            if (now - signalSince >= SIGNAL_SUSTAIN_MS) silencedCount = 0
             if (!silent) return SilenceEvent.None
             silent = false
-            silencedCount = 0
             return SilenceEvent.Recovered
         }
-        val since = zeroSince ?: now.also { zeroSince = it }
-        if (now - since < windowMs) return SilenceEvent.None
-        zeroSince = null
+        signalSince = NOT_SET
+        if (zeroSince == NOT_SET) zeroSince = now
+        if (now - zeroSince < windowMs) return SilenceEvent.None
+        zeroSince = NOT_SET
         silent = true
         silencedCount++
         return SilenceEvent.Silenced

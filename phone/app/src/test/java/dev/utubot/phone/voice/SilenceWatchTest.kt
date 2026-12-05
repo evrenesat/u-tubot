@@ -58,7 +58,29 @@ class SilenceWatchTest {
         feed(watch, zero = true, ms = SILENCE_WINDOW_MS + FRAME_MS)
         assertEquals(listOf(SilenceEvent.Recovered), feed(watch, zero = false, ms = FRAME_MS))
         assertFalse(watch.silent)
+    }
+
+    @Test
+    fun oneFrameOfSignalDoesNotResetTheBackOff() {
+        val watch = SilenceWatch()
+        feed(watch, zero = true, ms = SILENCE_WINDOW_MS + FRAME_MS)
+        clock += watch.retryDelayMs()
+        feed(watch, zero = false, ms = FRAME_MS)
+        assertEquals(listOf(SilenceEvent.Silenced), feed(watch, zero = true, ms = SILENCE_WINDOW_MS + FRAME_MS))
+        assertEquals(2 * SILENCE_RETRY_FIRST_MS, watch.retryDelayMs())
+    }
+
+    @Test
+    fun aSustainedSignalResetsTheBackOff() {
+        val watch = SilenceWatch()
+        feed(watch, zero = true, ms = SILENCE_WINDOW_MS + FRAME_MS)
+        clock += watch.retryDelayMs()
+        feed(watch, zero = true, ms = SILENCE_WINDOW_MS + FRAME_MS)
+        assertEquals(2, watch.silencedCount)
+        feed(watch, zero = false, ms = SIGNAL_SUSTAIN_MS + FRAME_MS)
         assertEquals(0, watch.silencedCount)
+        feed(watch, zero = true, ms = SILENCE_WINDOW_MS + FRAME_MS)
+        assertEquals(SILENCE_RETRY_FIRST_MS, watch.retryDelayMs())
     }
 
     @Test

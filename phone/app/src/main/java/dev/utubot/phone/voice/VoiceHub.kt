@@ -9,8 +9,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 private const val ASK_BUFFER = 8
 
-/** The pauses the setting "release the microphone when another app records" controls. */
-private val SETTING_PAUSES = setOf(PAUSE_REASON_PAGE, PAUSE_REASON_OTHER_APP)
+/** The pauses the setting "release the microphone when another app records" controls (calls and the screen-off release included). */
+private val SETTING_PAUSES = setOf(PAUSE_REASON_PAGE, PAUSE_REASON_OTHER_APP, PAUSE_REASON_COURTESY)
 
 /** The pauses the voice service owns: they end with the service's capture, so a new capture starts unpaused. */
 private val SERVICE_PAUSES = setOf(PAUSE_REASON_SILENT, PAUSE_REASON_COURTESY, PAUSE_REASON_USER)
@@ -57,13 +57,14 @@ object VoiceHub {
     @Volatile var releaseEnabled = true
         private set
 
-    /** Turns the setting on or off; off drops the page's and other apps' pauses, the other reasons (silence, a call, the pause button) stay. */
+    /** Turns the setting on or off; off drops the page's, other apps' and call or screen-off pauses; silence and the pause button stay. */
     @Synchronized
     fun setReleaseEnabled(on: Boolean) {
         releaseEnabled = on
         if (on) return
         pauseReasons.remove(PAUSE_REASON_PAGE)
         pauseReasons.remove(PAUSE_REASON_OTHER_APP)
+        pauseReasons.remove(PAUSE_REASON_COURTESY)
         pausedFlow.value = pauseReasons.isNotEmpty()
         refreshMic("release off")
     }
@@ -101,6 +102,10 @@ object VoiceHub {
 
     @Synchronized
     fun isPaused(reason: String): Boolean = reason in pauseReasons
+
+    /** What a tap is told while the microphone is given up: the recording does not start, and the status says why. */
+    @Synchronized
+    fun pausedText(): String = "Microphone ${micFlow.value.label}. Recording did not start."
 
     @Synchronized
     fun clearServicePauses() {
