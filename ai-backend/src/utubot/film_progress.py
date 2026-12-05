@@ -161,6 +161,13 @@ class FilmProgress:
     def top_seq(self, user: str) -> int:
         return self._next_seq(user) - 1
 
+    def rows(self, user: str) -> dict[str, Any]:
+        """Every row of the user (removals too) by playable id."""
+        return {
+            row["id"]: row
+            for row in self.db.all("SELECT * FROM film_progress WHERE user=?", [user])
+        }
+
     def _row(self, user: str, item_id: str):
         return self.db.one(
             "SELECT position_ms, duration_ms, updated_ms, removed FROM film_progress"
