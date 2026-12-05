@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -184,6 +185,60 @@ def check_id(item_id: str) -> Clean:
         )
 
     return Clean(item_id, title_id, kind, "", "", season, number, 0, 0, 0, "")
+
+
+MIN_CONFLICT_POSITION_MS = 30_000
+MIN_CONFLICT_GAP_MS = 60_000
+
+
+class Decision(Enum):
+    OLD_RULE = "old_rule"
+    PARK = "park"
+    FURTHEST = "furthest"
+
+
+@dataclass(frozen=True)
+class Position:
+    """One side of a write: a stored row or an incoming item, as the conflict rule reads it."""
+
+    position_ms: int
+    duration_ms: int
+    updated_ms: int
+    removed: bool = False
+
+
+def classify_write(
+    stored: Position, incoming: Position, base_updated_ms: int | None, mode: str
+) -> Decision:
+    """What the write does: a conflict is two independent changes since the base both sides knew.
+
+    A conflict needs every condition: the writer named a base (``base_updated_ms`` > 0), the stored row changed since
+    that base, both positions are at least 30 s, they differ by at least 60 s, neither is a removal and they are not
+    both watched. ``ask`` parks it, ``furthest`` takes the larger position; anything else is the newest-wins rule.
+    """
+    if mode not in CONFLICT_MODES:
+        raise ProgressError("progress_conflict is ask, furthest or newest.")
+    if mode == NEWEST or not _is_conflict(stored, incoming, base_updated_ms):
+        return Decision.OLD_RULE
+
+    return Decision.PARK if mode == ASK else Decision.FURTHEST
+
+
+def _is_conflict(stored: Position, incoming: Position, base_updated_ms: int | None) -> bool:
+    if not base_updated_ms or base_updated_ms <= 0 or stored.updated_ms <= base_updated_ms:
+        return False
+    if stored.removed or incoming.removed:
+        return False
+    if min(stored.position_ms, incoming.position_ms) < MIN_CONFLICT_POSITION_MS:
+        return False
+    if abs(stored.position_ms - incoming.position_ms) < MIN_CONFLICT_GAP_MS:
+        return False
+
+    both_watched = watched(stored.position_ms, stored.duration_ms, False) and watched(
+        incoming.position_ms, incoming.duration_ms, False
+    )
+
+    return not both_watched
 
 
 class ProgressPrefs:
