@@ -1,6 +1,7 @@
 package dev.utubot.phone.voice
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.audiofx.AcousticEchoCanceler
@@ -47,6 +48,20 @@ interface MicRecorder {
 
 /** Opens [source] or returns null when the device refuses it. */
 typealias MicOpener = (MicSource) -> MicRecorder?
+
+/**
+ * The microphone opener of the app. [MicSource.Injected] is the debug WAV reader, found by name: a release build does not contain
+ * it, so the source opens nothing there (and [MicSource.fromParam] never selects it).
+ */
+fun deviceMicOpener(context: Context): MicOpener = { source ->
+    if (source == MicSource.Injected) injectedRecorder(context) else androidRecorder(source)
+}
+
+private fun injectedRecorder(context: Context): MicRecorder? = runCatching {
+    Class.forName(INJECTED_MIC_CLASS).getMethod("open", Context::class.java).invoke(null, context) as? MicRecorder
+}.getOrNull()
+
+private const val INJECTED_MIC_CLASS = "dev.utubot.phone.voice.InjectedMic"
 
 /**
  * Continuous 16 kHz mono capture in [CAPTURE_SAMPLES]-sample (80 ms) frames from the requested source.

@@ -50,6 +50,10 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
         mode = body.get("mode") or "auto"
         if not isinstance(question, str) or not isinstance(mode, str):
             raise HTTPException(400, "question and mode must be strings")
+        if not question.strip() and body.get("default_question") is not True:
+            return JSONResponse(
+                {"error": "no question"}, status_code=400, headers={"Cache-Control": "no-store"}
+            )
         device = chosen_device(user, body.get("device"))
         held = await held_by_gate(d.svc, user.name, body, question, device)
         if held is not None:

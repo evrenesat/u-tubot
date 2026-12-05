@@ -110,8 +110,8 @@ fun applySliders(detector: OpenWakeWordDetector?, sensitivity: Sensitivity, gain
     detector?.gain = gain
 }
 
-class VoiceSettingsStore internal constructor(private val store: DataStore<Preferences>) {
-    constructor(context: Context) : this(context.voiceStore)
+class VoiceSettingsStore internal constructor(private val store: DataStore<Preferences>, private val debuggable: Boolean = false) {
+    constructor(context: Context) : this(context.voiceStore, context.isDebuggable())
 
     private val sensitivity = stringPreferencesKey("wake_sensitivity")
     private val wake = booleanPreferencesKey("wake_word_enabled")
@@ -136,7 +136,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
                 ?: prefs[aloud]?.let { SpokenDetail.fromReadAloud(it) }
                 ?: defaults.spokenDetail,
             themeMode = ThemeMode.fromParam(prefs[theme]),
-            micSource = MicSource.fromParam(prefs[sourceKey]),
+            micSource = MicSource.fromParam(prefs[sourceKey], debuggable),
             inputGain = clampInputGain(prefs[gain] ?: defaults.inputGain),
             releaseMicForOtherApps = prefs[releaseMic] ?: defaults.releaseMicForOtherApps,
         )

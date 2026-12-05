@@ -449,6 +449,10 @@ deployment can wait for the green commit). A first job lists the changed files t
 
 The sibling commits are pinned in `.github/actions/android-env/action.yml`, shared by CI and the release workflow.
 
+The phone voice end-to-end test (`phone/scripts/voice-e2e.sh`) is not in CI: it needs a real phone or an emulator with a debug build
+paired to a server. Run it by hand: `phone/scripts/voice-e2e.sh <serial> --all` (or one case with `<wav> <expected-substring>`); the
+contract is in `ai/CONTRACT.md` ("Phone voice end-to-end test"). The debug build's `Injected file` source reads the WAV in place of the microphone; the script restores the phone's previous microphone source on every exit. `phone/scripts/voice-e2e.sh --self-test` checks that restore with a fake adb (no device).
+
 ### Releasing
 
 Merging a change that touches the app to `main` releases it automatically: after the app tests pass (and the backend

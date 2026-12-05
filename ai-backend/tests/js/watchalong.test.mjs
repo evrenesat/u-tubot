@@ -490,3 +490,31 @@ test("a held voice question shows a quiet card: nothing spoken, Ask anyway re-se
   view.silence();
   globalThis.fetch = base;
 });
+
+test("watch-along speech is recorded as the page's own voice when the phone says it", async () => {
+  const said = [];
+  const recorded = [];
+  globalThis.window = globalThis.window || {};
+  globalThis.window.UtubotNative = { speak: (t) => said.push(t), startVoice() {}, stopSpeaking() {} };
+  const items = [{ id: 8, seq: 1, kind: "remark", role: "persona", state: "released", speech: "none", text: "This hero is Tom Hanks.", position_s: 5 }];
+  fakeServer({ session: SESSION, items: [] });
+  const base = globalThis.fetch;
+  let polls = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).split("?")[0] !== "/v1/me/watch/events") return base(url, init);
+    polls += 1;
+    if (polls === 1) return { ok: true, status: 200, json: async () => ({ rev: 1, items: [], last: 0, session: SESSION }) };
+    if (polls === 2) return { ok: true, status: 200, json: async () => ({ rev: 2, items, last: 1, session: SESSION }) };
+    return new Promise(() => {});
+  };
+  const { createWatchAlong: create } = await import("../../src/utubot/web/ui/js/phone/watchalong.js");
+  const view = create({ spoken: (t) => recorded.push(t), getTv: () => ({ device: "dev1", state: { screen: "player", video_id: "abcdefghijk" } }), toast: () => {}, back: () => {}, changed: () => {} });
+  await view.enter();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(said, ["This hero is Tom Hanks."]);
+  assert.deepEqual(recorded, ["This hero is Tom Hanks."]);
+  view.leave();
+  view.silence();
+  delete globalThis.window.UtubotNative;
+  globalThis.fetch = base;
+});
