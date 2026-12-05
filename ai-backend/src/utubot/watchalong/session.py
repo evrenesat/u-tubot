@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
-from ..playback import KIND_FILM, KIND_OTHER, KIND_VIDEO, PlaybackSubject, subject_of
+from ..playback_subject import KIND_FILM, KIND_OTHER, KIND_VIDEO, PlaybackSubject, subject_of
 from ..research import ResearchRefused
 from ..screens import FrameUnavailable
 from ..transcripts import SOURCE_ASR

@@ -19,6 +19,12 @@ class MicSourceTest {
     }
 
     @Test
+    fun theInjectedFileSourceIsRejectedInANonDebuggableBuild() {
+        assertEquals(MicSource.VoiceRecognition, MicSource.fromParam("Injected", debuggable = false))
+        assertEquals(MicSource.Injected, MicSource.fromParam("Injected", debuggable = true))
+    }
+
+    @Test
     fun aRefusedSourceFallsBackToVoiceRecognition() {
         assertEquals(MicSource.VoiceRecognition, honouredSource(MicSource.Unprocessed) { it != MicSource.Unprocessed })
         assertEquals(MicSource.Mic, honouredSource(MicSource.Mic) { true })

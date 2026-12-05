@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import "./dom-stub.mjs";
 import { renderBlocks, linksOf } from "../../src/utubot/web/ui/js/phone/blocks.js";
 import { install, speak, hasVoice, currentVoiceState } from "../../src/utubot/web/ui/js/phone/bridge.js";
-import { clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { answerTitle, clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, stripContent, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { galleryImages, inlineImages, renderArticle, renderSources } from "../../src/utubot/web/ui/js/phone/article.js";
 import { renderMarkdown } from "../../src/utubot/web/ui/js/phone/markdown.js";
 
@@ -217,4 +217,67 @@ test("sources are a numbered list with initials, and the gallery skips what the 
   const answer = { blocks: [{ type: "image", url: p("a"), caption: "A" }, { type: "card", title: "C", image: p("b") }, { type: "image", url: p("a") }, { type: "image", url: "https://evil/x.png" }] };
   assert.deepEqual(galleryImages(answer, [p("b")]).map((g) => g.url), [p("a")]);
   assert.deepEqual(inlineImages("x ![c](" + p("z") + ") y"), [p("z")]);
+});
+
+test("the spoken-answer level is off, short, medium or full, medium by default, and goes with every question", async () => {
+  const { SPOKEN_DETAILS, askBody, speaksAnswers, spokenDetailOf } = await import("../../src/utubot/web/ui/js/phone/logic.js");
+  assert.deepEqual(SPOKEN_DETAILS, ["off", "short", "medium", "full"]);
+  assert.equal(spokenDetailOf("full"), "full");
+  assert.equal(spokenDetailOf("loud"), "medium");
+  assert.equal(spokenDetailOf(undefined), "medium");
+  assert.equal(speaksAnswers("off"), false);
+  assert.equal(speaksAnswers("short"), true);
+  assert.deepEqual(askBody("who?", "auto", "short", { device: "d1" }), { question: "who?", mode: "auto", spoken_detail: "short", device: "d1" });
+  assert.equal(askBody("who?", "auto", "nonsense").spoken_detail, "medium");
+});
+
+test("the shell's spoken-answer level reaches the page and an unknown value falls back to medium", () => {
+  const seen = [];
+  const api = install({ ask: () => {}, spokenDetail: (level) => seen.push(level) });
+  api.ready();
+  globalThis.window.utubotPhone.setSpokenDetail("off");
+  globalThis.window.utubotPhone.setSpokenDetail("bogus");
+  assert.deepEqual(seen, ["off", "medium"]);
+  assert.equal(api.spokenDetail, "medium");
+});
+
+test("the answer title is the document title, else the question, never the screen", () => {
+  assert.equal(answerTitle("who plays him", { document: { title: "Blade Runner 2099 cast" } }), "Blade Runner 2099 cast");
+  assert.equal(answerTitle("I'm just testing", { spoken: "I hear you.", blocks: [] }), "I'm just testing");
+  assert.equal(answerTitle("I'm just testing", { document: { title: "  " } }), "I'm just testing");
+  assert.equal(answerTitle("", null), "What am I seeing?");
+  assert.equal(answerTitle("  ", { document: { title: "" } }), "What am I seeing?");
+  assert.equal(answerTitle("what is the capital of France", null), "what is the capital of France");
+});
+
+test("the strip: a YouTube video shows its poster, a film its frame or a card, a browse screen its name and icon", () => {
+  const id = "dQw4w9WgXcQ";
+  const poster = "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg";
+  const video = stripContent({ screen: "player", video_id: id, title: "Clip", position_s: 5, duration_s: 60 });
+  assert.deepEqual(video, { kind: "poster", title: "Clip", line: "Watching · 0:05 / 1:00", icon: "play", image: poster });
+  assert.equal(stripContent({ screen: "player", video_id: id, title: "Clip" }, { broken: new Set([poster]) }).kind, "card");
+  assert.equal(stripContent({ screen: "player", video_id: "bad id" }).image, null);
+  const film = { screen: "film", film: { name: "Heat", id: "tt1" }, position_s: 10, duration_s: 7200 };
+  assert.deepEqual(stripContent(film), { kind: "card", title: "Heat", line: "Watching · 0:10 / 2:00:00", icon: "films", image: null });
+  const frame = "/v1/me/screen/frame?device=tv&r=x";
+  assert.equal(stripContent(film, { frameUrl: frame }).kind, "frame");
+  assert.equal(stripContent(film, { frameUrl: frame }).image, frame);
+  assert.equal(stripContent(film, { frameUrl: frame, broken: new Set([frame]) }).kind, "card");
+  const browse = stripContent({ screen: "browse", focused: { video_id: id, title: "Card" } });
+  assert.deepEqual(browse, { kind: "card", title: "Browsing", line: "Browsing", icon: "films", image: null });
+  assert.equal(stripContent({ screen: "settings" }).title, "Settings");
+  assert.equal(stripContent({ screen: "settings" }).icon, "settings");
+  assert.equal(stripContent({ screen: "search" }).icon, "tv");
+});
+
+test("the strip shows nothing but a line when nothing plays", () => {
+  for (const state of [null, undefined, { screen: "away" }]) {
+    assert.deepEqual(stripContent(state), { kind: "none", title: "Nothing playing", line: "", icon: null, image: null });
+  }
+});
+
+test("a voice turn says what it heard, and a blank one says it caught no words", async () => {
+  const { heardNotice, NO_WORDS_NOTICE } = await import("../../src/utubot/web/ui/js/phone/logic.js");
+  assert.equal(heardNotice("  what is the capital of France "), "Heard: what is the capital of France");
+  assert.equal(NO_WORDS_NOTICE, "I didn't catch any words");
 });

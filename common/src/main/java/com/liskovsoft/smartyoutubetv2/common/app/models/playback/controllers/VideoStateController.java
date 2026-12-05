@@ -5,7 +5,10 @@ import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamKeeper;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmProgressSync;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProgressSendPolicy;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Playlist;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.BasePlayerController;
@@ -54,6 +57,9 @@ public class VideoStateController extends BasePlayerController {
     private boolean mIncognito;
     private final Runnable mUpdateHistory = this::saveState;
     private long mNewVideoTimeMs;
+    private UtubotStreamKeeper mStreamKeeper;
+    private long mKeptPositionMs;
+    private final UtubotProgressSendPolicy mProgressSendPolicy = new UtubotProgressSendPolicy();
     @Nullable
     private Boolean mIsRestoreActualLive;
     /**
@@ -164,7 +170,7 @@ public class VideoStateController extends BasePlayerController {
         // Save previous state
         if (getPlayer().containsMedia()) {
             setPlayEnabled(getPlayer().getPlayWhenReady());
-            saveState();
+            saveState(UtubotProgressSendPolicy.Reason.EXIT);
         }
     }
 
@@ -186,7 +192,10 @@ public class VideoStateController extends BasePlayerController {
             return;
         }
 
-        if (++mTickleCount > HISTORY_UPDATE_INTERVAL_MINUTES && getPlayer().isPlaying()) {
+        // A film keeps its place on every tick (a minute), so the server gets it at the send policy's pace
+        if (getVideo() != null && getVideo().isFilm() && getPlayer().isPlaying()) {
+            saveState(UtubotProgressSendPolicy.Reason.PLAYING);
+        } else if (++mTickleCount > HISTORY_UPDATE_INTERVAL_MINUTES && getPlayer().isPlaying()) {
             mTickleCount = 0;
             saveState();
         }
@@ -236,6 +245,10 @@ public class VideoStateController extends BasePlayerController {
             return;
         }
 
+        if (mStreamKeeper != null) {
+            mStreamKeeper.onError();
+        }
+
         // Oops. Error happens while playing (network lost etc).
         if (getPlayer().getPositionMs() > 1_000) {
             saveState();
@@ -279,6 +292,11 @@ public class VideoStateController extends BasePlayerController {
     public void onPause() {
         setPlayEnabled(false);
         showHideScreensaver(true);
+
+        if (getVideo() != null && getVideo().isFilm()) {
+            saveState(UtubotProgressSendPolicy.Reason.PAUSED);
+        }
+
         // throttle seeking calls
         Utils.postDelayed(mUpdateHistory, 10_000);
     }
@@ -307,7 +325,11 @@ public class VideoStateController extends BasePlayerController {
 
     @Override
     public void onPlayEnd() {
-        saveState();
+        if (getVideo() != null && getVideo().isFilm()) {
+            saveState(UtubotProgressSendPolicy.Reason.FINISHED);
+        } else {
+            saveState();
+        }
 
         // Don't enable screensaver here, or you'll brake 'screen off' logic.
         showHideScreensaver(true);
@@ -531,13 +553,17 @@ public class VideoStateController extends BasePlayerController {
     }
 
     private void saveState() {
+        saveState(getPlayer() != null && getPlayer().isPlaying() ? UtubotProgressSendPolicy.Reason.PLAYING : UtubotProgressSendPolicy.Reason.PAUSED);
+    }
+
+    private void saveState(UtubotProgressSendPolicy.Reason reason) {
         // Skip mini player, but don't save for the previews (mute enabled)
         if (isMutedEmbed()) {
             return;
         }
 
         if (getVideo() != null && getVideo().isFilm()) {
-            saveFilmProgress(getVideo().film);
+            saveFilmProgress(getVideo().film, reason);
             return;
         }
 
@@ -583,13 +609,39 @@ public class VideoStateController extends BasePlayerController {
      * A film or an episode keeps its position, its watched mark and its place in "Continue watching" in the films progress store, not in
      * the YouTube history
      */
-    private void saveFilmProgress(UtubotFilmPlay film) {
+    private void saveFilmProgress(UtubotFilmPlay film, UtubotProgressSendPolicy.Reason reason) {
         if (getPlayer() == null || !getPlayer().containsMedia() || mIncognito) {
             return;
         }
 
-        film.saveProgress(new UtubotFilmsProgress(getContext()), getPlayer().getPositionMs(), getPlayer().getDurationMs(),
-                System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+
+        if (film.saveProgress(new UtubotFilmsProgress(getContext()), getPlayer().getPositionMs(), getPlayer().getDurationMs(), now)
+                && mProgressSendPolicy.sendNow(now, reason)) {
+            UtubotFilmProgressSync.flushAsync(getContext());
+        }
+
+        keepStream(film);
+    }
+
+    /** The stream of a series episode is kept once it has played long enough with no error (see UtubotStreamKeeper) */
+    private void keepStream(UtubotFilmPlay film) {
+        if (mStreamKeeper == null || !mStreamKeeper.isFor(film)) {
+            mStreamKeeper = UtubotStreamKeeper.forFilm(UtubotSettings.instance(getContext()), film);
+            mKeptPositionMs = getPlayer().getPositionMs();
+        }
+
+        if (mStreamKeeper == null) {
+            return;
+        }
+
+        long position = getPlayer().getPositionMs();
+
+        if (position > mKeptPositionMs) {
+            mStreamKeeper.onPlayed(position - mKeptPositionMs);
+        }
+
+        mKeptPositionMs = position;
     }
 
     private void restoreFilmPosition(UtubotFilmPlay film) {

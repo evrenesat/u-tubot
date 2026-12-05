@@ -1,5 +1,6 @@
 package dev.utubot.phone
 
+import android.Manifest
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
@@ -11,6 +12,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,12 +63,20 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
     val voiceSettings by vm.voiceSettings.collectAsState()
     var showSettings by remember { mutableStateOf(false) }
     val pairError by vm.pairErrorText.collectAsState()
+    val askMic by vm.askMic.collectAsState()
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.micAnswered() }
+    LaunchedEffect(askMic) {
+        if (askMic) micPermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, pairing) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> vm.resume()
+                Lifecycle.Event.ON_RESUME -> {
+                    vm.resume()
+                    vm.openListening(ask = false)
+                }
                 Lifecycle.Event.ON_PAUSE -> vm.pause()
                 else -> Unit
             }
@@ -94,7 +105,7 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                 voice = voice,
                 voiceError = voiceError,
                 wakeConfigured = voiceSettings.wakeWordConfigured,
-                canSpeak = { voiceSettings.readAloud },
+                spokenDetail = voiceSettings.spokenDetail,
                 themeMode = voiceSettings.themeMode,
                 onTranscript = { showSettings = false },
                 onMic = vm::micTap,

@@ -13,6 +13,7 @@ import pytest
 from tests.conftest import OTHER_TOKEN, anon_client
 from tests.test_screens import JPEG, PLAYER, tv
 from utubot import research
+from utubot.browser_headers import BROWSER_USER_AGENT
 from utubot.config import ResearchConfig
 from utubot.research import (
     Found,
@@ -228,10 +229,21 @@ def test_the_mode_comes_from_the_toggle_or_a_speed_cue(question, mode, expected)
     assert detect_mode(question, mode) == expected
 
 
-async def test_an_empty_question_asks_what_am_i_seeing_and_a_bad_mode_is_refused(env, world):
-    accepted = await ask(env, "  ")
+async def test_a_blank_question_is_refused_unless_the_default_is_asked_for(env, world):
+    for blank in ["", "  ", "\n\t"]:
+        res = await env.client.post("/v1/me/research", json={"question": blank, "mode": "auto"})
+        assert res.status_code == 400 and res.json() == {"error": "no question"}
+    assert env.svc.db.one("SELECT COUNT(*) AS n FROM research_tasks")["n"] == 0
+    accepted = await ask(env, "  ", default_question=True)
     view = await finished(env, accepted["id"])
     assert view["question"] == research.DEFAULT_QUESTION and accepted["mode"] == "accurate"
+    refused = await env.client.post(
+        "/v1/me/research", json={"question": "", "default_question": False}
+    )
+    assert refused.status_code == 400
+
+
+async def test_a_bad_mode_is_refused(env, world):
     bad = await env.client.post("/v1/me/research", json={"question": "q", "mode": "turbo"})
     assert bad.status_code == 400
     env.cfg.research.question_max_chars = 5
@@ -306,7 +318,7 @@ async def test_each_mode_uses_its_configured_model(env, world):
     env.cfg.research.accurate_model = "smart-alias"
     env.cfg.research.vision_model = "eyes"
     await finished(env, (await ask(env, "be quick x"))["id"])
-    await finished(env, (await ask(env, "y z"))["id"])
+    await finished(env, (await ask(env, "y this"))["id"])
     models = [(k, json.loads(m)) for k, m in world.calls if k != "plan"]
     assert (
         ("write", "fast-alias") in models
@@ -846,14 +858,14 @@ async def test_page_reads_and_pictures_send_a_browser_agent_and_wikipedia_gets_a
     view = await finished(env, (await ask(env, "accurate: q"))["id"])
     assert view["status"] == "done"
     page = world.headers[PAGE_URL]
-    assert page["user-agent"] == research.BROWSER_USER_AGENT
+    assert page["user-agent"] == BROWSER_USER_AGENT
     assert page["accept"] == research.PAGE_ACCEPT and page["accept-language"]
     wiki = world.headers[WIKI_URL]
     assert wiki["user-agent"] == research.WIKIMEDIA_USER_AGENT
     assert not any(s["text"].startswith("Could not read") for s in view["steps"])
     got = await env.client.get("/v1/me/research/image", params={"u": IMG_URL})
     assert got.status_code == 200
-    assert world.headers[IMG_URL]["user-agent"] == research.BROWSER_USER_AGENT
+    assert world.headers[IMG_URL]["user-agent"] == BROWSER_USER_AGENT
     assert world.headers[IMG_URL]["accept"] == research.IMAGE_ACCEPT
 
 

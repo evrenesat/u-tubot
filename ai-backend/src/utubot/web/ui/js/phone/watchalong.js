@@ -5,7 +5,8 @@ import { ApiError, api, session } from "../api.js";
 import { clear, h, icon, mount } from "../dom.js";
 import { createOnsetTracker } from "./onset.js";
 import { hasVoice, playback, speak, spoke, stopSpeaking } from "./bridge.js";
-import { heldSpeechPlan } from "./logic.js";
+import { addHeld, dismissHeld, heldSpeechPlan, ignoredNotice, isHeld } from "./logic.js";
+import { heldCards } from "./held.js";
 import {
   DEPTHS,
   FRAME_CHOICES,
@@ -63,10 +64,11 @@ function bar(share, thin) {
 
 // `canPlay` says whether the phone may make a sound now (false while the user records or waits for the transcript).
 // `voiceControls` gives the page's mic (the same turn logic as the ask bar); the ask bar is hidden in this view.
-export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => true, voiceControls = () => null }) {
+export function createWatchAlong({ getTv, toast, notice = toast, back, changed, spoken = () => {}, canPlay = () => true, voiceControls = () => null }) {
   const state = {
     entered: false,
     enabled: false,
+    held: [],
     personas: [],
     voices: [],
     voiceOn: false,
@@ -254,6 +256,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
     if (!next) return;
     if (next.plan === "native") {
       speak(next.text);
+      spoken(next.text);
       playing = null;
       playNext();
       return;
@@ -265,6 +268,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
     audio.play().then(
       () => {
         state.soundBlocked = false;
+        spoken(next.text);
       },
       (err) => {
         playback.end("watch");
@@ -370,10 +374,37 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
     if (text === undefined) onset = typed.take({ fromVoice: false }) || {};
     askField.value = "";
     const reply = await guarded(() => api(WATCH_API + "/ask", { method: "POST", body: { text: value, source: text === undefined ? "text" : "voice", ...onset } }));
+    if (isHeld(reply)) {
+      holdAsk(value, reply.reason);
+      return;
+    }
     if (reply && reply.command) {
       await loadStatus().catch(() => {});
       render();
     }
+  }
+
+  // A voice question the intent gate held: a card here, nothing spoken, the view stays where it is.
+  function holdAsk(text, reason) {
+    state.held = addHeld(state.held, text, Date.now());
+    notice(ignoredNotice(text, reason));
+    render();
+  }
+
+  async function askAnyway(card) {
+    state.held = dismissHeld(state.held, card.id);
+    await sendForced(card.text);
+  }
+
+  async function sendForced(text) {
+    const reply = await guarded(() => api(WATCH_API + "/ask", { method: "POST", body: { text, source: "voice", force: true } }));
+    if (reply && reply.command) await loadStatus().catch(() => {});
+    render();
+  }
+
+  function dismissHeldCard(card) {
+    state.held = dismissHeld(state.held, card.id);
+    render();
   }
 
   async function feedback(item, value) {
@@ -744,6 +775,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
       h("div", { class: "doc-bar inline" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: back }, icon("back"), h("span", { text: "Back" })), h("strong", { text: "Watch along" })),
       state.session ? sessionView() : pickerView(),
       state.session ? askView() : null,
+      heldCards(state.held, { now: Date.now(), onAsk: askAnyway, onDismiss: dismissHeldCard }),
       threadView(),
       enginesView(),
     );
@@ -799,6 +831,7 @@ export function createWatchAlong({ getTv, toast, back, changed, canPlay = () => 
       }
     },
     ask: (text, onset) => sendAsk(text, onset),
+    heldAsk: holdAsk,
     // The shell lowers the remark audio while it listens for a barge-in; 1 restores it.
     setDuck(level) {
       duck = level;

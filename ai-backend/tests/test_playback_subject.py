@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from utubot.playback import KIND_FILM, KIND_OTHER, KIND_VIDEO, subject_of
+from utubot.playback_subject import KIND_FILM, KIND_OTHER, KIND_VIDEO, subject_of
 from utubot.screens import validate_state
 
 
