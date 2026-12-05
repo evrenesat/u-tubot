@@ -977,7 +977,8 @@ def fallback_answer(
             if isinstance(blocks, list)
             else []
         )
-        text = "\n\n".join(p for p in pieces if isinstance(p, str)) or str(doc.get("spoken") or "")
+        said = doc.get(spoken.SHORT_KEY) or doc.get("spoken") or ""
+        text = "\n\n".join(p for p in pieces if isinstance(p, str)) or str(said)
     text = re.sub(r"<[^>]+>", "", text).strip() or FALLBACK_NOTE
     blocks: list[dict[str, Any]] = [{"type": "text", "markdown": text[: cfg.text_max_chars]}]
     if found.sources:

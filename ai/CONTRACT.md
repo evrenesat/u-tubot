@@ -1423,8 +1423,11 @@ of the first text block and the card captions, up to `[research] spoken_medium_m
 is said as "Next: <heading>."), cut at a sentence boundary with "There is more on the page." at `spoken_full_max_chars`. Speech is cut
 sentence by sentence. A request may send `spoken_detail` (`off`, `short`, `medium`, `full`; another value is a 400), which overrides the
 setting for that task; the same question at another level reuses the stored levels (no model call). A cue in the question ("briefly",
-"in short", "quickly" for short; "in detail", "tell me everything", "read it all" for full) overrides it for that question only, with the same rule as the speed cue. The page's "Hear" select writes it; `readAloud` in the native app stays a separate switch.
-Clients: phone page and the native phone app (the `readAloud` switch); the browser extension has no phone app, microphone or TV screen, so it does not speak answers.
+"in short", "quickly" for short; "in detail", "tell me everything", "read it all" for full) overrides it for that question only, with the same rule as the speed cue.
+The level is chosen in the native phone app's Settings and pushed to the page it shows (`window.utubotPhone.setSpokenDetail`, see
+"Phone push to talk"); the page has no selector of its own and sends the level it was given with every question. The old `read_aloud`
+switch migrated to this setting (true is `medium`, false is `off`).
+Clients: the native phone app (its Settings selector, through the page it shows); the browser extension has no phone app, microphone or TV screen, so it does not speak answers.
 
 `PUT /v1/me/settings` (admins: `PUT /v1/users/{name}/settings`) takes a partial document and returns the new one:
 

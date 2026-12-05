@@ -1,3 +1,11 @@
+## 2026-12-05 (spoken answer levels rebased on main, UTB-828: replaces PR 499)
+
+- `origin/main` merged into the spoken answer levels branch (UTB-761). Conflicts in `research.py`, the phone page's `logic.js` and `main.js` and `tests/js/phone.test.mjs`, resolved keeping both sides.
+- The two spoken-level implementations meet: main's setting from the shell (`spokenDetail`, `askBody`, `speaksAnswers`, the bridge's `setSpokenDetail`, PR 520) and this branch's per-question level (`spokenDetailFor`, the cue in the question, kept per turn as `hear`). The page speaks an answer only when its own level is not `off`; the old `speaksAnswers(app.spokenDetail)` guard in `speakAnswer` is gone, its one call site checks the turn.
+- The page's "Hear" select (this branch, UTB-761) is dropped: PR 520 shipped the same Off/Short/Medium/Full selector in the phone's Settings and pushes the level to the page, so two controls for one setting would fight (the shell overwrites the page on load and on change). The dead `.hear` rule is removed from `phone.css`; the contract says who chooses the level now.
+- Works with the merged phone code: the level rides in `askBody` with the recorder's onset fields, a held card ("Ask anyway") re-sends with its own level, and the "Heard: ..." / "I didn't catch any words" notices are untouched by it.
+- Tests: `uv run pytest -q` (2834 passed), `node --test tests/js/*.mjs` (143 passed), `uv run ruff check`, `uv run ruff format --check`, `:app:testDebugUnitTest` (288 passed) and `:app:assembleDebug`.
+
 ## 2026-12-05 (UTB-794: watch progress shared across TVs, server half)
 
 - New additive table `film_progress` (`db.py`), keyed by user and id (an IMDb id or `<imdb>:<season>:<episode>`), with `seq` and an index for the change feed.

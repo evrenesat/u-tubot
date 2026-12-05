@@ -388,6 +388,15 @@ async def test_two_invalid_replies_fall_back_to_a_text_block_with_the_sources(en
     assert blocks[1]["type"] == "links" and view["status"] == "done"
 
 
+async def test_a_fallback_answer_reads_the_short_answer_the_writer_now_sends(env, world):
+    world.replies = [json.dumps({"spoken_short": "The harbour bridge, opened in 1932."})] * 2
+    view = await finished(env, (await ask(env, "quick: q"))["id"])
+    assert world.kinds().count("write") == 2
+    blocks = view["answer"]["blocks"]
+    assert blocks[0] == {"type": "text", "markdown": "The harbour bridge, opened in 1932."}
+    assert blocks[1]["type"] == "links" and view["status"] == "done"
+
+
 def _found():
     return Found(
         [Source("Story", PAGE_URL, "s"), Source("Wiki", OTHER_URL, "w")],
