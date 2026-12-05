@@ -11,7 +11,8 @@ from tests.test_stremio import item_at
 from tests.test_stremio_sync import EARLIER, NOW, connect, env_user, states_of
 from utubot import secretstore as ss
 from utubot.film_progress import FilmProgress, clean_item
-from utubot.film_states import WANT_TO_WATCH
+from utubot.film_states import WANT_TO_WATCH, WATCHED
+from utubot.secretstore import SecretsUnavailable
 from utubot.stremio_sync import PROGRESS_PUSH_MIN_GAP_S, StremioStateSync, iso_from_ms
 
 
@@ -290,7 +291,95 @@ class TestPush:
         assert item["state"]["timeOffset"] == 0
 
 
+class TestStateWinsOverPosition:
+    async def test_a_film_marked_watched_after_a_stop_is_not_resumed_in_stremio(self, env):
+        user = env_user(env)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=40 * MIN,
+            duration=MOVIE_LEN,
+            updated=NOW - 5_000,
+            name="Shawshank",
+        )
+        states_of(env).set(
+            user, FILM, WATCHED, True, type="movie", name="Shawshank", at_ms=NOW - 1_000, now_ms=NOW
+        )
+        raw = stremio_item(FILM, "movie", "Shawshank", last=OLDER, offset=0, duration=MOVIE_LEN)
+        raw["state"]["timesWatched"] = 0
+        _, [item] = await StremioStateSync(env.svc).reconcile(user, [raw], NOW)
+        assert item["state"]["timesWatched"] == 1
+        assert item["state"]["timeOffset"] == 0
+        assert item["state"]["lastWatched"] == iso_from_ms(NOW)
+
+    async def test_a_film_unmarked_after_a_finish_stays_unwatched_in_stremio(self, env):
+        user = env_user(env)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=int(MOVIE_LEN * 0.95),
+            duration=MOVIE_LEN,
+            updated=NOW - 5_000,
+            name="Shawshank",
+        )
+        states_of(env).set(
+            user,
+            FILM,
+            WATCHED,
+            False,
+            type="movie",
+            name="Shawshank",
+            at_ms=NOW - 1_000,
+            now_ms=NOW,
+        )
+        raw = stremio_item(FILM, "movie", "Shawshank", last=OLDER, offset=0, duration=MOVIE_LEN)
+        raw["state"]["timesWatched"] = 1
+        _, [item] = await StremioStateSync(env.svc).reconcile(user, [raw], NOW)
+        assert item["state"]["timesWatched"] == 0
+
+
 class TestSwitchAndDebounce:
+    async def test_a_push_waiting_for_the_timer_is_dropped_when_the_switch_goes_off(self, env):
+        env.cfg.films.stremio.push_delay_s = 0.05
+        store = await connect(env, [])
+        user = env_user(env)
+        await env.client.put("/v1/films/stremio/sync", json={"enabled": True})
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=3 * MIN,
+            duration=MOVIE_LEN,
+            updated=NOW - 1_000,
+            name="Shawshank",
+        )
+        sync = StremioStateSync(env.svc)
+        sync.kick_progress(user)
+        sync.prefs.set_enabled(user, False)
+        await asyncio.sleep(0.2)
+        assert store.puts == []
+        assert env.svc.stremio_progress_push[user]["timer"] is None
+
+    async def test_an_undecryptable_stremio_key_does_not_fail_the_put(self, env, monkeypatch):
+        env.cfg.films.stremio.push_delay_s = 0.01
+        await connect(env, [])
+        await env.client.put("/v1/films/stremio/sync", json={"enabled": True})
+
+        def unreadable(user, name):
+            raise SecretsUnavailable("a secret was written with another master key")
+
+        monkeypatch.setattr(env.svc.secrets, "get", unreadable)
+        r = await env.client.put(
+            "/v1/films/progress", json={"items": [_item(position=3 * MIN, updated=NOW - 1_000)]}
+        )
+        assert r.status_code == 200 and r.json()["stored"] == 1
+        assert row_of(env, FILM)["position_ms"] == 3 * MIN
+
     async def test_the_switch_off_schedules_no_progress_push(self, env):
         await connect(env, [])
         sync = StremioStateSync(env.svc)

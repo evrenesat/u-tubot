@@ -43,6 +43,7 @@ from urllib.parse import urlsplit
 
 from .film_progress import MAX_CLOCK_SKEW_MS, Clean, FilmProgress, watched
 from .film_states import MOVIE, SERIES, WANT_TO_WATCH, WATCHED, FilmStates, parse_episode
+from .secretstore import SecretsUnavailable
 from .stremio import (
     IMDB_ID_RE,
     MIN_RESUME_MS,
@@ -385,7 +386,7 @@ class StremioStateSync:
 
             changed = self._apply_ops(item, title_id, ops, now_ms, result)
 
-            if row is not None:
+            if row is not None and not self._state_wins(ours, row):
                 self._apply_progress(item, row, now_ms, result)
                 result.progress_pushed += 1
                 changed = True
@@ -483,6 +484,15 @@ class StremioStateSync:
         return targets
 
     @staticmethod
+    def _state_wins(ours: dict[tuple[str, str, str], tuple[bool, int]], row: Any) -> bool:
+        """True when the watched state of the row's film or episode changed after the row: the state is newer, so
+        the position does not re-mark it nor overwrite its offset and lastWatched."""
+        video_id = "" if row["season"] is None else row["id"]
+        mine = ours.get((row["title_id"], video_id, WATCHED))
+
+        return mine is not None and mine[1] > row["updated_ms"]
+
+    @staticmethod
     def _apply_progress(item: dict, row: Any, now_ms: int, result: SyncResult) -> None:
         """Write one position into the library item: offset, duration, the playable id and its time.
 
@@ -571,10 +581,18 @@ class StremioStateSync:
 
     _timers: dict[str, asyncio.TimerHandle] = {}
 
+    def _switched_on(self, user: str) -> bool:
+        try:
+            return self.active(user)
+        except SecretsUnavailable as exc:
+            log.warning("stremio progress push skipped for %s: %s", user, exc)
+            return False
+
     def kick_progress(self, user: str) -> None:
         """A position arrived from a TV: push the progress to Stremio off the request path, at most once per
-        ``PROGRESS_PUSH_MIN_GAP_S`` per user. A push already waiting absorbs the later positions of the burst."""
-        if not self.active(user):
+        ``PROGRESS_PUSH_MIN_GAP_S`` per user. A push already waiting absorbs the later positions of the burst.
+        Never raises: a stored key that cannot be decrypted is logged and the position is still stored."""
+        if not self._switched_on(user):
             return
 
         pending = self.svc.stremio_progress_push
@@ -591,6 +609,8 @@ class StremioStateSync:
 
         def run() -> None:
             slot["timer"] = None
+            if not self._switched_on(user):
+                return
             slot["last"] = loop.time()
             task = loop.create_task(self._kicked(user))
             task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
