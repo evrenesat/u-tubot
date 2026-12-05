@@ -1,3 +1,10 @@
+## 2026-12-05 (UTB-905: progress conflicts round 3 on PR 557, in place; TV clock ahead)
+
+- Both TV resolve paths (automatic `dropPassedConflicts` and the dialog's `UtubotProgressConflictDialog.resolve`) set the base from the reply and take the reply row through `UtubotFilmsProgress.takeResolved`, unless the row changed after the request (snapshot compare). No TV-clock comparison: a TV clock ahead of the server no longer keeps the old row or reopens the conflict.
+- The automatic resolve's network failure is retried at the start of the next round.
+- Tests: the three clock-ahead scenarios, a round after the resolve parks nothing, the dialog's real `resolve`, a local change in flight, dialog triggers.
+- Server unchanged in this round.
+
 ## 2026-12-05 (UTB-885: progress conflicts review fixes on PR 557, in place)
 
 - `furthest` (`ProgressPrefs.resolve`) picks a watched side over any position (`_furthest_key`), and the incoming side of `_furthest` the same way: a finished mark (1 of 1) is not lost to a parked position.
