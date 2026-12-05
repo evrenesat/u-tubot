@@ -556,6 +556,7 @@ contract is built for both. Exceptions, each with its reason:
   view yet; its side is the parity matrix row `phone-screen` in `ai/BROWSER_EXTENSION_PLAN.md`.
   The phone's "Now on TV" strip (page only, no wire change): a player with a YouTube `video_id` shows its poster, a film with a frame shows the frame, other screens show a card with their name, nothing playing shows one line.
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
+- Phone updates: see "Phone updates" below (the phone is not the TV; `GET /app/phone.json` is its feed).
 - Update interval and development mode (offering the install at once when idle): TV only, the extension is updated by Firefox.
 - "What's new" after an app update: TV only (the extension's own version history is the add-on's). The two lists of `GET /v1/changelog`
   (app versions, backend deploys) are in the extension options page too; until the options page exists, that is row `whats-new` of the
@@ -2192,6 +2193,59 @@ columns nullable: a fresh override has no `from`, a reset has no `to`).
 
 Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
 `Referrer-Policy: no-referrer`; `/v1/*` answers are `Cache-Control: no-store`.
+
+## Phone updates (addendum, 2026-12-02, UTB-750)
+
+- Feed: `GET /app/phone.json`, public, no auth, `Cache-Control: no-cache`. Shape:
+  `{"package":"dev.utubot.phone","versionCode":11,"versionName":"0.3.8","file":"utubot-phone-0.3.8.apk","sha256":"<64 lower hex>","size":31316901}`.
+  The server validates it on every read: package equals `dev.utubot.phone`, `versionCode` an int > 0, `file` matches the APK name
+  pattern (no path), `sha256` 64 lower hex, `size` an int > 0. Anything else, or a missing file, answers `404 {"error":"not found"}`.
+- The APK is `GET /app/<file>` (same route as the other APKs). All phone builds are signed with the same key, so Android accepts
+  them as updates of each other.
+- The phone checks the feed through its paired server (the URL is `<server>/app/phone.json`; never logged with a query or token),
+  compares `versionCode` with its own, downloads the APK to `cacheDir/updates/`, checks size and sha256 against the feed before
+  use, and deletes older downloads. One download at a time: a process mutex plus a `download.lock` file in that folder; each download
+  writes its own uniquely named `.part` file.
+- Install: `PackageInstaller` session with `setRequireUserAction(USER_ACTION_REQUIRED)` on Android 12+, so the system installer prompt
+  always appears and the user confirms every install (no silent install; the manifest has no `UPDATE_PACKAGES_WITHOUT_USER_ACTION`).
+  The prompt is started from an Activity, never from a broadcast receiver. Without "install unknown apps" for the app
+  the Settings row says "Allow installs from this app" and opens that system page. The main screen asks, once per newer version and
+  in this order, "Update notifications" (only when notifications are not allowed; "Allow" requests POST_NOTIFICATIONS) and "Install
+  updates" (only when installs are not allowed; "Allow" opens the system page). "Not now" and "Allow" both record the answer for that version
+  (`UpdateHub.answerPrompt`); the question is never marked asked before it is shown (state flow `UpdateHub.prompt`). Notifications are skipped
+  when the app may not post them; the banner and the Settings row still show the update. The notification question is asked once, ever;
+  "Allow" then opens the app's notification page where the system prompt cannot appear (before Android 13, or after the first request on 13+,
+  `notificationAction`). Install without the install permission opens the install question even when it was answered before, and the install
+  continues when the app is resumed with the permission (`pending_install`).
+- Banner: while a newer version is known than the installed `versionCode` the main screen shows its state with an "Install" button
+  (`bannerText`): "Update X available", "Update X ready (tap Install)", "Downloading update X, n%", "Installing update X", "Confirm update X to
+  install it", or "Update X: <reason>" after a failure. It is hidden during a voice turn (Recording, Draft, Transcribing, Asking, Speaking)
+  and comes back after it. "Install" runs the same pass as Settings' "Install" (mobile-data question first when it applies).
+- Status is saved (`UpdateHub.attach(context)`, `UpdateStatusStore.kt`): the stable state (Idle, UpToDate, Available, Ready, Failed with its reason),
+  the latest feed and the last check time are kept in `utubot_update` preferences. Transient states (Checking, Downloading, Installing,
+  AwaitingConfirm) are not saved. Every process that records a result (the app, the worker, the install receiver) attaches first. A restart
+  computes the state from the feed against the installed version (`restoredState`): a feed not newer than installed is UpToDate (a restart
+  after an install); a newer one is Available unless the saved state is Ready or Failed (kept with its reason).
+- Settings state text: "Update X available (tap Install to install it)"; "Update X ready (tap Install)"; "waiting for your confirmation" when the
+  install prompt waits for the user; a failed check with no network says "No connection" (`failureText`, and `Check now` while offline sets it at
+  once without a pass). The Settings "Install" button shows while a newer version is known, whatever the state.
+- Results (success, failure text, signature mismatch) show in the Settings row and the banner, never spoken; the install receiver saves the
+  result in its own process (`UpdateHub.attach`), so a success is not offered again after the package is replaced. The notification tap runs
+  only for a new intent: not on a restored Activity (`savedInstanceState`), not from history, and once per intent (`UPDATE_INSTALL_CONSUMED_EXTRA`).
+- Schedule: periodic check every 6 h (WorkManager, connected network) plus one check 60 s after app start; "Check now" runs it at once and,
+  when a newer build is found, downloads it and opens the installer prompt (a manual install: it ignores the 30 s background rule, but never a
+  voice turn). Network use per path: the feed check (a few hundred bytes) runs on any network, mobile data included, and "Check now" never asks
+  before it. Only the APK download obeys "Only on Wi-Fi" (`downloadAllowed`): a scheduled pass that must wait queues a one-time pass that
+  requires an unmetered network (`scheduleOnUnmetered`); "Check now" and Install (banner, Settings, notification tap) ask once ("Download over
+  mobile data?") when no unmetered network is up and no verified APK is cached (`needsMobileConfirm`). "Not now" still runs the check
+  (without the download), and an install of a cached APK never asks. A download already cached and verified is not downloaded again, and a
+  second caller waiting for the lock reuses it.
+- Settings: "Update automatically" (default on), "Only on Wi-Fi" (default on). Automatic: download in the background; install only when
+  the voice loop is idle (no recording, transcribing, asking, speaking or capturing), retry in 10 minutes otherwise, and never before the
+  app has been in the background for 30 s (the time since the app last left the foreground, stored in `utubot_update` preferences, so a
+  restarted process keeps counting; a manual install ignores the 30 s). Manual: one notification "Update X available" (channel `updates`, low importance, once per
+  version); its tap downloads and installs. The tap follows "Only on Wi-Fi" as Install does: it asks "Download over mobile data?" once, never silently.
+- Parity: not applicable (phone only).
 
 ## Phone microphone (addendum, UTB-773)
 
