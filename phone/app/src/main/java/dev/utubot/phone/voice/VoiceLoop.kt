@@ -125,6 +125,7 @@ class VoiceLoop(
     private val log: (String) -> Unit = {},
     private val isPaused: () -> Boolean = { false },
     private val pausedText: () -> String = { DEFAULT_PAUSED_TEXT },
+    private val onRefused: () -> Unit = {},
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -379,10 +380,12 @@ class VoiceLoop(
 
     private fun beginPrompt() {
         if (paused || isPaused()) {
+            val fromTap = pendingWake == null
             pendingWake = null
             promptAfterStop = false
             onError(pausedText())
             if (status.value.state == VoiceState.Speaking && !appPlaying) set(VoiceState.Idle)
+            if (fromTap) onRefused()
             return
         }
         job?.cancel()

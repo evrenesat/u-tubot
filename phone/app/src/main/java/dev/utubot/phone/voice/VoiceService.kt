@@ -72,6 +72,26 @@ class VoiceService : Service() {
         close = { release() },
         onState = { state, reason -> VoiceHub.listenChanged(state, reason) },
     )
+    private val idle = ServiceIdle(
+        scope = scope,
+        pauses = VoiceHub.pausesHeld,
+        inputs = {
+            IdleInputs(
+                captureRunning = captureRunning(),
+                wakeEnabled = settings.wakeWordEnabled,
+                stopWhenIdle = stopWhenIdle,
+                reopenWhenIdle = reopenWhenIdle,
+                silenced = VoiceHub.silenced(),
+            )
+        },
+        act = { action ->
+            when (action) {
+                IdleAction.Stay -> Unit
+                IdleAction.Shutdown -> shutdown()
+                IdleAction.Reopen -> reopen()
+            }
+        },
+    )
 
     override fun onCreate() {
         super.onCreate()
@@ -86,10 +106,12 @@ class VoiceService : Service() {
             ACTION_WAKE_OFF -> if (captureRunning()) stopWhenIdle = true else shutdown()
             ACTION_PAUSE_USER -> pauseForUser()
             ACTION_TAP -> {
+                idle.tapStarted()
                 begin("tap")
                 scope.launch {
                     starting?.join()
                     loop?.tap()
+                    idle.tapDelivered()
                 }
             }
             else -> begin("app")
@@ -233,6 +255,7 @@ class VoiceService : Service() {
             log = { Log.i(LOG_TAG, it) },
             isPaused = { VoiceHub.paused.value },
             pausedText = { VoiceHub.pausedText() },
+            onRefused = { idle.tapRefused() },
         )
         loop = voice
         VoiceHub.loop = voice
@@ -245,17 +268,10 @@ class VoiceService : Service() {
                 val captureEnded = isCapture(previous) && !isCapture(status.state)
                 machine.loop(capturing = status.state == VoiceState.Recording, reason = status.state.name.lowercase())
                 previous = status.state
-                if (captureEnded) settleIdle()
+                if (captureEnded) idle.settle()
             }
         }
-        session {
-            var previous = VoiceHub.pausesHeld.value
-            VoiceHub.pausesHeld.collect { held ->
-                if (held == previous) return@collect
-                previous = held
-                settleIdle()
-            }
-        }
+        idle.attach(::session)
         session { voice.level.collect { VoiceHub.setLevel(it) } }
         val countStore = PrefsWakeCountStore(this).also { counts = it }
         session { keepCounts(voice, countStore) }
@@ -309,7 +325,7 @@ class VoiceService : Service() {
                 Log.i(LOG_TAG, "mic retry ok")
                 VoiceHub.silentChanged(false, "retry ok")
                 VoiceHub.fail(null)
-                scope.launch { settleIdle() }
+                scope.launch { idle.settle() }
             }
         }
     }
@@ -417,24 +433,6 @@ class VoiceService : Service() {
         while (true) {
             runCatching { reporter.flush() }.onFailure { Log.w(LOG_TAG, "Wake report not sent: ${it.message}") }
             delay(REPORT_INTERVAL_MS)
-        }
-    }
-
-    /** Decides by [idleAction] whether the service stays up, shuts down or reopens the wake word, now that no capture runs. */
-    private fun settleIdle() {
-        when (
-            idleAction(
-                captureRunning = captureRunning(),
-                wakeEnabled = settings.wakeWordEnabled,
-                stopWhenIdle = stopWhenIdle,
-                reopenWhenIdle = reopenWhenIdle,
-                silenced = VoiceHub.silenced(),
-                otherPauses = VoiceHub.pausesHeld.value - PAUSE_REASON_SILENT,
-            )
-        ) {
-            IdleAction.Stay -> Unit
-            IdleAction.Shutdown -> shutdown()
-            IdleAction.Reopen -> reopen()
         }
     }
 

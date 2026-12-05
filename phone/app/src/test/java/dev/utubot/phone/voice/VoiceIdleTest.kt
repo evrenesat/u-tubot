@@ -11,7 +11,8 @@ class VoiceIdleTest {
         reopen: Boolean = false,
         silenced: Boolean = false,
         otherPauses: Set<String> = emptySet(),
-    ) = idleAction(capturing, wake, stopWhenIdle, reopen, silenced, otherPauses)
+        tapPending: Boolean = false,
+    ) = idleAction(capturing, wake, stopWhenIdle, reopen, silenced, otherPauses, tapPending)
 
     @Test
     fun aRunningCaptureIsNeverInterrupted() {
@@ -28,11 +29,6 @@ class VoiceIdleTest {
         for (reason in listOf(PAUSE_REASON_USER, PAUSE_REASON_PAGE, PAUSE_REASON_OTHER_APP, PAUSE_REASON_COURTESY)) {
             assertEquals(reason, IdleAction.Shutdown, action(wake = false, otherPauses = setOf(reason)))
         }
-    }
-
-    @Test
-    fun aPauseThatEndsWithTheWakeWordOffShutsDown() {
-        assertEquals(IdleAction.Shutdown, action(wake = false))
     }
 
     @Test
@@ -56,6 +52,18 @@ class VoiceIdleTest {
         assertEquals(IdleAction.Reopen, action(reopen = true))
         assertEquals(IdleAction.Stay, action(reopen = true, otherPauses = setOf(PAUSE_REASON_PAGE)))
         assertEquals(IdleAction.Stay, action(reopen = true, silenced = true))
+    }
+
+    @Test
+    fun aPendingTapHoldsTheServiceUpWhateverPauses() {
+        assertEquals(IdleAction.Stay, action(wake = false, tapPending = true))
+        assertEquals(IdleAction.Stay, action(wake = false, otherPauses = setOf(PAUSE_REASON_OTHER_APP), tapPending = true))
+        assertEquals(IdleAction.Stay, action(wake = false, stopWhenIdle = true, tapPending = true))
+    }
+
+    @Test
+    fun aRefusedTapShutsDownOnceItIsNoLongerPending() {
+        assertEquals(IdleAction.Shutdown, action(wake = false, otherPauses = setOf(PAUSE_REASON_OTHER_APP), tapPending = false))
     }
 
     @Test
