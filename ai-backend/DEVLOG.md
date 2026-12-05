@@ -1,3 +1,8 @@
+## 2026-12-05 (UTB-885: progress conflicts review fixes on PR 557, in place)
+
+- `furthest` (`ProgressPrefs.resolve`) picks a watched side over any position (`_furthest_key`), and the incoming side of `_furthest` the same way: a finished mark (1 of 1) is not lost to a parked position.
+- Test: `test_furthest_keeps_a_watched_mark_over_a_larger_parked_position` in `test_film_progress_resolve.py`.
+
 ## 2026-12-05 (UTB-837: progress conflicts resolve by sequence, not by clock; replaces 542)
 
 - Fix (blocking review of 542): `film_progress.resolve` decides "a row written after the parking" by sequence (`current.seq != theirs.seq`, the parked snapshot's seq), not by `updated_ms` against `created_ms`. A fast TV clock no longer keeps its row over a parked `mine`; a slow TV's row saved after the parking is no longer overwritten.

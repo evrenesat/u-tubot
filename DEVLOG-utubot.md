@@ -1,3 +1,10 @@
+## 2026-12-05 (UTB-885: progress conflicts review fixes on PR 557, in place)
+
+- A write that passes a parked pair resolves `furthest` even when the server parks it again; the old `parkedAgain` exclusion left the conflict open and the server behind (cases: this TV 12 / other 41 and 41 then 70; this TV 41 / other 12; a skip to 45 before the first send).
+- A watched mark wins in `furthest` on the TV and the server; a conflicted title with a mark no longer resumes at the parked position.
+- Tests: the passed-pair test starts from a real parked state; the resolve round parses the real `{"ok","seq","item"}` reply through `UtubotClient`; dialog triggers (films browse, after a sync round, never in playback or background) are tested through `UtubotProgressConflictDialog.nextToShow`.
+- Not run on a device.
+
 ## 2026-12-05 (UTB-845: progress conflicts TV fixes on PR 546, replaces 546)
 
 - Resolve reads the row from `item` of the server's `{"ok","seq","item"}` (it always failed before with "not readable"). A client test answers the real shape.
