@@ -71,8 +71,8 @@ fun SettingsScreen(
     onSave: (VoiceSettings) -> Unit,
     onForget: () -> Unit,
     onBack: () -> Unit,
-    onCheckUpdates: (wifiOnly: Boolean, mobileOk: Boolean) -> Unit = { _, _ -> },
-    onInstallUpdate: (wifiOnly: Boolean, mobileOk: Boolean) -> Unit = { _, _ -> },
+    onCheckUpdates: (mobileOk: Boolean) -> Unit = {},
+    onInstallUpdate: (mobileOk: Boolean) -> Unit = {},
     onUnmeteredNow: () -> Boolean = { true },
 ) {
     val context = LocalContext.current

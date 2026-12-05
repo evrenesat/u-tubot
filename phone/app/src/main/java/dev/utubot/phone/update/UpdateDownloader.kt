@@ -16,7 +16,9 @@ import java.security.MessageDigest
  * One download at a time: a process-wide mutex plus a lock file in [dir], so the periodic, first and manual checks queue.
  */
 class UpdateDownloader(private val http: OkHttpClient) {
+    /** Downloads [feed] unless a verified copy is already in [dir]; a caller that queued behind another download reuses its file. */
     fun download(server: HttpUrl, feed: UpdateFeed, dir: File, onPercent: (Int) -> Unit): File = withDownloadLock(dir) {
+        cached(dir, feed)?.let { return@withDownloadLock it }
         dir.mkdirs()
         val part = File(dir, "${feed.file}.${UUID.randomUUID()}.part")
         val target = File(dir, feed.file)

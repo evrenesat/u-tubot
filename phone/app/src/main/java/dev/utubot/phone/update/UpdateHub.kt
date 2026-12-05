@@ -1,7 +1,9 @@
 package dev.utubot.phone.update
 
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,6 +18,7 @@ sealed interface UpdateState {
     data class Downloading(val percent: Int) : UpdateState
     data object Ready : UpdateState
     data object Installing : UpdateState
+    data object AwaitingConfirm : UpdateState
     data class Failed(val reason: String) : UpdateState
 }
 
@@ -25,10 +28,33 @@ data class UpdateStatus(
     val state: UpdateState = UpdateState.Idle,
 )
 
-/** What the update code publishes for the Settings row; the background work and the screen share it. */
+/** The questions the main screen asks once per newer version. */
+enum class UpdatePrompt { Notifications, InstallPermission }
+
+/** What the update code publishes for the Settings row and the main-screen banner; the background work and the screen share it. */
 object UpdateHub {
     private val statusFlow = MutableStateFlow(UpdateStatus())
     val status: StateFlow<UpdateStatus> = statusFlow.asStateFlow()
+    private var store: SharedPreferences? = null
+
+    /** Restores the last saved status from [prefs] (once per process) and saves every stable change there after that. */
+    @Synchronized
+    fun attach(prefs: SharedPreferences) {
+        if (store != null) return
+        store = prefs
+        statusFlow.value = statusFromEntries(prefs.all.mapValues { it.value as? String })
+    }
+
+    @Synchronized
+    fun update(transform: (UpdateStatus) -> UpdateStatus) {
+        statusFlow.update(transform)
+        val prefs = store ?: return
+        val previous = prefs.all.mapValues { it.value as? String }
+        val entries = statusEntries(statusFlow.value, previous)
+        val editor = prefs.edit()
+        entries.forEach { (key, value) -> if (value == null) editor.remove(key) else editor.putString(key, value) }
+        editor.apply()
+    }
 
     private val confirmFlow = MutableStateFlow<Intent?>(null)
 
@@ -41,27 +67,36 @@ object UpdateHub {
         confirmFlow.value = intent
     }
 
-    private val permissionFlow = MutableStateFlow(false)
+    private val promptFlow = MutableStateFlow<UpdatePrompt?>(null)
 
-    /** True while the Settings dialog asks to allow installs from this app; closing it sets this back to false at once. */
-    val permissionAsk: StateFlow<Boolean> = permissionFlow.asStateFlow()
+    /** The one question the main screen shows now (null for none); it stays until [answerPrompt] records the answer. */
+    val prompt: StateFlow<UpdatePrompt?> = promptFlow.asStateFlow()
 
-    fun showPermissionAsk() {
-        permissionFlow.value = true
+    fun showPrompt(prompt: UpdatePrompt) {
+        promptFlow.value = prompt
     }
 
-    fun dismissPermissionAsk() {
-        permissionFlow.value = false
+    /** Records that the question was answered for this version, so it is not asked again, then closes it. */
+    fun answerPrompt(prefs: SharedPreferences, latest: UpdateFeed?) {
+        val which = promptFlow.value
+        if (which != null && latest != null) {
+            prefs.edit().putInt(askedKey(which), latest.versionCode).apply()
+        }
+        promptFlow.value = null
     }
 
-    /** Asks once per update version (in automatic mode too), the first time a newer build is ready and installs are not allowed. */
-    fun offerPermission(prefs: SharedPreferences, feed: UpdateFeed) {
-        if (!shouldAskPermission(prefs.getInt(PERMISSION_ASKED_CODE, 0), feed)) return
-        prefs.edit().putInt(PERMISSION_ASKED_CODE, feed.versionCode).apply()
-        showPermissionAsk()
+    /**
+     * Opens the one question due for [feed] on the main screen: notifications first (when not allowed), then the install permission
+     * (when installs are not allowed). Each is due once per newer version and is recorded only by [answerPrompt].
+     */
+    fun offerQuestions(context: Context, prefs: SharedPreferences, feed: UpdateFeed) {
+        if (promptFlow.value != null) return
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled() && shouldAskNotifications(askedCode(prefs, UpdatePrompt.Notifications), feed)) {
+            showPrompt(UpdatePrompt.Notifications)
+        } else if (!context.packageManager.canRequestPackageInstalls() && shouldAskPermission(askedCode(prefs, UpdatePrompt.InstallPermission), feed)) {
+            showPrompt(UpdatePrompt.InstallPermission)
+        }
     }
-
-    fun update(transform: (UpdateStatus) -> UpdateStatus) = statusFlow.update(transform)
 
     /** Time in the background is measured from the last time the app left the foreground, persisted so a restarted process still knows it. */
     fun backgrounded(prefs: SharedPreferences, now: Long) {
@@ -75,6 +110,14 @@ object UpdateHub {
     fun backgroundMs(prefs: SharedPreferences, now: Long): Long =
         backgroundElapsedMs(prefs.getLong(LAST_BACKGROUND_MS, NOT_IN_BACKGROUND), now)
 
+    fun askedCode(prefs: SharedPreferences, prompt: UpdatePrompt): Int = prefs.getInt(askedKey(prompt), 0)
+
+    private fun askedKey(prompt: UpdatePrompt): String = when (prompt) {
+        UpdatePrompt.Notifications -> NOTIFICATIONS_ASKED_CODE
+        UpdatePrompt.InstallPermission -> PERMISSION_ASKED_CODE
+    }
+
     private const val LAST_BACKGROUND_MS = "last_background_ms"
     private const val PERMISSION_ASKED_CODE = "permission_asked_code"
+    private const val NOTIFICATIONS_ASKED_CODE = "notifications_asked_code"
 }

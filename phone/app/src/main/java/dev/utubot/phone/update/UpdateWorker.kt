@@ -10,22 +10,24 @@ import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceSettingsStore
 import kotlinx.coroutines.flow.first
 import okhttp3.OkHttpClient
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** One update pass: check the feed, download the newer build, then install it or leave it for the user. */
 class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val now = System.currentTimeMillis()
+        UpdateHub.attach(applicationContext.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE))
         val pairing = PairingStore(applicationContext).pairing.first() ?: return Result.success()
         val settings = VoiceSettingsStore(applicationContext).settings.first()
         val manual = inputData.getString(MODE_KEY) == MODE_INSTALL_NOW
+        val path = UpdatePath.fromKey(inputData.getString(PATH_KEY))
+        val mobileOk = inputData.getBoolean(MOBILE_OK_KEY, false)
         val server = UtubotApi.parseBaseUrl(pairing.server) ?: return Result.success()
         if (!mayInstallNow(VoiceHub.status.value.state)) {
             if (manual) {
                 UpdateHub.update { it.copy(state = UpdateState.Failed("a voice turn is running; try again when it ends")) }
             } else {
-                UpdateScheduler.retryInstall(applicationContext, settings.wifiOnly)
+                UpdateScheduler.retryInstall(applicationContext)
             }
             return Result.success()
         }
@@ -37,7 +39,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val feed = try {
             UpdateChecker(http).fetch(server)
         } catch (e: Exception) {
-            UpdateHub.update { it.copy(state = UpdateState.Failed(reason(e)), lastCheckMs = now) }
+            fail(e, now)
             return Result.success()
         }
         UpdateHub.update { it.copy(latest = feed, lastCheckMs = now) }
@@ -45,31 +47,36 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             UpdateHub.update { it.copy(state = UpdateState.UpToDate) }
             return Result.success()
         }
+        val prefs = applicationContext.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
+        UpdateHub.offerQuestions(applicationContext, prefs, feed)
+        val unmetered = UpdateScheduler.onUnmetered(applicationContext)
         val dir = UpdateInstallReceiver.updatesDir(applicationContext)
         val downloader = UpdateDownloader(http)
-        val apk = downloader.cached(dir, feed) ?: try {
+        val cached = downloader.cached(dir, feed)
+        if (cached == null && !downloadAllowed(path, settings.wifiOnly, mobileOk, unmetered)) {
+            UpdateHub.update { it.copy(state = UpdateState.Available) }
+            if (!settings.autoUpdate && !manual) UpdateNotifier.announce(applicationContext, feed)
+            return Result.success()
+        }
+        val apk = cached ?: try {
             UpdateHub.update { it.copy(state = UpdateState.Downloading(0)) }
             downloader.download(server, feed, dir) { percent ->
                 UpdateHub.update { it.copy(state = UpdateState.Downloading(percent)) }
             }
         } catch (e: Exception) {
             UpdateDownloader.clear(dir)
-            UpdateHub.update { it.copy(state = UpdateState.Failed(reason(e))) }
+            fail(e, now)
             return Result.success()
-        }
-        if (!applicationContext.packageManager.canRequestPackageInstalls()) {
-            UpdateHub.offerPermission(applicationContext.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE), feed)
         }
         if (!settings.autoUpdate && !manual) {
             UpdateNotifier.announce(applicationContext, feed)
             UpdateHub.update { it.copy(state = UpdateState.Available) }
             return Result.success()
         }
-        val prefs = applicationContext.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
         val safe = installAllowed(VoiceHub.status.value.state, manual, UpdateHub.backgroundMs(prefs, System.currentTimeMillis()))
         if (!safe) {
             UpdateHub.update { it.copy(state = UpdateState.Ready) }
-            UpdateScheduler.retryInstall(applicationContext, settings.wifiOnly)
+            UpdateScheduler.retryInstall(applicationContext)
             return Result.success()
         }
         if (!applicationContext.packageManager.canRequestPackageInstalls()) {
@@ -86,6 +93,11 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             UpdateHub.update { it.copy(state = UpdateState.Failed(reason(e))) }
             Result.success()
         }
+    }
+
+    private fun fail(e: Exception, now: Long) {
+        val online = UpdateScheduler.online(applicationContext)
+        UpdateHub.update { it.copy(state = UpdateState.Failed(failureText(reason(e), online)), lastCheckMs = now) }
     }
 
     private fun reason(e: Exception): String =

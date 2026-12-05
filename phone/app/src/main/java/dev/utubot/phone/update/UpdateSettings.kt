@@ -40,13 +40,12 @@ import java.util.Date
 fun UpdateSettingsBlock(
     settings: VoiceSettings,
     onSave: (VoiceSettings) -> Unit,
-    onCheckNow: (wifiOnly: Boolean, mobileOk: Boolean) -> Unit,
-    onInstallNow: (wifiOnly: Boolean, mobileOk: Boolean) -> Unit,
+    onCheckNow: (mobileOk: Boolean) -> Unit,
+    onInstallNow: (mobileOk: Boolean) -> Unit,
     onUnmeteredNow: () -> Boolean,
 ) {
     val context = LocalContext.current
     val status by UpdateHub.status.collectAsState()
-    val permissionAsk by UpdateHub.permissionAsk.collectAsState()
     var allowed by remember { mutableStateOf(context.packageManager.canRequestPackageInstalls()) }
     var mobileAsk by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -61,7 +60,7 @@ fun UpdateSettingsBlock(
     Text("Installed: ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyLarge)
     Text("Latest known: ${status.latest?.let { "${it.versionName} (code ${it.versionCode})" } ?: "not checked yet"}", style = MaterialTheme.typography.bodyLarge)
     Text("Last check: ${lastCheckText(status.lastCheckMs)}", style = MaterialTheme.typography.bodyLarge)
-    Text("State: ${stateText(status.state)}", style = MaterialTheme.typography.bodyLarge)
+    Text("State: ${stateText(status.state, status.latest)}", style = MaterialTheme.typography.bodyLarge)
     ToggleLine("Update automatically", settings.autoUpdate) { onSave(settings.copy(autoUpdate = it)) }
     ToggleLine("Only on Wi-Fi", settings.wifiOnly) { onSave(settings.copy(wifiOnly = it)) }
     if (!allowed) {
@@ -70,28 +69,14 @@ fun UpdateSettingsBlock(
             Text("Allow installs from this app")
         }
     }
-    if (permissionAsk && !allowed) {
-        AlertDialog(
-            onDismissRequest = { UpdateHub.dismissPermissionAsk() },
-            title = { Text("Install updates") },
-            text = { Text("Allow u·tubot to install its own updates? You still confirm every install.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    UpdateHub.dismissPermissionAsk()
-                    openInstallSettings(context)
-                }) { Text("Allow") }
-            },
-            dismissButton = { TextButton(onClick = { UpdateHub.dismissPermissionAsk() }) { Text("Not now") } },
-        )
-    }
-    if (!settings.autoUpdate && status.state == UpdateState.Available) {
+    if (status.state == UpdateState.Available || status.state == UpdateState.Ready) {
         OutlinedButton(
-            onClick = { askOrRun(settings.wifiOnly, onUnmeteredNow, { mobileAsk = it }) { onInstallNow(settings.wifiOnly, it) } },
+            onClick = { askOrRun(settings.wifiOnly, onUnmeteredNow, { mobileAsk = it }, onInstallNow) },
             modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) { Text("Download and install") }
+        ) { Text("Install") }
     }
     OutlinedButton(
-        onClick = { askOrRun(settings.wifiOnly, onUnmeteredNow, { mobileAsk = it }) { onCheckNow(settings.wifiOnly, it) } },
+        onClick = { askOrRun(settings.wifiOnly, onUnmeteredNow, { mobileAsk = it }, onCheckNow) },
         modifier = Modifier.fillMaxWidth().height(52.dp),
     ) { Text("Check now") }
     Spacer(Modifier.height(4.dp))
@@ -131,13 +116,14 @@ private fun ToggleLine(label: String, value: Boolean, onChange: (Boolean) -> Uni
 internal fun lastCheckText(ms: Long): String =
     if (ms == 0L) "never" else SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(Date(ms))
 
-internal fun stateText(state: UpdateState): String = when (state) {
+internal fun stateText(state: UpdateState, latest: UpdateFeed?): String = when (state) {
     UpdateState.Idle -> "waiting for the first check"
     UpdateState.Checking -> "checking"
     UpdateState.UpToDate -> "up to date"
-    UpdateState.Available -> "update available (tap the notification or Check now to install)"
+    UpdateState.Available -> "Update ${latest?.versionName.orEmpty()} available (tap Install to install it)"
     is UpdateState.Downloading -> "downloading ${state.percent}%"
-    UpdateState.Ready -> "ready, installs when the voice is idle"
+    UpdateState.Ready -> "ready, installs when the voice is idle and the app has been in the background for 30 s"
     UpdateState.Installing -> "installing"
+    UpdateState.AwaitingConfirm -> "waiting for your confirmation"
     is UpdateState.Failed -> "failed: ${state.reason}"
 }

@@ -43,9 +43,20 @@ import androidx.compose.runtime.setValue
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import dev.utubot.phone.update.UPDATE_INSTALL_CONSUMED_EXTRA
 import dev.utubot.phone.update.UPDATE_INSTALL_EXTRA
 import dev.utubot.phone.update.UpdateHub
+import dev.utubot.phone.update.UpdatePrompt
 import dev.utubot.phone.update.UpdateScheduler
+import dev.utubot.phone.update.bannerText
 import dev.utubot.phone.update.mayInstallNow
 import dev.utubot.phone.voice.VoiceStatus
 
@@ -71,12 +82,62 @@ class MainActivity : AppCompatActivity() {
         onUpdateTap(intent)
     }
 
-    /** The "update available" notification's tap: download now and show the installer prompt from here. */
+    /** The "update available" notification's tap: download now and show the installer prompt from here; the extra is taken once. */
     private fun onUpdateTap(intent: Intent?) {
-        if (intent?.getBooleanExtra(UPDATE_INSTALL_EXTRA, false) == true) {
-            ViewModelProvider(this)[PhoneViewModel::class.java].updateTapped(UpdateScheduler.onUnmetered(this))
+        if (intent?.getBooleanExtra(UPDATE_INSTALL_EXTRA, false) != true) return
+        if (intent.getBooleanExtra(UPDATE_INSTALL_CONSUMED_EXTRA, false)) return
+        intent.putExtra(UPDATE_INSTALL_CONSUMED_EXTRA, true)
+        ViewModelProvider(this)[PhoneViewModel::class.java].updateTapped(UpdateScheduler.onUnmetered(this))
+    }
+}
+
+/** The main-screen strip for a waiting update; hidden during a voice turn (see [bannerText]). */
+@Composable
+private fun UpdateBanner(text: String, onInstall: () -> Unit, modifier: Modifier) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 12.dp, top = 4.dp, end = 4.dp, bottom = 4.dp),
+        ) {
+            Text(text, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            TextButton(onClick = onInstall) { Text("Install") }
         }
     }
+}
+
+/** The one question about updates, shown once per version; "Not now" and "Allow" both record the answer. */
+@Composable
+private fun UpdatePromptDialog(which: UpdatePrompt, onAllow: () -> Unit, onNotNow: () -> Unit) {
+    val (title, text, allow) = when (which) {
+        UpdatePrompt.Notifications -> Triple(
+            "Update notifications",
+            "Allow u·tubot to show a notification when an update is ready? Without it, the banner on this screen is the only sign.",
+            "Allow",
+        )
+        UpdatePrompt.InstallPermission -> Triple(
+            "Install updates",
+            "Allow u·tubot to install its own updates? You still confirm every install.",
+            "Allow",
+        )
+    }
+    AlertDialog(
+        onDismissRequest = onNotNow,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = { TextButton(onClick = onAllow) { Text(allow) } },
+        dismissButton = { TextButton(onClick = onNotNow) { Text("Not now") } },
+    )
+}
+
+private fun Context.openInstallSettings() {
+    startActivity(
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
 }
 
 /** Shows the installer's confirm screen only while the app is resumed and no voice turn is running; otherwise it waits for the notification. */
@@ -102,6 +163,10 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
     LaunchedEffect(askMic) {
         if (askMic) micPermission.launch(Manifest.permission.RECORD_AUDIO)
     }
+    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val updatePrompt by vm.updatePrompt.collectAsState()
+    val updateStatus by UpdateHub.status.collectAsState()
+    val banner = bannerText(updateStatus.state, updateStatus.latest, voice.state)
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(confirm, voice.state) {
@@ -151,6 +216,24 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                 onMic = vm::micTap,
                 onSettings = { showSettings = true },
             )
+            if (banner != null) {
+                UpdateBanner(
+                    text = banner,
+                    onInstall = { vm.bannerInstall(UpdateScheduler.onUnmetered(context)) },
+                    modifier = Modifier.align(Alignment.TopCenter).padding(start = 8.dp, top = 56.dp, end = 8.dp),
+                )
+            }
+            updatePrompt?.let { which ->
+                UpdatePromptDialog(
+                    which = which,
+                    onAllow = {
+                        vm.answerUpdatePrompt()
+                        if (which == UpdatePrompt.Notifications) notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        else context.openInstallSettings()
+                    },
+                    onNotNow = vm::answerUpdatePrompt,
+                )
+            }
             tapAsk?.let {
                 AlertDialog(
                     onDismissRequest = { vm.tapMobileAnswer(false) },

@@ -1,7 +1,6 @@
 package dev.utubot.phone.update
 
 import android.content.pm.PackageInstaller
-import androidx.work.NetworkType
 import dev.utubot.phone.voice.VoiceState
 
 const val CHECK_INTERVAL_HOURS = 6L
@@ -37,22 +36,57 @@ fun backgroundElapsedMs(lastBackgroundMs: Long, now: Long): Long =
 /** One notification per version: a feed newer than the last version notified is announced, the same one never again. */
 fun shouldNotify(notifiedCode: Int, feed: UpdateFeed): Boolean = feed.versionCode > notifiedCode
 
-/** The install-permission dialog is shown once for each newer version. */
+/** The install-permission question is asked once for each newer version. */
 fun shouldAskPermission(askedCode: Int, feed: UpdateFeed): Boolean = feed.versionCode > askedCode
 
-fun networkFor(wifiOnly: Boolean): NetworkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+/** The notification question is asked once for each newer version, only while notifications are not allowed. */
+fun shouldAskNotifications(askedCode: Int, feed: UpdateFeed): Boolean = feed.versionCode > askedCode
+
+/** What started an update pass: the schedule, the Settings "Check now" or a notification tap (or the banner's Install). */
+enum class UpdatePath(val key: String) {
+    Scheduled("scheduled"),
+    CheckNow("check_now"),
+    Tap("tap");
+
+    companion object {
+        fun fromKey(key: String?): UpdatePath = entries.firstOrNull { it.key == key } ?: Scheduled
+    }
+}
+
+/**
+ * Whether the APK download may start now. A feed check never waits for Wi-Fi; only the download does. With "Only on Wi-Fi"
+ * on, it needs an unmetered network, or the user's yes for this one manual check (never for a scheduled pass).
+ */
+fun downloadAllowed(path: UpdatePath, wifiOnly: Boolean, mobileOk: Boolean, unmeteredNow: Boolean): Boolean =
+    !wifiOnly || unmeteredNow || (path != UpdatePath.Scheduled && mobileOk)
 
 /** "Check now" asks once before a download over mobile data: only when Wi-Fi only is on and no unmetered network is up. */
 fun needsMobileConfirm(wifiOnly: Boolean, unmeteredNow: Boolean): Boolean = wifiOnly && !unmeteredNow
 
+/** The Settings and log text of a failed check or download: with no connection it says so, not the socket error. */
+fun failureText(reason: String, online: Boolean): String = if (online) reason else NO_CONNECTION_TEXT
+
+const val NO_CONNECTION_TEXT = "No connection"
+
+/** The main-screen banner text, or null while the banner stays hidden (no update waiting, or a voice turn is running). */
+fun bannerText(state: UpdateState, latest: UpdateFeed?, voice: VoiceState): String? {
+    if (loopBusy(voice)) return null
+    val name = latest?.versionName ?: return null
+    return when (state) {
+        UpdateState.Available -> "Update $name available"
+        UpdateState.Ready -> "Update $name ready"
+        else -> null
+    }
+}
+
 /** What the notification tap does: ask first when a download over mobile data needs the user's word, else run with the setting. */
 sealed interface TapAction {
     data object Ask : TapAction
-    data class Run(val wifiOnly: Boolean) : TapAction
+    data object Run : TapAction
 }
 
 fun tapAction(wifiOnly: Boolean, unmeteredNow: Boolean): TapAction =
-    if (needsMobileConfirm(wifiOnly, unmeteredNow)) TapAction.Ask else TapAction.Run(wifiOnly)
+    if (needsMobileConfirm(wifiOnly, unmeteredNow)) TapAction.Ask else TapAction.Run
 
 /** Every install asks the user through the system prompt; an update never goes through without a confirm. */
 fun sessionUserAction(): Int = PackageInstaller.SessionParams.USER_ACTION_REQUIRED

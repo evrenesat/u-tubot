@@ -15,10 +15,15 @@ import dev.utubot.phone.qr.readQrFromImage
 import dev.utubot.phone.state.PhoneModel
 import dev.utubot.phone.state.PhoneUi
 import dev.utubot.phone.state.errorLine
-import dev.utubot.phone.update.UPDATE_PREFS
 import dev.utubot.phone.update.TapAction
+import dev.utubot.phone.update.UPDATE_PREFS
+import dev.utubot.phone.update.NO_CONNECTION_TEXT
 import dev.utubot.phone.update.UpdateHub
+import dev.utubot.phone.update.UpdatePath
+import dev.utubot.phone.update.UpdatePrompt
+import dev.utubot.phone.update.UpdateState
 import dev.utubot.phone.update.UpdateScheduler
+import dev.utubot.phone.update.needsMobileConfirm
 import dev.utubot.phone.update.tapAction
 import dev.utubot.phone.voice.ListeningController
 import dev.utubot.phone.voice.ServiceVoiceControl
@@ -71,10 +76,10 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             model.setAsks(askStore.asks.first())
             model.ui.map { it.asks }.distinctUntilChanged().collect { askStore.save(it) }
         }
+        UpdateHub.attach(updatePrefs())
         viewModelScope.launch {
-            val wifi = voiceStore.settings.first().wifiOnly
-            UpdateScheduler.schedulePeriodic(getApplication(), wifi)
-            UpdateScheduler.scheduleFirstCheck(getApplication(), wifi)
+            UpdateScheduler.schedulePeriodic(getApplication())
+            UpdateScheduler.scheduleFirstCheck(getApplication())
         }
         viewModelScope.launch {
             val saved = pairingStore.pairing.first()
@@ -155,8 +160,8 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             val before = voiceStore.settings.first().wakeWordEnabled
             voiceStore.save(value)
             if (value.wakeWordEnabled != before) toggleListening(value.wakeWordEnabled)
-            UpdateScheduler.schedulePeriodic(getApplication(), value.wifiOnly)
-            UpdateScheduler.scheduleFirstCheck(getApplication(), value.wifiOnly)
+            UpdateScheduler.schedulePeriodic(getApplication())
+            UpdateScheduler.scheduleFirstCheck(getApplication())
         }
     }
 
@@ -173,12 +178,20 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** "Check now": with "Only on Wi-Fi" on and no unmetered network, the Settings dialog asks first; [mobileOk] is that answer. */
-    fun checkUpdates(wifiOnly: Boolean, mobileOk: Boolean = false) =
-        UpdateScheduler.checkNow(getApplication(), installNow = true, wifiOnly = wifiOnly && !mobileOk)
+    /** "Check now": the feed is checked at once; with "Only on Wi-Fi" on, the Settings dialog asks first and [mobileOk] is that answer. */
+    fun checkUpdates(mobileOk: Boolean = false) = runUpdatePass(installNow = true, mobileOk)
 
-    fun installUpdate(wifiOnly: Boolean, mobileOk: Boolean = false) =
-        UpdateScheduler.checkNow(getApplication(), installNow = true, wifiOnly = wifiOnly && !mobileOk)
+    /** "Install" in Settings or on the banner: the same pass, which downloads and opens the installer prompt. */
+    fun installUpdate(mobileOk: Boolean = false) = runUpdatePass(installNow = true, mobileOk)
+
+    /** Offline runs fail at once with "No connection"; a queued pass would otherwise wait for a network without a word. */
+    private fun runUpdatePass(installNow: Boolean, mobileOk: Boolean) {
+        if (!UpdateScheduler.online(getApplication())) {
+            UpdateHub.update { it.copy(state = UpdateState.Failed(NO_CONNECTION_TEXT), lastCheckMs = System.currentTimeMillis()) }
+            return
+        }
+        UpdateScheduler.checkNow(getApplication(), installNow = installNow, path = UpdatePath.CheckNow, mobileOk = mobileOk)
+    }
 
     private val tapMobileAsk = MutableStateFlow<Boolean?>(null)
 
@@ -189,16 +202,31 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     fun updateTapped(unmeteredNow: Boolean) {
         viewModelScope.launch {
             val wifi = voiceStore.settings.first().wifiOnly
-            when (val action = tapAction(wifi, unmeteredNow)) {
+            when (tapAction(wifi, unmeteredNow)) {
                 TapAction.Ask -> tapMobileAsk.value = true
-                is TapAction.Run -> UpdateScheduler.checkNow(getApplication(), installNow = true, wifiOnly = action.wifiOnly)
+                TapAction.Run -> UpdateScheduler.checkNow(getApplication(), installNow = true, path = UpdatePath.Tap, mobileOk = false)
             }
         }
     }
 
     fun tapMobileAnswer(mobileOk: Boolean) {
         tapMobileAsk.value = null
-        if (mobileOk) UpdateScheduler.checkNow(getApplication(), installNow = true, wifiOnly = false)
+        if (mobileOk) UpdateScheduler.checkNow(getApplication(), installNow = true, path = UpdatePath.Tap, mobileOk = true)
+    }
+
+    /** The main-screen question about updates: "Allow" and "Not now" both record it for this version and close it. */
+    val updatePrompt: StateFlow<UpdatePrompt?> = UpdateHub.prompt
+
+    fun answerUpdatePrompt() {
+        UpdateHub.answerPrompt(updatePrefs(), UpdateHub.status.value.latest)
+    }
+
+    /** The banner's Install: the same pass as the Settings button, with the mobile-data question first when it applies. */
+    fun bannerInstall(unmeteredNow: Boolean) {
+        viewModelScope.launch {
+            val wifi = voiceStore.settings.first().wifiOnly
+            if (needsMobileConfirm(wifi, unmeteredNow)) tapMobileAsk.value = true else installUpdate()
+        }
     }
 
     fun backgrounded() = UpdateHub.backgrounded(updatePrefs(), System.currentTimeMillis())

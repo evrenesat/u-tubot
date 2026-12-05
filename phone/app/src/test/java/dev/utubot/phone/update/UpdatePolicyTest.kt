@@ -1,7 +1,6 @@
 package dev.utubot.phone.update
 
 import android.content.pm.PackageInstaller
-import androidx.work.NetworkType
 import dev.utubot.phone.voice.VOICE_OPEN_REQUEST
 import dev.utubot.phone.voice.VoiceState
 import org.junit.Assert.assertEquals
@@ -59,12 +58,6 @@ class UpdatePolicyTest {
     }
 
     @Test
-    fun wifiSettingChoosesTheNetworkConstraint() {
-        assertEquals(NetworkType.UNMETERED, networkFor(wifiOnly = true))
-        assertEquals(NetworkType.CONNECTED, networkFor(wifiOnly = false))
-    }
-
-    @Test
     fun wifiOnlyAsksOnceBeforeMobileDataOnCheckNow() {
         assertTrue(needsMobileConfirm(wifiOnly = true, unmeteredNow = false))
         assertFalse(needsMobileConfirm(wifiOnly = true, unmeteredNow = true))
@@ -72,9 +65,55 @@ class UpdatePolicyTest {
     }
 
     @Test
-    fun everyDownloadPathCarriesTheWifiConstraint() {
-        assertEquals(NetworkType.UNMETERED, networkFor(wifiOnly = true))
-        assertEquals(NetworkType.CONNECTED, networkFor(wifiOnly = false))
+    fun scheduledPassDownloadsOnlyOnAnUnmeteredNetworkWhenWifiOnlyIsOn() {
+        assertFalse(downloadAllowed(UpdatePath.Scheduled, wifiOnly = true, mobileOk = true, unmeteredNow = false))
+        assertTrue(downloadAllowed(UpdatePath.Scheduled, wifiOnly = true, mobileOk = false, unmeteredNow = true))
+        assertTrue(downloadAllowed(UpdatePath.Scheduled, wifiOnly = false, mobileOk = false, unmeteredNow = false))
+    }
+
+    @Test
+    fun checkNowDownloadsOverMobileDataOnlyWhenTheUserSaidYes() {
+        assertFalse(downloadAllowed(UpdatePath.CheckNow, wifiOnly = true, mobileOk = false, unmeteredNow = false))
+        assertTrue(downloadAllowed(UpdatePath.CheckNow, wifiOnly = true, mobileOk = true, unmeteredNow = false))
+    }
+
+    @Test
+    fun notificationTapDownloadsOverMobileDataOnlyWhenTheUserSaidYes() {
+        assertFalse(downloadAllowed(UpdatePath.Tap, wifiOnly = true, mobileOk = false, unmeteredNow = false))
+        assertTrue(downloadAllowed(UpdatePath.Tap, wifiOnly = true, mobileOk = true, unmeteredNow = false))
+        assertTrue(downloadAllowed(UpdatePath.Tap, wifiOnly = true, mobileOk = false, unmeteredNow = true))
+    }
+
+    @Test
+    fun everyPathNamesItselfInTheWorkData() {
+        assertEquals(UpdatePath.Scheduled, UpdatePath.fromKey(UpdatePath.Scheduled.key))
+        assertEquals(UpdatePath.CheckNow, UpdatePath.fromKey(UpdatePath.CheckNow.key))
+        assertEquals(UpdatePath.Tap, UpdatePath.fromKey(UpdatePath.Tap.key))
+        assertEquals(UpdatePath.Scheduled, UpdatePath.fromKey(null))
+    }
+
+    @Test
+    fun offlineFailureSaysNoConnection() {
+        assertEquals("No connection", failureText("Unable to resolve host", online = false))
+        assertEquals("Feed HTTP 500", failureText("Feed HTTP 500", online = true))
+    }
+
+    @Test
+    fun bannerShowsForAWaitingUpdateAndHidesDuringEveryVoiceTurn() {
+        assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Idle))
+        assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Listening))
+        assertEquals("Update 0.3.9 ready", bannerText(UpdateState.Ready, feed, VoiceState.Idle))
+        for (voice in listOf(VoiceState.Recording, VoiceState.Draft, VoiceState.Transcribing, VoiceState.Asking, VoiceState.Speaking)) {
+            assertEquals(null, bannerText(UpdateState.Available, feed, voice))
+            assertEquals(null, bannerText(UpdateState.Ready, feed, voice))
+        }
+    }
+
+    @Test
+    fun bannerIsHiddenWithoutAWaitingUpdate() {
+        assertEquals(null, bannerText(UpdateState.UpToDate, feed, VoiceState.Idle))
+        assertEquals(null, bannerText(UpdateState.Available, null, VoiceState.Idle))
+        assertEquals(null, bannerText(UpdateState.Failed("x"), feed, VoiceState.Idle))
     }
 
     @Test
@@ -97,8 +136,8 @@ class UpdatePolicyTest {
     @Test
     fun notificationTapNeverDownloadsOverMobileDataSilently() {
         assertEquals(TapAction.Ask, tapAction(wifiOnly = true, unmeteredNow = false))
-        assertEquals(TapAction.Run(wifiOnly = true), tapAction(wifiOnly = true, unmeteredNow = true))
-        assertEquals(TapAction.Run(wifiOnly = false), tapAction(wifiOnly = false, unmeteredNow = false))
+        assertEquals(TapAction.Run, tapAction(wifiOnly = true, unmeteredNow = true))
+        assertEquals(TapAction.Run, tapAction(wifiOnly = false, unmeteredNow = false))
     }
 
     @Test
@@ -120,12 +159,9 @@ class UpdatePolicyTest {
     }
 
     @Test
-    fun permissionDialogStateClosesAtOnce() {
-        UpdateHub.dismissPermissionAsk()
-        assertFalse(UpdateHub.permissionAsk.value)
-        UpdateHub.showPermissionAsk()
-        assertTrue(UpdateHub.permissionAsk.value)
-        UpdateHub.dismissPermissionAsk()
-        assertFalse(UpdateHub.permissionAsk.value)
+    fun notificationQuestionIsAskedOncePerVersion() {
+        assertTrue(shouldAskNotifications(askedCode = 0, feed = feed))
+        assertFalse(shouldAskNotifications(askedCode = 12, feed = feed))
+        assertTrue(shouldAskNotifications(askedCode = 11, feed = feed))
     }
 }

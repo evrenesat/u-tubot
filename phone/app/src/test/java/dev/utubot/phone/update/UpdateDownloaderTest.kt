@@ -96,20 +96,25 @@ class UpdateDownloaderTest {
     }
 
     @Test
-    fun concurrentDownloadsQueueAndBothLand() {
+    fun concurrentDownloadsMakeOneNetworkCall() {
         val dir = folder.newFolder("updates")
-        server.enqueue(MockResponse().setBody(Buffer().write(payload)))
-        server.enqueue(MockResponse().setBody(Buffer().write(payload)))
+        server.enqueue(MockResponse().setBody(Buffer().write(payload)).setBodyDelay(300, java.util.concurrent.TimeUnit.MILLISECONDS))
         val downloader = UpdateDownloader(OkHttpClient())
         val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val start = java.util.concurrent.CountDownLatch(1)
         try {
-            val first = pool.submit<java.io.File> { downloader.download(base(), feed(), dir) {} }
-            val second = pool.submit<java.io.File> { downloader.download(base(), feed(), dir) {} }
-            assertEquals("utubot-phone-0.3.9.apk", first.get().name)
-            assertEquals("utubot-phone-0.3.9.apk", second.get().name)
+            val results = (1..2).map {
+                pool.submit<java.io.File> {
+                    start.await()
+                    downloader.download(base(), feed(), dir) {}
+                }
+            }
+            start.countDown()
+            results.forEach { assertEquals("utubot-phone-0.3.9.apk", it.get(20, java.util.concurrent.TimeUnit.SECONDS).name) }
         } finally {
             pool.shutdown()
         }
+        assertEquals("the second caller reuses the verified file instead of fetching again", 1, server.requestCount)
         assertArrayEquals(payload, java.io.File(dir, "utubot-phone-0.3.9.apk").readBytes())
         assertTrue(files(dir).none { it.endsWith(".part") })
     }

@@ -15,6 +15,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java) ?: return
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 UpdateNotifier.announceInstall(context, confirm)
+                UpdateHub.update { it.copy(state = UpdateState.AwaitingConfirm) }
                 UpdateHub.offerConfirm(confirm)
             }
             PackageInstaller.STATUS_SUCCESS -> {
