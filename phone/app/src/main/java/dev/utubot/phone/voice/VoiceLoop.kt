@@ -68,6 +68,13 @@ interface WakeDetector {
 
 interface Speaker {
     suspend fun speak(text: String)
+
+    /** Speaks [text]; [onStart] runs when the speech really starts. A speaker without the signal calls it first. */
+    suspend fun speak(text: String, onStart: () -> Unit) {
+        onStart()
+        speak(text)
+    }
+
     fun stop()
 
     /** The volume of what is spoken next, 0 to 1. */

@@ -42,6 +42,7 @@ override, then `[users.policy]`, then `[default_policy]`, then the built-in defa
 | `captions_translate_to` | unset | the language u·tubot captions are translated into (`en`, `tr`, ...); `off` keeps the spoken language; unset follows `[captions] translate_to` (`en`). A captions request that names its own `translate_to` wins. Web UI: Captions page, Subtitle language |
 | `cut_mode` | unset | `quick` or `watched`: the viewer's default director's-cut mode; unset follows `[cuts] default_mode` (`quick`). A per-channel default wins over it; each cut request can still choose the other mode |
 | `speech_alias` | unset | the modelgate speech alias that turns this user's voice prompts into text; unset follows `[speech] alias`. Web UI: Advanced, Voice backend (the list is `GET /v1/speech/backends`) |
+| `spoken_detail` | `"medium"` | how much of an answer is read aloud: `off`, `short` (the direct answer), `medium` (the answer and the key facts) or `full` (the whole answer). The phone's Settings chooses it and sends it with every question; a cue in the question ("briefly", "in detail") sets the level for that question only |
 | `summary_delay_ms` | `1800` | TV: how long a card stays focused before its summary is requested |
 | `summary_panel` | unset | TV: side panel on by default; unset follows `[setup.defaults] summary_panel` |
 | `auto_captions` | unset | TV: offer u·tubot captions automatically; unset follows `[setup.defaults] auto_captions` |

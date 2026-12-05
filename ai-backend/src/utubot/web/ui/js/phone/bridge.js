@@ -4,7 +4,7 @@
 // `wakePhrase()` (the wake phrase to show), `spoke(text)` (what the page's audio is about to say, for the echo filter) and
 // `setSpokenDetail(level)` (off, short, medium or full: how much of an answer is read aloud and sent with each question).
 
-import { DEFAULT_SPOKEN_DETAIL, spokenDetailOf } from "./logic.js";
+import { DEFAULT_SPOKEN_DETAIL, SPOKEN_DETAILS } from "./logic.js";
 
 export const VOICE_STATES = ["idle", "listening", "recording", "draft", "transcribing", "asking", "speaking", "error"];
 
@@ -189,6 +189,10 @@ export function install(handlers) {
       if (live && live.level) live.level(Number(level) || 0, Number(elapsedS) || 0);
     },
     // The shell lowers the page's audio while it listens for a barge-in (about 0.7) and restores it with 1.
+    // The shell says the native voice has really started the text: the page then counts it as its own voice for the echo check.
+    spokeStarted(text) {
+      if (live && live.spokeStarted) live.spokeStarted(String(text || ""));
+    },
     setDuck(level) {
       if (live && live.duck) live.duck(level);
       else api.pendingDuck = level;
@@ -197,10 +201,10 @@ export function install(handlers) {
       if (live && live.stopPlayback) live.stopPlayback();
     },
     setSpokenDetail(level) {
-      api.spokenDetail = spokenDetailOf(level);
+      api.spokenDetail = SPOKEN_DETAILS.includes(level) ? level : DEFAULT_SPOKEN_DETAIL;
       if (live && live.spokenDetail) live.spokenDetail(api.spokenDetail);
     },
-    spokenDetail: DEFAULT_SPOKEN_DETAIL,
+    spokenDetail: null,
     pendingVoice: null,
     pendingDuck: null,
     ready() {

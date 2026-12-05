@@ -175,6 +175,7 @@ fun PhoneWebScreen(
                         onCancelVoice = { VoiceHub.loop?.cancelPrompt() },
                         phrase = { VoiceHub.status.value.wakePhrase },
                         onSpoke = { VoiceHub.loop?.spoke(it) },
+                        onStarted = { holder.port.spokeStarted(it) },
                     ),
                     BRIDGE_NAME,
                 )

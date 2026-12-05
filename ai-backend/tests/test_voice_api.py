@@ -77,9 +77,9 @@ async def test_old_clients_see_nothing_new_while_voice_is_off(env):
     tv = as_device(env, token)
     me = (await tv.get("/v1/me")).json()
     assert set(me) == OLD_ME_KEYS
-    assert set(me["features"]) == OLD_FEATURE_KEYS | {"voice", "watchalong"}
+    assert set(me["features"]) == OLD_FEATURE_KEYS | {"voice", "watchalong", "spoken_cues"}
     assert me["features"]["voice"] is False
-    assert set(me["features"]) - {"voice", "watchalong"} == OLD_FEATURE_KEYS
+    assert set(me["features"]) - {"voice", "watchalong", "spoken_cues"} == OLD_FEATURE_KEYS
     assert me["features"]["watchalong"] is False
     setup = (await anon_client(env).get("/setup.json")).json()
     assert set(setup) == OLD_SETUP_KEYS

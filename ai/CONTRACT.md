@@ -1416,6 +1416,18 @@ precedence (override, `[users.policy]`, `[default_policy]`, built-in, then the s
 [docs/server.md](../docs/server.md#per-user-settings). `version` rises by one on every change, also through `PUT /v1/me/policy` and
 the prompt-default calls. `auto_transcribe` is `off`, `on_dwell` or `on_open`; the TV settings are `summary_delay_ms` (0-10000),
 `summary_panel`, `auto_captions`, `update_checks`; thresholds are 0-1.01; at most 50 topics of at most 80 characters.
+`voice.spoken_detail` (`off`, `short`, `medium` default, `full`) is how much of an answer is read aloud: `off` makes no speech task
+(the page still shows the answer, and the page's native fallback stays silent). The answer stores three levels in `spoken_levels`
+(`short`, `medium`, `full`): `short` is the writer's `spoken_short` (one or two sentences, the answer first); `medium` adds the key facts
+of the first text block and the card captions, up to `[research] spoken_medium_max_chars`; `full` reads the whole page in order (a heading
+is said as "Next: <heading>."; a quote is read in full; a table row as "label: value, label: value"; a timeline item as "At <time>, <label>."), cut at a sentence boundary with "There is more on the page." at `spoken_full_max_chars`. Speech is cut
+sentence by sentence. A request may send `spoken_detail` (`off`, `short`, `medium`, `full`; `auto` or no value means the stored setting; another value is a 400), which overrides the
+setting for that task; the same question at another level reuses the stored levels (no model call). A cue in the question ("briefly",
+"in short", "quickly" for short; "in detail", "tell me everything", "read it all" for full) overrides it for that question only, with the same rule as the speed cue. The cue table is one list: the server's `[research] spoken_short_cues` / `spoken_full_cues`, served to the page as `features.spoken_cues` (`{"short":[...],"full":[...]}`) on `GET /v1/me`, so the page reads the same phrases. A cue counts only at the start or the end of the question. The page sends the level it was given (`auto` when none was set) and never a level the server did not get.
+The level is chosen in the native phone app's Settings and pushed to the page it shows (`window.utubotPhone.setSpokenDetail`, see
+"Phone push to talk"); the page has no selector of its own and sends the level it was given with every question. The old `read_aloud`
+switch migrated to this setting (true is `medium`, false is `off`).
+Clients: the native phone app (its Settings selector, through the page it shows); the browser extension has no phone app, microphone or TV screen, so it does not speak answers.
 
 `PUT /v1/me/settings` (admins: `PUT /v1/users/{name}/settings`) takes a partial document and returns the new one:
 
@@ -1722,7 +1734,7 @@ All routes take a user token or browser session (a state-changing call from a se
 
 - `POST /v1/me/research` `{"question","mode":"auto|quick|accurate","device"?}` -> `202 {"id","mode","status":"queued"}`. `mode` defaults to `auto`:
   quick when the question asks for speed (`be quick`, `quick`, `quickly`, `fast`, `short answer`, `briefly`, `in one line`, Turkish `hızlı`, `kısaca`;
-  any case), else accurate; the cue is removed from the question. `quick` and `accurate` are kept as asked. The returned `mode` is the one used. An
+  any case), else accurate; the mode is read from the question as asked, before a spoken-level cue is taken out, and the cue is removed from the question. `quick` and `accurate` are kept as asked. The returned `mode` is the one used. An
   empty question is "What am I seeing?". The screen state of the user's latest TV (or the named `device`) is stored with the task before any work
   (a task without a reported screen is allowed). 400 for a bad mode or a question over `question_max_chars` (1000); 404 for a device that is not
   theirs; 429 past `max_active` (4) queued or working tasks of one user.
@@ -1769,8 +1781,9 @@ All routes take a user token or browser session (a state-changing call from a se
 
 ### Phone research: documents, sessions, server speech (addendum, 2026-12-02)
 
-- Write step output: `{"spoken","blocks","document":{"title","subtitle","hero_image","markdown"}}`. `spoken` is 2-4 lively sentences as a friendly
-  person would say them (no lists, citations or URLs). `document` is the long-form article (accurate 400-900 words, quick 120-300): a lead paragraph,
+- Write step output: `{"spoken_short","blocks","document":{"title","subtitle","hero_image","markdown"}}`. `spoken_short` is one or two sentences
+  that answer the question first (no lists, citations or URLs; no framing such as "you're watching" unless the question asks what is playing,
+  repaired once when it does not). The answer's `spoken` is the level asked for; the levels are in `spoken_levels`. `document` is the long-form article (accurate 400-900 words, quick 120-300): a lead paragraph,
   `##` sections, `[n]` citations into the links block, pictures only as `![caption](<listed image url>)`, no raw HTML. `hero_image` is a listed image
   url or the word `frame`. Validation like the blocks (citations must exist, pictures only from the task, at most `document_max_chars` 12000); one
   repair call, and when the second reply still has a bad document the document is built from the validated blocks (`document_from_blocks`).
@@ -1825,7 +1838,7 @@ All routes take a user token or browser session (a state-changing call from a se
 - Ignored input is never silent. The page shows its notice for `NOTICE_MS` (6 s): `Heard "<text>" and ignored it (<reason>)`. Reasons, from the
   gate's reason codes (`held` replies from PR 495 reuse them): `filler` and `judge-unclear`/`short` map to `sounds like background noise` and
   `not a question`; `empty` and `wake` map to `empty`; a voice echo of the page's own answer is `my own voice`. A voice turn is an echo only when it has at
-  least 3 words, at least 80% of them appear in order (whole words) in the spoken text, and that speech started within the last 120 s. Only
+  least 4 words, and at least 80% of them appear in order (whole words) within a nearby stretch of the spoken text (a window of at most 2 x the heard words + 3). The echo window is the estimated speaking time of the spoken text (160 words a minute) plus 15 s, counted from when the audio really started. Only
   audio that actually started playing counts (phone answer, the "Listen to the answer" replay, or watch-along remark; a silent answer records nothing). An echo keeps the
   "Ask anyway" card (the watch view, the answer view, the document view and the Conversation view too: every ignored turn draws its card where the notice shows, `heldSection` in `main.js`). Nothing is sent to the research engine for these.
 - "Ask anyway" sends the held text as a voice turn (`source: "voice"`) with `force: true`. A forced turn skips the own-voice check (`turnCheck` takes `force`), so it is not ignored a second time.

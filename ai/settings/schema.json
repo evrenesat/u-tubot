@@ -972,6 +972,42 @@
    "clients": [
     "web"
    ],
+   "since": 3,
+   "phase": 1,
+   "key": "voice.spoken_detail",
+   "group": "voice",
+   "title": "Spoken answer detail",
+   "description": "How much of an answer is read aloud: off, the direct answer, the answer with the key facts, or the whole page.",
+   "type": "enum",
+   "default": "medium",
+   "choices": [
+    {
+     "value": "off",
+     "label": "Off"
+    },
+    {
+     "value": "short",
+     "label": "Short"
+    },
+    {
+     "value": "medium",
+     "label": "Medium"
+    },
+    {
+     "value": "full",
+     "label": "Full"
+    }
+   ],
+   "store": "policy:spoken_detail"
+  },
+  {
+   "scope": "user",
+   "device_override": false,
+   "remote": "rw",
+   "confirm": false,
+   "clients": [
+    "web"
+   ],
    "since": 1,
    "phase": 1,
    "advanced": true,

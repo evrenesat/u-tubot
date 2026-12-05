@@ -13,10 +13,12 @@ export function heardNotice(text) {
 // How much of a spoken answer is read aloud: off, short (the direct answer), medium (the answer and the key facts), full (all of it).
 export const SPOKEN_DETAILS = ["off", "short", "medium", "full"];
 export const DEFAULT_SPOKEN_DETAIL = "medium";
+export const SPOKEN_AUTO = "auto";
 
-// The same cues as the backend (`research.detect_mode`); the backend is the judge, this only decides which toggle
-// value to send so a typed cue wins over the toggle. Several-word cues count anywhere; a bare word only at the start
-// or end of the question or set off by punctuation, and not before a conjunction ("Fast and Furious").
+// The same cues as the backend: the speed cues are fixed here, the spoken-level cues come from `/v1/me` (`spoken_cues`,
+// the server's `research_spoken.spoken_cues`), so the page and the server read one table. The backend is the judge; this
+// only decides which toggle value to send and which level a typed cue picks. Several-word cues count anywhere; a bare
+// word only at the start or end of the question or set off by punctuation, and not before a conjunction ("Fast and Furious").
 const MULTI_CUE = /(^|[^\p{L}\p{N}_])(be\s+quick|short\s+answer|in\s+one\s+line|k[ıiIİ]saca\s+anlat)(?![\p{L}\p{N}_])/iu;
 const SINGLE_CUE = /(^|[^\p{L}\p{N}_])(quickly|quick|fast|briefly|h[ıiIİ]zl[ıiIİ]|k[ıiIİ]saca)(?![\p{L}\p{N}_])/giu;
 const TITLE_JOINERS = new Set(["and", "ve", "the", "&", "or", "of", "a", "an", "ile"]);
@@ -52,9 +54,40 @@ export function speaksAnswers(level) {
   return spokenDetailOf(level) !== "off";
 }
 
-// The body of `POST /v1/me/research`: the spoken-answer level goes with every question.
+// The body of `POST /v1/me/research`: the level the user set goes with every question; `auto` (no level set on this
+// page) lets the server use the stored setting.
 export function askBody(question, mode, spokenDetail, extra = {}) {
-  return { question, mode, spoken_detail: spokenDetailOf(spokenDetail), ...extra };
+  const level = SPOKEN_DETAILS.includes(spokenDetail) ? spokenDetail : SPOKEN_AUTO;
+  return { question, mode, spoken_detail: level, ...extra };
+}
+
+// The spoken-level cues of the server, `{ short: [...], full: [...] }`; the built-in ones until `/v1/me` has answered.
+export let spokenCues = { short: ["briefly", "in short", "quickly"], full: ["in detail", "tell me everything", "read it all"] };
+export function setSpokenCues(cues) {
+  if (cues && Array.isArray(cues.short) && Array.isArray(cues.full)) spokenCues = cues;
+}
+
+// A cue's words, joined by any spaces, as a regular expression source.
+function cueSource(phrase) {
+  return phrase.split(/\s+/).map(escapeRegex).join("\\s+");
+}
+
+function escapeRegex(word) {
+  return word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// The level a typed cue picks, the rule of `research_spoken.resolve_spoken`: a cue at the start or the end of the question
+// (the longest cue of both lists wins), for this question only; the setting stands otherwise.
+export function spokenDetailFor(setting, text) {
+  const value = String(text || "").replace(/\s+/g, " ").trim();
+  const cues = [...spokenCues.short.map((p) => [p, "short"]), ...spokenCues.full.map((p) => [p, "full"])].sort((a, b) => b[0].length - a[0].length);
+  for (const [phrase, level] of cues) {
+    const body = cueSource(phrase);
+    const head = new RegExp(`^${body}(?![\\p{L}\\p{N}_])`, "iu").test(value);
+    const tail = new RegExp(`(?<![\\p{L}\\p{N}_])${body}[\\s.!?]*$`, "iu").test(value);
+    if (head || tail) return level;
+  }
+  return SPOKEN_DETAILS.includes(setting) ? setting : SPOKEN_AUTO;
 }
 
 export function clock(seconds) {
@@ -322,7 +355,6 @@ export function isHeld(reply) {
 
 // Input the page ignored (a held reason from the server, or the page's own voice): a notice that stays NOTICE_MS, never silence.
 export const NOTICE_MS = 6_000;
-export const OWN_VOICE_MS = 120_000;
 export const BLANK_NOTICE = NO_WORDS_NOTICE;
 const IGNORED_REASON = {
   filler: "sounds like background noise",
@@ -341,8 +373,11 @@ export function normalizeSpeech(text) {
   return String(text || "").toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, " ").replace(/\s+/g, " ").trim();
 }
 
-export const OWN_VOICE_MIN_WORDS = 3;
+export const OWN_VOICE_MIN_WORDS = 4;
 export const OWN_VOICE_SHARE = 0.8;
+// The speaking rate the echo window is estimated from, and the tail added after the estimated end of the speech.
+export const SPEECH_WORDS_PER_MIN = 160;
+export const OWN_VOICE_TAIL_MS = 15_000;
 
 function wordsOf(text) {
   return normalizeSpeech(text).split(" ").filter(Boolean);
@@ -359,13 +394,25 @@ function inOrderCount(a, b) {
   return prev[b.length];
 }
 
-// The page's own spoken answer, heard back as a turn: at least 3 words, and at least 80% of them appear in order in what it
-// said, within 120 s of the speech starting. Whole words only; a shorter turn is never the page's own voice.
+// How long the spoken text takes to say, plus the tail: the window in which its echo can still come back.
+export function ownVoiceWindowMs(text) {
+  return Math.ceil((wordsOf(text).length / SPEECH_WORDS_PER_MIN) * 60_000) + OWN_VOICE_TAIL_MS;
+}
+
+// The page's own spoken answer, heard back as a turn: at least 4 words, and at least 80% of them appear in order in a
+// nearby stretch of what it said (a window of at most 2 x the heard words + 3), while the speech and its tail last
+// (`ownVoiceWindowMs`, counted from when the audio started). Whole words only.
 export function isOwnVoice(heard, spoken, now) {
-  if (!spoken || now - spoken.at > OWN_VOICE_MS) return false;
+  if (!spoken || now - spoken.at > ownVoiceWindowMs(spoken.text)) return false;
   const words = wordsOf(heard);
   if (words.length < OWN_VOICE_MIN_WORDS) return false;
-  return inOrderCount(words, wordsOf(spoken.text)) >= OWN_VOICE_SHARE * words.length;
+  const said = wordsOf(spoken.text);
+  const need = OWN_VOICE_SHARE * words.length;
+  const span = 2 * words.length + 3;
+  for (let start = 0; start < Math.max(1, said.length); start += 1) {
+    if (inOrderCount(words, said.slice(start, start + span)) >= need) return true;
+  }
+  return false;
 }
 
 // What the page does with a question before it asks: "blank" (nothing sent, the chip says so), "own-voice" (the page's own
