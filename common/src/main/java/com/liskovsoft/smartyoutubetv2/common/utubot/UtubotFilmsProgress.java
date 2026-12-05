@@ -10,9 +10,12 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Where the owner stopped in each film or episode, kept on this TV: the resume position, the "watched" mark, and the "Continue watching" row.
@@ -38,9 +41,15 @@ public class UtubotFilmsProgress {
         public final long positionMs;
         public final long durationMs;
         public final long updatedAt;
+        /** The device that stopped here; "" when unknown */
+        public final String device;
+        /** A removal from Continue watching: kept with position 0 so it can be sent and can win over an older copy */
+        public final boolean removed;
+        /** The server's change-feed position; 0 for an entry that did not come from the feed */
+        public final long seq;
 
         Entry(String id, String type, String titleId, String name, String poster, int season, int episode, long positionMs, long durationMs,
-              long updatedAt) {
+              long updatedAt, String device, boolean removed, long seq) {
             this.id = id;
             this.type = type;
             this.titleId = titleId;
@@ -51,6 +60,9 @@ public class UtubotFilmsProgress {
             this.positionMs = positionMs;
             this.durationMs = durationMs;
             this.updatedAt = updatedAt;
+            this.device = device == null ? "" : device;
+            this.removed = removed;
+            this.seq = seq;
         }
 
         public boolean isWatched() {
@@ -72,12 +84,16 @@ public class UtubotFilmsProgress {
         }
     }
 
+    private static final Object LOCK = new Object();
     private static final long MINUTE_MS = 60_000;
     private static final long HOUR_MINUTES = 60;
 
     private static final String EPISODES_PREFS = "utubot_films_episodes";
     private static final String DISMISSED_PREFS = "utubot_films_dismissed";
     private static final String EPISODE_NAMES_PREFS = "utubot_films_episode_names";
+    private static final String SYNC_PREFS = "utubot_films_progress_sync";
+    private static final String KEY_PENDING = "pending";
+    private static final String KEY_SEQ = "seq";
 
     private final SharedPreferences mPrefs;
     /** The episode list of each series the viewer opened, so the row can name the next episode without the network */
@@ -86,9 +102,12 @@ public class UtubotFilmsProgress {
     private final SharedPreferences mDismissed;
     /** The name of each episode the viewer played or found, by {@code tt0000000:season:episode} */
     private final SharedPreferences mEpisodeNames;
+    /** The ids changed on this TV and not yet taken by the server, and the change-feed cursor */
+    private final SharedPreferences mSync;
 
     public UtubotFilmsProgress(Context context) {
         mPrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        mSync = context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE);
         mEpisodes = context.getSharedPreferences(EPISODES_PREFS, Context.MODE_PRIVATE);
         mDismissed = context.getSharedPreferences(DISMISSED_PREFS, Context.MODE_PRIVATE);
         mEpisodeNames = context.getSharedPreferences(EPISODE_NAMES_PREFS, Context.MODE_PRIVATE);
@@ -198,10 +217,28 @@ public class UtubotFilmsProgress {
         return episodes;
     }
 
-    /** Takes a title out of the row; watching it again puts it back */
+    /** Takes a title out of the row; watching it again puts it back. The removal is queued for the server. */
     public void removeFromContinue(String titleId, long now) {
         if (titleId != null && !titleId.isEmpty()) {
             mDismissed.edit().putLong(titleId, now).apply();
+            List<Entry> stored = new ArrayList<>();
+
+            for (Map.Entry<String, ?> item : mPrefs.getAll().entrySet()) {
+                Entry entry = item.getValue() instanceof String ? parse(item.getKey(), (String) item.getValue()) : null;
+
+                if (entry != null && titleId.equals(entry.titleId) && !entry.removed) {
+                    stored.add(entry);
+                }
+            }
+
+            if (stored.isEmpty()) {
+                stored.add(new Entry(titleId, "", titleId, "", "", 0, 0, 0, 0, now, "", false, 0));
+            }
+
+            for (Entry entry : stored) {
+                write(new Entry(entry.id, entry.type, entry.titleId, entry.name, entry.poster, entry.season, entry.episode, 0, entry.durationMs,
+                        now, "", true, 0));
+            }
         }
     }
 
@@ -216,14 +253,125 @@ public class UtubotFilmsProgress {
             return;
         }
 
+        write(new Entry(id, type, titleId, name, poster, season, episode, positionMs, durationMs, now, "", false, 0));
+    }
+
+    /** Stores an entry and queues its id for the server. Used by local changes only; {@link #merge} does not queue. */
+    private void write(Entry entry) {
         try {
-            JSONObject json = new JSONObject()
-                    .put("type", type).put("titleId", titleId).put("name", name).put("poster", poster == null ? "" : poster)
-                    .put("season", season).put("episode", episode).put("position", positionMs).put("duration", durationMs).put("updated", now);
-            mPrefs.edit().putString(id, json.toString()).apply();
+            mPrefs.edit().putString(entry.id, toJson(entry).toString()).apply();
         } catch (JSONException e) {
-            // a title with unusable text is not remembered
+            return;
         }
+
+        synchronized (LOCK) {
+            Set<String> pending = pendingIds();
+            pending.add(entry.id);
+            saveIds(pending);
+        }
+    }
+
+    /** A change from the server: the newer change wins, an equal time keeps the larger position. Never queued. */
+    public boolean merge(Entry remote) {
+        if (remote == null || remote.id == null || remote.id.isEmpty()) {
+            return false;
+        }
+
+        Entry local = get(remote.id);
+
+        if (local != null && (remote.updatedAt < local.updatedAt
+                || (remote.updatedAt == local.updatedAt && remote.positionMs <= local.positionMs))) {
+            return false;
+        }
+
+        try {
+            mPrefs.edit().putString(remote.id, toJson(remote).toString()).apply();
+        } catch (JSONException e) {
+            return false;
+        }
+
+        if (remote.removed && remote.titleId != null && !remote.titleId.isEmpty() && remote.updatedAt > mDismissed.getLong(remote.titleId, -1)) {
+            mDismissed.edit().putLong(remote.titleId, remote.updatedAt).apply();
+        }
+
+        return true;
+    }
+
+    /** The changes made on this TV that the server has not taken yet, the newest state of each id */
+    public List<Entry> pending() {
+        List<Entry> entries = new ArrayList<>();
+
+        synchronized (LOCK) {
+            for (String id : pendingIds()) {
+                Entry entry = get(id);
+
+                if (entry != null) {
+                    entries.add(entry);
+                }
+            }
+        }
+
+        return entries;
+    }
+
+    /** Drops ids the server took, unless the id changed after {@code upToUpdatedAt} (a newer change stays queued) */
+    public void clearPending(Collection<String> ids, long upToUpdatedAt) {
+        synchronized (LOCK) {
+            Set<String> pending = pendingIds();
+            boolean changed = false;
+
+            for (String id : ids) {
+                Entry entry = get(id);
+
+                if (entry == null || entry.updatedAt <= upToUpdatedAt) {
+                    changed |= pending.remove(id);
+                }
+            }
+
+            if (changed) {
+                saveIds(pending);
+            }
+        }
+    }
+
+    public long seq() {
+        return mSync.getLong(KEY_SEQ, 0);
+    }
+
+    void setSeq(long seq) {
+        mSync.edit().putLong(KEY_SEQ, Math.max(seq, seq())).apply();
+    }
+
+    private Set<String> pendingIds() {
+        Set<String> ids = new LinkedHashSet<>();
+        String text = mSync.getString(KEY_PENDING, null);
+
+        if (text == null) {
+            return ids;
+        }
+
+        try {
+            JSONArray array = new JSONArray(text);
+
+            for (int i = 0; i < array.length(); i++) {
+                ids.add(array.getString(i));
+            }
+        } catch (JSONException e) {
+            ids.clear();
+        }
+
+        return ids;
+    }
+
+    private void saveIds(Set<String> ids) {
+        mSync.edit().putString(KEY_PENDING, new JSONArray(new ArrayList<>(ids)).toString()).apply();
+    }
+
+    private static JSONObject toJson(Entry entry) throws JSONException {
+        return new JSONObject()
+                .put("type", entry.type).put("titleId", entry.titleId).put("name", entry.name).put("poster", entry.poster == null ? "" : entry.poster)
+                .put("season", entry.season).put("episode", entry.episode).put("position", entry.positionMs).put("duration", entry.durationMs)
+                .put("updated", entry.updatedAt).put("device", entry.device).put("removed", entry.removed);
     }
 
     @Nullable
@@ -247,7 +395,7 @@ public class UtubotFilmsProgress {
         for (Map.Entry<String, ?> stored : mPrefs.getAll().entrySet()) {
             Entry entry = stored.getValue() instanceof String ? parse(stored.getKey(), (String) stored.getValue()) : null;
 
-            if (entry != null) {
+            if (entry != null && !entry.removed) {
                 entries.add(entry);
             }
         }
@@ -334,7 +482,8 @@ public class UtubotFilmsProgress {
             JSONObject json = new JSONObject(text);
 
             return new Entry(id, json.optString("type"), json.optString("titleId", id), json.optString("name"), json.optString("poster"),
-                    json.optInt("season"), json.optInt("episode"), json.optLong("position"), json.optLong("duration"), json.optLong("updated"));
+                    json.optInt("season"), json.optInt("episode"), json.optLong("position"), json.optLong("duration"), json.optLong("updated"),
+                    json.optString("device"), json.optBoolean("removed", false), 0);
         } catch (JSONException e) {
             return null;
         }
