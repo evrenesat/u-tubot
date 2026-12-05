@@ -1927,6 +1927,11 @@ All routes take a user token or browser session (a state-changing call from a se
   stream (all of them, forced and SDH flags, codec; PGS is listed as "image subtitles (not supported)") on track change and again at 5 s and 20 s.
   The Subtitles menu entry of the u-tubot menu opens the list, "Request subtitles" asks with `fresh=true`, "Off" turns the track off. The film is
   not paused by any of it. Clients: TV only; the browser extension has no film player (see the parity matrix in `ai/BROWSER_EXTENSION_PLAN.md`).
+- TV, embedded tracks (UTB-898): the Subtitles menu lists the file's tracks with the viewer's language first, then English, and within a
+  language the full track before its forced one. Each line reads `In the file: <language>[ (forced)][ (SDH)] - <codec>`; an image track reads
+  `... : image subtitles (not supported)` and cannot be chosen. A remembered language picks its full text track (SDH next, forced only when the
+  file has no other track in that language, never an image track). Every film start writes `subtitle tracks: embedded <n>, unsupported <m>`
+  to the `UtubotFilms` log (counts only, no titles, no addresses), the stored choice or not.
 
 ### Subtitles for every episode (addendum, 2026-12-03, UTB-771)
 

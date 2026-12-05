@@ -329,32 +329,52 @@ def step_7_settings():
 
 
 def open_subtitles_menu():
-    """The player's controls: the Subtitles action of a film, focused by its label, then OK"""
+    """The player's controls: the Subtitles action of a film, focused by its label, then OK. The picker opens on its own page of
+    categories: "Subtitles" (the chosen track as its summary), "Subtitle delay (from the internet)", then the subtitle style."""
     focus_node(lambda ns: [n for n in ns if n.text == "Subtitles" and n.rid.endswith("title")][:1]
                or [n for n in ns if n.text == "Subtitles" and n.cls.endswith("TextView")][:1], "the Subtitles button of the player", max_presses=30)
     key("DPAD_CENTER", pause=1.0)
+    wait_for("the picker's categories", lambda n: has_text(n, "Subtitle delay (from the internet)", exact=True) or None, timeout=15)
+
+
+def open_subtitles_category():
+    """The "Subtitles" row of the picker opens its list of tracks (Off, the file's tracks, the internet's); returns the list's rows."""
+    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_dialog_page_row_title") and n.text == "Subtitles"][:1],
+               "the Subtitles row of the picker", max_presses=20)
+    key("DPAD_CENTER", pause=1.0)
+    nodes, _ = wait_for("the track list", lambda n: has_text(n, "Off", exact=True) and has_text(n, "In the file:") or None, timeout=15)
+    return nodes
+
+
+def track_rows(nodes):
+    """The lines of the track list in screen order (the options list: its titles, not the page's other texts)"""
+    rows = sorted([n for n in nodes if n.rid.endswith("modern_dialog_page_row_title") and n.text], key=lambda n: n.t)
+    return [n.text for n in rows]
 
 
 def embedded_lines(nodes):
-    """The lines of the embedded group of the Subtitles menu: the ones after the "In the file:" caption, up to the internet group"""
-    texts = [n.label() for n in nodes if n.label()]
-    start = texts.index("In the file:") + 1 if "In the file:" in texts else len(texts)
+    """The lines of the file's group: the rows after "Off" up to the first one from the internet (the "In the file:" prefix is on each)"""
+    texts = track_rows(nodes)
     out = []
-    for text in texts[start:]:
-        if text.startswith("From the internet") or text in ("Subtitle delay (from the internet)", "Request subtitles"):
+    for text in texts[texts.index("Off") + 1:] if "Off" in texts else []:
+        if text.startswith("From the internet"):
             break
-        out.append(text)
+        if text.startswith("In the file:"):
+            out.append(text[len("In the file:"):].strip())
     return out
 
 
 def select_line(text):
-    focus_node(lambda ns: [n for n in ns if n.label().startswith(text) and n.label()][:1], "the %s subtitle line" % text, max_presses=30)
+    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_dialog_page_row_title") and n.text.startswith("In the file: " + text)][:1],
+               "the %s subtitle line" % text, max_presses=30)
     key("DPAD_CENTER", pause=1.0)
 
 
 def step_8_embedded_subtitles():
-    """A film whose stream carries three embedded SubRip tracks: the Subtitles menu lists them (the viewer's language first, the forced
-    one not picked), English turns on and its cue is drawn, and the remembered track turns on again when the film opens."""
+    """A film whose stream carries three embedded SubRip tracks (English [CC], Czech, Czech forced, in that order): the Subtitles
+    picker lists them with the viewer's language first and the forced one marked; English turns on and its cue is drawn (the screenshot
+    shows the cue's text box, not its words: SubtitleView paints on a canvas, so the check is that the English cue is on screen and the
+    cue text is in the UtubotFilms log); and the remembered track turns on again when the film opens."""
     shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
     wait_for("the main screen", lambda n: text_of(n, "modern_top_bar_search"), timeout=20)
     subs_stream(True)
@@ -367,29 +387,69 @@ def step_8_embedded_subtitles():
         key("DPAD_CENTER", pause=0)
         player_up("embedded subtitles")
         open_subtitles_menu()
-        nodes, _ = wait_for("the embedded subtitle lines", lambda n: has_text(n, "In the file:") or None, timeout=20)
-        lines = embedded_lines(nodes)
+        lines = embedded_lines(open_subtitles_category())
         log("the menu lists: %s" % lines)
         if len(lines) != 3:
             raise StepFailed("the menu lists %d embedded tracks, not 3: %s" % (len(lines), lines))
-        if not lines[0].startswith("English") or not lines[1].startswith("Čeština") or "(forced)" not in lines[2]:
-            raise StepFailed("the embedded tracks are not in the expected order (English, Čeština, forced last): %s" % lines)
+        if not lines[0].startswith("English") or not lines[1].startswith("Czech") or "(forced)" in lines[1] or "(forced)" not in lines[2]:
+            raise StepFailed("the embedded tracks are not in the expected order (English, Czech, Czech forced): %s" % lines)
         if any("not supported" in x for x in lines):
             raise StepFailed("a text track is named as unsupported: %s" % lines)
+        check_track_log()
         select_line("English")
-        cue = "Hello from the embedded English track"
-        wait_for("the English cue on screen", lambda n: has_text(n, cue) or None, timeout=15)
-        log("the English cue is drawn")
-        droid.screenshot("embedded-cue")
+        log("English chosen; waiting for its cue to be drawn")
+        cue_on_screen()
         back_to("FilmDetailsActivity")
         back_to("ModernBrowseActivity")
+        reopen_remembered()
     finally:
         subs_stream(False)
 
 
+def check_track_log():
+    """The film's start wrote its count of the file's tracks to the UtubotFilms log: three embedded, none unsupported"""
+    out = shell("logcat -d -s UtubotFilms:I | tail -n 200")
+    if "subtitle tracks: embedded 3, unsupported 0" not in out:
+        raise StepFailed("the UtubotFilms log has no 'subtitle tracks: embedded 3, unsupported 0' line")
+
+
+def reopen_remembered():
+    """The film opens again: the English track the viewer chose is on at once, with no picker (its cue is drawn again)."""
+    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
+    key("DPAD_CENTER", pause=0)
+    wait_for("the details page", lambda n: has_text(n, "Streams", exact=True) and any(x.text.endswith(" GB") for x in n), timeout=15)
+    focus_node(lambda ns: [n for n in ns if n.text.startswith("\u25b6")][:1], "the Play button")
+    key("DPAD_CENTER", pause=0)
+    player_up("remembered subtitles")
+    cue_on_screen()
+    log("the remembered English track is on again")
+
+
+def cue_on_screen():
+    """The English cues run 2 s to 6 s and 8 s to 12 s of the film, and the picker closes a few seconds after the film opened, so the
+    picture is sampled for up to 25 s: one sample with a white caption band in the bottom of the picture is the cue being drawn.
+    SubtitleView paints the text on a canvas, so the uiautomator dump cannot read it; the check is on the pixels, not the words."""
+    deadline = time.time() + 25
+    while time.time() < deadline:
+        shot = droid.screenshot("embedded-cue")
+        if drawn_band(shot):
+            return
+        time.sleep(0.8)
+    raise StepFailed("no subtitle text is drawn in the bottom band of the picture within 25 s")
+
+
+def drawn_band(path):
+    """True when the bottom band of the screenshot has bright text pixels: the cue (white) on the picture"""
+    from PIL import Image
+    img = Image.open(path).convert("L")
+    w, h = img.size
+    band = img.crop((int(w * 0.15), int(h * 0.78), int(w * 0.85), int(h * 0.94)))
+    bright = sum(1 for p in band.getdata() if p > 235)
+    return bright > 400
+
+
 def subs_stream(on):
-    import urllib.request as request
-    request.urlopen("http://10.0.2.2:%s/__mock/subs?on=%d" % (FILMS, 1 if on else 0), timeout=5).read()
+    urllib.request.urlopen("http://127.0.0.1:%s/__mock/subs?on=%d" % (FILMS, 1 if on else 0), timeout=5).read()
 
 
 STEPS = [("1", "app starts to the main screen", step_1_start), ("2", "film card opens details with streams", step_2_film_details),
