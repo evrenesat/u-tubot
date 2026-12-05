@@ -1615,6 +1615,8 @@ class AppConfig(BaseModel):
     downloader_codes: dict[str, str] = Field(default_factory=dict)
     github_repo: str = ""
     github_token_env: str = "UTUBOT_GITHUB_TOKEN"
+    forge: str = "github"
+    forgejo_url: str = ""
     signing_cert_sha256: str = ""
     apksigner_path: str = ""
     apksigner_timeout_s: float = 120.0

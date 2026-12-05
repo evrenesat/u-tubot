@@ -1538,7 +1538,12 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
 - `GET /v1/updates` -> `{"channel":{"published":true,"version_name","version_code","changelog","files":{"arm64-v8a":{"file","size"}},
   "published_at"},"github":{"configured":true,"repo","checked_at","latest":{"tag","version","published_at","url"}|"error":"..."},
   "behind":true,"last_sync":{"checked_at","status","version_name","error"}|null,"update_url"}`. `last_sync` is the last real
-  `utubot app sync-github` run. `POST /v1/updates/refresh` asks GitHub again (cached otherwise for 10 minutes).
+  `utubot app sync-release` run (`sync-github` is its alias). `POST /v1/updates/refresh` asks GitHub again (cached otherwise for 10 minutes).
+  The sync reads the forge chosen by `[app] forge` / `UTUBOT_FORGE` (`github` default, or `forgejo` with `forgejo_url`); this status
+  route still reads GitHub only, and no wire field changes with the forge. GitHub calls carry only `[app] github_token_env`
+  (never `UTUBOT_FORGE_TOKEN`); a Forgejo token goes only to the Forgejo scheme, host and port. GitHub check runs are read 100 per page across every page, so a failed run past the first 30 is seen. Forge code: `src/utubot/forge.py`.
+  CLI: `utubot app ci-state --sha <sha> [--repo OWNER/NAME] [--forge github|forgejo]` prints `success|pending|failure` and exits
+  `0|2|1` (unreachable forge `75`, configuration error `1`) for the deploy script.
 
 - `GET /v1/changelog?kind=app|backend&limit=50` (any signed-in user; `kind` defaults to `backend`) -> `{"kind","current":"<backend version>"|null,
   "entries":[{"kind","version","at":<epoch s>,"commit":"<sha>"|"","changes":[{"group":"features|fixes|other","text","pr":<number>|null}]}]}`,
@@ -1643,6 +1648,16 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
     `-protocol_whitelist http,tcp -format_whitelist mov,matroska,mpegts,avi`, so it can open nothing but the proxy. The JPEG is capped at
     `[screens] frame_max_bytes` (8 MiB). The frame is cached per film (its `film.id`, or the address when the id is missing, so a
     re-signed address of the same film shares it) and 5 s bucket. One frame is given up after `frame_total_timeout_s` (180 s).
+    Subtitle sync (checkpoint 3, `subsync_audio.py`): `FilmSeekProxy(max_bytes=...)` caps the film bytes one proxy may pass on; the
+    default is none (frames unchanged). When the cap is spent the proxy stops the read and records `reason` `budget`; a client
+    disconnect (ffmpeg dropping a seek) is never an origin failure and never sets a reason. `plan_windows` gives the sample windows of
+    a film (4 at 10/35/60/85 % under an hour, 6 at 8/24/40/56/72/88 % from an hour; 90 s shrunk by the 2 GiB budget to 40..90 s);
+    `extract_window` cuts one into a 16 kHz mono WAV (centre channel for 6+ channels, else downmix; `aresample=first_pts=0` on both
+    chains so a late-starting audio stream starts at the window's zero). The WAV's frames are counted: fewer than 90 % of the planned
+    length raises `AudioWindowTruncated` (`reason` `budget` when the byte cap was spent, else `short`; `seconds` is what arrived);
+    an empty window is truncated with 0 seconds. Other failures raise `AudioWindowError`.
+    `extract_window` deletes the target before ffmpeg runs, so a WAV left by an earlier cut is never returned as success. The
+    spent cap is recorded before the chunk that uses it is written, so a client that drops on that chunk still gets `budget`.
     Every request the proxy makes to the film host carries browser headers (`User-Agent` as the research fetches, `Accept: */*`,
     `Accept-Language`) and the `Range` ffmpeg asked for; the TV's own headers and no cookie are never forwarded (`browser_headers.py`).
     When the origin's answer is not the expected one, the grab records one reason code on the frame error (`FrameUnavailable.reason`),
