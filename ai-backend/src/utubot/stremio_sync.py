@@ -41,13 +41,19 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
+from .film_progress import MAX_CLOCK_SKEW_MS, Clean, FilmProgress, watched
 from .film_states import MOVIE, SERIES, WANT_TO_WATCH, WATCHED, FilmStates, parse_episode
+from .secretstore import SecretsUnavailable
 from .stremio import (
     IMDB_ID_RE,
+    MIN_RESUME_MS,
     MS_PER_S,
     LibraryItem,
     StremioClient,
     StremioError,
+    is_in_continue_watching,
+    iso_to_ms,
+    parse_episode_id,
     parse_watched_field,
     watched_episodes,
 )
@@ -57,6 +63,10 @@ log = logging.getLogger(__name__)
 STREMIO_SECRET = "films_stremio_auth"
 SYNCED_TYPES = (MOVIE, SERIES)
 EMPTY_POSTER_SHAPE = "poster"
+STREMIO_DEVICE = "Stremio"
+PROGRESS_PUSH_MIN_GAP_S = 60.0
+# Stremio's lastWatched and the u·tubot updated_ms of one position agree within this much (clock and write delay).
+TIME_TOLERANCE_MS = 5_000
 
 
 @dataclass
@@ -64,6 +74,8 @@ class SyncResult:
     pulled: int = 0
     pushed: int = 0
     skipped: int = 0
+    progress_pulled: int = 0
+    progress_pushed: int = 0
     error: str = ""
 
 
@@ -226,6 +238,7 @@ class StremioStateSync:
     def __init__(self, svc: Any) -> None:
         self.svc = svc
         self.states = FilmStates(svc.db)
+        self.progress = FilmProgress(svc.db)
         self.prefs = FilmPrefs(svc.db)
 
     def connected(self, user: str) -> bool:
@@ -345,11 +358,18 @@ class StremioStateSync:
                 elif action == "push" and row is not None:
                     pushes.setdefault(title_id, []).append((WATCHED, video_id, row[0]))
 
+        ours = self._rows(user)
+        self._pull_progress(user, remote, now_ms, result)
+        targets = self._progress_targets(user, remote, ours, now_ms)
         changes: list[dict] = []
 
-        for title_id, ops in pushes.items():
+        for title_id in sorted(set(pushes) | set(targets)):
+            ops = pushes.get(title_id, [])
+            row = targets.get(title_id)
             existing = remote.get(title_id)
             meta = titles.get(title_id)
+            want = ours.get((title_id, "", WANT_TO_WATCH))
+            want_on = bool(want and want[0])
 
             if existing is not None:
                 item = copy.deepcopy(existing[1])
@@ -357,16 +377,145 @@ class StremioStateSync:
                 item = new_library_item(
                     title_id, meta["type"], meta["name"], meta["poster"], now_ms
                 )
-                item["removed"] = True
+                item["removed"] = item["temp"] = not want_on
+            elif row is not None and row["name"]:
+                item = new_library_item(title_id, row["type"], row["name"], row["poster"], now_ms)
+                item["removed"] = item["temp"] = not want_on
             else:
                 result.skipped += len(ops)
                 continue
 
-            if self._apply_ops(item, title_id, ops, now_ms, result):
+            changed = self._apply_ops(item, title_id, ops, now_ms, result)
+
+            if row is not None and not self._state_wins(ours, row):
+                self._apply_progress(item, row, now_ms, result)
+                result.progress_pushed += 1
+                changed = True
+
+            if changed:
                 item["_mtime"] = iso_from_ms(now_ms)
                 changes.append(item)
 
         return result, changes
+
+    def _pull_progress(
+        self,
+        user: str,
+        remote: dict[str, tuple[LibraryItem, dict]],
+        now_ms: int,
+        result: SyncResult,
+    ) -> None:
+        """Store the resume positions of Stremio's Continue watching that are newer than ours (dated by lastWatched)."""
+        mine = self.progress.rows(user)
+        batch: list[Clean] = []
+
+        for item, _raw in remote.values():
+            if not is_in_continue_watching(item) or item.time_offset_ms < MIN_RESUME_MS:
+                continue
+            if item.duration_ms <= 0:
+                continue
+
+            at = iso_to_ms(item.last_watched)
+            playable, season, number = item.id, None, None
+
+            if item.type == SERIES:
+                episode = parse_episode_id(item.video_id)
+
+                if episode is None or episode[0] != item.id:
+                    continue
+                playable, season, number = item.video_id, episode[1], episode[2]
+
+            if at <= 0:
+                continue
+            if playable in mine and at - mine[playable]["updated_ms"] <= TIME_TOLERANCE_MS:
+                continue
+
+            batch.append(
+                Clean(
+                    id=playable,
+                    title_id=item.id,
+                    type=item.type,
+                    name=item.name,
+                    poster=item.poster if self._poster_ok(item.poster) else "",
+                    season=season,
+                    episode=number,
+                    position_ms=item.time_offset_ms,
+                    duration_ms=item.duration_ms,
+                    updated_ms=min(at, now_ms + MAX_CLOCK_SKEW_MS),
+                    device=STREMIO_DEVICE,
+                )
+            )
+
+        if batch:
+            result.progress_pulled += self.progress.put_many(user, batch)["stored"]
+
+    def _progress_targets(
+        self,
+        user: str,
+        remote: dict[str, tuple[LibraryItem, dict]],
+        ours: dict[tuple[str, str, str], tuple[bool, int]],
+        now_ms: int,
+    ) -> dict[str, Any]:
+        """The newest position of each title that is newer than Stremio's copy (or a title Stremio lacks and the
+        owner wants or has played on: a position of at least ``MIN_RESUME_MS``)."""
+        newest: dict[str, Any] = {}
+
+        for row in self.progress.rows(user).values():
+            if row["updated_ms"] <= 0:
+                continue
+            known = newest.get(row["title_id"])
+            if known is None or row["updated_ms"] > known["updated_ms"]:
+                newest[row["title_id"]] = row
+
+        targets: dict[str, Any] = {}
+
+        for title_id, row in newest.items():
+            stremio = remote.get(title_id)
+
+            if stremio is not None:
+                if row["updated_ms"] - iso_to_ms(stremio[0].last_watched) <= TIME_TOLERANCE_MS:
+                    continue
+            else:
+                want = ours.get((title_id, "", WANT_TO_WATCH))
+                if not ((want and want[0]) or row["position_ms"] >= MIN_RESUME_MS):
+                    continue
+
+            targets[title_id] = row
+
+        return targets
+
+    @staticmethod
+    def _state_wins(ours: dict[tuple[str, str, str], tuple[bool, int]], row: Any) -> bool:
+        """True when the watched state of the row's film or episode changed after the row: the state is newer, so
+        the position does not re-mark it nor overwrite its offset and lastWatched."""
+        video_id = "" if row["season"] is None else row["id"]
+        mine = ours.get((row["title_id"], video_id, WATCHED))
+
+        return mine is not None and mine[1] > row["updated_ms"]
+
+    @staticmethod
+    def _apply_progress(item: dict, row: Any, now_ms: int, result: SyncResult) -> None:
+        """Write one position into the library item: offset, duration, the playable id and its time.
+
+        A watched row counts as watched the way the watched push does (``timesWatched`` at least 1, or the episode's
+        bit), and its offset is 0. A removal is an offset of 0 too, so Stremio's Continue watching drops it.
+        """
+        state = item.setdefault("state", {})
+        done = watched(row["position_ms"], row["duration_ms"], bool(row["removed"]))
+
+        if done:
+            if row["season"] is None:
+                state["timesWatched"] = max(int(state.get("timesWatched") or 0), 1)
+            elif not place_episode(state, row["title_id"], row["season"], row["episode"], True):
+                result.skipped += 1
+
+        state["timeOffset"] = 0 if done or row["removed"] else row["position_ms"]
+
+        if row["duration_ms"] > 0:
+            state["duration"] = row["duration_ms"]
+
+        state["video_id"] = row["id"]
+        state["lastWatched"] = iso_from_ms(row["updated_ms"] or now_ms)
 
     @staticmethod
     def _apply_ops(
@@ -433,6 +582,42 @@ class StremioStateSync:
 
     _timers: dict[str, asyncio.TimerHandle] = {}
 
+    def _switched_on(self, user: str) -> bool:
+        try:
+            return self.active(user)
+        except SecretsUnavailable as exc:
+            log.warning("stremio progress push skipped for %s: %s", user, exc)
+            return False
+
+    def kick_progress(self, user: str) -> None:
+        """A position arrived from a TV: push the progress to Stremio off the request path, at most once per
+        ``PROGRESS_PUSH_MIN_GAP_S`` per user. A push already waiting absorbs the later positions of the burst.
+        Never raises: a stored key that cannot be decrypted is logged and the position is still stored."""
+        if not self._switched_on(user):
+            return
+
+        pending = self.svc.stremio_progress_push
+        slot = pending.setdefault(user, {"timer": None, "last": None})
+
+        if slot["timer"] is not None:
+            return
+
+        loop = asyncio.get_running_loop()
+        delay = self.svc.cfg.films.stremio.push_delay_s
+
+        if slot["last"] is not None:
+            delay = max(delay, slot["last"] + PROGRESS_PUSH_MIN_GAP_S - loop.time())
+
+        def run() -> None:
+            slot["timer"] = None
+            if not self._switched_on(user):
+                return
+            slot["last"] = loop.time()
+            task = loop.create_task(self._kicked(user))
+            task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+
+        slot["timer"] = loop.call_later(delay, run)
+
     def kick(self, user: str) -> None:
         """A state changed on a TV or the web: push it to Stremio after a short delay (one write for a burst)."""
         if not self.active(user) or user in self._timers:
@@ -442,6 +627,8 @@ class StremioStateSync:
 
         def run() -> None:
             self._timers.pop(user, None)
+            if not self._switched_on(user):
+                return
             task = loop.create_task(self._kicked(user))
             task.add_done_callback(lambda t: t.exception())
 

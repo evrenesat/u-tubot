@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, Response
 
 from . import research_spoken as spoken
 from .config import UserConfig
+from .intentgate import held_by_gate
 from .research import ResearchRefused, is_web_url
 from .screens import onset_ago_ms, onset_source
 
@@ -51,6 +52,9 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
         if not isinstance(question, str) or not isinstance(mode, str):
             raise HTTPException(400, "question and mode must be strings")
         device = chosen_device(user, body.get("device"))
+        held = await held_by_gate(d.svc, user.name, body, question, device)
+        if held is not None:
+            return JSONResponse(held, headers={"Cache-Control": "no-store"})
         parent = _id_field(body, "parent_id")
         session = _id_field(body, "session_id")
         snapshot_of = _id_field(body, "snapshot_of")

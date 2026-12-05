@@ -85,6 +85,19 @@ public final class UtubotMenu {
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_prepare_captions), option -> prepareCaptions(context, video, false)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_force_captions), option -> prepareCaptions(context, video, true)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_cut_menu), option -> showCuts(context, video)));
+
+        if (video.isFilm()) {
+            dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_subtitles_menu), option -> openSubtitles(context, video)));
+        }
+    }
+
+    /** The film's Subtitles entry: the player's picker (its list, Request subtitles, Off and the remembered default) */
+    private static void openSubtitles(Context context, Video video) {
+        UtubotFilmSubtitlesController controller = PlaybackPresenter.instance(context).getController(UtubotFilmSubtitlesController.class);
+
+        if (controller != null) {
+            controller.openFromMenu(video);
+        }
     }
 
     private static void appendAnswer(Context context, AppDialogPresenter dialog, Video video) {

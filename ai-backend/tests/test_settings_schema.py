@@ -38,6 +38,7 @@ DEVICE_ONLY = {
     "films_show_disliked",
     "film_cache",
     "film_cache_gb",
+    "films_stream_prefs",  # the stream that worked per series on this TV, device only
 }
 
 

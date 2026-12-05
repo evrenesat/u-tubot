@@ -71,6 +71,21 @@ async def test_a_film_without_a_picture_stores_no_frame_and_says_so_plainly(
     assert NO_PICTURE_SAID in view["answer"]["spoken"].casefold()
 
 
+async def test_a_film_host_that_refuses_says_so_in_the_step(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env, FILM)
+
+    async def frame(state, *, exact=False):
+        raise FrameUnavailable(FRAME_FAILED, reason="origin_403")
+
+    monkeypatch.setattr(env.svc.research.frames, "frame", frame)
+    world.replies = [json.dumps(answer_saying("I could not get the picture from the film."))]
+    view = await finished(env, (await ask(env))["id"])
+    assert view["steps"][1]["text"] == (
+        "The picture of the film could not be taken (the film host refused the request)"
+    )
+    assert "films.example" not in json.dumps(view["steps"])
+
+
 async def test_the_writer_is_told_the_picture_is_missing_and_must_not_name_anyone(
     env,
     world,  # noqa: F811

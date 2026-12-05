@@ -77,17 +77,35 @@ public class UtubotFilmsProgress {
 
     private static final String EPISODES_PREFS = "utubot_films_episodes";
     private static final String DISMISSED_PREFS = "utubot_films_dismissed";
+    private static final String EPISODE_NAMES_PREFS = "utubot_films_episode_names";
 
     private final SharedPreferences mPrefs;
     /** The episode list of each series the viewer opened, so the row can name the next episode without the network */
     private final SharedPreferences mEpisodes;
     /** When the viewer removed a title from the row; watching it again brings it back */
     private final SharedPreferences mDismissed;
+    /** The name of each episode the viewer played or found, by {@code tt0000000:season:episode} */
+    private final SharedPreferences mEpisodeNames;
 
     public UtubotFilmsProgress(Context context) {
         mPrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         mEpisodes = context.getSharedPreferences(EPISODES_PREFS, Context.MODE_PRIVATE);
         mDismissed = context.getSharedPreferences(DISMISSED_PREFS, Context.MODE_PRIVATE);
+        mEpisodeNames = context.getSharedPreferences(EPISODE_NAMES_PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** The episode's name this TV kept, "" when it has none */
+    public String episodeName(String titleId, int season, int episode) {
+        return mEpisodeNames.getString(titleId + ":" + season + ":" + episode, "");
+    }
+
+    /** Keeps an episode's name for the next time it plays; a blank name is not kept */
+    public void rememberEpisodeName(String titleId, int season, int episode, String name) {
+        if (name == null || name.trim().isEmpty()) {
+            return;
+        }
+
+        mEpisodeNames.edit().putString(titleId + ":" + season + ":" + episode, name.trim()).apply();
     }
 
     /** One card of the "Continue watching" row: what to open (the entry's title) and which episode comes up */

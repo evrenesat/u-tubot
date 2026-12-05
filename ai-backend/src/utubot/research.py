@@ -26,6 +26,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from . import research_spoken as spoken
+from .browser_headers import ACCEPT_LANGUAGE, browser_headers
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
@@ -64,16 +65,11 @@ STEP_CONTEXT, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
 )
 BLOCK_TYPES = ("text", "heading", "image", "card", "links", "video", "timeline", "quote", "table")
 DEFAULT_QUESTION = "What am I seeing?"
-BROWSER_USER_AGENT = (
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/124.0.0.0 Safari/537.36"
-)
 WIKIMEDIA_USER_AGENT = "u-tubot/1.0 (personal research assistant)"
 WIKIMEDIA_DOMAINS = ("wikipedia.org", "wikimedia.org")
 PAGE_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 IMAGE_ACCEPT = "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5"
 JSON_ACCEPT = "application/json"
-ACCEPT_LANGUAGE = "en-US,en;q=0.9"
 WIKI_PATH_PREFIX = "/wiki/"
 WIKI_SUMMARY_URL = "https://{host}/api/rest_v1/page/summary/{title}"
 WRITE_IMAGES_MAX = 4
@@ -122,6 +118,7 @@ NO_SEARCH_TEXT = (
     "Web search is not set up on this server, so this answer uses only what is on screen"
 )
 RESTARTED_TEXT = "Restarted after a server restart"
+NO_SEARCH_NEEDED_TEXT = "No web search is needed for this question"
 FALLBACK_NOTE = "The answer could not be structured, so this is the plain text of it."
 
 # Cues of several words count anywhere. A bare word ("quick", "fast", ...) counts only at the start or end of the
@@ -150,11 +147,34 @@ VISUAL_RE = re.compile(
 )
 CITATION_RE = re.compile(r"\[(\d{1,3})\]")
 WORD_RE = re.compile(r"\w+", re.UNICODE)
+# words that point at the screen: a question with one of them may use the screen subject (title, episode, channel)
+DEICTIC_RE = re.compile(
+    r"(?<!\w)(?:this|that|these|those|he|she|they|them|him|her|it|its|here|now|scene|episode|film|movie|show|video"
+    r"|character|actor|actress|song|ending|watching|seeing|screen|bu|şu|bunu|bunun|bunlar|şunu|onu|onun|dizi|bölüm"
+    r"|sahne|karakter|oyuncu|şarkı|izliyorum|izlediğim)(?!\w)",
+    re.IGNORECASE,
+)
+FILLER_RE = re.compile(r"^(?:(?:um+|uh+|erm?|okay\s+so)(?:[\s,.!?-]+|$))+", re.IGNORECASE)
+TRAILING_ELLIPSIS_RE = re.compile(r"(?:\.{2,}|…)\s*$")
+LOOP_MIN_WORDS, LOOP_MAX_WORDS, LOOP_MIN_COPIES = 2, 8, 3
+CHATTER_ANSWER = "I hear you. Ask me anything about what you're watching, or anything else."
+SCREEN_BACKGROUND_RULE = (
+    "Answer exactly what the user said, in their language. The screen context is background: use it only if the"
+    " question refers to it or cannot be understood without it. Never describe the screen unless asked."
+)
+CHATTER_RULE = (
+    "When the user's text is not a question or request (a test, a greeting, a remark such as \"I'm just testing\" or"
+    ' "can you hear me"), the answer is one short sentence that acknowledges it, for example: '
+    + CHATTER_ANSWER
+    + " It has no search, no screen description, no cards, no links, and spoken equals that sentence."
+)
 
 PLAN_SYSTEM = (
-    "You write web search queries that answer a question about what a viewer sees on a TV. The context says what is on"
-    " the screen. Write queries that find the answer, each self-contained (name the title, person or place, never"
-    ' "this" or "it"). Reply with JSON only: {"queries":["..."]} with at most {count} queries.'
+    "You write web search queries that answer a viewer's question. Build each query from the question's own words."
+    " Only when the question refers to the screen (this, he, the episode, what am I watching) the context says what is"
+    " on the screen: then name that title, person or episode in the query, each query self-contained (never"
+    ' "this" or "it"). Otherwise never add the screen. When no web search is needed, reply with no queries. Reply with'
+    ' JSON only: {"queries":["..."]} with at most {count} queries.'
 )
 VISION_SYSTEM = (
     "You look at one frame of what a viewer sees on a TV and describe what matters for their question: who or what is"
@@ -162,6 +182,8 @@ VISION_SYSTEM = (
     " 'unknown' for what the picture does not show."
 )
 NO_PICTURE_SAID = "i could not get the picture from the film"
+FILM_NO_PICTURE_STEP = "The picture of the film could not be taken"
+FILM_HOST_REFUSED_STEP = " (the film host refused the request)"
 FILM_NO_PICTURE = (
     "The picture of the film at the moment the viewer spoke could not be taken. Do not describe, name or guess who is"
     " shown. The spoken answer must say in one plain sentence: I could not get the picture from the film."
@@ -195,7 +217,10 @@ WRITE_SYSTEM = (
     " pictures only as ![caption](<listed image url>), never HTML.\n"
     "Rules: every fact from outside the screen context cites its source in the text as [n], where n is the position of"
     " the source in your links block, and there is one links block with the sources you cited. Use only urls from the"
-    " list below, copied exactly. Never put HTML in any field. Answer in the language of the question. {style}"
+    " list below, copied exactly. Never put HTML in any field. Answer in the language of the question. "
+    + SCREEN_BACKGROUND_RULE
+    + " The document title and subtitle come from the question or its answer, never from the screen context unless the"
+    " question asks about the screen. " + CHATTER_RULE + " {style}"
 )
 QUICK_STYLE = "Be brief: one short text block, at most one card or image."
 ACCURATE_STYLE = "Be thorough but compact: lead with the answer, then the useful detail."
@@ -265,6 +290,117 @@ def normal_question(question: str) -> str:
     return " ".join(WORD_RE.findall(question.casefold()))
 
 
+def refers_to_screen(question: str) -> bool:
+    """True when the question points at the screen (this, he, the episode, what am I watching, ...)."""
+    return bool(DEICTIC_RE.search(question))
+
+
+def _word(text: str) -> str:
+    return re.sub(r"[^\w']", "", text.replace("\u2019", "'").casefold())
+
+
+def _keys(text: str) -> list[str]:
+    return [key for key in (_word(token) for token in text.split()) if key]
+
+
+def _partial(keys: list[str], phrase: list[str], pos: int, words: list[str]) -> int:
+    """Words of a cut-off copy of `phrase` at `pos`: every word whole but the last, which is a prefix of its phrase word."""
+    rest = keys[pos : pos + len(phrase)]
+    if not rest or len(rest) > len(phrase) or rest == phrase[: len(rest)]:
+        return 0
+    head, last = rest[:-1], rest[-1]
+    if head == phrase[: len(head)] and phrase[len(rest) - 1].startswith(last) and last:
+        return len(rest)
+    return 0
+
+
+def _loop_at(keys: list[str], start: int, size: int) -> tuple[int, int] | None:
+    """`(copies, partial)` when the phrase of `size` words at `start` repeats three times or more, a cut-off last
+    copy counting as one; `partial` is its number of words (0 when the copies are whole). None otherwise."""
+    phrase = keys[start : start + size]
+    if len(phrase) < size:
+        return None
+    copies, pos = 0, start
+    while keys[pos : pos + size] == phrase:
+        copies += 1
+        pos += size
+    partial = _partial(keys, phrase, pos, phrase)
+    if copies + (1 if partial else 0) < LOOP_MIN_COPIES:
+        return None
+    return copies, partial
+
+
+def _loop_span(keys: list[str], start: int) -> tuple[int, int, int] | None:
+    """`(size, copies, partial)` of the shortest phrase that repeats from `start`."""
+    for size in range(LOOP_MIN_WORDS, LOOP_MAX_WORDS + 1):
+        found = _loop_at(keys, start, size)
+        if found is not None:
+            return (size, *found)
+    return None
+
+
+def _prepared(text: str) -> str:
+    text = " ".join(text.split())
+    text = FILLER_RE.sub("", text)
+    return TRAILING_ELLIPSIS_RE.sub("", text).strip()
+
+
+def is_asr_loop(text: str) -> bool:
+    """True when the whole transcript is one phrase repeated (a speech recogniser stuck on its last words)."""
+    keys = [_word(token) for token in _prepared(text).split()]
+    span = _loop_span(keys, 0)
+    if span is None:
+        return False
+    size, copies, partial = span
+    return copies * size + partial == len(keys)
+
+
+def clean_question(text: str) -> str:
+    """The question as the user meant it: leading filler, a trailing "...", repeated phrases (one copy kept) and a
+    cut-off last word that repeats an earlier longer word are removed. The raw text is kept elsewhere."""
+    tokens = _prepared(text).split()
+    keys = [_word(token) for token in tokens]
+    out: list[str] = []
+    pos = 0
+    while pos < len(tokens):
+        span = _loop_span(keys, pos)
+        if span is None:
+            out.append(tokens[pos])
+            pos += 1
+            continue
+        size, copies, partial = span
+        out.extend(tokens[pos : pos + size])
+        pos += copies * size + partial
+    if len(out) > 1:
+        last = _word(out[-1])
+        earlier = [_word(token) for token in out[:-1]]
+        if (
+            len(last) >= 2
+            and last not in earlier
+            and any(len(w) > len(last) and w.startswith(last) for w in earlier)
+        ):
+            out.pop()
+    return " ".join(out).strip(" ,;:-")
+
+
+def is_chatter(text: str, phrases: list[str]) -> bool:
+    """True when the cleaned text is made only of the chatter phrases (greetings, tests, "can you hear me")."""
+    keys = _keys(clean_question(text))
+    if not keys:
+        return False
+    options = [tuple(_keys(phrase)) for phrase in phrases]
+    options = [option for option in options if option]
+    reach = [False] * (len(keys) + 1)
+    reach[0] = True
+    for index in range(len(keys)):
+        if not reach[index]:
+            continue
+        for option in options:
+            if tuple(keys[index : index + len(option)]) == option:
+                reach[index + len(option)] = True
+    return reach[-1]
+
+
 def screen_key(state: dict[str, Any], bucket_s: int) -> str:
     """What the TV showed, as far as the answer depends on it: the video or film and the position bucket."""
     if not state:
@@ -328,8 +464,13 @@ def is_wikimedia(host: str) -> bool:
 
 def browse_headers(url: str, accept: str) -> dict[str, str]:
     """The request headers for a page or picture on the open web: a descriptive agent for Wikimedia, a browser's elsewhere."""
-    agent = WIKIMEDIA_USER_AGENT if is_wikimedia(httpx.URL(url).host) else BROWSER_USER_AGENT
-    return {"User-Agent": agent, "Accept": accept, "Accept-Language": ACCEPT_LANGUAGE}
+    if is_wikimedia(httpx.URL(url).host):
+        return {
+            "User-Agent": WIKIMEDIA_USER_AGENT,
+            "Accept": accept,
+            "Accept-Language": ACCEPT_LANGUAGE,
+        }
+    return browser_headers(accept)
 
 
 def wikipedia_summary_url(url: str) -> str | None:
@@ -1029,7 +1170,9 @@ class ResearchService:
         )
         if active and int(active["n"]) >= rc.max_active:
             raise ResearchRefused(429, MAX_ACTIVE_ERROR)
-        detail, text, _spoken_cue = spoken.resolve_spoken(question, spoken_detail, rc)
+        cleaned = clean_question(question)
+        looped = is_asr_loop(question)
+        detail, text, _spoken_cue = spoken.resolve_spoken(cleaned, spoken_detail, rc)
         resolved, text, reason = resolve_mode(text, mode)
         text = text or DEFAULT_QUESTION
         latest = self.screens.latest(user, device)
@@ -1059,8 +1202,9 @@ class ResearchService:
         key = cache_key(text, state, resolved, rc.position_bucket_s)
         task_id = self.db.execute_id(
             "INSERT INTO research_tasks(user,device_id,question,mode,status,screen,cache_key,created_at,updated_at,"
-            "mode_reason,raw_question,session_id,parent_id,no_future,background,onset_at,onset_source,spoken_detail)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "mode_reason,raw_question,session_id,parent_id,no_future,background,onset_at,onset_source,asr_loop,"
+            "spoken_detail)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 user,
                 task_device,
@@ -1081,6 +1225,7 @@ class ResearchService:
                 int(background),
                 onset_at,
                 (onset_source or "page") if onset_at is not None else None,
+                int(looped),
                 detail,
             ],
         )
@@ -1420,21 +1565,30 @@ class ResearchService:
         state = json.loads(row["screen"])
         question, quick = row["question"], row["mode"] == QUICK
         CALL_PRIORITY.set(BACKGROUND if row["background"] else INTERACTIVE)
-        context = self._context(
+        if is_chatter(question, rc.chatter_phrases):
+            self.step(
+                task_id,
+                STEP_CONTEXT,
+                f'Asked: "{row["raw_question"] or question}". Only a remark, no search',
+            )
+            return chatter_answer()
+        screen = self._context(
             task_id, state, row["raw_question"], no_future=bool(row["no_future"])
         )
         earlier = self.conversation(row)
-        if earlier:
-            context = f"{context}\n\n{earlier}"
+        about_screen = refers_to_screen(question) or is_visual(question)
+        context = "\n\n".join(part for part in (screen if about_screen else "", earlier) if part)
         description = None
-        if _has_picture(state) and (not quick or is_visual(question)):
+        if _has_picture(state) and about_screen and (not quick or is_visual(question)):
             description = await self._vision(task_id, state, question)
         queries = (
-            await self._plan(task_id, user, question, context, description, quick)
+            await self._plan(
+                task_id, user, question, context if about_screen else "", description, quick
+            )
             if rc.search_url
             else []
         )
-        found = await self._search(task_id, queries)
+        found = await self._search(task_id, queries) if queries or not rc.search_url else Found()
         if not quick and rc.read_pages:
             await self._read(task_id, found)
         answer = await self._write(task_id, user, question, context, description, found, quick)
@@ -1509,11 +1663,15 @@ class ResearchService:
         rc = self.cfg.research
         try:
             jpeg = await self.frames.frame(state, exact=True)
-        except (FrameUnavailable, YoutubeError):
+        except (FrameUnavailable, YoutubeError) as exc:
             if (state.get("screen") or "") == "film" and (state.get("film") or {}).get(
                 "stream_url"
             ):
-                self.step(task_id, STEP_VISION, "The picture of the film could not be taken")
+                reason = getattr(exc, "reason", None)
+                text = FILM_NO_PICTURE_STEP
+                if reason:
+                    text += FILM_HOST_REFUSED_STEP
+                self.step(task_id, STEP_VISION, text)
                 return FILM_NO_PICTURE
             self.step(task_id, STEP_VISION, "No picture of the screen is available")
             return None
@@ -1547,7 +1705,9 @@ class ResearchService:
     async def _plan(self, task_id, user, question, context, description, quick) -> list[str]:
         rc = self.cfg.research
         count = rc.quick_queries if quick else rc.accurate_queries
-        parts = [f"Question: {question}", f"Context:\n{context}"]
+        parts = [f"Question: {question}"]
+        if context:
+            parts.append(f"Context:\n{context}")
         if description:
             parts.append(f"What the picture shows:\n{description}")
         messages = [
@@ -1568,8 +1728,11 @@ class ResearchService:
             listed = doc.get("queries") if isinstance(doc, dict) else None
             queries = [q.strip() for q in listed or [] if isinstance(q, str) and q.strip()]
         except (LLMError, ValueError):
-            queries = []
-        queries = (queries or [question])[:count]
+            queries = [question]
+        queries = queries[:count]
+        if not queries:
+            self.step(task_id, STEP_SEARCH, NO_SEARCH_NEEDED_TEXT)
+            return queries
         self.step(task_id, STEP_SEARCH, "Searching: " + "; ".join(queries))
         return queries
 
@@ -1969,8 +2132,15 @@ def _context_step(state: dict[str, Any], raw: str | None = None) -> str:
     return f"{asked}On screen: {title}"
 
 
+def chatter_answer() -> dict[str, Any]:
+    """The acknowledgement of a remark that is not a question: one sentence, no document, no sources."""
+    return {"spoken": CHATTER_ANSWER, "blocks": [{"type": "text", "markdown": CHATTER_ANSWER}]}
+
+
 def _write_prompt(question: str, context: str, description: str | None, found: Found) -> str:
-    parts = [f"Question: {question}", f"Context:\n{context}"]
+    parts = [f"Question: {question}"]
+    if context:
+        parts.append(f"Context:\n{context}")
     if description:
         parts.append(f"What the picture shows:\n{description}")
     if found.sources:

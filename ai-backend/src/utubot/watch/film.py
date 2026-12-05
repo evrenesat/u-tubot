@@ -19,6 +19,7 @@ from typing import Any
 
 import httpx
 
+from ..browser_headers import browser_headers
 from ..config import Config
 from ..urlguard import UrlRejected, guarded_get
 
@@ -125,6 +126,7 @@ async def download_film(
             allow_hosts=watched.film_stream_hosts,
             max_redirects=watched.film_max_redirects,
             timeout_s=watched.film_timeout_s,
+            headers=browser_headers(),
         ) as resp:
             if resp.status_code != HTTP_OK:
                 raise FilmDownloadError(DOWNLOAD_FAILED)

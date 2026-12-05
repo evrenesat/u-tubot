@@ -52,7 +52,9 @@ from .cuts import CUT_JSON_RULES, CUT_SYSTEM, CutRefused, CutService
 from .db import MAX_CHANNEL_ID_CHARS, Database
 from .devicereports import DeviceReports, install_report_routes
 from .devicesettings import DeviceSettings, install_settings_routes
+from .episode_titles import EpisodeTitles
 from .feature import feature_run
+from .film_progress_routes import install_film_progress_routes
 from .film_state_routes import install_film_state_routes
 from .filmroutes import install_film_routes
 from .films import SOURCE_KIND_FILM, FilmSubtitles, film_source, legacy_film_video_ids
@@ -63,6 +65,7 @@ from .inbox import (
     InboxService,
     thumbnail_for,
 )
+from .intentgate import IntentGate
 from .ledger import LedgerService
 from .llm import LLMClient
 from .media_archive import ENTRY_LIMIT, MediaArchive
@@ -99,6 +102,7 @@ from .models import (
     QueryMeta,
     SummaryAdhoc,
 )
+from .playback.routes import install_playback_routes
 from .processed import ProcessedService
 from .prompts import (
     BUILTIN_CUT_DEFAULTS,
@@ -254,6 +258,7 @@ class Services:
     jobs: JobQueue
     reports: JobReports
     cuts: CutService
+    episode_titles: EpisodeTitles
     processed: ProcessedService
     shelf: ShelfService
     inbox: InboxService
@@ -277,11 +282,13 @@ class Services:
     screen_frames: Any = None
     screen_asks: Any = None
     research: Any = None
+    intent: Any = None
     watchalong: Any = None
     autocuts: Any = None
     secrets: Any = None
     stremio_transport: Any = None
     stremio_resolver: Any = None
+    stremio_progress_push: dict = field(default_factory=dict)
     build: buildinfo.Build = field(default_factory=buildinfo.detect)
 
 
@@ -364,6 +371,9 @@ def build_services(
             gate,
             inbox,
             FilmSubtitles(cfg.films, films_transport, films_resolver),
+        ),
+        episode_titles=EpisodeTitles(
+            db, cfg.films.meta_url, cfg.films.timeout_s, films_transport, films_resolver
         ),
         processed=ProcessedService(db, transcripts, prompts),
         shelf=ShelfService(db, transcripts),
@@ -1142,6 +1152,7 @@ def create_app(
             "youtube": svc.gate.snapshot(),
             "asr": {"engines": svc.transcription.engines.status()},
             "archive": svc.archive.status(),
+            "intent": svc.intent.counts(),
         }
 
     @app.get("/v1/admin/archive")
@@ -2111,6 +2122,7 @@ def create_app(
     svc.autocuts = AutoCuts(svc)
     svc.screen_frames = ScreenFrames(cfg, svc.gate, svc.screens)
     svc.screen_asks = ScreenAsks(cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm)
+    svc.intent = IntentGate(cfg, svc.db, svc.llm)
     svc.research = ResearchService(
         cfg,
         svc.db,
@@ -2147,6 +2159,7 @@ def create_app(
     )
     install_web_routes(app, deps)
     install_voice_routes(app, deps)
+    install_playback_routes(app, deps)
     install_settings_routes(app, deps)
     install_report_routes(app, deps)
     install_screen_routes(app, deps)
@@ -2155,6 +2168,7 @@ def create_app(
     install_film_routes(app, deps)
     install_stremio_routes(app, deps)
     install_film_state_routes(app, deps)
+    install_film_progress_routes(app, deps)
     install_studio_routes(app, deps)
     return app
 

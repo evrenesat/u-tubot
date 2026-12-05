@@ -4,6 +4,15 @@ export const QUICK = "quick";
 export const ACCURATE = "accurate";
 export const AUTO = "auto";
 export const DEFAULT_QUESTION = "What am I seeing?";
+// Shown when the server understood no words in a voice turn; such a turn asks nothing.
+export const NO_WORDS_NOTICE = "I didn't catch any words";
+// What the voice turn understood, shown before its answer arrives.
+export function heardNotice(text) {
+  return `Heard: ${String(text || "").trim()}`;
+}
+// How much of a spoken answer is read aloud: off, short (the direct answer), medium (the answer and the key facts), full (all of it).
+export const SPOKEN_DETAILS = ["off", "short", "medium", "full"];
+export const DEFAULT_SPOKEN_DETAIL = "medium";
 
 // The same cues as the backend (`research.detect_mode`); the backend is the judge, this only decides which toggle
 // value to send so a typed cue wins over the toggle. Several-word cues count anywhere; a bare word only at the start
@@ -34,15 +43,28 @@ export function modeToSend(toggle, text) {
   return toggle === QUICK ? QUICK : AUTO;
 }
 
-export const SPOKEN_DETAILS = ["off", "short", "medium", "full"];
 const SPOKEN_CUE = /(^|[^\p{L}\p{N}_])(briefly|in\s+short|quickly|in\s+detail|tell\s+me\s+everything|read\s+it\s+all)(?![\p{L}\p{N}_])/giu;
 const SPOKEN_CUE_DETAIL = { briefly: "short", "in short": "short", quickly: "short", "in detail": "full", "tell me everything": "full", "read it all": "full" };
+
+// The level the shell or the stored setting names; anything else is the default.
+export function spokenDetailOf(value) {
+  return SPOKEN_DETAILS.includes(value) ? value : DEFAULT_SPOKEN_DETAIL;
+}
+
+export function speaksAnswers(level) {
+  return spokenDetailOf(level) !== "off";
+}
+
+// The body of `POST /v1/me/research`: the spoken-answer level goes with every question.
+export function askBody(question, mode, spokenDetail, extra = {}) {
+  return { question, mode, spoken_detail: spokenDetailOf(spokenDetail), ...extra };
+}
 
 // The length of the spoken answer for one question: a cue in the question ("briefly", "in detail") wins over the
 // setting for that question only; the same cue rule as the backend (`research_spoken.resolve_spoken`).
 export function spokenDetailFor(setting, text) {
   const value = String(text || "").replace(/\s+/g, " ").trim();
-  let detail = SPOKEN_DETAILS.includes(setting) ? setting : "medium";
+  let detail = spokenDetailOf(setting);
   for (const m of value.matchAll(SPOKEN_CUE)) {
     const start = m.index + m[1].length;
     const end = start + m[2].length;
@@ -61,6 +83,14 @@ export function clock(seconds) {
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+// The title of an answer: the document's title, else the question (a short acknowledgement has no document). Never the screen.
+export function answerTitle(question, answer) {
+  const doc = answer && answer.document;
+  const title = doc && typeof doc.title === "string" ? doc.title.trim() : "";
+  const asked = String(question || "").trim();
+  return title || asked || DEFAULT_QUESTION;
 }
 
 export function onScreenTitle(state) {
@@ -88,6 +118,31 @@ export function stateLine(state) {
     return `${state.paused ? "Paused" : where} · ${clock(state.position_s)}${total}`;
   }
   return where;
+}
+
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+const SCREEN_ICON = { browse: "films", search: "tv", channel: "tv", player: "play", film: "films", settings: "settings", other: "tv" };
+const SCREEN_NAME = { browse: "Browsing", search: "Searching", channel: "Channel", player: "Watching", film: "Watching", settings: "Settings", other: "On the TV" };
+const NOTHING = { kind: "none", title: "Nothing playing", line: "", icon: null, image: null };
+
+// What the "Now on TV" strip shows. "none": no box, one text line. "card": the icon and a title on a dark card.
+// "poster": a YouTube video's poster. "frame": the live frame of a film. `frameUrl` is the film frame's address;
+// an address in `broken` did not load, so the card shows instead.
+export function stripContent(state, { frameUrl = null, broken = new Set() } = {}) {
+  if (!state || state.screen === "away") return NOTHING;
+  const line = stateLine(state);
+  if (state.screen === "film" && state.film && state.film.name) {
+    if (frameUrl && !broken.has(frameUrl)) return { kind: "frame", title: state.film.name, line, icon: "films", image: frameUrl };
+    return { kind: "card", title: state.film.name, line, icon: "films", image: null };
+  }
+  if (state.screen === "player" && VIDEO_ID.test(state.video_id || "")) {
+    const title = state.title || "Video";
+    const image = "https://i.ytimg.com/vi/" + state.video_id + "/mqdefault.jpg";
+    if (broken.has(image)) return { kind: "card", title, line, icon: "play", image: null };
+    return { kind: "poster", title, line, icon: "play", image };
+  }
+  const title = state.screen === "player" || state.screen === "film" ? onScreenTitle(state) || "Playing" : SCREEN_NAME[state.screen] || "On the TV";
+  return { kind: "card", title, line, icon: SCREEN_ICON[state.screen] || "tv", image: null };
 }
 
 export function progress(state) {
@@ -199,8 +254,9 @@ export const HOLD_MAX_MS = 30_000;
 export const VOICE_VIEWS = {
   idle: { label: "Tap the mic to ask", icon: "mic", disabled: false, cancel: false },
   wake: { label: "Say R2T4 or tap the mic", icon: "mic", disabled: false, cancel: false },
-  recording: { label: "Listening… tap to send", icon: "stop", disabled: false, cancel: true },
-  transcribing: { label: "Got it, transcribing…", icon: "spinner", disabled: true, cancel: false },
+  recording: { label: "Listening. Tap to send.", icon: "stop", disabled: false, cancel: true },
+  draft: { label: "The recording hit its limit. Tap to send.", icon: "chevron", disabled: false, cancel: true },
+  transcribing: { label: "Understanding...", icon: "spinner", disabled: true, cancel: false },
   thinking: { label: "Thinking…", icon: "mic", disabled: false, cancel: false },
   speaking: { label: "Speaking… tap to stop", icon: "stop", disabled: false, cancel: false },
   error: { label: "Voice error", icon: "mic", disabled: false, cancel: false },
@@ -218,6 +274,7 @@ export function wakeLabel(phrase) {
 export function turnView({ native = "idle", playing = false, thinking = false, playbackAware = true } = {}) {
   if (native === "error") return "error";
   if (native === "recording") return "recording";
+  if (native === "draft") return "draft";
   if (native === "transcribing" || native === "asking") return "transcribing";
   if (playing || native === "speaking") return "speaking";
   if (thinking) return "thinking";
@@ -226,7 +283,7 @@ export function turnView({ native = "idle", playing = false, thinking = false, p
 
 // What the mic button does in a view. `interrupt` stops all playback first, then asks the shell to record.
 export function micAction(view) {
-  if (view === "recording") return "send";
+  if (view === "recording" || view === "draft") return "send";
   if (view === "speaking") return "interrupt";
   if (view === "transcribing") return "none";
   return "start";
@@ -234,13 +291,22 @@ export function micAction(view) {
 
 // While the user records or waits for the transcript, nothing of ours may play.
 export function userHasTurn(view) {
-  return view === "recording" || view === "transcribing";
+  return view === "recording" || view === "draft" || view === "transcribing";
 }
 
+// The running time of a recording as mm:ss (a recording can run for the whole cap).
 export function recordingText(elapsedS) {
   const s = Math.max(0, Math.floor(Number(elapsedS) || 0));
-  return `${s}s`;
+  const minutes = Math.floor(s / 60);
+  return `${String(minutes).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
+
+// What a wake-started recording shows under its timer: the wake phrase ends it too, as well as a tap.
+export function wakeStopText(phrase) {
+  const text = typeof phrase === "string" ? phrase.trim() : "";
+  return text ? `Say ${text} again or tap to send` : "Say the wake phrase again or tap to send";
+}
+
 
 // A level from 0 to 1 as a count of lit meter bars.
 export function meterBars(level, bars = 5) {
@@ -251,4 +317,25 @@ export function meterBars(level, bars = 5) {
 // A spoken item that became ready while the user had the turn: play it after (`play`), or only show it (`text`) when it waited too long.
 export function heldSpeechPlan(heldMs, maxMs = HOLD_MAX_MS) {
   return heldMs > maxMs ? "text" : "play";
+}
+
+// A question the intent gate held (`{held, text, reason}` from the server): the card's state, kept for the page.
+export const HELD_TTL_MS = 24 * 60 * 60 * 1000;
+export const HELD_KEEP = 5;
+
+export function addHeld(list, text, now) {
+  const card = { id: now + ":" + text, text: String(text || ""), at: now };
+  return [card, ...list.filter((c) => c.text !== card.text)].slice(0, HELD_KEEP);
+}
+
+export function liveHeld(list, now) {
+  return list.filter((c) => now - c.at < HELD_TTL_MS);
+}
+
+export function dismissHeld(list, id) {
+  return list.filter((c) => c.id !== id);
+}
+
+export function isHeld(reply) {
+  return Boolean(reply && reply.held === true);
 }

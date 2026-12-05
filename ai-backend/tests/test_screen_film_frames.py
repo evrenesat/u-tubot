@@ -9,17 +9,20 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import stat
 import sys
 import textwrap
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import httpx
 import pytest
 
 from tests.test_voice_api import as_device, pair_device
 from utubot import screens
-from utubot.screens import FilmSeekProxy, FrameUnavailable, grab_frame
+from utubot.browser_headers import ACCEPT_LANGUAGE, BROWSER_USER_AGENT
+from utubot.screens import FilmSeekProxy, FrameUnavailable, ScreenFrames, grab_frame
 from utubot.watch import ffmpeg
 
 FILM_BYTES = bytes(range(256)) * 4096
@@ -34,10 +37,14 @@ FILM = {
 class RangeServer:
     """A loopback origin that answers ranges like a real CDN: 206 for a range, 200 without one."""
 
-    def __init__(self, body: bytes, *, ignore_range=False, kind="video/mp4", status=None):
+    def __init__(
+        self, body: bytes, *, ignore_range=False, kind="video/mp4", status=None, need_browser=False
+    ):
         self.body, self.ignore_range, self.kind, self.status = body, ignore_range, kind, status
+        self.need_browser = need_browser
         self.ranges: list[str] = []
         self.paths: list[str] = []
+        self.seen: list[dict[str, str]] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -46,8 +53,15 @@ class RangeServer:
 
             def do_GET(self):
                 outer.paths.append(self.path)
+                outer.seen.append({k.lower(): v for k, v in self.headers.items()})
                 rng = self.headers.get("Range", "")
                 outer.ranges.append(rng)
+                if outer.need_browser and "Mozilla/" not in self.headers.get("User-Agent", ""):
+                    self.send_response(403)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if outer.status is not None:
                     self.send_response(outer.status)
                     self.send_header("Content-Length", "0")
@@ -365,3 +379,149 @@ def test_a_timed_out_or_missing_ffmpeg_is_the_frame_failed_answer(monkeypatch):
     with pytest.raises(FrameUnavailable) as caught:
         grab_frame("http://127.0.0.1:1/t/x.mp4", 1.0, 320, 5.0, film=True)
     assert str(caught.value) == screens.FRAME_FAILED
+
+
+# ---- the browser headers and the reason a film host refused ---------------------------------------
+
+
+async def test_a_grab_from_an_origin_that_wants_a_browser_agent_gets_the_picture(env, fake_ffmpeg):
+    _, client = await tv(env)
+    allow(env)
+    with RangeServer(FILM_BYTES, need_browser=True) as origin:
+        await client.post("/v1/device/screen", json=film_state(origin.url, position=10))
+        resp = await film_frame(env)
+    assert resp.status_code == 200
+    assert origin.seen and all("Mozilla/" in s["user-agent"] for s in origin.seen)
+
+
+async def test_the_proxy_sends_browser_headers_and_the_range_on_every_request(env):
+    allow(env)
+    with RangeServer(FILM_BYTES) as origin:
+        async with FilmSeekProxy(origin.url, env.cfg.cuts.watched) as proxy:
+            reader, writer = await asyncio.open_connection("127.0.0.1", proxy.port)
+            path = proxy.url.split("127.0.0.1:" + str(proxy.port), 1)[1]
+            writer.write(f"GET {path} HTTP/1.1\r\nHost: x\r\nRange: bytes=0-7\r\n\r\n".encode())
+            await writer.drain()
+            await reader.read()
+            writer.close()
+    (seen,) = origin.seen
+    assert seen["user-agent"] == BROWSER_USER_AGENT
+    assert seen["accept"] == "*/*"
+    assert seen["accept-language"] == ACCEPT_LANGUAGE
+    assert seen["range"] == "bytes=0-7"
+
+
+async def test_the_proxy_never_forwards_the_tv_headers_or_a_cookie(env):
+    allow(env)
+    with RangeServer(FILM_BYTES) as origin:
+        async with FilmSeekProxy(origin.url, env.cfg.cuts.watched) as proxy:
+            reader, writer = await asyncio.open_connection("127.0.0.1", proxy.port)
+            path = proxy.url.split("127.0.0.1:" + str(proxy.port), 1)[1]
+            writer.write(
+                (
+                    f"GET {path} HTTP/1.1\r\nHost: x\r\nRange: bytes=0-7\r\n"
+                    "Cookie: session=secret\r\nAuthorization: Bearer t0ken\r\n"
+                    "X-Device-Token: abc\r\nReferer: https://tv.example/\r\nUser-Agent: TV/1\r\n\r\n"
+                ).encode()
+            )
+            await writer.drain()
+            await reader.read()
+            writer.close()
+    (seen,) = origin.seen
+    assert "cookie" not in seen and "authorization" not in seen
+    assert "x-device-token" not in seen and "referer" not in seen
+    assert seen["user-agent"] == BROWSER_USER_AGENT
+
+
+async def test_a_403_origin_is_the_origin_403_reason_and_is_logged_once_without_the_path(
+    env, fake_ffmpeg, caplog
+):
+    _, client = await tv(env)
+    allow(env)
+    caplog.set_level("INFO", logger="utubot.screens")
+    with RangeServer(FILM_BYTES, status=403) as origin:
+        await client.post("/v1/device/screen", json=film_state(origin.url))
+        resp = await film_frame(env)
+    assert resp.status_code == 404
+    records = [r for r in caplog.records if "origin_403" in r.getMessage()]
+    assert len(records) == 1
+    assert "127.0.0.1" in records[0].getMessage()
+    assert "/a.mp4" not in caplog.text
+
+
+async def test_the_frame_error_carries_the_reason_code(env, fake_ffmpeg):
+    allow(env)
+    cfg_frames = ScreenFrames(env.cfg, gate=None, store=None, resolver=_loopback)
+    with RangeServer(FILM_BYTES, status=403) as origin:
+        with pytest.raises(FrameUnavailable) as caught:
+            await cfg_frames.frame(film_state(origin.url))
+    assert caught.value.reason == "origin_403"
+    assert str(caught.value) == screens.FRAME_FAILED
+
+
+@pytest.mark.parametrize(
+    ("setup", "reason"),
+    [
+        ({"ignore_range": True}, "origin_not_range"),
+        ({"kind": "application/vnd.apple.mpegurl"}, "not_media"),
+    ],
+)
+async def test_each_origin_answer_that_is_not_the_film_has_its_reason(
+    env, fake_ffmpeg, setup, reason
+):
+    allow(env)
+    frames = ScreenFrames(env.cfg, gate=None, store=None, resolver=_loopback)
+    with RangeServer(FILM_BYTES, **setup) as origin:
+        with pytest.raises(FrameUnavailable) as caught:
+            await frames.frame(film_state(origin.url, position=10))
+    assert caught.value.reason == reason
+
+
+async def test_a_refused_or_timed_out_origin_has_its_reason(env, fake_ffmpeg, monkeypatch):
+    allow(env)
+    frames = ScreenFrames(env.cfg, gate=None, store=None, resolver=_loopback)
+    url = "http://127.0.0.1:9/a.mp4"
+
+    class Timeout:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            raise httpx.ReadTimeout("slow")
+
+        async def __aexit__(self, *exc):
+            return None
+
+    monkeypatch.setattr(screens, "guarded_get", Timeout)
+    with pytest.raises(FrameUnavailable) as caught:
+        await frames.frame(film_state(url))
+    assert caught.value.reason == "origin_timeout"
+
+    class Refused(Timeout):
+        async def __aenter__(self):
+            raise screens.UrlRejected("private address")
+
+    monkeypatch.setattr(screens, "guarded_get", Refused)
+    with pytest.raises(FrameUnavailable) as caught:
+        await frames.frame(film_state(url))
+    assert caught.value.reason == "origin_refused_host"
+
+
+# ---- a real ffmpeg reads the film through the proxy from a host that wants a browser ----------
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+async def test_a_real_ffmpeg_grab_succeeds_only_with_the_browser_headers(env, tmp_path):
+    from tests.test_screens_exact_frame import make_clip
+
+    allow(env)
+    clip = make_clip(tmp_path / "bars.mp4")
+    frames = ScreenFrames(env.cfg, gate=None, store=None, resolver=_loopback)
+    with RangeServer(clip, need_browser=True) as origin:
+        jpeg = await frames.frame(film_state(origin.url, position=3.2), exact=True)
+    assert jpeg.startswith(b"\xff\xd8")
+    assert origin.seen and all(s["user-agent"] == BROWSER_USER_AGENT for s in origin.seen)
+
+
+async def _loopback(host, port):
+    return ["127.0.0.1"]
