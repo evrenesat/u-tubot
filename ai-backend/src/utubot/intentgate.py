@@ -1,9 +1,10 @@
 """The intent gate: a voice question that is accidental or partial is held, never answered or spoken.
 
 Rules first, with no model: empty text, filler and greetings, the wake phrase alone, speech-engine filler on silence,
-and texts shorter than `[intent] min_words` that do not start with a question word or a command verb. A text the rules
-do not decide and that has at most `judge_max_words` words gets one call to the fast tier. A failed or timed-out
-judgement counts as clear: an outage never blocks a real question. Only the verdict's reason code is logged or counted,
+a text that starts with a question word or a command verb (or ends with a question mark) and has `min_words` words is clear,
+and texts shorter than `[intent] min_words` are held. A text the rules do not decide and that has at most `judge_max_words`
+words gets one call to the fast tier, and the judge holds only a short text (at most `judge_hold_max_words`) with no
+question or command cue. A failed or timed-out judgement counts as clear: an outage never blocks a real question. Only the verdict's reason code is logged or counted,
 never the text. `ai/CONTRACT.md` ("Intent gate") and `docs/server.md` describe the wire.
 """
 
@@ -33,6 +34,7 @@ R_WAKE = "wake"
 R_FILLER = "filler"
 R_LONG = "long"
 R_QUESTION = "question-start"
+R_QUESTION_MARK = "question-mark"
 R_SHORT = "short"
 R_JUDGE_CLEAR = "judge-clear"
 R_JUDGE_UNCLEAR = "judge-unclear"
@@ -123,27 +125,51 @@ def words_of(text: str) -> list[str]:
     return WORD_RE.findall(text.replace("İ", "i").lower())
 
 
-def rules(text: str, cfg: IntentConfig) -> Verdict | None:
-    """The verdict the rules decide, or None when the judgement must decide."""
+def body_words(text: str) -> list[str]:
+    """The words of a text with a leading wake phrase removed."""
     words = words_of(text)
-    if not words:
-        return Verdict(ACCIDENTAL, R_EMPTY)
     for wake in WAKE_PHRASES:
         if tuple(words[: len(wake)]) == wake:
-            words = words[len(wake) :]
-            break
+            return words[len(wake) :]
+    return words
+
+
+def start_of(words: list[str], cfg: IntentConfig) -> str:
+    """`question`, `command` or `other`: what the text starts with (the log's `start=`)."""
+    if not words:
+        return "other"
+    if words[0] in cfg.question_words:
+        return "question"
+    if words[0] in cfg.command_verbs:
+        return "command"
+    return "other"
+
+
+def rules(text: str, cfg: IntentConfig) -> Verdict | None:
+    """The verdict the rules decide, or None when the judgement must decide."""
+    if not words_of(text):
+        return Verdict(ACCIDENTAL, R_EMPTY)
+    words = body_words(text)
     if not words:
         return Verdict(ACCIDENTAL, R_WAKE)
     if " ".join(words) in FILLER:
         return Verdict(ACCIDENTAL, R_FILLER)
+    if len(words) >= cfg.min_words and start_of(words, cfg) != "other":
+        return Verdict(CLEAR, R_QUESTION)
+    if len(words) >= cfg.min_words and text.strip().endswith("?"):
+        return Verdict(CLEAR, R_QUESTION_MARK)
     if len(words) > cfg.judge_max_words:
         return Verdict(CLEAR, R_LONG)
     if len(words) < cfg.min_words:
-        starts = set(cfg.question_words) | set(cfg.command_verbs)
-        if len(words) >= 2 and words[0] in starts:
+        if len(words) >= 2 and start_of(words, cfg) != "other":
             return Verdict(CLEAR, R_QUESTION)
         return Verdict(UNCLEAR, R_SHORT)
     return None
+
+
+def has_cue(words: list[str], cfg: IntentConfig) -> bool:
+    """A question word or a command verb anywhere in the text: the judge may not hold such a text."""
+    return any(w in cfg.question_words or w in cfg.command_verbs for w in words)
 
 
 async def held_by_gate(
@@ -155,7 +181,7 @@ async def held_by_gate(
     latest = svc.screens.latest(user, device)
     state = (latest or {}).get("state") or {}
     verdict = await svc.intent.judge(
-        text, {"screen": state.get("screen"), "title": state.get("title")}
+        text, {"screen": state.get("screen"), "title": state.get("title")}, body.get("source")
     )
     if verdict.clear:
         return None
@@ -172,15 +198,17 @@ class IntentGate:
     def conf(self) -> IntentConfig:
         return self.cfg.intent
 
-    async def judge(self, text: str, screen_context: dict[str, Any] | None = None) -> Verdict:
-        """The verdict for a voice text. Counted and logged by reason code; the text is neither."""
+    async def judge(
+        self, text: str, screen_context: dict[str, Any] | None = None, source: str | None = None
+    ) -> Verdict:
+        """The verdict for a voice text. Counted and logged by reason code; the text is never logged."""
         conf = self.conf
         if not conf.enabled:
             return Verdict(CLEAR, R_JUDGE_CLEAR)
         verdict = rules(text, conf)
         if verdict is None:
             verdict = await self._model(text, screen_context or {})
-        self.record(verdict)
+        self.record(verdict, text, source)
         return verdict
 
     async def _model(self, text: str, context: dict[str, Any]) -> Verdict:
@@ -213,14 +241,27 @@ class IntentGate:
         if not isinstance(data, dict) or not isinstance(data.get("clear"), bool):
             log.warning("intent judge failed reason=%s", R_JUDGE_ERROR)
             return Verdict(CLEAR, R_JUDGE_ERROR)
-        if data["clear"]:
+        if data["clear"] or not self._holds(text):
             return Verdict(CLEAR, R_JUDGE_CLEAR)
         return Verdict(UNCLEAR, R_JUDGE_UNCLEAR)
 
-    def record(self, verdict: Verdict) -> None:
+    def _holds(self, text: str) -> bool:
+        """The judge holds only a short text with no question or command cue; a longer one counts as clear."""
+        words = body_words(text)
+        return len(words) <= self.conf.judge_hold_max_words and not has_cue(words, self.conf)
+
+    def record(self, verdict: Verdict, text: str = "", source: str | None = None) -> None:
         day = time.strftime("%Y-%m-%d", time.gmtime(self.clock()))
         if verdict.kind != CLEAR:
-            log.info("intent held kind=%s reason=%s", verdict.kind, verdict.reason)
+            words = body_words(text)
+            log.info(
+                "intent held kind=%s reason=%s words=%d source=%s start=%s",
+                verdict.kind,
+                verdict.reason,
+                len(words),
+                "listen" if source == "listen" else "voice",
+                start_of(words, self.conf),
+            )
         self.db.execute(
             "INSERT INTO intent_verdicts(day,kind,reason,n) VALUES(?,?,?,1)"
             " ON CONFLICT(day,kind,reason) DO UPDATE SET n=n+1",
