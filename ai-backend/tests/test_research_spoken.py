@@ -205,3 +205,60 @@ def test_the_writer_rule_for_the_short_answer_is_in_the_prompt():
     )
     assert "no apology" in system and "one honest sentence" in system
     assert "friendly, knowledgeable" not in system
+
+
+def _full_with(block: dict) -> str:
+    return spoken.speech_text({"spoken_short": "The answer.", "blocks": [block]}, "full", RC)
+
+
+def test_full_reads_a_quote_in_full():
+    assert _full_with(
+        {"type": "quote", "text": "The bridge is a marvel.", "source_url": "https://x.example"}
+    ) == ("The answer. The bridge is a marvel.")
+
+
+def test_full_reads_each_table_row_as_label_value_pairs():
+    table = {
+        "type": "table",
+        "columns": ["Name", "Opened", "Length"],
+        "rows": [["Harbour Bridge", "1932", "503 m"], ["Tower", "", "1"]],
+    }
+    assert _full_with(table) == (
+        "The answer. Name: Harbour Bridge, Opened: 1932, Length: 503 m. Name: Tower, Length: 1."
+    )
+
+
+def test_full_reads_timeline_items_in_order():
+    timeline = {
+        "type": "timeline",
+        "items": [{"t": "1:13", "label": "The arch is built"}, {"t": "", "label": "Opening day"}],
+    }
+    assert _full_with(timeline) == "The answer. At 1:13, The arch is built. Opening day."
+
+
+def test_full_reads_text_heading_card_quote_table_and_timeline_in_page_order():
+    answer = {
+        "spoken_short": "The answer.",
+        "blocks": [
+            {"type": "heading", "text": "History"},
+            {"type": "quote", "text": "A quote here."},
+            {"type": "table", "columns": ["A"], "rows": [["one"]]},
+            {"type": "timeline", "items": [{"t": "0:05", "label": "Start"}]},
+            {"type": "card", "title": "Bridge", "subtitle": "Sydney"},
+        ],
+    }
+    text = spoken.speech_text(answer, "full", RC)
+    order = ["Next: History.", "A quote here.", "A: one.", "At 0:05, Start.", "Bridge, Sydney."]
+    positions = [text.index(part) for part in order]
+    assert positions == sorted(positions) and text.startswith("The answer.")
+
+
+def test_the_medium_level_does_not_read_quotes_or_tables():
+    answer = {
+        "spoken_short": "The answer.",
+        "blocks": [
+            {"type": "quote", "text": "A quote here."},
+            {"type": "table", "columns": ["A"], "rows": [["one"]]},
+        ],
+    }
+    assert spoken.speech_text(answer, "medium", RC) == "The answer."

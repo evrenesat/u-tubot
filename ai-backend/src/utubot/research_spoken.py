@@ -1,7 +1,7 @@
 """What is read aloud for a phone research answer, by level: `short`, `medium` and `full`.
 
 Pure functions, no I/O. `short` is the writer's `spoken_short` (the direct answer). `medium` adds the key facts of the
-first text block and the card captions. `full` adds every text block, heading, list item and card caption in page order.
+first text block and the card captions. `full` adds every text block, heading, card caption, quote, table row and timeline item in page order.
 Each level is cut at a sentence boundary; a cut `full` ends with "There is more on the page."."""
 
 from __future__ import annotations
@@ -115,6 +115,40 @@ def _short_text(answer: dict[str, Any]) -> str:
     return " ".join(sentences(first)[:2])
 
 
+def _table_sentences(block: dict[str, Any]) -> list[str]:
+    """One sentence per row: "label: value, label: value"; the columns name the values."""
+    columns = [clean(str(c)) for c in block.get("columns") or []]
+    out = []
+    for row in block.get("rows") or []:
+        if not isinstance(row, list):
+            continue
+        pairs = [
+            f"{columns[i]}: {clean(str(cell))}"
+            if i < len(columns) and columns[i]
+            else clean(str(cell))
+            for i, cell in enumerate(row)
+        ]
+        line = ", ".join(p for p in pairs if p.split(": ", 1)[-1])
+        if line:
+            out.append(line if ENDS_SENTENCE_RE.search(line) else line + ".")
+    return out
+
+
+def _timeline_sentences(block: dict[str, Any]) -> list[str]:
+    """One sentence per item, in order: "At 1:13, label."."""
+    out = []
+    for item in block.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        label = clean(str(item.get("label") or ""))
+        when = clean(str(item.get("t") or ""))
+        if not label:
+            continue
+        line = f"At {when}, {label}" if when else label
+        out.append(line if ENDS_SENTENCE_RE.search(line) else line + ".")
+    return out
+
+
 def speech_text(answer: dict[str, Any], level: str, rc: ResearchConfig) -> str:
     """The speech of one level. `short` is `spoken_short`; the longer levels start with it and add what is on the page."""
     short = _short_text(answer)
@@ -140,6 +174,12 @@ def speech_text(answer: dict[str, Any], level: str, rc: ResearchConfig) -> str:
             parts += _fresh([NEXT_HEADING.format(text=heading)] if heading else [], said)
         elif kind == "card":
             parts += _fresh([c for c in [_caption(block)] if c], said)
+        elif kind == "quote":
+            parts += _fresh(sentences(str(block.get("text") or "")), said)
+        elif kind == "table":
+            parts += _fresh(_table_sentences(block), said)
+        elif kind == "timeline":
+            parts += _fresh(_timeline_sentences(block), said)
     text, cut = _fill(short, parts, rc.spoken_full_max_chars)
     if not cut:
         return text
