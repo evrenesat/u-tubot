@@ -1,3 +1,12 @@
+## 2026-12-05 (UTB-856: subtitle auto-sync checkpoint 1, text anchors)
+
+- New `src/utubot/subsync.py`, pure stdlib (no numpy): `normalize` (lower case, NFKD without diacritics, tokens `[^\W_]+`), `strip_sdh` (markup via `films.MARKUP_RE`, `[sound]`/`(sound)` captions, `SPEAKER:` names, music notes, leading dashes), `gram_index` (3-grams that occur in at most `MAX_GRAM_CUES` = 2 cues of the file), and `text_anchors(words, cues)`.
+- `text_anchors`: 3-gram votes per film window, candidate cues confirmed with `difflib.SequenceMatcher` on tokens (ratio >= 0.7, cue >= 3 tokens and >= 10 characters, `cutalign.MIN_TEXT_CHARS`). An anchor is `TextAnchor(cue, sub_s, film_s, ratio)`; film time is the first matched word's start minus the mean word length for unmatched leading tokens. Anchors are kept within `DELTA_KEEP_S` (0.6 s) of the window's delta mode (0.25 s bins).
+- Named constants at the top of the module, to move into `FilmSyncConfig` in checkpoint 2.
+- Measured on the synthetic talk with fake Whisper flaws, +2.4 s shift, 300 s, seeds 1, 2, 3, 7: coverage 100 % of phrases with >= 3 words, median |delta - 2.4| about 3 ms, max 0.41 s (the flawed squeezed run).
+- Tests: `tests/test_subsync_anchors.py` (25 cases: normalise, SDH and markup, index limit, confirm, coverage and median on the shift, repeated line, far offset).
+- No wire change: `ai/CONTRACT.md` is not touched in this checkpoint. Nothing reaches a client yet.
+
 ## 2026-12-05 (UTB-837: progress conflicts resolve by sequence, not by clock; replaces 542)
 
 - Fix (blocking review of 542): `film_progress.resolve` decides "a row written after the parking" by sequence (`current.seq != theirs.seq`, the parked snapshot's seq), not by `updated_ms` against `created_ms`. A fast TV clock no longer keeps its row over a parked `mine`; a slow TV's row saved after the parking is no longer overwritten.
