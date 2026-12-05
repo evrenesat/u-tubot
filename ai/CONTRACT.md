@@ -2198,7 +2198,9 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - Install: `PackageInstaller` session with `setRequireUserAction(USER_ACTION_REQUIRED)` on Android 12+, so the system installer prompt
   always appears and the user confirms every install (no silent install; the manifest has no `UPDATE_PACKAGES_WITHOUT_USER_ACTION`).
   The prompt is started from an Activity, never from a broadcast receiver. Without "install unknown apps" for the app
-  the Settings row says "Allow installs from this app" and opens that system page. Results (success, failure text, signature
+  the Settings row says "Allow installs from this app" and opens that system page. The first time an update is found, Settings asks once
+  in a dialog ("Allow u·tubot to install its own updates? You still confirm every install."). In automatic mode with no permission, a
+  notification "Update ready, install not allowed" opens that page when tapped. Results (success, failure text, signature
   mismatch) show in the Settings row, never spoken.
 - Schedule: periodic check every 6 h (WorkManager; connected network, unmetered when "Only on Wi-Fi" is on) plus one check 60 s
   after app start; "Check now" runs it at once. "Only on Wi-Fi" applies to every download path (periodic, first check, retry, "Check now",
