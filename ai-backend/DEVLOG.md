@@ -1,3 +1,11 @@
+## UTB-927 (in place fix of PR 559, review round 2)
+
+- Shutdown rule is a plain function (`idleAction`, `VoiceIdle.kt`): with the wake word off a pause that drops a recording shuts the service down when it ends, not only at the capture's end; a silent microphone keeps it up for its retry. `stopWhenIdle` and `reopenWhenIdle` are honoured under pauses too.
+- A refused tap during playback leaves the loop Idle, so `resume()` scores the wake word again.
+- Errors carry an id (`VoiceError`); the page dismisses by id, so a repeated message shows again.
+- The notification reads "Microphone in use by another app" from the silent state.
+- `SilenceWatch` resets the run of signal on a gap too.
+
 ## 2026-12-05 (UTB-889: shelf tests no longer race the caption worker)
 
 - Flaky CI `test_limit_caps_the_videos_across_the_groups` (`assert [] == [VID1]`): the test env starts the real caption worker, which polls every 50 ms (`job_poll_s = 0.05` in tests). It claimed the test's `queued` row and ran it to `ready` before the request read the shelf, so the row moved groups.

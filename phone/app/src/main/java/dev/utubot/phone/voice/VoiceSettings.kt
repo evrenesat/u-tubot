@@ -87,7 +87,7 @@ data class VoiceSettings(
     val inputGain: Float = DEFAULT_INPUT_GAIN,
     val autoUpdate: Boolean = true,
     val wifiOnly: Boolean = true,
-    val releaseMicForOtherApps: Boolean = false,
+    val releaseMicForOtherApps: Boolean = true,
 ) {
     val wakeWordConfigured: Boolean get() = wakeWordEnabled
 }
@@ -127,7 +127,8 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
     private val gain = floatPreferencesKey("input_gain")
     private val autoUpdateKey = booleanPreferencesKey("auto_update")
     private val wifiOnlyKey = booleanPreferencesKey("update_wifi_only")
-    private val releaseMic = booleanPreferencesKey("release_mic_for_other_apps")
+    /** Stored only when the user turned the release off; no value means the default (on). */
+    private val micReleaseOff = booleanPreferencesKey("mic_release_off")
 
     val settings: Flow<VoiceSettings> = store.data.map { prefs ->
         val defaults = VoiceSettings()
@@ -144,7 +145,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             inputGain = clampInputGain(prefs[gain] ?: defaults.inputGain),
             autoUpdate = prefs[autoUpdateKey] ?: defaults.autoUpdate,
             wifiOnly = prefs[wifiOnlyKey] ?: defaults.wifiOnly,
-            releaseMicForOtherApps = prefs[releaseMic] ?: defaults.releaseMicForOtherApps,
+            releaseMicForOtherApps = prefs[micReleaseOff] != true,
         )
     }
 
@@ -175,7 +176,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             it[gain] = clampInputGain(value.inputGain)
             it[autoUpdateKey] = value.autoUpdate
             it[wifiOnlyKey] = value.wifiOnly
-            it[releaseMic] = value.releaseMicForOtherApps
+            if (value.releaseMicForOtherApps) it.remove(micReleaseOff) else it[micReleaseOff] = true
         }
     }
 }

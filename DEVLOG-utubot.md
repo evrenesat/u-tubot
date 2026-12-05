@@ -21,6 +21,28 @@
 - Not verified on a device: the real install of a newer build, the unattended install path and the install permission page.
 - Parity: not applicable (phone only).
 
+## 2026-12-05 (phone: review fixes for the microphone coexistence, UTB-891)
+
+- A tap while the microphone is given up never records: `VoiceLoop.beginPrompt` refuses (loop pause flag or `VoiceHub.paused`) and reports "Microphone <status>. Recording did not start." through `onError`. Test per pause kind in `VoiceLoopTest`.
+- A silenced microphone shows "Microphone in use by another app. Retrying in <n> s." on the page and in the notification, and the service stays up with the wake word off.
+- `micStatusOf`: the owner's pause wins over a silence, so a pause made while silent shows after the retry clears it. `VoiceHub` drops the courtesy (call, screen-off) release when the setting is off.
+- The main page status line always shows, "off" included.
+- `SilenceWatch` uses plain longs with NOT_SET, no boxing; the back-off restarts only after 5 s of sustained signal. `HotPathAllocationTest` covers the frame path (0 bytes per frame).
+- Lint: the microphone foreground type is used from API 30 (`foregroundMicrophone`, `@RequiresApi(R)`), so `InlinedApi` is gone.
+- `PhoneFlowTest` failed once under full-suite load and passed alone twice; not touched by this change.
+
+## 2026-12-05 (phone: the microphone coexists with other apps, UTB-867)
+
+- Release for other apps is on by default (`mic_release_off` stored only when the owner turns it off). The Settings line explains it.
+- `SilenceWatch`: 3 s of exact zeros on a live capture is another app's priority. The capture is released, shown as "silent (another app has priority)", and retried after 10 s, 20 s, 40 s, 60 s at most. Signal on a retry is `mic retry ok`.
+- Status word (`MicStatus`, `micStatusOf`): off, listening, released for another app, released (paused by you), silent. Shown on the main page overlay, in Settings and in the notification; logged as `mic state a->b reason=...`.
+- Courtesy release in a call (`AudioManager` mode IN_CALL or IN_COMMUNICATION), or screen off with the wake word off (`releaseForCourtesy`, polled every second).
+- "Pause listening for 10 minutes" from the notification and Settings (`PAUSE_REASON_USER`, resumes by itself).
+- `VoiceHub.micLog` routes the status lines to the voice log; the service sets it, so the tests stay free of Android logging.
+- Lint: `startForeground` with the API 29 overload is guarded by SDK version (the call was already there; lint failed on it).
+- Tests: `SilenceWatchTest` (fake clock), `MicStatusTest`, `CourtesyTest`, `MicPauseTest` (user pause, silent state, service stop), `VoiceSettingsStoreTest` (default on, an off survives a save).
+- Not verified on a device (the coordinator tests the XCover7).
+
 ## 2026-12-05 (phone: the injected file starts on a signal, the microphone is restored, no false passes, UTB-810)
 
 - `InjectedMic` delivers room noise (rms 8) until a debug PLAY, then the WAV from its first frame in real time, then noise. PLAY is the debug broadcast `dev.utubot.phone.debug.PLAY_INJECTED` (`PlayInjectedReceiver`, debug manifest only, ignored unless debuggable). The tap case sends it after the app shows "Listening. Tap to send."; the wake case sends it right before the wake phrase. Before, the file played during the script's sleeps and the tap started after it had ended.
