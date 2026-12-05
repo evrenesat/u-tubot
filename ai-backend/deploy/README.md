@@ -77,6 +77,38 @@ with `apksigner` or the built-in v2/v3 verifier). Run it from a timer; see `../.
 conditional requests (an unchanged list answers `304`), and a rate-limited run is remembered from `X-RateLimit-Reset` so later
 timer runs skip GitHub until the window resets.
 
+### Forge switch (GitHub or Forgejo)
+
+The release sync and the CI-state check run against one of two forges, chosen by `[app] forge` (default `github`) or the
+environment, which wins. Nothing changes while the variables are unset. The CD script (`/usr/local/sbin/utubot-cd` on the
+deploy container; outside this repository) reads these variables:
+
+| variable | meaning |
+| --- | --- |
+| `UTUBOT_FORGE` | `github` (default) or `forgejo`; an unknown value is refused with `unknown forge` |
+| `UTUBOT_FORGEJO_URL` | base address of the Forgejo server, for example `https://forge.example.com`; required for `forgejo` |
+| `UTUBOT_FORGE_TOKEN` | Forgejo's token (optional). GitHub never reads it; GitHub uses `[app] github_token_env`. Sent as a `token` header to the Forgejo API and to assets on the same host and port only |
+| `UTUBOT_CD_REPO` | the repository, `OWNER/NAME`; the CD script passes it as `--repo` |
+
+The CD script keeps calling `utubot app sync-github`, which is an alias of `utubot app sync-release --forge github`. To move
+the release sync to Forgejo, call `utubot app sync-release --forge forgejo --repo "$UTUBOT_CD_REPO"` (or set `UTUBOT_FORGE=forgejo`
+and keep `sync-github` out of the flow). For example, the CD environment for Forgejo:
+
+```sh
+UTUBOT_FORGE=forgejo
+UTUBOT_FORGEJO_URL=https://forge.example.com
+UTUBOT_FORGE_TOKEN=<read-only token, from the secret store>
+UTUBOT_CD_REPO=owner/u-tubot
+```
+
+The Forgejo sync takes the newest non-draft, non-prerelease release of the release list (it does not call a "latest" endpoint).
+Its commit status uses the combined `state` (`success`, `pending`, `failure`; Forgejo's `error` counts as `failure`).
+Not verified against a live Forgejo server.
+
+The CI-state check is `utubot app ci-state --sha <sha> [--repo OWNER/NAME] [--forge github|forgejo]`. It prints `success`,
+`pending` or `failure` and exits `0`, `2` or `1`; an unreachable forge exits `75`, a configuration error exits `1`. The CD script
+must call it: the repository holds no earlier CI check, and the script outside this repository is not changed by this change.
+
 ## Ops
 
 - logs: `journalctl -u utubot`
