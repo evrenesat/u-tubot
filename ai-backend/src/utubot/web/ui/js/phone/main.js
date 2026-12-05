@@ -235,7 +235,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     renderStage();
     return;
   }
-  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice, hear: spokenDetailFor(app.spokenDetail || SPOKEN_AUTO, text) };
+  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice, hear: accepted.spoken_level || spokenDetailFor(app.spokenDetail || SPOKEN_AUTO, text) };
   renderStage();
   watch(accepted.id, true, true);
 }
@@ -266,7 +266,7 @@ async function watch(id, speakWhenDone, openWhenDone = false, startAfter = 0) {
       cur.steps.push(s);
       after = Math.max(after, s.seq);
     }
-    Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, about: view.about, created_at: view.created_at, speech: view.speech, session_id: view.session_id, parent_id: view.parent_id });
+    Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, about: view.about, created_at: view.created_at, speech: view.speech, session_id: view.session_id, parent_id: view.parent_id, hear: view.spoken_level || cur.hear });
     renderStage();
     if (view.status === "done" || view.status === "failed") {
       if (view.status === "done" && speakWhenDone && view.answer && cur.hear !== "off") {

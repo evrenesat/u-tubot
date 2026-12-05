@@ -260,6 +260,8 @@ async def test_another_users_pipeline_is_not_visible(env):
 
 
 async def test_limit_caps_the_videos_across_the_groups(env):
+    # the caption worker claims queued rows in the background; stopped, it cannot move the seeded jobs
+    await env.svc.jobs.stop()
     base = time.time()
     add_job(env, VID1, status="queued", updated_at=base - 30)
     add_job(env, VID2, status="running", updated_at=base - 20)

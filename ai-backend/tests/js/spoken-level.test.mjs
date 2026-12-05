@@ -9,8 +9,17 @@ import { Node } from "./dom-stub.mjs";
 const requests = [];
 let accepted = 0;
 const spokenTexts = [];
+// the web setting of the stored policy; the server resolves `auto` to it, and a cue in the question overrides it
+let webSetting = "medium";
+const resolved = new Map();
 
 const never = () => new Promise(() => {});
+// the level the server resolves for a question, as `research.submit` does (`spoken_level` in the reply and the view)
+function levelFor(sent, question) {
+  if (/\b(briefly|in short|quickly)\b/i.test(question) && !/\bin detail\b/i.test(question)) return "short";
+  if (/\b(in detail|tell me everything|read it all)\b/i.test(question)) return "full";
+  return sent === "auto" ? webSetting : sent;
+}
 const answerFor = (id, question) => ({
   id,
   question,
@@ -21,6 +30,7 @@ const answerFor = (id, question) => ({
   seconds: 1,
   // no server audio yet: the page falls back to its own voice, which is what these tests watch
   speech: "none",
+  spoken_level: resolved.get(id),
   about: null,
   created_at: new Date().toISOString(),
   session_id: null,
@@ -35,7 +45,9 @@ function route(url, method) {
   if (path === "/v1/me/research/sessions") return { items: [], next: null };
   if (path === "/v1/me/research" && method === "POST") {
     accepted += 1;
-    return { id: String(accepted), mode: "quick", status: "working", held: false };
+    const body = requests[requests.length - 1].body;
+    resolved.set(String(accepted), levelFor(body.spoken_detail, body.question));
+    return { id: String(accepted), mode: "quick", status: "working", held: false, spoken_level: resolved.get(String(accepted)) };
   }
   const m = /^\/v1\/me\/research\/([^/]+)$/.exec(path);
   if (m && method === "GET") return answerFor(decodeURIComponent(m[1]), "question " + accepted);
@@ -169,4 +181,34 @@ test("an unknown level from the shell, or none chosen on the phone, is auto: the
   await askOnce("loud", "when did the harbour bridge open");
   assert.equal(posts()[0].body.spoken_detail, "auto");
   assert.equal(spokenTexts.length, 1);
+});
+
+test("web Off with no level chosen on the phone: the page reads nothing, server or phone voice", async () => {
+  webSetting = "off";
+  await askOnce(null, "who built the harbour bridge");
+  assert.equal(posts()[0].body.spoken_detail, "auto", "the phone chose none");
+  assert.deepEqual(spokenTexts, [], "the server's Off is authoritative");
+  webSetting = "medium";
+});
+
+test("a typed question under web Off reads nothing", async () => {
+  webSetting = "off";
+  await askOnce(null, "who built the harbour bridge");
+  assert.equal(posts()[0].body.spoken_detail, "auto");
+  assert.deepEqual(spokenTexts, []);
+  webSetting = "medium";
+});
+
+test("phone Off reads nothing even when the web setting is Medium", async () => {
+  webSetting = "medium";
+  await askOnce("off", "who built the harbour bridge");
+  assert.deepEqual(spokenTexts, []);
+});
+
+test("phone Medium overrides web Off", async () => {
+  webSetting = "off";
+  await askOnce("medium", "who built the harbour bridge");
+  assert.equal(posts()[0].body.spoken_detail, "medium");
+  assert.deepEqual(spokenTexts, ["The harbour bridge opened in 1932."]);
+  webSetting = "medium";
 });

@@ -1,3 +1,10 @@
+## 2026-12-05 (UTB-882: web Off silences the phone's fallback voice; shelf test race; replaces nothing, fixes PR 555 in place)
+
+- Blocking review: with `voice.spoken_detail = off` on the web, the phone sent `auto`, the page's `cur.hear` was `auto`, and the page fell back to the phone's own voice. Fix: the reply to `POST /v1/me/research` and the task view carry `spoken_level` (the resolved level); the page takes it as the answer's `hear` and reads nothing when it is `off`. The native bridge is not changed: its "no level chosen" = Medium still applies to speech the page does not start (watch along remarks). Answers are gated in the page.
+- Tests: `tests/js/spoken-level.test.mjs` (the page mock now resolves `auto` to the web setting and returns `spoken_level` as the server does): web Off with no level on the phone, a typed question under web Off, phone Off, phone Medium over web Off. The first two fail without the fix. `tests/test_research.py::test_the_resolved_level_is_in_the_reply_and_the_view` checks the field in the reply and the view for web Off, a phone level and a cue.
+- CI flake: `tests/test_shelf.py::test_limit_caps_the_videos_across_the_groups` failed once in CI (`waiting` was `[]`). Cause: the `env` fixture starts the caption worker (poll 0.05 s in tests), which claims a seeded `queued` row in the background (reproduced: after 0.3 s VID1 was `ready` and VID2 `running`). Fix in the test: `await env.svc.jobs.stop()` before seeding, as `tests/test_captions.py` does. Shelf code has no clock dependence; the test passes on repeat runs.
+- Not verified on a device (no adb per the task).
+
 ## 2026-12-05 (UTB-854: spoken answers on PR 548 fixes; replaces 548, 543 and 499)
 
 - A broken short line no longer destroys the answer: `spoken_short` is enforced on the first attempt only; the repair keeps every block, and an over-long short line is cut at a sentence end (`research_spoken.cut_short`). "I cannot find", "I can't tell", "I don't know" are honest, not framing. Test: `test_a_broken_short_line_twice_keeps_every_block_and_the_direct_answer`.

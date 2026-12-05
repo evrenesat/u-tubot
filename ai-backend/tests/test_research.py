@@ -1283,6 +1283,25 @@ async def test_the_stored_setting_is_sent_as_it_is_and_auto_means_it_is_unset(en
     )
 
 
+async def test_the_resolved_level_is_in_the_reply_and_the_view(env, world):
+    version = (await env.client.get("/v1/me/settings")).json()["version"]
+    r = await env.client.put(
+        "/v1/me/settings",
+        json={"version": version, "settings": {"voice": {"spoken_detail": "off"}}},
+    )
+    assert r.status_code == 200, r.text
+    unset = await ask(env, "who built this bridge?", spoken_detail="auto")
+    assert unset["spoken_level"] == "off"
+    view = await finished(env, unset["id"])
+    assert view["spoken_level"] == "off"
+    assert view["speech"] == "none"
+    phone = await ask(env, "who built this bridge, again?", spoken_detail="medium")
+    assert phone["spoken_level"] == "medium"
+    cued = await ask(env, "who built this bridge, in detail?", spoken_detail="off")
+    assert cued["spoken_level"] == "full"
+    assert (await finished(env, cued["id"]))["spoken_level"] == "full"
+
+
 async def test_the_spoken_cues_are_served_once_for_the_page_and_the_server(env, world):
     me = (await env.client.get("/v1/me")).json()
     cues = me["features"]["spoken_cues"]

@@ -1250,6 +1250,7 @@ class ResearchService:
             "status": QUEUED,
             "mode_reason": reason,
             "session_id": str(session),
+            "spoken_level": detail,
         }
 
     def _notify(self) -> None:
@@ -2026,6 +2027,7 @@ class ResearchService:
             "session_id": str(row["session_id"]) if row["session_id"] is not None else None,
             "parent_id": str(row["parent_id"]) if row["parent_id"] is not None else None,
             "speech": row["speech_state"] or "none",
+            "spoken_level": row["spoken_detail"],
             "screen": public_state(json.loads(row["screen"])),
             "about": about_of(json.loads(row["screen"])),
             "frame_url": FRAME_ROUTE.format(id=row["id"]) if row["has_frame"] else None,
@@ -2036,7 +2038,7 @@ class ResearchService:
 
     def one(self, user: str, task_id: int):
         return self.db.one(
-            "SELECT id,user,question,mode,mode_reason,session_id,parent_id,speech_state,status,screen,answer,error,cached,"
+            "SELECT id,user,question,mode,mode_reason,session_id,parent_id,speech_state,spoken_detail,status,screen,answer,error,cached,"
             "created_at,finished_at,"
             "frame IS NOT NULL AS has_frame FROM research_tasks WHERE id=? AND user=?",
             [task_id, user],

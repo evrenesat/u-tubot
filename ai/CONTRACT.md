@@ -1417,13 +1417,13 @@ precedence (override, `[users.policy]`, `[default_policy]`, built-in, then the s
 the prompt-default calls. `auto_transcribe` is `off`, `on_dwell` or `on_open`; the TV settings are `summary_delay_ms` (0-10000),
 `summary_panel`, `auto_captions`, `update_checks`; thresholds are 0-1.01; at most 50 topics of at most 80 characters.
 `voice.spoken_detail` (`off`, `short`, `medium` default, `full`) is how much of an answer is read aloud: `off` makes no speech task
-(the page still shows the answer, and the page's native fallback stays silent). The answer stores three levels in `spoken_levels`
+(the page still shows the answer; the page reads nothing, neither the server's audio nor the phone's own voice). The answer stores three levels in `spoken_levels`
 (`short`, `medium`, `full`): `short` is the writer's `spoken_short` (one or two sentences, the answer first); `medium` adds the key facts
 of the first text block and the card captions, up to `[research] spoken_medium_max_chars`; `full` reads the whole page in order (a heading
 is said as "Next: <heading>."; a quote is read in full; a table row as "label: value, label: value"; a timeline item as "At <time>, <label>."), cut at a sentence boundary with "There is more on the page." at `spoken_full_max_chars`. Speech is cut
 sentence by sentence. A request may send `spoken_detail` (`off`, `short`, `medium`, `full`; `auto` or no value means the stored setting; another value is a 400), which overrides the
 setting for that task; the same question at another level reuses the stored levels (no model call). A cue in the question ("briefly",
-"in short", "quickly" for short; "in detail", "tell me everything", "read it all" for full) overrides it for that question only, with the same rule as the speed cue. The cue table is one list: the server's `[research] spoken_short_cues` / `spoken_full_cues`, served to the page as `features.spoken_cues` (`{"short":[...],"full":[...]}`) on `GET /v1/me`, so the page reads the same phrases. A cue counts only at the start or the end of the question. The page sends the level it was given (`auto` when none was set) and never a level the server did not get.
+"in short", "quickly" for short; "in detail", "tell me everything", "read it all" for full) overrides it for that question only, with the same rule as the speed cue. The cue table is one list: the server's `[research] spoken_short_cues` / `spoken_full_cues`, served to the page as `features.spoken_cues` (`{"short":[...],"full":[...]}`) on `GET /v1/me`, so the page reads the same phrases. A cue counts only at the start or the end of the question. The page sends the level it was given (`auto` when none was set) and never a level the server did not get. The reply to `POST /v1/me/research` and the task view carry `spoken_level` (`off`, `short`, `medium` or `full`): the level the task resolved to (the request, a cue, or the stored setting). The page takes it as the answer's level and reads nothing when it is `off`, so a web Off with no phone level stays silent. The native bridge still reads "no level chosen" as Medium for speech the page does not start (watch along remarks); it is not changed here.
 The level is chosen in the native phone app's Settings and pushed to the page it shows (`window.utubotPhone.setSpokenDetail`, see
 "Phone push to talk"); the page has no selector of its own and sends the level it was given with every question. The old `read_aloud`
 switch migrated to this setting (true is `medium`, false is `off`). A phone that never chose a level sends `auto` (the stored web setting applies); the phone's Settings shows Medium for that state.
@@ -1620,8 +1620,8 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   from `read_aloud` (true = medium, false = off) when `spoken_detail` is not stored. Settings shows the selector with one-line
   explanations: Short the direct answer, Medium the answer and the key facts, Full the whole answer.
 - Wire: the phone page sends `spoken_detail` in every `POST /v1/me/research` body next to `question` and `mode`. The shell gives the
-  level to the page with `window.utubotPhone.setSpokenDetail(level)` (on load and on change). The page speaks nothing when it is
-  `off`, and the phone's own text-to-speech fallback is silent too. The server parameter is read by UTB-761; older servers ignore it.
+  level to the page with `window.utubotPhone.setSpokenDetail(level)` (on load and on change). The page speaks nothing when the task's
+  `spoken_level` is `off` (server audio and the phone's own text-to-speech fallback alike); `auto` from the phone defers to that level. The server parameter is read by UTB-761; older servers ignore it.
 - Tests: `phone/app/src/test/.../voice/PromptTimeoutTest.kt` (clamp, label, migration, read_aloud mapping), `PromptRecorderTest`
   and `VoiceLoopTest` (timeout for tap and wake starts, 0 never ends, cap wins), `ai-backend/tests/js/phone.test.mjs` (level values, body, bridge).
 
