@@ -722,7 +722,44 @@ class ResearchConfig(BaseModel):
     question_max_chars: int = Field(1000, ge=1)
     long_poll_max_ms: int = Field(25000, ge=0)
     history_max: int = Field(100, ge=1)
-    spoken_max_chars: int = Field(400, ge=50)
+    # the spoken answer by level (`research_spoken.py`): `spoken_short` is the direct answer, one or two sentences;
+    # a framing opener ("you're watching", "i can't", ...) is repaired once unless the question asks for it
+    spoken_short_max_chars: int = Field(400, ge=50)
+    spoken_framing_openers: list[str] = Field(
+        default_factory=lambda: [
+            "you're watching",
+            "you are watching",
+            "you're paused",
+            "you are paused",
+            "you're looking at",
+            "you are looking at",
+            "i can't",
+            "i cannot",
+            "as an ai",
+        ]
+    )
+    # a question with one of these words may be answered with the framing (it asked what is playing)
+    spoken_framing_asks: list[str] = Field(
+        default_factory=lambda: ["playing", "watching", "showing", "on screen", "on the tv"]
+    )
+    # one honest sentence when the answer truly could not be found is never repaired
+    spoken_not_found_phrases: list[str] = Field(
+        default_factory=lambda: [
+            "could not find",
+            "couldn't find",
+            "could not tell",
+            "couldn't tell",
+            "not sure",
+        ]
+    )
+    # voice cues in the question, at its start or end: the level for that question only
+    spoken_short_cues: list[str] = Field(default_factory=lambda: ["briefly", "in short", "quickly"])
+    spoken_full_cues: list[str] = Field(
+        default_factory=lambda: ["in detail", "tell me everything", "read it all"]
+    )
+    # `medium`: the key facts after the short answer; `full`: the whole page, cut at this many characters
+    spoken_medium_max_chars: int = Field(700, ge=50)
+    spoken_full_max_chars: int = Field(6000, ge=100)
     text_max_chars: int = Field(3000, ge=100)
     blocks_max: int = Field(14, ge=1)
     items_max: int = Field(10, ge=1)
@@ -1397,6 +1434,7 @@ class UserPolicy(BaseModel):
     cut_mode: Literal["quick", "watched"] | None = None
     cuts_model: str | None = Field(None, max_length=MAX_SPEECH_ALIAS_CHARS)
     speech_alias: str | None = Field(None, max_length=MAX_SPEECH_ALIAS_CHARS)
+    spoken_detail: Literal["off", "short", "medium", "full"] = "medium"
 
     @field_validator("speech_alias")
     @classmethod

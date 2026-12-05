@@ -25,6 +25,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from . import research_spoken as spoken
 from .browser_headers import ACCEPT_LANGUAGE, browser_headers
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
@@ -52,6 +53,8 @@ log = logging.getLogger("utubot.research")
 
 QUICK, ACCURATE, AUTO = "quick", "accurate", "auto"
 MODES = (AUTO, QUICK, ACCURATE)
+SPOKEN_OFF, SPOKEN_SHORT, SPOKEN_MEDIUM, SPOKEN_FULL = spoken.SPOKEN_OFF, *spoken.LEVELS
+SPOKEN_DETAILS = (SPOKEN_OFF, *spoken.LEVELS)
 QUEUED, WORKING, DONE, FAILED = "queued", "working", "done", "failed"
 STEP_CONTEXT, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
     "context",
@@ -82,7 +85,6 @@ CAPTION_MAX_CHARS = 240
 FACT_MAX_CHARS = 200
 TABLE_COLUMNS_MAX = 8
 URL_MAX_CHARS = 2000
-SPEECH_FALLBACK_SENTENCES = 2
 LOG_INDENT = 2
 TEXT_TYPES = ("text/html", "application/xhtml", "text/plain")
 IMAGE_MAGIC = (
@@ -189,10 +191,13 @@ FILM_NO_PICTURE = (
 WRITE_SYSTEM = (
     "You answer a viewer's question about what is on their TV, for a phone screen. Use only the context, the frame"
     " description and the numbered sources; say so when they do not tell. Reply with JSON only, no prose:\n"
-    '{"spoken":"...","blocks":[...],"document":{...}}\n'
-    "spoken is what a friendly, knowledgeable person would say out loud to a friend who asked: 2 to 4 natural"
-    " sentences with a varied rhythm, warm and lively, in the language of the question. No lists, no markdown, no"
-    " citation markers, no URLs, no spelled-out symbols; write numbers and years the way they are spoken.\n"
+    '{"spoken_short":"...","blocks":[...],"document":{...}}\n'
+    "spoken_short is the direct answer to the viewer's question, read out loud: one or two plain sentences in the"
+    " language of the question. The first sentence contains the answer itself: no framing, never restate the"
+    " question, never begin with what the viewer is watching or paused on unless the question asked what is playing,"
+    " no apology, no 'I can't'. Only when the answer truly cannot be found say so in one honest sentence. No lists,"
+    " no markdown, no citation markers, no URLs, no spelled-out symbols; write numbers and years the way they are"
+    " spoken.\n"
     "Block types, in the order they should be shown (all optional):\n"
     '{"type":"text","markdown":"short paragraphs; **bold**, lists and [1] citations allowed"}\n'
     '{"type":"heading","text":"..."}\n'
@@ -411,6 +416,8 @@ def screen_key(state: dict[str, Any], bucket_s: int) -> str:
 
 
 def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int) -> str:
+    """The same question, screen bucket and mode share an answer. Every spoken level is stored with the answer, so the
+    level is not part of the key."""
     raw = json.dumps([normal_question(question), screen_key(state, bucket_s), mode])
     return hashlib.sha256(raw.encode()).hexdigest()
 
@@ -685,13 +692,14 @@ def validate_answer(
             problems.append("cite the sources in the text as [n]")
     elif found.sources:
         problems.append("add a links block with the sources you used and cite them as [n]")
+    short = " ".join(str(doc.get(spoken.SHORT_KEY) or "").split())
+    if short:
+        problems += spoken.framing_problems(short, question, cfg)
     if problems:
         return None, problems
-    spoken = _text(doc.get("spoken"), cfg.spoken_max_chars)
-    if spoken is None:
-        first = next((b["markdown"] for b in blocks if b["type"] == "text"), "")
-        spoken = speakable(first, cfg.spoken_max_chars)
-    answer = {"spoken": spoken[: cfg.spoken_max_chars], "blocks": blocks}
+    answer: dict[str, Any] = {"blocks": blocks}
+    if short:
+        answer[spoken.SHORT_KEY] = short
     document, doc_problems = validate_document(doc.get(DOCUMENT_KEY), cfg, found, link_count)
     if document is None:
         if strict_document:
@@ -796,16 +804,6 @@ def document_from_blocks(answer: dict[str, Any], found: Found, question: str) ->
         "hero_image": hero,
         "markdown": markdown,
     }
-
-
-def speakable(markdown: str, limit: int) -> str:
-    """Plain words from some Markdown: citations, links and emphasis marks removed, the first sentences kept."""
-    text = CITATION_RE.sub("", markdown)
-    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"[*_`#>]+", "", text)
-    text = " ".join(text.split())
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    return " ".join(sentences[:SPEECH_FALLBACK_SENTENCES])[:limit]
 
 
 def _validate_block(
@@ -979,7 +977,8 @@ def fallback_answer(
             if isinstance(blocks, list)
             else []
         )
-        text = "\n\n".join(p for p in pieces if isinstance(p, str)) or str(doc.get("spoken") or "")
+        said = doc.get(spoken.SHORT_KEY) or doc.get("spoken") or ""
+        text = "\n\n".join(p for p in pieces if isinstance(p, str)) or str(said)
     text = re.sub(r"<[^>]+>", "", text).strip() or FALLBACK_NOTE
     blocks: list[dict[str, Any]] = [{"type": "text", "markdown": text[: cfg.text_max_chars]}]
     if found.sources:
@@ -997,7 +996,7 @@ def fallback_answer(
                 ],
             }
         )
-    answer = {"spoken": speakable(text, cfg.spoken_max_chars), "blocks": blocks}
+    answer: dict[str, Any] = {"blocks": blocks}
     answer[DOCUMENT_KEY] = document_from_blocks(answer, found, question)
     answer[FALLBACK_KEY] = True
     return answer
@@ -1050,13 +1049,44 @@ def client_answer(
         elif block["type"] == "card":
             block["image"] = proxied(block.get("image"))
         blocks.append(block)
-    out: dict[str, Any] = {"spoken": answer["spoken"], "blocks": blocks}
+    out: dict[str, Any] = {"spoken": answer.get("spoken", ""), "blocks": blocks}
+    if answer.get(spoken.LEVELS_KEY):
+        out[spoken.LEVELS_KEY] = answer[spoken.LEVELS_KEY]
     if answer.get(DOCUMENT_KEY):
         out[DOCUMENT_KEY] = client_document(answer[DOCUMENT_KEY], frame_url)
     return out
 
 
 # ---- the service ---------------------------------------------------------------------------------------
+
+
+def _said_first(answer: dict[str, Any]) -> str:
+    """The line the viewer hears first: the short answer, or the first text block when there is none."""
+    short = str(answer.get(spoken.SHORT_KEY) or "")
+    if short:
+        return short
+    return next((str(b.get("markdown") or "") for b in answer["blocks"] if b["type"] == "text"), "")
+
+
+def _levels_of(answer_json: str | None) -> dict[str, str]:
+    """The stored spoken levels of an answer (`short`, `medium`, `full`); empty when it has none."""
+    try:
+        levels = (json.loads(answer_json) if answer_json else {}).get(spoken.LEVELS_KEY) or {}
+    except (TypeError, ValueError, AttributeError):
+        return {}
+    return (
+        {k: v for k, v in levels.items() if isinstance(v, str)} if isinstance(levels, dict) else {}
+    )
+
+
+def with_spoken(answer: dict[str, Any], detail: str, rc: ResearchConfig) -> dict[str, Any]:
+    """The answer with its spoken levels built and `spoken` set to the level asked for (`off` keeps the short level)."""
+    levels = spoken.build_levels(answer, rc)
+    out = {**answer, spoken.LEVELS_KEY: levels}
+    out["spoken"] = (
+        spoken.spoken_for(levels, detail) if detail != SPOKEN_OFF else levels[spoken.LEVEL_SHORT]
+    )
+    return out
 
 
 def _in_window(start: float, end: float, position: float, window: float, no_future: bool) -> bool:
@@ -1111,9 +1141,12 @@ class ResearchService:
         onset_ago_ms: float | None = None,
         onset_source: str | None = None,
         snapshot_of: int | None = None,
+        spoken_detail: str = spoken.DEFAULT_LEVEL,
     ) -> dict[str, str]:
         """`no_future` marks research for watch along: it reads no transcript after the position and never shares
-        an answer with other tasks. `background` also runs its model calls in the background class."""
+        an answer with other tasks. `background` also runs its model calls in the background class.
+        `spoken_detail` is the user's setting (`off`, `short`, `medium`, `full`); a voice cue in the question
+        ("briefly", "in detail") overrides it for that question only."""
         rc = self.cfg.research
         parent = None
         if session_id is not None and parent_id is None:
@@ -1140,7 +1173,8 @@ class ResearchService:
             raise ResearchRefused(429, MAX_ACTIVE_ERROR)
         cleaned = clean_question(question)
         looped = is_asr_loop(question)
-        resolved, text, reason = resolve_mode(cleaned, mode)
+        detail, text, _spoken_cue = spoken.resolve_spoken(cleaned, spoken_detail, rc)
+        resolved, text, reason = resolve_mode(text, mode)
         text = text or DEFAULT_QUESTION
         latest = self.screens.latest(user, device)
         state = (latest or {}).get("state") or {}
@@ -1169,8 +1203,9 @@ class ResearchService:
         key = cache_key(text, state, resolved, rc.position_bucket_s)
         task_id = self.db.execute_id(
             "INSERT INTO research_tasks(user,device_id,question,mode,status,screen,cache_key,created_at,updated_at,"
-            "mode_reason,raw_question,session_id,parent_id,no_future,background,onset_at,onset_source,asr_loop)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "mode_reason,raw_question,session_id,parent_id,no_future,background,onset_at,onset_source,asr_loop,"
+            "spoken_detail)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 user,
                 task_device,
@@ -1192,6 +1227,7 @@ class ResearchService:
                 onset_at,
                 (onset_source or "page") if onset_at is not None else None,
                 int(looped),
+                detail,
             ],
         )
         self.sessions.touch(session, now)
@@ -1291,18 +1327,16 @@ class ResearchService:
     def resume_speech(self) -> None:
         """A voice that was being made when the server stopped is made again, so no player waits for ever."""
         for row in self.db.all(
-            "SELECT id, answer FROM research_tasks WHERE speech_state=? AND status=?",
+            "SELECT id, answer, spoken_detail FROM research_tasks WHERE speech_state=? AND status=?",
             [SPEECH_PENDING, DONE],
         ):
             task_id = int(row["id"])
-            try:
-                spoken = json.loads(row["answer"])["spoken"] if row["answer"] else ""
-            except (ValueError, KeyError, TypeError):
-                spoken = ""
-            if not spoken or not self._speech_on():
+            if not self._speech_on() or not spoken.spoken_for(
+                _levels_of(row["answer"]), row["spoken_detail"]
+            ):
                 self._set(task_id, DONE, speech_state=SPEECH_FAILED)
             else:
-                self._start_speech(task_id, spoken)
+                self._start_speech(task_id, row["spoken_detail"])
         self.db.execute(
             "UPDATE research_tasks SET speech_state=? WHERE speech_state=? AND status<>?",
             [SPEECH_FAILED, SPEECH_PENDING, DONE],
@@ -1368,7 +1402,7 @@ class ResearchService:
             answer=json.dumps(answer, ensure_ascii=False),
             finished_at=self.clock(),
         )
-        self._start_speech(task_id, answer["spoken"])
+        self._start_speech(task_id, row["spoken_detail"])
 
     def _bind(self, user: UserConfig):
         try:
@@ -1382,7 +1416,7 @@ class ResearchService:
         ttl = self.cfg.research.cache_ttl_s
         earlier = None
         for candidate in self.db.all(
-            "SELECT id, answer, frame, speech_state FROM research_tasks WHERE user=? AND cache_key=? AND status=? AND id<?"
+            "SELECT id, answer, frame, speech_state, spoken_detail FROM research_tasks WHERE user=? AND cache_key=? AND status=? AND id<?"
             " AND finished_at>=? ORDER BY id DESC LIMIT ?",
             [row["user"], row["cache_key"], DONE, row["id"], self.clock() - ttl, CACHE_LOOKBACK],
         ):
@@ -1397,16 +1431,20 @@ class ResearchService:
             "INSERT OR REPLACE INTO research_urls(user,url,task_id) SELECT user,url,? FROM research_urls WHERE task_id=?",
             [task_id, earlier["id"]],
         )
+        answer = with_spoken(json.loads(earlier["answer"]), row["spoken_detail"], self.cfg.research)
         self._set(
             task_id,
             DONE,
-            answer=earlier["answer"],
+            answer=json.dumps(answer, ensure_ascii=False),
             frame=earlier["frame"],
             cached=1,
             finished_at=self.clock(),
         )
-        if not self._copy_speech(int(earlier["id"]), earlier["speech_state"], task_id):
-            self._start_speech(task_id, json.loads(earlier["answer"])["spoken"])
+        same_level = earlier["spoken_detail"] == row["spoken_detail"]
+        if not (
+            same_level and self._copy_speech(int(earlier["id"]), earlier["speech_state"], task_id)
+        ):
+            self._start_speech(task_id, row["spoken_detail"])
         return True
 
     # -- the spoken answer
@@ -1430,13 +1468,19 @@ class ResearchService:
         rc = self.cfg.research
         return rc.tts_enabled and bool(rc.tts_url.strip())
 
-    def _start_speech(self, task_id: int, spoken: str) -> None:
-        """Make the audio of the answer in the background; the answer is already readable."""
-        rc = self.cfg.research
-        if not self._speech_on() or not spoken.strip() or self._queue is None:
+    def _start_speech(self, task_id: int, detail: str = spoken.DEFAULT_LEVEL) -> None:
+        """Make the audio of the level asked for in the background; the answer is already readable. `off` makes none."""
+        if detail == SPOKEN_OFF or not self._speech_on() or self._queue is None:
+            return
+        row = self.db.one("SELECT answer FROM research_tasks WHERE id=?", [task_id])
+        levels = _levels_of(row["answer"] if row else None)
+        text = spoken.spoken_for(levels, detail)
+        if not text.strip():
             return
         self._set(task_id, DONE, speech_state=SPEECH_PENDING)
-        job = asyncio.create_task(self._speak(task_id, spoken[: rc.tts_max_chars]))
+        job = asyncio.create_task(
+            self._speak(task_id, text[: self.cfg.research.spoken_full_max_chars])
+        )
         self._speech_jobs.add(job)
         job.add_done_callback(self._speech_jobs.discard)
 
@@ -1506,7 +1550,7 @@ class ResearchService:
             answer = json.loads(earlier["answer"]) if earlier["answer"] else {}
             document = (answer.get("document") or {}).get("markdown") or ""
             chain.append(
-                f"Q: {earlier['question']}\nA: {answer.get('spoken') or '(no answer)'}"
+                f"Q: {earlier['question']}\nA: {answer.get(spoken.SHORT_KEY) or answer.get('spoken') or '(no answer)'}"
                 + (f"\nArticle: {' '.join(document.split())[:SUMMARY_CHARS]}" if document else "")
             )
             parent = earlier["parent_id"]
@@ -1551,7 +1595,7 @@ class ResearchService:
         answer = await self._write(task_id, user, question, context, description, found, quick)
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
-        return answer
+        return with_spoken(answer, row["spoken_detail"], rc)
 
     def _context(
         self,
@@ -1860,7 +1904,14 @@ class ResearchService:
         return None
 
     async def _write(
-        self, task_id, user, question, context, description, found: Found, quick: bool
+        self,
+        task_id,
+        user,
+        question,
+        context,
+        description,
+        found: Found,
+        quick: bool,
     ):
         rc = self.cfg.research
         task = (self.cfg.llm.summary if quick else self.cfg.llm.answer).model_copy(
@@ -1898,7 +1949,7 @@ class ResearchService:
             except (TypeError, AttributeError, KeyError):
                 answer, problems = None, ["the reply had the wrong shape"]
             if answer is not None and description == FILM_NO_PICTURE:
-                if NO_PICTURE_SAID not in str(answer.get("spoken", "")).casefold():
+                if NO_PICTURE_SAID not in _said_first(answer).casefold():
                     answer, problems = None, ["say: I could not get the picture from the film"]
             if answer is not None:
                 return answer

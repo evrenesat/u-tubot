@@ -1,3 +1,11 @@
+## 2026-12-05 (spoken answer levels rebased on main, UTB-828: replaces PR 499)
+
+- `origin/main` merged into the spoken answer levels branch (UTB-761), up to PR 541. Conflicts in `research.py`, the phone page's `logic.js` and `main.js`, `tests/js/phone.test.mjs` and this DEVLOG, resolved keeping both sides.
+- The two spoken-level implementations meet: main's setting from the shell (`spokenDetail`, `askBody`, `speaksAnswers`, the bridge's `setSpokenDetail`, PR 520) and this branch's per-question level (`spokenDetailFor`, the cue in the question, kept per turn as `hear`). The page speaks an answer only when its own level is not `off`; the old `speaksAnswers(app.spokenDetail)` guard in `speakAnswer` is gone, its one call site checks the turn.
+- The page's "Hear" select (this branch, UTB-761) is dropped: PR 520 shipped the same Off/Short/Medium/Full selector in the phone's Settings and pushes the level to the page, so two controls for one setting would fight (the shell overwrites the page on load and on change). The dead `.hear` rule is removed from `phone.css`; the contract says who chooses the level now.
+- Works with the merged phone code: the level rides in `askBody` with the recorder's onset fields, a held card ("Ask anyway") re-sends with its own level, and the notices of PR 520 and PR 539 ("Heard: ...", the ignored-input reasons, "I didn't catch any words") are untouched by it. An ignored turn asks nothing, so it has no level to read.
+- Tests: `tests/js/spoken-level.test.mjs` runs the real `main.js` (the level goes with every question, `off` reads nothing, a cue reads it anyway, an unknown level is medium). `uv run pytest -q`, `node --test tests/js/*.mjs`, `uv run ruff check`, `uv run ruff format --check`, `:app:testDebugUnitTest` and `:app:assembleDebug`.
+
 ## 2026-12-05 (UTB-830: old dismissals never override newer progress; replaces 538)
 
 - Replaces 538, 536, 528 and 533 (on top of UTB-821). No server code touched.
@@ -283,6 +291,23 @@
   the device log decides between a quiet microphone and a wrong input scale.
 - Tests: `WakeMeterTest`, `WakeInputTest` (sine of known amplitude through the chunker), `MicSourceTest`, live sensitivity and meta threshold tests.
 - Contract: "Phone wake word diagnostics and input" addendum.
+
+## 2026-12-03 (spoken answers: the short answer first, three levels, UTB-761)
+
+- The writer returns `spoken_short`, the direct answer, first in the answer (one or two sentences); a framing opener ("you're watching...") is repaired once unless the question asks what is playing (`research_spoken.framing_problems`).
+- Levels `short`, `medium`, `full` are built from the answer (`research_spoken.build_levels`) and stored in `spoken_levels` with each answer; `answer.spoken` is the level asked for. The same question at another level reuses the stored levels: no model call, no new column.
+- `voice.spoken_detail` is `off`, `short`, `medium` (default), `full`. Voice cues set the level for one question: "briefly", "in short", "quickly" (short); "in detail", "tell me everything", "read it all" (full).
+- The page's "Hear" select and `spokenDetailFor` use the new levels and cues; `brief`/`normal` are gone.
+- Removed the unused `spoken_max_chars` and `tts_full_max_chars`; new `[research] spoken_*` keys in `config.example.toml`.
+- Tests: `tests/test_research_spoken.py` (levels, cuts, cues, framing, prompt rule), `tests/test_research.py` (per-level speech, off, stored levels, framing repair), `tests/js/phone.test.mjs`.
+
+## 2026-12-02 (spoken answer detail setting, UTB-682)
+
+- Setting `voice.spoken_detail` (off, brief, normal, full; default normal) in `ai/settings/schema.json` and `UserPolicy`; `research_routes` passes it to each task.
+- Writer prompt: the spoken length per value (`SPOKEN_STYLE`); `full` reads the article through `_full_text`, cut at `tts_full_max_chars`; `off` starts no speech.
+- Cues "be brief" and "tell me more" override the setting for one question (`resolve_spoken`, same rule as the speed cue).
+- Phone page: "Hear" select beside Quick/Accurate loads and saves the setting; `spokenDetailFor` mirrors the cue; `off` also silences the native fallback.
+- Tests: writer prompt per value, cue override, off without a speech task (`tests/test_research.py`), `tests/js/phone.test.mjs`.
 
 ## 2026-12-02 (F1a: answers use the screen at speech start)
 

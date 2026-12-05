@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
+from . import research_spoken as spoken
 from .config import UserConfig
 from .intentgate import held_by_gate
 from .research import ResearchRefused, is_web_url
@@ -64,6 +65,11 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
         offset = body.get("utc_offset_min", 0)
         if isinstance(offset, bool) or not isinstance(offset, int):
             raise HTTPException(400, "utc_offset_min must be a whole number of minutes")
+        detail = body.get("spoken_detail")
+        if detail is None:
+            detail = user.policy.spoken_detail
+        if detail not in spoken.DETAILS:
+            raise HTTPException(400, "spoken_detail must be off, short, medium or full")
         try:
             return svc.research.submit(
                 user.name,
@@ -76,6 +82,7 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
                 onset_ago_ms=onset_ago_ms(body.get("onset_ago_ms")),
                 onset_source=onset_source(body.get("onset_source")),
                 snapshot_of=snapshot_of,
+                spoken_detail=detail,
             )
         except ResearchRefused as exc:
             raise HTTPException(exc.status, exc.message) from None

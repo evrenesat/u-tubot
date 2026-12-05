@@ -47,7 +47,7 @@ DOC = {
 }
 GOOD = {
     "document": DOC,
-    "spoken": "It is the harbour bridge, opened in 1932.",
+    "spoken_short": "It is the harbour bridge, opened in 1932.",
     "blocks": [
         {"type": "text", "markdown": "The bridge opened in **1932** [1]."},
         {"type": "image", "url": IMG_URL, "caption": "The bridge", "source_url": PAGE_URL},
@@ -340,7 +340,7 @@ async def test_a_search_outage_still_gives_an_answer_from_the_context(env, world
     world.replies = [
         json.dumps(
             {
-                "spoken": "Cannot tell.",
+                "spoken_short": "Cannot tell.",
                 "blocks": [{"type": "text", "markdown": "The screen shows a video."}],
             }
         )
@@ -379,7 +379,7 @@ async def test_a_film_stream_address_never_reaches_a_client(env, world):
 
 
 async def test_an_invalid_reply_is_repaired_once(env, world):
-    bad = {"spoken": "x", "blocks": [{"type": "text", "markdown": "Fact without a source."}]}
+    bad = {"spoken_short": "x", "blocks": [{"type": "text", "markdown": "Fact without a source."}]}
     world.replies = [json.dumps(bad), json.dumps(GOOD)]
     view = await finished(env, (await ask(env, "quick: q"))["id"])
     assert world.kinds().count("write") == 2
@@ -399,6 +399,15 @@ async def test_two_invalid_replies_fall_back_to_a_text_block_with_the_sources(en
     assert blocks[1]["type"] == "links" and view["status"] == "done"
 
 
+async def test_a_fallback_answer_reads_the_short_answer_the_writer_now_sends(env, world):
+    world.replies = [json.dumps({"spoken_short": "The harbour bridge, opened in 1932."})] * 2
+    view = await finished(env, (await ask(env, "quick: q"))["id"])
+    assert world.kinds().count("write") == 2
+    blocks = view["answer"]["blocks"]
+    assert blocks[0] == {"type": "text", "markdown": "The harbour bridge, opened in 1932."}
+    assert blocks[1]["type"] == "links" and view["status"] == "done"
+
+
 def _found():
     return Found(
         [Source("Story", PAGE_URL, "s"), Source("Wiki", OTHER_URL, "w")],
@@ -408,7 +417,7 @@ def _found():
 
 def _check(blocks, found=None):
     return validate_answer(
-        {"spoken": "s", "blocks": blocks, "document": {"title": "T", "markdown": "Lead."}},
+        {"spoken_short": "s", "blocks": blocks, "document": {"title": "T", "markdown": "Lead."}},
         ResearchConfig(),
         found or _found(),
     )
@@ -474,7 +483,8 @@ def test_answers_without_sources_need_no_links_and_spoken_is_derived():
         ResearchConfig(),
         Found(),
     )
-    assert problems == [] and ok["spoken"] == "It is blue. And big."
+    assert problems == [] and "spoken_short" not in ok
+    assert research.spoken.speech_text(ok, "short", ResearchConfig()) == "It is blue. And big."
 
 
 def test_page_text_skips_menus_scripts_and_takes_the_article():
@@ -840,7 +850,7 @@ async def test_the_task_view_does_not_read_the_frame_blob_and_a_cache_error_fail
 
 BARE_CARD = {
     "document": {"title": "Bridge", "markdown": "A bridge [1]."},
-    "spoken": "A bridge.",
+    "spoken_short": "A bridge.",
     "blocks": [
         {"type": "card", "title": "Bridge", "subtitle": "", "facts": []},
         {"type": "links", "items": [{"title": "Wikipedia", "url": WIKI_URL}]},
@@ -957,7 +967,7 @@ async def test_guarded_get_sends_the_headers_on_every_hop_and_keeps_the_guard():
 
 def _doc_check(document, found=None, strict=True, question="Why?"):
     return validate_answer(
-        {"spoken": "s", "blocks": GOOD["blocks"], "document": document},
+        {"spoken_short": "s", "blocks": GOOD["blocks"], "document": document},
         ResearchConfig(),
         found or _found(),
         question,
@@ -1116,9 +1126,9 @@ async def test_the_spoken_answer_is_made_on_the_server_and_served_as_mp3(env, wo
 
 
 async def test_speech_is_sentence_by_sentence_and_retries_a_busy_service(env, world):
-    world.replies = [json.dumps({**GOOD, "spoken": "First one. Second one! Third?"})]
+    world.replies = [json.dumps({**GOOD, "spoken_short": "First one. Second one! Third?"})]
     world.speech_codes = [429]
-    task = (await ask(env, "quick: speech"))["id"]
+    task = (await ask(env, "quick: speech", spoken_detail="short"))["id"]
     view = await speech_ready(env, task)
     assert view["speech"] == "ready"
     assert [r["input"] for r in world.speech] == [
@@ -1133,7 +1143,7 @@ async def test_speech_is_sentence_by_sentence_and_retries_a_busy_service(env, wo
 
 async def test_a_failing_speech_service_leaves_the_answer_and_marks_the_speech_failed(env, world):
     world.speech_codes = [500]
-    task = (await ask(env, "quick: broken tts"))["id"]
+    task = (await ask(env, "quick: broken tts", spoken_detail="short"))["id"]
     view = await speech_ready(env, task)
     assert view["speech"] == "failed" and view["status"] == "done" and view["answer"]["spoken"]
     assert (await env.client.get(f"/v1/me/research/{task}/speech")).status_code == 404
@@ -1142,9 +1152,172 @@ async def test_a_failing_speech_service_leaves_the_answer_and_marks_the_speech_f
 async def test_speech_is_private_to_its_user_and_the_writer_is_told_how_to_sound(env, world):
     task = (await ask(env, "quick: private"))["id"]
     await speech_ready(env, task)
-    assert "friendly, knowledgeable person" in world.last_messages[0]["content"]
+    assert "spoken_short is the direct answer" in world.last_messages[0]["content"]
     other = anon_client(env)
     assert (await other.get(f"/v1/me/research/{task}/speech")).status_code in (401, 403)
+
+
+# ---- how much is read aloud ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("question", "detail", "expected"),
+    [
+        ("briefly, who built this", "medium", ("short", "who built this", "briefly")),
+        ("who built this, in short", "full", ("short", "who built this", "in short")),
+        ("who built this quickly", "medium", ("short", "who built this", "quickly")),
+        ("who built this in detail", "short", ("full", "who built this", "in detail")),
+        ("read it all: who built this", "off", ("full", "who built this", "read it all")),
+        (
+            "tell me everything about this bridge",
+            "short",
+            ("full", "about this bridge", "tell me everything"),
+        ),
+        ("who built this", "off", ("off", "who built this", "")),
+        ("who built this", "full", ("full", "who built this", "")),
+        ("is the in detail series good?", "short", ("short", "is the in detail series good?", "")),
+        ("a Quickly Band review", "medium", ("medium", "a Quickly Band review", "")),
+    ],
+)
+def test_a_voice_cue_sets_the_level_for_one_question(question, detail, expected):
+    assert research.spoken.resolve_spoken(question, detail, ResearchConfig()) == expected
+
+
+def test_a_short_cue_does_not_change_the_mode_only_the_level():
+    rc = ResearchConfig()
+    level, text, _cue = research.spoken.resolve_spoken("quickly, who built this", "medium", rc)
+    assert (level, text) == ("short", "who built this")
+    assert resolve_mode(text, "auto") == ("accurate", "who built this", "default")
+
+
+def test_the_writer_is_told_to_answer_first_and_how_long_the_short_answer_is():
+    system = research.WRITE_SYSTEM
+    assert "spoken_short is the direct answer" in system
+    assert "The first sentence contains the answer itself" in system
+    assert "never begin with what the viewer is watching" in system
+    assert "{spoken_style}" not in system
+
+
+async def test_the_setting_is_the_default_and_a_request_field_overrides_it(env, world):
+    version = (await env.client.get("/v1/me/settings")).json()["version"]
+    r = await env.client.put(
+        "/v1/me/settings",
+        json={"version": version, "settings": {"voice": {"spoken_detail": "short"}}},
+    )
+    assert r.status_code == 200, r.text
+    task = (await ask(env, "who built this bridge?"))["id"]
+    view = await finished(env, task)
+    assert view["answer"]["spoken"] == "It is the harbour bridge, opened in 1932."
+    other = (await ask(env, "who built this bridge?", spoken_detail="full"))["id"]
+    row = env.svc.db.one("SELECT spoken_detail FROM research_tasks WHERE id=?", [int(other)])
+    assert row["spoken_detail"] == "full"
+    assert (await env.client.get("/v1/me/settings")).json()["choices"]["spoken_detail"] == [
+        "off",
+        "short",
+        "medium",
+        "full",
+    ]
+
+
+async def test_a_bad_spoken_detail_is_refused(env, world):
+    r = await env.client.post(
+        "/v1/me/research", json={"question": "who?", "spoken_detail": "brief"}
+    )
+    assert r.status_code == 400 and "spoken_detail" in r.text
+
+
+async def test_off_makes_no_speech_and_synthesises_nothing(env, world):
+    task = (await ask(env, "who built this bridge?", spoken_detail="off"))["id"]
+    view = await finished(env, task)
+    await asyncio.sleep(0.1)
+    view = (await env.client.get(f"/v1/me/research/{task}")).json()
+    assert view["status"] == "done" and view["answer"]["spoken"]
+    assert view["speech"] == "none" and world.speech == []
+
+
+async def test_the_stored_levels_speak_another_level_without_a_new_model_call(env, world):
+    task = (await ask(env, "who built this bridge?", spoken_detail="medium"))["id"]
+    await finished(env, task)
+    stored = json.loads(
+        env.svc.db.one("SELECT answer FROM research_tasks WHERE id=?", [int(task)])["answer"]
+    )
+    assert set(stored["spoken_levels"]) == {"short", "medium", "full"}
+    calls = len(world.calls)
+    again = (await ask(env, "who built this bridge?", spoken_detail="full"))["id"]
+    view = await finished(env, again)
+    assert view["cached"] is True and len(world.calls) == calls
+    assert view["answer"]["spoken"] == stored["spoken_levels"]["full"]
+    assert view["answer"]["spoken_levels"] == stored["spoken_levels"]
+
+
+async def test_full_is_cut_at_a_sentence_boundary_and_says_there_is_more(env, world):
+    env.svc.cfg.research.spoken_full_max_chars = 60
+    world.replies = [json.dumps({**GOOD, "spoken_short": "Short line."})]
+    task = (await ask(env, "tell me about the bridge", spoken_detail="full"))["id"]
+    view = await finished(env, task)
+    full = view["answer"]["spoken"]
+    assert full.endswith("There is more on the page.") and len(full) <= 60
+    assert full.startswith("Short line.")
+    assert "[" not in full and "**" not in full
+
+
+async def test_full_reads_the_whole_page_and_speech_follows_the_level(env, world):
+    world.replies = [
+        json.dumps(
+            {
+                **GOOD,
+                "spoken_short": "Short line.",
+                "blocks": [
+                    {
+                        "type": "text",
+                        "markdown": "The bridge opened in **1932** [1].\n\n## Why it matters\n\nIt links two shores [1].",
+                    },
+                    {"type": "heading", "text": "Key facts"},
+                    {"type": "card", "title": "Harbour Bridge", "subtitle": "Sydney", "facts": []},
+                    {"type": "links", "items": [{"title": "Story", "url": PAGE_URL}]},
+                ],
+            }
+        )
+    ]
+    task = (await ask(env, "tell me about the bridge", spoken_detail="full"))["id"]
+    view = await speech_ready(env, task)
+    assert view["speech"] == "ready"
+    spoke = " ".join(r["input"] for r in world.speech)
+    assert spoke.startswith("Short line. The bridge opened in 1932.")
+    assert "Next: Key facts." in spoke
+    assert "It links two shores." in spoke and "Harbour Bridge, Sydney." in spoke
+
+
+async def test_a_cached_answer_of_another_spoken_level_speaks_its_own_level(env, world):
+    first = (await ask(env, "who built this bridge?", spoken_detail="short"))["id"]
+    await speech_ready(env, first)
+    second = (await ask(env, "who built this bridge?", spoken_detail="medium"))["id"]
+    view = await finished(env, second)
+    assert view["cached"] is True
+    assert view["answer"]["spoken"] != (await finished(env, first))["answer"]["spoken"]
+    spoken_again = await speech_ready(env, second)
+    assert spoken_again["speech"] == "ready"
+
+
+async def test_a_framing_opener_is_repaired_once(env, world):
+    world.replies = [
+        json.dumps({**GOOD, "spoken_short": "You're watching the harbour bridge in Sydney."}),
+        json.dumps({**GOOD, "spoken_short": "The harbour bridge opened in 1932."}),
+    ]
+    view = await finished(env, (await ask(env, "who built this bridge?"))["id"])
+    assert view["status"] == "done"
+    assert view["answer"]["spoken"].startswith("The harbour bridge opened in 1932")
+    assert world.kinds().count("write") == 2
+    assert "framing" in world.last_messages[-1]["content"]
+
+
+async def test_a_framing_opener_is_kept_when_the_question_asks_what_is_playing(env, world):
+    world.replies = [
+        json.dumps({**GOOD, "spoken_short": "You're watching Stargate SG-1, season one."}),
+    ]
+    view = await finished(env, (await ask(env, "what is playing right now?"))["id"])
+    assert view["answer"]["spoken"].startswith("You're watching Stargate")
+    assert world.kinds().count("write") == 1
 
 
 # ---- sessions and follow-ups ---------------------------------------------------------------------
@@ -1226,7 +1399,7 @@ async def test_the_writer_of_a_follow_up_gets_the_thread_so_far(env, world):
     await finished(env, child["id"])
     prompt = world.last_messages[1]["content"]
     assert "Earlier in this conversation" in prompt
-    assert "Q: who built this bridge?" in prompt and GOOD["spoken"] in prompt
+    assert "Q: who built this bridge?" in prompt and GOOD["spoken_short"] in prompt
     assert "Article: The bridge opened in 1932" in prompt
     grandchild = await ask(env, "and then?", parent_id=int(child["id"]))
     await finished(env, grandchild["id"])
@@ -1469,8 +1642,8 @@ async def test_the_speech_file_has_no_tags_between_the_sentences(env, world):
         return httpx.Response(200, content=tag + _frame(b"\x07"))
 
     env.svc.research.speech_transport = httpx.MockTransport(handle)
-    world.replies = [json.dumps({**GOOD, "spoken": "One. Two."})]
-    task = (await ask(env, "quick: tags"))["id"]
+    world.replies = [json.dumps({**GOOD, "spoken_short": "One. Two."})]
+    task = (await ask(env, "quick: tags", spoken_detail="short"))["id"]
     await speech_ready(env, task)
     got = await env.client.get(f"/v1/me/research/{task}/speech")
     assert got.content == _frame(b"\x07") * 2

@@ -43,6 +43,9 @@ export function modeToSend(toggle, text) {
   return toggle === QUICK ? QUICK : AUTO;
 }
 
+const SPOKEN_CUE = /(^|[^\p{L}\p{N}_])(briefly|in\s+short|quickly|in\s+detail|tell\s+me\s+everything|read\s+it\s+all)(?![\p{L}\p{N}_])/giu;
+const SPOKEN_CUE_DETAIL = { briefly: "short", "in short": "short", quickly: "short", "in detail": "full", "tell me everything": "full", "read it all": "full" };
+
 // The level the shell or the stored setting names; anything else is the default.
 export function spokenDetailOf(value) {
   return SPOKEN_DETAILS.includes(value) ? value : DEFAULT_SPOKEN_DETAIL;
@@ -55,6 +58,23 @@ export function speaksAnswers(level) {
 // The body of `POST /v1/me/research`: the spoken-answer level goes with every question.
 export function askBody(question, mode, spokenDetail, extra = {}) {
   return { question, mode, spoken_detail: spokenDetailOf(spokenDetail), ...extra };
+}
+
+// The length of the spoken answer for one question: a cue in the question ("briefly", "in detail") wins over the
+// setting for that question only; the same cue rule as the backend (`research_spoken.resolve_spoken`).
+export function spokenDetailFor(setting, text) {
+  const value = String(text || "").replace(/\s+/g, " ").trim();
+  let detail = spokenDetailOf(setting);
+  for (const m of value.matchAll(SPOKEN_CUE)) {
+    const start = m.index + m[1].length;
+    const end = start + m[2].length;
+    const before = value.slice(0, start).trimEnd();
+    const after = value.slice(end).trimStart();
+    const setOff = /[,;:!?.(-]$/.test(before) || /^[,;:!?.)-]/.test(after);
+    const atEdge = before === "" || after.replace(/[ .!?]+/g, "") === "";
+    if (setOff || atEdge) detail = SPOKEN_CUE_DETAIL[m[2].toLowerCase().replace(/\s+/g, " ")] || detail;
+  }
+  return detail;
 }
 
 export function clock(seconds) {

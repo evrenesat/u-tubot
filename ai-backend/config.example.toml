@@ -358,7 +358,6 @@ max_tokens = 2000
 # question_max_chars = 1000
 # long_poll_max_ms = 25000
 # history_max = 100
-# spoken_max_chars = 400
 # text_max_chars = 3000
 # blocks_max = 14
 # items_max = 10
@@ -378,6 +377,14 @@ max_tokens = 2000
 # tts_retry_wait_s = 2.0
 # tts_sentence_max_chars = 400
 # tts_max_chars = 2000
+# spoken_short_max_chars = 400    # the direct answer a voice reads first (one or two sentences)
+# spoken_framing_openers = ["you're watching", "you are watching", "you're paused", "you are paused", "you're looking at", "you are looking at", "i can't", "i cannot", "as an ai"]
+# spoken_framing_asks = ["playing", "watching", "showing", "on screen", "on the tv"]   # a question with one of these may be answered with the framing
+# spoken_not_found_phrases = ["could not find", "couldn't find", "could not tell", "couldn't tell", "not sure"]
+# spoken_short_cues = ["briefly", "in short", "quickly"]        # a question starting or ending with one: the short level for it
+# spoken_full_cues = ["in detail", "tell me everything", "read it all"]   # ... the full level for it
+# spoken_medium_max_chars = 700   # the medium level: the short answer and the key facts of the first text block
+# spoken_full_max_chars = 6000    # the full level: the whole page, cut at a sentence boundary with "There is more on the page."
 
 # [films]
 # subtitles_url = "https://opensubtitles-v3.strem.io"

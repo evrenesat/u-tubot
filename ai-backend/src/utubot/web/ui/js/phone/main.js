@@ -10,7 +10,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, addHeld, answerTitle, askBody, dismissHeld, docHash, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, spokenDetailFor, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, addHeld, answerTitle, askBody, dismissHeld, docHash, heardNotice, ignoredNotice, isHeld, micAction, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -235,7 +235,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     renderStage();
     return;
   }
-  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice };
+  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice, hear: spokenDetailFor(app.spokenDetail, text) };
   renderStage();
   watch(accepted.id, true, true);
 }
@@ -269,7 +269,7 @@ async function watch(id, speakWhenDone, openWhenDone = false, startAfter = 0) {
     Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, about: view.about, created_at: view.created_at, speech: view.speech, session_id: view.session_id, parent_id: view.parent_id });
     renderStage();
     if (view.status === "done" || view.status === "failed") {
-      if (view.status === "done" && speakWhenDone && view.answer) {
+      if (view.status === "done" && speakWhenDone && view.answer && cur.hear !== "off") {
         speakAnswer(id, view.answer.spoken, view.speech);
       }
       loadHistory();
@@ -431,7 +431,6 @@ function recordSpoken(text) {
 }
 
 async function speakAnswer(id, spoken, state) {
-  if (!speaksAnswers(app.spokenDetail)) return;
   const mine = ++app.speechToken;
   app.speech[id] = state || "none";
   for (let i = 0; i < SPEECH_POLLS && mine === app.speechToken; i += 1) {

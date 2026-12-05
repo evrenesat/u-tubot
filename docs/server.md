@@ -462,7 +462,7 @@ open pages cannot overwrite each other; scripts using a bearer token may leave i
 | `summaries` | `language`, `auto_long` |
 | `transcripts` | `auto_transcribe` (`off`, `on_dwell`, `on_open`, default `on_open`), `auto_transcribe_max_minutes` (default 30), `captions_translate_to` (subtitle language: a code such as `en`, or `off` to keep the spoken language; unset follows `[captions] translate_to`) |
 | `cuts` | `cut_mode` (`quick` default or `watched`): the viewer's default director's-cut mode; a request can still choose the other mode |
-| `voice` | `speech_alias`: the modelgate speech alias used for this user's voice prompts; unset follows `[speech] alias`. A chosen alias must be one `GET /v1/speech/backends` lists |
+| `voice` | `speech_alias`: the modelgate speech alias used for this user's voice prompts; unset follows `[speech] alias`. A chosen alias must be one `GET /v1/speech/backends` lists. `spoken_detail` (`off`, `short`, `medium` default, `full`): how much of an answer is read aloud; a `POST /v1/me/research` body may name it for one question |
 | `tv` | `summary_delay_ms`, `summary_panel`, `auto_captions`, `update_checks` |
 
 **Precedence**, for each setting, highest first:

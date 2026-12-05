@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import "./dom-stub.mjs";
 import { renderBlocks, linksOf } from "../../src/utubot/web/ui/js/phone/blocks.js";
 import { install, speak, hasVoice, currentVoiceState } from "../../src/utubot/web/ui/js/phone/bridge.js";
-import { answerTitle, clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, stripContent, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { answerTitle, clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, spokenDetailFor, stateLine, stripContent, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { galleryImages, inlineImages, renderArticle, renderSources } from "../../src/utubot/web/ui/js/phone/article.js";
 import { renderMarkdown } from "../../src/utubot/web/ui/js/phone/markdown.js";
 
@@ -16,6 +16,16 @@ function* walk(node) {
 const all = (nodes) => [...walk({ children: [].concat(nodes) })];
 const tags = (nodes, tag) => all(nodes).filter((n) => n.tagName === tag);
 const text = (nodes) => [].concat(nodes).map((n) => n.textContent).join("|");
+
+test("the spoken length is the setting, and a cue in the question overrides it for that question", () => {
+  for (const setting of ["off", "short", "medium", "full"]) assert.equal(spokenDetailFor(setting, "who is this"), setting);
+  assert.equal(spokenDetailFor("medium", "briefly, who built this bridge"), "short");
+  assert.equal(spokenDetailFor("off", "who built this, in short"), "short");
+  assert.equal(spokenDetailFor("short", "tell me everything about this film"), "full");
+  assert.equal(spokenDetailFor("short", "read it all: who built this"), "full");
+  assert.equal(spokenDetailFor("medium", "is the in detail series good?"), "medium");
+  assert.equal(spokenDetailFor("bogus", "who is this"), "medium");
+});
 
 test("speed cues in English and Turkish win over the toggle", () => {
   for (const q of ["be quick, who is this", "Who is this briefly", "hızlı söyle", "HIZLI söyle", "kısaca bu ne", "give a short answer"]) {
