@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import java.io.File
 
 /** Receives the install result; the confirm screen is offered to the app or the notification, never started from here. */
 class UpdateInstallReceiver : BroadcastReceiver() {
@@ -15,14 +16,22 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 UpdateNotifier.announceInstall(context, confirm)
                 UpdateHub.offerConfirm(confirm)
             }
-            PackageInstaller.STATUS_SUCCESS -> UpdateHub.update { it.copy(state = UpdateState.UpToDate) }
-            else -> UpdateHub.update {
-                it.copy(state = UpdateState.Failed(installFailure(status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))))
+            PackageInstaller.STATUS_SUCCESS -> {
+                UpdateDownloader.clear(updatesDir(context))
+                UpdateHub.update { it.copy(state = UpdateState.UpToDate) }
+            }
+            else -> {
+                UpdateDownloader.clear(updatesDir(context))
+                UpdateHub.update {
+                    it.copy(state = UpdateState.Failed(installFailure(status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))))
+                }
             }
         }
     }
 
     companion object {
+        fun updatesDir(context: Context): File = File(context.cacheDir, "updates")
+
         /** The Settings text for a failed install; a signature mismatch gets its own sentence. */
         fun installFailure(status: Int, message: String?): String {
             val text = message.orEmpty().lowercase()

@@ -62,6 +62,11 @@ class UpdateDownloader(private val http: OkHttpClient) {
     companion object {
         private const val BUFFER = 64 * 1024
 
+        /** Removes every file in [dir]: the APK after an install result, older downloads and partial files. */
+        fun clear(dir: File) {
+            dir.listFiles()?.forEach { it.delete() }
+        }
+
         /** Null when the file matches the feed's size and sha256; otherwise the reason it is refused. */
         fun verify(file: File, feed: UpdateFeed): String? {
             if (!file.isFile) return "download is missing"

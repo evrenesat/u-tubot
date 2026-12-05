@@ -45,7 +45,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             UpdateHub.update { it.copy(state = UpdateState.UpToDate) }
             return Result.success()
         }
-        val dir = File(applicationContext.cacheDir, "updates")
+        val dir = UpdateInstallReceiver.updatesDir(applicationContext)
         val downloader = UpdateDownloader(http)
         val apk = downloader.cached(dir, feed) ?: try {
             UpdateHub.update { it.copy(state = UpdateState.Downloading(0)) }
@@ -53,6 +53,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 UpdateHub.update { it.copy(state = UpdateState.Downloading(percent)) }
             }
         } catch (e: Exception) {
+            UpdateDownloader.clear(dir)
             UpdateHub.update { it.copy(state = UpdateState.Failed(reason(e))) }
             return Result.success()
         }
@@ -76,6 +77,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             UpdateInstaller.install(applicationContext, apk)
             Result.success()
         } catch (e: Exception) {
+            UpdateDownloader.clear(dir)
             UpdateHub.update { it.copy(state = UpdateState.Failed(reason(e))) }
             Result.success()
         }

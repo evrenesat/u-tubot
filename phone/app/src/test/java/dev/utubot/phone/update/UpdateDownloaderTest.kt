@@ -82,4 +82,14 @@ class UpdateDownloaderTest {
         assertEquals(null, UpdateDownloader.verify(file, feed()))
         assertEquals("download size does not match the feed", UpdateDownloader.verify(file, feed(size = 3L)))
     }
+
+    @Test
+    fun clearRemovesTheApkOlderFilesAndPartialDownloads() {
+        val dir = folder.newFolder("updates")
+        java.io.File(dir, "utubot-phone-0.3.9.apk").writeText("new")
+        java.io.File(dir, "utubot-phone-0.3.7.apk").writeText("old")
+        java.io.File(dir, "utubot-phone-0.3.9.apk.abc123.part").writeText("partial")
+        UpdateDownloader.clear(dir)
+        assertTrue(dir.list().orEmpty().isEmpty())
+    }
 }
