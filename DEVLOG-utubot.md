@@ -1,3 +1,13 @@
+## 2026-12-05 (phone: review fixes for the microphone coexistence, UTB-891)
+
+- A tap while the microphone is given up never records: `VoiceLoop.beginPrompt` refuses (loop pause flag or `VoiceHub.paused`) and reports "Microphone <status>. Recording did not start." through `onError`. Test per pause kind in `VoiceLoopTest`.
+- A silenced microphone shows "Microphone in use by another app. Retrying in <n> s." on the page and in the notification, and the service stays up with the wake word off.
+- `micStatusOf`: the owner's pause wins over a silence, so a pause made while silent shows after the retry clears it. `VoiceHub` drops the courtesy (call, screen-off) release when the setting is off.
+- The main page status line always shows, "off" included.
+- `SilenceWatch` uses plain longs with NOT_SET, no boxing; the back-off restarts only after 5 s of sustained signal. `HotPathAllocationTest` covers the frame path (0 bytes per frame).
+- Lint: the microphone foreground type is used from API 30 (`foregroundMicrophone`, `@RequiresApi(R)`), so `InlinedApi` is gone.
+- `PhoneFlowTest` failed once under full-suite load and passed alone twice; not touched by this change.
+
 ## 2026-12-05 (phone: the microphone coexists with other apps, UTB-867)
 
 - Release for other apps is on by default (`mic_release_off` stored only when the owner turns it off). The Settings line explains it.
