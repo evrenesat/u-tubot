@@ -29,5 +29,8 @@ fun shouldNotify(notifiedCode: Int, feed: UpdateFeed): Boolean = feed.versionCod
 
 fun networkFor(wifiOnly: Boolean): NetworkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
 
+/** "Check now" asks once before a download over mobile data: only when Wi-Fi only is on and no unmetered network is up. */
+fun needsMobileConfirm(wifiOnly: Boolean, unmeteredNow: Boolean): Boolean = wifiOnly && !unmeteredNow
+
 /** Every install asks the user through the system prompt; an update never goes through without a confirm. */
 fun sessionUserAction(): Int = PackageInstaller.SessionParams.USER_ACTION_REQUIRED

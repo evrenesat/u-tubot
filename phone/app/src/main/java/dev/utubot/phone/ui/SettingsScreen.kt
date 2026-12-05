@@ -71,8 +71,9 @@ fun SettingsScreen(
     onSave: (VoiceSettings) -> Unit,
     onForget: () -> Unit,
     onBack: () -> Unit,
-    onCheckUpdates: () -> Unit = {},
-    onInstallUpdate: () -> Unit = {},
+    onCheckUpdates: (wifiOnly: Boolean, mobileOk: Boolean) -> Unit = { _, _ -> },
+    onInstallUpdate: (wifiOnly: Boolean, mobileOk: Boolean) -> Unit = { _, _ -> },
+    onUnmeteredNow: () -> Boolean = { true },
 ) {
     val context = LocalContext.current
     val phrase = remember { bundledWakePhrase(context) }
@@ -127,7 +128,7 @@ fun SettingsScreen(
         Text(server, style = MaterialTheme.typography.bodyMedium)
         TextButton(onClick = onForget) { Text("Unpair this phone") }
         Spacer(Modifier.height(8.dp))
-        UpdateSettingsBlock(settings, onSave, onCheckUpdates, onInstallUpdate)
+        UpdateSettingsBlock(settings, onSave, onCheckUpdates, onInstallUpdate, onUnmeteredNow)
         Spacer(Modifier.height(8.dp))
         Text("Voice", style = MaterialTheme.typography.titleMedium)
         ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", wake) {

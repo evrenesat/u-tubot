@@ -69,7 +69,9 @@ class MainActivity : AppCompatActivity() {
 
     /** The "update available" notification's tap: download now and show the installer prompt from here. */
     private fun onUpdateTap(intent: Intent?) {
-        if (intent?.getBooleanExtra(UPDATE_INSTALL_EXTRA, false) == true) UpdateScheduler.checkNow(this, installNow = true)
+        if (intent?.getBooleanExtra(UPDATE_INSTALL_EXTRA, false) == true) {
+            UpdateScheduler.checkNow(this, installNow = true, wifiOnly = false)
+        }
     }
 }
 
@@ -155,6 +157,7 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                         onBack = { showSettings = false },
                         onCheckUpdates = vm::checkUpdates,
                         onInstallUpdate = vm::installUpdate,
+                        onUnmeteredNow = { UpdateScheduler.onUnmetered(context) },
                     )
                 }
             }

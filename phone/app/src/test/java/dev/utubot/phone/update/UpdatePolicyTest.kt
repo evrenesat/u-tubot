@@ -50,6 +50,19 @@ class UpdatePolicyTest {
     }
 
     @Test
+    fun wifiOnlyAsksOnceBeforeMobileDataOnCheckNow() {
+        assertTrue(needsMobileConfirm(wifiOnly = true, unmeteredNow = false))
+        assertFalse(needsMobileConfirm(wifiOnly = true, unmeteredNow = true))
+        assertFalse(needsMobileConfirm(wifiOnly = false, unmeteredNow = false))
+    }
+
+    @Test
+    fun everyDownloadPathCarriesTheWifiConstraint() {
+        assertEquals(NetworkType.UNMETERED, networkFor(wifiOnly = true))
+        assertEquals(NetworkType.CONNECTED, networkFor(wifiOnly = false))
+    }
+
+    @Test
     fun notifiesOncePerVersion() {
         assertTrue(shouldNotify(notifiedCode = 11, feed = feed))
         assertFalse(shouldNotify(notifiedCode = 12, feed = feed))

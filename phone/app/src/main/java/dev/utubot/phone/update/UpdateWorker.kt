@@ -25,7 +25,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             if (manual) {
                 UpdateHub.update { it.copy(state = UpdateState.Failed("a voice turn is running; try again when it ends")) }
             } else {
-                UpdateScheduler.retryInstall(applicationContext)
+                UpdateScheduler.retryInstall(applicationContext, settings.wifiOnly)
             }
             return Result.success()
         }
@@ -65,7 +65,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val safe = installAllowed(VoiceHub.status.value.state, manual, UpdateHub.backgroundMs(System.currentTimeMillis()))
         if (!safe) {
             UpdateHub.update { it.copy(state = UpdateState.Ready) }
-            UpdateScheduler.retryInstall(applicationContext)
+            UpdateScheduler.retryInstall(applicationContext, settings.wifiOnly)
             return Result.success()
         }
         if (!applicationContext.packageManager.canRequestPackageInstalls()) {

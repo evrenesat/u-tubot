@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,12 +39,14 @@ import java.util.Date
 fun UpdateSettingsBlock(
     settings: VoiceSettings,
     onSave: (VoiceSettings) -> Unit,
-    onCheckNow: () -> Unit,
-    onInstallNow: () -> Unit,
+    onCheckNow: (wifiOnly: Boolean, mobileOk: Boolean) -> Unit,
+    onInstallNow: (wifiOnly: Boolean, mobileOk: Boolean) -> Unit,
+    onUnmeteredNow: () -> Boolean,
 ) {
     val context = LocalContext.current
     val status by UpdateHub.status.collectAsState()
     var allowed by remember { mutableStateOf(context.packageManager.canRequestPackageInstalls()) }
+    var mobileAsk by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -71,10 +75,32 @@ fun UpdateSettingsBlock(
         ) { Text("Allow installs from this app") }
     }
     if (!settings.autoUpdate && status.state == UpdateState.Available) {
-        OutlinedButton(onClick = onInstallNow, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Download and install") }
+        OutlinedButton(
+            onClick = { askOrRun(settings.wifiOnly, onUnmeteredNow, { mobileAsk = it }) { onInstallNow(settings.wifiOnly, it) } },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+        ) { Text("Download and install") }
     }
-    OutlinedButton(onClick = onCheckNow, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Check now") }
+    OutlinedButton(
+        onClick = { askOrRun(settings.wifiOnly, onUnmeteredNow, { mobileAsk = it }) { onCheckNow(settings.wifiOnly, it) } },
+        modifier = Modifier.fillMaxWidth().height(52.dp),
+    ) { Text("Check now") }
     Spacer(Modifier.height(4.dp))
+    mobileAsk?.let { ask ->
+        AlertDialog(
+            onDismissRequest = { mobileAsk = null },
+            text = { Text("Download over mobile data? Only on Wi-Fi is on and no Wi-Fi is connected.") },
+            confirmButton = { TextButton(onClick = { mobileAsk = null; ask(true) }) { Text("Use mobile data") } },
+            dismissButton = { TextButton(onClick = { mobileAsk = null }) { Text("Not now") } },
+        )
+    }
+}
+
+/**
+ * Runs [run] at once when "Only on Wi-Fi" is off or an unmetered network is up; otherwise [ask] shows the one question
+ * and [run] gets the answer (true = mobile data allowed for this one check).
+ */
+private fun askOrRun(wifiOnly: Boolean, onUnmeteredNow: () -> Boolean, ask: (((Boolean) -> Unit)) -> Unit, run: (Boolean) -> Unit) {
+    if (needsMobileConfirm(wifiOnly, onUnmeteredNow())) ask(run) else run(false)
 }
 
 @Composable

@@ -1,6 +1,8 @@
 package dev.utubot.phone.update
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -28,28 +30,29 @@ object UpdateScheduler {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 
-    fun scheduleFirstCheck(context: Context) {
+    fun scheduleFirstCheck(context: Context, wifiOnly: Boolean) {
         val request = OneTimeWorkRequestBuilder<UpdateWorker>()
             .setInitialDelay(FIRST_CHECK_DELAY_S, TimeUnit.SECONDS)
-            .setConstraints(constraints(wifiOnly = false))
+            .setConstraints(constraints(wifiOnly))
             .setInputData(modeData(MODE_CHECK))
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(FIRST, ExistingWorkPolicy.REPLACE, request)
     }
 
-    fun checkNow(context: Context, installNow: Boolean = false) {
+    /** Runs a check now; with [wifiOnly] the download waits for an unmetered network, as every other path does. */
+    fun checkNow(context: Context, installNow: Boolean = false, wifiOnly: Boolean) {
         val request = OneTimeWorkRequestBuilder<UpdateWorker>()
-            .setConstraints(constraints(wifiOnly = false))
+            .setConstraints(constraints(wifiOnly))
             .setInputData(modeData(if (installNow) MODE_INSTALL_NOW else MODE_CHECK))
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, request)
     }
 
-    fun retryInstall(context: Context) {
+    fun retryInstall(context: Context, wifiOnly: Boolean) {
         val request = OneTimeWorkRequestBuilder<UpdateWorker>()
             .setInitialDelay(INSTALL_RETRY_MS, TimeUnit.MILLISECONDS)
             .setBackoffCriteria(BackoffPolicy.LINEAR, INSTALL_RETRY_MS, TimeUnit.MILLISECONDS)
-            .setConstraints(constraints(wifiOnly = false))
+            .setConstraints(constraints(wifiOnly))
             .setInputData(modeData(MODE_CHECK))
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(LATER, ExistingWorkPolicy.REPLACE, request)
@@ -57,6 +60,13 @@ object UpdateScheduler {
 
     fun constraints(wifiOnly: Boolean): Constraints =
         Constraints.Builder().setRequiredNetworkType(networkFor(wifiOnly)).build()
+
+    /** True when the active network is unmetered (Wi-Fi or an unlimited link): a Wi-Fi-only download can start now. */
+    fun onUnmetered(context: Context): Boolean {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        val caps = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
 
     private fun modeData(mode: String) = androidx.work.workDataOf(MODE_KEY to mode)
 }

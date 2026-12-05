@@ -70,7 +70,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val wifi = voiceStore.settings.first().wifiOnly
             UpdateScheduler.schedulePeriodic(getApplication(), wifi)
-            UpdateScheduler.scheduleFirstCheck(getApplication())
+            UpdateScheduler.scheduleFirstCheck(getApplication(), wifi)
         }
         viewModelScope.launch {
             val saved = pairingStore.pairing.first()
@@ -152,6 +152,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             voiceStore.save(value)
             if (value.wakeWordEnabled != before) toggleListening(value.wakeWordEnabled)
             UpdateScheduler.schedulePeriodic(getApplication(), value.wifiOnly)
+            UpdateScheduler.scheduleFirstCheck(getApplication(), value.wifiOnly)
         }
     }
 
@@ -168,9 +169,12 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun checkUpdates() = UpdateScheduler.checkNow(getApplication())
+    /** "Check now": with "Only on Wi-Fi" on and no unmetered network, the Settings dialog asks first; [mobileOk] is that answer. */
+    fun checkUpdates(wifiOnly: Boolean, mobileOk: Boolean = false) =
+        UpdateScheduler.checkNow(getApplication(), wifiOnly = wifiOnly && !mobileOk)
 
-    fun installUpdate() = UpdateScheduler.checkNow(getApplication(), installNow = true)
+    fun installUpdate(wifiOnly: Boolean, mobileOk: Boolean = false) =
+        UpdateScheduler.checkNow(getApplication(), installNow = true, wifiOnly = wifiOnly && !mobileOk)
 
     fun backgrounded() = UpdateHub.backgrounded(System.currentTimeMillis())
 
