@@ -290,6 +290,14 @@ CREATE INDEX IF NOT EXISTS film_states_seq ON film_states(user, seq);
 CREATE TABLE IF NOT EXISTS film_stream_prefs(
    user TEXT NOT NULL, series TEXT NOT NULL, signature TEXT NOT NULL, updated_ms INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, series));
+CREATE TABLE IF NOT EXISTS film_progress(
+   user TEXT NOT NULL, id TEXT NOT NULL, title_id TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'movie',
+   name TEXT NOT NULL DEFAULT '', poster TEXT NOT NULL DEFAULT '', season INTEGER, episode INTEGER,
+   position_ms INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
+   updated_ms INTEGER NOT NULL DEFAULT 0, device TEXT NOT NULL DEFAULT '',
+   removed INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL DEFAULT 0,
+   PRIMARY KEY(user, id));
+CREATE INDEX IF NOT EXISTS film_progress_seq ON film_progress(user, seq);
 CREATE TABLE IF NOT EXISTS user_usage(
    user TEXT NOT NULL, day TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, day));

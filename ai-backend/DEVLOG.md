@@ -1,3 +1,11 @@
+## 2026-12-05 (UTB-794: watch progress shared across TVs, server half)
+
+- New additive table `film_progress` (`db.py`), keyed by user and id (an IMDb id or `<imdb>:<season>:<episode>`), with `seq` and an index for the change feed.
+- `film_progress.py` (`FilmProgress`: `put_many`, `snapshot`, `changes`, `remove`; item checks in `clean_item`): newest `updated_ms` wins, equal keeps the larger position, a far-future clock is clamped, removals are rows with `removed` and position 0.
+- `film_progress_routes.py`: `PUT`, `GET` (snapshot and `since` feed, 200 per page), `DELETE /v1/films/progress/{id}`; installed after the film state routes in `app.py`.
+- Tests: `tests/test_film_progress.py` (validation, newest wins, clamp, feed and paging, removal and resurrection, two devices, per-user isolation, API).
+- Contract ("Films progress") updated. The TV and Stremio sync are later tasks; `stremio_sync.py` is untouched.
+
 ## 2026-12-04 (UTB-784: details path plays the remembered stream)
 
 - The TV's Play on a series' details page plays the stored signature's match when it is available (`UtubotStreamPrefs.preferred`), else the ranked first; the "Using your usual stream" line shows only when the remembered stream is the one that plays (`UtubotStreamPrefs.remembered`).
