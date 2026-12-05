@@ -199,7 +199,7 @@ class VoiceService : Service() {
         session {
             store.settings.collect { releaseWatch(it.releaseMicForOtherApps) }
         }
-        voiceLogSender = VoiceLogSender(VoiceLogBuffer.shared, { UtubotApi(server, token) }, { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() })
+        voiceLogSender = voiceLogSender(this, server, token)
         val speaker = TtsHolder.get(this)
         val cue = AndroidCue(this).also { this.cue = it }
         val voice = VoiceLoop(
@@ -309,12 +309,7 @@ class VoiceService : Service() {
 
     /** The voice log to the server for a trigger, at most once per window; a failed upload is logged and left for the next trigger. */
     private fun sendVoiceLog(trigger: VoiceLogTrigger) {
-        val sender = voiceLogSender ?: return
-        scope.launch {
-            runCatching { sender.sendFor(trigger) }
-                .onSuccess { if (it) VoiceLog.i("voice log sent for ${trigger.name}") }
-                .onFailure { VoiceLog.failed("Voice log not sent", it) }
-        }
+        voiceLogSender?.let { VoiceLogUploads.send(it, trigger) }
     }
 
     /** Debug builds keep the audio before each trigger on the phone; release builds keep none. */
@@ -346,7 +341,7 @@ class VoiceService : Service() {
     private suspend fun uploadCounts(store: WakeCountStore, api: UtubotApi) {
         val reporter = WakeReporter(store, api, ::reportContext)
         while (true) {
-            runCatching { reporter.flush() }.onFailure { VoiceLog.failed("Wake report not sent", it) }
+            flushWakeReportLogged(reporter)
             delay(REPORT_INTERVAL_MS)
         }
     }

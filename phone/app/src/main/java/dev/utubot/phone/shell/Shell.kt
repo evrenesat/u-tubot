@@ -6,7 +6,12 @@ import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.Speaker
 import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.PAUSE_REASON_PAGE
+import dev.utubot.phone.voice.HELD_QUESTION_REASONS
 import dev.utubot.phone.voice.VoiceHub
+import dev.utubot.phone.voice.VoiceLog
+import dev.utubot.phone.voice.VoiceLogSender
+import dev.utubot.phone.voice.VoiceLogTrigger
+import dev.utubot.phone.voice.VoiceLogUploads
 import dev.utubot.phone.voice.VoiceState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -103,6 +108,8 @@ class NativeBridge(
     private val gate: PlaybackGate = PlaybackGate { },
     private val phrase: () -> String = { "" },
     private val onSpoke: (String) -> Unit = { },
+    private val heldSender: VoiceLogSender? = null,
+    private val upload: (VoiceLogSender, VoiceLogTrigger) -> Unit = VoiceLogUploads::send,
     private val onCancelVoice: () -> Unit = { },
 ) {
     @Volatile private var speaking: Job? = null
@@ -179,5 +186,14 @@ class NativeBridge(
     @android.webkit.JavascriptInterface
     fun micResume() {
         if (trusted()) VoiceHub.resume(PAUSE_REASON_PAGE)
+    }
+
+    /** The intent gate held a question on the page: logs its reason code (never the text) and sends the voice log once per window. */
+    @android.webkit.JavascriptInterface
+    fun questionHeld(reason: String?) {
+        if (!trusted()) return
+        val code = reason?.takeIf { it in HELD_QUESTION_REASONS } ?: return
+        VoiceLog.i("question held: $code")
+        heldSender?.let { upload(it, VoiceLogTrigger.HeldQuestion) }
     }
 }

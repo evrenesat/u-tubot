@@ -1,3 +1,12 @@
+## 2026-12-05 (UTB-921: in-place fix of PR 561 after review round 2)
+
+- Held-question trigger: `NativeBridge.questionHeld(reason)` (trusted pages only) runs from `holdQuestion` (phone home, answer, document views) and `holdAsk` (watch along). It logs `question held: <reason>` only when the reason is on the fixed list (`HELD_QUESTION_REASONS`), then sends the voice log with `HeldQuestion` through the shared window. The text is never logged.
+- The upload no longer depends on the service: `voiceLogSender` (one factory for the service, the shell and the Settings button) and `VoiceLogUploads` (process scope) run automatic uploads, so an upload is not lost when the service stops right after a claim.
+- The two failure steps (voice log, wake report) moved out of `VoiceService` into `sendLogged` and `flushWakeReportLogged`; tests run them with a real `UtubotApi` against a closed local port and check the buffer has neither the address nor the raw error.
+- Tests: `VoiceLogTest` (2 closed-port tests), `ShellTest` (trusted held question uploads once and keeps the text out, untrusted page and unknown reason do nothing), `heldquestion.test.mjs` (bridge and both page call sites). Mutation check: logging the raw error in `sendLogged` fails the closed-port test.
+- Contract: held question is an existing trigger; only the silent-microphone trigger waits for PR 559. The GET line now says a config token can read too. Web sign-in gap written as a follow-up, not changed here.
+- Not verified on a device (no adb in this task).
+
 ## 2026-12-05 (UTB-889: shelf tests no longer race the caption worker)
 
 - Flaky CI `test_limit_caps_the_videos_across_the_groups` (`assert [] == [VID1]`): the test env starts the real caption worker, which polls every 50 ms (`job_poll_s = 0.05` in tests). It claimed the test's `queued` row and ran it to `ready` before the request read the shelf, so the row moved groups.

@@ -4,6 +4,12 @@ import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.net.ApiException
 import dev.utubot.phone.voice.Speaker
 import dev.utubot.phone.voice.PlaybackGate
+import dev.utubot.phone.voice.VoiceLog
+import dev.utubot.phone.voice.VoiceLogBuffer
+import dev.utubot.phone.voice.VoiceLogSender
+import dev.utubot.phone.voice.sendLogged
+import dev.utubot.phone.voice.VoiceLogTrigger
+import dev.utubot.phone.voice.VoiceLogWindow
 import dev.utubot.phone.voice.VoiceState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -245,5 +251,60 @@ class PageHandOffTest {
             ),
             scripts,
         )
+    }
+
+    private class CountingApi : dev.utubot.phone.net.PhoneApi {
+        val sent = mutableListOf<String>()
+        override suspend fun screen(waitMs: Int?, have: Int?) = dev.utubot.phone.model.ScreenView()
+        override suspend fun frame(): ByteArray? = null
+        override suspend fun ask(question: String): dev.utubot.phone.model.AskCreated = error("unused")
+        override suspend fun asks(): List<dev.utubot.phone.model.Ask> = emptyList()
+        override suspend fun frameUrl(path: String): ByteArray? = null
+        override suspend fun uploadVoiceLog(text: String, appVersion: String) { sent += text }
+    }
+
+    @Test
+    fun aTrustedHeldQuestionUploadsOnceAndKeepsTheQuestionOutOfTheLog() = runTest {
+        VoiceLogWindow.forgetForTests()
+        VoiceLogBuffer.shared.clear()
+        VoiceLog.console = { _, _, _ -> }
+        val api = CountingApi()
+        val sender = VoiceLogSender(VoiceLogBuffer.shared, { api }, { "2" })
+        val bridge = NativeBridge(
+            { true }, RecordingSpeaker(), this, { true }, {}, { VoiceState.Idle },
+            heldSender = sender,
+            upload = { s, t -> runBlocking { sendLogged(s, t) } },
+        )
+        VoiceLogBuffer.shared.add("I recording end")
+        bridge.questionHeld("judge-unclear")
+        bridge.questionHeld("judge-unclear")
+        assertEquals(1, api.sent.size)
+        assertTrue(api.sent.single().contains("question held: judge-unclear"))
+        assertFalse(VoiceLogBuffer.shared.snapshot().joinToString("\n").contains("Heard"))
+    }
+
+    @Test
+    fun anUntrustedPageHoldsNothingAndLogsNothing() = runTest {
+        VoiceLogWindow.forgetForTests()
+        VoiceLogBuffer.shared.clear()
+        VoiceLog.console = { _, _, _ -> }
+        val uploads = mutableListOf<VoiceLogTrigger>()
+        val bridge = NativeBridge({ false }, RecordingSpeaker(), this, { true }, {}, { VoiceState.Idle }, heldSender = VoiceLogSender(VoiceLogBuffer.shared, { CountingApi() }, { "2" }), upload = { _, t -> uploads += t })
+        bridge.questionHeld("judge-unclear")
+        assertTrue(uploads.isEmpty())
+        assertEquals(0, VoiceLogBuffer.shared.size())
+    }
+
+    @Test
+    fun aReasonOutsideTheFixedListIsNotLoggedOrSent() = runTest {
+        VoiceLogWindow.forgetForTests()
+        VoiceLogBuffer.shared.clear()
+        VoiceLog.console = { _, _, _ -> }
+        val uploads = mutableListOf<VoiceLogTrigger>()
+        val bridge = NativeBridge({ true }, RecordingSpeaker(), this, { true }, {}, { VoiceState.Idle }, heldSender = VoiceLogSender(VoiceLogBuffer.shared, { CountingApi() }, { "2" }), upload = { _, t -> uploads += t })
+        bridge.questionHeld("what is the weather in Paris")
+        bridge.questionHeld(null)
+        assertTrue(uploads.isEmpty())
+        assertEquals(0, VoiceLogBuffer.shared.size())
     }
 }

@@ -2,6 +2,7 @@ package dev.utubot.phone.voice
 
 import dev.utubot.phone.model.Ask
 import dev.utubot.phone.net.ApiException
+import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.model.AskCreated
 import dev.utubot.phone.model.ScreenView
 import dev.utubot.phone.net.PhoneApi
@@ -12,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
+import java.net.ServerSocket
 
 private class LogApi(private val fail: Boolean = false) : PhoneApi {
     val sent = mutableListOf<Pair<String, String>>()
@@ -92,6 +94,43 @@ class VoiceLogTest {
         assertTrue(lines, lines.contains("Voice log not sent: IOException"))
         assertTrue(lines, lines.contains("Wake report not sent: ApiException status=503"))
         listOf("127.0.0.1", "Failed to connect", "private.example", "token", "upstream").forEach {
+            assertFalse("$it leaked into $lines", lines.contains(it))
+        }
+    }
+
+    private fun closedPortServer(): UtubotApi {
+        val port = ServerSocket(0).use { it.localPort }
+        return UtubotApi(UtubotApi.parseBaseUrl("http://127.0.0.1:$port")!!, "utb_phone")
+    }
+
+    @Test
+    fun aRealClosedPortUploadLogsOnlyTheClassNeverTheAddressOrTheRawError() = runBlocking {
+        val api = closedPortServer()
+        VoiceLog.i("recording end")
+        val sent = sendLogged(VoiceLogSender(VoiceLogBuffer.shared, { api }, { "1" }, clock = { 0L }), VoiceLogTrigger.MicOpenFailed)
+        assertFalse(sent)
+        val lines = VoiceLogBuffer.shared.snapshot().joinToString("\n")
+        assertTrue(lines, lines.contains("Voice log not sent: ConnectException"))
+        listOf("127.0.0.1", "Failed to connect", "ConnectException:").forEach {
+            assertFalse("$it leaked into $lines", lines.contains(it))
+        }
+    }
+
+    @Test
+    fun aRealClosedPortWakeReportLogsOnlyTheClassNeverTheAddressOrTheRawError() = runBlocking {
+        val api = closedPortServer()
+        val store = object : WakeCountStore {
+            var counts = WakeCounts(triggers = 1)
+            override fun add(counts: WakeCounts) { this.counts += counts }
+            override fun pending() = counts
+            override fun settle(uploaded: WakeCounts) { counts = WakeCounts() }
+            override fun periodStartMs() = 0L
+        }
+        val context = ReportContext("1", 1, "model", 34, "hey jarvis", "v1", "normal")
+        assertFalse(flushWakeReportLogged(WakeReporter(store, api, { context }, clock = { 1L })))
+        val lines = VoiceLogBuffer.shared.snapshot().joinToString("\n")
+        assertTrue(lines, lines.contains("Wake report not sent: ConnectException"))
+        listOf("127.0.0.1", "Failed to connect", "ConnectException:").forEach {
             assertFalse("$it leaked into $lines", lines.contains(it))
         }
     }

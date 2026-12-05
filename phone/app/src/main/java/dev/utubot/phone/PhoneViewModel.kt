@@ -33,8 +33,7 @@ import dev.utubot.phone.voice.ListeningController
 import dev.utubot.phone.voice.ServiceVoiceControl
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceLog
-import dev.utubot.phone.voice.VoiceLogBuffer
-import dev.utubot.phone.voice.VoiceLogSender
+import dev.utubot.phone.voice.voiceLogSender
 import dev.utubot.phone.voice.VoiceService
 import dev.utubot.phone.voice.microphoneGranted
 import dev.utubot.phone.voice.VoiceSettings
@@ -160,16 +159,13 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     fun sendVoiceLog(onDone: (String?) -> Unit) {
         val value = paired.value ?: return onDone("Pair this phone first.")
         val server = UtubotApi.parseBaseUrl(value.server) ?: return onDone("Pair this phone first.")
-        val sender = VoiceLogSender(VoiceLogBuffer.shared, { UtubotApi(server, value.token) }, { appVersion() })
+        val sender = voiceLogSender(getApplication(), server, value.token)
         viewModelScope.launch {
             val result = runCatching { sender.sendNow() }
             onDone(result.exceptionOrNull()?.let { VoiceLog.failed("Voice log not sent", it); errorLine(it) }
                 ?: if (result.getOrNull() == true) null else NOTHING_TO_SEND)
         }
     }
-
-    private fun appVersion(): String = getApplication<Application>().packageManager
-        .getPackageInfo(getApplication<Application>().packageName, 0).versionName.orEmpty()
 
     val voiceSettings: StateFlow<VoiceSettings> = voiceStore.settings
         .onEach { VoiceHub.setReleaseEnabled(it.releaseMicForOtherApps) }

@@ -2,7 +2,8 @@
 // voiceState, playbackStarted, playbackEnded, micPause, micResume) is feature-detected; the shell calls `window.utubotPhone.ask(text, mode)`,
 // `.setVoiceState(state)`, `.setVoiceLevel(level, elapsedS)` and `.setDuck(level)`. Newer shells also offer `lastOnsetAgoMs()` (see onset.js),
 // `wakePhrase()` (the wake phrase to show), `spoke(text)` (what the page's audio is about to say, for the echo filter) and
-// `setSpokenDetail(level)` (off, short, medium or full: how much of an answer is read aloud and sent with each question).
+// `setSpokenDetail(level)` (off, short, medium or full: how much of an answer is read aloud and sent with each question),
+// and `questionHeld(reason)` (a held question's reason code, for the shell's voice log).
 
 import { DEFAULT_SPOKEN_DETAIL, spokenDetailOf } from "./logic.js";
 
@@ -63,6 +64,12 @@ export function spoke(text) {
   } catch {
     // the echo filter is a help, never a reason to stop speaking
   }
+}
+
+// The intent gate held a question on the page: the shell logs the reason code and sends its voice log. Older shells lack it.
+export function questionHeld(reason) {
+  const n = native();
+  if (n && typeof n.questionHeld === "function") n.questionHeld(String(reason || ""));
 }
 
 export function cancelVoice() {
