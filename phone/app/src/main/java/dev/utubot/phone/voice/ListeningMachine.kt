@@ -1,6 +1,5 @@
 package dev.utubot.phone.voice
 
-import android.util.Log
 
 enum class ListenState { Stopped, Starting, Listening, Capturing, Paused }
 
@@ -23,7 +22,7 @@ fun wakeOnAction(state: ListenState, detectorLoaded: Boolean, captureRunning: Bo
 class ListeningMachine(
     private val open: (reason: String, generation: Int) -> Unit,
     private val close: () -> Unit,
-    private val log: (String) -> Unit = { Log.i(LOG_TAG, it) },
+    private val log: (String) -> Unit = { VoiceLog.i(it) },
 ) {
     private val lock = Any()
     @Volatile private var state = ListenState.Stopped

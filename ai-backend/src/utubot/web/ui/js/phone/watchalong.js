@@ -4,7 +4,7 @@
 import { ApiError, api, session } from "../api.js";
 import { clear, h, icon, mount } from "../dom.js";
 import { createOnsetTracker } from "./onset.js";
-import { hasVoice, playback, speak, spoke, stopSpeaking } from "./bridge.js";
+import { hasVoice, playback, questionHeld, speak, spoke, stopSpeaking } from "./bridge.js";
 import { addHeld, dismissHeld, heldSpeechPlan, ignoredNotice, isHeld } from "./logic.js";
 import { heldCards } from "./held.js";
 import {
@@ -386,6 +386,7 @@ export function createWatchAlong({ getTv, toast, notice = toast, back, changed, 
 
   // A voice question the intent gate held: a card here, nothing spoken, the view stays where it is.
   function holdAsk(text, reason) {
+    questionHeld(reason);
     state.held = addHeld(state.held, text, Date.now());
     notice(ignoredNotice(text, reason));
     render();

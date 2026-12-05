@@ -106,6 +106,15 @@ class UtubotApi(
         call(request("v1/device/reports").post(json.toRequestBody(JSON)).build()) { }
     }
 
+    /** `POST /v1/me/voice-log` with the phone's voice log as plain text (a paired phone only). */
+    override suspend fun uploadVoiceLog(text: String, appVersion: String): Unit = withContext(Dispatchers.IO) {
+        val request = request("v1/me/voice-log")
+            .header(VOICE_LOG_VERSION_HEADER, appVersion.take(VOICE_LOG_VERSION_CHARS))
+            .post(text.toRequestBody(PLAIN))
+            .build()
+        call(request) { }
+    }
+
     override suspend fun speech(wav: ByteArray, language: String?): String = withContext(Dispatchers.IO) {
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("audio", "recording.wav", wav.toRequestBody("audio/wav".toMediaType()))
@@ -174,6 +183,9 @@ class UtubotApi(
         private const val SPEECH_TIMEOUT_S = 60L
         private val WEB_LOGIN_OK = 200..399
         private val JSON = "application/json; charset=utf-8".toMediaType()
+        private val PLAIN = "text/plain; charset=utf-8".toMediaType()
+        private const val VOICE_LOG_VERSION_HEADER = "x-utubot-app-version"
+        private const val VOICE_LOG_VERSION_CHARS = 120
 
         fun parseBaseUrl(input: String): HttpUrl? {
             val trimmed = input.trim().trimEnd('/')

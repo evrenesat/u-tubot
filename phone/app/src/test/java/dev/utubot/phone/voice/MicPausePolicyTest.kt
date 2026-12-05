@@ -124,7 +124,7 @@ class GuardedRegistrationTest {
         registration.stop()
         registration.stop()
         assertEquals(1, logged.size)
-        assertTrue(logged.single().contains("Receiver not registered"))
+        assertEquals("Registration not removed: IllegalArgumentException", logged.single())
     }
 
     @Test

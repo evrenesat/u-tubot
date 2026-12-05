@@ -56,6 +56,7 @@ import dev.utubot.phone.voice.clampInputGain
 import dev.utubot.phone.voice.clampMaxRecord
 import dev.utubot.phone.voice.wakeLevelsText
 import android.content.pm.ApplicationInfo
+import android.widget.Toast
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -70,6 +71,7 @@ fun SettingsScreen(
     server: String,
     onSave: (VoiceSettings) -> Unit,
     onForget: () -> Unit,
+    onSendVoiceLog: ((String?) -> Unit) -> Unit,
     onBack: () -> Unit,
     onCheckUpdates: () -> Unit = {},
     onInstallUpdate: () -> Unit = {},
@@ -126,6 +128,14 @@ fun SettingsScreen(
         Text("Server", style = MaterialTheme.typography.titleMedium)
         Text(server, style = MaterialTheme.typography.bodyMedium)
         TextButton(onClick = onForget) { Text("Unpair this phone") }
+        OutlinedButton(
+            onClick = { onSendVoiceLog { message -> Toast.makeText(context, message ?: "Sent", Toast.LENGTH_SHORT).show() } },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Send voice log now") }
+        Text(
+            "Sends the last lines of the voice log to your server, so a voice problem can be read there. Nothing you say is in it.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Spacer(Modifier.height(8.dp))
         UpdateSettingsBlock(settings, onSave, onCheckUpdates, onInstallUpdate)
         Spacer(Modifier.height(8.dp))

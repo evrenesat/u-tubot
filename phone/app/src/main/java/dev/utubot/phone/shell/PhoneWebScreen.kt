@@ -64,6 +64,7 @@ import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.TtsHolder
 import dev.utubot.phone.voice.VoiceHub
+import dev.utubot.phone.voice.voiceLogSender
 import dev.utubot.phone.voice.VoiceState
 import dev.utubot.phone.voice.VoiceStatus
 import kotlinx.coroutines.CoroutineScope
@@ -91,6 +92,7 @@ fun PhoneWebScreen(
     val scope = rememberCoroutineScope()
     val server = remember(pairing.server) { UtubotApi.parseBaseUrl(pairing.server)!! }
     val api = remember(pairing) { UtubotApi(server, pairing.token) }
+    val heldSender = remember(pairing) { voiceLogSender(context, server, pairing.token) }
     var error by remember { mutableStateOf<String?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
     var permissionDenied by remember { mutableStateOf(false) }
@@ -175,6 +177,7 @@ fun PhoneWebScreen(
                         onCancelVoice = { VoiceHub.loop?.cancelPrompt() },
                         phrase = { VoiceHub.status.value.wakePhrase },
                         onSpoke = { VoiceHub.loop?.spoke(it) },
+                        heldSender = heldSender,
                     ),
                     BRIDGE_NAME,
                 )

@@ -1,3 +1,12 @@
+## 2026-12-05 (UTB-921: in-place fix of PR 561 after review round 2)
+
+- Held-question trigger: `NativeBridge.questionHeld(reason)` (trusted pages only) runs from `holdQuestion` (phone home, answer, document views) and `holdAsk` (watch along). It logs `question held: <reason>` only when the reason is on the fixed list (`HELD_QUESTION_REASONS`), then sends the voice log with `HeldQuestion` through the shared window. The text is never logged.
+- The upload no longer depends on the service: `voiceLogSender` (one factory for the service, the shell and the Settings button) and `VoiceLogUploads` (process scope) run automatic uploads, so an upload is not lost when the service stops right after a claim.
+- The two failure steps (voice log, wake report) moved out of `VoiceService` into `sendLogged` and `flushWakeReportLogged`; tests run them with a real `UtubotApi` against a closed local port and check the buffer has neither the address nor the raw error.
+- Tests: `VoiceLogTest` (2 closed-port tests), `ShellTest` (trusted held question uploads once and keeps the text out, untrusted page and unknown reason do nothing), `heldquestion.test.mjs` (bridge and both page call sites). Mutation check: logging the raw error in `sendLogged` fails the closed-port test.
+- Contract: held question is an existing trigger; only the silent-microphone trigger waits for PR 559. The GET line now says a config token can read too. Web sign-in gap written as a follow-up, not changed here.
+- Not verified on a device (no adb in this task).
+
 ## 2026-12-05 (UTB-889: shelf tests no longer race the caption worker)
 
 - Flaky CI `test_limit_caps_the_videos_across_the_groups` (`assert [] == [VID1]`): the test env starts the real caption worker, which polls every 50 ms (`job_poll_s = 0.05` in tests). It claimed the test's `queued` row and ran it to `ready` before the request read the shelf, so the row moved groups.
@@ -703,3 +712,16 @@
 - Bad input is a 400 naming the id: `duration_ms` at most 100 hours, text that cannot be encoded as UTF-8 (`name`, `device`, `id`), a `poster` that does not parse. Before, these raised OverflowError, UnicodeEncodeError or ValueError.
 - Removal dated `max(server clock, stored updated_ms)`: a replay of a fast-clock write after a removal is ignored; a newer write brings the title back.
 - Tests: `TestAtomicBatch`, `TestBadItemsAreRefused`, `TestRemovalDate`, and `test_the_api_answers_400_for_each_bad_item_and_stores_nothing` in `tests/test_film_progress.py`.
+
+## 2026-12-05 (UTB-868: phone voice log upload)
+
+- `device_voice_logs` (user, device, received_ms, app_version, body) with the last five kept per device. `POST /v1/me/voice-log` stores a paired phone's plain-text log (64 KiB cap, 413 past it); `GET /v1/me/voice-log?device=<id>` reads the owner's device logs, latest first, as text.
+- The table sits after the voice tables in `db.SCHEMA`: the pre-voice migration test splits the schema at the first `device_voice` text, so a table placed earlier made it fail.
+- Tests: `tests/test_voice_log.py` (store and prune per device, the 64 KiB cap, device-only POST, owner-only read, latest first).
+- Phone side (`phone/`): `VoiceLogBuffer`, `VoiceLogSender` (10 minute window), Settings button. Contract in `ai/CONTRACT.md`.
+
+## 2026-12-05 (UTB-892: fixes after the review of PR 561)
+
+- `GET /v1/me/voice-log` refuses a paired phone's token with 403 (`Forbidden`, as `browser_only` does); only the owner's browser reads the logs. Tests: a phone reads neither its own nor another phone's log.
+- Revoking a phone deletes its `device_voice_logs` rows (`auth.revoke`); test in `tests/test_voice_log.py`.
+- Phone side: logs carry only the error class and HTTP status, one shared window per process, "Nothing to send" for an empty buffer, a resume failure triggers a send, lines are timestamped. Contract updated.

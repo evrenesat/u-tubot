@@ -437,7 +437,7 @@ class Auth:
         return [dict(r) for r in rows]
 
     def revoke(self, device_id: str, user: str | None = None) -> bool:
-        """Delete a device token (and its voice consent); with `user`, only one that user owns."""
+        """Delete a device token (and its voice consent and voice logs); with `user`, only one that user owns."""
         if user is None:
             gone = self.db.execute_rc("DELETE FROM device_tokens WHERE id=?", [device_id]) > 0
         else:
@@ -449,6 +449,7 @@ class Auth:
             )
         if gone:
             self.db.execute("DELETE FROM device_voice WHERE device_id=?", [device_id])
+            self.db.execute("DELETE FROM device_voice_logs WHERE device_id=?", [device_id])
             for table in ("settings_values", "settings_rev", "device_settings_state"):
                 self.db.execute(f"DELETE FROM {table} WHERE device_id=?", [device_id])
         return gone
