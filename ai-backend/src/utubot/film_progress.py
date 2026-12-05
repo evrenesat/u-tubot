@@ -46,6 +46,7 @@ THEIRS = "theirs"
 RESOLVE_CHOICES = (FURTHEST_CHOICE, MINE, THEIRS)
 MAX_CONFLICTS = 50
 RESOLVED_DEVICE = "resolved"
+STREMIO_DEVICE = "Stremio"
 
 
 class ProgressError(ValueError):
@@ -262,6 +263,64 @@ def _is_conflict(stored: Position, incoming: Position, base_updated_ms: int | No
     return not both_watched
 
 
+class StremioBase:
+    """What the Stremio item and the server row of each playable id looked like at the end of the last successful
+    sync (the base of the Stremio conflict rule). ``stremio_last_watched`` is epoch ms (0 when Stremio has no position),
+    ``server_updated_ms`` the ``updated_ms`` of the server row (0 when there was none)."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    def rows(self, user: str) -> dict[str, dict[str, int]]:
+        return {
+            row["id"]: {
+                "stremio_last_watched": row["stremio_last_watched"],
+                "stremio_offset_ms": row["stremio_offset_ms"],
+                "server_updated_ms": row["server_updated_ms"],
+                "seen_ms": row["seen_ms"],
+            }
+            for row in self.db.all("SELECT * FROM film_progress_stremio_base WHERE user=?", [user])
+        }
+
+    def save(self, user: str, entries: dict[str, tuple[int, int, int]], now_ms: int) -> None:
+        """Upsert ``id -> (stremio_last_watched, stremio_offset_ms, server_updated_ms)`` in one transaction."""
+        if not entries:
+            return
+
+        with self.db.transaction() as conn:
+            conn.executemany(
+                "INSERT INTO film_progress_stremio_base(user,id,stremio_last_watched,stremio_offset_ms,"
+                "server_updated_ms,seen_ms) VALUES(?,?,?,?,?,?) ON CONFLICT(user,id) DO UPDATE SET"
+                " stremio_last_watched=excluded.stremio_last_watched,"
+                " stremio_offset_ms=excluded.stremio_offset_ms,"
+                " server_updated_ms=excluded.server_updated_ms, seen_ms=excluded.seen_ms",
+                [
+                    [user, item_id, last, offset, server, now_ms]
+                    for item_id, (last, offset, server) in entries.items()
+                ],
+            )
+
+    def restore(self, user: str, saved: dict[str, dict[str, int]]) -> None:
+        """Put back the rows of ``rows(user)`` as they were (a failed push leaves the base as it was)."""
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM film_progress_stremio_base WHERE user=?", [user])
+            conn.executemany(
+                "INSERT INTO film_progress_stremio_base(user,id,stremio_last_watched,stremio_offset_ms,"
+                "server_updated_ms,seen_ms) VALUES(?,?,?,?,?,?)",
+                [
+                    [
+                        user,
+                        item_id,
+                        row["stremio_last_watched"],
+                        row["stremio_offset_ms"],
+                        row["server_updated_ms"],
+                        row["seen_ms"],
+                    ]
+                    for item_id, row in saved.items()
+                ],
+            )
+
+
 class ProgressPrefs:
     """The per-user conflict rule, kept on ``film_prefs.progress_conflict`` next to the Stremio switch."""
 
@@ -393,6 +452,14 @@ class FilmProgress:
             [user, item_id, json.dumps(mine), json.dumps(theirs), now],
         )
 
+    def open_conflicts(self, user: str) -> dict[str, dict[str, Any]]:
+        """The unresolved conflicts of the user by playable id, the parked incoming write as ``mine``."""
+        rows = self.db.all(
+            "SELECT * FROM film_progress_conflicts WHERE user=? AND resolved_ms IS NULL", [user]
+        )
+
+        return {row["id"]: json.loads(row["mine_json"]) for row in rows}
+
     def conflicts(self, user: str) -> list[dict[str, Any]]:
         """The unresolved conflicts, newest first (at most ``MAX_CONFLICTS``)."""
         rows = self.db.all(
@@ -449,8 +516,31 @@ class FilmProgress:
             )
             row = self._row(conn, user, item_id)
             seq = self._top(conn, user)
+            self._rebase_stremio(conn, user, item_id, mine, row)
 
         return {"item": progress_json(row), "seq": seq}
+
+    @staticmethod
+    def _rebase_stremio(
+        conn: sqlite3.Connection, user: str, item_id: str, parked: dict[str, Any], row: Any
+    ) -> None:
+        """A resolved conflict is the new Stremio base: the server side is the row as it now stands, and for a parked
+        Stremio position the Stremio side is the parked copy. The next sync then sees no change on either side since the
+        base, so it pushes the choice to Stremio instead of parking the same divergence again."""
+        if row is None:
+            return
+
+        if parked.get("device") == STREMIO_DEVICE:
+            conn.execute(
+                "UPDATE film_progress_stremio_base SET stremio_last_watched=?, stremio_offset_ms=?,"
+                " server_updated_ms=? WHERE user=? AND id=?",
+                [parked["updated_ms"], parked["position_ms"], row["updated_ms"], user, item_id],
+            )
+        else:
+            conn.execute(
+                "UPDATE film_progress_stremio_base SET server_updated_ms=? WHERE user=? AND id=?",
+                [row["updated_ms"], user, item_id],
+            )
 
     def remove(self, user: str, item_id: str, now_ms: int) -> int:
         """Drop an item from continue watching on every TV: a removal row with a new seq. Returns the seq.

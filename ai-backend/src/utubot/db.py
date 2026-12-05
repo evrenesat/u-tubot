@@ -304,6 +304,10 @@ CREATE TABLE IF NOT EXISTS film_progress_conflicts(
    created_ms INTEGER NOT NULL DEFAULT 0, resolved_ms INTEGER, resolution TEXT NOT NULL DEFAULT '',
    PRIMARY KEY(user, id));
 CREATE INDEX IF NOT EXISTS film_progress_conflicts_open ON film_progress_conflicts(user, resolved_ms);
+CREATE TABLE IF NOT EXISTS film_progress_stremio_base(
+   user TEXT NOT NULL, id TEXT NOT NULL, stremio_last_watched INTEGER NOT NULL DEFAULT 0,
+   stremio_offset_ms INTEGER NOT NULL DEFAULT 0, server_updated_ms INTEGER NOT NULL DEFAULT 0,
+   seen_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user, id));
 CREATE TABLE IF NOT EXISTS user_usage(
    user TEXT NOT NULL, day TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, day));
