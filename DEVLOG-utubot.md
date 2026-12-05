@@ -1,3 +1,16 @@
+## 2026-12-05 (UTB-922: in-place fix of PR 556 after review 2: step 8 finds the controls, cues, remembered language, PGS)
+
+- Step 8 opens the player controls with a key press and finds the Subtitles button by its content description (the icon button now sets it
+  from the action label; the label itself is painted on a canvas and is not in the dump).
+- The picker's image track is disabled (not only ignored on OK), so the radio mark stays on the chosen text track.
+- The cue check runs after the picker and the controls are closed. The fixture (`scripts/happy_path/make_subs.py`) spreads English and Czech
+  cues every 10 s over the whole 300 s film; the fixture film has four tracks in the real stream order: Czech forced, Czech, English [CC], and a
+  PGS image track made from a small `.sup` with `-c copy`.
+- The reopen check changes the stored track id to one the file lacks, so the remembered language decides: the Czech full track is marked. The
+  controller falls back to the language rule when the stored id is missing (at open and at the late track checks).
+- Not run here: step 8 itself (needs the emulator and root), the happy-path suite and adb. Run: TV unit tests `UtubotFilmTracksTest` (13) and
+  `UtubotSubtitlePickerTest` (10), TV module compile, shell and Python syntax checks, ffmpeg fixture mux.
+
 ## 2026-12-05 (UTB-898: in-place fix of PR 556 after review 2; embedded subtitles step runs and catches the picker bugs)
 
 - Review finding on the happy-path step 8: the mock toggle used `10.0.2.2` from the host (now `127.0.0.1`); the menu parsing did not match the app.

@@ -328,11 +328,17 @@ def step_7_settings():
     log("settings after %.1f s: %s" % (took, sorted({x.text for x in nodes if x.text})[:8]))
 
 
+def subtitles_button():
+    return [n for n in dump() if n.desc == "Subtitles"]
+
+
 def open_subtitles_menu():
-    """The player's controls: the Subtitles action of a film, focused by its label, then OK. The picker opens on its own page of
-    categories: "Subtitles" (the chosen track as its summary), "Subtitle delay (from the internet)", then the subtitle style."""
-    focus_node(lambda ns: [n for n in ns if n.text == "Subtitles" and n.rid.endswith("title")][:1]
-               or [n for n in ns if n.text == "Subtitles" and n.cls.endswith("TextView")][:1], "the Subtitles button of the player", max_presses=30)
+    """The player's controls, then the Subtitles button of the bar (the icon's content description is "Subtitles"; its label is painted
+    on a canvas, so the text is not in the dump). OK opens the picker, which opens on its own page of categories: "Subtitles" (the
+    chosen track as its summary), "Subtitle delay (from the internet)", then the subtitle style."""
+    if not subtitles_button():
+        key("up", pause=1.0)
+    focus_node(lambda ns: [n for n in ns if n.desc == "Subtitles"][:1], "the Subtitles button of the player", max_presses=30)
     key("DPAD_CENTER", pause=1.0)
     wait_for("the picker's categories", lambda n: has_text(n, "Subtitle delay (from the internet)", exact=True) or None, timeout=15)
 
@@ -364,40 +370,70 @@ def embedded_lines(nodes):
     return out
 
 
+def checked_line(nodes):
+    """The track line whose row carries the radio mark (the row is checked; its title is the line's text)"""
+    marked = []
+    for title in [n for n in nodes if n.rid.endswith("modern_dialog_page_row_title") and n.text.startswith("In the file:")]:
+        if any(n.checked and n.l <= title.cx <= n.r and n.t <= title.cy <= n.b for n in nodes):
+            marked.append(title.text[len("In the file:"):].strip())
+    return marked
+
+
 def select_line(text):
-    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_dialog_page_row_title") and n.text.startswith("In the file: " + text)][:1],
+    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_dialog_page_row_title") and n.text == "In the file: " + text][:1],
                "the %s subtitle line" % text, max_presses=30)
     key("DPAD_CENTER", pause=1.0)
 
 
+def close_picker():
+    """Back until no picker row is on the screen (the picker stays open after a track is chosen), then the controls are hidden."""
+    for _ in range(5):
+        if not [n for n in dump() if n.rid.endswith("modern_dialog_page_row_title")]:
+            break
+        key("BACK", pause=1.2)
+    else:
+        raise StepFailed("the subtitle picker did not close")
+    if subtitles_button():
+        key("BACK", pause=1.0)
+    time.sleep(6)  # the controls go on their own a few seconds after the last key
+
+
+def open_film_player(what):
+    """From the main screen: the Films rows, the film's details, its Play button, the player (the picture runs)."""
+    go_to_films()
+    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
+    key("DPAD_CENTER", pause=0)
+    wait_for("the details page", lambda n: has_text(n, "Streams", exact=True) and any(x.text.endswith(" GB") for x in n), timeout=15)
+    focus_node(lambda ns: [n for n in ns if n.text.startswith("\u25b6")][:1], "the Play button")
+    key("DPAD_CENTER", pause=0)
+    player_up(what)
+
+
 def step_8_embedded_subtitles():
-    """A film whose stream carries three embedded SubRip tracks (English [CC], Czech, Czech forced, in that order): the Subtitles
-    picker lists them with the viewer's language first and the forced one marked; English turns on and its cue is drawn (the screenshot
-    shows the cue's text box, not its words: SubtitleView paints on a canvas, so the check is that the English cue is on screen and the
-    cue text is in the UtubotFilms log); and the remembered track turns on again when the film opens."""
+    """A film whose stream carries four embedded tracks, in the file's order: Czech forced, Czech, English [CC] and a PGS image track.
+    The Subtitles picker lists the text tracks with the viewer's language first, marks the forced one and names the image one
+    unsupported (it cannot be chosen). English turns on and its cues are drawn; the remembered track then turns on again when the film
+    opens, with its stored track id changed so the remembered language decides: the Czech full track (not its forced one) is marked."""
     shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
     wait_for("the main screen", lambda n: text_of(n, "modern_top_bar_search"), timeout=20)
     subs_stream(True)
     try:
-        go_to_films()
-        focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
-        key("DPAD_CENTER", pause=0)
-        wait_for("the details page", lambda n: has_text(n, "Streams", exact=True) and any(x.text.endswith(" GB") for x in n), timeout=15)
-        focus_node(lambda ns: [n for n in ns if n.text.startswith("\u25b6")][:1], "the Play button")
-        key("DPAD_CENTER", pause=0)
-        player_up("embedded subtitles")
+        open_film_player("embedded subtitles")
         open_subtitles_menu()
         lines = embedded_lines(open_subtitles_category())
         log("the menu lists: %s" % lines)
-        if len(lines) != 3:
-            raise StepFailed("the menu lists %d embedded tracks, not 3: %s" % (len(lines), lines))
-        if not lines[0].startswith("English") or not lines[1].startswith("Czech") or "(forced)" in lines[1] or "(forced)" not in lines[2]:
-            raise StepFailed("the embedded tracks are not in the expected order (English, Czech, Czech forced): %s" % lines)
-        if any("not supported" in x for x in lines):
-            raise StepFailed("a text track is named as unsupported: %s" % lines)
+        expected = ["English - SRT", "English: image subtitles (not supported)", "Czech - SRT", "Czech (forced) - SRT"]
+        if lines != expected:
+            raise StepFailed("the embedded tracks are %s, not %s" % (lines, expected))
         check_track_log()
-        select_line("English")
-        log("English chosen; waiting for its cue to be drawn")
+        select_line("English - SRT")
+        if checked_line(dump()) != ["English - SRT"]:
+            raise StepFailed("the radio mark did not move to the English track: %s" % checked_line(dump()))
+        select_line("English: image subtitles (not supported)")
+        if checked_line(dump()) != ["English - SRT"]:
+            raise StepFailed("the radio mark moved to the image track: %s" % checked_line(dump()))
+        log("English chosen (the image track did not take the mark); waiting for its cues to be drawn")
+        close_picker()
         cue_on_screen()
         back_to("FilmDetailsActivity")
         back_to("ModernBrowseActivity")
@@ -407,28 +443,46 @@ def step_8_embedded_subtitles():
 
 
 def check_track_log():
-    """The film's start wrote its count of the file's tracks to the UtubotFilms log: three embedded, none unsupported"""
+    """The film's start wrote its count of the file's tracks to the UtubotFilms log: four embedded, one of them an image track"""
     out = shell("logcat -d -s UtubotFilms:I | tail -n 200")
-    if "subtitle tracks: embedded 3, unsupported 0" not in out:
-        raise StepFailed("the UtubotFilms log has no 'subtitle tracks: embedded 3, unsupported 0' line")
+    if "subtitle tracks: embedded 4, unsupported 1" not in out:
+        raise StepFailed("the UtubotFilms log has no 'subtitle tracks: embedded 4, unsupported 1' line")
+
+
+def tamper_stored_track():
+    """The title's stored choice keeps the Czech language but a track id the file does not have (as after a re-mux): the remembered
+    language must decide. The app is stopped while its preferences are written."""
+    shell("am force-stop " + PKG)
+    xml = ("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+           "    <string name=\"%s\">embedded\t0:99\tcze\t0</string>\n</map>\n") % "tt0000003"
+    p = subprocess.run(["adb", "-s", droid.SERIAL, "shell", "run-as %s sh -c 'mkdir -p shared_prefs; cat > shared_prefs/utubot_film_subtitles.xml'" % PKG],
+                       input=xml.encode(), capture_output=True, env=dict(os.environ, HOME=os.environ["HP_ADB_HOME"]))
+    if p.returncode:
+        raise StepFailed("could not write the remembered choice: %s" % p.stderr.decode()[:200])
+    shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
+    wait_for("the main screen", lambda n: text_of(n, "modern_top_bar_search"), timeout=30)
 
 
 def reopen_remembered():
-    """The film opens again: the English track the viewer chose is on at once, with no picker (its cue is drawn again)."""
-    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
-    key("DPAD_CENTER", pause=0)
-    wait_for("the details page", lambda n: has_text(n, "Streams", exact=True) and any(x.text.endswith(" GB") for x in n), timeout=15)
-    focus_node(lambda ns: [n for n in ns if n.text.startswith("\u25b6")][:1], "the Play button")
-    key("DPAD_CENTER", pause=0)
-    player_up("remembered subtitles")
+    """The film opens again after the app restarted, the stored track id is not in the file: the remembered language turns on the
+    Czech full track (not the forced one), its cues are drawn, and the picker marks that line."""
+    tamper_stored_track()
+    subs_stream(True)
+    open_film_player("remembered subtitles")
+    open_subtitles_menu()
+    lines = embedded_lines(open_subtitles_category())
+    marked = checked_line(dump())
+    if marked != ["Czech - SRT"]:
+        raise StepFailed("the remembered Czech track is not the one on (marked: %s; lines: %s)" % (marked, lines))
+    close_picker()
     cue_on_screen()
-    log("the remembered English track is on again")
+    log("the remembered Czech full track is on again")
 
 
 def cue_on_screen():
-    """The English cues run 2 s to 6 s and 8 s to 12 s of the film, and the picker closes a few seconds after the film opened, so the
-    picture is sampled for up to 25 s: one sample with a white caption band in the bottom of the picture is the cue being drawn.
-    SubtitleView paints the text on a canvas, so the uiautomator dump cannot read it; the check is on the pixels, not the words."""
+    """The English and Czech cues run 4 s every 10 s over the whole film, and the picker and the controls are closed before this. A
+    sample in 25 s always meets one. SubtitleView paints the text on a canvas, so the uiautomator dump cannot read it; the check is
+    on the pixels of the bottom band, not the words."""
     deadline = time.time() + 25
     while time.time() < deadline:
         shot = droid.screenshot("embedded-cue")

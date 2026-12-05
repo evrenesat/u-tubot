@@ -1933,6 +1933,7 @@ All routes take a user token or browser session (a state-changing call from a se
   `... : image subtitles (not supported)` and cannot be chosen. A remembered language picks its full text track (SDH next, forced only when the
   file has no other track in that language, never an image track). Every film start writes `subtitle tracks: embedded <n>, unsupported <m>`
   to the `UtubotFilms` log (counts only, no titles, no addresses), the stored choice or not.
+  An image track is shown disabled: a click does not move the radio mark. A stored track id the file lacks falls back to the remembered language.
 
 ### Subtitles for every episode (addendum, 2026-12-03, UTB-771)
 

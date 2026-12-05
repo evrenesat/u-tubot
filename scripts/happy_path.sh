@@ -83,20 +83,17 @@ mkdir -p "$W/media"
 [ -f "$W/media/film.mp4" ] || ffmpeg -loglevel error -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 300 \
   -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -movflags +faststart "$W/media/film.mp4"
 
-# --- the subtitle film: the same picture and sound (stream copy, no re-encode) with three embedded SubRip tracks: English [CC], Czech and
-# Czech forced, in that order. No image track: this ffmpeg has no subtitle encoder for one (dvdsub, pgssub), so the picker's
-# "not supported" line is covered by the unit tests only.
+# --- the subtitle film: the same picture and sound (stream copy, no re-encode) with four embedded tracks in the real stream order: Czech
+# forced, Czech, English [CC], and a PGS image track (the picker must name it unsupported). The inputs come from make_subs.py.
 SUBS="$W/media/film-subs.mkv"
 if [ ! -f "$SUBS" ]; then
-  mkdir -p "$W/media/srt"
-  printf '1\n00:00:02,000 --> 00:00:06,000\nHello from the embedded English track\n\n2\n00:00:08,000 --> 00:00:12,000\nThe second English line\n\n' > "$W/media/srt/en.srt"
-  printf '1\n00:00:02,000 --> 00:00:06,000\nZdravím z vložené české stopy\n\n2\n00:00:08,000 --> 00:00:12,000\nDruhý český řádek\n\n' > "$W/media/srt/cs.srt"
-  printf '1\n00:00:02,000 --> 00:00:06,000\nJen cizí řeč\n\n' > "$W/media/srt/forced.srt"
-  ffmpeg -loglevel error -i "$W/media/film.mp4" -i "$W/media/srt/en.srt" -i "$W/media/srt/cs.srt" -i "$W/media/srt/forced.srt" -t 300 \
-    -map 0:v -map 0:a -map 1 -map 2 -map 3 -c copy -c:s srt \
-    -metadata:s:s:0 language=eng -metadata:s:s:0 title="English [CC]" \
+  python3 "$REPO/scripts/happy_path/make_subs.py" "$W/media/srt" || echo "the subtitle inputs could not be made"
+  ffmpeg -loglevel error -i "$W/media/film.mp4" -i "$W/media/srt/forced.srt" -i "$W/media/srt/cs.srt" -i "$W/media/srt/en.srt" -i "$W/media/srt/pgs.sup" -t 300 \
+    -map 0:v -map 0:a -map 1 -map 2 -map 3 -map 4 -c copy \
+    -metadata:s:s:0 language=cze -metadata:s:s:0 title="Čeština[Forced]" -disposition:s:s:0 forced \
     -metadata:s:s:1 language=cze -metadata:s:s:1 title="Čeština" \
-    -metadata:s:s:2 language=cze -metadata:s:s:2 title="Čeština[Forced]" -disposition:s:s:2 forced \
+    -metadata:s:s:2 language=eng -metadata:s:s:2 title="English [CC]" \
+    -metadata:s:s:3 language=eng -metadata:s:s:3 title="PGS" \
     "$SUBS" || echo "the subtitle film could not be made"
 fi
 

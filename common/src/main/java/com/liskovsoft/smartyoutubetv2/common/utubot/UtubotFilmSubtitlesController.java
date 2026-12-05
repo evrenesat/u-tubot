@@ -99,6 +99,8 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
             if (track != null) {
                 getPlayer().setFormat(track);
+            } else if (applyStoredEmbedded(video, choice) == null) {
+                scheduleStoredEmbedded(video, choice);
             }
         }
     }
@@ -164,18 +166,19 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
                         if (found != null) {
                             applyExternal(video, new Choice(Choice.EXTERNAL, found.id, found.lang, 0), null);
                         } else {
-                            applyRememberedEmbedded(last);
+                            applyRememberedTrack(last);
                         }
-                    }, error -> applyRememberedEmbedded(last));
+                    }, error -> applyRememberedTrack(last));
             return;
         }
 
-        applyRememberedEmbedded(last);
+        applyRememberedTrack(last);
     }
 
-    private void applyRememberedEmbedded(Choice last) {
+    @Nullable
+    private UtubotFilmTracks.Track applyRememberedTrack(Choice last) {
         if (getPlayer() == null) {
-            return;
+            return null;
         }
 
         List<Embedded> tracks = embeddedTracks();
@@ -184,8 +187,35 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         for (Embedded track : tracks) {
             if (picked != null && track.id.equals(picked.id) && track.handle instanceof FormatItem) {
                 getPlayer().setFormat((FormatItem) track.handle);
-                return;
+                return picked;
             }
+        }
+
+        return null;
+    }
+
+    /**
+     * The title's stored track is gone from the file (its id changed or the tracks are not announced yet): the remembered language
+     * picks the track, and the title's choice follows it. Null while the file has no track of that language.
+     */
+    @Nullable
+    private UtubotFilmTracks.Track applyStoredEmbedded(Video video, Choice choice) {
+        UtubotFilmTracks.Track picked = applyRememberedTrack(choice);
+
+        if (picked != null) {
+            new UtubotFilmSubtitles.Store(getContext()).set(video.film.progressId, new Choice(Choice.EMBEDDED, picked.id, choice.lang, 0));
+        }
+
+        return picked;
+    }
+
+    private void scheduleStoredEmbedded(Video video, Choice choice) {
+        for (long delay : LATE_TRACK_CHECKS_MS) {
+            mHandler.postDelayed(() -> {
+                if (video == getVideo() && getPlayer() != null && !mChosenForVideo) {
+                    applyStoredEmbedded(video, choice);
+                }
+            }, delay);
         }
     }
 
@@ -283,11 +313,13 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         List<OptionItem> options = new ArrayList<>();
 
         for (Entry entry : entries) {
-            options.add(UiOptionItem.from(entry.label, option -> {
+            OptionItem item = UiOptionItem.from(entry.label, option -> {
                 if (!entry.unsupported) {
                     choose(video, entry, current);
                 }
-            }, entry.selected));
+            }, entry.selected);
+            item.setEnabled(!entry.unsupported);
+            options.add(item);
         }
 
         AppDialogPresenter dialog = getAppDialogPresenter();

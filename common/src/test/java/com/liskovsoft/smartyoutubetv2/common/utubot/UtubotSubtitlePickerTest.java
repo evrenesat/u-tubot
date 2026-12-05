@@ -113,6 +113,19 @@ public class UtubotSubtitlePickerTest {
     }
 
     @Test
+    public void anImageTrackIsNotChosenAndTheRadioMarkStaysOnTheTextTrack() {
+        List<Embedded> file = Arrays.asList(
+                new Embedded("en", "eng", "English", "h1", "application/x-subrip", false, false),
+                new Embedded("pgs", "eng", "PGS", "h2", "application/pgs", false, false));
+        List<Entry> entries = UtubotSubtitlePicker.build(file, Collections.emptyList(), "en", new Choice(Choice.EMBEDDED, "en", "eng", 0),
+                "Off", "In the file: ", "N: ", "best");
+
+        assertTrue(entries.get(1).selected);
+        assertTrue(entries.get(2).unsupported);
+        assertFalse(entries.get(2).selected);
+    }
+
+    @Test
     public void rememberedInternetChoiceTakesTheBestMatchOfItsLanguage() {
         assertEquals("n2", UtubotSubtitlePicker.rememberedExternal(NET, new Choice(Choice.EXTERNAL, "", "en", 0)).id);
         org.junit.Assert.assertNull(UtubotSubtitlePicker.rememberedExternal(NET, new Choice(Choice.EXTERNAL, "", "de", 0)));
