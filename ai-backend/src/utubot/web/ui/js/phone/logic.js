@@ -326,7 +326,7 @@ export const OWN_VOICE_MS = 120_000;
 export const BLANK_NOTICE = NO_WORDS_NOTICE;
 const IGNORED_REASON = {
   filler: "sounds like background noise",
-  "judge-unclear": "not a question",
+  "judge-unclear": "didn't sound like a finished question",
   short: "not a question",
   empty: "empty",
   wake: "empty",
