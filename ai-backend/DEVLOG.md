@@ -592,3 +592,9 @@
 - The table sits after the voice tables in `db.SCHEMA`: the pre-voice migration test splits the schema at the first `device_voice` text, so a table placed earlier made it fail.
 - Tests: `tests/test_voice_log.py` (store and prune per device, the 64 KiB cap, device-only POST, owner-only read, latest first).
 - Phone side (`phone/`): `VoiceLogBuffer`, `VoiceLogSender` (10 minute window), Settings button. Contract in `ai/CONTRACT.md`.
+
+## 2026-12-05 (UTB-892: fixes after the review of PR 561)
+
+- `GET /v1/me/voice-log` refuses a paired phone's token with 403 (`Forbidden`, as `browser_only` does); only the owner's browser reads the logs. Tests: a phone reads neither its own nor another phone's log.
+- Revoking a phone deletes its `device_voice_logs` rows (`auth.revoke`); test in `tests/test_voice_log.py`.
+- Phone side: logs carry only the error class and HTTP status, one shared window per process, "Nothing to send" for an empty buffer, a resume failure triggers a send, lines are timestamped. Contract updated.
