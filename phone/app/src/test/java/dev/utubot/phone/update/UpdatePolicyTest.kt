@@ -2,6 +2,7 @@ package dev.utubot.phone.update
 
 import android.content.pm.PackageInstaller
 import androidx.work.NetworkType
+import dev.utubot.phone.voice.VOICE_OPEN_REQUEST
 import dev.utubot.phone.voice.VoiceState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -103,5 +104,11 @@ class UpdatePolicyTest {
     @Test
     fun manualInstallIsRefusedWhileDrafting() {
         assertFalse(installAllowed(VoiceState.Draft, manual = true, backgroundMs = 0L))
+    }
+
+    @Test
+    fun notificationPendingIntentsHaveDistinctRequestCodes() {
+        val codes = listOf(UPDATE_TAP_REQUEST, CONFIRM_REQUEST, PERMISSION_REQUEST, VOICE_OPEN_REQUEST)
+        assertEquals(codes.size, codes.toSet().size)
     }
 }

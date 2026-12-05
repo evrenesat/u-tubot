@@ -16,6 +16,11 @@ private const val CONFIRM_ID = 3
 private const val PERMISSION_ID = 4
 private const val NOTIFIED_CODE = "notified_code"
 
+/** Request codes of the update notifications' PendingIntents; distinct from each other and from the voice notification's. */
+const val UPDATE_TAP_REQUEST = 10
+const val CONFIRM_REQUEST = 11
+const val PERMISSION_REQUEST = 12
+
 /** The update preferences: the notified version and the persisted last-background time. */
 const val UPDATE_PREFS = "utubot_update"
 
@@ -29,7 +34,7 @@ object UpdateNotifier {
         if (!shouldNotify(prefs.getInt(NOTIFIED_CODE, 0), feed)) return
         val tap = PendingIntent.getActivity(
             context,
-            0,
+            UPDATE_TAP_REQUEST,
             Intent(context, MainActivity::class.java).putExtra(UPDATE_INSTALL_EXTRA, true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
@@ -39,7 +44,7 @@ object UpdateNotifier {
 
     /** The installer's own confirm screen as the tap target: the user still confirms the install there. */
     fun announceInstall(context: Context, confirm: Intent) {
-        val tap = PendingIntent.getActivity(context, CONFIRM_ID, confirm, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val tap = PendingIntent.getActivity(context, CONFIRM_REQUEST, confirm, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         post(context, CONFIRM_ID, "Update ready", "Tap to confirm the install", tap)
     }
 
@@ -47,7 +52,7 @@ object UpdateNotifier {
     fun announcePermission(context: Context) {
         val tap = PendingIntent.getActivity(
             context,
-            PERMISSION_ID,
+            PERMISSION_REQUEST,
             Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
