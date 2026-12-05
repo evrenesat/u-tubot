@@ -1,5 +1,6 @@
 package dev.utubot.phone.update
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -64,15 +65,23 @@ fun UpdateSettingsBlock(
     ToggleLine("Only on Wi-Fi", settings.wifiOnly) { onSave(settings.copy(wifiOnly = it)) }
     if (!allowed) {
         Text("Installs from this app are not allowed yet.", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(
-            onClick = {
-                context.startActivity(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
+        OutlinedButton(onClick = { openInstallSettings(context) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            Text("Allow installs from this app")
+        }
+    }
+    if (status.state == UpdateState.Available && !allowed && !permissionExplained(context)) {
+        AlertDialog(
+            onDismissRequest = { markPermissionExplained(context) },
+            title = { Text("Install updates") },
+            text = { Text("Allow u·tubot to install its own updates? You still confirm every install.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    markPermissionExplained(context)
+                    openInstallSettings(context)
+                }) { Text("Allow") }
             },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) { Text("Allow installs from this app") }
+            dismissButton = { TextButton(onClick = { markPermissionExplained(context) }) { Text("Not now") } },
+        )
     }
     if (!settings.autoUpdate && status.state == UpdateState.Available) {
         OutlinedButton(
@@ -94,6 +103,22 @@ fun UpdateSettingsBlock(
         )
     }
 }
+
+private fun openInstallSettings(context: Context) {
+    context.startActivity(
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+}
+
+private fun permissionExplained(context: Context): Boolean =
+    context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE).getBoolean(PERMISSION_EXPLAINED, false)
+
+private fun markPermissionExplained(context: Context) {
+    context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE).edit().putBoolean(PERMISSION_EXPLAINED, true).apply()
+}
+
+private const val PERMISSION_EXPLAINED = "permission_explained"
 
 /**
  * Runs [run] at once when "Only on Wi-Fi" is off or an unmetered network is up; otherwise [ask] shows the one question

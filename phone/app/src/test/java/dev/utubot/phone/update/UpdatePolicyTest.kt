@@ -77,6 +77,11 @@ class UpdatePolicyTest {
     }
 
     @Test
+    fun aMissingInstallPermissionIsNamedInTheSettingsRow() {
+        assertTrue(INSTALL_PERMISSION_TEXT.contains("allow installs from this app"))
+    }
+
+    @Test
     fun notifiesOncePerVersion() {
         assertTrue(shouldNotify(notifiedCode = 11, feed = feed))
         assertFalse(shouldNotify(notifiedCode = 12, feed = feed))

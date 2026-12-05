@@ -70,7 +70,8 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             return Result.success()
         }
         if (!applicationContext.packageManager.canRequestPackageInstalls()) {
-            UpdateHub.update { it.copy(state = UpdateState.Failed("allow installs from this app")) }
+            UpdateHub.update { it.copy(state = UpdateState.Failed(INSTALL_PERMISSION_TEXT)) }
+            if (!manual) UpdateNotifier.announcePermission(applicationContext)
             return Result.success()
         }
         return try {

@@ -5,12 +5,15 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import dev.utubot.phone.MainActivity
 
 private const val CHANNEL_ID = "updates"
 private const val NOTIFICATION_ID = 2
 private const val CONFIRM_ID = 3
+private const val PERMISSION_ID = 4
 private const val NOTIFIED_CODE = "notified_code"
 
 /** The update preferences: the notified version and the persisted last-background time. */
@@ -40,8 +43,15 @@ object UpdateNotifier {
         post(context, CONFIRM_ID, "Update ready", "Tap to confirm the install", tap)
     }
 
-    fun cancel(context: Context, id: Int) {
-        context.getSystemService(NotificationManager::class.java).cancel(id)
+    /** Automatic mode with no install permission: say so in a notification whose tap opens the system page. */
+    fun announcePermission(context: Context) {
+        val tap = PendingIntent.getActivity(
+            context,
+            PERMISSION_ID,
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        post(context, PERMISSION_ID, "Update ready, install not allowed", "Allow installs from u·tubot to install updates", tap)
     }
 
     private fun post(context: Context, id: Int, title: String, text: String, tap: PendingIntent) {

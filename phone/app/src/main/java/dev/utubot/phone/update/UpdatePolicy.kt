@@ -24,6 +24,9 @@ fun mayInstallNow(state: VoiceState): Boolean = !loopBusy(state)
 fun installAllowed(state: VoiceState, manual: Boolean, backgroundMs: Long): Boolean =
     mayInstallNow(state) && (manual || backgroundMs >= BACKGROUND_BEFORE_INSTALL_MS)
 
+/** The Settings text when the app may not install packages yet. */
+const val INSTALL_PERMISSION_TEXT = "allow installs from this app to install updates"
+
 /** The stored value meaning "the app is in the foreground" (no background start is recorded). */
 const val NOT_IN_BACKGROUND = -1L
 
