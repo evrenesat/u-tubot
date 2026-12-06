@@ -540,10 +540,10 @@ public class ExoPlayerController implements Player.EventListener {
         }
     }
 
-    /** The same subtitle file and track as the one attached, already selected: opening the source again would drop the buffer for nothing */
+    /** The same subtitle file and track as the one attached: opening the source again would drop the buffer for nothing */
     public static boolean isFilmSubtitleAttached(@Nullable File attachedFile, @Nullable String attachedId, @Nullable File nextFile,
-                                                 @Nullable String nextId, @Nullable String selectPendingId) {
-        return attachedFile != null && nextFile != null && attachedId != null && selectPendingId == null
+                                                 @Nullable String nextId) {
+        return attachedFile != null && nextFile != null && attachedId != null
                 && attachedId.equals(nextId) && attachedFile.equals(nextFile);
     }
 
@@ -567,8 +567,10 @@ public class ExoPlayerController implements Player.EventListener {
             return;
         }
 
-        if (isFilmSubtitleAttached(previous != null ? previous.file : null, previous != null ? previous.format.id : null,
-                file, mFilmSubtitle != null ? mFilmSubtitle.format.id : null, mFilmSelectPendingId)) {
+        if (mFilmSubtitle != null && isFilmSubtitleAttached(previous != null ? previous.file : null,
+                previous != null ? previous.format.id : null, file, mFilmSubtitle.format.id)) {
+            mFilmSelectPendingId = mFilmSubtitle.format.id;
+            selectFilmSubtitle();
             return;
         }
 
