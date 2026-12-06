@@ -2423,3 +2423,12 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - Wake case: the wake phrase starts a recording (`capture#<n> start`, then the page shows "Listening. Tap to send."); a tap ends it (`recording end reason=user ... -> sending`) and the page shows `Heard: <text>`. It needs a synthetic wake fixture (`wake-capital.wav` in `$FIXTURES`); with none the case prints `SKIP` with the reason and the run lists it under `SKIPPED:`, never PASS.
 - Notices and log lines are the ones on main (UTB-783): `Heard: <text>`, "I didn't hear words. ...", `recording end reason=<user|cap|timeout|cancel> ... -> sending|dropped:<why>`.
 - Clients: the phone app only (the extension has no microphone): not applicable.
+
+### Phone research: research browser reader (addendum, UTB-1030, checkpoint B1)
+
+- Outbound only; the phone wire does not change in this checkpoint. `ai-backend/src/utubot/web_reader.py` (`WebReader`) talks to the official Playwright MCP server over Streamable HTTP at `[research] browser_mcp_url` (no default host), with `Authorization: Bearer <token>` read from the environment variable `[research] browser_token_env` (default `RESEARCH_MCP_TOKEN`).
+- Session: `initialize` (protocol `2025-06-18`), then `notifications/initialized`; the `Mcp-Session-Id` answer header is sent on every later call. Answers may be `application/json` or `text/event-stream`. A 404, or a 400 naming the session, re-initializes once; a second loss is `failed`.
+- Only two tools are sent: `browser_navigate` with `{"url"}` and `browser_snapshot` with `{}` (no filename).
+- One process-wide lock: a caller waits `reader_wait_s` (20) for it, then gets `busy`; a read is cut at `reader_timeout_s` (30) with `timeout`. Outcomes of the client: `ok`, `busy`, `timeout`, `unavailable` (no URL or token, refused token, no answer), `failed`.
+- Not in this checkpoint: login detection, URL safety, owner gate and use from the research pipeline (B2 to B4).
+- CLI: `utubot reader-check <url>` prints `final url: ...`, `outcome: ok` and the first 300 characters of the snapshot; on error prints `outcome: <name>` and exits 1.

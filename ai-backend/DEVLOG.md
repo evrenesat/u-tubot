@@ -1,3 +1,14 @@
+## 2026-12-06 (UTB-1030 checkpoint B1: the research browser reader, MCP over HTTP client)
+
+- New `src/utubot/web_reader.py` (`WebReader`): Playwright MCP over Streamable HTTP. `initialize`, `notifications/initialized`, `Mcp-Session-Id` on later calls, JSON or SSE answers, one re-initialize when the session is gone, bearer token from the env var named in `[research] browser_token_env`. Only `browser_navigate(url)` and `browser_snapshot()` are sent.
+- One process-wide asyncio lock (`_browser_lock`): a caller waits `reader_wait_s` (20) then gets `busy`; a read is cut at `reader_timeout_s` (30) with `timeout`. Returns `(final_url, snapshot_text)`.
+- Config: `[research] browser_mcp_url` (empty, no default host), `browser_token_env`, `reader_wait_s`, `reader_timeout_s`; in `config.example.toml`.
+- CLI `utubot reader-check <url>`: prints final URL, outcome and the first 300 characters.
+- Not here by design: login detection, URL safety, owner gate (B2, B3); the pipeline is unchanged.
+- Tests: `tests/test_web_reader.py` (14) against a fake MCP HTTP server: JSON and SSE, session header, token header, only the two tools, lost session re-initialized once, lost twice is `failed`, refused token, lock wait gives `busy`, one read at a time, read timeout releases the lock, unreachable server, config needs URL and token, `reader-check` output.
+- Contract: "Phone research: research browser reader" addendum (outbound only, phone wire unchanged).
+- Live proof on svc (`utubot reader-check`) is pending the I0 infrastructure gate (firewall and token on svc); not run here.
+
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, the server episode list cache)
 
 - Tables `film_episodes(title_id,season,episode,name,released_ms)` and `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`, added in `db.py` by `CREATE TABLE IF NOT EXISTS` (no migration of rows, nothing rewritten; rollback needs no database step).

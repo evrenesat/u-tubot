@@ -685,6 +685,13 @@ class ResearchConfig(BaseModel):
     search_url: str = ""
     search_timeout_s: float = Field(15.0, gt=0)
     search_max_bytes: int = Field(1024 * 1024, ge=1024)
+    # the research browser: the Playwright MCP server over Streamable HTTP (empty: no browser reads); its bearer
+    # token is read from the environment variable named here, never from this file
+    browser_mcp_url: str = ""
+    browser_token_env: str = "RESEARCH_MCP_TOKEN"
+    # one browser read waits this long for the shared browser, then gives up; a read may take `reader_timeout_s`
+    reader_wait_s: float = Field(20.0, gt=0)
+    reader_timeout_s: float = Field(30.0, gt=0)
     # web results and image results kept per query
     search_results: int = Field(6, ge=1)
     search_images: int = Field(6, ge=0)
