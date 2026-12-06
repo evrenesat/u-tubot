@@ -480,6 +480,10 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
 
     @Override
     public void onSectionClicked(int sectionId) {
+        if (UtubotSidebarUsage.isExpansionItem(sectionId)) {
+            mPresenter.toggleSidebarExpansion(); // OK only: the hidden sections show, or go back to hidden (UTB-859)
+            return;
+        }
 
         if (sectionId != mSectionId) {
             mFocusOnContent = true;
