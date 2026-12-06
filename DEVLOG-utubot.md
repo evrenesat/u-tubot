@@ -3,6 +3,11 @@
 - The server keeps the episode list of each series (`film_episodes`, `film_episode_lists`), read from the catalogue the TV uses, refreshed on series progress writes and daily. `GET /v1/films/episodes/{title_id}` answers the list with its age and error. Nothing on the TV changes yet; the list is the input of checkpoints 2 and 3.
 - Tests: `ai-backend/tests/test_film_episodes.py` (17). Contract: `ai/CONTRACT.md`, "Episode lists on the server"; docs: `docs/server.md`, "Episode lists of a series".
 
+## 2026-12-06 (UTB-1003 checkpoint 2: derive_continue, pure rule for Continue watching)
+
+- Server: `derive_continue` in `ai-backend/src/utubot/film_continue.py` (rules R1-R8 of the watch progress design), with the table test on synthetic fixtures. No route or TV change yet; checkpoints 3 and 7 use it.
+- Tests: ai-backend 3163 passed, node 161 passed.
+
 ## 2026-12-06 (UTB-951: in place fix of PR 559, review round 6, stale notification and one page stop)
 
 - Every voice notification goes through `VoiceNotifier` (a lock and a foreground flag): `begin` starts the foreground and sets the flag under the lock, `shutdown` clears it and removes the foreground under the same lock, so a late mic-state post cannot re-post after the removal. `VoiceNotifierTest` covers a post after shutdown.
