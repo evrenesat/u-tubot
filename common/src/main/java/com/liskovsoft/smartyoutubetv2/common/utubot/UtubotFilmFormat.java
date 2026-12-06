@@ -43,6 +43,16 @@ public final class UtubotFilmFormat {
         boolean decodesDolbyVision();
 
         boolean displaysHdr10();
+
+        /** The tallest picture this TV plays with the codec at the bit depth (display and decoder); 0 when it plays none */
+        default int maxHeight(Codec codec, int bitDepth) {
+            return decodes(codec) ? UtubotStreamChoice.TOP_HEIGHT : 0;
+        }
+
+        /** The bitrate the link carries, in bits per second: measured on this TV, else the assumed fast link */
+        default long linkBitsPerS() {
+            return UtubotStreamChoice.ASSUMED_BITS_PER_S;
+        }
     }
 
     private static final String B = "(?<![a-z0-9])";

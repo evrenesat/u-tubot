@@ -12,28 +12,28 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Which stream of a film or episode plays, playable first: {@link #playableScore} orders a list (cached first, a resolution and a codec this
- * TV plays, a bitrate the link carries, size only as the last tie-breaker), and a {@link Signature} of the stream a viewer played keeps the
- * same kind of release for the rest of a series ({@link #matchSignature}).
+ * Which stream of a film or episode plays: the best one this TV and link play. {@link #playableScore} orders a list part by part (cached
+ * first, a codec this TV decodes, a height the decoder and display take, a bitrate the measured link carries, then the higher resolution,
+ * HDR only on an HDR display, the better source and the larger file). A {@link Signature} of a stream the viewer picked by hand keeps that
+ * release for the rest of a series ({@link #matchSignature}); an automatic choice never holds a lower resolution.
  *
- * <p>The limits are the constants below (and {@code [films]} in the server config for the same numbers on the web page); nothing else is a
- * magic number.
+ * <p>The numbers are the constants below and the device's own answers ({@link UtubotFilmFormat.Device}); nothing else is a magic number.
  */
 public final class UtubotStreamChoice {
-    /** The tallest picture the default score allows (the {@code [films] max_height} default) */
-    public static final int MAX_HEIGHT_DEFAULT = 1080;
+    /** The tallest picture a display or decoder can be: 4K UHD. The device answers below this, never above */
+    public static final int TOP_HEIGHT = 2160;
     /** A stream's bitrate may use this share of the measured speed; above it the stream stalls */
     public static final double SPEED_SHARE = 0.8;
-    /** Bits per second the link is assumed to carry before any measurement (the default, 50 Mbit/s) */
-    public static final long ASSUMED_BITS_PER_S = 50_000_000L;
-    /** A playing stream counts as started after this long without an error (the {@code [films] sticky_after_s} default) */
-    public static final int STICKY_AFTER_S = 60;
+    /** Bits per second the link is assumed to carry until it is measured (a fast link: 200 Mbit/s), never a low guess */
+    public static final long ASSUMED_BITS_PER_S = 200_000_000L;
     /** How long the sticky stream may take to start before the next candidate is tried (the {@code [films] start_timeout_s} default) */
     public static final int START_TIMEOUT_S = 15;
 
@@ -43,38 +43,82 @@ public final class UtubotStreamChoice {
     private static final Pattern EPISODE_NUMBER = Pattern.compile("(?i)s\\d{1,2}\\s?e\\d{1,3}|\\b\\d{1,2}x\\d{2,3}\\b");
     private static final Pattern PACK = Pattern.compile("(?i)(?:complete|season|\\bs\\d{1,2}\\b(?!\\s?e\\d)|\\bs\\d{2}-s\\d{2}\\b|\\bs\\d{1,2}\\s?-\\s?s?\\d{1,2}\\b)");
     private static final Pattern GROUP = Pattern.compile("-([A-Za-z0-9]{2,12})(?=[\\s\\[.]|$)");
+    private static final Pattern WEBRIP = Pattern.compile("(?i)web-?rip");
     /** Words after a dash in a release name that are a source, not a release group (WEB-DL, WEB-RIP) */
     private static final List<String> NOT_GROUPS = Arrays.asList("DL", "RIP");
 
     private UtubotStreamChoice() {
     }
 
-    /** What this TV plays: the default height, the default assumed bitrate and the codecs its decoders take */
+    /**
+     * What this TV plays: the height it shows and decodes per codec and bit depth, the bitrate its link carries, its HDR and Dolby Vision,
+     * and the codecs its decoders take.
+     */
     public static Limits limitsFor(UtubotFilmFormat.Device device) {
         List<Codec> decoded = new ArrayList<>();
+        Map<String, Integer> heights = new HashMap<>();
 
         for (Codec codec : Codec.values()) {
             if (codec != Codec.UNKNOWN && device.decodes(codec)) {
                 decoded.add(codec);
+                heights.put(Limits.key(codec, 8), device.maxHeight(codec, 8));
+                heights.put(Limits.key(codec, 10), device.maxHeight(codec, 10));
             }
         }
 
-        return new Limits(MAX_HEIGHT_DEFAULT, ASSUMED_BITS_PER_S, decoded.toArray(new Codec[0]));
+        return new Limits(heights, device.linkBitsPerS(), device.decodesDolbyVision(), device.displaysHdr10(), decoded.toArray(new Codec[0]));
     }
 
-    /** The picture's height up to which the TV plays, and the bitrate it can carry, for one stream */
-    public static final class Limits {
-        public final int maxHeight;
-        public final long bitsPerS;
-        public final Codec[] decoded;
+    /** What this TV plays. It is a device too, so {@link UtubotFilmFormat#verdict} reads its colour. */
+    public static final class Limits implements UtubotFilmFormat.Device {
+        private final Map<String, Integer> heights;
+        private final long bitsPerS;
+        private final Codec[] decoded;
+        private final boolean dolbyVision;
+        private final boolean hdr10;
 
+        /** Every codec given is played up to {@code maxHeight} at both bit depths, with HDR10 shown and no Dolby Vision decoder */
         public Limits(int maxHeight, long bitsPerS, Codec... decoded) {
-            this.maxHeight = maxHeight;
+            this(allHeights(maxHeight, decoded), bitsPerS, false, true, decoded);
+        }
+
+        Limits(Map<String, Integer> heights, long bitsPerS, boolean dolbyVision, boolean hdr10, Codec... decoded) {
+            this.heights = heights;
             this.bitsPerS = bitsPerS;
+            this.dolbyVision = dolbyVision;
+            this.hdr10 = hdr10;
             this.decoded = decoded;
         }
 
-        boolean decodes(Codec codec) {
+        private static Map<String, Integer> allHeights(int maxHeight, Codec... decoded) {
+            Map<String, Integer> heights = new HashMap<>();
+
+            for (Codec codec : decoded) {
+                heights.put(key(codec, 8), maxHeight);
+                heights.put(key(codec, 10), maxHeight);
+            }
+
+            return heights;
+        }
+
+        static String key(Codec codec, int bitDepth) {
+            return codec.name() + (bitDepth >= 10 ? "/10" : "");
+        }
+
+        @Override
+        public int maxHeight(Codec codec, int bitDepth) {
+            Integer height = heights.get(key(codec, bitDepth >= 10 ? 10 : 8));
+
+            return height == null ? 0 : height;
+        }
+
+        @Override
+        public long linkBitsPerS() {
+            return bitsPerS;
+        }
+
+        @Override
+        public boolean decodes(Codec codec) {
             if (codec == Codec.UNKNOWN) {
                 return true;
             }
@@ -87,19 +131,38 @@ public final class UtubotStreamChoice {
 
             return false;
         }
+
+        @Override
+        public boolean decodesDolbyVision() {
+            return dolbyVision;
+        }
+
+        @Override
+        public boolean displaysHdr10() {
+            return hdr10;
+        }
     }
 
     /**
      * The playable score of a stream: a list of the parts, larger is better, compared part by part ({@link #compare}). Parts, in order: cached
-     * before uncached; a height the TV allows; a codec it decodes (HEVC 10 bit and AV1 count only when their decoder exists); a bitrate under
-     * the link's share; and the size, smallest first among equals (so the size is only the last tie-breaker).
+     * before uncached; a codec this TV decodes; a picture it can show in colour; a height within the codec's limit; a bitrate under the
+     * link's share; the higher resolution; HDR only where the display shows it (SDR first at equal height); the better source (remux or Blu-ray,
+     * web-dl, webrip, hdtv); the larger file.
      */
     public static List<Integer> playableScore(Stream stream, Limits limits, long episodeSeconds) {
         List<Integer> score = new ArrayList<>();
+        Codec codec = stream.format.codec;
+        UtubotFilmFormat.Verdict verdict = stream.format.verdict(limits);
+
         score.add(stream.isUncached() ? 0 : 1);
-        score.add(stream.resolution > 0 && stream.resolution <= limits.maxHeight ? 1 : 0);
-        score.add(limits.decodes(stream.format.codec) ? 1 : 0);
+        score.add(limits.decodes(codec) ? 1 : 0);
+        score.add(verdict != UtubotFilmFormat.Verdict.NO_COLOUR ? 1 : 0);
+        score.add(stream.resolution > 0 && stream.resolution <= limits.maxHeight(codec, stream.format.bitDepth) ? 1 : 0);
         score.add(fitsBitrate(stream, limits, episodeSeconds) ? 1 : 0);
+        score.add(stream.resolution);
+        score.add(verdict == UtubotFilmFormat.Verdict.FULL ? 1 : 0);
+        score.add(sourceRank(stream));
+        score.add((int) Math.min(Integer.MAX_VALUE, stream.shownSizeBytes() >> 20));
 
         return score;
     }
@@ -117,7 +180,22 @@ public final class UtubotStreamChoice {
         return bitsPerS <= limits.bitsPerS * SPEED_SHARE;
     }
 
-    /** Orders by {@link #playableScore}: higher parts first, then the smaller file first among equals, then the list order */
+    /** The source's rank, higher better: a Remux or a Blu-ray, a WEB-DL, a WEBRip, an HDTV; a cam last */
+    static int sourceRank(Stream stream) {
+        String source = stream.format.source;
+
+        if ("Remux".equals(source) || "Blu-ray".equals(source)) {
+            return 3;
+        }
+
+        if ("WEB".equals(source)) {
+            return WEBRIP.matcher(stream.name == null ? "" : stream.name).find() ? 1 : 2;
+        }
+
+        return "Cam".equals(source) ? -1 : 0;
+    }
+
+    /** Orders by {@link #playableScore}: the first part that differs decides, higher first; equal streams keep the list order */
     public static int compare(Stream a, Stream b, Limits limits, long episodeSeconds) {
         List<Integer> sa = playableScore(a, limits, episodeSeconds);
         List<Integer> sb = playableScore(b, limits, episodeSeconds);
@@ -130,7 +208,7 @@ public final class UtubotStreamChoice {
             }
         }
 
-        return Long.compare(a.shownSizeBytes(), b.shownSizeBytes());
+        return 0;
     }
 
     /** The streams ordered by {@link #compare}; the input is not changed */
@@ -144,7 +222,7 @@ public final class UtubotStreamChoice {
 
     /**
      * What a played stream is, for the rest of its series: the addon and debrid provider, the resolution class, the codec, the release
-     * group, the file name pattern with the episode number masked, and whether it is a season pack.
+     * group, the file name pattern with the episode number masked, whether it is a season pack, and whether the viewer picked it by hand.
      */
     public static final class Signature {
         public final String addon;
@@ -154,8 +232,14 @@ public final class UtubotStreamChoice {
         public final String group;
         public final String pattern;
         public final boolean pack;
+        /** Picked by the viewer from the list (kept for the series); an automatic choice is never kept at a lower resolution */
+        public final boolean manual;
 
         public Signature(String addon, String provider, int resolution, String codec, String group, String pattern, boolean pack) {
+            this(addon, provider, resolution, codec, group, pattern, pack, false);
+        }
+
+        public Signature(String addon, String provider, int resolution, String codec, String group, String pattern, boolean pack, boolean manual) {
             this.addon = addon == null ? "" : addon;
             this.provider = provider == null ? "" : provider;
             this.resolution = resolution;
@@ -163,6 +247,7 @@ public final class UtubotStreamChoice {
             this.group = group == null ? "" : group;
             this.pattern = pattern == null ? "" : pattern;
             this.pack = pack;
+            this.manual = manual;
         }
 
         /** The stream's signature; the addon's id is the one its name carries ({@code addon} as given) */
@@ -173,10 +258,21 @@ public final class UtubotStreamChoice {
             return new Signature(addon, provider(label), stream.resolution, codec, group(label), mask(fileName(label)), isPack(label));
         }
 
+        /** The same signature, as the viewer's own pick */
+        public Signature byHand() {
+            return new Signature(addon, provider, resolution, codec, group, pattern, pack, true);
+        }
+
         public JSONObject toJson() {
             try {
-                return new JSONObject().put("addon", addon).put("provider", provider).put("resolution", resolution).put("codec", codec)
+                JSONObject json = new JSONObject().put("addon", addon).put("provider", provider).put("resolution", resolution).put("codec", codec)
                         .put("group", group).put("pattern", pattern).put("pack", pack);
+
+                if (manual) {
+                    json.put("manual", true);
+                }
+
+                return json;
             } catch (JSONException e) {
                 throw new IllegalStateException(e);
             }
@@ -190,7 +286,8 @@ public final class UtubotStreamChoice {
             }
 
             return new Signature(json.optString("addon", ""), json.optString("provider", ""), json.optInt("resolution", 0),
-                    json.optString("codec", ""), json.optString("group", ""), json.optString("pattern", ""), json.optBoolean("pack", false));
+                    json.optString("codec", ""), json.optString("group", ""), json.optString("pattern", ""), json.optBoolean("pack", false),
+                    json.optBoolean("manual", false));
         }
 
         @Override
@@ -202,12 +299,12 @@ public final class UtubotStreamChoice {
             Signature o = (Signature) other;
 
             return addon.equals(o.addon) && provider.equals(o.provider) && resolution == o.resolution && codec.equals(o.codec)
-                    && group.equals(o.group) && pattern.equals(o.pattern) && pack == o.pack;
+                    && group.equals(o.group) && pattern.equals(o.pattern) && pack == o.pack && manual == o.manual;
         }
 
         @Override
         public int hashCode() {
-            return java.util.Objects.hash(addon, provider, resolution, codec, group, pattern, pack);
+            return java.util.Objects.hash(addon, provider, resolution, codec, group, pattern, pack, manual);
         }
     }
 
