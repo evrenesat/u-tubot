@@ -1,3 +1,18 @@
+## 2026-12-06 (UTB-959: the voice retention job is wired; checkpoint 11 of the voice plan, issue #188)
+
+- `VoiceService.prune` existed but was never called on a schedule. Added `prune_all` (every user whose
+  `voice_commands` holds rows, each by that user's own `retention_days`; 0 drops everything) and `prune_loop`
+  (the shape of `screens.prune_loop` and `research.prune_frames_loop`), started in `app.py`'s lifespan next
+  to the other two prunes and cancelled on shutdown. The interval is `[voice] prune_interval_s` (a day by
+  default, `config.example.toml` updated).
+- Tests in `tests/test_voice_api.py`: expired rows go by each user's own days (the 30-day default, a chosen 7, and a
+  0 user keeps nothing); a user who keeps nothing holds no row beyond the request that filed it, and a stray row does
+  not survive the job's walk; the loop runs `prune_all` and sleeps the configured interval.
+- Docs: the CONTRACT.md voice addendum now states what is stored, where it is processed, the three off switches and
+  which checkpoint owns the platform recogniser (9, #185) and the "Record for evaluation" switch (4, #182). The
+  recorded checks of plan section 2.13 line by line are in `realtime/DEVLOG.md`; the deployed-server pass waits for
+  the deployment (evrenesat/evreniops#250).
+
 ## 2026-12-06 (UTB-943: PR 551 review round 6, fixed in place: a pulled row holds Stremio's position)
 
 - Fix (blocking review 6 of 551, finding 1): the `pulled` set counted a row whose `seq` changed and whose device is `Stremio`, even when it held the server's position after a furthest server win. A failed put then recorded the server's 20 min as synced while Stremio held 12 min, so Stremio's later 13 min overwrote 20. `_pull_progress` now also requires `position_ms == clean.position_ms`.

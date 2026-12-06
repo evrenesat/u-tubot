@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.text.TextUtils;
 
 import androidx.annotation.Nullable;
 
@@ -24,9 +25,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class UtubotBrowseCache {
     public static final String DIRECTORY = "utubot_browse";
@@ -252,23 +255,52 @@ public final class UtubotBrowseCache {
     }
 
     public static int findOldId(List<VideoGroup> oldGroups, VideoGroup newGroup) {
+        return findOldId(oldGroups, newGroup, Collections.<Integer>emptySet());
+    }
+
+    /**
+     * The id of the old row the new one replaces. An old row is given to one new row only: the ones in usedIds are skipped.
+     * Rows match by title and position, then by title and first video, and by title alone only when the title isn't empty.
+     */
+    public static int findOldId(List<VideoGroup> oldGroups, VideoGroup newGroup, Set<Integer> usedIds) {
         if (oldGroups == null || newGroup == null) {
             return -1;
         }
 
         for (VideoGroup oldGroup : oldGroups) {
-            if (Helpers.equals(oldGroup.getTitle(), newGroup.getTitle()) && oldGroup.getPosition() == newGroup.getPosition()) {
+            if (!usedIds.contains(oldGroup.getId()) && Helpers.equals(oldGroup.getTitle(), newGroup.getTitle())
+                    && oldGroup.getPosition() == newGroup.getPosition()) {
                 return oldGroup.getId();
             }
         }
 
+        String firstVideoId = firstVideoId(newGroup);
+
         for (VideoGroup oldGroup : oldGroups) {
-            if (Helpers.equals(oldGroup.getTitle(), newGroup.getTitle())) {
+            if (!usedIds.contains(oldGroup.getId()) && Helpers.equals(oldGroup.getTitle(), newGroup.getTitle())
+                    && firstVideoId != null && firstVideoId.equals(firstVideoId(oldGroup))) {
+                return oldGroup.getId();
+            }
+        }
+
+        if (TextUtils.isEmpty(newGroup.getTitle())) {
+            return -1;
+        }
+
+        for (VideoGroup oldGroup : oldGroups) {
+            if (!usedIds.contains(oldGroup.getId()) && Helpers.equals(oldGroup.getTitle(), newGroup.getTitle())) {
                 return oldGroup.getId();
             }
         }
 
         return -1;
+    }
+
+    @Nullable
+    private static String firstVideoId(VideoGroup group) {
+        List<Video> videos = group.getVideos();
+
+        return videos != null && !videos.isEmpty() ? videos.get(0).videoId : null;
     }
 
     private Entry entry(int sectionId, int sectionType, String identity) {

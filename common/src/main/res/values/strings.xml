@@ -97,6 +97,13 @@
     <string name="boot_to_first_section">First section</string>
     <string name="sidebar">Sidebar</string>
     <string name="sidebar_order">Order of the sidebar</string>
+    <string name="sidebar_more">More</string>
+    <string name="sidebar_less">Less</string>
+    <string name="sidebar_hide_unused">Hide unused sidebar items</string>
+    <string name="sidebar_hide_unused_summary">Sections you haven\'t opened for this many days move behind the three dots (More). Off shows them all.</string>
+    <string name="sidebar_show_all_again">Show all items again (reset usage)</string>
+    <string name="sidebar_hide_off">Off</string>
+    <string name="sidebar_hide_days">%d days</string>
     <string name="large_ui">Large UI</string>
     <string name="video_grid_scale">Video grid scale</string>
     <string name="scale_ui">UI scale</string>

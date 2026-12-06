@@ -10,11 +10,16 @@ Three small things live here, all additive and all behind ``[voice] enabled``:
 
 No audio is ever stored, here or anywhere. The live server (a later checkpoint) calls these routes
 with the token of the device that spoke; it has no privilege of its own.
+
+The retention job (``prune_loop``, started with the app) walks every user on a schedule and drops
+the command rows past that user's ``retention_days``; a user who chose 0 keeps no row at all.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import time
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -26,6 +31,8 @@ from .db import Database
 
 if TYPE_CHECKING:
     from .webroutes import Deps
+
+log = logging.getLogger(__name__)
 
 CONSENT_VERSION = 1
 CONSENT_TEXT = [
@@ -190,6 +197,21 @@ class VoiceService:
             "DELETE FROM voice_commands WHERE user=? AND at<=?",
             [user, now - days * SECONDS_PER_DAY if days else now + 1],
         )
+
+    def prune_all(self, now: float | None = None) -> int:
+        """The retention job's step: every user whose history holds rows, pruned by that user's own
+        ``retention_days`` (0 drops everything, so a user who chose it keeps no row)."""
+        now = time.time() if now is None else now
+        users = [r["user"] for r in self.db.all("SELECT DISTINCT user FROM voice_commands")]
+        return sum(self.prune(user, now) for user in users)
+
+    async def prune_loop(self) -> None:
+        while True:
+            try:
+                self.prune_all()
+            except Exception:
+                log.exception("the voice command history could not be pruned")
+            await asyncio.sleep(self.cfg.prune_interval_s)
 
     def add_command(
         self, user: str, device_id: str | None, record: CommandRecord, now: float | None = None
