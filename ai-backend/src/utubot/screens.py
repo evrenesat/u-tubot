@@ -61,6 +61,8 @@ TEXT_MAX_CHARS = 300
 URL_MAX_CHARS = 4000
 ID_MAX_CHARS = 200
 IMDB_MAX_CHARS = 20
+SUBTITLE_LINES_MAX = 40
+SUBTITLE_CHARS_MAX = 300
 EPISODE_MAX = 10**4
 SECONDS_MAX = 10**10
 HTTP_OK = 200
@@ -165,6 +167,29 @@ def _seconds(value: Any, name: str) -> float | None:
     return float(value)
 
 
+def _subtitle_lines(value: Any) -> list[dict[str, Any]]:
+    """The subtitle lines the TV reports near a film's position: `{t_s, text}`; a malformed line is left out."""
+    if not isinstance(value, list):
+        return []
+    out = []
+    for line in value[:SUBTITLE_LINES_MAX]:
+        if not isinstance(line, dict):
+            continue
+        t_s, text = line.get("t_s"), line.get("text")
+        if (
+            isinstance(t_s, bool)
+            or not isinstance(t_s, int | float)
+            or not math.isfinite(t_s)
+            or not 0 <= t_s <= SECONDS_MAX
+            or not isinstance(text, str)
+            or not text
+            or len(text) > SUBTITLE_CHARS_MAX
+        ):
+            continue
+        out.append({"t_s": float(t_s), "text": text})
+    return out
+
+
 def _speed(value: Any) -> float | None:
     if value is None:
         return None
@@ -240,6 +265,9 @@ def validate_state(doc: Any) -> dict[str, Any]:
             "episode": _episode_number(film.get("episode"), "episode"),
         }
         out["film"] = {k: v for k, v in out["film"].items() if v is not None}
+        near = _subtitle_lines(film.get("subtitles_near"))
+        if near:
+            out["film"]["subtitles_near"] = near
     paused = doc.get("paused")
     if paused is not None and not isinstance(paused, bool):
         raise ScreenRefused(400, "paused must be true or false")
@@ -861,13 +889,14 @@ class ScreenFrames:
         self._grabs = asyncio.Semaphore(cfg.screens.frame_max_concurrent)
 
     async def frame(self, state: dict[str, Any], *, exact: bool = False) -> bytes:
-        """The picture of `state`. `exact` (a research question on a film) takes the film at its exact position in
-        `FILM_EXACT_BUCKET_S` buckets; otherwise the position is rounded to `frame_position_step_s` (watch-along, the TV)."""
+        """The picture of `state`. `exact` (a research question) takes a film or a YouTube video at its exact position
+        (films and videos in `FILM_EXACT_BUCKET_S` buckets); otherwise the position is rounded to `frame_position_step_s`
+        (watch-along, the TV)."""
         screens = self.cfg.screens
         step = screens.frame_position_step_s
         position = state.get("position_s") or 0.0
         if state.get("screen") == "player" and state.get("video_id"):
-            return await self._video(state["video_id"], position)
+            return await self._video(state["video_id"], position, exact=exact)
         film = state.get("film") or {}
         if state.get("screen") == "film" and film.get("stream_url"):
             source = film["stream_url"]
@@ -930,10 +959,13 @@ class ScreenFrames:
             **({"film": True, "out_max_bytes": screens.frame_max_bytes} if film else {}),
         )
 
-    async def _video(self, video_id: str, position: float) -> bytes:
-        step = self.cfg.screens.frame_position_step_s
-        bucket = bucket_of(position, step)
-        key = f"yt:{video_id}@{bucket}"
+    async def _video(self, video_id: str, position: float, *, exact: bool = False) -> bytes:
+        if exact:
+            bucket = round(max(0.0, position), 3)
+            key = f"yt:{video_id}@exact{exact_bucket_of(position):.1f}"
+        else:
+            bucket = bucket_of(position, self.cfg.screens.frame_position_step_s)
+            key = f"yt:{video_id}@{bucket}"
         cached = self.cache.get(key)
         if cached is not None:
             return cached
