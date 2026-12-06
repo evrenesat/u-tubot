@@ -248,3 +248,36 @@ async def test_polish_falls_back_on_error_and_accepts_good_rewrites():
     good = "Fixed: the TV no longer crashes on resume\nNew: skip sponsor reads"
     assert await changelog.polish(Plain(good), task, lines) == good.splitlines()
     assert await changelog.polish(Plain("blah\nblah"), task, lines) == lines
+
+
+def test_phone_releases_are_recorded_once_and_an_edited_note_updates_the_row(tmp_path):
+    db = Database(tmp_path / "t.sqlite")
+    feed = {"versionCode": 11, "versionName": "0.3.8", "notes": "New: a", "notes_title": "0.3.8"}
+    assert changelog.record_phone_release(db, feed, 1700000000.0) is True
+    assert changelog.record_phone_release(db, feed, 1700000500.0) is False
+    assert changelog.phone_history(db) == [
+        {
+            "versionName": "0.3.8",
+            "versionCode": 11,
+            "date": "2023-11-14T22:13:20Z",
+            "notes_title": "0.3.8",
+            "notes": "New: a",
+        }
+    ]
+    assert (
+        changelog.record_phone_release(db, {**feed, "notes": "New: a, fixed"}, 1700000500.0) is True
+    )
+    assert changelog.phone_history(db)[0]["notes"] == "New: a, fixed"
+    assert changelog.phone_history(db)[0]["date"] == "2023-11-14T22:13:20Z"
+
+
+def test_phone_history_is_newest_first_and_at_most_twenty(tmp_path):
+    db = Database(tmp_path / "t.sqlite")
+    for code in range(1, 27):
+        changelog.record_phone_release(
+            db, {"versionCode": code, "versionName": f"0.3.{code}"}, 1700000000.0 + code
+        )
+    entries = changelog.phone_history(db)
+    assert len(entries) == 20
+    assert [e["versionCode"] for e in entries][:3] == [26, 25, 24]
+    assert changelog.phone_history(db, limit=2) == entries[:2]

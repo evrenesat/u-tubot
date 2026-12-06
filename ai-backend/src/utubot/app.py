@@ -484,12 +484,19 @@ def create_app(
     def known_film_id(film_id: str) -> bool:
         return svc.transcripts.cached_meta(film_id) is not None
 
+    def record_phone_feed() -> dict | None:
+        feed = appchannel.load_phone_feed(cfg)
+        if feed is not None:
+            changelog.record_phone_release(svc.db, feed, appchannel.phone_feed_time(cfg))
+        return feed
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         try:
             changelog.rebuild(svc.db, svc.build.root)
             if changelog.record_deploy(svc.db, svc.build) and cfg.llm.changelog:
                 await changelog.polish_latest_deploy(svc.db, svc.llm, cfg.llm.changelog)
+            record_phone_feed()
         except Exception:  # a history that cannot be written must not stop the server
             logging.getLogger(__name__).exception("recording the deploy failed")
         svc.jobs.start()
@@ -1300,10 +1307,18 @@ def create_app(
     @app.get("/app/phone.json")
     async def app_phone_feed():
         """The phone's update feed; a file that fails validation is refused as if missing."""
-        feed = appchannel.load_phone_feed(cfg)
+        feed = record_phone_feed()
         if feed is None:
             raise HTTPException(404, "not found")
         return JSONResponse(feed, headers={"Cache-Control": "no-cache"})
+
+    @app.get("/app/phone-changelog.json")
+    async def app_phone_changelog():
+        """The phone releases, newest first (at most 20), with their notes; public like the feed, no secrets in it."""
+        record_phone_feed()
+        return JSONResponse(
+            {"entries": changelog.phone_history(svc.db)}, headers={"Cache-Control": "no-cache"}
+        )
 
     @app.get("/app/info.json")
     async def app_info():

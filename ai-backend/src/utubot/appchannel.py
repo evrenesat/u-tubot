@@ -23,6 +23,8 @@ APK_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}\.apk$")
 PHONE_FEED_FILE = "phone.json"
 PHONE_PACKAGE = "dev.utubot.phone"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+PHONE_NOTES_MAX_CHARS = 2000
+PHONE_NOTES_TITLE_MAX_CHARS = 120
 
 
 class PublishError(Exception):
@@ -181,7 +183,31 @@ def load_phone_feed(cfg: Config) -> dict | None:
         return None
     if not isinstance(feed.get("sha256"), str) or not SHA256_RE.fullmatch(feed["sha256"]):
         return None
-    return feed
+    return _with_notes(feed)
+
+
+def _plain(value: object, limit: int) -> str | None:
+    return value if isinstance(value, str) and len(value) <= limit else None
+
+
+def _with_notes(feed: dict) -> dict:
+    """The optional release notes: a note that is not plain text within its limit is left out; the update still works."""
+    out = {key: value for key, value in feed.items() if key not in ("notes", "notes_title")}
+    notes = _plain(feed.get("notes"), PHONE_NOTES_MAX_CHARS)
+    title = _plain(feed.get("notes_title"), PHONE_NOTES_TITLE_MAX_CHARS)
+    if notes is not None:
+        out["notes"] = notes
+    if title is not None:
+        out["notes_title"] = title
+    return out
+
+
+def phone_feed_time(cfg: Config) -> float | None:
+    """When the phone feed file was written (its mtime), or None when there is none."""
+    try:
+        return (cfg.app_dir / PHONE_FEED_FILE).stat().st_mtime
+    except OSError:
+        return None
 
 
 def public_info(cfg: Config) -> dict:

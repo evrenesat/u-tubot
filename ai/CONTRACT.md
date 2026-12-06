@@ -2387,3 +2387,15 @@ What the admin-side pages show today (kept; pinned by `ai-backend/tests/js/admin
   now, "Last sync", "App versions" (release list), "Backend deploys" (running version and list), "TV update address".
 - Changelog (`#/changelog`, any user): Server tab (running deploy and its list); TV app tab ("Your TVs" with each TV's version and
   behind-count, "TV app releases").
+
+### Phone feed notes and phone changelog (UTB-987)
+
+- The feed `GET /app/phone.json` may carry two more optional fields: `notes` (plain text, at most 2000 characters) and `notes_title`
+  (plain text, at most 120 characters, the release title). A field that is not a string or is over its limit is left out of the
+  answer; the feed still serves (the other fields keep their validation, which is unchanged).
+- The host script that writes the feed reads the notes from `<apk name>.notes.txt` next to the APK (first line = `notes_title`);
+  see `ai-backend/deploy/README.md`, "Phone release notes". The script is outside this repository.
+- `GET /app/phone-changelog.json` (public, no auth, `Cache-Control: no-cache`) -> `{"entries":[{"versionName","versionCode","date","notes_title","notes"}]}`,
+  newest first, at most 20. `date` is UTC ISO 8601 (`2026-12-06T10:00:00Z`) of the feed file's write time. Each feed read, and every server start,
+  records the feed's release in table `phone_changelog` (keyed by versionCode; an edited note updates its row; no secrets stored).
+  A missing or refused feed gives an empty list.

@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from . import buildinfo, releasenotes
@@ -60,6 +61,51 @@ def record_deploy(db: Database, build: buildinfo.Build, now: float | None = None
         [build.version, now if now is not None else time.time(), build.commit, json.dumps(changes)],
     )
     return added > 0
+
+
+PHONE_HISTORY_LIMIT = 20
+
+
+def record_phone_release(db: Database, feed: dict, published_at: float | None) -> bool:
+    """Keep the phone feed's release (name, code, notes) the first time it is seen; a note edited later is updated in place.
+
+    The date is when the feed file was written, else now. True when a row was added or changed."""
+    code = int(feed["versionCode"])
+    title = str(feed.get("notes_title", ""))
+    notes = str(feed.get("notes", ""))
+    row = db.one(
+        "SELECT version_name, notes_title, notes FROM phone_changelog WHERE version_code=?", [code]
+    )
+    if row is not None and (row["version_name"], row["notes_title"], row["notes"]) == (
+        str(feed["versionName"]),
+        title,
+        notes,
+    ):
+        return False
+    db.execute(
+        "INSERT INTO phone_changelog(version_code, version_name, at, notes_title, notes) VALUES(?,?,?,?,?) "
+        "ON CONFLICT(version_code) DO UPDATE SET version_name=excluded.version_name, notes_title=excluded.notes_title, notes=excluded.notes",
+        [code, str(feed["versionName"]), published_at or time.time(), title, notes],
+    )
+    return True
+
+
+def phone_history(db: Database, limit: int = PHONE_HISTORY_LIMIT) -> list[dict]:
+    """The phone releases, newest first, at most 20: version name and code, the date (UTC, ISO 8601), the title and the notes."""
+    rows = db.all(
+        "SELECT version_code, version_name, at, notes_title, notes FROM phone_changelog ORDER BY at DESC, version_code DESC LIMIT ?",
+        [max(1, min(limit, PHONE_HISTORY_LIMIT))],
+    )
+    return [
+        {
+            "versionName": row["version_name"],
+            "versionCode": row["version_code"],
+            "date": datetime.fromtimestamp(row["at"], UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "notes_title": row["notes_title"],
+            "notes": row["notes"],
+        }
+        for row in rows
+    ]
 
 
 def record_app_release(
