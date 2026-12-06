@@ -1353,6 +1353,8 @@ Frames are JSON text, every one has `"t"`; unknown types and fields are ignored.
 per device, the latest one wins. A failed post is silent: the next change sends the state again.
 The film's release facts (`source_kind`, `source_key`, `release_key`, `release_duration_ms`, `file_name`, `stream_size`, `stream_fps`, `sub_lang`) are optional: the TV sends the same facts as the cut routes, an unknown one is left out, and the server ignores them when absent. The stream address stays only in `stream_url`, never a key.
 
+Film subtitle lines (UTB-1013): a film's `film` object may carry `"subtitles_near":[{"t_s","text"}]`, at most 30 entries in time order. These are the cues of the subtitle track selected on the TV (embedded or from the internet, whatever the player holds) whose start lies in `[position_s - 20, position_s + 5]`. `text` has its markup and `{...}` tags removed, white space collapsed and is cut to 200 characters. The field is omitted when no subtitle track is selected, nothing is loaded yet, or no cue falls in the window. The TV reads the lines from memory on the scheduler thread, never from disk. Not sent for a YouTube video.
+
 Sent on every change (screen, focus, play, pause, seek) after a debounce of about 1 s, with a heartbeat every 30 s while the player runs.
 With the device setting `screen.share` off the TV sends one `{"screen":"other"}` and stops. The setting is device scope, default on.
 The browser extension sends the same document from its watch, search and channel pages (parity row `screen-share`, not built yet).
@@ -1998,6 +2000,20 @@ All routes take a user token or browser session (a state-changing call from a se
   only when unknown). The TV's chain: the series meta in memory, the name kept on the TV per episode, the server (one call, then kept), the
   release file name after its SxxEyy tag, else no name. The player title, the phone's "Now on TV" `film.name` and the research subject use it.
 - Clients: TV only (films play in the TV app). The extension has no film player; its row is in the plan's parity matrix.
+
+### Episode lists on the server (UTB-1005, checkpoint 1 of the watch-progress design)
+
+- `GET /v1/films/episodes/{title_id}` (any signed-in user; a bad IMDb id is `400`) -> `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes":[{"season","episode","name","released_ms"}]}`.
+  The list of one series from `[films] meta_url`, kept in `film_episodes(title_id,season,episode,name,released_ms)` with one row per
+  series in `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`. Specials (season 0) are left out, as on the TV.
+  A series with no list yet is fetched once by the route; a failed fetch answers `error` and no episodes.
+- Refresh: on every series progress write (`PUT /v1/films/progress`) whose list is missing or a day old, in the background; and daily in
+  the loop of `FilmsLibrary.run` for every series with a live progress row or a watched episode. A list is due after
+  `[films] episodes_max_age_s` (a day); a failed one is asked again after `episodes_retry_s` (an hour). One progress write starts at
+  most `[films] episodes_kick_max` (5) background fetches; the rest wait for the daily pass.
+- A failed or empty answer (HTTP error, not JSON, no episode) never replaces a good list: it stores `error` and `fetched_ms`, and keeps
+  `ok_ms` and the episodes.
+- Clients: the server half only (the TV and the web read it in later checkpoints). Parity: not applicable to the browser extension (no Continue watching).
 
 ### Stremio library import (addendum, 2026-11-28, issue 308)
 

@@ -1,3 +1,14 @@
+## 2026-12-06 (UTB-1005: watch progress checkpoint 1, the server episode list cache)
+
+- Tables `film_episodes(title_id,season,episode,name,released_ms)` and `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`, added in `db.py` by `CREATE TABLE IF NOT EXISTS` (no migration of rows, nothing rewritten; rollback needs no database step).
+- New `film_episodes.py` (`FilmEpisodes`): reads the series from `[films] meta_url` with the guarded client, stores the list in one transaction, keeps the old list on any failure and records `error` and `fetched_ms`. Specials are left out, as the TV does.
+- Refresh: on each series progress write (`PUT /v1/films/progress`, background, due only) and daily in `FilmsLibrary.run` for every series with a live row or a watched episode. Route `GET /v1/films/episodes/{title_id}` fetches a missing list once.
+- Config: `[films] episodes_max_age_s` (86400), `episodes_retry_s` (3600) and `episodes_kick_max` (5: background fetches one progress write may start; the rest wait for the daily pass), in `config.example.toml`.
+- Tests: `tests/test_film_episodes.py` (18): list from a fake meta answer, failed fetch keeps the old list, empty or non-JSON answer keeps it, refresh after a day and not before, failed list asked again after the wait, daily pass scope, background fetch on a series write and none on a movie write, route fetches once, route needs a user and checks the id, migration of an old database keeps its rows. `conftest.py` refuses real meta requests in every test (autouse, like the research guard).
+- Red run: without `film_episodes.py` the test module fails to import (collection error, all 17 red).
+- Review fixes: the daily pass of `FilmsLibrary.run` catches an episode-pass failure and logs it, so the Stremio refresh runs on the next pass (`tests/test_stremio_library.py`, 1); one progress write starts at most `episodes_kick_max` fetches (test with 50 series, 1 more in `test_film_episodes.py`).
+- Full suite: 3182 passed. Ruff check and format clean.
+
 ## 2026-12-06 (UTB-1007 checkpoint 5: removal identity and time, clock correction)
 
 - A removal keeps the type, name and device of the stored row (before: `movie`, empty name and device, so no one could tell who removed what). A title with no stored row takes the optional `kind`, `name` and `device` of the DELETE.
