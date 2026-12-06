@@ -1,13 +1,16 @@
 # Research mode: answers that are looked up, with sources (plan, issue #161)
 
-Status: draft, revision 1. Waits for the owner's decisions (Part 1). Nothing is implemented.
+Status: revision 2 (2026-12-06). The owner approved Part 1 as recommended (Q70, 2026-11-26: "Yes, as
+recommended"); checkpoint 1 is being built (#170). Revision 2 adds checkpoint 3b (better takes, #193)
+per the owner's note on #161 and updates the facts on #160, #158, #147 and #148, which have all landed
+since revision 1.
 Scope: a new kind of AI request, **research**. A summary answers from the transcript only. A research request reads the
 transcript, searches the web, reads a small number of pages and writes an answer in which every statement about the outside
 world points to a source. It is started from a prompt (three built-in ones: fact-check, worth watching, other points of
 view; or a typed question), runs in the background for minutes, and its result reaches the TV app, the web UI and the
 browser extension.
-Related: #161 (this feature), #160 (Inbox), #158 (answers scroll by themselves), #147 (one cache, artifacts reused), #148
-(model per feature, measured cost and time), `ai/CONTRACT.md`, `ai/BROWSER_EXTENSION_PLAN.md` (parity rule),
+Related: #161 (this feature), #193 (better takes, checkpoint 3b), #160 (Inbox), #158 (answers scroll by themselves), #147 (one cache, artifacts reused), #148
+(model per feature, measured cost and time) — the last four have landed (1.1 and 2.7), `ai/CONTRACT.md`, `ai/BROWSER_EXTENSION_PLAN.md` (parity rule),
 `ai/CUT_MODES_PLAN.md` (the request, queue and long-poll pattern reused here).
 
 ---
@@ -128,7 +131,9 @@ recommended and changed later in the config.
   `UtubotCutQrView` draws a QR code; `UtubotProcessedSection` builds the Processed tiles.
 - Extension: checkpoints 0 to 3 have landed (skeleton, background core, test harness). Its panel is not built yet; a new
   AI feature is a row in the parity matrix of `ai/BROWSER_EXTENSION_PLAN.md` (section 3; rows are named by id, so the new row takes its own id).
-- #160 (Inbox), #158 (auto-scroll), #147 and #148 are open issues without a plan or code.
+- #160 (Inbox), #158 (auto-scroll), #147 (one cache) and #148 (model per feature) have landed since
+  this plan was written: `inbox.py` keeps one item per ready result (its `research` kind serves the
+  insight answers), `UtubotAutoScroll` scrolls the answer text, and research plugs into both (2.7).
 
 ### 1.2 Search and the research browser (owner's infrastructure, read from its documentation)
 
@@ -145,7 +150,7 @@ recommended and changed later in the config.
   cloud budget with `429 budget_exhausted` and `Retry-After`, and aggregates usage per job for requests that carry an
   `X-Modelgate-Job` header, readable by the client that sent them.
 
-## 2. Decisions (all made, owner decisions of Part 1 assumed as recommended)
+## 2. Decisions (all made; the owner approved the Part 1 recommendations, Q70 2026-11-26)
 
 ### 2.1 Shape: a fixed pipeline
 
@@ -399,15 +404,17 @@ query string, a token, page text or model text.
 Processed view: `GET /v1/processed` items gain `"research":[{"request_id","label","kind","state","created_at",
 "updated_at"}]` and a video with only research requests is listed.
 
-**Inbox (#160) and auto-scroll (#158).** Neither exists yet. This plan fixes what research gives them, and the order:
+**Inbox (#160) and auto-scroll (#158) — both have landed.** The Inbox is `ai-backend/src/utubot/inbox.py`:
+one item per ready result, per user, read and dismiss shared by every client; its `research` kind serves the
+insight answers today. The TV scrolls answer text with `UtubotAutoScroll`. So:
 
-- A research request is one inbox item: id `research:<request_id>`, kind `research`, the card's `title`, `duration_s`,
-  `label`, `state`, `ready_at`, read state from `seen_at`, opened by `GET /v1/research/{id}` as a text answer. #160's
-  server side reads `research_requests` (and marks `seen`) the way `processed.py` reads cut requests; no second store.
-- If #160 lands before checkpoint 6, the TV opens research results through the Inbox's text view and its next/previous.
-  If not, checkpoint 6 ships the announcement and the Processed line, and the Inbox entry is added by #160 or by
-  checkpoint 7, whichever is later. The same for #158: the result view is the Summary overlay's text area, so auto-scroll
-  reaches research with no extra work once #158 lands there; before that the text pages by hand as summaries do.
+- A ready research request adds one Inbox item through `InboxService.add` (the card's title, label and
+  duration; the kind value is settled by the checkpoint that wires it, so the insight items are untouched)
+  and opens by `GET /v1/research/{id}` as a text answer. No second store.
+- The result view is the Summary overlay's text area, so auto-scroll reaches research with no extra work.
+- The request's own `seen` state stays as above: the announcement and the result view mark it; the Inbox's
+  read state is separate. Checkpoint 6 wires the announcement and the Processed line, checkpoint 7 checks
+  the Inbox entry end to end.
 
 ### 2.8 Clients (parity)
 
@@ -545,8 +552,31 @@ chosen; if none passes, checkpoint 4 stops and reports with the table.
   `test_emulator_mock.py`, `test_webui.py` (the result page; no `innerHTML`; only `http(s)` links rendered),
   `test_settings.py` and `test_config.py` for the new tables.
 - TV: `UtubotResearchParserTest`, `UtubotResearchFollowerTest` (with `FakeScheduler`), `UtubotResearchModelTest`,
-  `UtubotProcessedTilesTest` extended; an emulator run against the mock recorded in the checkpoint. Extension: unit tests
+  `UtubotProcessedTilesTest` extended; an emulator run against the mock recorded in the checkpoint.   Extension: unit tests
   for the models and messages when its tab is built.
+
+### 2.13 Better takes (#193, checkpoint 3b)
+
+The owner's follow-up on #161 (2026-11-26): research finds other videos on the same subject — better
+quality, other languages or perspectives — and the TV shows them as normal search results.
+
+- Reuses the pipeline's stages 1 and 2 (transcript, plan): the subject and its angles come from the same
+  plan step; a free-form request is the `open` kind's question.
+- A new stage `takes` after `plan`: video candidates come from SearXNG (YouTube and web engines; web
+  results that point to videos) and, where the owner asks for it, from the TV's own YouTube search
+  session — the backend never calls YouTube, so 2.4's deny list holds. Every candidate carries a
+  one-line reason (quality signals, depth, language, perspective); the ranking is explained by it.
+- Result: the same result document (version 1) with kind `takes` and a list of videos (id, title,
+  channel, length, reason). The TV renders it as a row of search results with the "why this" line per
+  video, so it feels native; the Inbox gets it when it is ready (2.7).
+- Presets are research prompts with `kind: "takes"`: "better take on this", "other perspectives",
+  "same in English", "same in Turkish", "shorter version", plus the free-form request (voice later via
+  the voice epic #189).
+- Tests are offline like the rest: the invented set's fake web gains video results and the app-side
+  search is a fake; cost and time are measured like every research run (2.2).
+
+The detailed contract (the ranking inputs, the reason's wording, the app-side search's route and how
+its results reach the backend) is settled at the start of checkpoint 3b and recorded here before code.
 
 ## 3. New and changed files
 
@@ -576,14 +606,15 @@ with no database step.
 | 1 | Contract and plumbing, no network: the `research` task and built-in prompts (first texts), tables, job kind, every route of 2.7 with a stub pipeline that answers a canned result after a delay when a test flag is set and `409` otherwise, `features.research`, Processed field, mock backend routes, contract text, parity row `research` | old clients see no change (prompt list and processed replayed in a test); the request lifecycle (create, long poll, seen, cancel, dismiss, caps) passes with the stub; an old database reads unchanged | `test_research_prompts.py`, `test_research_api.py`, `test_processed.py`, `test_db_migrations.py`, `test_emulator_mock.py` | Fast | switch off; revert |
 | 2 | Search, fetch, extraction, caches, no model: `search.py`, `fetch.py`, `extract.py`, `store.py`, deny and allow lists, `robots.txt`, pacing, the network guard in `conftest.py`, the extra `research`, `utubot research-probe "<query>"` (owner command: one search and its top pages, printing hosts, sizes, times and cache state, no page text) | every case of the two test files; on the owner's server one probe recorded in the devlog: searches answered, pages read, refused and skipped, seconds, the second run fully cached | `test_research_search.py`, `test_research_fetch.py` | Heavy | the package is unused without checkpoint 3; revert |
 | 3 | The pipeline with mock models: plan, read, write, checker, renderer, budgets, round 2, events, stats, job tag and cost read, resume, result cache, `refresh`, the invented set and its runner, final texts of the three prompts | the invented set passes end to end in CI with scripted answers, including the injection, refused, oversize and deny cases; every row of 2.10 produces its document; the gateway's job-usage route and shape are recorded in 2.2 | `test_research_pipeline.py`, `test_job_report.py`, `test_config.py` | Heavy | switch off; revert |
+| 3b | Better takes (#193): the `takes` stage of 2.13 — alternative videos on the same subject (better quality, other languages or perspectives) from SearXNG and the TV's own search session, ranked with a one-line reason each; presets and the free-form request; the TV shows them as normal search results; the Inbox entry | the owner's example video of #193 returns takes that pass his check on his server; the TV shows them as search results with the reason per video; presets and the free-form request pass the offline tests of 2.13; the detailed contract of 2.13 is recorded before code | the 2.13 tests, offline | Heavy | the feature flag off; revert |
 | 4 | Measurement and model choice (owner's server and engines): the invented set against the real models for the four combinations; `research-record` and the real set once decision 6 is answered; the support sample; the pick | `fixtures/research/CHOICE-<date>.md` holds the table (scores, time, tokens, dollars per combination) and the pick by the rule of 2.2; defaults and Part 1's table corrected to the numbers; if none passes the bar: stop and report | `test_research_bench.py` (the runner on scripted answers) | Heavy | nothing switched on yet |
 | 5 | Research browser fallback: `browser.py`, the host list, the lock, the fake MCP server; enabled on the owner's server once the firewall rule and token exist | the test file passes; on the owner's server one refused page of a listed site is read through the browser and one of an unlisted site is not, recorded in the devlog with hosts and times; the token appears in no log | `test_research_browser.py` | Heavy | `[research.browser] enabled = false` |
 | 6 | Clients: TV menu, dialog, follower, announcement, result view, QR, Processed line; web UI result and progress pages; extension side per 2.8 | TV unit tests; an emulator run against the mock (`--research-delay`) recorded: start from the menu, keep playing, announcement, Open, text and sources, QR; failed case shows Retry; web UI tests | `UtubotResearch*Test`, `UtubotProcessedTilesTest`, `test_webui.py`, the emulator recipe in `docs/development.md` | Fast | the TV hides the entry while `features.research` is false; revert |
-| 7 | Hook-up and switch-on: the Inbox entry and auto-scroll check once #160 and #158 have landed (2.7); docs complete; the owner's server enables research | the owner ran each built-in request on at least three videos from the TV and one from the phone, each finding fixed or filed; a ready result is in the Inbox and scrolls (or the gap is filed against #160 or #158) | recorded in the devlog | Fast | switch off |
+| 7 | Hook-up and switch-on: the Inbox entry and the auto-scroll check (both have landed, 2.7); docs complete; the owner's server enables research | the owner ran each built-in request on at least three videos from the TV and one from the phone, each finding fixed or filed; a ready result is in the Inbox and scrolls | recorded in the devlog | Fast | switch off |
 
 Order: 0, then 1, 2, 3, 4 in sequence. 5 may run beside 3 and 4 once 2 has landed; research ships without it. 6 may start
 once 1 has landed (it needs only the contract and the mock) and must not be switched on for users before 4 has a pick.
-7 is last; it does not wait for #160 or #158 beyond filing the gap.
+3b runs after 3 (it needs the pipeline) and may run beside 4, 5 and 6. 7 is last.
 
 ## 5. Verified, and not
 
