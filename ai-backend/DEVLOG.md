@@ -1,3 +1,12 @@
+## 2026-12-06 (UTB-1055: GET /v1/films/continue, checkpoint 3 of the watch-progress design)
+
+- `film_continue_routes.py`: the signed-in route runs `derive_continue` over the user's `film_progress` rows, `film_states` watched rows and the stored episode lists, at the server clock. Answer `{"seq","generated_ms","more","items","hidden"}`; the newest 100 cards, `more` true when cut.
+- `seq` is the top progress seq; the strong ETag hashes the answer without `generated_ms`, so `If-None-Match` answers `304` when nothing changed.
+- A series with a missing or stale list starts a background fetch (`FilmEpisodes.kick`, at most `episodes_kick_max` per call); the answer never waits for it.
+- Dismissals are not read yet (the per-user dismissal store comes with the TV checkpoint); `dismissed` is driven by title-level removal rows only.
+- Tests: `tests/test_film_continue_routes.py` (shape, auth, seq and ETag, per-user isolation, missing list starts one fetch and answers `finished_unknown`, stored list answers `next`, removed title hidden with its reason, 100 cards and `more`).
+- Contract: `ai/CONTRACT.md`, "Continue watching on the server"; `docs/server.md`, "Continue watching".
+
 ## 2026-12-06 (UTB-1021: review fixes on the spoilers, short spoilers and the fallback)
 
 - `spoiler_leaks`: a spoiler shorter than 5 words counts whole (1 to 2 words) or by its 3-word runs (3 to 4 words), so "Snape kills Dumbledore." repeated in spoken or a text block is caught. Longer spoilers keep the 5-word runs.
