@@ -176,6 +176,73 @@ def no_research_network(monkeypatch):
     monkeypatch.setattr(ResearchService, "__init__", init)
 
 
+# The second guard (research mode plan 2.12): any non-loopback httpx request or DNS lookup from the
+# research package fails the test. A service built without its own transport/resolver gets refusing
+# ones, and every refusal is recorded (like `block_youtube`), so the test fails even if the code
+# under test caught the error.
+NO_RESEARCHMODE_NETWORK = (
+    "research mode tests never reach the web: inject a fake transport and resolver"
+)
+RESEARCHMODE_VIOLATIONS: list[str] = []
+RESEARCHMODE_VIOLATIONS_LOCK = threading.Lock()
+
+
+def fresh_researchmode_violations() -> list[str]:
+    global RESEARCHMODE_VIOLATIONS
+    with RESEARCHMODE_VIOLATIONS_LOCK:
+        RESEARCHMODE_VIOLATIONS = []
+        return RESEARCHMODE_VIOLATIONS
+
+
+def expect_researchmode_refusals() -> None:
+    """Forget the refusals this test made on purpose; the fixture fails only on the others."""
+    with RESEARCHMODE_VIOLATIONS_LOCK:
+        RESEARCHMODE_VIOLATIONS.clear()
+
+
+@pytest.fixture(autouse=True)
+def no_researchmode_network(monkeypatch):
+    """Research mode reaches SearXNG and public pages: a test that builds the services without its
+    own fakes gets refusing ones, and any real request or DNS lookup fails the test."""
+    from utubot.researchmode.fetch import PageFetcher
+    from utubot.researchmode.search import SearchService
+
+    violations = fresh_researchmode_violations()
+
+    def refuse(detail: str) -> None:
+        message = f"{NO_RESEARCHMODE_NETWORK} ({detail})"
+        with RESEARCHMODE_VIOLATIONS_LOCK:
+            violations.append(message)
+        raise AssertionError(message)
+
+    async def nowhere(host, port):
+        refuse(f"DNS lookup for {host}")
+
+    def bad_request(request):
+        refuse(f"httpx request to {request.url.host}")
+
+    for service in (SearchService, PageFetcher):
+        original = service.__init__
+
+        def init(self, *args, _original=original, **kwargs):
+            kwargs.setdefault("transport", httpx.MockTransport(bad_request))
+            kwargs.setdefault("resolver", nowhere)
+            _original(self, *args, **kwargs)
+
+        monkeypatch.setattr(service, "__init__", init)
+
+    yield
+    with RESEARCHMODE_VIOLATIONS_LOCK:
+        found = list(violations)
+    if found:
+        pytest.fail(
+            "the test tried to reach the web from the research package "
+            f"{len(found)} time(s); a test must use a fake, not the network:\n  "
+            + "\n  ".join(dict.fromkeys(found)),
+            pytrace=False,
+        )
+
+
 @pytest.fixture(autouse=True)
 def no_youtube(request):
     violations = fresh_violations()
