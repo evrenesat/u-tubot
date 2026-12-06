@@ -63,8 +63,11 @@ public final class UtubotFilmsBrowse {
         List<Video> continueCards = new ArrayList<>();
         List<String> seen = new ArrayList<>();
 
+        UtubotProgressConflicts conflicts = progress.conflicts();
+
         for (Row row : progress.continueRow(nowMs)) {
-            continueCards.add(card(row.type, row.titleId, row.name, row.poster, row.subtitle(), row.share()));
+            String subtitle = conflicts.get(row.entry.id) != null ? UtubotProgressConflicts.BADGE + " " + row.subtitle() : row.subtitle();
+            continueCards.add(card(row.type, row.titleId, row.name, row.poster, subtitle, row.share()));
             seen.add(row.titleId);
         }
 

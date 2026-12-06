@@ -64,6 +64,7 @@ import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBrowseCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalogRows;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProgressConflictDialog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsLibrarySync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
@@ -151,6 +152,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      * it (see SkinTraits)
      */
     private boolean mIsChannelContent;
+    private boolean mIsViewPaused;
     private BrowseSection mCurrentSection;
     /** The More item's state: expanded shows the sections hidden by use (UTB-859) */
     private final UtubotSidebarExpansion mSidebarExpansion = new UtubotSidebarExpansion();
@@ -288,12 +290,15 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     public void onViewPaused() {
         super.onViewPaused();
 
+        mIsViewPaused = true;
         saveSelectedItems();
     }
 
     @Override
     public void onViewResumed() {
         super.onViewResumed();
+
+        mIsViewPaused = false;
 
         // The browse UI is back (the player just closed, the app returned to the foreground): a result that became ready while
         // watching shows on the Inbox rail's badge, so the badge is fresh without opening the Inbox
@@ -1814,14 +1819,16 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private void updateFilmsRows(BrowseSection section) {
         disposeActions();
         getView().showProgressBar(false);
+        UtubotProgressConflictDialog.filmsBrowseOpened();
         showFilmsRows(section);
+        UtubotProgressConflictDialog.showNext(getContext());
 
         Context appContext = getContext().getApplicationContext();
         Disposable sync = UtubotRx.fromCallable(() -> UtubotFilmsLibrarySync.outcomeInApp(appContext, UtubotFilmsLibrarySync.OPEN_MIN_AGE_MS))
                 .subscribeOn(io.reactivex.schedulers.Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(outcome -> {
-                    if (getView() == null || !isFilmsSectionShown()) {
+                    if (getView() == null || mIsViewPaused || !isFilmsSectionShown()) {
                         return;
                     }
 
@@ -1830,6 +1837,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                     } else if (outcome.changed) {
                         showFilmsRows(section);
                     }
+
+                    UtubotProgressConflictDialog.showNext(getContext());
                 }, error -> Log.e(TAG, "Films sync failed: %s", error.getMessage()));
 
         mActions.add(sync);

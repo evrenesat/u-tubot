@@ -139,6 +139,21 @@ public class UtubotFilmPlayTest {
     }
 
     @Test
+    public void aConflictedTitleResumesFromTheFurthestOfLocalAndBothSides() {
+        mProgress.merge(new UtubotFilmsProgress.Entry("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 1000, "Hall", false, 1));
+        mProgress.conflicts().add(new UtubotProgressConflicts.Conflict("tt1234567",
+                new UtubotFilmsProgress.Entry("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 2000, "Den", false, 0),
+                new UtubotFilmsProgress.Entry("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 41 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1),
+                2000));
+        mProgress.save("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 41 * MINUTE + 30_000, 100 * MINUTE, 3000);
+
+        assertEquals("the local 41:30 beats the parked 41:00", 41 * MINUTE + 30_000, film(0).resumeFrom(mProgress));
+
+        mProgress.save("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 70 * MINUTE, 100 * MINUTE, 4000);
+        assertEquals(70 * MINUTE, film(0).resumeFrom(mProgress));
+    }
+
+    @Test
     public void anotherStreamKeepsTheTitleAndStartsWhereTheViewerWas() {
         UtubotFilmPlay other = film(0).withStream("https://host/other.mkv", "Heat 1080p", 9_000, 33 * MINUTE);
 
