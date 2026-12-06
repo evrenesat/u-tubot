@@ -341,6 +341,7 @@ max_tokens = 2000
 # image_max_bytes = 5242880
 # image_cache_mb = 64
 # image_max_age_s = 3600
+# browser_snapshot_max_bytes = 262144  # research browser: a page snapshot larger than this is refused
 # quick_model = ""                # alias for the quick write; empty = the [llm.summary] model
 # accurate_model = ""             # alias for the accurate write; empty = the [llm.answer] model
 # plan_model = ""                 # alias that writes the search queries; empty = the [llm.summary] model

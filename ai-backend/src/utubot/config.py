@@ -701,6 +701,8 @@ class ResearchConfig(BaseModel):
     image_max_bytes: int = Field(5 * 1024 * 1024, ge=1024)
     image_cache_mb: int = Field(64, ge=1)
     image_max_age_s: int = Field(3600, ge=0)
+    # the research browser (`web_reader.py`): one snapshot at most this many bytes; a larger one is refused
+    browser_snapshot_max_bytes: int = Field(256 * 1024, ge=1024)
     quick_model: str = ""
     accurate_model: str = ""
     plan_model: str = ""
@@ -1472,6 +1474,8 @@ class UserConfig(BaseModel):
     token_sha256: str = ""
     admin: bool = False
     prime: bool = False
+    # may read pages through the research browser (signed-in sessions); off by default, set in users.toml
+    research_browser: bool = False
     policy: UserPolicy = Field(default_factory=UserPolicy)
     # Per-user overrides of the global `[usage]` limits (issue 247, follow-up to #212). Left null
     # the server-wide value applies; a non-null value caps just this user, so an owner keeps the

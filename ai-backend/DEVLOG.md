@@ -1,3 +1,13 @@
+## 2026-12-06 (UTB-1032: research browser checkpoint B3, reader safety)
+
+- New `src/utubot/web_reader.py`: `read_page(url, user, cfg, driver)` checks the URL before the browser navigates (http(s) only, public addresses only, `urlguard.validate_url` with no allow list), checks the snapshot's page URL the same way, and keeps a snapshot only when its host is the navigated host or shares its registrable domain (`same_site`, two-label suffixes such as `co.uk` included). A snapshot of another host is discarded and the page is retried once; a second foreign snapshot is `failed`.
+- Size cap: `[research] browser_snapshot_max_bytes` (262144); a larger snapshot is `failed`, never truncated.
+- Owner gate: `UserConfig.research_browser` (users.toml, default false). A user without it, or no user, gets outcome `unavailable` and the browser is not touched.
+- The browser is a `BrowserDriver` protocol (navigate, snapshot). B1 (the MCP client) is not on `origin/main` nor on any branch, so this checkpoint ships the safety layer alone; B1 plugs its driver into `read_page`.
+- Outcomes are the four of the plan (`ok`, `unavailable`, `blocked`, `failed`) as values, not yet wired into `research.py` (B4).
+- Wire: no endpoint or contract field changes; the users.toml key and the setting are server-side only.
+- Tests: `tests/test_web_reader_safety.py` (12), one test per case, fake driver and fake resolver, no network. Ruff check and format clean.
+
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, the server episode list cache)
 
 - Tables `film_episodes(title_id,season,episode,name,released_ms)` and `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`, added in `db.py` by `CREATE TABLE IF NOT EXISTS` (no migration of rows, nothing rewritten; rollback needs no database step).
