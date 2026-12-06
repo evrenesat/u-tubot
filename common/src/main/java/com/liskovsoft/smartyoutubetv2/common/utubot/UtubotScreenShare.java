@@ -8,6 +8,7 @@ import androidx.annotation.Nullable;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -178,8 +179,23 @@ public final class UtubotScreenShare {
             return;
         }
 
-        sPlayback = playback.at(player.getPositionMs() / MS_PER_S, player.getDurationMs() / MS_PER_S, !player.isPlaying(), player.getSpeed());
+        UtubotScreenState.Playback next = playback.at(player.getPositionMs() / MS_PER_S, player.getDurationMs() / MS_PER_S, !player.isPlaying(), player.getSpeed());
+
+        if (next.film != null) {
+            next = next.withSubtitles(hasSubtitleTrack(player)
+                    ? UtubotFilmCaptions.subtitleLines(next.film.videoId())
+                    : Collections.<UtubotScreenState.Line>emptyList());
+        }
+
+        sPlayback = next;
         sSampledAtMs = SystemClock.elapsedRealtime();
+    }
+
+    /** A subtitle track is selected on the player (the default entry is none), as the film's subtitle choice reads it */
+    private static boolean hasSubtitleTrack(PlaybackView player) {
+        FormatItem selected = player.getSubtitleFormat();
+
+        return selected != null && !selected.isDefault() && selected.getFormatId() != null;
     }
 
     static void changed() {

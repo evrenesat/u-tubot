@@ -27,6 +27,7 @@ from .film_progress import (
     clean_item,
     whole_ms,
 )
+from .film_states import SERIES
 from .stremio_sync import StremioStateSync
 
 MS_PER_S = 1000
@@ -91,6 +92,10 @@ def install_film_progress_routes(app: FastAPI, d: Any) -> None:
 
         if result["stored"]:
             StremioStateSync(svc).kick_progress(user.name)
+            started = 0
+            for item in checked:
+                if item.type == SERIES and started < svc.cfg.films.episodes_kick_max:
+                    started += svc.film_episodes.kick(item.title_id)
 
         return {"ok": True, **result}
 
