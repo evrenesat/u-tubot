@@ -199,20 +199,24 @@ public class UtubotSidebarUsageTest {
         assertFalse(UtubotSidebarUsage.isChoice(10));
     }
 
-    /** Settings and Search aren't counted as recent: with them used last, the three before them are the recent ones */
+    /**
+     * Settings used the most recently, Search never: neither takes a recent slot, so the three most recent other sections (HOME,
+     * SHORTS, SUBS at distinct times) stay and HISTORY, used long ago, is hidden. A pinned Settings in a slot would hide SUBS.
+     */
     @Test
     public void pinnedIdsDoNotTakeARecentSlot() {
         UtubotSidebarUsage usage = new UtubotSidebarUsage();
-        usage.hiddenIds(ORDER, none(), 14, T0);
+        usage.hiddenIds(ORDER, none(), 14, T0 - 60 * DAY);
         for (int id : ORDER) {
-            usage.recordUse(id, T0 - 30 * DAY);
+            usage.recordUse(id, T0 - 60 * DAY);
         }
-        usage.recordUse(HOME, T0 - 1);
-        usage.recordUse(SHORTS, T0 - 2);
-        usage.recordUse(SUBS, T0 - 3);
+        usage.recordUse(HOME, T0 - 1 * DAY);
+        usage.recordUse(SHORTS, T0 - 2 * DAY);
+        usage.recordUse(SUBS, T0 - 3 * DAY);
+        usage.recordUse(HISTORY, T0 - 40 * DAY);
         usage.recordUse(SETTINGS, T0);
 
-        Set<Integer> hidden = usage.hiddenIds(ORDER, set(SETTINGS), 14, T0 + 100 * DAY);
+        Set<Integer> hidden = usage.hiddenIds(ORDER, set(SETTINGS), 14, T0 + 1 * DAY);
 
         assertFalse(hidden.contains(HOME));
         assertFalse(hidden.contains(SHORTS));

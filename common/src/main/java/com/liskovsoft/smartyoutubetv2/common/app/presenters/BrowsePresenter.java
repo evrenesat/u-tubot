@@ -64,7 +64,6 @@ import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBrowseCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalogRows;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProgressConflictDialog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsLibrarySync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
@@ -105,6 +104,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.LongSupplier;
 
 import io.reactivex.Observable;
 import io.reactivex.android.schedulers.AndroidSchedulers;
@@ -152,21 +152,22 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      * it (see SkinTraits)
      */
     private boolean mIsChannelContent;
-    private boolean mIsViewPaused;
     private BrowseSection mCurrentSection;
     /** The More item's state: expanded shows the sections hidden by use (UTB-859) */
     private final UtubotSidebarExpansion mSidebarExpansion = new UtubotSidebarExpansion();
     private final UtubotSidebarDwell mSidebarDwell = new UtubotSidebarDwell();
+    private LongSupplier mSidebarClock = System::currentTimeMillis;
     private final Runnable mSidebarUseCheck = () -> {
-        int usedId = mSidebarDwell.due(System.currentTimeMillis());
+        int usedId = mSidebarDwell.due(mSidebarClock.getAsLong());
 
         if (usedId != -1) {
-            UtubotSidebarUsageStore.instance(getContext()).recordUse(usedId, System.currentTimeMillis());
+            UtubotSidebarUsageStore.instance(getContext()).recordUse(usedId, mSidebarClock.getAsLong());
         }
     };
     /** The sections hidden by use in the rail as last built: findSectionIndex counts the rail, not the sections */
     private Set<Integer> mHiddenSectionIds = new HashSet<>();
-    private boolean mStartDwellPending;
+    /** The section the screen selected by itself: it counts after the start dwell, when that section is the one focused (UTB-859) */
+    private int mStartSectionId = -1;
     private int mFocusedSectionId = -1;
     /** The Films section's add-on catalog rows loaded so far, in Stremio's order (see UtubotFilmsCatalogRows) */
     /** One worker for the Films rows' heavy part (JSON parse, library mapping), so rows reach the main thread in the order they were asked for */
@@ -280,9 +281,10 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         updateSections();
 
         // Move default focus
-        int selectedSectionIndex = findSectionIndex(mCurrentSection != null ? mCurrentSection.getId() : mBootstrapSectionId);
+        int startSectionId = mCurrentSection != null ? mCurrentSection.getId() : mBootstrapSectionId;
+        int selectedSectionIndex = findSectionIndex(startSectionId);
         mBootstrapSectionId = -1;
-        mStartDwellPending = true; // the section selected by itself counts after the start dwell (see scheduleSidebarUse)
+        mStartSectionId = startSectionId != -1 ? startSectionId : getSidebarService().getBootSectionId(); // selected by itself (UTB-859)
         getView().selectSection(selectedSectionIndex != -1 ? selectedSectionIndex : mBootSectionIndex, true);
     }
 
@@ -290,15 +292,12 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     public void onViewPaused() {
         super.onViewPaused();
 
-        mIsViewPaused = true;
         saveSelectedItems();
     }
 
     @Override
     public void onViewResumed() {
         super.onViewResumed();
-
-        mIsViewPaused = false;
 
         // The browse UI is back (the player just closed, the app returned to the foreground): a result that became ready while
         // watching shows on the Inbox rail's badge, so the badge is fresh without opening the Inbox
@@ -716,7 +715,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         }
 
         return UtubotSidebarUsageStore.instance(getContext()).hiddenIds(sectionIds, protectedIds, hideAfterDays,
-                System.currentTimeMillis());
+                mSidebarClock.getAsLong());
     }
 
     private BrowseSection createMoreSection(boolean expanded) {
@@ -1270,14 +1269,20 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         rebuildSections(false);
     }
 
+    /** Tests drive the sidebar's clock (the 2 s and 30 s dwell, the recent-use window); production keeps the wall clock */
+    void setSidebarClockForTest(LongSupplier clock) {
+        mSidebarClock = clock != null ? clock : System::currentTimeMillis;
+    }
+
     /**
      * A reported focus starts the dwell clock (UTB-859): the section counts as used once the focus has rested on it for 2 s, or
      * 30 s for the section that is selected by itself at start. Moving on before that counts nothing.
      */
     private void scheduleSidebarUse(int sectionId) {
-        long dwellMs = mStartDwellPending ? UtubotSidebarDwell.START_DWELL_MS : UtubotSidebarDwell.FOCUS_DWELL_MS;
-        mStartDwellPending = false;
-        long delayMs = mSidebarDwell.focused(sectionId, System.currentTimeMillis(), dwellMs);
+        boolean startSection = sectionId == mStartSectionId;
+        mStartSectionId = -1;
+        long dwellMs = startSection ? UtubotSidebarDwell.START_DWELL_MS : UtubotSidebarDwell.FOCUS_DWELL_MS;
+        long delayMs = mSidebarDwell.focused(sectionId, mSidebarClock.getAsLong(), dwellMs);
 
         Utils.removeCallbacks(mSidebarUseCheck);
         Utils.postDelayed(mSidebarUseCheck, delayMs);
@@ -1287,7 +1292,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      * The focus left the section (More, Less, the account item): its pending use is dropped, it counts nothing (UTB-859)
      */
     public void cancelSidebarUse() {
-        mSidebarDwell.focused(-1, System.currentTimeMillis(), 0);
+        mSidebarDwell.focused(-1, mSidebarClock.getAsLong(), 0);
         Utils.removeCallbacks(mSidebarUseCheck);
     }
 
@@ -1819,16 +1824,14 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private void updateFilmsRows(BrowseSection section) {
         disposeActions();
         getView().showProgressBar(false);
-        UtubotProgressConflictDialog.filmsBrowseOpened();
         showFilmsRows(section);
-        UtubotProgressConflictDialog.showNext(getContext());
 
         Context appContext = getContext().getApplicationContext();
         Disposable sync = UtubotRx.fromCallable(() -> UtubotFilmsLibrarySync.outcomeInApp(appContext, UtubotFilmsLibrarySync.OPEN_MIN_AGE_MS))
                 .subscribeOn(io.reactivex.schedulers.Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(outcome -> {
-                    if (getView() == null || mIsViewPaused || !isFilmsSectionShown()) {
+                    if (getView() == null || !isFilmsSectionShown()) {
                         return;
                     }
 
@@ -1837,8 +1840,6 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                     } else if (outcome.changed) {
                         showFilmsRows(section);
                     }
-
-                    UtubotProgressConflictDialog.showNext(getContext());
                 }, error -> Log.e(TAG, "Films sync failed: %s", error.getMessage()));
 
         mActions.add(sync);

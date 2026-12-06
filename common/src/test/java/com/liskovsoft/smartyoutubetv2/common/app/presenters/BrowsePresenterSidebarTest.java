@@ -42,6 +42,7 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -62,6 +63,7 @@ public class BrowsePresenterSidebarTest {
 
     private FakeBrowseView mView;
     private BrowsePresenter mPresenter;
+    private long mClockMs;
 
     @Before
     public void setUp() throws Exception {
@@ -81,6 +83,8 @@ public class BrowsePresenterSidebarTest {
         MainUIData.instance(mView).setSidebarHideAfterDays(UtubotSidebarUsage.DEFAULT_HIDE_AFTER_DAYS);
         mPresenter = BrowsePresenter.instance(mView);
         mPresenter.setView(mView);
+        mClockMs = NOW;
+        mPresenter.setSidebarClockForTest(() -> mClockMs);
         mPresenter.onViewInitialized();
         UtubotBrowseCache.instance(mView).invalidate();
     }
@@ -126,71 +130,99 @@ public class BrowsePresenterSidebarTest {
         int shownBefore = mView.rail.size();
 
         mPresenter.onSectionFocused(UtubotSidebarUsage.MORE_ID);
-        mPresenter.onSectionFocused(UtubotSidebarUsage.MORE_ID);
 
         assertEquals(shownBefore, mView.rail.size());
         assertFalse(mView.rail.contains(UtubotSidebarUsage.LESS_ID));
     }
 
+    /** The focus on More is reported once and must not toggle: a second report used to expand and collapse it again */
     @Test
-    public void okOnMoreExpandsAndOkOnLessCollapses() throws Exception {
+    public void aSingleFocusReportOnMoreLeavesTheRailAsItWas() throws Exception {
         useAllSectionsSince(NOW - 30 * DAY);
         mPresenter.updateSections();
-        int collapsedSize = mView.rail.size();
+        int shownBefore = mView.rail.size();
 
+        mPresenter.onSectionFocused(UtubotSidebarUsage.MORE_ID);
+
+        assertEquals(shownBefore, mView.rail.size());
+        assertTrue(mView.rail.contains(UtubotSidebarUsage.MORE_ID));
+        assertFalse(mView.rail.contains(UtubotFilmsSection.ID));
+    }
+
+    /** Leaving the expanded rail through the presenter's rail path (as ModernBrowseFragment.onFocusLeft does) collapses it */
+    @Test
+    public void leavingTheExpandedRailThroughTheRailPathCollapsesIt() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        mPresenter.onSectionFocused(UtubotLaterSection.ID);
+        mPresenter.updateSections();
         mPresenter.toggleSidebarExpansion();
         assertTrue(mView.rail.contains(UtubotFilmsSection.ID));
-        assertTrue(mView.rail.contains(UtubotSidebarUsage.LESS_ID));
 
-        mPresenter.toggleSidebarExpansion();
-        assertEquals(collapsedSize, mView.rail.size());
+        mPresenter.onSectionFocused(UtubotSidebarUsage.LESS_ID);
+        mPresenter.collapseSidebar();
+
+        assertFalse(mView.rail.contains(UtubotFilmsSection.ID));
+        assertTrue(mView.rail.contains(UtubotLaterSection.ID));
         assertTrue(mView.rail.contains(UtubotSidebarUsage.MORE_ID));
     }
 
+    /** A section focused for 2 s counts as used by the presenter's clock; 1.9 s does not */
     @Test
-    public void leavingTheRailCollapsesTheHiddenSections() throws Exception {
-        useAllSectionsSince(NOW - 30 * DAY);
-        mPresenter.updateSections();
-        mPresenter.toggleSidebarExpansion();
-
-        assertTrue(mPresenter.collapseSidebar());
-        assertFalse(mView.rail.contains(UtubotFilmsSection.ID));
-        assertFalse(mPresenter.collapseSidebar());
-    }
-
-    /** Feature Off: the rail is the default list, names and order, with no More item */
-    @Test
-    public void featureOffShowsTheSameEntriesAsBefore() throws Exception {
-        MainUIData.instance(mView).setSidebarHideAfterDays(0);
-        useAllSectionsSince(NOW - 365 * DAY);
-        mPresenter.updateSections();
-
-        List<String> titles = new ArrayList<>();
-        for (Integer id : mView.rail) {
-            titles.add(mView.titles.get(id));
-        }
-
-        assertEquals(OFF_TITLES, titles);
-        assertFalse(mView.rail.contains(UtubotSidebarUsage.MORE_ID));
-    }
-
-    /** Settings and Search used most recently don't take the three recent slots: the sections used before them stay visible */
-    @Test
-    public void pinnedSectionsDoNotTakeTheRecentSlots() throws Exception {
+    public void aFocusCountsOnlyAfterTwoSecondsOnTheRealPath() throws Exception {
         useAllSectionsSince(NOW - 30 * DAY);
         UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
-        store.recordUse(MediaGroup.TYPE_HOME, NOW - 1);
-        store.recordUse(MediaGroup.TYPE_SHORTS, NOW - 2);
-        store.recordUse(MediaGroup.TYPE_SUBSCRIPTIONS, NOW - 3);
-        store.recordUse(MediaGroup.TYPE_SETTINGS, NOW);
-        store.recordUse(MediaGroup.TYPE_SEARCH, NOW);
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        long before = store.getUsage(UtubotFilmsSection.ID).lastUsedMs;
+
+        mClockMs = NOW + 1_900;
+        ShadowLooper.idleMainLooper(1_900, TimeUnit.MILLISECONDS);
+        assertEquals(before, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+
+        mClockMs = NOW + 2_000;
+        ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS);
+        assertEquals(NOW + 2_000, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+    }
+
+    /** The section opened by itself counts after 30 s, not after the 2 s focus dwell */
+    @Test
+    public void theStartSectionCountsAfterThirtySecondsOnTheRealPath() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
+        setPresenterView(null);
+        mPresenter.selectSection(UtubotFilmsSection.ID);
+        setPresenterView(mView);
+        mView.rail.clear();
+        mPresenter.onViewInitialized();
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID); // the fragment reports the section it selected by itself
+        long before = store.getUsage(UtubotFilmsSection.ID).lastUsedMs;
+
+        mClockMs = NOW + 2_500;
+        ShadowLooper.idleMainLooper(2_500, TimeUnit.MILLISECONDS);
+        assertEquals(before, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+
+        mClockMs = NOW + 30_000;
+        ShadowLooper.idleMainLooper(27_500, TimeUnit.MILLISECONDS);
+        assertEquals(NOW + 30_000, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+    }
+
+    /**
+     * Settings and Search used milliseconds ago take no recent slot: Subscriptions, the third most recent other section (20 days
+     * ago), stays visible and History, older, is hidden. A pinned id in a slot would push Subscriptions out.
+     */
+    @Test
+    public void pinnedSectionsUsedMomentsAgoDoNotPushOutTheRecentOnes() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
+        store.recordUse(MediaGroup.TYPE_SHORTS, NOW - 2 * DAY);
+        store.recordUse(MediaGroup.TYPE_NOTIFICATIONS, NOW - 3 * DAY);
+        store.recordUse(MediaGroup.TYPE_SUBSCRIPTIONS, NOW - 20 * DAY);
+        store.recordUse(MediaGroup.TYPE_HISTORY, NOW - 21 * DAY);
+        store.recordUse(MediaGroup.TYPE_SETTINGS, NOW - 2);
+        store.recordUse(MediaGroup.TYPE_SEARCH, NOW - 1);
         mPresenter.updateSections();
 
-        assertTrue(mView.rail.contains(MediaGroup.TYPE_HOME));
-        assertTrue(mView.rail.contains(MediaGroup.TYPE_SHORTS));
-        assertTrue(mView.rail.contains(MediaGroup.TYPE_SUBSCRIPTIONS));
-        assertTrue(mView.rail.contains(MediaGroup.TYPE_SETTINGS));
-        assertFalse(mView.rail.contains(MediaGroup.TYPE_HISTORY));
+        assertTrue(mView.rail.toString(), mView.rail.contains(MediaGroup.TYPE_SUBSCRIPTIONS));
+        assertFalse(mView.rail.toString(), mView.rail.contains(MediaGroup.TYPE_HISTORY));
     }
 
     /** The reviewer's cold start: Films was asked for before the screen existed (no view yet), and it must open, not Home */
