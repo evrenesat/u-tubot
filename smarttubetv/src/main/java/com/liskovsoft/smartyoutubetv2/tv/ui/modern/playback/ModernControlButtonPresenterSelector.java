@@ -101,7 +101,6 @@ public class ModernControlButtonPresenterSelector extends ControlButtonPresenter
             root.setTag(R.id.modern_action_id, actionId);
             root.setTag(R.id.modern_action_group, group);
             root.setTag(R.id.modern_action_label, label);
-            button.setContentDescription(label);
             root.setTag(R.id.modern_transport_order, transportOrder(action));
             root.setTag(R.id.modern_play_pause, action instanceof PlaybackControlsRow.PlayPauseAction);
 

@@ -1,7 +1,19 @@
+## 2026-12-05 (UTB-940: in-place fix of PR 556 after review 3: dark band for the cue check, stored track first, upstream rule)
+
+- The subtitle film is `film-subs-dark.mkv`: the video is re-encoded with `drawbox` that blackens the bottom 30% of the picture (the audio and the
+  four subtitle tracks are stream copies). `drawn_band` counts pixels above 200, so yellow (226) and grey (228) cue text passes and the bare picture does not.
+  On a 5 s clip the blackened rows 252 to 358 have no bright pixel; the last row keeps the test pattern (rounding of `ih*0.3`), which is outside the band the check reads.
+- The late-track check in `scheduleStoredEmbedded` looks for the stored track id first (`findEmbedded(choice.id)`) and only then applies the language rule,
+  so a forced Czech choice (id 3) that appears after the film loaded is kept and saved. The choice is `UtubotFilmTracks.lateTrack` (tests in
+  `UtubotFilmTracksTest`, 15 pass with the picker's 10).
+- `ModernControlButtonPresenterSelector` no longer sets the content description itself: the parent `onBindViewHolder` sets it on the same view. The
+  `ModernDialogPageView` change (a disabled radio row ignores the click) is listed in `ai/APP_INTEGRATION.md`.
+- Not run here: step 8 itself (needs the emulator and root), the happy-path suite and adb.
+
 ## 2026-12-05 (UTB-922: in-place fix of PR 556 after review 2: step 8 finds the controls, cues, remembered language, PGS)
 
-- Step 8 opens the player controls with a key press and finds the Subtitles button by its content description (the icon button now sets it
-  from the action label; the label itself is painted on a canvas and is not in the dump).
+- Step 8 opens the player controls with a key press and finds the Subtitles button by its content description (set by the parent
+  `onBindViewHolder` from the action label; the label itself is painted on a canvas and is not in the dump).
 - The picker's image track is disabled (not only ignored on OK), so the radio mark stays on the chosen text track.
 - The cue check runs after the picker and the controls are closed. The fixture (`scripts/happy_path/make_subs.py`) spreads English and Czech
   cues every 10 s over the whole 300 s film; the fixture film has four tracks in the real stream order: Czech forced, Czech, English [CC], and a
