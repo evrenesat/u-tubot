@@ -1,3 +1,35 @@
+## 2026-12-06 (UTB-943: PR 551 review round 6, fixed in place: a pulled row holds Stremio's position)
+
+- Fix (blocking review 6 of 551, finding 1): the `pulled` set counted a row whose `seq` changed and whose device is `Stremio`, even when it held the server's position after a furthest server win. A failed put then recorded the server's 20 min as synced while Stremio held 12 min, so Stremio's later 13 min overwrote 20. `_pull_progress` now also requires `position_ms == clean.position_ms`.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestRewindAfterAServerWinInAFailedPut` (the reviewer's sequence: 20 min after a pull, a TV post of 10 min re-stamped by the server, a failed put of Stremio's rewind, then 13 min is kept out) fails without the position condition; `TestIgnoredStremioRowInAFailedPut` (a row the write left untouched, same device and position) fails without the `seq` condition.
+
+## 2026-12-05 (UTB-937: PR 551 review round 4, fixed in place: pulled set and rollback by playable id)
+
+- Fix (blocking review 4 of 551, finding 1): the rollback covered every episode of a pulled series, so a failed put could mark an unsent TV episode (40 min) as synced; Stremio's later 12 min move then overwrote it in `ask` and `furthest`. `reconcile` now keys the pulled set and the rollback by playable id (film or episode), not by title.
+- Fix (finding 2): a furthest conflict that Stremio wins is stamped with the current time, so the check "stored `updated_ms` equals Stremio's" missed it and the base kept the old copy. A row now counts as pulled when its `seq` changed and it holds Stremio's position (`_pull_progress`). Without it, the failed put pushed 20 min back over a rewind to 12 min.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestPulledPlayableAfterAFailedPut` (episode 1 at 40 min, episode 2 pulled, failed put, Stremio moves episode 1 to 12 min: ask parks it and keeps 40, furthest keeps 40) and `TestFurthestWonPullInAFailedPut` (furthest stores 20, failed put of the same film, a rewind to 12 min is kept and nothing pushes 20). The three tests fail on the code before this fix.
+- Not verified against a live Stremio account.
+
+## 2026-12-05 (UTB-924: a failed put rolls back only its own titles; a pulled title gets the fetched base)
+
+- Fix (blocking review 3 of 551): a failed put restored the whole saved base, so a title only pulled (Stremio at 20 min, the server row pulled to match) went back to 5 min. The next Stremio move then parked a false conflict in `ask` and undid a rewind in `furthest`. `StremioStateSync.sync` now passes `restore` only the titles the failed put carried; a title the pull also stored gets Stremio's fetched copy and the pulled server row as its base.
+- `reconcile(..., undo=...)` replaces `wrote`: it records the rows it wrote, the titles pushed and the rollback base of the pulled titles.
+- `_save_base` docstring corrected (a resolve is part of the base because it is read after the fetch, and `save` overwrites the rows). `save` and `restore` docstrings updated.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestPulledTitleAfterAFailedPut` (a Stremio move after a failed put is no false conflict in `ask` and no undone rewind in `furthest`; a pulled title in the failed put gets the fetched base), `TestResolveDuringFailedPut` (a resolve during a failing put is kept). Probes: restoring every title fails 2 tests; dropping the rollback fails 2; dropping `if not ours` fails the resolve test.
+- Not verified against a live Stremio account.
+
+## 2026-12-05 (UTB-853 review 2: a successful put after a resolve during fetch keeps the Stremio base)
+
+- Fix (blocking review 2 of 551): a resolve made during the Stremio library fetch left the base at Stremio's old copy after a successful put, so the next `ask` sync parked a false conflict and `furthest` undid a TV rewind. `save` no longer skips a row stamped after `now_ms`; `sync` reads the base after the fetch; a library fetch error returns without `restore`.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestResolveDuringFetch` (ask: a 25 min move is pushed; furthest: a 5 min rewind is kept) and `TestFailedFetch` (no put, no base write). Probes: removing each of the three changes fails its test.
+- Not verified against a live Stremio account.
+
+## 2026-12-05 (UTB-853: a freshly parked Stremio conflict is never pushed; replaces 549)
+
+- Fix (blocking review of 549): `reconcile` adds the ids parked by this sync's pull (`_pull_progress` returns them) to `parked` before the push targets and the base are computed. A parked id is never pushed and keeps its old base. An episode parked for a series blocks the other episodes of that title from being pushed over it.
+- `StremioBase.restore(user, saved, written_ms)` keeps a base row another write changed after the sync started (its `seen_ms` is neither the saved one nor the sync's start); a resolve now stamps `seen_ms`.
+- Tests: `TestParkedNeverPushed` and `TestRestore` in `tests/test_stremio_progress_conflicts.py` (the 40 min / 20 min sequence, the series case, a resolve during a failed sync). The parked tests fail on the 549 code.
+- Not verified against a live Stremio account.
 ## 2026-12-05 (UTB-933: round 6 on PR 557, in place: the server side of the kept unsent row)
 
 - No server change in this round: the TV re-dates its kept unsent row to `reply.updated_ms + 1`, which the server's `updated_ms` rule accepts as newer than the resolved row.
@@ -773,6 +805,19 @@
 - Removal dated `max(server clock, stored updated_ms)`: a replay of a fast-clock write after a removal is ignored; a newer write brings the title back.
 - Tests: `TestAtomicBatch`, `TestBadItemsAreRefused`, `TestRemovalDate`, and `test_the_api_answers_400_for_each_bad_item_and_stores_nothing` in `tests/test_film_progress.py`.
 
+## 2026-12-05 (UTB-843: progress conflicts part B, the Stremio pull rule)
+
+- Table `film_progress_stremio_base` (the base of each playable id: Stremio's `lastWatched` and offset and the server row's `updated_ms` at the end of the last successful sync). Written by `StremioStateSync.reconcile`; a Stremio error restores the previous base.
+- `_pull_progress` uses `film_progress.classify_write` (the same rule as the TV and web PUT) with the base as `base_updated_ms`: `ask` parks the Stremio position, `furthest` stores the larger one and the push sends it to Stremio, `newest` keeps the old rule. No base is the old rule. A title with an open conflict is not re-parked by a later sync.
+- A resolve moves the base to the resolved state, so the next sync pushes the choice to Stremio instead of parking it again.
+- Tests: `tests/test_stremio_progress_conflicts.py` (base equals both sides, no base, sequential, both changed in each mode, small gap / short position, resolve then sync, a Stremio error keeps the base, per-user isolation). Contract: `ai/CONTRACT.md`, "Films progress conflicts", Stremio pull paragraph.
+- Assumption: a furthest-mode winner that is the stored row is pushed to Stremio even though the row is dated now (the row is newer than Stremio's `lastWatched` by design), and a push that would write Stremio's own position back is skipped.
+
+## 2026-12-05 (UTB-879: a resolve during a failed Stremio push survives the restore)
+
+- Reviewer defect on PR 551: `sync()` read the base before the Stremio fetch, so a resolve during the fetch was undone by `restore` after a failing put (the base went back to the pre-resolve row and the same conflict was parked again).
+- `StremioBase.save` skips a row whose `seen_ms` is newer than the sync's start and returns the rows it wrote; `reconcile` reports them through `wrote`; `restore(user, saved, written_ms, wrote)` puts back only rows that are still the sync's own write (`seen_ms` and content), keeps every other row as it stands.
+- Tests: `TestRestore` in `tests/test_stremio_progress_conflicts.py` goes through `sync()` (the resolve hooks the fake Stremio's fetch, `datastorePut` returns 500, the conflict is not parked again); a failed push restores the base it had. The direct `restore` test was replaced.
 ## 2026-12-05 (UTB-845: TV progress conflicts, the schema list)
 
 - Server code unchanged. `films_progress_conflict` is listed device-only in `tests/test_settings_schema.py` (the rule has its own route, `/v1/films/prefs/progress`); the TV keeps the same classification in `UtubotSettingsSchemaTest`.
