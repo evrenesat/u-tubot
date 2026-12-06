@@ -2007,7 +2007,8 @@ All routes take a user token or browser session (a state-changing call from a se
   A series with no list yet is fetched once by the route; a failed fetch answers `error` and no episodes.
 - Refresh: on every series progress write (`PUT /v1/films/progress`) whose list is missing or a day old, in the background; and daily in
   the loop of `FilmsLibrary.run` for every series with a live progress row or a watched episode. A list is due after
-  `[films] episodes_max_age_s` (a day); a failed one is asked again after `episodes_retry_s` (an hour).
+  `[films] episodes_max_age_s` (a day); a failed one is asked again after `episodes_retry_s` (an hour). One progress write starts at
+  most `[films] episodes_kick_max` (5) background fetches; the rest wait for the daily pass.
 - A failed or empty answer (HTTP error, not JSON, no episode) never replaces a good list: it stores `error` and `fetched_ms`, and keeps
   `ok_ms` and the episodes.
 - Clients: the server half only (the TV and the web read it in later checkpoints). Parity: not applicable to the browser extension (no Continue watching).

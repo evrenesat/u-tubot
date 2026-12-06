@@ -326,3 +326,31 @@ def test_the_tables_hold_the_list_per_title_and_per_season_and_episode():
     lists = {row["name"] for row in database.all("PRAGMA table_info(film_episode_lists)")}
     assert {"title_id", "fetched_ms", "ok_ms", "episode_count", "error"} <= lists
     database.close()
+
+
+async def test_one_progress_write_starts_at_most_the_configured_number_of_series_fetches(env):
+    meta = Meta()
+    env.svc.film_episodes = FilmEpisodes(
+        env.svc.db, FilmsConfig(meta_url="http://meta.test"), meta.transport(), public, Clock()
+    )
+    items = [
+        {
+            "id": f"tt91{n:05d}:1:1",
+            "title_id": f"tt91{n:05d}",
+            "type": "series",
+            "name": "Synthetic",
+            "season": 1,
+            "episode": 1,
+            "position_ms": 60_000,
+            "duration_ms": 1_800_000,
+            "updated_ms": 1_800_000_000_000,
+            "device": "tv-a",
+        }
+        for n in range(50)
+    ]
+
+    put = await env.client.put("/v1/films/progress", json={"items": items})
+    assert put.status_code == 200, put.text
+    await env.svc.film_episodes.drain()
+
+    assert len(meta.requests) == env.svc.cfg.films.episodes_kick_max == 5

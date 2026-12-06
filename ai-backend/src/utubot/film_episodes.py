@@ -118,14 +118,15 @@ class FilmEpisodes:
             return now - head["fetched_ms"] >= self.cfg.episodes_retry_s * MS_PER_S
         return now - (head["ok_ms"] or 0) >= self.cfg.episodes_max_age_s * MS_PER_S
 
-    def kick(self, title_id: str) -> None:
-        """Start a background refresh of one series when its list is due; a running one is not started again."""
+    def kick(self, title_id: str) -> bool:
+        """Start a background refresh of one series when its list is due; True when one was started."""
         running = self._tasks.get(title_id)
         if running is not None and not running.done():
-            return
+            return False
         if not self.due(title_id):
-            return
+            return False
         self._tasks[title_id] = asyncio.create_task(self.refresh(title_id))
+        return True
 
     async def drain(self) -> None:
         pending = [task for task in self._tasks.values() if not task.done()]

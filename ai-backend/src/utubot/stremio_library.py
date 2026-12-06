@@ -168,5 +168,8 @@ class FilmsLibrary:
 
         while True:
             await self.refresh_due()
-            await self.svc.film_episodes.refresh_due()
+            try:
+                await self.svc.film_episodes.refresh_due()
+            except Exception:  # noqa: BLE001 - a failed episode pass must not stop the Stremio refresh
+                log.exception("episode list refresh pass failed")
             await asyncio.sleep(check_s)

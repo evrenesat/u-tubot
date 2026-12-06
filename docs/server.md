@@ -730,7 +730,7 @@ player's cut controller, as at any video start).
 The server keeps the episode list of each series it is asked about (`GET /v1/films/episodes/{title_id}`), read from the same
 catalogue as the TV (`[films] meta_url`). It is refreshed when a series progress row is written and the list is missing or a day
 old, and by the daily pass that also refreshes the library. A failed fetch keeps the list that was there. Tunables:
-`[films] episodes_max_age_s` (a day) and `episodes_retry_s` (an hour). The tables are in the one database file, so the backups
+`[films] episodes_max_age_s` (a day), `episodes_retry_s` (an hour) and `episodes_kick_max` (5 background fetches per progress write). The tables are in the one database file, so the backups
 above cover them. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode lists on the server".
 
 ## Web settings
