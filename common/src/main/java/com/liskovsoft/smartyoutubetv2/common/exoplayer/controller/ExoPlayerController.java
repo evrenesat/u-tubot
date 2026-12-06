@@ -540,6 +540,13 @@ public class ExoPlayerController implements Player.EventListener {
         }
     }
 
+    /** The same subtitle file and track as the one attached, already selected: opening the source again would drop the buffer for nothing */
+    public static boolean isFilmSubtitleAttached(@Nullable File attachedFile, @Nullable String attachedId, @Nullable File nextFile,
+                                                 @Nullable String nextId, @Nullable String selectPendingId) {
+        return attachedFile != null && nextFile != null && attachedId != null && selectPendingId == null
+                && attachedId.equals(nextId) && attachedFile.equals(nextFile);
+    }
+
     private MediaSource withFilmSubtitle(MediaSource base, FilmSubtitle subtitle) {
         MediaSource text = new SingleSampleMediaSource.Factory(new DefaultDataSourceFactory(mContext, "utubot"))
                 .createMediaSource(Uri.fromFile(subtitle.file), subtitle.format, C.TIME_UNSET);
@@ -552,10 +559,16 @@ public class ExoPlayerController implements Player.EventListener {
      * same position (the way the HQ captions of a video are added while it plays).
      */
     public void setFilmSubtitle(@Nullable File file, String id, String lang, String label) {
+        FilmSubtitle previous = mFilmSubtitle;
         mFilmSubtitle = file == null ? null : new FilmSubtitle(file, Format.createTextSampleFormat(UtubotFilmSubtitles.TRACK_PREFIX + id,
                 MimeTypes.TEXT_VTT, Format.NO_VALUE, lang.isEmpty() ? null : lang));
 
         if (mPlayer == null || mFilmBaseSource == null || mPlayer.getPlaybackState() == Player.STATE_IDLE) {
+            return;
+        }
+
+        if (isFilmSubtitleAttached(previous != null ? previous.file : null, previous != null ? previous.format.id : null,
+                file, mFilmSubtitle != null ? mFilmSubtitle.format.id : null, mFilmSelectPendingId)) {
             return;
         }
 
