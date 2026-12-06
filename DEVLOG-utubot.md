@@ -4,6 +4,12 @@
 - Now: `UtubotNeighborFilm.create` builds that film with the episode's name from `EpisodeTitle.chain`: the series' episode list (the meta the navigation fetches), the name kept on this TV, the server's name (asked on the navigation's worker thread and kept, `episodeNameFromServer`), then the file name. The name is known before the film opens, so there is no late update on screen; the lookup is a single worker call with the 8 s timeout the details screen uses.
 - Tests: `UtubotNeighborFilmTest` (list name, kept name, server asked only when the list and kept name give none, a late name updates the title, file name fallback). Not covered: the Rx chain in `VideoLoaderController` (emulator only).
 - Assumption: the previous episode uses the same path (`loadEpisode(video, false)`), so it gets the name too.
+## 2026-12-06 (UTB-1013: TV sends the film's subtitle lines around the pause)
+
+- TV: a film's state carries `film.subtitles_near`, the cues of the selected subtitle track whose start lies in `[position-20 s, position+5 s]`, at most 30, text stripped of markup and cut to 200 characters, time-ordered. Omitted when no track is selected or no cue is in the window. The lines come from the film reader's cues already in memory (read on the scheduler thread, no IO).
+- Code: `UtubotScreenState.subtitlesNear` (pure rule), `UtubotFilmCaptions.subtitleLines`, `UtubotScreenShare.refreshPlayback`. Contract: "Film subtitle lines".
+- Tests: `UtubotScreenStateTest` (window, order, cap, trimming, omitted case; 24 pass), `UtubotFilmCaptionsTest` (8 pass). Gradle `:common:testStutubotDebugUnitTest` filtered to these classes.
+- Parity: n/a (the extension plays no films).
 
 ## 2026-12-06 (UTB-1007 checkpoint 5: watch progress removal identity and clock correction)
 
