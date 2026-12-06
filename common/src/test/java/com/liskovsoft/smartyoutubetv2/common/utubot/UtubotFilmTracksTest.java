@@ -221,4 +221,25 @@ public class UtubotFilmTracksTest {
 
         return false;
     }
+
+    @Test
+    public void aLateCheckKeepsTheStoredTrackWhenItAppearsAfterTheOthers() {
+        List<Track> tracks = new ArrayList<>();
+        tracks.add(new Track("3", "cze", SRT, true, false, "Čeština[Forced]"));
+        tracks.add(new Track("4", "cze", SRT, false, false, "Čeština"));
+
+        assertEquals("3", UtubotFilmTracks.lateTrack(tracks, "3", "cs").id);
+        assertEquals("4", UtubotFilmTracks.lateTrack(tracks, "9", "cs").id);
+        assertEquals("4", UtubotFilmTracks.rememberedTrack(tracks, "cs").id);
+    }
+
+    @Test
+    public void aLateCheckTakesTheRememberedLanguageOnlyWhenTheStoredTrackIsGone() {
+        List<Track> tracks = new ArrayList<>();
+        tracks.add(new Track("forced", "cze", SRT, true, false, "Čeština[Forced]"));
+        tracks.add(new Track("cz", "cze", SRT, false, false, "Čeština"));
+
+        assertEquals("cz", UtubotFilmTracks.lateTrack(tracks, "9", "cs").id);
+        assertNull(UtubotFilmTracks.lateTrack(new ArrayList<Track>(), "3", "cs"));
+    }
 }

@@ -182,8 +182,11 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         }
 
         List<Embedded> tracks = embeddedTracks();
-        UtubotFilmTracks.Track picked = UtubotFilmTracks.rememberedTrack(toTracks(tracks), last.lang);
+        return playTrack(tracks, UtubotFilmTracks.rememberedTrack(toTracks(tracks), last.lang));
+    }
 
+    @Nullable
+    private UtubotFilmTracks.Track playTrack(List<Embedded> tracks, @Nullable UtubotFilmTracks.Track picked) {
         for (Embedded track : tracks) {
             if (picked != null && track.id.equals(picked.id) && track.handle instanceof FormatItem) {
                 getPlayer().setFormat((FormatItem) track.handle);
@@ -213,10 +216,23 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         for (long delay : LATE_TRACK_CHECKS_MS) {
             mHandler.postDelayed(() -> {
                 if (video == getVideo() && getPlayer() != null && !mChosenForVideo) {
-                    applyStoredEmbedded(video, choice);
+                    applyLateEmbedded(video, choice);
                 }
             }, delay);
         }
+    }
+
+    /** The stored track first (it may have been announced late), the remembered language only when the file lacks it */
+    @Nullable
+    private UtubotFilmTracks.Track applyLateEmbedded(Video video, Choice choice) {
+        List<Embedded> tracks = embeddedTracks();
+        UtubotFilmTracks.Track picked = playTrack(tracks, UtubotFilmTracks.lateTrack(toTracks(tracks), choice.id, choice.lang));
+
+        if (picked != null) {
+            new UtubotFilmSubtitles.Store(getContext()).set(video.film.progressId, new Choice(Choice.EMBEDDED, picked.id, choice.lang, 0));
+        }
+
+        return picked;
     }
 
     @Nullable

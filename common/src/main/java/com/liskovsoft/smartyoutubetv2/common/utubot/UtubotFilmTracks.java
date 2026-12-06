@@ -190,6 +190,21 @@ public final class UtubotFilmTracks {
         return sdh != null ? sdh : forced;
     }
 
+    /**
+     * The track a late check picks: the viewer's stored track when the file has it now, else the remembered language's track. Null when
+     * neither is there (nothing is changed then).
+     */
+    @Nullable
+    public static Track lateTrack(List<Track> tracks, @Nullable String storedId, @Nullable String language) {
+        for (Track track : tracks) {
+            if (storedId != null && storedId.equals(track.id)) {
+                return track;
+            }
+        }
+
+        return rememberedTrack(tracks, language);
+    }
+
     /** The embedded tracks as a compact summary for the debug log: "embedded 3, unsupported 1" (the image ones are the unsupported) */
     public static String summary(List<Track> tracks) {
         int image = 0;
