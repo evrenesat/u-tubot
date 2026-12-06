@@ -27,7 +27,7 @@ from fastapi.responses import (
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from . import appchannel, buildinfo, changelog
+from . import appchannel, appsdevices, buildinfo, changelog
 from .artifacts import KIND_NAMES, ArtifactCache
 from .assess import Assessor
 from .auth import CONFIG_TOKEN_ID, Auth, Forbidden, PairError, Principal, Unauthorized
@@ -1156,6 +1156,11 @@ def create_app(
                 }
             )
         return {"users": out}
+
+    @app.get("/v1/admin/apps")
+    async def admin_apps(admin: UserConfig = Depends(admin_user)):
+        """The published phone and TV versions and every paired device with its installed app version (admin only)."""
+        return appsdevices.apps_and_devices(cfg, svc.db, svc.auth.list_devices(None))
 
     @app.get("/v1/admin/status")
     async def admin_status(admin: UserConfig = Depends(admin_user)):

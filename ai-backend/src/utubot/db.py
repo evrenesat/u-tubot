@@ -380,6 +380,7 @@ TRANSCRIPT_COLUMNS = {
 }
 CAPTION_COLUMNS = {"job_id": "TEXT", "timing_version": "INTEGER", "timing": "TEXT"}
 ARCHIVE_COLUMNS = {"last_used_at": "REAL"}
+REPORT_COLUMNS = {"flavor": "TEXT NOT NULL DEFAULT ''"}
 PART_COLUMNS = {"speechless": "INTEGER NOT NULL DEFAULT 0"}
 TRANSCRIPT_REQUEST_COLUMNS = {"attempts": "INTEGER NOT NULL DEFAULT 0"}
 FILM_PREFS_COLUMNS = {
@@ -476,6 +477,7 @@ class Database:
         self._add_missing_columns("transcripts", TRANSCRIPT_COLUMNS)
         self._add_missing_columns("captions", CAPTION_COLUMNS)
         self._add_missing_columns("media_archive", ARCHIVE_COLUMNS)
+        self._add_missing_columns("device_reports", REPORT_COLUMNS)
         self._add_missing_columns("transcript_requests", TRANSCRIPT_REQUEST_COLUMNS)
         self._add_missing_columns("transcript_parts", PART_COLUMNS)
         self._add_missing_columns("film_prefs", FILM_PREFS_COLUMNS)

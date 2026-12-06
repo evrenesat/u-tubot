@@ -6,7 +6,7 @@ import "./dom-stub.mjs";
 import { session } from "../../src/utubot/web/ui/js/api.js";
 import { render as renderAdmin } from "../../src/utubot/web/ui/js/pages/admin.js";
 import { render as renderDevices } from "../../src/utubot/web/ui/js/pages/devices.js";
-import { render as renderUpdates } from "../../src/utubot/web/ui/js/pages/updates.js";
+import { appsAndDevicesCard, badgeFor, channelText, notesLines, render as renderUpdates, sortDevices } from "../../src/utubot/web/ui/js/pages/updates.js";
 import { render as renderChangelog } from "../../src/utubot/web/ui/js/pages/changelog.js";
 
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -106,4 +106,36 @@ test("the Changelog page keeps its Server and TV app tabs, the TV list and the r
   await settle();
   assert.ok(server.textContent.includes("Running 0.3.202611291915+e9afe4f"));
   assert.ok(server.textContent.includes("Fixed: cuts"));
+});
+
+
+test("the Apps and devices card sorts updates first and badges each device", () => {
+  const sorted = sortDevices([
+    { name: "Zed", status: "up to date" },
+    { name: "Alpha", status: "" },
+    { name: "Bravo", status: "update available" },
+    { name: "Carol", status: "unknown" },
+  ]).map((d) => d.name);
+  assert.deepEqual(sorted, ["Bravo", "Carol", "Zed", "Alpha"]);
+  assert.deepEqual(badgeFor({ status: "update available" }), { text: "update available", kind: "warn" });
+  assert.deepEqual(badgeFor({ status: "unknown" }), { text: "version unknown", kind: "muted" });
+  assert.equal(badgeFor({ status: "" }), null);
+});
+
+test("channel text and notes stay readable when nothing is published", () => {
+  assert.equal(channelText({ published: false }), "Nothing is published yet.");
+  assert.equal(channelText({ published: true, version_name: "0.3.8", version_code: 11 }), "0.3.8 (11)");
+  assert.deepEqual(notesLines("New: films row\n\n  Fixed: cut picker  \n"), ["New: films row", "Fixed: cut picker"]);
+});
+
+test("the Apps and devices card renders channels and device rows", () => {
+  const cards = appsAndDevicesCard({
+    channels: {
+      phone: { published: true, version_name: "0.3.8", version_code: 11, published_at: "2026-12-05T10:00:00Z", notes_title: "0.3.8", notes: "New: films row" },
+      tv: { published: false },
+    },
+    devices: [{ name: "Den TV", kind: "TV", installed: "0.3.2", status: "update available", last_seen: 0 }],
+  });
+  assert.equal(cards.length, 2);
+  assert.equal(typeof cards[1], "object");
 });

@@ -25,6 +25,7 @@ PUBLIC = {
     ("POST", "/v1/pair"),
     ("GET", "/app/update.json"),
     ("GET", "/app/phone.json"),
+    ("GET", "/app/phone-changelog.json"),
     ("GET", "/app/info.json"),
     ("GET", "/app/latest/{abi}.apk"),
     ("GET", "/app/{filename}"),

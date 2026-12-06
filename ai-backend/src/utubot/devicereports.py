@@ -78,10 +78,11 @@ class DeviceReports:
         packed = gzip.compress(raw)
         app = doc.get("app")
         version = _text(app.get("version")) if isinstance(app, dict) else ""
+        flavor = _text(app.get("flavor")) if isinstance(app, dict) else ""
         now = self.clock()
         new_id = self.db.execute_id(
-            "INSERT INTO device_reports(user,device_id,device_name,received_at,app_version,crashes,anrs,errors,size,body) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO device_reports(user,device_id,device_name,received_at,app_version,crashes,anrs,errors,size,body,flavor) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             [
                 user,
                 device_id,
@@ -93,6 +94,7 @@ class DeviceReports:
                 _count_errors(doc),
                 len(raw),
                 packed,
+                flavor,
             ],
         )
         self.prune(user)
