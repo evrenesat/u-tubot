@@ -1,3 +1,10 @@
+## 2026-12-06 (UTB-993: offline wake word replay test)
+
+- New `phone/app/src/test/java/dev/utubot/phone/voice/WakeReplayTest.kt`: the real `OpenWakeWordDetector` on the pinned models (from the Gradle wakeword cache, as `WakeWordFixtures` already needs), the phrase at quiet levels over a room floor, gains 0.5, 1, 4 and x16 pre-multiplied, all three sensitivities. Noise, other speech and a lookalike never trigger; ten phrases give ten; a phrase 200 ms after `reset()` gives one.
+- Private check: `-Dwakeword.private=<dir with Heyjarvis.wav>` splits the owner's recording into utterances and asserts at least 12 of 13; skipped otherwise (never committed).
+- Mutation probes: normalising `AudioChunker.scaled` to -1..1 does not fail this test (the phrase still scores 0.998 and triggers once); `required` 3 does not fail it either (three in a row still clear 0.4). `OpenWakeWordParityTest` does catch the normalisation. The replay test therefore pins the trigger count, not the score scale; a score-level assertion is a follow-up.
+- Checks: `:app:testDebugUnitTest` 347 tests, 1 skipped (the private recording), 0 failures; `:app:lintDebug`, `:app:assembleDebug` pass.
+
 ## 2026-12-06 (UTB-977: YouTube Home rows showing the same videos from the cache)
 
 - Cause: `UtubotBrowseCache.findOldId` matched a new row to a cached row by title alone. Untitled rows (empty title, or the section title they inherit) all took the id of the first cached row with that title, so they shared one adapter and showed the same videos. The `usedCachedIds` guard then hid the other cached rows.
