@@ -16,6 +16,7 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs.ProfileChangeListene
 import com.liskovsoft.smartyoutubetv2.common.prefs.common.DataChangeBase;
 import com.liskovsoft.smartyoutubetv2.common.utils.ClickbaitRemover;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsage;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -173,6 +174,7 @@ public class MainUIData extends DataChangeBase implements ProfileChangeListener 
     private long mUiTweaks;
     private boolean mIsShortsDateEnabled;
     private int mSkinId;
+    private int mSidebarHideAfterDays = UtubotSidebarUsage.DEFAULT_HIDE_AFTER_DAYS;
 
     private MainUIData(Context context) {
         mContext = context;
@@ -516,6 +518,18 @@ public class MainUIData extends DataChangeBase implements ProfileChangeListener 
         persistState();
     }
 
+    /**
+     * Days a sidebar section can go unused before it's hidden behind the More item; 0 is Off (UTB-859)
+     */
+    public int getSidebarHideAfterDays() {
+        return mSidebarHideAfterDays;
+    }
+
+    public void setSidebarHideAfterDays(int days) {
+        mSidebarHideAfterDays = UtubotSidebarUsage.isChoice(days) ? days : UtubotSidebarUsage.DEFAULT_HIDE_AFTER_DAYS;
+        persistState();
+    }
+
     public boolean isUiTweakEnabled(long uiTweaks) {
         return (mUiTweaks & uiTweaks) == uiTweaks;
     }
@@ -633,6 +647,7 @@ public class MainUIData extends DataChangeBase implements ProfileChangeListener 
         // the ones never saved (the defaults of an account that changed none).
         boolean isNewUser = TextUtils.isEmpty(data) && isFirstInstall(mContext);
         mSkinId = Helpers.parseInt(split, 32, isNewUser ? SKIN_HYBRID : SKIN_CLASSIC);
+        mSidebarHideAfterDays = Helpers.parseInt(split, 33, UtubotSidebarUsage.DEFAULT_HIDE_AFTER_DAYS);
 
         int idx = -1;
         for (Long menuItem : MENU_ITEM_DEFAULT_ORDER) {
@@ -825,7 +840,7 @@ public class MainUIData extends DataChangeBase implements ProfileChangeListener 
                 Helpers.mergeList(mMenuItemsOrderedByMenu.get(MENU_PLAYLISTS)),
                 Helpers.mergeList(mMenuItemsOrderedByMenu.get(MENU_SIDEBAR)),
                 true, // the subscription group item placed (see restoreMenus)
-                mSkinId));
+                mSkinId, mSidebarHideAfterDays));
     }
 
     public static class ColorScheme {

@@ -39,6 +39,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.provide
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.interfaces.SectionPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.interfaces.VideoGroupPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.GroupReferences;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
 import com.liskovsoft.smartyoutubetv2.common.app.views.BrowseView;
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
 import com.liskovsoft.smartyoutubetv2.common.misc.BrowseProcessorManager;
@@ -85,6 +86,10 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedOpen;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSectionError;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarDwell;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarExpansion;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsage;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsageStore;
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
 
 import java.util.ArrayList;
@@ -100,6 +105,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.LongSupplier;
 
 import io.reactivex.Observable;
 import io.reactivex.android.schedulers.AndroidSchedulers;
@@ -149,6 +155,22 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private boolean mIsChannelContent;
     private boolean mIsViewPaused;
     private BrowseSection mCurrentSection;
+    /** The More item's state: expanded shows the sections hidden by use (UTB-859) */
+    private final UtubotSidebarExpansion mSidebarExpansion = new UtubotSidebarExpansion();
+    private final UtubotSidebarDwell mSidebarDwell = new UtubotSidebarDwell();
+    private LongSupplier mSidebarClock = System::currentTimeMillis;
+    private final Runnable mSidebarUseCheck = () -> {
+        int usedId = mSidebarDwell.due(mSidebarClock.getAsLong());
+
+        if (usedId != -1) {
+            UtubotSidebarUsageStore.instance(getContext()).recordUse(usedId, mSidebarClock.getAsLong());
+        }
+    };
+    /** The sections hidden by use in the rail as last built: findSectionIndex counts the rail, not the sections */
+    private Set<Integer> mHiddenSectionIds = new HashSet<>();
+    /** The section the screen selected by itself: it counts after the start dwell, when that section is the one focused (UTB-859) */
+    private int mStartSectionId = -1;
+    private int mFocusedSectionId = -1;
     /** The Films section's add-on catalog rows loaded so far, in Stremio's order (see UtubotFilmsCatalogRows) */
     /** One worker for the Films rows' heavy part (JSON parse, library mapping), so rows reach the main thread in the order they were asked for */
     private static final io.reactivex.Scheduler FILMS_WORK = io.reactivex.schedulers.Schedulers.from(java.util.concurrent.Executors.newSingleThreadExecutor());
@@ -261,8 +283,10 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         updateSections();
 
         // Move default focus
-        int selectedSectionIndex = findSectionIndex(mCurrentSection != null ? mCurrentSection.getId() : mBootstrapSectionId);
+        int startSectionId = mCurrentSection != null ? mCurrentSection.getId() : mBootstrapSectionId;
+        int selectedSectionIndex = findSectionIndex(startSectionId);
         mBootstrapSectionId = -1;
+        mStartSectionId = startSectionId != -1 ? startSectionId : getSidebarService().getBootSectionId(); // selected by itself (UTB-859)
         getView().selectSection(selectedSectionIndex != -1 ? selectedSectionIndex : mBootSectionIndex, true);
     }
 
@@ -576,8 +600,18 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return;
         }
 
-        // clean up (profile changed etc)
-        getView().removeAllSections();
+        rebuildSections(true);
+    }
+
+    /**
+     * @param full true: the view is cleared first (profile changed etc). false: the rail is reconciled in place, so the focused
+     *             section and its content stay (More, Less, collapse)
+     */
+    private void rebuildSections(boolean full) {
+        if (full) {
+            // clean up (profile changed etc)
+            getView().removeAllSections();
+        }
 
         int bootSectionId = getSidebarService().getBootSectionId();
 
@@ -595,24 +629,113 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         // The top of the sidebar, past the error sections: First section, or the boot section isn't in the sidebar
         mBootSectionIndex = index;
 
+        Set<Integer> hidden = findHiddenSectionIds();
+        mHiddenSectionIds = hidden;
+        List<BrowseSection> entries = new ArrayList<>();
+
         for (BrowseSection section : mSections) { // contains sections and pinned items!
             if (section.getId() == MediaGroup.TYPE_SETTINGS) {
                 section.setEnabled(true);
             }
 
             if (section.isEnabled()) {
-                if (section.getId() == bootSectionId) {
-                    mBootSectionIndex = index;
+                if (!mSidebarExpansion.isExpanded() && hidden.contains(section.getId())) {
+                    continue; // hidden behind the More item (UTB-859)
                 }
-                getView().addSection(index++, section);
+                entries.add(section);
             } else {
                 getView().removeSection(section);
             }
         }
 
+        if (!hidden.isEmpty()) {
+            entries.add(createMoreSection(mSidebarExpansion.isExpanded()));
+        }
+
+        if (!full) {
+            Set<Integer> wanted = new HashSet<>();
+            for (BrowseSection section : mErrorSections) {
+                wanted.add(section.getId());
+            }
+            for (BrowseSection section : entries) {
+                wanted.add(section.getId());
+            }
+            for (BrowseSection section : mSections) {
+                if (!wanted.contains(section.getId())) {
+                    getView().removeSection(section); // hidden now
+                }
+            }
+        }
+
+        for (BrowseSection section : entries) {
+            if (section.getId() == bootSectionId) {
+                mBootSectionIndex = index;
+            }
+            getView().addSection(index++, section);
+        }
+
+        if (!full) {
+            // The replacement is in before the stale More or Less goes: the rail keeps the focused item (UTB-859)
+            int shownExpansionId = hidden.isEmpty() ? -1 : (mSidebarExpansion.isExpanded() ? UtubotSidebarUsage.LESS_ID : UtubotSidebarUsage.MORE_ID);
+            for (int expansionId : new int[] {UtubotSidebarUsage.MORE_ID, UtubotSidebarUsage.LESS_ID}) {
+                if (expansionId != shownExpansionId) {
+                    getView().removeSection(createMoreSection(expansionId == UtubotSidebarUsage.LESS_ID));
+                }
+            }
+            return; // the open section stays selected: the rail is updated under it (UTB-859)
+        }
+
         // Refresh and restore last focus
         int selectedSectionIndex = findSectionIndex(mCurrentSection != null ? mCurrentSection.getId() : -1);
         getView().selectSection(selectedSectionIndex != -1 ? selectedSectionIndex : mBootSectionIndex, false);
+    }
+
+    /**
+     * The enabled sections the viewer doesn't use (UTB-859). Settings, Search, the section open and the one focused stay visible. Off
+     * (the setting) or no usage data yet: nothing is hidden.
+     */
+    private Set<Integer> findHiddenSectionIds() {
+        BrowseView view = getView();
+        if (view == null || !view.hidesUnusedSections()) {
+            return new HashSet<>(); // the classic skin shows every section (UTB-859)
+        }
+
+        int hideAfterDays = getMainUIData().getSidebarHideAfterDays();
+        List<Integer> sectionIds = new ArrayList<>();
+        Set<Integer> protectedIds = new HashSet<>();
+
+        for (BrowseSection section : mSections) {
+            if (section.isEnabled()) {
+                sectionIds.add(section.getId());
+            }
+        }
+
+        protectedIds.add(MediaGroup.TYPE_SEARCH);
+        protectedIds.add(MediaGroup.TYPE_SETTINGS);
+        if (mCurrentSection != null) {
+            protectedIds.add(mCurrentSection.getId());
+        }
+
+        if (mFocusedSectionId != -1) {
+            protectedIds.add(mFocusedSectionId);
+        }
+
+        if (mBootstrapSectionId != -1) {
+            protectedIds.add(mBootstrapSectionId); // the section requested before the screen was shown (selectSection)
+        }
+
+        int bootSectionId = getSidebarService().getBootSectionId();
+        if (bootSectionId != SidebarService.BOOT_SECTION_FIRST) {
+            protectedIds.add(bootSectionId); // the configured boot section always opens
+        }
+
+        return UtubotSidebarUsageStore.instance(getContext()).hiddenIds(sectionIds, protectedIds, hideAfterDays,
+                mSidebarClock.getAsLong());
+    }
+
+    private BrowseSection createMoreSection(boolean expanded) {
+        return new BrowseSection(expanded ? UtubotSidebarUsage.LESS_ID : UtubotSidebarUsage.MORE_ID,
+                getContext().getString(expanded ? R.string.sidebar_less : R.string.sidebar_more), BrowseSection.TYPE_ROW, R.drawable.icon_more);
     }
 
     private void initPinnedData() {
@@ -733,6 +856,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         super.onViewDestroyed();
         disposeActions();
         saveSelectedItems();
+        Utils.removeCallbacks(mSidebarUseCheck);
     }
 
     @Override
@@ -1099,9 +1223,16 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
     @Override
     public void onSectionFocused(int sectionId) {
+        if (UtubotSidebarUsage.isExpansionItem(sectionId)) {
+            cancelSidebarUse(); // the previous section was left: it counts nothing (UTB-859)
+            return; // More and Less toggle on OK only (see toggleSidebarExpansion), never on focus
+        }
+
         saveSelectedItems(); // save previous state
         mCurrentSection = findSectionById(sectionId);
         mCurrentVideo = null; // fast scroll through the sections (fix empty selected item)
+        mFocusedSectionId = sectionId;
+        scheduleSidebarUse(sectionId);
 
         // Opening the Inbox marks the caller's results read: the state is on the server, shared across the user's clients,
         // so the new-results badge clears here and on the phone and the extension (see updateInboxBadge)
@@ -1118,6 +1249,66 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         updateCurrentSection();
         restoreSelectedItems(); // Don't place anywhere else
+    }
+
+    /**
+     * The More item was selected (or the Less one): the hidden sections show or go back to hidden (UTB-859)
+     */
+    public void toggleSidebarExpansion() {
+        mSidebarExpansion.toggle();
+        updateRail();
+    }
+
+    /**
+     * Back or leaving the sidebar: the hidden sections go back to hidden (UTB-859)
+     */
+    public boolean collapseSidebar() {
+        if (!mSidebarExpansion.collapse()) {
+            return false;
+        }
+
+        updateRail();
+        return true;
+    }
+
+    /**
+     * Only the rail's entries change (More or Less, collapse): the rail is updated in one pass that keeps the focused item, so the
+     * open section's content is not reloaded (UTB-859)
+     */
+    private void updateRail() {
+        if (getView() == null) {
+            return;
+        }
+
+        initPinnedData();
+        rebuildSections(false);
+    }
+
+    /** Tests drive the sidebar's clock (the 2 s and 30 s dwell, the recent-use window); production keeps the wall clock */
+    void setSidebarClockForTest(LongSupplier clock) {
+        mSidebarClock = clock != null ? clock : System::currentTimeMillis;
+    }
+
+    /**
+     * A reported focus starts the dwell clock (UTB-859): the section counts as used once the focus has rested on it for 2 s, or
+     * 30 s for the section that is selected by itself at start. Moving on before that counts nothing.
+     */
+    private void scheduleSidebarUse(int sectionId) {
+        boolean startSection = sectionId == mStartSectionId;
+        mStartSectionId = -1;
+        long dwellMs = startSection ? UtubotSidebarDwell.START_DWELL_MS : UtubotSidebarDwell.FOCUS_DWELL_MS;
+        long delayMs = mSidebarDwell.focused(sectionId, mSidebarClock.getAsLong(), dwellMs);
+
+        Utils.removeCallbacks(mSidebarUseCheck);
+        Utils.postDelayed(mSidebarUseCheck, delayMs);
+    }
+
+    /**
+     * The focus left the section (More, Less, the account item): its pending use is dropped, it counts nothing (UTB-859)
+     */
+    public void cancelSidebarUse() {
+        mSidebarDwell.focused(-1, mSidebarClock.getAsLong(), 0);
+        Utils.removeCallbacks(mSidebarUseCheck);
     }
 
     @Override
@@ -2902,11 +3093,18 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         }
 
         for (BrowseSection section : mSections) {
-            if (section.isEnabled()) {
+            if (section.isEnabled() && (mSidebarExpansion.isExpanded() || !mHiddenSectionIds.contains(section.getId()))) {
                 sectionIndex++;
                 if (section.getId() == sectionId) {
                     return sectionIndex;
                 }
+            }
+        }
+
+        if (!mHiddenSectionIds.isEmpty()) {
+            sectionIndex++;
+            if (sectionId == (mSidebarExpansion.isExpanded() ? UtubotSidebarUsage.LESS_ID : UtubotSidebarUsage.MORE_ID)) {
+                return sectionIndex;
             }
         }
 
@@ -3032,6 +3230,12 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         if (getView() == null) {
             mBootstrapSectionId = sectionId;
             return;
+        }
+
+        if (findSectionById(sectionId) != null && mHiddenSectionIds.contains(sectionId)) {
+            // Opened from elsewhere: it joins the visible list (protected as the focused one) until the rail reports it (UTB-859)
+            mFocusedSectionId = sectionId;
+            updateSections();
         }
 
         int sectionIndex = findSectionIndex(sectionId);

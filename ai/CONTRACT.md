@@ -2082,6 +2082,22 @@ A conflict is two independent changes of the same title since the last state bot
   - A watched mark wins over positions in `furthest`, on the TV (`UtubotProgressConflicts.furthest`) and on the server (`film_progress._furthest_key`): a finished title is stored as 1 of 1 and must not lose to a parked position.
   - The dialog gate is one choke point: `UtubotProgressConflictDialog.showNext` checks foreground and the player flag itself (`mayShow`). The films browse sync callback is ignored once the browse view paused.
 
+### Sidebar hide by use (addendum, 2026-12-05, UTB-859)
+
+TV only, no wire change. The setting `ui.sidebarHideAfterDays` (0 Off, 7, 14, 30, 60; 14 by default) is synced like the other UI settings. The usage is per device (`utubot_sidebar_usage`, not synced) and never reaches the server.
+
+- Hidden: an enabled section not opened for the setting's days, counted from the later of its first sight and its last use. Settings and Search are never hidden; the section open and the focused one are protected too. Pinned ids (Search, Settings) don't take one of the three most recent slots: the three most recently used other sections stay visible.
+- Usage counts a section when the rail's focus rests on it: 2 s for a focus the viewer moves to, 30 s for the section selected by itself when the screen opens. A focus that moves on before the dwell counts nothing. Opening a hidden section from elsewhere (`selectSection`) shows it in the list at once; the use counts when its focus rests.
+- More and Less (negative ids -2 and -3) toggle on OK only, never on focus. Leaving the rail collapses the hidden sections again.
+- The modern skin only (`ModernBrowseFragment`, the rail; Hybrid uses the same fragment). The classic skin (`BrowseFragment`) is unchanged: every section is shown, More is never added, nothing collapses. The presenter asks its view `BrowseView.hidesUnusedSections()` (default false; the modern fragment returns true), so a classic view never hides anything.
+- OK on More or Less toggles (`onSectionClicked`). Collapse: on Back (`onBackPressed`, before the rail takes the focus) and on leaving the rail (`onFocusLeft`). The account item, More and Less cancel the pending use (`onFocusOnNonSection`, `cancelSidebarUse`).
+- The rail is updated in place (`rebuildSections(false)`, `updateRail`): the replacement More or Less is added before the stale one is removed, so the rail keeps the focused item, and nothing is cleared or reloaded when only More or Less changes. The modern rail restores the focus on the replacement after its single rebuild. The open section stays selected, so the content is not reloaded.
+- Focus on More or Less is never reported as a section and never toggles; moving onto More, Less or the account item cancels the pending use of the section left.
+- Classic skin (`BrowseFragment`): unchanged from main. `BrowsePresenterSidebarTest.theClassicSkinShowsEverySectionAndNoMore` pins that a view without the modern flag gets every section and no More.
+- The requested start section (`selectSection` before the screen exists) and the configured boot section are never hidden. The start section counts after 30 s; the other focus counts after 2 s.
+- Timing: the presenter's sidebar clock is one `LongSupplier` (`System::currentTimeMillis` in the app, set by tests only), so the 2 s and 30 s rules are tested through the presenter.
+- Clients: the TV (`stutubot`) only, the modern skin. The browser extension has no sidebar, so it is Not applicable; the rule is not part of the parity matrix.
+
 ### Devices, prompts, videos
 
 - Voice control additions to the web UI: see [Voice control](#voice-control-addendum-2026-11-26).
