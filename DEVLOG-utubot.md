@@ -1,3 +1,11 @@
+## 2026-12-06 (UTB-952: review round 3 on PR 560, in place)
+
+- `d10e1280` had removed #557's `BrowsePresenter` changes: restored the Films progress dialog calls (`filmsBrowseOpened`, `showNext`, before and after the sync round) and the `mIsViewPaused` guard. `UtubotFilmsDialogCallersTest` fails if the Films open loses them.
+- The rail update is add-before-remove: `rebuildSections(false)` adds the replacement More or Less, then removes the stale one, so the focused item survives (`ModernNavRail.setModel` restores focus on the replacement). Tests: `moreIsAddedBeforeTheStaleOneIsRemoved`, `ModernNavRailMoreTest` (focus follows More to Less, resting focus on More is no section).
+- The classic skin collapses on Right and Back through Leanback's `BrowseTransitionListener.onHeadersTransitionStart(false)`, as well as on content focus; OK on More and Less toggles the same way as in the modern rail. `BrowseFragmentSidebarTest` reads the source.
+- Pinned ids take no recent slot: `UtubotSidebarUsageTest.pinnedItemsUsedMomentsAgoTakeNoRecentSlot` (Subscriptions 20 days old, past the 14-day limit) fails with the old rule.
+- Docs: CONTRACT and APP_INTEGRATION describe the add-before-remove rebuild, both skins' collapse paths, and that the feature has no flavor gate.
+
 ## 2026-12-06 (UTB-916: review round 2 on PR 560, in place)
 
 - The presenter's sidebar clock is one `LongSupplier` (`setSidebarClockForTest`, default `System::currentTimeMillis`), so the 2 s focus and 30 s start dwells, and the recent-use window, are tested through `BrowsePresenter`, not only through `UtubotSidebarDwell`.
