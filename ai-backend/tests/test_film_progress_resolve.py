@@ -169,6 +169,21 @@ class TestResolveChoices:
         store.resolve("u", FILM, "furthest", Setup.NOW + 20)
         assert row(store)["position_ms"] == 70 * MIN
 
+    def test_furthest_keeps_a_watched_mark_over_a_larger_parked_position(self, store):
+        Setup.park(store)
+        write(
+            store,
+            raw(position_ms=1, duration_ms=1, updated_ms=Setup.NOW + 5, device="tv-c"),
+            now=Setup.NOW + 5,
+        )
+        store.resolve("u", FILM, "furthest", Setup.NOW + 6)
+        stored = row(store)
+        assert (stored["position_ms"], stored["duration_ms"], stored["device"]) == (
+            1,
+            1,
+            "resolved",
+        )
+
     def test_resolving_marks_the_conflict_resolved(self, store):
         Setup.park(store)
         store.resolve("u", FILM, "theirs", Setup.NOW + 1)
