@@ -1,3 +1,36 @@
+## 2026-12-06 (UTB-964: research mode checkpoint 2 — search, fetch, extraction and caches, no model)
+
+- Checkpoint 2 of `ai/RESEARCH_MODE_PLAN.md` (issue #566, epic #161): the new package
+  `src/utubot/researchmode/` lands `search.py` (SearXNG JSON, canonical URLs, ranking, per-host cap,
+  deny and allow lists, pacing, the search cache), `fetch.py` (`urlguard.guarded_get`, the streamed
+  size cut, content types, `robots.txt` once per host honoured and cached, refused-page detection,
+  per-host pacing, the page and fail caches), `extract.py` (`trafilatura`, whitespace-folded text,
+  title and date; "not installed" without the extra), `store.py` (the three caches), `urls.py` and
+  `body.py`, and `probe.py` behind the owner command `utubot research-probe "<query>"` (hosts, sizes,
+  times and cache state, never page text; it refuses under tests and CI like `youtube-record`).
+- Naming (assumption, for the reviewer): the plan's `utubot/research/` package and `[research]`
+  section are taken by the landed phone research (`research.py`, `ResearchConfig`), so this
+  checkpoint uses `researchmode` for the package, the `[researchmode]` section and `ResearchModeConfig`
+  (the `watchalong` precedent). The tables, the extra `research` and the command name keep the plan's.
+  Checkpoint 1 (#170, not on main) and checkpoint 3 adapt to these names when they land.
+- The plan's precondition (checkpoint 1 merged, its migration bringing the cache tables) did not hold:
+  #170 is stale wip. The three cache tables of 2.6 (`research_searches`, `research_pages`,
+  `research_robots`) are therefore added here, additive (`CREATE TABLE IF NOT EXISTS`); checkpoint 1's
+  migration is a no-op over them when it lands. `urlguard.guarded_get` now carries the real final URL
+  in `resp.extensions["final_url"]` (the response URL is the pinned IP one) for the login-redirect
+  check and the page cache.
+- Config: `[researchmode]` (off by default; `search.url` has no default — a personal address never
+  enters the tree), the deny list defaults to YouTube's hosts, and every tunable is in
+  `config.example.toml`. `trafilatura` (Apache-2.0) is pinned in the new optional extra `research`
+  (`THIRD_PARTY.md`).
+- Tests: `tests/test_research_search.py` and `tests/test_research_fetch.py` (every case of 2.12 for
+  the two files, offline: one MockTransport world in `tests/researchmode_world.py`, a fake resolver
+  and `FakeClock`), and a second autouse guard in `tests/conftest.py` next to `block_youtube`: a
+  research-mode service built without its own fakes gets refusing ones, and any request or DNS lookup
+  fails the test. No model calls; the package is unused until checkpoint 3 (rollback: the switch off,
+  or reverting the PR). Owner step, still to do on the owner's server: one `research-probe` recorded
+  here (searches answered, pages read, refused and skipped, seconds, the second run fully cached).
+
 ## 2026-12-06 (UTB-959: the voice retention job is wired; checkpoint 11 of the voice plan, issue #188)
 
 - `VoiceService.prune` existed but was never called on a schedule. Added `prune_all` (every user whose
