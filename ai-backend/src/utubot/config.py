@@ -532,6 +532,7 @@ SCREEN_SEND_DELAY_DEFAULT_S = 1.0
 SCREEN_HEARTBEAT_S = 60.0
 SCREEN_SAME_CHANGE_S = 0.5
 SCREEN_PRUNE_INTERVAL_S = 600.0
+VOICE_PRUNE_INTERVAL_S = 86400.0
 
 
 class IntentConfig(BaseModel):
@@ -1072,6 +1073,8 @@ class VoiceConfig(BaseModel):
     max_args_bytes: int = Field(4096, ge=2)
     history_page_max: int = Field(200, ge=1)
     commands_per_min: int = Field(120, ge=1)
+    # how often the retention job walks every user's command history and drops the expired rows
+    prune_interval_s: float = Field(VOICE_PRUNE_INTERVAL_S, gt=0)
 
 
 WORDS_REAL_MIN_SHARE = 0.9
