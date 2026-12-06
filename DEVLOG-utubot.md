@@ -1,3 +1,10 @@
+## 2026-12-06 (UTB-1038: search every setting, including help text, server index)
+
+- Server: `GET /v1/settings/index?q=` ranks every schema setting by title, then group path, then help text, accent- and case-insensitive, every word must match. The pure rule is `ai-backend/src/utubot/settingsindex.py`; the route is in `devicesettings.py` beside the schema route. Contract: `ai/CONTRACT.md`, "GET /v1/settings/index".
+- Web: the Settings search asks the index and shows the path and the matched help text under each hit. The local match stays as the fallback when the index is unreachable.
+- Not covered: the phone app's native `SettingsScreen.kt` and the per-user admin forms are hand-written (no schema render), so they do not pick up the index; they need a schema-driven rewrite first.
+- Tests: `ai-backend/tests/test_settings_index.py` (11), `ai-backend/tests/js/settings.test.mjs` (31 with the server-hit case).
+
 ## 2026-12-06 (UTB-1024: wake captures with speech are always sent; PR 585 review)
 
 - Cause of the stray "The recording hit its limit. Tap to send.": a wake capture that reached its cap was kept as a `Draft` the page showed until a tap, even when the user never meant to record. Across a restart the same capture could reappear.

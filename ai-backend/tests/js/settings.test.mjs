@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
-import { PAGES, chipFor, clearStaged, copyChanges, backendOptions, groupSettings, matches, pageOf, pageSettings, pagesFor, parseRest, render, secretSettings, secretState, splitMatches, stage, stagedFor, syncNote, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
+import { PAGES, chipFor, clearStaged, copyChanges, backendOptions, groupSettings, hitFor, matches, pageOf, pageSettings, pagesFor, parseRest, render, secretSettings, secretState, setServerHits, splitMatches, stage, stagedFor, syncNote, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
 
 const S = (key, title, description, extra = {}) => ({
   key, title, description, group: "ai", type: "bool", default: false, phase: 1, remote: "rw", device_override: true, store: "values", ...extra,
@@ -64,6 +64,17 @@ test("search finds a setting by title, a word of its description and its key", (
   assert.ok(matches(s, "side PANEL"));
   assert.ok(!matches(s, "captions"));
   assert.ok(matches(s, ""));
+});
+
+test("the server's ranked hits decide the match and carry the path and snippet", () => {
+  const s = SCHEMA.settings[0];
+  setServerHits("browse", [{ key: "ai.summary_panel", rank: "help", path: "AI features", snippet: "while you browse." }]);
+  assert.ok(matches(s, "browse"));
+  assert.equal(hitFor(s, "browse").path, "AI features");
+  assert.ok(!matches(SCHEMA.settings[2], "browse"));
+  assert.equal(hitFor(s, "other"), null);
+  setServerHits("", []);
+  assert.equal(hitFor(s, "browse"), null);
 });
 
 test("groups with no match fold away and later-phase keys are not shown", () => {

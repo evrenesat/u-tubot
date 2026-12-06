@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
-from . import appchannel
+from . import appchannel, settingsindex
 from .auth import Forbidden
 from .config import Config, UserConfig
 from .db import Database
@@ -629,6 +629,18 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
         resp = JSONResponse(ds.schema.public())
         resp.headers["ETag"] = f'"{ds.schema.version}"'
         return resp
+
+    @app.get("/v1/settings/index")
+    async def settings_index(
+        q: str = Query("", max_length=200), user: UserConfig = Depends(current_user)
+    ):
+        on()
+        index = settingsindex.build(ds.schema.doc)
+        return {
+            "schema_version": ds.schema.version,
+            "query": q,
+            "results": settingsindex.search(index, q),
+        }
 
     @app.get("/v1/device/settings")
     async def device_settings_get(
