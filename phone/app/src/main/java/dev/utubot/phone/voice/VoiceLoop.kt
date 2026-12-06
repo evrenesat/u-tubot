@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-enum class VoiceState { Idle, Listening, Recording, Draft, Transcribing, Asking, Speaking }
+enum class VoiceState { Idle, Listening, Recording, Transcribing, Asking, Speaking }
 
 /** What a tap is told when the microphone is given up and the recording therefore does not start. */
 const val DEFAULT_PAUSED_TEXT = "Microphone released. Recording did not start."
@@ -45,6 +45,12 @@ const val WAKE_PHRASE_TRIM_MS = 1_500L
 
 /** Shown when a recording had too little voice in it to be sent; never spoken. */
 fun nothingHeard(rms: Int, threshold: Int): String = "I didn't hear words. Level $rms (needs $threshold). Speak closer or raise Input gain."
+
+/** A wake or barge-in capture with less voiced time than this is no speech: it is discarded without an upload or a message. */
+const val WAKE_SPEECH_MIN_MS = 1_500L
+
+/** Shown when a recording is too long for the speech route (HTTP 413); the question is not kept. */
+const val TOO_LONG_TEXT = "That recording was too long; please ask a shorter question"
 
 /** Shown when the server understood no words in a recording that had voice; never spoken, never sent as a question. */
 const val NO_WORDS = "I didn't catch any words"
@@ -90,6 +96,8 @@ const val ECHO_HINT = "Sounded like my own voice, ignored"
 /** What started a prompt by voice: the wake word while listening, or while the app was speaking. */
 private enum class Trigger { Wake, BargeIn }
 
+private const val HTTP_TOO_LARGE = 413
+
 private fun isNoSpeech(e: Exception) = e is ApiException && e.message == NO_SPEECH_MESSAGE
 
 /**
@@ -126,6 +134,7 @@ class VoiceLoop(
     private val isPaused: () -> Boolean = { false },
     private val pausedText: () -> String = { DEFAULT_PAUSED_TEXT },
     private val onRefused: () -> Unit = {},
+    private val wakeSpeechMs: Long = WAKE_SPEECH_MIN_MS,
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -146,7 +155,6 @@ class VoiceLoop(
     val level: StateFlow<Int> = levelFlow.asStateFlow()
 
     private var recorder: PromptRecorder? = null
-    private var draft: Pair<PromptResult, Trigger?>? = null
     private var job: Job? = null
     private var appPlaying = false
     private var promptAfterStop = false
@@ -181,7 +189,6 @@ class VoiceLoop(
         job?.cancel()
         job = null
         recorder = null
-        draft = null
         stopWait?.cancel()
         holdOff?.cancel()
         wakePrompt = null
@@ -203,6 +210,7 @@ class VoiceLoop(
         holdOff?.cancel()
         if (!appPlaying) {
             appPlaying = true
+            wake?.setBargeIn(true)
             watchdog?.cancel()
             watchdog = scope.launch {
                 delay(MAX_SPEAKING_MS)
@@ -216,6 +224,7 @@ class VoiceLoop(
     @Synchronized
     fun playbackEnded() {
         appPlaying = false
+        wake?.setBargeIn(false)
         watchdog?.cancel()
         watchdog = null
         if (status.value.state != VoiceState.Speaking) {
@@ -256,6 +265,7 @@ class VoiceLoop(
         synchronized(this) {
             if (!promptAfterStop) return
             appPlaying = false
+            wake?.setBargeIn(false)
             beginPrompt()
         }
     }
@@ -268,7 +278,6 @@ class VoiceLoop(
         job?.cancel()
         job = null
         recorder = null
-        draft = null
         speaker.stop()
         watchdog?.cancel()
         stopWait?.cancel()
@@ -276,11 +285,12 @@ class VoiceLoop(
         wakePrompt = null
         pendingWake = null
         appPlaying = false
+        wake?.setBargeIn(false)
         promptAfterStop = false
         set(VoiceState.Idle)
     }
 
-    /** The mic button: starts a prompt, ends the running one, or sends the draft a wake word left. */
+    /** The mic button: starts a prompt, stops the app and asks, or ends the running recording. */
     @Synchronized
     fun tap() {
         when (status.value.state) {
@@ -293,7 +303,6 @@ class VoiceLoop(
             }
             VoiceState.Speaking -> stopAndPrompt()
             VoiceState.Recording -> recorder?.let { handle(it.finish(EndReason.USER_DONE)) }
-            VoiceState.Draft -> draft?.let { (result, from) -> draft = null; send(result, from) }
             VoiceState.Transcribing, VoiceState.Asking -> Unit
         }
     }
@@ -322,12 +331,6 @@ class VoiceLoop(
     fun cancelPrompt() {
         when (status.value.state) {
             VoiceState.Recording -> recorder?.let { handle(it.finish(EndReason.USER_CANCEL)) }
-            VoiceState.Draft -> draft?.let { (result, from) ->
-                draft = null
-                logEnd(result, "dropped:cancelled")
-                from?.let(::falseTrigger)
-                rest()
-            }
             else -> Unit
         }
     }
@@ -399,12 +402,13 @@ class VoiceLoop(
         stopWait?.cancel()
         holdOff?.cancel()
         promptAfterStop = false
-        draft = null
         wakePrompt = pendingWake
+        val trigger = pendingWake
         pendingWake = null
         speaker.stop()
         cue.heard()
         val rec = PromptRecorder(maxRecordS(), promptTimeoutS())
+        log("capture start trigger=${triggerName(trigger)} app=${if (appPlaying) "playing" else "quiet"} state=${status.value.state}")
         if (wakePrompt != null) rec.preroll(preTrigger.snapshot(dropTailMs = WAKE_PHRASE_TRIM_MS))
         preTrigger.clear()
         recorder = rec
@@ -414,8 +418,8 @@ class VoiceLoop(
     }
 
     /**
-     * A recording ends by the user (tap, wake phrase again), by cancel, or at its limit (the cap or the prompt timeout). At the
-     * limit a wake-started recording is kept as a draft the page sends or cancels; a tap-started one is sent as if tapped.
+     * A recording ends by the user (tap, wake phrase again), by cancel, or at its limit (the cap or the prompt timeout). A
+     * cancel drops it; every other end is sent, the wake and barge-in ones through [send] as well.
      */
     private fun handle(result: PromptResult) {
         recorder = null
@@ -426,12 +430,6 @@ class VoiceLoop(
             logEnd(result, "dropped:cancelled")
             fromWake?.let(::falseTrigger)
             rest()
-            return
-        }
-        val atLimit = result.reason == EndReason.CAP || result.reason == EndReason.TIMEOUT
-        if (atLimit && fromWake != null) {
-            draft = result to fromWake
-            set(VoiceState.Draft)
             return
         }
         send(result, fromWake)
@@ -450,8 +448,18 @@ class VoiceLoop(
         )
     }
 
-    /** Silence is only used here: a recording with too little voice is not sent to the speech route. */
+    /**
+     * A wake or barge-in capture without speech (voiced time under [wakeSpeechMs]) is discarded silently: no upload, no message.
+     * A tap capture with too little voice is not sent to the speech route either.
+     */
     private fun send(result: PromptResult, fromWake: Trigger?) {
+        if (fromWake != null && result.voicedMs < wakeSpeechMs) {
+            logEnd(result, "dropped:no-speech")
+            log("capture discarded: no speech, trigger=${triggerName(fromWake)}, voicedMs=${result.voicedMs}")
+            falseTrigger(fromWake)
+            rest()
+            return
+        }
         if (result.voicedMs < MIN_VOICED_MS) {
             logEnd(result, "dropped:no-voice")
             fromWake?.let(::falseTrigger)
@@ -480,7 +488,7 @@ class VoiceLoop(
             } catch (e: Exception) {
                 if (fromWake != null && isNoSpeech(e)) falseTrigger(fromWake)
                 log("speech error: ${errorLine(e)}")
-                onError(errorLine(e))
+                onError(if (e is ApiException && e.status == HTTP_TOO_LARGE) TOO_LONG_TEXT else errorLine(e))
             } finally {
                 backToListening()
             }
@@ -493,6 +501,12 @@ class VoiceLoop(
         if (s == VoiceState.Transcribing || s == VoiceState.Asking) rest()
     }
 
+    private fun triggerName(kind: Trigger?): String = when (kind) {
+        Trigger.Wake -> "wake"
+        Trigger.BargeIn -> "barge-in"
+        null -> "tap"
+    }
+
     private fun falseTrigger(kind: Trigger) = when (kind) {
         Trigger.Wake -> stats.falseTrigger()
         Trigger.BargeIn -> stats.bargeInFalseTrigger()
@@ -501,7 +515,7 @@ class VoiceLoop(
     /** Every state change goes through here, so the barge-in threshold and the ducked volume follow the state and nothing else. */
     private fun set(state: VoiceState) {
         val speakingWithWake = wake != null && state == VoiceState.Speaking
-        wake?.setBargeIn(speakingWithWake)
+        wake?.setBargeIn(appPlaying)
         duck(speakingWithWake)
         levelFlow.value = 0
         status.value = status.value.copy(state = state, elapsedS = 0, timeoutS = 0)

@@ -959,7 +959,7 @@ server {
     server_name utubot.example.com;
     ssl_certificate     /etc/letsencrypt/live/utubot.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/utubot.example.com/privkey.pem;
-    client_max_body_size 1m;
+    client_max_body_size 10m;
 
     location / {
         proxy_pass http://127.0.0.1:8790;
