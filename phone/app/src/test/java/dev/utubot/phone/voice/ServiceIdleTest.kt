@@ -37,7 +37,7 @@ class ServiceIdleTest {
         h.idle.attach { block -> backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { block() } }
         assertEquals("a pending tap holds the service up", emptyList<String>(), h.actions)
         h.idle.tapDelivered()
-        assertEquals("the held pause keeps a delivered tap's service up", emptyList<String>(), h.actions)
+        assertEquals("a delivered tap does not settle while the pause is held", emptyList<String>(), h.actions)
         h.pauses.value = emptySet()
         assertEquals(listOf(IdleAction.Shutdown.name), h.actions)
     }

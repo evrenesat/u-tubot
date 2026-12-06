@@ -1,3 +1,10 @@
+## 2026-12-06 (UTB-951: in place fix of PR 559, review round 6, stale notification and one page stop)
+
+- Every voice notification goes through `VoiceNotifier` (a lock and a foreground flag): `begin` starts the foreground and sets the flag under the lock, `shutdown` clears it and removes the foreground under the same lock, so a late mic-state post cannot re-post after the removal. `VoiceNotifierTest` covers a post after shutdown.
+- `VoiceLoop.tap()` in Idle or Listening stops the page playback when it still plays (`speaker.stop()`, `onStopPlayback()`) and then begins the prompt, so a pause that arrives before the tap gets one page stop and one message (`aTapAfterAPauseStopsThePagePlaybackOnceAndSaysSoOnce`).
+- Contract and wording: the refused tap leaves Idle only after the page confirms; the waiting-tap rule excludes the silent pause; the retry text says "the delay", not the countdown; the `ServiceIdleTest` assertion says a delivered tap does not settle while the pause is held.
+- Phone unit tests: 401 tests, 0 failures. Not run on a device (no adb); the stale notification was seen only under Robolectric in review.
+
 ## 2026-12-06 (UTB-944: in place fix of PR 559, review round 5, tap while the page plays with a pause held)
 
 - `stopAndPrompt` refuses at once when a pause is held (`paused || isPaused()`), so a tap that reaches Speaking before the pause is set no longer waits for the page and drops its message; the page is still stopped once.
