@@ -15,6 +15,9 @@ import kotlinx.coroutines.launch
 
 enum class VoiceState { Idle, Listening, Recording, Draft, Transcribing, Asking, Speaking }
 
+/** What a tap is told when the microphone is given up and the recording therefore does not start. */
+const val DEFAULT_PAUSED_TEXT = "Microphone released. Recording did not start."
+
 data class VoiceStatus(
     val state: VoiceState = VoiceState.Idle,
     val elapsedS: Int = 0,
@@ -120,6 +123,9 @@ class VoiceLoop(
     private val echo: SpokenEcho = SpokenEcho(),
     private val promptTimeoutS: () -> Int = { DEFAULT_PROMPT_TIMEOUT_S },
     private val log: (String) -> Unit = {},
+    private val isPaused: () -> Boolean = { false },
+    private val pausedText: () -> String = { DEFAULT_PAUSED_TEXT },
+    private val onRefused: () -> Unit = {},
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -147,12 +153,13 @@ class VoiceLoop(
     private var lastLevelAtMs = -LEVEL_INTERVAL_MS
     private var watchdog: Job? = null
     private var stopWait: Job? = null
+    private var paused = false
 
     /** Where a turn ends: Speaking while the app still plays audio, else Listening (wake word on) or Idle. */
     private fun rest() {
         val next = when {
             appPlaying -> VoiceState.Speaking
-            wake != null -> VoiceState.Listening
+            wake != null && !paused -> VoiceState.Listening
             else -> VoiceState.Idle
         }
         if (next == VoiceState.Listening) {
@@ -170,6 +177,7 @@ class VoiceLoop(
     /** The microphone is given to another client: any turn in progress is dropped and the loop rests in Idle until [resume]. */
     @Synchronized
     fun pause() {
+        paused = true
         job?.cancel()
         job = null
         recorder = null
@@ -185,6 +193,7 @@ class VoiceLoop(
     /** The microphone is ours again: rest as a fresh turn would (Listening with a wake word, else Idle or Speaking). */
     @Synchronized
     fun resume() {
+        paused = false
         if (status.value.state == VoiceState.Idle) rest()
     }
 
@@ -275,7 +284,13 @@ class VoiceLoop(
     @Synchronized
     fun tap() {
         when (status.value.state) {
-            VoiceState.Idle, VoiceState.Listening -> beginPrompt()
+            VoiceState.Idle, VoiceState.Listening -> {
+                if (appPlaying) {
+                    speaker.stop()
+                    onStopPlayback()
+                }
+                beginPrompt()
+            }
             VoiceState.Speaking -> stopAndPrompt()
             VoiceState.Recording -> recorder?.let { handle(it.finish(EndReason.USER_DONE)) }
             VoiceState.Draft -> draft?.let { (result, from) -> draft = null; send(result, from) }
@@ -289,7 +304,7 @@ class VoiceLoop(
         promptAfterStop = true
         onStopPlayback()
         if (promptAfterStop) {
-            if (!appPlaying) {
+            if (!appPlaying || paused || isPaused()) {
                 beginPrompt()
             } else {
                 stopWait = scope.launch {
@@ -370,6 +385,15 @@ class VoiceLoop(
     }
 
     private fun beginPrompt() {
+        if (paused || isPaused()) {
+            val fromTap = pendingWake == null
+            pendingWake = null
+            promptAfterStop = false
+            onError(pausedText())
+            if (status.value.state == VoiceState.Speaking && !appPlaying) set(VoiceState.Idle)
+            if (fromTap) onRefused()
+            return
+        }
         job?.cancel()
         job = null
         stopWait?.cancel()

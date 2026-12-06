@@ -8,8 +8,9 @@ there are no cookies and no referrer (each fetch is a fresh client). One request
 and `host_min_interval_s` between their starts.
 `robots.txt` is fetched once per host through the same guard, cached for `robots_ttl_h` and honoured
 for plain fetches (`urllib.robotparser`); a host whose `robots.txt` cannot be read is treated as
-allowed. A page under `min_text_chars` extracted characters, a 401/403/429 or a redirect to a login
-path counts as "refused" — the only kind of page the browser fallback (2.5, checkpoint 5) may offer.
+allowed. A `robots.txt` denial, a page under `min_text_chars` extracted characters, a 401/403/429 or a
+redirect to a login path counts as "refused" — the only kind of page the browser fallback (2.5, checkpoint 5)
+may offer, so a denied page is never dropped silently.
 Read pages are cached `page_ttl_d` days, refused, skipped and failed ones `page_fail_ttl_h` hours
 (the fail cache, 2.6); no raw HTML is kept, only the folded extracted text cut at `page_store_chars`."""
 
@@ -197,7 +198,7 @@ class PageFetcher:
         if reason:
             return PageOutcome(url=canonical, state=SKIPPED, reason=reason)
         if not await self._robots_allowed(canonical, host):
-            return PageOutcome(url=canonical, state=SKIPPED, reason="denied by robots")
+            return PageOutcome(url=canonical, state=REFUSED, reason="denied by robots")
         try:
             async with self._paced(host):
                 return await self._read(canonical)

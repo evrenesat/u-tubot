@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import socket
 import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -136,6 +137,25 @@ def block_youtube(violations: list[str] | None = None):
             setattr(socket, name, original)
 
     return restore
+
+
+@pytest.fixture(autouse=True)
+def no_films_meta_network(monkeypatch):
+    """The episode lists of a series are fetched on a progress write: a test that does not set its own answer gets a refusing one."""
+    from utubot.film_episodes import FilmEpisodes
+
+    original = FilmEpisodes.__init__
+
+    def init(self, db, cfg, transport=None, resolver=None, clock=None):
+        if transport is None:
+            transport = httpx.MockTransport(lambda request: httpx.Response(503))
+        original(self, db, cfg, transport, resolver or no_films_meta_resolver, clock or time.time)
+
+    monkeypatch.setattr(FilmEpisodes, "__init__", init)
+
+
+async def no_films_meta_resolver(host, port):
+    return ["93.184.216.34"]
 
 
 @pytest.fixture(autouse=True)

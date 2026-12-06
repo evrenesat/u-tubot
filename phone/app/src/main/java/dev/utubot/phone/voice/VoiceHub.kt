@@ -9,14 +9,30 @@ import kotlinx.coroutines.flow.asStateFlow
 
 private const val ASK_BUFFER = 8
 
+/** One voice error shown to the owner; every error is a new event with its own id, so a repeated message shows again. */
+data class VoiceError(val id: Long, val message: String)
+
+/** The pauses the setting "release the microphone when another app records" controls (calls and the screen-off release included). */
+private val SETTING_PAUSES = setOf(PAUSE_REASON_PAGE, PAUSE_REASON_OTHER_APP, PAUSE_REASON_COURTESY)
+
+/** The pauses the voice service owns: they end with the service's capture, so a new capture starts unpaused. */
+private val SERVICE_PAUSES = setOf(PAUSE_REASON_SILENT, PAUSE_REASON_COURTESY, PAUSE_REASON_USER)
+
 /** Process-wide channel between the voice service and the screen. */
 object VoiceHub {
     private val statusFlow = MutableStateFlow(VoiceStatus())
     private val levelFlow = MutableStateFlow(0)
-    private val errorFlow = MutableStateFlow<String?>(null)
+    private val errorFlow = MutableStateFlow<VoiceError?>(null)
+    private var errorCount = 0L
+    private val pauseReasonsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val transcriptFlow = MutableSharedFlow<String>(extraBufferCapacity = ASK_BUFFER)
     private val pauseReasons = linkedSetOf<String>()
     private val pausedFlow = MutableStateFlow(false)
+
+    private fun publishPauses() {
+        pausedFlow.value = pauseReasons.isNotEmpty()
+        pauseReasonsFlow.value = pauseReasons.toSet()
+    }
 
     /** True from the voice service's start until it stops (listening for the wake word, or a capture the user started). */
     @Volatile var serviceRunning = false
@@ -47,35 +63,84 @@ object VoiceHub {
     /** Asks the page to duck (true) or restore (false) its audio volume; set by the screen that holds the WebView. */
     @Volatile var duckPage: ((Boolean) -> Unit)? = null
 
-    /** The setting "release the microphone when another app records" (off by default); the page's pause requests are ignored while off. */
-    @Volatile var releaseEnabled = false
+    /** The setting "release the microphone when another app records" (on by default); it gates the page's and the other apps' pauses. */
+    @Volatile var releaseEnabled = true
         private set
 
-    /** Turns the setting on or off; off drops every pause at once, so the microphone is never left released. */
+    /** Turns the setting on or off; off drops the page's, other apps' and call or screen-off pauses; silence and the pause button stay. */
     @Synchronized
     fun setReleaseEnabled(on: Boolean) {
         releaseEnabled = on
-        if (on || pauseReasons.isEmpty()) return
-        pauseReasons.clear()
-        pausedFlow.value = false
+        if (on) return
+        pauseReasons.remove(PAUSE_REASON_PAGE)
+        pauseReasons.remove(PAUSE_REASON_OTHER_APP)
+        pauseReasons.remove(PAUSE_REASON_COURTESY)
+        publishPauses()
+        refreshMic("release off")
     }
 
-    /** True while the microphone is given up: the page holds focus in a text field, or another app records (see [MicPauseControl]). */
+    /** Where the microphone transitions go; the service sets it to the voice log, so the tests stay free of Android logging. */
+    @Volatile var micLog: (String) -> Unit = {}
+
+    private val micTracker = MicStatusTracker { micLog(it) }
+    private val micFlow = MutableStateFlow(MicStatus.Off)
+    private var listenNow = ListenState.Stopped
+    private var silentNow = false
+
+    /** True while the microphone is given up: the page holds focus in a text field, another app records, it is silenced, in a call, or paused by the owner. */
     val paused: StateFlow<Boolean> = pausedFlow.asStateFlow()
+
+    /** The microphone status the Settings screen, the main page and the notification show; each change is logged once. */
+    val mic: StateFlow<MicStatus> = micFlow.asStateFlow()
 
     /** Gives the microphone up for [reason]; the loop rests in Idle until every reason is [resume]d. */
     @Synchronized
     fun pause(reason: String) {
-        if (!releaseEnabled) return
+        if (!releaseEnabled && reason in SETTING_PAUSES) return
         if (!pauseReasons.add(reason)) return
-        pausedFlow.value = true
+        publishPauses()
+        refreshMic(reason)
     }
 
     @Synchronized
     fun resume(reason: String) {
         if (!pauseReasons.remove(reason)) return
-        if (pauseReasons.isNotEmpty()) return
-        pausedFlow.value = false
+        refreshMic("$reason ended")
+        publishPauses()
+    }
+
+    @Synchronized
+    fun isPaused(reason: String): Boolean = reason in pauseReasons
+
+    @Synchronized
+    fun silenced(): Boolean = silentNow
+
+    /** What a tap is told while the microphone is given up: the recording does not start, and the status says why. */
+    @Synchronized
+    fun pausedText(): String = "Microphone ${micFlow.value.label}. Recording did not start."
+
+    @Synchronized
+    fun clearServicePauses() {
+        if (!pauseReasons.removeAll(SERVICE_PAUSES)) return
+        publishPauses()
+        refreshMic("service stopped")
+    }
+
+    @Synchronized
+    fun listenChanged(state: ListenState, reason: String) {
+        listenNow = state
+        refreshMic(reason)
+    }
+
+    @Synchronized
+    fun silentChanged(on: Boolean, reason: String) {
+        silentNow = on
+        refreshMic(reason)
+    }
+
+    @Synchronized
+    private fun refreshMic(reason: String) {
+        micFlow.value = micTracker.update(micStatusOf(listenNow, silentNow, pauseReasons.toSet()), reason)
     }
 
     fun setLevel(value: Int) {
@@ -83,7 +148,10 @@ object VoiceHub {
     }
 
     val status: StateFlow<VoiceStatus> = statusFlow.asStateFlow()
-    val error: StateFlow<String?> = errorFlow.asStateFlow()
+    val error: StateFlow<VoiceError?> = errorFlow.asStateFlow()
+
+    /** The pause reasons that hold the microphone now; the service decides on each change whether to stay up. */
+    val pausesHeld: StateFlow<Set<String>> = pauseReasonsFlow.asStateFlow()
     val transcripts: SharedFlow<String> = transcriptFlow.asSharedFlow()
 
     fun publish(value: VoiceStatus) {
@@ -91,7 +159,7 @@ object VoiceHub {
     }
 
     fun fail(message: String?) {
-        errorFlow.value = message
+        errorFlow.value = message?.let { VoiceError(++errorCount, it) }
     }
 
     fun transcribed(text: String) {

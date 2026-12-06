@@ -855,6 +855,31 @@ public class MainUIDataTest {
     }
 
     /**
+     * The hide-unused-sidebar setting (UTB-859): 14 days by default, the chosen value is kept across a restart, and a value that is no
+     * choice falls back to the default
+     */
+    @Test
+    public void sidebarHideAfterDaysIsPersisted() {
+        assertEquals(14, getData().getSidebarHideAfterDays());
+
+        getData().setSidebarHideAfterDays(30);
+        ShadowLooper.shadowMainLooper().idle();
+        MainUIData.resetInstanceForTesting();
+
+        assertEquals(30, getData().getSidebarHideAfterDays());
+
+        getData().setSidebarHideAfterDays(0);
+        ShadowLooper.shadowMainLooper().idle();
+        MainUIData.resetInstanceForTesting();
+
+        assertEquals(0, getData().getSidebarHideAfterDays());
+
+        getData().setSidebarHideAfterDays(10);
+
+        assertEquals(14, getData().getSidebarHideAfterDays());
+    }
+
+    /**
      * Saved like MainUIData does, the values after the color scheme left out: the defaults
      */
     private static String sharedSettings(ColorScheme scheme) {

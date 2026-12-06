@@ -1004,6 +1004,11 @@ class FilmsConfig(BaseModel):
     # the numbering the fallbacks need. Only the IMDb id of the series leaves the server.
     meta_url: str = "https://v3-cinemeta.strem.io"
     max_meta_bytes: int = Field(default=1024 * 1024, ge=1024)
+    # The server's episode list of a series (`film_episodes.py`): refreshed after this age, and a failed fetch is asked again after the retry wait.
+    episodes_max_age_s: float = Field(default=24 * 3600.0, gt=0.0)
+    episodes_retry_s: float = Field(default=3600.0, gt=0.0)
+    # At most this many episode lists are fetched in the background by one progress write; the rest wait for the daily pass.
+    episodes_kick_max: int = Field(default=5, ge=0)
     # Hosts besides the add-on's own that subtitle files may be downloaded from even when they
     # resolve to a private address (an add-on on the LAN serving its own files). Empty by default:
     # a subtitle address in an add-on's answer is otherwise held to the public-address rules.

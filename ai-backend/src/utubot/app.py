@@ -54,6 +54,7 @@ from .devicereports import DeviceReports, install_report_routes
 from .devicesettings import DeviceSettings, install_settings_routes
 from .episode_titles import EpisodeTitles
 from .feature import feature_run
+from .film_episodes import FilmEpisodes
 from .film_progress_routes import install_film_progress_routes
 from .film_state_routes import install_film_state_routes
 from .filmroutes import install_film_routes
@@ -259,6 +260,7 @@ class Services:
     reports: JobReports
     cuts: CutService
     episode_titles: EpisodeTitles
+    film_episodes: FilmEpisodes
     processed: ProcessedService
     shelf: ShelfService
     inbox: InboxService
@@ -375,6 +377,7 @@ def build_services(
         episode_titles=EpisodeTitles(
             db, cfg.films.meta_url, cfg.films.timeout_s, films_transport, films_resolver
         ),
+        film_episodes=FilmEpisodes(db, cfg.films, films_transport, films_resolver),
         processed=ProcessedService(db, transcripts, prompts),
         shelf=ShelfService(db, transcripts),
         inbox=inbox,

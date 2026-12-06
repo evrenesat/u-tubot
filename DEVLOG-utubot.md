@@ -1,3 +1,99 @@
+## 2026-12-06 (UTB-1005: watch progress checkpoint 1, server episode list cache)
+
+- The server keeps the episode list of each series (`film_episodes`, `film_episode_lists`), read from the catalogue the TV uses, refreshed on series progress writes and daily. `GET /v1/films/episodes/{title_id}` answers the list with its age and error. Nothing on the TV changes yet; the list is the input of checkpoints 2 and 3.
+- Tests: `ai-backend/tests/test_film_episodes.py` (18), `ai-backend/tests/test_stremio_library.py` (1). Contract: `ai/CONTRACT.md`, "Episode lists on the server"; docs: `docs/server.md`, "Episode lists of a series".
+
+## 2026-12-06 (UTB-1016: skip-next to an episode shows its name)
+
+- Cause: `VideoLoaderController.loadEpisode` (skip previous and skip next in the player) built the neighbour episode's `UtubotFilmPlay` without `setCatalogue`, so the title fell back to the stream's file name and showed "Stargate SG-1 · S02E17" with no name. The details path already set the name.
+- Now: `UtubotNeighborFilm.create` builds that film with the episode's name from `EpisodeTitle.chain`: the series' episode list (the meta the navigation fetches), the name kept on this TV, the server's name (asked on the navigation's worker thread and kept, `episodeNameFromServer`), then the file name. The name is known before the film opens, so there is no late update on screen; the lookup is a single worker call with the 8 s timeout the details screen uses.
+- Tests: `UtubotNeighborFilmTest` (list name, kept name, server asked only when the list and kept name give none, a late name updates the title, file name fallback). Not covered: the Rx chain in `VideoLoaderController` (emulator only).
+- Assumption: the previous episode uses the same path (`loadEpisode(video, false)`), so it gets the name too.
+## 2026-12-06 (UTB-1013: TV sends the film's subtitle lines around the pause)
+
+- TV: a film's state carries `film.subtitles_near`, the cues of the selected subtitle track whose start lies in `[position-20 s, position+5 s]`, at most 30, text stripped of markup and cut to 200 characters, time-ordered. Omitted when no track is selected or no cue is in the window. The lines come from the film reader's cues already in memory (read on the scheduler thread, no IO).
+- Code: `UtubotScreenState.subtitlesNear` (pure rule), `UtubotFilmCaptions.subtitleLines`, `UtubotScreenShare.refreshPlayback`. Contract: "Film subtitle lines".
+- Tests: `UtubotScreenStateTest` (window, order, cap, trimming, omitted case; 24 pass), `UtubotFilmCaptionsTest` (8 pass). Gradle `:common:testStutubotDebugUnitTest` filtered to these classes.
+- Parity: n/a (the extension plays no films).
+
+## 2026-12-06 (UTB-1007 checkpoint 5: watch progress removal identity and clock correction)
+
+- Server: a removal keeps its type, name and device; the DELETE takes optional `at_ms` and the PUT an optional `sent_ms`, so a late removal does not hide newer progress and a slow TV clock is corrected. Old clients unchanged.
+- Tests: `ai-backend/tests/test_film_progress_removal_clock.py`. Contract: "Watch progress: removal identity and clock correction". Details in `ai-backend/DEVLOG.md`.
+## 2026-12-06 (UTB-1003 checkpoint 2: derive_continue, pure rule for Continue watching)
+
+- Server: `derive_continue` in `ai-backend/src/utubot/film_continue.py` (rules R1-R8 of the watch progress design), with the table test on synthetic fixtures. No route or TV change yet; checkpoints 3 and 7 use it.
+- Tests: ai-backend 3163 passed, node 161 passed.
+
+## 2026-12-06 (UTB-951: in place fix of PR 559, review round 6, stale notification and one page stop)
+
+- Every voice notification goes through `VoiceNotifier` (a lock and a foreground flag): `begin` starts the foreground and sets the flag under the lock, `shutdown` clears it and removes the foreground under the same lock, so a late mic-state post cannot re-post after the removal. `VoiceNotifierTest` covers a post after shutdown.
+- `VoiceLoop.tap()` in Idle or Listening stops the page playback when it still plays (`speaker.stop()`, `onStopPlayback()`) and then begins the prompt, so a pause that arrives before the tap gets one page stop and one message (`aTapAfterAPauseStopsThePagePlaybackOnceAndSaysSoOnce`).
+- Contract and wording: the refused tap leaves Idle only after the page confirms; the waiting-tap rule excludes the silent pause; the retry text says "the delay", not the countdown; the `ServiceIdleTest` assertion says a delivered tap does not settle while the pause is held.
+- Phone unit tests: 401 tests, 0 failures. Not run on a device (no adb); the stale notification was seen only under Robolectric in review.
+
+## 2026-12-06 (UTB-944: in place fix of PR 559, review round 5, tap while the page plays with a pause held)
+
+- `stopAndPrompt` refuses at once when a pause is held (`paused || isPaused()`), so a tap that reaches Speaking before the pause is set no longer waits for the page and drops its message; the page is still stopped once.
+- Tests: `ServiceIdleTest` covers a held page pause with a page playing (one page stop, one message, then Shutdown) and a delivered tap that does not settle while a pause is held (Shutdown when the pause ends); the duplicate `VoiceIdleTest` case is removed.
+- Contract: the silent retry text is set once per release (no countdown); a pause during a tap's 1.5 s wait drops it and, with the wake word off, shuts the service down with no message.
+- Not run on a device; the Robolectric service test is not added (no Robolectric in the phone module).
+
+## 2026-12-05 (UTB-934: in-place fix of PR 559 after review round 3, refused tap shutdown and contract text)
+
+- A tap that started the service and is refused now shuts it down with the wake word off: `idleAction` takes `tapPending` (the tap holds the decision off until the loop answered it), `VoiceLoop` reports the refusal through `onRefused`, and `ServiceIdle` settles after the message is set. A tap accepted in Speaking is never settled.
+- The pause watch moved into `ServiceIdle` (`attach`, `watchPauses`): a pause already held when the watch starts counts as a change (`ServiceIdleTest`, both orders).
+- Tests: `VoiceIdleTest` (tap pending cases; the duplicate test removed), `ServiceIdleTest` (6). Phone voice suite: 277 tests, 0 failures.
+- Contract: the shutdown rule, the countdown (page) and the fixed notification text are stated as the code does them. Round 2's "Recording did not start" notice is on the page only while the status is silent.
+- Not verified on a device (no adb). The wiring of `idle.attach(::session)` in `VoiceService` is a one-line call that no unit test runs.
+
+## 2026-12-05 (UTB-927: in place fix of PR 559, review round 2)
+
+- Shutdown rule is a plain function (`idleAction`, `VoiceIdle.kt`): with the wake word off a pause that drops a recording shuts the service down when it ends, not only at the capture's end; a silent microphone keeps it up for its retry. `stopWhenIdle` and `reopenWhenIdle` are honoured under pauses too.
+- A refused tap during playback leaves the loop Idle, so `resume()` scores the wake word again.
+- Errors carry an id (`VoiceError`); the page dismisses by id, so a repeated message shows again.
+- The notification reads "Microphone in use by another app" from the silent state (the countdown stays on the page).
+- `SilenceWatch` resets the run of signal on a gap too.
+## 2026-12-06 (UTB-977: YouTube Home rows showing the same videos from the cache)
+
+- Cause: `UtubotBrowseCache.findOldId` matched a new row to a cached row by title alone. Untitled rows (empty title, or the section title they inherit) all took the id of the first cached row with that title, so they shared one adapter and showed the same videos. The `usedCachedIds` guard then hid the other cached rows.
+- Fix: an old row is taken by one new row only (`findOldId(old, new, usedIds)`). Matching goes by title+position, then title+first video, and title alone only when the title is not empty.
+- Test: `BrowsePresenterCacheTest.untitledRowsOfACachedSectionDoNotShareACachedId` failed before the fix (`expected:<4> but was:<3>`); `UtubotBrowseCacheTest` gained `rowsSharingATitleTakeDifferentOldIds`, `anEmptyTitleIsNotMatchedByTitleAlone`, `aRowIsFoundByItsFirstVideoAmongRowsSharingATitle`.
+- Checked and not the cause here: the JSON round trip of ids, positions and videos; `mergeByPosition`; `replayCachedGroups`. The sidebar rebuild and section switch were not reproduced in this change.
+
+## 2026-12-06 (UTB-958: review round 5 on PR 560, in place: modern skin only)
+
+- Scope cut: the sidebar hiding runs only in the modern skin. `BrowseView.hidesUnusedSections()` (default false) is true only in `ModernBrowseFragment`; `BrowsePresenter.findHiddenSectionIds` returns nothing for any other view. Hybrid uses the modern activity, so it has the feature too.
+- `BrowseFragment.java` is back to main (`git diff origin/main` is empty): the classic More handling, collapse listener, transition code and `focusOnContent` collapse are removed. The classic skin shows every section, no More, no collapse. This removes review blockers 1 and 3 (the wrong section after Right, no Back collapse), so they no longer apply.
+- Tests for the modern hooks: `ModernBrowseFragmentSidebarTest` (source-level, as the classic one was) pins OK on More and Less, Back collapsing first, `onFocusLeft` (cancel and collapse), `onFocusOnNonSection` (cancel), and `hidesUnusedSections`. `ModernNavRailMoreTest` adds `leavingTheRailReportsFocusLeft`, `focusOnMoreReportsANonSection`, `focusOnASectionIsNotANonSection`. `BrowsePresenterSidebarTest.theClassicSkinShowsEverySectionAndNoMore` covers the view flag.
+- `BrowseFragmentSidebarTest` is removed: its classic-skin checks no longer apply.
+- Checks: TV 257 tests, 0 failures (17 classes, sidebar and #557); backend `pytest -q` 3120 passed, `test_settings_schema.py` 15, `node --test` 161, ruff clean. Probes: seven hooks removed one at a time each fail their test.
+- Probe note: a probe that left its edit in the worktree was auto-committed by the runner; restored from git in `66479cb81`.
+
+## 2026-12-06 (UTB-952: review round 3 on PR 560, in place)
+
+- `d10e1280` had removed #557's `BrowsePresenter` changes: restored the Films progress dialog calls (`filmsBrowseOpened`, `showNext`, before and after the sync round) and the `mIsViewPaused` guard. `UtubotFilmsDialogCallersTest` fails if the Films open loses them.
+- The rail update is add-before-remove: `rebuildSections(false)` adds the replacement More or Less, then removes the stale one, so the focused item survives (`ModernNavRail.setModel` restores focus on the replacement). Tests: `moreIsAddedBeforeTheStaleOneIsRemoved`, `ModernNavRailMoreTest` (focus follows More to Less, resting focus on More is no section).
+- The classic skin collapses on Right and Back through Leanback's `BrowseTransitionListener.onHeadersTransitionStart(false)`, as well as on content focus; OK on More and Less toggles the same way as in the modern rail. `BrowseFragmentSidebarTest` reads the source.
+- Pinned ids take no recent slot: `UtubotSidebarUsageTest.pinnedItemsUsedMomentsAgoTakeNoRecentSlot` (Subscriptions 20 days old, past the 14-day limit) fails with the old rule.
+- Docs: CONTRACT and APP_INTEGRATION describe the add-before-remove rebuild, both skins' collapse paths, and that the feature has no flavor gate.
+
+## 2026-12-06 (UTB-916: review round 2 on PR 560, in place)
+
+- The presenter's sidebar clock is one `LongSupplier` (`setSidebarClockForTest`, default `System::currentTimeMillis`), so the 2 s focus and 30 s start dwells, and the recent-use window, are tested through `BrowsePresenter`, not only through `UtubotSidebarDwell`.
+- A section selected by itself at start counts after 30 s (`mStartSectionId`), not after the 2 s focus dwell.
+- New or repaired tests (not yet run against the old presenter): `pinnedIdsDoNotTakeARecentSlot` uses distinct times; `pinnedSectionsUsedMomentsAgoDoNotPushOutTheRecentOnes` (Settings and Search used moments ago); `aSingleFocusReportOnMoreLeavesTheRailAsItWas`; `leavingTheExpandedRailThroughTheRailPathCollapsesIt`.
+- Docs: `ai/CONTRACT.md` names both TV skins and the in-place rail update; `ai/APP_INTEGRATION.md` no longer lists `SidebarService.java` (unchanged by this PR).
+
+## 2026-12-05 (TV: hide unused sidebar sections behind a More item, UTB-859)
+
+- The TV rail hides enabled sections not used for the setting's days (`ui.sidebarHideAfterDays`: Off, 7, 14, 30, 60; 14 by default; synced). Usage is per device in `utubot_sidebar_usage` (`UtubotSidebarUsageStore`), not synced. Search, Settings, the open section and the focused one are never hidden; at least three most recent sections stay visible.
+- A More item (last visible row, only while something is hidden) expands in place and turns into Less. Selecting it, Back, or leaving the rail toggles or collapses it (`BrowsePresenter.toggleSidebarExpansion`, `collapseSidebar`; `ModernBrowseFragment`).
+- Settings > Main UI > Sidebar: "Hide unused sidebar items" picks the days and "Show all items again (reset usage)" clears the usage.
+- Review fixes: the index of a section counts the rail as shown (hidden sections left out while collapsed, More or Less last), so a section opened from elsewhere is in the list and selected instead of clamping to More. More and Less toggle on OK only, the rebuild keeps the focus. Leaving the rail collapses the hidden sections (`ModernNavRail.Listener.onFocusLeft`).
+- Usage counts by dwell (`UtubotSidebarDwell`): a focus counts after 2 s resting on it, the section selected at start after 30 s. A focus that moves on before counts nothing. Settings and Search never take one of the three recent slots.
+- Tests: `UtubotSidebarUsageTest`, `UtubotSidebarDwellTest` (fake clock), `UtubotSidebarUsageStoreTest`, `BrowsePresenterSidebarTest` (the reviewer's reproducer, the rail with the feature Off equal to the old list, focus and OK rules), `MainUIDataTest.sidebarHideAfterDaysIsPersisted`, `SidebarServiceTest.defaultSidebarEntriesAreUnchanged`.
+- Not yet: emulator screenshots for the PR body, the happy-path step for the rail.
 ## 2026-12-05 (UTB-933: round 6 on PR 557, in place: kept unsent rows re-dated after the reply)
 
 - `takeResolved` re-dates a queued local row that is not newer than the reply to `reply.updatedAt + 1` (device cleared), so the server accepts it as newer than the resolved row and the pull's `merge()` does not overwrite it. Fixes the unsent 45:00 with Furthest (41:00 kept) and a save during the resolve request.
@@ -43,6 +139,28 @@
 - Tests: `UpdateFeedTest`, `UpdatePolicyTest`, `UpdateDownloaderTest` (18). Full phone suite 195 tests, 0 failures. Backend: `test_app_phone_feed.py` (6).
 - Not verified on a device: the real install of a newer build, the unattended install path and the install permission page.
 - Parity: not applicable (phone only).
+
+## 2026-12-05 (phone: review fixes for the microphone coexistence, UTB-891)
+
+- A tap while the microphone is given up never records: `VoiceLoop.beginPrompt` refuses (loop pause flag or `VoiceHub.paused`) and reports "Microphone <status>. Recording did not start." through `onError`. Test per pause kind in `VoiceLoopTest`.
+- A silenced microphone shows "Microphone in use by another app. Retrying in <n> s." on the page (the notification shows the fixed silent text), and the service stays up with the wake word off.
+- `micStatusOf`: the owner's pause wins over a silence, so a pause made while silent shows after the retry clears it. `VoiceHub` drops the courtesy (call, screen-off) release when the setting is off.
+- The main page status line always shows, "off" included.
+- `SilenceWatch` uses plain longs with NOT_SET, no boxing; the back-off restarts only after 5 s of sustained signal. `HotPathAllocationTest` covers the frame path (0 bytes per frame).
+- Lint: the microphone foreground type is used from API 30 (`foregroundMicrophone`, `@RequiresApi(R)`), so `InlinedApi` is gone.
+- `PhoneFlowTest` failed once under full-suite load and passed alone twice; not touched by this change.
+
+## 2026-12-05 (phone: the microphone coexists with other apps, UTB-867)
+
+- Release for other apps is on by default (`mic_release_off` stored only when the owner turns it off). The Settings line explains it.
+- `SilenceWatch`: 3 s of exact zeros on a live capture is another app's priority. The capture is released, shown as "silent (another app has priority)", and retried after 10 s, 20 s, 40 s, 60 s at most. Signal on a retry is `mic retry ok`.
+- Status word (`MicStatus`, `micStatusOf`): off, listening, released for another app, released (paused by you), silent. Shown on the main page overlay, in Settings and in the notification; logged as `mic state a->b reason=...`.
+- Courtesy release in a call (`AudioManager` mode IN_CALL or IN_COMMUNICATION), or screen off with the wake word off (`releaseForCourtesy`, polled every second).
+- "Pause listening for 10 minutes" from the notification and Settings (`PAUSE_REASON_USER`, resumes by itself).
+- `VoiceHub.micLog` routes the status lines to the voice log; the service sets it, so the tests stay free of Android logging.
+- Lint: `startForeground` with the API 29 overload is guarded by SDK version (the call was already there; lint failed on it).
+- Tests: `SilenceWatchTest` (fake clock), `MicStatusTest`, `CourtesyTest`, `MicPauseTest` (user pause, silent state, service stop), `VoiceSettingsStoreTest` (default on, an off survives a save).
+- Not verified on a device (the coordinator tests the XCover7).
 
 ## 2026-12-05 (phone: the injected file starts on a signal, the microphone is restored, no false passes, UTB-810)
 

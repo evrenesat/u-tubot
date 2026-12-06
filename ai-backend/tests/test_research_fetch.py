@@ -174,7 +174,7 @@ async def test_robots_is_honoured_per_path():
     world.add_page("blocked.example/open/y", article_html())
     _cfg, _store, _clock, _search, fetcher = services(world)
     denied = await fetcher.fetch("https://blocked.example/private/x")
-    assert denied.state == "skipped" and denied.reason == "denied by robots"
+    assert denied.state == "refused" and denied.reason == "denied by robots"
     assert world.count("blocked.example/private/x") == 0
     allowed = await fetcher.fetch("https://blocked.example/open/y")
     assert allowed.read
