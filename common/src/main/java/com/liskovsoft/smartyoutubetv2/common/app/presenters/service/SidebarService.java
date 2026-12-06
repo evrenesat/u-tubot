@@ -575,13 +575,17 @@ public class SidebarService implements ProfileChangeListener {
     }
 
     /**
-     * The next instance reads the saved values again. This one isn't told of the profile changes anymore: it would write its
-     * sidebar into another test's profiles (see restoreState).
+     * Drops the instance: it stops listening to the profile changes, so it can't write its sidebar into another profile
+     * (see restoreState). The next {@link #instance} reads the saved values again.
      */
-    static void resetInstanceForTesting() {
+    public static synchronized void discardInstance() {
         if (sInstance != null) {
             sInstance.mPrefs.removeListener(sInstance);
             sInstance = null;
         }
+    }
+
+    static void resetInstanceForTesting() {
+        discardInstance();
     }
 }

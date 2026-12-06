@@ -464,4 +464,9 @@
     <string name="utubot_later_processing">Processing</string>
     <string name="utubot_later_progress">%1$d%%</string>
     <string name="utubot_later_ready">Ready</string>
+    <string name="utubot_settings_search">Search settings</string>
+    <string name="utubot_settings_search_title">Search settings</string>
+    <string name="utubot_settings_search_results">Results</string>
+    <string name="utubot_settings_search_no_results">No setting matches</string>
+    <string name="utubot_settings_search_not_ready">Settings are still loading, try again</string>
 </resources>
