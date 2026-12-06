@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.modern.playback;
 
 import android.content.Context;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.text.method.SingleLineTransformationMethod;
@@ -49,6 +50,7 @@ import java.util.List;
  */
 public class ModernPlaybackFragment extends PlaybackFragment {
     private static final long FOCUS_PLAY_ON_SHOW_MS = 1_000;
+    private static final int BASE_DIM_COLOR = 0x4D000000;
     private final ViewTreeObserver.OnGlobalLayoutListener mStyleProgress = this::styleOverlay;
     private final OnChildViewHolderSelectedListener mRowSelected = new OnChildViewHolderSelectedListener() {
         @Override
@@ -196,8 +198,9 @@ public class ModernPlaybackFragment extends PlaybackFragment {
     }
 
     @Override
-    protected int getControlsBackgroundResId() {
-        return ModernColorScheme.drawable(requireContext(), R.attr.modernPlayerScrimControls, R.drawable.modern_player_scrim_controls);
+    protected Drawable getControlsBackgroundDrawable() {
+        return new ModernPlayerScrim(BASE_DIM_COLOR, ModernColorScheme.playerScrim(requireContext()),
+                getResources().getDimensionPixelSize(R.dimen.modern_player_scrim_top), ModernPlayerScrim.isHdr(getPlayingVideoFormat()));
     }
 
     @Override
