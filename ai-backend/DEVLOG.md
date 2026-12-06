@@ -1,3 +1,21 @@
+## 2026-12-06 (UTB-1028 checkpoint A1: tool-calling probe per gateway alias)
+
+- New `scripts/probe_tools.py` (opt-in, not in CI): for each alias (`--alias`, else every `[llm.<task>]` model and fallback) sends three single-tool requests (`get_time`) and one two-call request. Prints a Markdown table: tool_calls yes/partial/no, arguments valid JSON, parallel calls, p50 latency of the three calls, and the HTTP or transport error class (never a URL or key). Providers and key env vars come from the config; the key is never printed.
+- Tests: `tests/test_probe_tools.py` (13) on an `httpx.MockTransport`: good alias, plain-text alias, malformed and non-object arguments, partial use, HTTP and transport errors, key sent from env and not printed, alias collection, table shape, no-alias exit.
+- Real run against the gateway (6 Dec, key from the owner's local key file, host from a temporary config outside the tree):
+
+| alias | tool_calls | args valid JSON | parallel | p50 s | error |
+|---|---|---|---|---|---|
+| utubot | no | no | error | - | http 403 |
+| utubot-haiku | yes (3/3) | yes (3/3) | yes (2) | 0.54 | - |
+| utubot-watchdog | yes (3/3) | yes (3/3) | yes (2) | 0.52 | - |
+| fast | no | no | error | - | http 403 |
+| worker | no | no | error | - | http 403 |
+| light | no | no | error | - | http 403 |
+
+  Read: the key used for the probe reaches `utubot-haiku` and `utubot-watchdog`, both with native tool calls and parallel calls. `utubot` and the local-style aliases answer 403 to this key, so they could not be probed; the agent alias decision needs a key that is allowed `utubot` (open point for the owner).
+- No wire change: `ai/CONTRACT.md` untouched (the script is not served).
+
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, the server episode list cache)
 
 - Tables `film_episodes(title_id,season,episode,name,released_ms)` and `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`, added in `db.py` by `CREATE TABLE IF NOT EXISTS` (no migration of rows, nothing rewritten; rollback needs no database step).
