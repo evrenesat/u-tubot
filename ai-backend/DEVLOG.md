@@ -1,3 +1,9 @@
+## 2026-12-06 (UTB-1021: review fixes on the spoilers, short spoilers and the fallback)
+
+- `spoiler_leaks`: a spoiler shorter than 5 words counts whole (1 to 2 words) or by its 3-word runs (3 to 4 words), so "Snape kills Dumbledore." repeated in spoken or a text block is caught. Longer spoilers keep the 5-word runs.
+- `fallback_answer`: drops every text block that shows a spoiler phrase, and takes the spoken line only when it is safe; with nothing safe left it returns the plain note.
+- Tests: `tests/test_research_spoiler.py` (short-spoiler cases, two leaky replies end to end and in `fallback_answer`). Research tests 169 passed; full backend 3231 passed; node 166 passed; ruff check and format clean.
+
 ## 2026-12-06 (UTB-1014: answers keep spoilers past the viewer's position in a hidden block)
 
 - Prompt: `SPOILER_RULE` (next to the screen rule) says the position is the present for a film or series; later events are spoilers and go only in `{"type":"spoiler","warning","markdown"}`. An ambiguous subject ("that device") is named in one line.

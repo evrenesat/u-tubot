@@ -729,27 +729,35 @@ def validate_answer(
     return answer, []
 
 
-def _words_ngrams(text: str, size: int = SPOILER_NGRAM) -> set[tuple[str, ...]]:
+def _spoiler_phrases(text: str) -> list[str]:
+    """Word runs of a spoiler that must not show elsewhere: 5-word runs for a long text; for a shorter one the whole
+    text and its 3-word runs (3 to 4 words), or the whole text (1 to 2 words)."""
     words = re.findall(r"\w+", text.casefold())
-    return {tuple(words[i : i + size]) for i in range(len(words) - size + 1)}
+    n = len(words)
+    sizes = {SPOILER_NGRAM} if n >= SPOILER_NGRAM else {min(3, n), n}
+    return [" ".join(words[i : i + size]) for size in sizes if size for i in range(n - size + 1)]
+
+
+def _shows(phrases: set[str], text: str) -> bool:
+    words = " ".join(re.findall(r"\w+", text.casefold()))
+    return any(f" {phrase} " in f" {words} " for phrase in phrases)
 
 
 def spoiler_leaks(answer: dict[str, Any], document: dict[str, Any] | None) -> list[str]:
     """Problems when words of a spoiler block show outside it: in the spoken line, any other block, the article or a
-    spoiler warning. Only word runs of `SPOILER_NGRAM` words count, so a short common phrase does not trip it."""
+    spoiler warning. A long spoiler counts by its `SPOILER_NGRAM`-word runs, so a short common phrase does not trip
+    it; a short spoiler counts whole."""
     hidden = [b["markdown"] for b in answer["blocks"] if b["type"] == SPOILER_TYPE]
     if not hidden:
         return []
-    secret: set[tuple[str, ...]] = set()
-    for text in hidden:
-        secret |= _words_ngrams(text)
+    secret = {phrase for text in hidden for phrase in _spoiler_phrases(text)}
     public = [answer["spoken"], (document or {}).get("markdown") or ""]
     for block in answer["blocks"]:
         if block["type"] == SPOILER_TYPE:
             public.append(block["warning"])
         elif block["type"] != "links":
             public.append(" ".join(str(v) for v in block.values()))
-    if any(secret & _words_ngrams(text) for text in public):
+    if any(_shows(secret, text) for text in public):
         return [
             "a spoiler's words must stay only in its spoiler block: not in spoken, text, document, card, quote,"
             " or the warning"
@@ -1037,17 +1045,24 @@ def fallback_answer(
     except ValueError:
         doc = None
     if isinstance(doc, dict):
-        blocks = doc.get("blocks")
-        pieces = (
-            [
-                b.get("markdown") or b.get("text")
-                for b in blocks
-                if isinstance(b, dict) and b.get("type") != SPOILER_TYPE
-            ]
-            if isinstance(blocks, list)
-            else []
-        )
-        text = "\n\n".join(p for p in pieces if isinstance(p, str)) or str(doc.get("spoken") or "")
+        blocks = doc.get("blocks") if isinstance(doc.get("blocks"), list) else []
+        hidden = {
+            phrase
+            for b in blocks
+            if isinstance(b, dict)
+            and b.get("type") == SPOILER_TYPE
+            and isinstance(b.get("markdown"), str)
+            for phrase in _spoiler_phrases(b["markdown"])
+        }
+        pieces = [
+            b.get("markdown") or b.get("text")
+            for b in blocks
+            if isinstance(b, dict) and b.get("type") != SPOILER_TYPE
+        ]
+        safe = [p for p in pieces if isinstance(p, str) and not _shows(hidden, p)]
+        if not safe and isinstance(doc.get("spoken"), str) and not _shows(hidden, doc["spoken"]):
+            safe = [doc["spoken"]]
+        text = "\n\n".join(safe)
     text = re.sub(r"<[^>]+>", "", text).strip() or FALLBACK_NOTE
     blocks: list[dict[str, Any]] = [{"type": "text", "markdown": text[: cfg.text_max_chars]}]
     if found.sources:

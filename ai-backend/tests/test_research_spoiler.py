@@ -115,6 +115,78 @@ def test_a_short_common_phrase_in_a_spoiler_is_not_a_leak():
     assert spoiler_leaks(answer, {"markdown": "The lamp is lit at dusk, as always."}) == []
 
 
+@pytest.mark.parametrize(
+    "spoiler, leaked",
+    [
+        ("Snape kills Dumbledore.", "Snape kills Dumbledore."),
+        ("Snape kills Dumbledore.", "Yes, Snape kills Dumbledore in the end."),
+        ("Snape kills Dumbledore.", "Snape kills Dumbledore [1]."),
+        ("Snape kills Dumbledore.", "Dumbledore dies: snape kills dumbledore."),
+        ("Snape is Dumbledore's killer", "Remember: Snape is Dumbledore's killer."),
+        ("Dumbledore dies", "Remember that Dumbledore dies."),
+    ],
+)
+def test_a_short_spoiler_repeated_outside_its_block_is_a_leak(spoiler, leaked):
+    answer = {
+        "spoken": "A short answer.",
+        "blocks": [
+            {"type": "text", "markdown": leaked},
+            {"type": "spoiler", "warning": "A reveal", "markdown": spoiler},
+        ],
+    }
+    assert spoiler_leaks(answer, None) != []
+    spoken_leak = {
+        "spoken": leaked,
+        "blocks": [{"type": "spoiler", "warning": "A reveal", "markdown": spoiler}],
+    }
+    assert spoiler_leaks(spoken_leak, None) != []
+
+
+def test_a_short_spoiler_is_not_a_leak_when_its_words_are_not_all_there():
+    answer = {
+        "spoken": "Snape teaches potions.",
+        "blocks": [
+            {"type": "text", "markdown": "Snape teaches potions [1]."},
+            {"type": "spoiler", "warning": "A reveal", "markdown": "Snape kills Dumbledore."},
+        ],
+    }
+    assert spoiler_leaks(answer, {"markdown": "Dumbledore runs the school."}) == []
+
+
+def test_two_leaky_replies_leave_no_leak_in_blocks_or_spoken():
+    leaky = json.dumps(
+        {
+            "spoken": f"Careful, {SECRET}.",
+            "blocks": [
+                {"type": "text", "markdown": f"The keeper runs the light. {SECRET}. [1]"},
+                {"type": "text", "markdown": "The lamp is lit every night [1]."},
+                {"type": "links", "items": [{"url": PAGE_URL}]},
+                SPOILER_BLOCK,
+            ],
+        }
+    )
+    answer = fallback_answer(leaky, _found(), ResearchConfig(), "q")
+    texts = [b["markdown"] for b in answer["blocks"] if b["type"] == "text"]
+    assert all(SECRET not in t for t in texts)
+    assert SECRET not in answer["spoken"]
+    assert "lamp" in texts[0] and "keeper" not in texts[0]
+    assert spoiler_leaks(answer, document_from_blocks(answer, _found(), "q")) == []
+
+
+def test_a_fallback_with_only_leaking_text_gives_a_safe_note():
+    leaky = json.dumps(
+        {
+            "spoken": SECRET,
+            "blocks": [
+                {"type": "text", "markdown": SECRET},
+                SPOILER_BLOCK,
+            ],
+        }
+    )
+    answer = fallback_answer(leaky, _found(), ResearchConfig(), "q")
+    assert SECRET not in json.dumps(answer, ensure_ascii=False)
+
+
 def test_the_spoken_answer_is_never_read_from_a_spoiler_block():
     blocks = [
         {"type": "spoiler", "warning": WARNING, "markdown": SECRET},
@@ -163,3 +235,20 @@ async def test_a_leaking_reply_is_repaired_once(env, world):
     assert world.kinds().count("write") == 2
     assert "spoiler" in world.last_messages[-1]["content"]
     assert view["answer"]["spoken"] == GOOD["spoken"]
+
+
+async def test_two_leaking_replies_fall_back_without_the_reveal(env, world):
+    leaking = {
+        "spoken": f"Careful, {SECRET}.",
+        "blocks": [
+            {"type": "text", "markdown": f"The keeper runs the light. {SECRET} [1]."},
+            {"type": "links", "items": [{"url": PAGE_URL}]},
+            SPOILER_BLOCK,
+        ],
+        "document": GOOD["document"],
+    }
+    world.replies = [json.dumps(leaking), json.dumps(leaking)]
+    view = await finished(env, (await ask(env, "quick: q"))["id"])
+    assert world.kinds().count("write") == 2
+    assert SECRET not in json.dumps(view["answer"], ensure_ascii=False)
+    assert SECRET not in view["answer"]["spoken"]
