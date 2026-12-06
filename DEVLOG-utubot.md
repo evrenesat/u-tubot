@@ -1,3 +1,32 @@
+## 2026-12-06 (UTB-951: in place fix of PR 559, review round 6, stale notification and one page stop)
+
+- Every voice notification goes through `VoiceNotifier` (a lock and a foreground flag): `begin` starts the foreground and sets the flag under the lock, `shutdown` clears it and removes the foreground under the same lock, so a late mic-state post cannot re-post after the removal. `VoiceNotifierTest` covers a post after shutdown.
+- `VoiceLoop.tap()` in Idle or Listening stops the page playback when it still plays (`speaker.stop()`, `onStopPlayback()`) and then begins the prompt, so a pause that arrives before the tap gets one page stop and one message (`aTapAfterAPauseStopsThePagePlaybackOnceAndSaysSoOnce`).
+- Contract and wording: the refused tap leaves Idle only after the page confirms; the waiting-tap rule excludes the silent pause; the retry text says "the delay", not the countdown; the `ServiceIdleTest` assertion says a delivered tap does not settle while the pause is held.
+- Phone unit tests: 401 tests, 0 failures. Not run on a device (no adb); the stale notification was seen only under Robolectric in review.
+
+## 2026-12-06 (UTB-944: in place fix of PR 559, review round 5, tap while the page plays with a pause held)
+
+- `stopAndPrompt` refuses at once when a pause is held (`paused || isPaused()`), so a tap that reaches Speaking before the pause is set no longer waits for the page and drops its message; the page is still stopped once.
+- Tests: `ServiceIdleTest` covers a held page pause with a page playing (one page stop, one message, then Shutdown) and a delivered tap that does not settle while a pause is held (Shutdown when the pause ends); the duplicate `VoiceIdleTest` case is removed.
+- Contract: the silent retry text is set once per release (no countdown); a pause during a tap's 1.5 s wait drops it and, with the wake word off, shuts the service down with no message.
+- Not run on a device; the Robolectric service test is not added (no Robolectric in the phone module).
+
+## 2026-12-05 (UTB-934: in-place fix of PR 559 after review round 3, refused tap shutdown and contract text)
+
+- A tap that started the service and is refused now shuts it down with the wake word off: `idleAction` takes `tapPending` (the tap holds the decision off until the loop answered it), `VoiceLoop` reports the refusal through `onRefused`, and `ServiceIdle` settles after the message is set. A tap accepted in Speaking is never settled.
+- The pause watch moved into `ServiceIdle` (`attach`, `watchPauses`): a pause already held when the watch starts counts as a change (`ServiceIdleTest`, both orders).
+- Tests: `VoiceIdleTest` (tap pending cases; the duplicate test removed), `ServiceIdleTest` (6). Phone voice suite: 277 tests, 0 failures.
+- Contract: the shutdown rule, the countdown (page) and the fixed notification text are stated as the code does them. Round 2's "Recording did not start" notice is on the page only while the status is silent.
+- Not verified on a device (no adb). The wiring of `idle.attach(::session)` in `VoiceService` is a one-line call that no unit test runs.
+
+## 2026-12-05 (UTB-927: in place fix of PR 559, review round 2)
+
+- Shutdown rule is a plain function (`idleAction`, `VoiceIdle.kt`): with the wake word off a pause that drops a recording shuts the service down when it ends, not only at the capture's end; a silent microphone keeps it up for its retry. `stopWhenIdle` and `reopenWhenIdle` are honoured under pauses too.
+- A refused tap during playback leaves the loop Idle, so `resume()` scores the wake word again.
+- Errors carry an id (`VoiceError`); the page dismisses by id, so a repeated message shows again.
+- The notification reads "Microphone in use by another app" from the silent state (the countdown stays on the page).
+- `SilenceWatch` resets the run of signal on a gap too.
 ## 2026-12-06 (UTB-977: YouTube Home rows showing the same videos from the cache)
 
 - Cause: `UtubotBrowseCache.findOldId` matched a new row to a cached row by title alone. Untitled rows (empty title, or the section title they inherit) all took the id of the first cached row with that title, so they shared one adapter and showed the same videos. The `usedCachedIds` guard then hid the other cached rows.
@@ -83,6 +112,28 @@
 - Tests: `UpdateFeedTest`, `UpdatePolicyTest`, `UpdateDownloaderTest` (18). Full phone suite 195 tests, 0 failures. Backend: `test_app_phone_feed.py` (6).
 - Not verified on a device: the real install of a newer build, the unattended install path and the install permission page.
 - Parity: not applicable (phone only).
+
+## 2026-12-05 (phone: review fixes for the microphone coexistence, UTB-891)
+
+- A tap while the microphone is given up never records: `VoiceLoop.beginPrompt` refuses (loop pause flag or `VoiceHub.paused`) and reports "Microphone <status>. Recording did not start." through `onError`. Test per pause kind in `VoiceLoopTest`.
+- A silenced microphone shows "Microphone in use by another app. Retrying in <n> s." on the page (the notification shows the fixed silent text), and the service stays up with the wake word off.
+- `micStatusOf`: the owner's pause wins over a silence, so a pause made while silent shows after the retry clears it. `VoiceHub` drops the courtesy (call, screen-off) release when the setting is off.
+- The main page status line always shows, "off" included.
+- `SilenceWatch` uses plain longs with NOT_SET, no boxing; the back-off restarts only after 5 s of sustained signal. `HotPathAllocationTest` covers the frame path (0 bytes per frame).
+- Lint: the microphone foreground type is used from API 30 (`foregroundMicrophone`, `@RequiresApi(R)`), so `InlinedApi` is gone.
+- `PhoneFlowTest` failed once under full-suite load and passed alone twice; not touched by this change.
+
+## 2026-12-05 (phone: the microphone coexists with other apps, UTB-867)
+
+- Release for other apps is on by default (`mic_release_off` stored only when the owner turns it off). The Settings line explains it.
+- `SilenceWatch`: 3 s of exact zeros on a live capture is another app's priority. The capture is released, shown as "silent (another app has priority)", and retried after 10 s, 20 s, 40 s, 60 s at most. Signal on a retry is `mic retry ok`.
+- Status word (`MicStatus`, `micStatusOf`): off, listening, released for another app, released (paused by you), silent. Shown on the main page overlay, in Settings and in the notification; logged as `mic state a->b reason=...`.
+- Courtesy release in a call (`AudioManager` mode IN_CALL or IN_COMMUNICATION), or screen off with the wake word off (`releaseForCourtesy`, polled every second).
+- "Pause listening for 10 minutes" from the notification and Settings (`PAUSE_REASON_USER`, resumes by itself).
+- `VoiceHub.micLog` routes the status lines to the voice log; the service sets it, so the tests stay free of Android logging.
+- Lint: `startForeground` with the API 29 overload is guarded by SDK version (the call was already there; lint failed on it).
+- Tests: `SilenceWatchTest` (fake clock), `MicStatusTest`, `CourtesyTest`, `MicPauseTest` (user pause, silent state, service stop), `VoiceSettingsStoreTest` (default on, an off survives a save).
+- Not verified on a device (the coordinator tests the XCover7).
 
 ## 2026-12-05 (phone: the injected file starts on a signal, the microphone is restored, no false passes, UTB-810)
 

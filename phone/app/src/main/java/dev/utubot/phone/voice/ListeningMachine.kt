@@ -24,6 +24,7 @@ class ListeningMachine(
     private val open: (reason: String, generation: Int) -> Unit,
     private val close: () -> Unit,
     private val log: (String) -> Unit = { Log.i(LOG_TAG, it) },
+    private val onState: (ListenState, String) -> Unit = { _, _ -> },
 ) {
     private val lock = Any()
     @Volatile private var state = ListenState.Stopped
@@ -83,5 +84,6 @@ class ListeningMachine(
     private fun move(next: ListenState, reason: String) {
         log("listen: ${state.name} -> ${next.name} ($reason)")
         state = next
+        onState(next, reason)
     }
 }

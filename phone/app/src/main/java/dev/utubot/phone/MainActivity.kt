@@ -225,7 +225,6 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                 pairing = pairing!!,
                 voice = voice,
                 voiceError = voiceError,
-                wakeConfigured = voiceSettings.wakeWordConfigured,
                 spokenDetail = voiceSettings.spokenDetail,
                 themeMode = voiceSettings.themeMode,
                 onTranscript = { showSettings = false },
