@@ -1185,6 +1185,25 @@ reads `features.voice`.
 - Clients: the TV app is the screen and, later, a controller; this checkpoint adds no TV code (it ignores the new keys). The
   extension's row is `voice-control` in the plan's parity matrix.
 
+**What is stored, where it is processed and how voice is turned off** (checkpoint 11, plan section 2.13). Stored: the command
+records only — the heard text, the tool, its arguments, the outcome, the timing marks and the timestamps, per device. No audio
+is stored anywhere: `POST /v1/speech` answers and forgets, the live server holds an utterance in memory until the engine
+answered, writes no file and logs no audio (its statistics carry marks, not sound). Retention is the user's (`retention_days`,
+default `[voice] retention_days` = 30, 0 keeps nothing): a job started with the app (`[voice] prune_interval_s`, a day by
+default) walks every user's history and drops the expired rows; lowering the retention or choosing 0 deletes at once, and a
+record filed by a user who keeps nothing is gone before the request answers. Processed: the gateway's own engines — the TV's
+"Describe by voice…" and the phone app post their recording to `POST /v1/speech` (`[speech] alias`); the cloud alias never
+receives audio. The platform recogniser (Google's) is a per-device choice of voice control, off by default and labelled as
+Google's; it belongs to the checkpoint that delivers the TV microphone (checkpoint 9, #185), and the "Record for evaluation"
+switch of the plan belongs to the checkpoint that delivers the recording flow (checkpoint 4, #182) — until then neither
+exists and nothing records audio for evaluation. The listening indicator: the phone app shows it in the app and in its
+microphone foreground notification; the TV's mic symbol belongs to checkpoint 3 (#183). Voice is turned off three ways, each
+reaching the live server within its 60 s identity-cache window: per device (the Devices page switch, or
+`PUT /v1/me/devices/{id}/voice`), for every device at once (`PUT /v1/me/voice {"all_off":true}`, after which switching one
+on asks for consent again), and for the whole server (`[voice] enabled = false`: every voice route answers 404 and
+`/setup.json` has no `realtime_url`). The live server closes a switched-off device's sockets, ends its open utterance at
+once (the user's other devices are told `heard failed`, so no indicator stays on) and refuses its next `hello`.
+
 ## Playback control (addendum, 2026-12-03, UTB-765)
 
 Plan: `ai/PLAYBACK_CONTROL_PLAN.md` (checkpoint 3: the dry run and the boundaries). Everything here is behind `[voice] enabled`
@@ -1314,9 +1333,10 @@ Frames are JSON text, every one has `"t"`; unknown types and fields are ignored.
 - `ping`/`pong`: either side sends `{"t":"ping","ts"}` and the other answers `{"t":"pong","ts"(echoed),"server_ms"}`; a device answers the server's
   ping (every 20 s) with `{"t":"pong","ts":<its clock ms>}`, from which the server keeps the clock offset. A socket silent for 45 s is dropped
   (`idle_timeout`).
-- A device whose token is revoked, or whose voice switch is turned off, is closed within the cache window (`revoked`, `voice_off`). The server
-  shutting down closes with `shutdown`; clients reconnect with backoff (1 s to 30 s, jitter). A backend that cannot be reached does not
-  close sockets: the last good answer stays in use.
+- A device whose token is revoked, or whose voice switch is turned off, is closed within the cache window (`revoked`, `voice_off`);
+  the close removes the device at once: its open utterance ends (the user's other devices are told `heard failed`) and no audio
+  frame of it is accepted afterwards. The server shutting down closes with `shutdown`; clients reconnect with backoff (1 s to 30 s,
+  jitter). A backend that cannot be reached does not close sockets: the last good answer stays in use.
 - After a command ends the server files one record with `POST /v1/voice/commands` using the speaker's own token (outcome mapped to the
   route's vocabulary, `marks` of `server_ms`, `push_ack_ms`, `act_ms`, `total_ms`, `queue_ms`). Best effort: filing goes through a bounded queue and a record is dropped when it is full, a failure is logged only. The `queue`/`server` hops stop when the frame is queued for the socket's writer, not when it is written.
 - Clients: the TV app is the screen (checkpoint 3), the phone page, the phone app and later the extension are controllers. Server only in this
@@ -1538,7 +1558,12 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
 - `GET /v1/updates` -> `{"channel":{"published":true,"version_name","version_code","changelog","files":{"arm64-v8a":{"file","size"}},
   "published_at"},"github":{"configured":true,"repo","checked_at","latest":{"tag","version","published_at","url"}|"error":"..."},
   "behind":true,"last_sync":{"checked_at","status","version_name","error"}|null,"update_url"}`. `last_sync` is the last real
-  `utubot app sync-github` run. `POST /v1/updates/refresh` asks GitHub again (cached otherwise for 10 minutes).
+  `utubot app sync-release` run (`sync-github` is its alias). `POST /v1/updates/refresh` asks GitHub again (cached otherwise for 10 minutes).
+  The sync reads the forge chosen by `[app] forge` / `UTUBOT_FORGE` (`github` default, or `forgejo` with `forgejo_url`); this status
+  route still reads GitHub only, and no wire field changes with the forge. GitHub calls carry only `[app] github_token_env`
+  (never `UTUBOT_FORGE_TOKEN`); a Forgejo token goes only to the Forgejo scheme, host and port. GitHub check runs are read 100 per page across every page, so a failed run past the first 30 is seen. Forge code: `src/utubot/forge.py`.
+  CLI: `utubot app ci-state --sha <sha> [--repo OWNER/NAME] [--forge github|forgejo]` prints `success|pending|failure` and exits
+  `0|2|1` (unreachable forge `75`, configuration error `1`) for the deploy script.
 
 - `GET /v1/changelog?kind=app|backend&limit=50` (any signed-in user; `kind` defaults to `backend`) -> `{"kind","current":"<backend version>"|null,
   "entries":[{"kind","version","at":<epoch s>,"commit":"<sha>"|"","changes":[{"group":"features|fixes|other","text","pr":<number>|null}]}]}`,
@@ -1653,6 +1678,16 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
     `-protocol_whitelist http,tcp -format_whitelist mov,matroska,mpegts,avi`, so it can open nothing but the proxy. The JPEG is capped at
     `[screens] frame_max_bytes` (8 MiB). The frame is cached per film (its `film.id`, or the address when the id is missing, so a
     re-signed address of the same film shares it) and 5 s bucket. One frame is given up after `frame_total_timeout_s` (180 s).
+    Subtitle sync (checkpoint 3, `subsync_audio.py`): `FilmSeekProxy(max_bytes=...)` caps the film bytes one proxy may pass on; the
+    default is none (frames unchanged). When the cap is spent the proxy stops the read and records `reason` `budget`; a client
+    disconnect (ffmpeg dropping a seek) is never an origin failure and never sets a reason. `plan_windows` gives the sample windows of
+    a film (4 at 10/35/60/85 % under an hour, 6 at 8/24/40/56/72/88 % from an hour; 90 s shrunk by the 2 GiB budget to 40..90 s);
+    `extract_window` cuts one into a 16 kHz mono WAV (centre channel for 6+ channels, else downmix; `aresample=first_pts=0` on both
+    chains so a late-starting audio stream starts at the window's zero). The WAV's frames are counted: fewer than 90 % of the planned
+    length raises `AudioWindowTruncated` (`reason` `budget` when the byte cap was spent, else `short`; `seconds` is what arrived);
+    an empty window is truncated with 0 seconds. Other failures raise `AudioWindowError`.
+    `extract_window` deletes the target before ffmpeg runs, so a WAV left by an earlier cut is never returned as success. The
+    spent cap is recorded before the chunk that uses it is written, so a client that drops on that chunk still gets `budget`.
     Every request the proxy makes to the film host carries browser headers (`User-Agent` as the research fetches, `Accept: */*`,
     `Accept-Language`) and the `Range` ffmpeg asked for; the TV's own headers and no cookie are never forwarded (`browser_headers.py`).
     When the origin's answer is not the expected one, the grab records one reason code on the frame error (`FrameUnavailable.reason`),
@@ -2033,7 +2068,7 @@ secret store as `films_stremio_auth`, server-side only, never delivered to a TV 
 
 ### Films progress conflicts (addendum, 2026-12-05, UTB-831 part A)
 
-A conflict is two independent changes of the same title since the last state both sides knew. Sequential progress (a TV resumed from another's position and went on) is no conflict. Server side only in part A: the Stremio pull rule is part B (`stremio_sync.py` is untouched here).
+A conflict is two independent changes of the same title since the last state both sides knew. Sequential progress (a TV resumed from another's position and went on) is no conflict. Part A is the server rule for the TV and web writes. Part B is the Stremio pull rule (below).
 
 - Rule (`film_progress.classify_write`, one pure function): a write conflicts when ALL hold: it carries `base_updated_ms` > 0 (the `updated_ms` of the row the writer started from; 0 or missing means no base known, then the old rule applies), the stored row's `updated_ms` > that base, both positions >= 30 000 ms, they differ by >= 60 000 ms, neither is a removal, and they are not both watched (>= 0.9 duration). Otherwise the old rule applies (newest `updated_ms` wins, equal time keeps the larger position).
 - Setting `film_prefs.progress_conflict` (default `ask`; column added to `film_prefs`): `ask` parks the conflict, `furthest` resolves at once to the larger position, `newest` is the old rule and never asks. `GET /v1/films/prefs/progress` -> `{"progress_conflict"}`; `PUT` with `{"progress_conflict"}` -> the same, any other value `400 {"error"}`.
@@ -2043,6 +2078,19 @@ A conflict is two independent changes of the same title since the last state bot
 - `POST /v1/films/progress/conflicts/{id}/resolve` `{"choice":"furthest"|"mine"|"theirs"}` -> `{"ok","seq","item"}`. The choice is written as a NEW row (`updated_ms` = server now, device `resolved`, seq bump) and the conflict is marked resolved (`resolved_ms`, `resolution`). `furthest` takes the largest position of mine, theirs and the current row. `mine`/`theirs` never overwrite a row written after the parking: a row is written after the parking when its `seq` differs from the `seq` of `theirs` (the parked snapshot; decided by sequence, never by the TV clock dates). Such a row stays and only the conflict closes (`resolution` `kept`). The resolved row is dated `max(server now, stored updated_ms + 1)`, so a replayed older write stays ignored. Resolving an already resolved conflict is a 200 no-op returning the stored row. Unknown id, or another user's: `404`. A bad choice: `400`.
 - A newer normal write after the parking does not delete the conflict; it stays in the list until resolved.
 - Clients: the TV (`stutubot`) shows the dialog; the browser extension has no films section (Not applicable). Until the TV lands, nothing reads these routes.
+- Stremio pull (part B, `stremio_sync.py`): a Stremio position is a conflict when all hold: a base row exists for its playable id, Stremio's `lastWatched` or `timeOffset` changed since the base, the server row's `updated_ms` changed since the base, the rule of `classify_write` holds (both >= 30 s, gap >= 60 s, no removal, not both watched). The base is `film_progress_stremio_base(user, id, stremio_last_watched, stremio_offset_ms, server_updated_ms, seen_ms)`, primary key `(user, id)`, written at the end of each successful sync for the ids it saw (a parked id keeps its old base); a Stremio error restores the base it had. `ask` parks the Stremio position as `mine` (device `Stremio`) with the server row as `theirs` and leaves both sides untouched; `furthest` stores the larger position on the server (`updated_ms` = now, the winner's device) and pushes it to Stremio through the normal push even if the server row is dated within the tolerance; `newest` is the old rule. No base (first sync) is the old rule.
+- A resolve moves the base to the row as it now stands (and, for a parked Stremio position, to the Stremio side as parked), so the next sync pushes the choice to Stremio and does not park the same divergence again.
+- A position parked by a Stremio pull is never pushed in the same sync, and its base is kept. A failed sync (Stremio error) restores only the base rows of the titles its failed put carried, and only those that are still its own write (`seen_ms` is the sync's start and the content is what it wrote); a playable id the pull also stored (a Stremio move that landed before the failed put; the pulled set and the rollback key by playable id, a film or one episode, never by title) gets Stremio's fetched copy and the pulled server row as its base, since the push did not land. A stored row counts as pulled when its `seq` changed, its device is `Stremio` and its `position_ms` equals Stremio's position, so a furthest conflict that Stremio wins (stamped with the current time) counts too, while a server win that keeps the row labelled `Stremio` at the server's own position does not (its base keeps the copy from before). Any other title's base is left as it stands, and a resolve made while the sync waited (during the Stremio fetch or the failing put) is always kept. The base is read after the Stremio fetch, so a resolve made during the fetch is part of the snapshot; a successful push then leaves the base equal to Stremio. A failed library fetch writes nothing and does not restore.
+- Clients: the TV (`stutubot`) shows the dialog; the browser extension has no films section (Not applicable).
+- TV half (UTB-845, 2026-12-05). The reply shapes above are the truth: `resolve` answers `{"ok","seq","item"}` and the TV reads the row from `item` (`UtubotClient.resolveProgressConflict`). The rule is `GET`/`PUT /v1/films/prefs/progress` (`UtubotClient.progressConflictMode` / `setProgressConflictMode`): each sync round reads it into `films_progress_conflict` (device copy; a failed read keeps it), and saving it in the films settings sends it. `films_progress_conflict` is device-only in the schema lists (its own route, not the settings sync).
+  - Base: a title's base is the `updatedAt` of the last server copy the TV received (`merge`) or sent (`parkConflicts`). It only moves forward; a local write or a playback start never replaces it. A write carries it as `base_updated_ms` (0 when none).
+  - Dialog "Different progress for <title>": Furthest (focused), This TV, Other. Only Furthest asks again with "Remember my choice" (it sets the rule to `furthest`); This TV and Other answer at once and never change the rule (`UtubotProgressConflicts.rememberedRule`). Back snoozes that conflict until the films browse opens or the app starts (`UtubotProgressConflictDialog.wake`). A single resolve runs at a time on its own subscription and the dialog is not shown while it runs.
+  - When it shows: on the films browse open, after a sync round (in front, not in the player), and on resume outside the player. Never during playback.
+  - Resume (UTB-865): a conflicted title resumes from the furthest of the local entry and both parked sides (`UtubotFilmPlay.resumeFrom`). A write of this TV that passes the parked pair (`UtubotProgressConflicts.passes`: watched, or at or beyond both positions while neither parked side is watched) makes the TV ask the server to resolve `furthest` (`UtubotFilmProgressSync.passedConflicts`), even when the server parks that write again, so the conflict does not stay open and the other TVs get the position. Every resolve (the automatic one and the dialog's answer) sets the id's base from the reply's `updated_ms` (the server's clock; no TV-clock comparison). The reply row replaces the local row only when the local row is not queued and not further than the reply (`UtubotFilmsProgress.takeResolved`); a queued local row (a removal, or a position that is further, by `UtubotProgressConflicts.furthest`) is kept queued and the conflict closes. A kept row that is not newer than the reply is re-dated to `reply.updated_ms + 1` (device cleared), so the server accepts it as newer than the resolved row and the next pull's `merge()` does not overwrite it. Only the base moves to the reply's time. A row changed after the request was sent (the snapshot compare) is never replaced.
+  - Round order (`UtubotFilmProgressSync.round`): the rows and removals queued before the round are sent first; the automatic path compares each passed row against the snapshot taken when its batch was built; the resolves that failed on the network in an earlier round (`resolve_due`, read at the start of the round) are retried after the writes, removals, the pull and the conflict list. A refused batch leaves the base unchanged.
+  - Server (`film_progress.py`, UTB-926): `furthest` ranks a watched mark first, then the larger position, the same as the TV (`_furthest_key`).
+  - A watched mark wins over positions in `furthest`, on the TV (`UtubotProgressConflicts.furthest`) and on the server (`film_progress._furthest_key`): a finished title is stored as 1 of 1 and must not lose to a parked position.
+  - The dialog gate is one choke point: `UtubotProgressConflictDialog.showNext` checks foreground and the player flag itself (`mayShow`). The films browse sync callback is ignored once the browse view paused.
 
 ### Devices, prompts, videos
 

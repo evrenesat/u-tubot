@@ -46,8 +46,11 @@ utubot user pair NAME               one-time 6-digit code (15 minutes) for a TV
 utubot user devices [NAME]          list paired devices (id, user, name)
 utubot user revoke DEVICE_ID        revoke one device token
 utubot app publish APK... --version-name V --version-code N [--changelog TEXT] [--abi ABI]
-utubot app sync-github [--repo OWNER/NAME] [--prerelease] [--dry-run]
-                                    publish the newest GitHub Release of the app (see Updates)
+utubot app sync-release [--repo OWNER/NAME] [--forge github|forgejo] [--prerelease] [--dry-run]
+                                    publish the newest release of the app from GitHub or Forgejo (see Updates)
+utubot app sync-github ...          alias of sync-release --forge github (the CD script's name)
+utubot app ci-state --sha SHA [--repo OWNER/NAME] [--forge github|forgejo]
+                                    print a commit's CI state: success, pending or failure (exit 0, 2, 1)
 utubot prompts validate FILE        check a prompt set file
 ```
 
@@ -148,7 +151,7 @@ inputs, see [captions.md](captions.md). Also `asr_unhealthy_s` (`300`), `asr_fai
 the app applies on import (`assess`, `mark_only`, `answer_in_menu`, `summary_panel`, `auto_captions`).
 
 **`[app]`**: `downloader_codes = { arm64-v8a = "12345", armeabi-v7a = "67890" }` shown on the landing page when non-empty.
-Updates from GitHub ([Updates](#updates)): `github_repo`, `signing_cert_sha256`, `apksigner_path`, `github_token_env`,
+Updates from GitHub ([Updates](#updates)): `forge` (`github` or `forgejo`), `forgejo_url`, `github_repo`, `signing_cert_sha256`, `apksigner_path`, `github_token_env`,
 `keep_versions`, `apksigner_timeout_s`, `sync_timeout_s`, `sync_releases_per_page`, `sync_max_apk_bytes`; for the web UI's update
 page `release_check_ttl_s` (600), `release_check_error_ttl_s` (60), `release_check_min_interval_s` (30).
 
@@ -778,11 +781,12 @@ that switch or reverting the revision: the three new tables (`device_voice`, `us
 and nothing reads them while voice is off, so no database step is needed either way.
 
 - Config: `[voice] enabled`, `realtime_path` (`/rt`; `/setup.json` gets `realtime_url` = `public_base_url` + this), `retention_days`
-  (30), `max_text_chars`, `max_args_bytes`, `history_page_max`, `commands_per_min` (see `config.example.toml`).
+  (30), `max_text_chars`, `max_args_bytes`, `history_page_max`, `commands_per_min`, `prune_interval_s` (see `config.example.toml`).
 - A device is off until its owner switches it on in the web UI (TVs page, Voice control) after reading the consent text the server
   serves (`consent.version` must be sent back). The all-off button switches every device off and the next switch-on asks again.
 - The history is text only (what was said, the tool, its arguments, the outcome, timing marks), kept `retention_days` (the user may
-  choose 0 to keep nothing) and read and deleted on the Voice page. No audio is stored by this backend or, by design, by anything else.
+  choose 0 to keep nothing) and read and deleted on the Voice page. A job started with the app (`prune_interval_s`, a day by
+  default) walks every user's history and drops the expired rows. No audio is stored by this backend or, by design, by anything else.
 - The live server that carries audio is a later checkpoint; until it exists the switches and the history are all that does anything.
 
 ## Playback control
@@ -1016,13 +1020,19 @@ TVs poll `/app/update.json` on your server, so the update channel is whatever is
 
 ### From GitHub Releases (automatic)
 
+The same sync reads a Forgejo server's releases when `[app] forge = "forgejo"` (or `UTUBOT_FORGE=forgejo`) and `forgejo_url` is set.
+GitHub takes its token only from `[app] github_token_env`; the Forgejo token is `UTUBOT_FORGE_TOKEN` and goes only to the Forgejo
+host and port (also for asset downloads). The variables for the deploy script are in `ai-backend/deploy/README.md`, "Forge switch".
+The default stays GitHub.
+
 The project's release workflow publishes a GitHub Release for every app change merged to `main` (tag `utubot-v<major>.<minor>.<patch>`):
 signed APKs per ABI, `SHA256SUMS` and `release.json` (version, versionCode, ABIs, SHA-256 per file). One command pulls the newest
 release into your channel:
 
 ```sh
-utubot app sync-github --repo OWNER/NAME          # or set [app] github_repo and omit --repo
-utubot app sync-github --dry-run                  # say what would happen; no APK is downloaded, nothing is written
+utubot app sync-release --repo OWNER/NAME        # or set [app] github_repo and omit --repo
+utubot app sync-release --dry-run                 # say what would happen; no APK is downloaded, nothing is written
+utubot app sync-release --forge forgejo --repo OWNER/NAME   # a Forgejo server: set [app] forgejo_url or UTUBOT_FORGEJO_URL
 ```
 
 ```toml
@@ -1039,7 +1049,8 @@ What a run does:
    variable named by `github_token_env`, `UTUBOT_GITHUB_TOKEN` by default, is the preferred setup because it raises the rate limit)
    and takes the highest `utubot-vX.Y.Z` that is not a draft (prereleases only with `--prerelease`). The request carries the last
    ETag (`If-None-Match`), so an unchanged list answers `304` and does not count against the rate limit. The ETag, the last list and
-   GitHub's `X-RateLimit-Reset` are kept in `app_dir/sync-state.json`; while a reset is in the future the command exits `75`
+   GitHub's `X-RateLimit-Reset` are kept in `app_dir/sync-state.json` (GitHub at the top level; each other forge and repository under
+   `sources`, so one forge's backoff never blocks another); while a reset is in the future the command exits `75`
    without asking GitHub and prints one warning when the limit is first hit, not on every run.
    GitHub's release list can lag a freshly published release, so the sync also asks for the latest release and for the tags a few
    steps after the channel's current one (`/releases/latest`, `/releases/tags/<tag>`) and takes the newest of everything by version;

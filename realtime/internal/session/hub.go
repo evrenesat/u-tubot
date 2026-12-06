@@ -267,9 +267,12 @@ func (h *Hub) Leave(s *Session) {
 	}
 }
 
-// Kick closes a session with a code (revoked token, voice switched off).
+// Kick closes a session with a code (revoked token, voice switched off) and removes it at once:
+// its open utterance ends and the user's other devices are told, so no microphone path and no
+// audio frame is accepted after the switch-off, while the socket is still being closed.
 func (h *Hub) Kick(s *Session, code, message string) {
 	s.conn.Close(code, message)
+	h.Leave(s)
 }
 
 // CloseAll ends every connection (shutdown).

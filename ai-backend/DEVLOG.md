@@ -7,6 +7,121 @@
 - Contract: held question is an existing trigger; only the silent-microphone trigger waits for PR 559. The GET line now says a config token can read too. Web sign-in gap written as a follow-up, not changed here.
 - Not verified on a device (no adb in this task).
 
+## 2026-12-06 (UTB-959: the voice retention job is wired; checkpoint 11 of the voice plan, issue #188)
+
+- `VoiceService.prune` existed but was never called on a schedule. Added `prune_all` (every user whose
+  `voice_commands` holds rows, each by that user's own `retention_days`; 0 drops everything) and `prune_loop`
+  (the shape of `screens.prune_loop` and `research.prune_frames_loop`), started in `app.py`'s lifespan next
+  to the other two prunes and cancelled on shutdown. The interval is `[voice] prune_interval_s` (a day by
+  default, `config.example.toml` updated).
+- Tests in `tests/test_voice_api.py`: expired rows go by each user's own days (the 30-day default, a chosen 7, and a
+  0 user keeps nothing); a user who keeps nothing holds no row beyond the request that filed it, and a stray row does
+  not survive the job's walk; the loop runs `prune_all` and sleeps the configured interval.
+- Docs: the CONTRACT.md voice addendum now states what is stored, where it is processed, the three off switches and
+  which checkpoint owns the platform recogniser (9, #185) and the "Record for evaluation" switch (4, #182). The
+  recorded checks of plan section 2.13 line by line are in `realtime/DEVLOG.md`; the deployed-server pass waits for
+  the deployment (evrenesat/evreniops#250).
+
+## 2026-12-06 (UTB-943: PR 551 review round 6, fixed in place: a pulled row holds Stremio's position)
+
+- Fix (blocking review 6 of 551, finding 1): the `pulled` set counted a row whose `seq` changed and whose device is `Stremio`, even when it held the server's position after a furthest server win. A failed put then recorded the server's 20 min as synced while Stremio held 12 min, so Stremio's later 13 min overwrote 20. `_pull_progress` now also requires `position_ms == clean.position_ms`.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestRewindAfterAServerWinInAFailedPut` (the reviewer's sequence: 20 min after a pull, a TV post of 10 min re-stamped by the server, a failed put of Stremio's rewind, then 13 min is kept out) fails without the position condition; `TestIgnoredStremioRowInAFailedPut` (a row the write left untouched, same device and position) fails without the `seq` condition.
+
+## 2026-12-05 (UTB-937: PR 551 review round 4, fixed in place: pulled set and rollback by playable id)
+
+- Fix (blocking review 4 of 551, finding 1): the rollback covered every episode of a pulled series, so a failed put could mark an unsent TV episode (40 min) as synced; Stremio's later 12 min move then overwrote it in `ask` and `furthest`. `reconcile` now keys the pulled set and the rollback by playable id (film or episode), not by title.
+- Fix (finding 2): a furthest conflict that Stremio wins is stamped with the current time, so the check "stored `updated_ms` equals Stremio's" missed it and the base kept the old copy. A row now counts as pulled when its `seq` changed and it holds Stremio's position (`_pull_progress`). Without it, the failed put pushed 20 min back over a rewind to 12 min.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestPulledPlayableAfterAFailedPut` (episode 1 at 40 min, episode 2 pulled, failed put, Stremio moves episode 1 to 12 min: ask parks it and keeps 40, furthest keeps 40) and `TestFurthestWonPullInAFailedPut` (furthest stores 20, failed put of the same film, a rewind to 12 min is kept and nothing pushes 20). The three tests fail on the code before this fix.
+- Not verified against a live Stremio account.
+
+## 2026-12-05 (UTB-924: a failed put rolls back only its own titles; a pulled title gets the fetched base)
+
+- Fix (blocking review 3 of 551): a failed put restored the whole saved base, so a title only pulled (Stremio at 20 min, the server row pulled to match) went back to 5 min. The next Stremio move then parked a false conflict in `ask` and undid a rewind in `furthest`. `StremioStateSync.sync` now passes `restore` only the titles the failed put carried; a title the pull also stored gets Stremio's fetched copy and the pulled server row as its base.
+- `reconcile(..., undo=...)` replaces `wrote`: it records the rows it wrote, the titles pushed and the rollback base of the pulled titles.
+- `_save_base` docstring corrected (a resolve is part of the base because it is read after the fetch, and `save` overwrites the rows). `save` and `restore` docstrings updated.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestPulledTitleAfterAFailedPut` (a Stremio move after a failed put is no false conflict in `ask` and no undone rewind in `furthest`; a pulled title in the failed put gets the fetched base), `TestResolveDuringFailedPut` (a resolve during a failing put is kept). Probes: restoring every title fails 2 tests; dropping the rollback fails 2; dropping `if not ours` fails the resolve test.
+- Not verified against a live Stremio account.
+
+## 2026-12-05 (UTB-853 review 2: a successful put after a resolve during fetch keeps the Stremio base)
+
+- Fix (blocking review 2 of 551): a resolve made during the Stremio library fetch left the base at Stremio's old copy after a successful put, so the next `ask` sync parked a false conflict and `furthest` undid a TV rewind. `save` no longer skips a row stamped after `now_ms`; `sync` reads the base after the fetch; a library fetch error returns without `restore`.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestResolveDuringFetch` (ask: a 25 min move is pushed; furthest: a 5 min rewind is kept) and `TestFailedFetch` (no put, no base write). Probes: removing each of the three changes fails its test.
+- Not verified against a live Stremio account.
+
+## 2026-12-05 (UTB-853: a freshly parked Stremio conflict is never pushed; replaces 549)
+
+- Fix (blocking review of 549): `reconcile` adds the ids parked by this sync's pull (`_pull_progress` returns them) to `parked` before the push targets and the base are computed. A parked id is never pushed and keeps its old base. An episode parked for a series blocks the other episodes of that title from being pushed over it.
+- `StremioBase.restore(user, saved, written_ms)` keeps a base row another write changed after the sync started (its `seen_ms` is neither the saved one nor the sync's start); a resolve now stamps `seen_ms`.
+- Tests: `TestParkedNeverPushed` and `TestRestore` in `tests/test_stremio_progress_conflicts.py` (the 40 min / 20 min sequence, the series case, a resolve during a failed sync). The parked tests fail on the 549 code.
+- Not verified against a live Stremio account.
+## 2026-12-05 (UTB-933: round 6 on PR 557, in place: the server side of the kept unsent row)
+
+- No server change in this round: the TV re-dates its kept unsent row to `reply.updated_ms + 1`, which the server's `updated_ms` rule accepts as newer than the resolved row.
+- `film_progress.py` (already in the PR) keeps the watched-first `furthest` ranking; its tests pass.
+
+## 2026-12-05 (UTB-926: progress conflict retry must not overwrite unsent progress, round 5 on PR 557, in place)
+
+- Round order: the batch's writes and removals go out before the due automatic resolves are retried (`UtubotFilmProgressSync.round`). The retry compares the row as it was sent (snapshot taken when the batch is built), so a save made during the batch is kept.
+- `takeResolved` keeps an unsent local row (queued, and a removal or further than the reply by `furthest`) and only sets the base; an older reply never replaces it, whatever the dialog answer.
+- Tests (TV, `UtubotFilmProgressSyncTest`, 62 pass): a write and a watched mark between a failed resolve and its retry; a save during the batch send; the unsent row with Furthest, This TV and Other. Six of them fail on the previous code. The 30 s clock-ahead test is renamed (it said seventeen seconds).
+- Server: `film_progress.py` is changed in the PR (`furthest` watched-first ranking), not only the TV; the tests of progress and conflicts pass (132).
+
+## 2026-12-05 (UTB-905: progress conflicts round 3 on PR 557, in place; TV clock ahead)
+
+- Both TV resolve paths (automatic `dropPassedConflicts` and the dialog's `UtubotProgressConflictDialog.resolve`) set the base from the reply and take the reply row through `UtubotFilmsProgress.takeResolved`, unless the row changed after the request (snapshot compare). No TV-clock comparison: a TV clock ahead of the server no longer keeps the old row or reopens the conflict.
+- The automatic resolve's network failure is retried at the start of the next round.
+- Tests: the three clock-ahead scenarios, a round after the resolve parks nothing, the dialog's real `resolve`, a local change in flight, dialog triggers.
+- Server unchanged in this round.
+
+## 2026-12-05 (UTB-885: progress conflicts review fixes on PR 557, in place)
+
+- `furthest` (`ProgressPrefs.resolve`) picks a watched side over any position (`_furthest_key`), and the incoming side of `_furthest` the same way: a finished mark (1 of 1) is not lost to a parked position.
+- Test: `test_furthest_keeps_a_watched_mark_over_a_larger_parked_position` in `test_film_progress_resolve.py`.
+## 2026-12-05 (UTB-923: PR 554 review round 2, fixed in place)
+
+- Flaky cap test (`test_a_cap_at_a_realistic_share_of_the_read_reports_budget`): the proxy's byte count for the same window varies run to run. It now expects `budget` only when `sent` reached the cap; otherwise a full window with no reason. Strict truncation checks stay at 30 and 50 %. 90 runs of the cap test: 0 failures (before: about 14 of 90).
+- Stereo late-audio test (`test_late_starting_stereo_audio_is_aligned_to_the_window_start_at_zero`, 0.5 s late stream, window at 0): fails with `aresample` removed from the stereo chain.
+- `extract_window` deletes `target` before ffmpeg runs; a spent cap with an old WAV at the target now raises `budget` with 0 s (test fails without the unlink).
+- `FilmSeekProxy._forward` records the spent cap before writing the chunk that uses it; a client drop on that chunk still records `budget` (test with a fake writer fails without the reorder).
+- Test counts: `tests/test_subsync_audio.py` 28 (was 25 in the review), screens tests with it 84 passed, three runs in a row. Full suite 3042 passed; `node --test tests/js/*.mjs` 161 passed.
+- Not verified: live streams (owner only).
+
+## 2026-12-05 (UTB-857: checkpoint 3 review fixes: cap reason, empty and short windows, beep test, late audio)
+
+- A client disconnect (ffmpeg dropping a seek) is no origin failure: writes to the client that fail are swallowed, so a successful uncapped cut no longer ends with `origin_refused_host`; a spent cap reports `budget`, and only then.
+- `extract_window` counts the WAV frames (the 78-byte empty WAV passed the old `<= 44` check). A window under 90 % of its planned length raises `AudioWindowTruncated` (`budget` or `short`, with the seconds that arrived); an empty window is truncated with 0 s. The `proxy=` argument tells a spent cap from a failed read.
+- `aresample=first_pts=0` on the 5.1 and stereo chains: a film whose audio starts 0.5 s late gives its beeps at film time (checked: 2.5 s became 3.0 s on a 0.5 s late stream before the fix).
+- Beep test: one onset per beep (gap > 0.5 s), every planned window of a 240 s film (4 windows, 5.1 and stereo), and a negative test: a window cut 200 ms late fails the 50 ms tolerance. Byte cap tests at 30/50/70/90 % of the real read of the synthetic MKV.
+- Temporary directory: this module neither creates nor removes one; the test that wrote into a scratch directory is replaced by one that checks the WAV is written into the target directory.
+- Measured on this run (synthetic 60 s 5.1 film, one 20 s window at 50 %): caps at 30/50/70 % stopped at 2.6/6.4/12.3 s of audio (`budget`); 90 % of the read arrived as a success (315227 of 320000 frames).
+
+## 2026-12-05 (UTB-857: subtitle auto-sync checkpoint 3: window plan, audio windows, byte cap)
+
+- New `subsync_audio.py`: `plan_windows(duration_s, size_bytes, budget_bytes)` (4 windows at 10/35/60/85 % under an hour, 6 at 8/24/40/56/72/88 % from an hour, 90 s windows shrunk by the 2 GiB budget to 40..90 s) and `extract_window(url, window, channels=, target=)` (ffmpeg through the loopback proxy, `-ss` before `-i`, centre channel `pan=mono|c0=FC` for 6+ channels, plain downmix otherwise, 16 kHz mono WAV). Errors are classified (`AudioWindowError`, `from None`).
+- `FilmSeekProxy(max_bytes=None)`: opt-in byte cap. A spent cap stops the read and sets `reason` to `budget`; default none, so frame grabs are unchanged.
+- Tests: `tests/test_subsync_audio.py` (14). Synthetic MKVs from ffmpeg lavfi: 5.1 with the beep on the centre channel only, stereo, and 5.1 with a 0.5 s container audio offset; beeps found within 50 ms in each extracted window; plan table for 30 min, 2 h and 60 GB; cap and `read_range` cap; no address in an error or in `utubot` log records.
+- Not measured: bytes and seconds on a live stream (M0, owner only).
+- Not verified: `tests/test_shelf.py::test_another_users_pipeline_is_not_visible` failed once in the full run and passes alone and on main; not investigated further.
+## 2026-12-05 (UTB-928: in-place fix of PR 564 after review round 2)
+
+- Text: `config.example.toml` says `github_token_env` is GitHub only and that `UTUBOT_FORGE_TOKEN` is Forgejo's token, which GitHub never reads. The `Forge.request` docstring now states that asset requests pass `asset_headers(url)`, which carries only the Forgejo token and only to the forge's own host and port.
+- `asset_headers` compares scheme, host and port, so `http://forge.example.com:443` no longer gets the Forgejo token (test `test_forgejo_asset_token_needs_the_same_scheme`).
+- The rate-limit cleared notice names the forge in use (`Forgejo rate limit cleared`); the GitHub wording is unchanged (test `test_forgejo_rate_limit_cleared_message_names_forgejo`).
+- `ci-state` pages through GitHub check runs (`per_page=100`, up to 50 pages). A run past the first 30 that failed is seen (tests `test_github_ci_state_reads_every_check_run_page`, `test_github_ci_state_failure_on_run_31_is_seen`). Hitting the page cap reports pending.
+- Tests: `tests/test_forge.py`, `tests/test_appsync.py`, `tests/test_status_version.py`, `tests/test_setup_app.py`: 104 passed.
+- Not verified against live GitHub or Forgejo (fake transports only).
+
+## 2026-12-05 (UTB-883: forge switch for the release sync and the CI-state check, behind a flag)
+
+- New `src/utubot/forge.py`: `Forge` for GitHub (default) and Forgejo, chosen by `[app] forge` (`github`|`forgejo`), env `UTUBOT_FORGE` wins, unknown value refused with `unknown forge`. Methods: `latest_release`, `download_asset` and `fetch_asset`, `commit_ci_state` (combined status; GitHub also check runs; Forgejo `error` = failure).
+- `[app] forgejo_url` (no default). GitHub reads only `[app] github_token_env` (`Bearer`); Forgejo reads only `UTUBOT_FORGE_TOKEN` (`token` header). The Forgejo token goes to the Forgejo API and to asset downloads on the same host and port, never to another host. `Forge.token` has `repr=False`, the token is stripped, and transport errors raise `from None`.
+- `appsync.sync_release(forge=...)` is the forge-aware sync; `sync_github` is a thin alias forcing GitHub. `utubot app sync-release [--forge]` is the new subcommand; `sync-github` stays as an alias (the CD script calls it).
+- GitHub behaviour unchanged: the existing 52 appsync and status tests pass unmodified.
+- Review fixes (PR 564, in place): GitHub never reads `UTUBOT_FORGE_TOKEN`; a Forgejo token never goes to a foreign host (asset downloads keep it only on the forge's host and port). Every APK URL is checked while the release info is built, so a dry run, a not-newer release and a real run all refuse a foreign host before anything is written. The three GitHub messages are back word for word (asserted in tests). `app ci-state --sha <sha> [--forge]` prints `success|pending|failure`, exits `0|2|1` (unreachable `75`). The sync state keeps the GitHub entry at the top of `sync-state.json` and each other forge under `sources` (`forge:repo`), so a backoff of one forge never blocks another. Token errors are cut with `from None`; the token is stripped.
+- Tests: `tests/test_forge.py` (fake transports): switch and default, unknown forge, Forgejo publish and latest pick, hash mismatch, asset URL check, CI mapping for both forges, token never in logs or errors, GitHub never carries the Forgejo token (sync-github, sync-release, `/v1/updates`), Forgejo asset token by host and port, `repr` hidden, ci-state, backoff per forge; `tests/test_appsync.py`: foreign APK host in dry run, not-newer and real run, the three GitHub messages.
+- Deploy switch documented in `deploy/README.md` ("Forge switch"); the CD script on CT 401 is outside the repo and is changed later by the coordinator.
+- Not verified against a live Forgejo or GitHub server (tests use fake transports only).
+
 ## 2026-12-05 (UTB-889: shelf tests no longer race the caption worker)
 
 - Flaky CI `test_limit_caps_the_videos_across_the_groups` (`assert [] == [VID1]`): the test env starts the real caption worker, which polls every 50 ms (`job_poll_s = 0.05` in tests). It claimed the test's `queued` row and ran it to `ready` before the request read the shelf, so the row moved groups.
@@ -79,6 +194,7 @@
   `captions/pipeline.py` `_audio` (the archive or download, WAV, duration check) is split out of `_recognise`; `transcribe_parts` is the piece loop.
   Code: `captions/parts.py` (`PartStore`, `Coverage`, `order_spans`). Tests: `tests/test_transcript_parts.py`, `tests/test_wa_transcript.py`.
   Coverage gates remarks in task 1 (not yet landed on this branch).
+
 ## 2026-12-05 (UTB-897: phone self-update, review 2 of PR 552)
 
 - Phone only (no backend change): the saved status is restored against the installed `versionCode` (`restoredState`), so a success after the package is replaced is not offered again and a restart with a newer version known is never "up to date"; the install receiver attaches the store, so failure and cancel results are kept too.
@@ -725,3 +841,28 @@
 - `GET /v1/me/voice-log` refuses a paired phone's token with 403 (`Forbidden`, as `browser_only` does); only the owner's browser reads the logs. Tests: a phone reads neither its own nor another phone's log.
 - Revoking a phone deletes its `device_voice_logs` rows (`auth.revoke`); test in `tests/test_voice_log.py`.
 - Phone side: logs carry only the error class and HTTP status, one shared window per process, "Nothing to send" for an empty buffer, a resume failure triggers a send, lines are timestamped. Contract updated.
+
+## 2026-12-05 (UTB-843: progress conflicts part B, the Stremio pull rule)
+
+- Table `film_progress_stremio_base` (the base of each playable id: Stremio's `lastWatched` and offset and the server row's `updated_ms` at the end of the last successful sync). Written by `StremioStateSync.reconcile`; a Stremio error restores the previous base.
+- `_pull_progress` uses `film_progress.classify_write` (the same rule as the TV and web PUT) with the base as `base_updated_ms`: `ask` parks the Stremio position, `furthest` stores the larger one and the push sends it to Stremio, `newest` keeps the old rule. No base is the old rule. A title with an open conflict is not re-parked by a later sync.
+- A resolve moves the base to the resolved state, so the next sync pushes the choice to Stremio instead of parking it again.
+- Tests: `tests/test_stremio_progress_conflicts.py` (base equals both sides, no base, sequential, both changed in each mode, small gap / short position, resolve then sync, a Stremio error keeps the base, per-user isolation). Contract: `ai/CONTRACT.md`, "Films progress conflicts", Stremio pull paragraph.
+- Assumption: a furthest-mode winner that is the stored row is pushed to Stremio even though the row is dated now (the row is newer than Stremio's `lastWatched` by design), and a push that would write Stremio's own position back is skipped.
+
+## 2026-12-05 (UTB-879: a resolve during a failed Stremio push survives the restore)
+
+- Reviewer defect on PR 551: `sync()` read the base before the Stremio fetch, so a resolve during the fetch was undone by `restore` after a failing put (the base went back to the pre-resolve row and the same conflict was parked again).
+- `StremioBase.save` skips a row whose `seen_ms` is newer than the sync's start and returns the rows it wrote; `reconcile` reports them through `wrote`; `restore(user, saved, written_ms, wrote)` puts back only rows that are still the sync's own write (`seen_ms` and content), keeps every other row as it stands.
+- Tests: `TestRestore` in `tests/test_stremio_progress_conflicts.py` goes through `sync()` (the resolve hooks the fake Stremio's fetch, `datastorePut` returns 500, the conflict is not parked again); a failed push restores the base it had. The direct `restore` test was replaced.
+## 2026-12-05 (UTB-845: TV progress conflicts, the schema list)
+
+- Server code unchanged. `films_progress_conflict` is listed device-only in `tests/test_settings_schema.py` (the rule has its own route, `/v1/films/prefs/progress`); the TV keeps the same classification in `UtubotSettingsSchemaTest`.
+- Contract: the TV half is in `ai/CONTRACT.md` ("Films progress conflicts", TV half).
+
+## 2026-12-05 (UTB-865: progress conflicts on the TV, fixes on PR 550)
+
+- Server code unchanged. The three TV defects are fixed in the app: resume from the furthest of the local entry and both parked sides; a passed conflict is resolved `furthest` on the server; the dialog gate checks the player and the foreground in `showNext`; a refused batch keeps its base.
+- Tests: the probes in `UtubotFilmPlayTest`, `UtubotFilmProgressSyncTest` (refused base, passed conflict, resolve round), `UtubotProgressClientTest` (rule GET and PUT), `UtubotProgressConflictsTest` (dialog gate, snooze).
+- Contract: `ai/CONTRACT.md` ("Films progress conflicts", TV half, UTB-865 lines).
+

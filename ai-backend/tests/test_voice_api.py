@@ -272,6 +272,93 @@ async def test_retention_expires_and_zero_keeps_nothing(voice_env):
     assert svc.db.one("SELECT COUNT(*) n FROM voice_commands")["n"] == 0
 
 
+async def test_the_retention_job_drops_expired_rows_by_each_users_own_days(voice_env):
+    """The periodic job wired in app.py (checkpoint 11): every user's history is walked on the
+    schedule and each user's rows go by that user's own retention_days."""
+    env = voice_env
+    svc: VoiceService = env.svc.voice
+    day = 86400
+    now = 2_000_000.0
+    rows = [
+        ("owner", 40, "old-owner"),
+        ("owner", 1, "new-owner"),
+        ("short", 8, "old-short"),
+        ("short", 2, "new-short"),
+        ("never", 1, "kept-never"),
+    ]
+    for user, age, text in rows:
+        env.svc.db.execute(
+            "INSERT INTO voice_commands(user,at,text,tool,outcome) VALUES(?,?,?,'pause','ok')",
+            [user, now - age * day, text],
+        )
+    env.svc.db.execute(
+        "INSERT INTO user_voice(user,retention_days,updated_at) VALUES('short',7,?)", [now]
+    )
+    env.svc.db.execute(
+        "INSERT INTO user_voice(user,retention_days,updated_at) VALUES('never',0,?)", [now]
+    )
+    # owner keeps 30 days (default), short keeps 7, never keeps nothing at all
+    assert svc.prune_all(now=now) == 3
+    left = sorted(
+        r["text"] for r in env.svc.db.all("SELECT text FROM voice_commands ORDER BY text")
+    )
+    assert left == ["new-owner", "new-short"]
+
+
+async def test_a_user_who_keeps_nothing_holds_no_row_beyond_the_request_that_filed_it(voice_env):
+    """retention 0: nothing survives, not even through the job — a row filed by any request is
+    gone by the time the request answers and by the next walk of the job."""
+    env = voice_env
+    svc: VoiceService = env.svc.voice
+    device_id, token = await pair_device(env)
+    await env.client.put(
+        f"/v1/me/devices/{device_id}/voice",
+        json={"enabled": True, "consent_version": CONSENT_VERSION},
+    )
+    tv = as_device(env, token)
+    put = await env.client.put("/v1/me/voice", json={"retention_days": 0})
+    assert put.json()["retention_days"] == 0
+    assert (
+        await tv.post("/v1/voice/commands", json={"text": "pause", "tool": "pause"})
+    ).json() == {
+        "stored": False,
+        "id": None,
+    }
+    assert env.svc.db.one("SELECT COUNT(*) n FROM voice_commands")["n"] == 0
+    # a row that exists anyway (an older retention, or a race) does not survive the job's walk
+    env.svc.db.execute(
+        "INSERT INTO voice_commands(user,at,text,tool,outcome) VALUES('owner',?,'stray','pause','ok')",
+        [1_000_000.0],
+    )
+    assert svc.prune_all() == 1
+    assert env.svc.db.one("SELECT COUNT(*) n FROM voice_commands")["n"] == 0
+
+
+async def test_the_voice_prune_loop_runs_the_job_on_its_interval(voice_env, monkeypatch):
+    import asyncio
+
+    svc: VoiceService = voice_env.svc.voice
+    calls = []
+
+    def fake_prune_all():
+        calls.append(1)
+        if len(calls) == 2:
+            raise asyncio.CancelledError
+        return 0
+
+    monkeypatch.setattr(svc, "prune_all", fake_prune_all)
+    slept = []
+
+    async def fake_sleep(seconds):
+        slept.append(seconds)
+
+    monkeypatch.setattr("utubot.voice.asyncio.sleep", fake_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await svc.prune_loop()
+    assert calls == [1, 1]
+    assert slept == [voice_env.cfg.voice.prune_interval_s]
+
+
 async def test_filing_is_rate_limited(voice_env):
     env = voice_env
     env.cfg.voice.commands_per_min = 3
