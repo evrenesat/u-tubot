@@ -4,7 +4,7 @@ import { clear, h, icon, mount } from "../dom.js";
 import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, trackTextFocus, wakePhrase } from "./bridge.js";
 import { createFollowUp } from "./followup.js";
 import { aboutLine, createOnsetTracker } from "./onset.js";
-import { galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
+import { answerPageSections, galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
 import { linksOf, renderBlocks } from "./blocks.js";
 import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
@@ -694,18 +694,20 @@ function renderDocument(cur) {
   );
   heroBox.querySelector("img") && heroBox.querySelector("img").addEventListener("error", () => heroBox.classList.add("plain"));
   const body = [];
+  let sources = null;
   if (cur.status === "failed") {
     body.push(h("div", { class: "fail" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")));
   } else if (cur.status !== "done") {
     body.push(renderSteps(cur));
   } else if (doc) {
     const shown = [hero, ...inlineImages(doc.markdown)];
-    body.push(h("div", { class: "doc-body" }, renderArticle(doc.markdown, { links, cite: citeChip })), renderGallery(galleryImages(answer, shown)), renderSources(links));
+    body.push(h("div", { class: "doc-body" }, renderArticle(doc.markdown, { links, cite: citeChip })), renderGallery(galleryImages(answer, shown)));
+    sources = renderSources(links);
   } else {
     body.push(h("div", { class: "blocks" }, renderBlocks(answer.blocks, { links })));
   }
   const player = cur.status === "done" && cur.speech && cur.speech !== "none" ? renderPlayer(cur) : null;
-  const out = h("article", { class: "doc" }, bar, heroBox, docMeta(cur), player, heldSection(), body, cur.status === "done" ? renderFollowUp(cur) : null);
+  const out = h("article", { class: "doc" }, ...answerPageSections({ bar, heroBox, meta: docMeta(cur), player, held: heldSection(), body, followUp: cur.status === "done" ? renderFollowUp(cur) : null, sources }));
   if (player) setTimeout(updatePlayers, 0);
   return out;
 }

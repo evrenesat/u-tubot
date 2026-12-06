@@ -1,3 +1,14 @@
+## 2026-12-06 (UTB-1001: follow-ups stay in their conversation; answer page order)
+
+- Owner report UTB-997: a follow-up showed as its own "Other questions" conversation. The server already joins a follow-up to
+  its parent's session when `parent_id` is sent (`research_sessions.py`), so the split came from the page dropping `parent_id`:
+  a held follow-up ("Ask anyway" re-sent it with no parent) and a voice follow-up whose mark expired while its transcript was
+  still being made (60 s). The held card now keeps `parent`; `followUp.renew()` restarts the window when the transcript is made.
+- Existing split conversations are not migrated: they stay as they are; new follow-ups join their parent's conversation.
+- UTB-998: on the answer page the Sources list comes after the follow-up section (`answerPageSections` in `article.js`).
+- Tests: `tests/js/followup.test.mjs`, `held.test.mjs`, `answer-order.test.mjs`; `tests/test_research.py` one answer plus a
+  follow-up is one conversation with two questions.
+
 ## 2026-12-06 (UTB-959: the voice retention job is wired; checkpoint 11 of the voice plan, issue #188)
 
 - `VoiceService.prune` existed but was never called on a schedule. Added `prune_all` (every user whose

@@ -117,6 +117,11 @@ export function renderArticle(markdown, ctx) {
   return nodes;
 }
 
+// The answer page in reading order: the answer, its follow-ups and controls, then the Sources last. Missing parts are null.
+export function answerPageSections({ bar, heroBox, meta, player, held, body, followUp, sources }) {
+  return [bar, heroBox, meta, player, held, body, followUp, sources];
+}
+
 // The sources as a numbered list; the favicon is not offered by the backend, so each gets the site's initial.
 export function renderSources(links) {
   if (!links.length) return null;
