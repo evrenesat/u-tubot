@@ -1,3 +1,8 @@
+## 2026-12-06 (UTB-943: PR 551 review round 6, fixed in place: a pulled row holds Stremio's position)
+
+- Fix (blocking review 6 of 551, finding 1): the `pulled` set counted a row whose `seq` changed and whose device is `Stremio`, even when it held the server's position after a furthest server win. A failed put then recorded the server's 20 min as synced while Stremio held 12 min, so Stremio's later 13 min overwrote 20. `_pull_progress` now also requires `position_ms == clean.position_ms`.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestRewindAfterAServerWinInAFailedPut` (the reviewer's sequence: 20 min after a pull, a TV post of 10 min re-stamped by the server, a failed put of Stremio's rewind, then 13 min is kept out) fails without the position condition; `TestIgnoredStremioRowInAFailedPut` (a row the write left untouched, same device and position) fails without the `seq` condition.
+
 ## 2026-12-05 (UTB-937: PR 551 review round 4, fixed in place: pulled set and rollback by playable id)
 
 - Fix (blocking review 4 of 551, finding 1): the rollback covered every episode of a pulled series, so a failed put could mark an unsent TV episode (40 min) as synced; Stremio's later 12 min move then overwrote it in `ask` and `furthest`. `reconcile` now keys the pulled set and the rollback by playable id (film or episode), not by title.

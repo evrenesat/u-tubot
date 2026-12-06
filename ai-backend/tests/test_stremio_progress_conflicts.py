@@ -12,7 +12,7 @@ from tests.test_stremio import item_at
 from tests.test_stremio_progress import progress_row
 from tests.test_stremio_sync import Datastore, connect, env_user, put
 from utubot import secretstore as ss
-from utubot.film_progress import FilmProgress, ProgressPrefs, StremioBase
+from utubot.film_progress import FilmProgress, ProgressPrefs, StremioBase, clean_item
 from utubot.film_states import WANT_TO_WATCH
 from utubot.stremio_sync import StremioStateSync, iso_from_ms
 
@@ -52,6 +52,21 @@ def row(env):
 
 def base(env):
     return StremioBase(env.svc.db).rows(env_user(env)).get(FILM)
+
+
+def raw_row(**kw):
+    item = {
+        "id": FILM,
+        "title_id": FILM,
+        "type": "movie",
+        "name": "Shawshank",
+        "position_ms": 10 * MIN,
+        "duration_ms": MOVIE_LEN,
+        "updated_ms": NOW,
+        "device": "TV 1",
+    }
+    item.update(kw)
+    return item
 
 
 def conflicts(env):
@@ -826,3 +841,72 @@ class TestFurthestWonPullInAFailedPut:
             for put_body in store.puts
             for change in put_body["changes"]
         )
+
+
+class TestRewindAfterAServerWinInAFailedPut:
+    async def test_a_server_win_on_a_stremio_row_is_not_marked_synced_by_a_failed_put(self, env):
+        """Furthest: Stremio and the server are both at 20 min after a pull. A TV that has not seen the pull posts 10
+        min (its base is the pre-pull row); the server keeps 20 and re-stamps the row, still labelled Stremio. Stremio
+        rewinds to 12 min and the put that sends the server's 20 fails, so the base must not record 20 as synced:
+        Stremio's later 13 min is no overwrite of 20."""
+        set_mode(env, "furthest")
+        await first_pull(env, offset=5 * MIN)
+        await sync_stremio(env, stremio(T2, 20 * MIN), NOW)
+        assert row(env)["position_ms"] == 20 * MIN
+        tv_post = clean_item(
+            raw_row(
+                position_ms=10 * MIN,
+                updated_ms=NOW + 1_000,
+                device="TV 1",
+                base_updated_ms=T1 + 1_000,
+            ),
+            NOW,
+        )
+        FilmProgress(env.svc.db).put_many(env_user(env), [tv_post], NOW + 2_000)
+        assert row(env)["position_ms"] == 20 * MIN
+        assert row(env)["device"] == "Stremio"
+
+        failing_put_during(env, stremio(T3 + MIN, 12 * MIN))
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW + 3_000)
+        assert result.error
+        assert row(env)["position_ms"] == 20 * MIN
+
+        store = connect_store(env, [stremio(NOW + 60_000, 13 * MIN)])
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW + 61_000)
+        assert not result.error
+        assert row(env)["position_ms"] == 20 * MIN
+        assert all(
+            change["state"].get("timeOffset") != 13 * MIN
+            for put_body in store.puts
+            for change in put_body["changes"]
+        )
+        assert conflicts(env) == []
+
+
+class TestIgnoredStremioRowInAFailedPut:
+    async def test_an_unwritten_stremio_row_is_not_marked_pulled_when_the_put_fails(
+        self, env, monkeypatch
+    ):
+        """Stremio's 20 min is pulled (the row is Stremio's, at 20 min). A later Stremio copy at 20 min is in the batch,
+        but the write leaves the row untouched (seq unchanged). A failed put in that sync must not count the row as
+        pulled: the base is the one the failed put restores, not Stremio's copy."""
+        set_mode(env, "furthest")
+        await first_pull(env, offset=20 * MIN)
+        assert row(env)["device"] == "Stremio"
+        assert row(env)["position_ms"] == 20 * MIN
+        before = base(env)
+        monkeypatch.setattr(
+            FilmProgress,
+            "put_many",
+            lambda self, user, items, now_ms=None: {
+                "stored": 0,
+                "ignored": len(items),
+                "seq": 0,
+                "conflicts": [],
+            },
+        )
+        put(env, FILM, WANT_TO_WATCH, False, NOW + 5_000, name="Shawshank")
+        failing_put_during(env, stremio(T3, 20 * MIN))
+        result = await StremioStateSync(env.svc).sync(env_user(env), now_ms=NOW + 6_000)
+        assert result.error
+        assert base(env) == before

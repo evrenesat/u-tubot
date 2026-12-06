@@ -571,6 +571,7 @@ class StremioStateSync:
                 if clean.id in stored_rows
                 and stored_rows[clean.id]["seq"] != seq_before.get(clean.id)
                 and stored_rows[clean.id]["device"] == STREMIO_DEVICE
+                and stored_rows[clean.id]["position_ms"] == clean.position_ms
             }
 
         return forced, parked_now, pulled
