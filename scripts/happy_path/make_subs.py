@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The subtitle inputs of the happy-path film (scripts/happy_path.sh muxes them into film-subs.mkv with stream copy).
+"""The subtitle inputs of the happy-path film (scripts/happy_path.sh muxes them into film-subs-dark.mkv, with the bottom of the picture blackened).
 
 Writes into the folder given: cs.srt and en.srt, a cue every 10 s over the whole 300 s film (4 s each), so a viewer who looks at any
 moment after the picker closes sees one; forced.srt, one Czech cue at the start, as a forced track has; and pgs.sup, one small caption

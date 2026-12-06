@@ -83,13 +83,14 @@ mkdir -p "$W/media"
 [ -f "$W/media/film.mp4" ] || ffmpeg -loglevel error -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 300 \
   -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -movflags +faststart "$W/media/film.mp4"
 
-# --- the subtitle film: the same picture and sound (stream copy, no re-encode) with four embedded tracks in the real stream order: Czech
-# forced, Czech, English [CC], and a PGS image track (the picker must name it unsupported). The inputs come from make_subs.py.
-SUBS="$W/media/film-subs.mkv"
+# --- the subtitle film: the same sound and picture with four embedded tracks in the real stream order: Czech forced, Czech, English [CC],
+# and a PGS image track (the picker must name it unsupported). The inputs come from make_subs.py. The bottom 30% of the picture is blackened
+# (the video is re-encoded for it; the audio and the subtitle tracks are copied), so a bright pixel in that band can only be a drawn cue.
+SUBS="$W/media/film-subs-dark.mkv"
 if [ ! -f "$SUBS" ]; then
   python3 "$REPO/scripts/happy_path/make_subs.py" "$W/media/srt" || echo "the subtitle inputs could not be made"
   ffmpeg -loglevel error -i "$W/media/film.mp4" -i "$W/media/srt/forced.srt" -i "$W/media/srt/cs.srt" -i "$W/media/srt/en.srt" -i "$W/media/srt/pgs.sup" -t 300 \
-    -map 0:v -map 0:a -map 1 -map 2 -map 3 -map 4 -c copy \
+    -map 0:v -map 0:a -map 1 -map 2 -map 3 -map 4 -c copy -c:v libx264 -preset ultrafast -pix_fmt yuv420p -vf "drawbox=x=0:y=ih*0.7:w=iw:h=ih*0.3:color=black:t=fill" \
     -metadata:s:s:0 language=cze -metadata:s:s:0 title="Čeština[Forced]" -disposition:s:s:0 forced \
     -metadata:s:s:1 language=cze -metadata:s:s:1 title="Čeština" \
     -metadata:s:s:2 language=eng -metadata:s:s:2 title="English [CC]" \

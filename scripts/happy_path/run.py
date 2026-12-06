@@ -498,7 +498,7 @@ def drawn_band(path):
     img = Image.open(path).convert("L")
     w, h = img.size
     band = img.crop((int(w * 0.15), int(h * 0.78), int(w * 0.85), int(h * 0.94)))
-    bright = sum(1 for p in band.getdata() if p > 235)
+    bright = sum(1 for p in band.getdata() if p > 200)
     return bright > 400
 
 
