@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
-import { HOLD_MAX_MS, VOICE_VIEWS, heldSpeechPlan, meterBars, micAction, recordingText, turnView, userHasTurn, wakeLabel, wakeStopText } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { HOLD_MAX_MS, VOICE_VIEWS, heldSpeechPlan, meterBars, micAction, playerFraction, recordingText, turnView, userHasTurn, wakeLabel, wakeStopText } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { createPlayback, hasPlaybackBridge, install } from "../../src/utubot/web/ui/js/phone/bridge.js";
 import { createVoiceControls } from "../../src/utubot/web/ui/js/phone/voiceui.js";
 
@@ -33,18 +33,31 @@ test("the view follows the turn; only the wake word state looks like ambient lis
   assert.equal(turnView({ native: "error" }), "error");
 });
 
+test("no draft view: a native draft or an unknown state shows as idle, never as a send prompt", () => {
+  assert.equal(turnView({ native: "draft" }), "idle");
+  assert.equal(turnView({ native: "draft", playing: true }), "speaking");
+  assert.equal(VOICE_VIEWS.draft, undefined);
+  assert.equal(micAction("draft"), "start");
+  assert.equal(userHasTurn("draft"), false);
+});
+
+test("a wake capture that reaches the cap is recording until it is sent, then listens again", () => {
+  assert.equal(turnView({ native: "recording" }), "recording");
+  assert.equal(turnView({ native: "transcribing" }), "transcribing");
+  assert.equal(turnView({ native: "listening" }), "wake");
+});
+
 test("the mic sends while recording, interrupts while speaking and is dead while transcribing", () => {
   assert.equal(micAction("idle"), "start");
   assert.equal(micAction("wake"), "start");
   assert.equal(micAction("thinking"), "start");
   assert.equal(micAction("recording"), "send");
-  assert.equal(micAction("draft"), "send");
   assert.equal(micAction("speaking"), "interrupt");
   assert.equal(micAction("transcribing"), "none");
 });
 
-test("nothing plays over the user: recording, the draft and transcribing hold speech, a late item is shown as text", () => {
-  for (const view of ["recording", "draft", "transcribing"]) assert.ok(userHasTurn(view), view);
+test("nothing plays over the user: recording and transcribing hold speech, a late item is shown as text", () => {
+  for (const view of ["recording", "transcribing"]) assert.ok(userHasTurn(view), view);
   for (const view of ["idle", "wake", "thinking", "speaking"]) assert.ok(!userHasTurn(view), view);
   assert.equal(heldSpeechPlan(1_000), "play");
   assert.equal(heldSpeechPlan(HOLD_MAX_MS), "play");
@@ -167,4 +180,16 @@ test("level and stop calls from the shell reach the page", () => {
   api.setVoiceLevel(0.4, 3);
   api.stopPlayback();
   assert.deepEqual(seen, [["level", 0.4, 3], ["stop"]]);
+});
+
+test("the answer bar follows the real audio time and stops when the audio pauses or is not the active player", () => {
+  const audio = { currentTime: 30, duration: 120, paused: false, ended: false };
+  assert.equal(playerFraction(audio, true), 0.25);
+  audio.paused = true;
+  assert.equal(playerFraction(audio, true), 0.25, "a paused element keeps its place, the bar does not move on");
+  audio.currentTime = 200;
+  assert.equal(playerFraction(audio, true), 1, "clamped to the end");
+  assert.equal(playerFraction(audio, false), 0, "another answer's player shows nothing");
+  assert.equal(playerFraction({ currentTime: 5, duration: 0 }, true), 0, "no length, no bar");
+  assert.equal(playerFraction(null, true), 0);
 });

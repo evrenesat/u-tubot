@@ -7,7 +7,7 @@ import json
 import logging
 import random
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -164,9 +164,22 @@ def error_code_suffix(resp: httpx.Response) -> str:
 
 
 @dataclass
+class ToolCall:
+    """One call the model asked for. `arguments` is the parsed object, or None when the arguments are not
+    a JSON object; `raw_arguments` keeps the string the model sent and `error` says what was wrong with it."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any] | None
+    raw_arguments: str
+    error: str | None = None
+
+
+@dataclass
 class ChatResult:
     text: str
     truncated: bool
+    tool_calls: list[ToolCall] = field(default_factory=list)
 
 
 @dataclass
@@ -176,6 +189,7 @@ class Completion:
     finish_reason: str | None
     reasoning_text: str = ""
     raw_text: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
 
 
 @dataclass
@@ -220,6 +234,30 @@ def extract_json(text: str) -> Any:
             except json.JSONDecodeError:
                 continue
     raise ValueError("no JSON found in model output")
+
+
+def parse_tool_call(item: Any) -> ToolCall | None:
+    """One entry of a reply's `tool_calls`. Arguments that are not a JSON object keep their raw string and
+    set `error`; the call itself is kept so the caller can answer it with that error."""
+    if not isinstance(item, dict):
+        return None
+    function = item.get("function")
+    if not isinstance(function, dict) or not isinstance(function.get("name"), str):
+        return None
+    call_id = item.get("id") if isinstance(item.get("id"), str) else ""
+    raw = function.get("arguments", "")
+    if isinstance(raw, dict):
+        return ToolCall(call_id, function["name"], raw, json.dumps(raw))
+    if not isinstance(raw, str):
+        return ToolCall(call_id, function["name"], None, "", "arguments are not a string or object")
+    text = raw.strip() or "{}"
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return ToolCall(call_id, function["name"], None, raw, "arguments are not valid JSON")
+    if not isinstance(value, dict):
+        return ToolCall(call_id, function["name"], None, raw, "arguments are not a JSON object")
+    return ToolCall(call_id, function["name"], value, raw)
 
 
 class LLMClient:
@@ -417,6 +455,8 @@ class LLMClient:
         feature: str | None = None,
         read_timeout_s: float | None = None,
         session_id: str | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: Any = None,
     ) -> Completion:
         klass = normalize_class(klass if klass is not None else current_class())
         loop = asyncio.get_running_loop()
@@ -436,6 +476,10 @@ class LLMClient:
             }
             if task.reasoning_effort:
                 body["reasoning_effort"] = task.reasoning_effort
+            if tools:
+                body["tools"] = tools
+                if tool_choice is not None:
+                    body["tool_choice"] = tool_choice
             # A user's own upstream runs on their daily budget: refuse before the send once it is hit.
             if caller is not None and budget > 0:
                 spent, _ = self.user_usage.daily(caller)
@@ -570,13 +614,17 @@ class LLMClient:
             choice = resp.json()["choices"][0]
             message = choice["message"]
             content = message.get("content") or ""
+            raw_calls = message.get("tool_calls") or []
         except (KeyError, IndexError, ValueError, TypeError, AttributeError) as exc:
             raise LLMError("malformed llm response") from exc
+        if not isinstance(raw_calls, list):
+            raise LLMError("malformed llm response")
         thought = message.get("reasoning_content") or message.get("reasoning") or ""
         if not isinstance(thought, str):
             thought = ""
         finish = choice.get("finish_reason")
-        return Completion(strip_thinking(content), bool(thought), finish, thought, content)
+        calls = [call for call in (parse_tool_call(item) for item in raw_calls) if call is not None]
+        return Completion(strip_thinking(content), bool(thought), finish, thought, content, calls)
 
     async def stream_complete(
         self,
@@ -716,6 +764,8 @@ class LLMClient:
         klass: str | None = None,
         feature: str | None = None,
         session_id: str | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: Any = None,
     ) -> ChatResult:
         klass = normalize_class(klass if klass is not None else current_class())
         answer_budget = max_tokens or task.max_tokens
@@ -730,6 +780,8 @@ class LLMClient:
             klass=klass,
             feature=feature,
             session_id=session_id,
+            tools=tools,
+            tool_choice=tool_choice,
         )
         if done.finish_reason == "length":
             log.warning("llm output kind=truncated retry=1 reasoning=%s", done.reasoning)
@@ -744,19 +796,21 @@ class LLMClient:
                     klass=klass,
                     feature=feature,
                     session_id=session_id,
+                    tools=tools,
+                    tool_choice=tool_choice,
                 )
             except LLMError as exc:
-                if not done.text:
+                if not done.text and not done.tool_calls:
                     raise
                 log.warning("llm truncation retry failed (%s), keeping first answer", exc)
         truncated = done.finish_reason == "length"
-        if not done.text:
+        if not done.text and not done.tool_calls:
             kind = "truncated" if truncated else "empty"
             log.warning("llm output unusable kind=%s reasoning_only=%s", kind, done.reasoning)
             raise LLMError(f"model returned no answer ({kind})")
         if truncated:
             log.warning("llm output kind=truncated retry=exhausted")
-        return ChatResult(done.text, truncated)
+        return ChatResult(done.text, truncated, done.tool_calls)
 
     async def chat(
         self,

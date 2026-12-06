@@ -55,7 +55,7 @@ public class UtubotFilmProgressSyncTest {
 
     private void clear(String prefix) {
         for (String name : Arrays.asList("utubot_films_progress", "utubot_films_progress_sync", "utubot_films_dismissed",
-                "utubot_films_episodes", "utubot_films_episode_names")) {
+                "utubot_films_episodes", "utubot_films_episode_times", "utubot_films_episode_names")) {
             mContext.getSharedPreferences(prefix + name, Context.MODE_PRIVATE).edit().clear().commit();
         }
     }

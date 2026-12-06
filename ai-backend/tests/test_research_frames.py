@@ -47,7 +47,7 @@ async def test_a_film_question_takes_the_exact_frame_at_the_onset(env, world, mo
 
     monkeypatch.setattr(env.svc.research.frames, "frame", frame)
     view = await finished(env, (await ask(env))["id"])
-    assert seen == [True]
+    assert seen == [True] * 4
     assert view["status"] == "done"
 
 

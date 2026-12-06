@@ -21,7 +21,7 @@ public final class UtubotSidebarUsage {
     public static final int MORE_ID = -2;
     public static final int LESS_ID = -3;
     /** The setting's choices in days. 0 is Off: the feature is disabled and nothing is hidden */
-    public static final int[] HIDE_AFTER_DAYS_CHOICES = {0, 7, 14, 30, 60};
+    public static final int[] HIDE_AFTER_DAYS_CHOICES = {0, 1, 2, 3, 7, 14, 30, 60};
     public static final int DEFAULT_HIDE_AFTER_DAYS = 14;
     /** The most recently used sections that stay visible, however old they are */
     public static final int MIN_RECENT_VISIBLE = 3;

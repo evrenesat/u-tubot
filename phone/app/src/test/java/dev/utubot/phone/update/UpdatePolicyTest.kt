@@ -14,7 +14,6 @@ class UpdatePolicyTest {
     @Test
     fun busyStatesDeferTheInstall() {
         assertTrue(loopBusy(VoiceState.Recording))
-        assertTrue(loopBusy(VoiceState.Draft))
         assertTrue(loopBusy(VoiceState.Transcribing))
         assertTrue(loopBusy(VoiceState.Asking))
         assertTrue(loopBusy(VoiceState.Speaking))
@@ -30,11 +29,9 @@ class UpdatePolicyTest {
     }
 
     @Test
-    fun draftAndManualInstallDuringARecordingAreRefused() {
-        assertFalse(mayInstallNow(VoiceState.Draft))
+    fun manualInstallDuringARecordingIsRefused() {
         assertFalse(mayInstallNow(VoiceState.Recording))
         assertFalse(installAllowed(VoiceState.Recording, manual = true, backgroundMs = 0L))
-        assertFalse(installAllowed(VoiceState.Draft, manual = true, backgroundMs = 0L))
         assertTrue(installAllowed(VoiceState.Idle, manual = true, backgroundMs = 0L))
     }
 
@@ -118,7 +115,7 @@ class UpdatePolicyTest {
         assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Idle, installed = 11))
         assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Listening, installed = 11))
         assertEquals("Update 0.3.9 ready (tap Install)", bannerText(UpdateState.Ready, feed, VoiceState.Idle, installed = 11))
-        for (voice in listOf(VoiceState.Recording, VoiceState.Draft, VoiceState.Transcribing, VoiceState.Asking, VoiceState.Speaking)) {
+        for (voice in listOf(VoiceState.Recording, VoiceState.Transcribing, VoiceState.Asking, VoiceState.Speaking)) {
             assertEquals(null, bannerText(UpdateState.Available, feed, voice, installed = 11))
             assertEquals(null, bannerText(UpdateState.Ready, feed, voice, installed = 11))
         }
@@ -198,8 +195,8 @@ class UpdatePolicyTest {
     }
 
     @Test
-    fun manualInstallIsRefusedWhileDrafting() {
-        assertFalse(installAllowed(VoiceState.Draft, manual = true, backgroundMs = 0L))
+    fun manualInstallIsRefusedWhileRecording() {
+        assertFalse(installAllowed(VoiceState.Recording, manual = true, backgroundMs = 0L))
     }
 
     @Test

@@ -5,6 +5,59 @@
 - Not covered: the phone app's native `SettingsScreen.kt` and the per-user admin forms are hand-written (no schema render), so they do not pick up the index; they need a schema-driven rewrite first.
 - Tests: `ai-backend/tests/test_settings_index.py` (11), `ai-backend/tests/js/settings.test.mjs` (31 with the server-hit case).
 
+## 2026-12-06 (UTB-1024: wake captures with speech are always sent; PR 585 review)
+
+- Cause of the stray "The recording hit its limit. Tap to send.": a wake capture that reached its cap was kept as a `Draft` the page showed until a tap, even when the user never meant to record. Across a restart the same capture could reappear.
+- Owner rule (replaces the draft design of 2026-12-03 in this log): there is no draft. A wake or barge-in capture ends on the normal end of speech, or is sent automatically at the cap when speech is still going. A capture with less voiced time than `WAKE_SPEECH_MIN_MS` (1.5 s over the noise floor) is discarded silently, with the log `capture discarded: no speech, trigger=<wake|barge-in>, voicedMs=<n>`: no upload, no message. A tap capture is sent at its end or at the cap, as before.
+- Removed: `VoiceState.Draft`, the page's `draft` view and its CSS, the `keepDraft` path. A failed upload (`ApiException`) rests the loop with an error; HTTP 413 shows "That recording was too long; please ask a shorter question".
+- Barge-in threshold: the wake detector uses `BARGE_IN_THRESHOLD` (0.85) for as long as the app's audio plays (`playbackStarted` to `playbackEnded`), in every state, not only Speaking.
+- No capture state survives a restart: the loop is a new object, and the draft that could be kept is gone.
+- nginx sample in `docs/server.md`: `client_max_body_size 10m` (was 1m). The public proxy limit is being raised separately (EVR-136).
+- Tests: `VoiceLoopTest` (wake speech at the cap is sent, silent wake is discarded with no upload or message, silent barge-in too, a tap at the cap is sent, cancel never sends, a restart clears the capture, the threshold while the app plays, 413 message), `UpdatePolicyTest` and `StateTextTest` without the draft state, `turns.test.mjs` (no draft view, native draft maps to idle).
+- Not verified on a device.
+
+## 2026-12-06 (UTB-1015: a spoken answer goes silent while its bar fills)
+
+- Cause found: the page's `setDuck` took the shell's boolean through `Number()`, so restoring the volume (`false`) set the answer to 0. Every leave of the speaking state (pause, stop, a tap, the end of a barge-in) muted the answer while the progress bar kept moving. `duckLevel` now maps `true` to 0.7 and `false` to 1; a number 0 to 1 is kept as it is.
+- The answer bar follows the real audio time: `playerFraction` (logic.js) is 0 for an inactive player and stays put when the element pauses.
+- Every capture start logs its trigger (`capture start trigger=wake|barge-in|tap app=playing|quiet`).
+- A failed upload (an `ApiException`) rests the loop with its error; a 413 is shown as "That recording was too long; please ask a shorter question" (UTB-1024 removed the draft).
+- Tests: `VoiceLoopTest` (pause and stop restore the duck, trigger log, failed upload), `onset.test.mjs` (boolean duck), `turns.test.mjs` (`playerFraction`). Phone unit tests and node tests pass.
+- Not verified on a device: the owner's Galaxy was not reachable by mDNS. The 413 source (server `max_upload_bytes` or a proxy) is not in this repo; the phone cap of 240 s stays under 8 MiB.
+- Open: no capture-length cap change; the 56 s capture was not size-limited.
+## 2026-12-06 (UTB-1018: a removed series stays out after a start under 30 s, PR 576 review)
+
+- A title-level removal is compared with the title's anchor (newest started or finished entry), not with the newest entry of any kind. A start under 30 s no longer brings a removed series back: `UtubotFilmsProgress.rowOf` hides it when `dismissal.updatedAt > anchor.updatedAt`, and `seriesNeedingEpisodes` skips it when `dismissedAt > anchor.updatedAt`, so no episode fetch is due for it. `newestOf` is gone.
+- Tests: `UtubotFilmsProgressTest.aStartUnderTheFloorDoesNotBringARemovedSeriesBack` (E1 finished, series removed, E2 opened for 10 s: no card, no fetch due). Gradle `:common:testStutubotDebugUnitTest --tests 'com.liskovsoft.smartyoutubetv2.common.utubot.*'`: 1497 run, 0 failed, 1 skipped (pre-existing).
+- Branch merged with origin/main (PRs 577, 578, 582, 583); DEVLOG conflict kept both sections.
+- Not run on a device (no adb). Happy-path suite left to the coordinator.
+
+## 2026-12-06 (UTB-1009: watch progress checkpoint 0 review fixes on PR 576)
+
+- The row anchors each title on its newest started or finished entry. An entry under 30 s that is not finished no longer hides the title (`UtubotFilmsProgress.continueRow`, `anchorOf`), so a 10 s start after S01E12 finished keeps "Next: S01E13" or the finished card.
+- `nextAired` is gone: the next card is the first aired episode after the anchor that is not finished. The row kinds are the enum `UtubotFilmsProgress.RowKind` (`RESUME`, `NEXT`, `FINISHED_UNKNOWN`), replacing the `next` and `finished` booleans.
+- The log is one line per title considered (tag `UtubotFilms`): `continue: <title> "<name>" shown|hidden ... source=local`, dismissed and under-floor titles included. Format in `ai/CONTRACT.md`.
+- The list time is in its own prefs `utubot_films_episode_times`; `utubot_films_episodes` holds the plain array an older build reads. The wrapped `{"at","episodes"}` value is migrated on read.
+- The Films episode fetch starts after the sync round outcome (success or failure), so a series that arrives by sync gets its list in the same open.
+- An episode request interrupted by leaving the screen gives its 10-minute slot back (`releaseEpisodeRequest`).
+- Tests: `UtubotFilmsProgressTest` (under-floor anchor, next skips finished, log lines) and `UtubotFilmsEpisodesTest` (plain array and time prefs, migration, interrupted slot). Not run on a device (no adb).
+
+## 2026-12-06 (UTB-1004: a finished series stays in Continue watching, the episode list is fetched)
+
+- A series whose finished episode has no stored episode list stays in Continue watching with a card `S02E12 finished` (it used to vanish). The list is fetched in the background from the catalogue's series meta, at most once per title per 10 min, stored with its time and refreshed after 24 h; the Films rows are drawn again when a list arrives.
+- The row logs `continue: <title> S02E12 finished, episodes <n>, next <S02E13|none|unknown>` (tag `UtubotFilms`) for each finished series.
+- Tests: `UtubotFilmsProgressTest` (finished card, list arrives, stale and fresh lists, rate limit, log line, removal still hides) and `UtubotFilmsEpisodesTest` (fetch, failure retried after the gap, stale refresh). Contract: "Continue watching, finished series (UTB-1004)".
+- Not run on a device (no adb).
+## 2026-12-06 (UTB-1035: sidebar hide-by-use: periods from 1 day, count only real entry)
+
+- Owner (6 Dec): 7 days is too long a minimum, and a focus resting on the rail (2 s) or the section selected at start (30 s) counted as a use.
+- Now: periods are Off, 1, 2, 3, 7, 14, 30, 60 days (`UtubotSidebarUsage.HIDE_AFTER_DAYS_CHOICES`); the label is a plural (`sidebar_hide_days`). Stored values are kept.
+- Now: a use counts only on entry: DPAD right from the rail into the section's content (`ModernBrowseFragment.routeKey`) or OK on the section (`onSectionClicked`), via `BrowsePresenter.onSidebarSectionEntered`. The timers (`UtubotSidebarDwell`, 2 s and 30 s, `cancelSidebarUse`) are removed; a rail focus, More, Less and the account item count nothing.
+- Library survey: no library needed. The rule is a timestamp per section and a count of entries, in the existing `UtubotSidebarUsageStore`; the Android leanback focus callbacks already report the rail focus and the content entry we need.
+- Tests: `BrowsePresenterSidebarTest` (rail focus resting counts nothing, entering the content counts, OK counts, More and Less count nothing, the start section counts nothing until entered, the periods), `UtubotSidebarUsageTest.choicesAreTheSettingValues`, `MainUIDataTest.sidebarHideAfterDaysIsPersisted` (1 day round trip), `ModernBrowseFragmentSidebarTest` (the hooks in their methods).
+- Not a flake fix: `UtubotAssessFlowTest` fails about one run in two on main and on this branch, with the same "resolver did not finish" (5 s wall-clock poll); it is not caused by this change.
+- Not done: before/after screenshots (emulator), see the pull request.
+
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, server episode list cache)
 
 - The server keeps the episode list of each series (`film_episodes`, `film_episode_lists`), read from the catalogue the TV uses, refreshed on series progress writes and daily. `GET /v1/films/episodes/{title_id}` answers the list with its age and error. Nothing on the TV changes yet; the list is the input of checkpoints 2 and 3.
@@ -239,7 +292,7 @@
 
 - Cause (owner, parent UTB-739): push-to-talk was unusable. He tapped the mic, spoke, and about 3 s later the recording ended on a short silence and processing started, cutting his sentence. Rules: while the button is used there is NO silence detection; a thinking pause must never end a prompt; nothing is processed or spoken before an explicit end; status messages are never spoken aloud.
 - `PromptRecorder` is now an explicit capture: no energy gate, no silence end, no `NO_SPEECH_TIMEOUT` end. It ends only by a second tap (`USER_DONE`), a Cancel (`USER_CANCEL`, discards), the wake phrase said again (`WAKE_STOP`, last 1.5 s trimmed so the phrase is not sent), or the cap. Time is counted in samples, so it needs no clock; energy feeds only the level ring and the voiced count. The silence logic is gone from the explicit path; nothing in the shell or page passes status/error text to `speak`.
-- States and look (page + native names): idle = neutral mic; recording = the mic turns GREEN with a live level ring, a red stop square inside, a running timer (mm:ss) and "Listening. Tap to send.", plus a small separate Cancel; after the second tap = a spinner and "Understanding..." until the transcript; a wake recording at the cap is a `draft` ("The recording hit its limit. Tap to send.") the page sends (tap) or discards (Cancel). The shell's `voiceState` names already are these views; the page maps them, no second channel.
+- States and look (page + native names): idle = neutral mic; recording = the mic turns GREEN with a live level ring, a red stop square inside, a running timer (mm:ss) and "Listening. Tap to send.", plus a small separate Cancel; after the second tap = a spinner and "Understanding..." until the transcript; a wake recording at the cap is no longer a draft (UTB-1024: sent automatically when it has speech, discarded when not). The shell's `voiceState` names already are these views; the page maps them, no second channel.
 - Wake-word recordings use the same explicit mode: the wake detector keeps running during Recording and a hit ends it (trim 1.5 s); hits in the first 3 s are ignored (the start phrase); a tap-started recording ignores the wake word entirely. Under the timer of a wake recording: "Say <phrase> again or tap to send".
 - Empty audio is refused, not sent: a recording whose voiced frames are under a minimum shows "I didn't hear anything" and the speech route is not called; never spoken. The "Stop after silence" idea is removed and no setting adds it. The cap is the phone's Settings `max_record_s` (default 240 s: 7.7 MB WAV, under the server's 8 MiB upload cap).
 - Tests: `PromptRecorderTest` (5 s silence in the middle does not end it; a tap ends; the cap ends; only voiced samples count; the wake tail is dropped), `VoiceLoopTest` (second tap sends, wake-again ends and trims, hits in the first 3 s ignored, wake cap is a draft, cancel discards), `StateTextTest` (native captions incl. the timer), `turns.test.mjs` (the button states and the mm:ss timer; the live-label selector), and `dom-stub.mjs` gains `style.setProperty` (the level ring). Kotlin 207, JS 127, Python 2481 pass. Not verified on a device: a green-mic recording needs a phone.
