@@ -382,6 +382,33 @@ max_tokens = 2000
 # tts_sentence_max_chars = 400
 # tts_max_chars = 2000
 
+# [researchmode]                 # research mode: answers about a video looked up on the open web, with sources (ai/RESEARCH_MODE_PLAN.md); off until enabled
+# enabled = false
+# [researchmode.search]
+# url = "http://searxng.example:8080/search"   # SearXNG JSON endpoint (placeholder); no default, a personal address never enters the tree; empty: not configured
+# language = ""                  # sent as the SearXNG language parameter; empty = the engine's default
+# timeout_s = 15.0
+# max_bytes = 1048576
+# max_redirects = 3
+# min_interval_s = 1.0           # at most one search in flight and this long between two searches
+# [researchmode.urls]            # suffix matches on the host; the lists are yours to edit
+# deny_hosts = ["youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "youtube-nocookie.com"]   # every YouTube access stays behind the gate; add shorteners (bit.ly, t.co, ...) and the sign-in hosts of large providers (accounts.google.com, ...) here
+# allow_hosts = []               # empty: every public host; when filled, only these are fetched
+# results_per_query = 8
+# max_pages = 10                 # the search round's budget of pages
+# max_pages_per_host = 3
+# query_max_chars = 120
+# fetch_timeout_s = 20.0
+# page_max_bytes = 2097152       # the streamed read is cut here
+# page_max_redirects = 4
+# host_min_interval_s = 2.0      # one request per host at a time, and this long between their starts
+# min_text_chars = 400           # a page under this many extracted characters counts as refused
+# page_store_chars = 200000      # the extracted text stored per page
+# search_ttl_h = 24
+# page_ttl_d = 7
+# page_fail_ttl_h = 1            # refused, skipped and failed pages are retried after this long
+# robots_ttl_h = 24
+
 # [films]
 # subtitles_url = "https://opensubtitles-v3.strem.io"
 # subtitles_urls = []             # every subtitles source in the order asked; subtitles_url stays first (old configs)
