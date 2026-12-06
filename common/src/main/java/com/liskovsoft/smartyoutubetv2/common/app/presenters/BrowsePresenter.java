@@ -86,7 +86,6 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedOpen;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSectionError;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarDwell;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarExpansion;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsage;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsageStore;
@@ -157,19 +156,9 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private BrowseSection mCurrentSection;
     /** The More item's state: expanded shows the sections hidden by use (UTB-859) */
     private final UtubotSidebarExpansion mSidebarExpansion = new UtubotSidebarExpansion();
-    private final UtubotSidebarDwell mSidebarDwell = new UtubotSidebarDwell();
     private LongSupplier mSidebarClock = System::currentTimeMillis;
-    private final Runnable mSidebarUseCheck = () -> {
-        int usedId = mSidebarDwell.due(mSidebarClock.getAsLong());
-
-        if (usedId != -1) {
-            UtubotSidebarUsageStore.instance(getContext()).recordUse(usedId, mSidebarClock.getAsLong());
-        }
-    };
     /** The sections hidden by use in the rail as last built: findSectionIndex counts the rail, not the sections */
     private Set<Integer> mHiddenSectionIds = new HashSet<>();
-    /** The section the screen selected by itself: it counts after the start dwell, when that section is the one focused (UTB-859) */
-    private int mStartSectionId = -1;
     private int mFocusedSectionId = -1;
     /** The Films section's add-on catalog rows loaded so far, in Stremio's order (see UtubotFilmsCatalogRows) */
     /** One worker for the Films rows' heavy part (JSON parse, library mapping), so rows reach the main thread in the order they were asked for */
@@ -286,7 +275,6 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         int startSectionId = mCurrentSection != null ? mCurrentSection.getId() : mBootstrapSectionId;
         int selectedSectionIndex = findSectionIndex(startSectionId);
         mBootstrapSectionId = -1;
-        mStartSectionId = startSectionId != -1 ? startSectionId : getSidebarService().getBootSectionId(); // selected by itself (UTB-859)
         getView().selectSection(selectedSectionIndex != -1 ? selectedSectionIndex : mBootSectionIndex, true);
     }
 
@@ -856,7 +844,6 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         super.onViewDestroyed();
         disposeActions();
         saveSelectedItems();
-        Utils.removeCallbacks(mSidebarUseCheck);
     }
 
     @Override
@@ -1224,7 +1211,6 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     @Override
     public void onSectionFocused(int sectionId) {
         if (UtubotSidebarUsage.isExpansionItem(sectionId)) {
-            cancelSidebarUse(); // the previous section was left: it counts nothing (UTB-859)
             return; // More and Less toggle on OK only (see toggleSidebarExpansion), never on focus
         }
 
@@ -1232,7 +1218,6 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         mCurrentSection = findSectionById(sectionId);
         mCurrentVideo = null; // fast scroll through the sections (fix empty selected item)
         mFocusedSectionId = sectionId;
-        scheduleSidebarUse(sectionId);
 
         // Opening the Inbox marks the caller's results read: the state is on the server, shared across the user's clients,
         // so the new-results badge clears here and on the phone and the extension (see updateInboxBadge)
@@ -1290,25 +1275,15 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     }
 
     /**
-     * A reported focus starts the dwell clock (UTB-859): the section counts as used once the focus has rested on it for 2 s, or
-     * 30 s for the section that is selected by itself at start. Moving on before that counts nothing.
+     * The viewer entered the section: the focus moved from the rail into its content, or OK opened it (UTB-1035). Only this counts
+     * a use; a focus resting on the rail item or the section selected by itself at start does not.
      */
-    private void scheduleSidebarUse(int sectionId) {
-        boolean startSection = sectionId == mStartSectionId;
-        mStartSectionId = -1;
-        long dwellMs = startSection ? UtubotSidebarDwell.START_DWELL_MS : UtubotSidebarDwell.FOCUS_DWELL_MS;
-        long delayMs = mSidebarDwell.focused(sectionId, mSidebarClock.getAsLong(), dwellMs);
+    public void onSidebarSectionEntered(int sectionId) {
+        if (UtubotSidebarUsage.isExpansionItem(sectionId) || sectionId < 0) {
+            return;
+        }
 
-        Utils.removeCallbacks(mSidebarUseCheck);
-        Utils.postDelayed(mSidebarUseCheck, delayMs);
-    }
-
-    /**
-     * The focus left the section (More, Less, the account item): its pending use is dropped, it counts nothing (UTB-859)
-     */
-    public void cancelSidebarUse() {
-        mSidebarDwell.focused(-1, mSidebarClock.getAsLong(), 0);
-        Utils.removeCallbacks(mSidebarUseCheck);
+        UtubotSidebarUsageStore.instance(getContext()).recordUse(sectionId, mSidebarClock.getAsLong());
     }
 
     @Override

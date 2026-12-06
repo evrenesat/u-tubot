@@ -10,11 +10,12 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
- * The modern skin's More and Less (UTB-859): OK toggles, Back collapses first, leaving the rail collapses and the account item
- * cancels the usage timer. The fragment needs the whole TV app to run, so its source is read: each hook must be in its method.
+ * The modern skin's More and Less (UTB-859) and the use count (UTB-1035): OK toggles, Back collapses first, leaving the rail
+ * collapses, and a section counts on entering its content or on OK, never on a rail focus. The fragment needs the whole TV app to run, so its source is read: each hook must be in its method.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
@@ -51,17 +52,29 @@ public class ModernBrowseFragmentSidebarTest {
     }
 
     @Test
-    public void leavingTheRailCancelsTheTimerAndCollapses() throws Exception {
-        String method = method(source(), "public void onFocusLeft()");
+    public void leavingTheRailCollapses() throws Exception {
+        assertTrue(method(source(), "public void onFocusLeft()")
+                .contains("mPresenter.collapseSidebar();"));
+    }
 
-        assertTrue(method.contains("mPresenter.cancelSidebarUse();"));
-        assertTrue(method.contains("mPresenter.collapseSidebar();"));
+    /** A section counts only when the viewer enters its content (DPAD_RIGHT from the rail) or opens it (OK), never on a rail focus */
+    @Test
+    public void enteringTheContentCountsTheSection() throws Exception {
+        assertTrue(method(source(), "private boolean routeKey(int keyCode)")
+                .contains("mPresenter.onSidebarSectionEntered(mSectionId);"));
     }
 
     @Test
-    public void theAccountItemMoreAndLessCancelTheTimer() throws Exception {
-        assertTrue(method(source(), "public void onFocusOnNonSection()")
-                .contains("mPresenter.cancelSidebarUse();"));
+    public void okOnASectionCountsIt() throws Exception {
+        assertTrue(method(source(), "public void onSectionClicked(int sectionId)")
+                .contains("mPresenter.onSidebarSectionEntered(sectionId);"));
+    }
+
+    @Test
+    public void aRailFocusDoesNotCountASection() throws Exception {
+        String method = method(source(), "public void onSectionFocused(int sectionId)");
+
+        assertFalse(method.contains("onSidebarSectionEntered"));
     }
 
     @Test
