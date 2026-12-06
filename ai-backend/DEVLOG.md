@@ -5,6 +5,12 @@
 - `PUT /v1/films/progress` takes optional `sent_ms`: an item's `updated_ms` is shifted by server time minus `sent_ms` when they differ by more than 5 s (`film_progress.clock_shift`). A slow TV clock is no longer ignored; without `sent_ms` nothing changes.
 - Tests: `tests/test_film_progress_removal_clock.py` (29). The red run on the code before the change: 23 failed, 6 passed (the 6 pin behaviour that must not change).
 - Design rows 8, 9 and 17 of `watch-progress-stable-design.md`. Contract: "Watch progress: removal identity and clock correction". TV not changed in this checkpoint.
+## 2026-12-06 (UTB-1003 checkpoint 2: derive_continue, the pure rule of Continue watching)
+
+- New `src/utubot/film_continue.py`: `derive_continue(progress_rows, watched_states, episode_lists, dismissals, now_ms)` returns `(items, hidden)` for rules R1-R8 of the design (`watch-progress-stable-design.md` section C). Pure: no clock, database or route. Route is checkpoint 3.
+- Table test `tests/test_film_continue_table.py` (40 cases, one per shape of section B) on synthetic fixtures `tests/fixtures/film_continue/rows.json` and `episodes.json`: invented ids and names, a fixed `now_ms`. The real export stays out of git. Before the module existed the test failed at collection, so every case was red.
+- Decision: a series next card uses the first aired, unwatched and unfinished episode after the anchor; `watched_states` and finished rows both skip. Assumption for the reviewer: a dismissal and a title removal are both `hidden` with reason `dismissed`.
+- Tests: ai-backend `uv run pytest -q` 3163 passed; `node --test tests/js/*.mjs` 161 passed; ruff check and format clean.
 
 ## 2026-12-06 (UTB-959: the voice retention job is wired; checkpoint 11 of the voice plan, issue #188)
 
