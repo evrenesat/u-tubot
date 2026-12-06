@@ -6,6 +6,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -33,6 +36,15 @@ public final class UtubotScreenState {
     /** The youtube video id form the backend accepts; a card whose id is not this is not reported on the screen list */
     private static final Pattern YOUTUBE_ID = Pattern.compile("^[A-Za-z0-9_-]{11}$");
 
+    /** The subtitle lines of a film sent with its state: from this many seconds before the position to this many after */
+    public static final double NEAR_BEFORE_S = 20;
+    public static final double NEAR_AFTER_S = 5;
+    public static final int NEAR_MAX = 30;
+    public static final int NEAR_TEXT_MAX = 200;
+
+    private static final Pattern MARKUP = Pattern.compile("<[^>]*>|\\{[^}]*\\}");
+    private static final Pattern SPACES = Pattern.compile("\\s+");
+
     /** A card on screen: its video id and title, the thumbnail when it is known */
     public static final class Card {
         public final String videoId;
@@ -44,6 +56,17 @@ public final class UtubotScreenState {
             this.videoId = videoId == null ? "" : videoId;
             this.title = title == null ? "" : title;
             this.thumbnail = thumbnail;
+        }
+    }
+
+    /** One subtitle line of a film: its start in seconds and its text */
+    public static final class Line {
+        public final double startS;
+        public final String text;
+
+        public Line(double startS, @Nullable String text) {
+            this.startS = startS;
+            this.text = text == null ? "" : text;
         }
     }
 
@@ -60,6 +83,8 @@ public final class UtubotScreenState {
         public final UtubotFilmPlay film;
         /** The playback speed (1.0 is normal) */
         public final double speed;
+        /** The film's subtitle lines read so far (any order); empty when none */
+        public final List<Line> subtitles;
 
         public Playback(@Nullable String videoId, @Nullable String title, double positionS, double durationS, boolean paused,
                         @Nullable UtubotFilmPlay film) {
@@ -68,6 +93,11 @@ public final class UtubotScreenState {
 
         public Playback(@Nullable String videoId, @Nullable String title, double positionS, double durationS, boolean paused,
                         @Nullable UtubotFilmPlay film, double speed) {
+            this(videoId, title, positionS, durationS, paused, film, speed, Collections.<Line>emptyList());
+        }
+
+        private Playback(@Nullable String videoId, @Nullable String title, double positionS, double durationS, boolean paused,
+                         @Nullable UtubotFilmPlay film, double speed, List<Line> subtitles) {
             this.videoId = videoId;
             this.title = title;
             this.positionS = Math.max(0, positionS);
@@ -75,14 +105,19 @@ public final class UtubotScreenState {
             this.paused = paused;
             this.film = film;
             this.speed = speed > 0 ? speed : DEFAULT_SPEED;
+            this.subtitles = subtitles;
         }
 
         public Playback at(double positionS, double durationS, boolean paused) {
-            return new Playback(videoId, title, positionS, durationS, paused, film, speed);
+            return new Playback(videoId, title, positionS, durationS, paused, film, speed, subtitles);
         }
 
         public Playback at(double positionS, double durationS, boolean paused, double speed) {
-            return new Playback(videoId, title, positionS, durationS, paused, film, speed);
+            return new Playback(videoId, title, positionS, durationS, paused, film, speed, subtitles);
+        }
+
+        public Playback withSubtitles(List<Line> lines) {
+            return new Playback(videoId, title, positionS, durationS, paused, film, speed, lines);
         }
     }
 
@@ -176,6 +211,10 @@ public final class UtubotScreenState {
             for (Map.Entry<String, Object> fact : UtubotModels.FilmMeta.of(playback.film).facts().entrySet()) {
                 film.put(fact.getKey(), fact.getValue());
             }
+            JSONArray near = subtitlesNear(playback.subtitles, playback.positionS);
+            if (near != null) {
+                film.put("subtitles_near", near);
+            }
             doc.put("film", film);
         } else {
             putText(doc, "video_id", playback.videoId);
@@ -204,6 +243,53 @@ public final class UtubotScreenState {
         if (value != null && !value.isEmpty()) {
             doc.put(key, value);
         }
+    }
+
+    /**
+     * The lines within {@link #NEAR_BEFORE_S} before the position and {@link #NEAR_AFTER_S} after it, in time order, at most
+     * {@link #NEAR_MAX}; each text has its markup removed and is cut to {@link #NEAR_TEXT_MAX}. Null when none is left, so
+     * the field is omitted.
+     */
+    @Nullable
+    public static JSONArray subtitlesNear(List<Line> lines, double positionS) throws JSONException {
+        List<Line> sorted = new ArrayList<>(lines);
+        Collections.sort(sorted, new Comparator<Line>() {
+            @Override
+            public int compare(Line a, Line b) {
+                return Double.compare(a.startS, b.startS);
+            }
+        });
+
+        JSONArray out = new JSONArray();
+
+        for (Line line : sorted) {
+            if (out.length() >= NEAR_MAX) {
+                break;
+            }
+
+            if (line.startS < positionS - NEAR_BEFORE_S || line.startS > positionS + NEAR_AFTER_S) {
+                continue;
+            }
+
+            String text = clean(line.text);
+
+            if (text.isEmpty()) {
+                continue;
+            }
+
+            JSONObject cue = new JSONObject();
+            cue.put("t_s", line.startS);
+            cue.put("text", text);
+            out.put(cue);
+        }
+
+        return out.length() == 0 ? null : out;
+    }
+
+    /** Markup stripped, white space collapsed and the text cut to {@link #NEAR_TEXT_MAX} */
+    static String clean(String text) {
+        String plain = SPACES.matcher(MARKUP.matcher(text).replaceAll("")).replaceAll(" ").trim();
+        return plain.length() > NEAR_TEXT_MAX ? plain.substring(0, NEAR_TEXT_MAX) : plain;
     }
 
     /** A text the backend bounds to {@link #TEXT_MAX}: clip it so one long field does not refuse the whole state */
