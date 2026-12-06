@@ -104,7 +104,10 @@
     <string name="sidebar_hide_unused_summary">Sections you haven\'t opened for this many days move behind the three dots (More). Off shows them all.</string>
     <string name="sidebar_show_all_again">Show all items again (reset usage)</string>
     <string name="sidebar_hide_off">Off</string>
-    <string name="sidebar_hide_days">%d days</string>
+    <plurals name="sidebar_hide_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
     <string name="large_ui">Large UI</string>
     <string name="video_grid_scale">Video grid scale</string>
     <string name="scale_ui">UI scale</string>

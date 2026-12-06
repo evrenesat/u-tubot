@@ -130,6 +130,13 @@ export function progress(state) {
   return Math.max(0, Math.min(1, state.position_s / state.duration_s));
 }
 
+// The answer player's bar: the real audio time over its length, and only for the player that owns the audio element.
+// A paused or ended element keeps its position, so the bar stops with the sound.
+export function playerFraction(audio, active) {
+  if (!active || !audio || !audio.duration) return 0;
+  return Math.max(0, Math.min(1, audio.currentTime / audio.duration));
+}
+
 export function stepLabel(kind) {
   return { context: "Screen", vision: "Picture", search: "Search", read: "Reading", write: "Writing" }[kind] || kind;
 }
@@ -235,7 +242,6 @@ export const VOICE_VIEWS = {
   idle: { label: "Tap the mic to ask", icon: "mic", disabled: false, cancel: false },
   wake: { label: "Say R2T4 or tap the mic", icon: "mic", disabled: false, cancel: false },
   recording: { label: "Listening. Tap to send.", icon: "stop", disabled: false, cancel: true },
-  draft: { label: "The recording hit its limit. Tap to send.", icon: "chevron", disabled: false, cancel: true },
   transcribing: { label: "Understanding...", icon: "spinner", disabled: true, cancel: false },
   thinking: { label: "Thinking…", icon: "mic", disabled: false, cancel: false },
   speaking: { label: "Speaking… tap to stop", icon: "stop", disabled: false, cancel: false },
@@ -254,7 +260,6 @@ export function wakeLabel(phrase) {
 export function turnView({ native = "idle", playing = false, thinking = false, playbackAware = true } = {}) {
   if (native === "error") return "error";
   if (native === "recording") return "recording";
-  if (native === "draft") return "draft";
   if (native === "transcribing" || native === "asking") return "transcribing";
   if (playing || native === "speaking") return "speaking";
   if (thinking) return "thinking";
@@ -263,7 +268,7 @@ export function turnView({ native = "idle", playing = false, thinking = false, p
 
 // What the mic button does in a view. `interrupt` stops all playback first, then asks the shell to record.
 export function micAction(view) {
-  if (view === "recording" || view === "draft") return "send";
+  if (view === "recording") return "send";
   if (view === "speaking") return "interrupt";
   if (view === "transcribing") return "none";
   return "start";
@@ -271,7 +276,7 @@ export function micAction(view) {
 
 // While the user records or waits for the transcript, nothing of ours may play.
 export function userHasTurn(view) {
-  return view === "recording" || view === "draft" || view === "transcribing";
+  return view === "recording" || view === "transcribing";
 }
 
 // The running time of a recording as mm:ss (a recording can run for the whole cap).
@@ -322,6 +327,14 @@ export function isHeld(reply) {
 
 // Input the page ignored (a held reason from the server, or the page's own voice): a notice that stays NOTICE_MS, never silence.
 export const NOTICE_MS = 6_000;
+// The spoiler toast of an answer with a hidden spoiler: it leaves by itself, no button, and blocks nothing.
+export const SPOILER_TOAST = "This answer has a hidden spoiler";
+export const SPOILER_TOAST_MS = 4_000;
+export const SPOILER_SHOW = "Spoiler: tap to show";
+export const SPOILER_HIDE = "Spoiler: tap to hide";
+export function hasSpoiler(answer) {
+  return (answer && answer.blocks || []).some((b) => b && b.type === "spoiler");
+}
 export const OWN_VOICE_MS = 120_000;
 export const BLANK_NOTICE = NO_WORDS_NOTICE;
 const IGNORED_REASON = {

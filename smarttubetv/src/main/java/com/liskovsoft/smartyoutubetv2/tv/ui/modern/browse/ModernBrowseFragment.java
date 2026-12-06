@@ -485,6 +485,8 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
             return;
         }
 
+        mPresenter.onSidebarSectionEntered(sectionId); // OK opens the section: it counts (UTB-1035)
+
         if (sectionId != mSectionId) {
             mFocusOnContent = true;
             onSectionFocused(sectionId);
@@ -516,13 +518,11 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
 
     @Override
     public void onFocusLeft() {
-        mPresenter.cancelSidebarUse();
         mPresenter.collapseSidebar(); // leaving the rail collapses the hidden sections again (UTB-859)
     }
 
     @Override
     public void onFocusOnNonSection() {
-        mPresenter.cancelSidebarUse(); // the account item, More or Less: the section left counts nothing (UTB-859)
     }
 
     @Override
@@ -552,6 +552,7 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
         }
 
         if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && mRail.hasFocus()) {
+            mPresenter.onSidebarSectionEntered(mSectionId); // the viewer entered the section's content (UTB-1035)
             focusOnContent();
             return true;
         }
