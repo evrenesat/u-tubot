@@ -1,8 +1,8 @@
-"""Search over the settings schema (`GET /v1/settings/index`): every setting by title, path and help text.
+"""Search over the settings schema (`GET /v1/settings/index`): every setting by title, path, help text and key.
 
 The index is built from `ai/settings/schema.json` (the same registry the web Settings page and the TV read), so a
 new setting is searchable without any UI edit. A match ranks title over path over help text. Matching ignores case
-and accents; a query matches when every word is found in one of the fields.
+and accents; a query matches when every word is found in one of the fields (a word of the key, such as `summary`, counts).
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 import unicodedata
 from typing import Any
 
-RANK = {"title": 0, "path": 1, "help": 2}
+RANK = {"title": 0, "path": 1, "help": 2, "key": 3}
 NAMES = {v: k for k, v in RANK.items()}
 SNIPPET_CHARS = 80
 
@@ -37,7 +37,7 @@ def _snippet(text: str, needle: str) -> str:
 
 def _field_rank(fields: dict[str, str], word: str) -> int | None:
     """The best rank of the first field that holds `word`, or None when no field does."""
-    for name in ("title", "path", "help"):
+    for name in ("title", "path", "help", "key"):
         if word in fold(fields[name]):
             return RANK[name]
     return None
@@ -68,7 +68,12 @@ def search(index: list[dict[str, Any]], query: str, limit: int = 50) -> list[dic
         return []
     scored: list[tuple[int, int, dict[str, Any]]] = []
     for position, entry in enumerate(index):
-        fields = {"title": entry["title"], "path": entry["path"], "help": entry["help"]}
+        fields = {
+            "title": entry["title"],
+            "path": entry["path"],
+            "help": entry["help"],
+            "key": entry["key"],
+        }
         ranks = [_field_rank(fields, word) for word in words]
         if any(r is None for r in ranks):
             continue

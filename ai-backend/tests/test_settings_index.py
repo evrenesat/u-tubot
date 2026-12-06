@@ -1,4 +1,4 @@
-"""Settings search index (`GET /v1/settings/index`): completeness, ranking, help-text match and accents."""
+"""Settings search index (`GET /v1/settings/index`): completeness, ranking, help-text and key match, accents."""
 
 from __future__ import annotations
 
@@ -46,8 +46,38 @@ def test_each_setting_is_found_by_a_word_of_its_own_help_text(index):
 def test_a_title_match_ranks_above_a_help_match(index):
     results = si.search(index, "summary")
     ranks = [r["rank"] for r in results]
-    assert ranks == sorted(ranks, key=["title", "path", "help"].index)
+    assert ranks == sorted(ranks, key=["title", "path", "help", "key"].index)
     assert results[0]["rank"] == "title"
+
+
+def test_a_key_match_is_found_and_ranks_last(index):
+    hit = next(r for r in si.search(index, "summary_panel") if r["key"] == "ai.summary_panel")
+    assert hit["rank"] == "key"
+    assert "summary_panel" in hit["snippet"]
+    crafted = [
+        {
+            "key": "x.zebra_flag",
+            "title": "Other",
+            "path": "Other",
+            "help": "Other",
+            "group": "g",
+            "type": "bool",
+        },
+        {
+            "key": "x.plain",
+            "title": "Zebra",
+            "path": "Other",
+            "help": "Other",
+            "group": "g",
+            "type": "bool",
+        },
+    ]
+    assert keys(si.search(crafted, "zebra")) == ["x.plain", "x.zebra_flag"]
+
+
+def test_each_setting_is_found_by_its_own_key(index):
+    for entry in index:
+        assert entry["key"] in keys(si.search(index, entry["key"])), entry["key"]
 
 
 def test_a_help_only_match_is_found_with_its_snippet(index):
@@ -85,7 +115,7 @@ def test_a_path_match_is_ranked_below_a_title_match(index):
     results = si.search(index, "cuts")
     ranks = [r["rank"] for r in results]
     assert "path" in ranks and "title" in ranks
-    assert ranks == sorted(ranks, key=["title", "path", "help"].index)
+    assert ranks == sorted(ranks, key=["title", "path", "help", "key"].index)
 
 
 async def test_route_answers_with_the_ranked_results(env):
