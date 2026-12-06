@@ -21,6 +21,20 @@
 - The row logs `continue: <title> S02E12 finished, episodes <n>, next <S02E13|none|unknown>` (tag `UtubotFilms`) for each finished series.
 - Tests: `UtubotFilmsProgressTest` (finished card, list arrives, stale and fresh lists, rate limit, log line, removal still hides) and `UtubotFilmsEpisodesTest` (fetch, failure retried after the gap, stale refresh). Contract: "Continue watching, finished series (UTB-1004)".
 - Not run on a device (no adb).
+## 2026-12-06 (UTB-1035: sidebar hide-by-use: periods from 1 day, count only real entry)
+
+- Owner (6 Dec): 7 days is too long a minimum, and a focus resting on the rail (2 s) or the section selected at start (30 s) counted as a use.
+- Now: periods are Off, 1, 2, 3, 7, 14, 30, 60 days (`UtubotSidebarUsage.HIDE_AFTER_DAYS_CHOICES`); the label is a plural (`sidebar_hide_days`). Stored values are kept.
+- Now: a use counts only on entry: DPAD right from the rail into the section's content (`ModernBrowseFragment.routeKey`) or OK on the section (`onSectionClicked`), via `BrowsePresenter.onSidebarSectionEntered`. The timers (`UtubotSidebarDwell`, 2 s and 30 s, `cancelSidebarUse`) are removed; a rail focus, More, Less and the account item count nothing.
+- Library survey: no library needed. The rule is a timestamp per section and a count of entries, in the existing `UtubotSidebarUsageStore`; the Android leanback focus callbacks already report the rail focus and the content entry we need.
+- Tests: `BrowsePresenterSidebarTest` (rail focus resting counts nothing, entering the content counts, OK counts, More and Less count nothing, the start section counts nothing until entered, the periods), `UtubotSidebarUsageTest.choicesAreTheSettingValues`, `MainUIDataTest.sidebarHideAfterDaysIsPersisted` (1 day round trip), `ModernBrowseFragmentSidebarTest` (the hooks in their methods).
+- Not a flake fix: `UtubotAssessFlowTest` fails about one run in two on main and on this branch, with the same "resolver did not finish" (5 s wall-clock poll); it is not caused by this change.
+- Not done: before/after screenshots (emulator), see the pull request.
+
+## 2026-12-06 (UTB-1005: watch progress checkpoint 1, server episode list cache)
+
+- The server keeps the episode list of each series (`film_episodes`, `film_episode_lists`), read from the catalogue the TV uses, refreshed on series progress writes and daily. `GET /v1/films/episodes/{title_id}` answers the list with its age and error. Nothing on the TV changes yet; the list is the input of checkpoints 2 and 3.
+- Tests: `ai-backend/tests/test_film_episodes.py` (18), `ai-backend/tests/test_stremio_library.py` (1). Contract: `ai/CONTRACT.md`, "Episode lists on the server"; docs: `docs/server.md`, "Episode lists of a series".
 
 ## 2026-12-06 (UTB-1016: skip-next to an episode shows its name)
 

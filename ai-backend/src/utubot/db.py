@@ -286,6 +286,12 @@ CREATE TABLE IF NOT EXISTS film_titles(
 CREATE TABLE IF NOT EXISTS film_episode_titles(
    title_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL, name TEXT NOT NULL,
    updated_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(title_id, season, episode));
+CREATE TABLE IF NOT EXISTS film_episodes(
+   title_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '',
+   released_ms INTEGER, PRIMARY KEY(title_id, season, episode));
+CREATE TABLE IF NOT EXISTS film_episode_lists(
+   title_id TEXT PRIMARY KEY, fetched_ms INTEGER NOT NULL DEFAULT 0, ok_ms INTEGER,
+   episode_count INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS film_states(
    user TEXT NOT NULL, title_id TEXT NOT NULL, video_id TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
    value INTEGER NOT NULL DEFAULT 0, changed_ms INTEGER NOT NULL DEFAULT 0,
@@ -352,6 +358,17 @@ CREATE INDEX IF NOT EXISTS research_urls_task ON research_urls(task_id);
 CREATE TABLE IF NOT EXISTS intent_verdicts(
   day TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(day, kind, reason));
+CREATE TABLE IF NOT EXISTS research_searches(
+  cache_key TEXT PRIMARY KEY, language TEXT NOT NULL DEFAULT '', results TEXT NOT NULL,
+  created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS research_pages(
+  cache_key TEXT PRIMARY KEY, url TEXT NOT NULL, final_url TEXT, status INTEGER,
+  state TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT 'plain',
+  title TEXT, date TEXT, text TEXT, text_sha256 TEXT, bytes INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS research_pages_created ON research_pages(created_at);
+CREATE TABLE IF NOT EXISTS research_robots(
+  host TEXT PRIMARY KEY, body TEXT, created_at REAL NOT NULL);
 """
 
 JOB_COLUMNS = {

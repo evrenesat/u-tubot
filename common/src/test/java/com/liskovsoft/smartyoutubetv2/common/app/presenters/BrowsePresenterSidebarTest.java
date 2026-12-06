@@ -46,6 +46,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -166,26 +167,62 @@ public class BrowsePresenterSidebarTest {
         assertTrue(mView.rail.contains(UtubotSidebarUsage.MORE_ID));
     }
 
-    /** A section focused for 2 s counts as used by the presenter's clock; 1.9 s does not */
+    /** A focus resting on the rail item for any time counts nothing: only entering the section's content does (UTB-1035) */
     @Test
-    public void aFocusCountsOnlyAfterTwoSecondsOnTheRealPath() throws Exception {
+    public void aRailFocusResting() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
+        long before = store.getUsage(UtubotFilmsSection.ID).lastUsedMs;
+
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        mClockMs = NOW + 60_000;
+
+        assertEquals(before, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+    }
+
+    /** The focus moving from the rail into the section's content is a real entry: it counts at once */
+    @Test
+    public void enteringTheContentCountsTheSection() throws Exception {
         useAllSectionsSince(NOW - 30 * DAY);
         UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
         mPresenter.onSectionFocused(UtubotFilmsSection.ID);
-        long before = store.getUsage(UtubotFilmsSection.ID).lastUsedMs;
+        int countBefore = store.getUsage(UtubotFilmsSection.ID).count;
 
-        mClockMs = NOW + 1_900;
-        ShadowLooper.idleMainLooper(1_900, TimeUnit.MILLISECONDS);
-        assertEquals(before, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+        mClockMs = NOW + 500;
+        mPresenter.onSidebarSectionEntered(UtubotFilmsSection.ID);
 
-        mClockMs = NOW + 2_000;
-        ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS);
-        assertEquals(NOW + 2_000, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+        assertEquals(NOW + 500, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+        assertEquals(countBefore + 1, store.getUsage(UtubotFilmsSection.ID).count);
     }
 
-    /** The section opened by itself counts after 30 s, not after the 2 s focus dwell */
+    /** OK on a section opens it: that counts too, even when the focus did not rest on it */
     @Test
-    public void theStartSectionCountsAfterThirtySecondsOnTheRealPath() throws Exception {
+    public void okOnASectionCountsIt() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
+
+        mClockMs = NOW + 700;
+        mPresenter.onSidebarSectionEntered(UtubotFilmsSection.ID);
+
+        assertEquals(NOW + 700, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+    }
+
+    /** More and Less never count as a section, even when OK is pressed on them */
+    @Test
+    public void okOnMoreOrLessCountsNothing() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
+
+        mPresenter.onSidebarSectionEntered(UtubotSidebarUsage.MORE_ID);
+        mPresenter.onSidebarSectionEntered(UtubotSidebarUsage.LESS_ID);
+
+        assertNull(store.getUsage(UtubotSidebarUsage.MORE_ID));
+        assertNull(store.getUsage(UtubotSidebarUsage.LESS_ID));
+    }
+
+    /** The section the screen opens by itself is not used until the viewer enters it, however long it stays selected */
+    @Test
+    public void theStartSectionDoesNotCountUntilEntered() throws Exception {
         useAllSectionsSince(NOW - 30 * DAY);
         UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
         setPresenterView(null);
@@ -196,13 +233,24 @@ public class BrowsePresenterSidebarTest {
         mPresenter.onSectionFocused(UtubotFilmsSection.ID); // the fragment reports the section it selected by itself
         long before = store.getUsage(UtubotFilmsSection.ID).lastUsedMs;
 
-        mClockMs = NOW + 2_500;
-        ShadowLooper.idleMainLooper(2_500, TimeUnit.MILLISECONDS);
+        mClockMs = NOW + 60_000;
         assertEquals(before, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
 
-        mClockMs = NOW + 30_000;
-        ShadowLooper.idleMainLooper(27_500, TimeUnit.MILLISECONDS);
-        assertEquals(NOW + 30_000, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+        mPresenter.onSidebarSectionEntered(UtubotFilmsSection.ID);
+        assertEquals(NOW + 60_000, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+    }
+
+    /** The screen's own selection of a section at start counts nothing when the screen opens, not even at once */
+    @Test
+    public void theScreenSelectingItsStartSectionCountsNothing() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
+        long before = store.getUsage(MediaGroup.TYPE_HOME).lastUsedMs;
+
+        mPresenter.updateSections();
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HOME);
+
+        assertEquals(before, store.getUsage(MediaGroup.TYPE_HOME).lastUsedMs);
     }
 
     /**
@@ -302,26 +350,34 @@ public class BrowsePresenterSidebarTest {
         assertFalse(mView.rail.contains(UtubotFilmsSection.ID));
     }
 
-    /** Focus on More or on the account item cancels the pending usage: the section left behind counts nothing */
+    /** Focus on More or the account item resting counts nothing for the section left behind (UTB-1035) */
     @Test
-    public void focusOnMoreOrTheAccountItemCancelsTheUsageTimer() throws Exception {
+    public void focusOnMoreOrTheAccountItemCountsNothing() throws Exception {
         useAllSectionsSince(NOW - 30 * DAY);
         UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
         mPresenter.updateSections();
-        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
         long before = store.getUsage(UtubotFilmsSection.ID).lastUsedMs;
 
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
         mPresenter.onSectionFocused(UtubotSidebarUsage.MORE_ID);
-        mClockMs = NOW + 5_000;
-        ShadowLooper.idleMainLooper(5_000, TimeUnit.MILLISECONDS);
-        assertEquals(before, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+        mClockMs = NOW + 60_000;
 
-        mPresenter.onSectionFocused(UtubotLaterSection.ID);
-        mPresenter.cancelSidebarUse();
-        mClockMs = NOW + 10_000;
-        ShadowLooper.idleMainLooper(5_000, TimeUnit.MILLISECONDS);
         assertEquals(before, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
         assertEquals(NOW - 30 * DAY, store.getUsage(UtubotLaterSection.ID).lastUsedMs);
+    }
+
+    /** The periods offered: 1, 2, 3, 7, 14, 30 and 60 days, and Off; a stored choice of an earlier version stays valid */
+    @Test
+    public void theHideAfterDaysChoicesAreOneToSixtyDaysAndOff() {
+        assertEquals(Arrays.asList(0, 1, 2, 3, 7, 14, 30, 60), toList(UtubotSidebarUsage.HIDE_AFTER_DAYS_CHOICES));
+    }
+
+    private static List<Integer> toList(int[] values) {
+        List<Integer> list = new ArrayList<>();
+        for (int value : values) {
+            list.add(value);
+        }
+        return list;
     }
 
     /** The classic skin shows every section: nothing is hidden, More is never added, and nothing is collapsed (UTB-859) */

@@ -1355,6 +1355,8 @@ The film's release facts (`source_kind`, `source_key`, `release_key`, `release_d
 
 Film subtitle lines (UTB-1013): a film's `film` object may carry `"subtitles_near":[{"t_s","text"}]`, at most 30 entries in time order. These are the cues of the subtitle track selected on the TV (embedded or from the internet, whatever the player holds) whose start lies in `[position_s - 20, position_s + 5]`. `text` has its markup and `{...}` tags removed, white space collapsed and is cut to 200 characters. The field is omitted when no subtitle track is selected, nothing is loaded yet, or no cue falls in the window. The TV reads the lines from memory on the scheduler thread, never from disk. Not sent for a YouTube video.
 
+Film subtitles near the position (`film.subtitles_near`, UTB-1012): an optional list, at most 40 items, of `{"t_s":<seconds>,"text":<line>}` (text at most 300 characters) that the TV reported for the lines around the paused position. The server keeps the well-formed items and drops the others without refusing the post; an absent or empty list is left out. A research question on a film puts them in the context and in the vision prompt as `Subtitles near the position:` (only the lines inside the vision window: from `[research] vision_transcript_before_s` (20) before the position to `vision_transcript_after_s` (5) after it; a watch-along question keeps only those before it). In the vision prompt the times are relative to the pause (`[-2.4 s] ...`).
+
 Sent on every change (screen, focus, play, pause, seek) after a debounce of about 1 s, with a heartbeat every 30 s while the player runs.
 With the device setting `screen.share` off the TV sends one `{"screen":"other"}` and stops. The setting is device scope, default on.
 The browser extension sends the same document from its watch, search and channel pages (parity row `screen-share`, not built yet).
@@ -1783,7 +1785,8 @@ All routes take a user token or browser session (a state-changing call from a se
   `{"type":"text","markdown"}` (Markdown subset; `[n]` cites item n of the links block), `{"type":"heading","text"}`,
   `{"type":"image","url","caption","source_url"}`, `{"type":"card","title","subtitle","image","url","facts":[[label,value]]}`,
   `{"type":"links","items":[{"title","url","site","snippet"}]}` (the sources, numbered; at most one block), `{"type":"video","youtube_id","start_s","title"}`,
-  `{"type":"timeline","items":[{"t","label"}]}`, `{"type":"quote","text","source_url"}`, `{"type":"table","columns","rows"}`.
+  `{"type":"timeline","items":[{"t","label"}]}`, `{"type":"quote","text","source_url"}`, `{"type":"table","columns","rows"}`,
+  `{"type":"spoiler","warning","markdown"}` (see "Spoilers" below).
   Clients render text as text (never as markup) and open `video` as a YouTube link.
 - Film frames at the exact onset (UTB-736): a research question on a `film` screen takes its frame at the exact playback position of
   the onset (`_onset`, the moment the user started speaking), not rounded to `frame_position_step_s`. The cache key of such a frame is
@@ -1806,6 +1809,33 @@ All routes take a user token or browser session (a state-changing call from a se
 - Page bridge for the native shell (all optional): `window.UtubotNative` `speak(text)`, `stopSpeaking()`, `startVoice()`, `voiceState()`; the shell
   calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
   The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
+
+### Phone research: spoilers (addendum, 2026-12-06, UTB-1014)
+
+- A film or series answer: the writer is told the viewer's position is the present (`SPOILER_RULE`, next to the screen rule).
+  Anything after the position is a spoiler and stays out unless the question clearly asks about the future. A spoiler goes ONLY in
+  `{"type":"spoiler","warning","markdown"}` (`warning` one short line with no spoiler words, at most `SHORT_MAX_CHARS` 120; `markdown`
+  at most `text_max_chars`). When the subject is ambiguous (for example "that device") the writer names in one line which one it means.
+- Validation: the block is accepted in its own position and kept whole. `spoiler_leaks` rejects the answer when any run of
+  `SPOILER_NGRAM` (5) words of a spoiler block (a spoiler of 3 to 4 words: the whole text and its 3-word runs; 1 to 2 words: the whole text) shows in `spoken`, a text, the document, a card, a quote or the warning; the reply is
+  repaired once, like any schema problem. The spoken answer is never built from a spoiler block (`speakable` reads the text blocks
+  only); the article (`document_from_blocks`) and the fallback text skip it too.
+- Clients: the phone page renders a spoiler as a blurred box "Spoiler: tap to show" with its warning; a tap shows the text, a tap again
+  hides it. An answer with a spoiler opens with a toast "This answer has a hidden spoiler" that leaves after 4 s (no button, not
+  blocking). The toast's motion is the page's reduced-motion rule (durations near zero).
+- Browser extension: n/a. The extension does not render research answers yet (`phone-research` in `ai/BROWSER_EXTENSION_PLAN.md` is
+  the page in a tab; the extension side is its row), so the spoiler box comes with that tab, not in this change.
+- Tests: `tests/test_research_spoiler.py`, `tests/js/spoiler.test.mjs`.
+
+### Phone research: the picture strip and the subtitles (addendum, UTB-1012)
+
+- The picture of a question is a strip of frames, not one: the paused moment (0 s) and the offsets in `[research] vision_offsets_s` (default `[-3.0, -1.5, 0.0, 1.0]`, at most 8) around the position, clamped to 0 and to the duration when known, fetched concurrently by the existing frame cache keys. A `no_future` (watch-along) question asks only the offsets at or before the position.
+- The strip's offsets are exact for a YouTube video too (`@exact<bucket>` keys, the 0.5 s bucket, no rounding to `frame_position_step_s`), so each offset is its own frame; watch-along keeps the rounded step.
+- The moment must arrive (it is the stored `research_tasks.frame`); a failed offset is left out and the others are kept. A failed moment says what it said before (no picture, or the film could not be taken).
+- The vision model gets the strip as several images in time order, each text-labelled `Frame at <offset> s`, with the note that the viewer paused at 0 s and may mean anything in the strip. With `vision_multi_image = false` (a model that takes one image) the strip is one labelled contact sheet, side by side, no wider than `[screens] frame_width` (`vision_strip.py`, Pillow).
+- The YouTube transcript in the vision prompt is the lines from `vision_transcript_before_s` (20) before to `vision_transcript_after_s` (5) after the position. The writer's context keeps `transcript_window_s` as before.
+- A film's `film.subtitles_near` (see "Screen state, frame and asks") goes into the vision prompt and the context as `Subtitles near the position:`, only the lines in the vision window (-20..+5 s). The vision prompt's transcript and subtitle times are relative to the pause (`-2.4 s`); a pause in a silent gap gets no transcript section (no fallback to the start of the transcript).
+- Tests: `tests/test_research_vision_strip.py`. Clients: server only (parity n/a); the TV's `subtitles_near` report is a separate task.
 
 ### Phone research: documents, sessions, server speech (addendum, 2026-12-02)
 
@@ -2001,6 +2031,20 @@ All routes take a user token or browser session (a state-changing call from a se
   release file name after its SxxEyy tag, else no name. The player title, the phone's "Now on TV" `film.name` and the research subject use it.
 - Clients: TV only (films play in the TV app). The extension has no film player; its row is in the plan's parity matrix.
 
+### Episode lists on the server (UTB-1005, checkpoint 1 of the watch-progress design)
+
+- `GET /v1/films/episodes/{title_id}` (any signed-in user; a bad IMDb id is `400`) -> `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes":[{"season","episode","name","released_ms"}]}`.
+  The list of one series from `[films] meta_url`, kept in `film_episodes(title_id,season,episode,name,released_ms)` with one row per
+  series in `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`. Specials (season 0) are left out, as on the TV.
+  A series with no list yet is fetched once by the route; a failed fetch answers `error` and no episodes.
+- Refresh: on every series progress write (`PUT /v1/films/progress`) whose list is missing or a day old, in the background; and daily in
+  the loop of `FilmsLibrary.run` for every series with a live progress row or a watched episode. A list is due after
+  `[films] episodes_max_age_s` (a day); a failed one is asked again after `episodes_retry_s` (an hour). One progress write starts at
+  most `[films] episodes_kick_max` (5) background fetches; the rest wait for the daily pass.
+- A failed or empty answer (HTTP error, not JSON, no episode) never replaces a good list: it stores `error` and `fetched_ms`, and keeps
+  `ok_ms` and the episodes.
+- Clients: the server half only (the TV and the web read it in later checkpoints). Parity: not applicable to the browser extension (no Continue watching).
+
 ### Stremio library import (addendum, 2026-11-28, issue 308)
 
 The owner's Stremio watch state is copied into the per-user films store (the **My list** and **Continue watching** rows the TV reads). Import
@@ -2108,18 +2152,18 @@ Design: `/var/tmp/utubot-plans/watch-progress-stable-design.md`, rules R5 and R9
 
 ### Sidebar hide by use (addendum, 2026-12-05, UTB-859)
 
-TV only, no wire change. The setting `ui.sidebarHideAfterDays` (0 Off, 7, 14, 30, 60; 14 by default) is synced like the other UI settings. The usage is per device (`utubot_sidebar_usage`, not synced) and never reaches the server.
+TV only, no wire change. The setting `ui.sidebarHideAfterDays` (0 Off, 1, 2, 3, 7, 14, 30, 60; 14 by default; a stored 7, 14, 30 or 60 keeps its value) is synced like the other UI settings. The usage is per device (`utubot_sidebar_usage`, not synced) and never reaches the server.
 
 - Hidden: an enabled section not opened for the setting's days, counted from the later of its first sight and its last use. Settings and Search are never hidden; the section open and the focused one are protected too. Pinned ids (Search, Settings) don't take one of the three most recent slots: the three most recently used other sections stay visible.
-- Usage counts a section when the rail's focus rests on it: 2 s for a focus the viewer moves to, 30 s for the section selected by itself when the screen opens. A focus that moves on before the dwell counts nothing. Opening a hidden section from elsewhere (`selectSection`) shows it in the list at once; the use counts when its focus rests.
+- Usage counts only when the viewer enters the section (UTB-1035): the focus moves from the rail into the section's content (`ModernBrowseFragment.routeKey`, DPAD right) or OK on the section (`onSectionClicked`), through `BrowsePresenter.onSidebarSectionEntered`. A focus resting on the rail item does not count, however long, and neither does the section selected by itself when the screen opens. No timer. Opening a hidden section from elsewhere (`selectSection`) shows it in the list at once; the use counts when the viewer enters it.
 - More and Less (negative ids -2 and -3) toggle on OK only, never on focus. Leaving the rail collapses the hidden sections again.
 - The modern skin only (`ModernBrowseFragment`, the rail; Hybrid uses the same fragment). The classic skin (`BrowseFragment`) is unchanged: every section is shown, More is never added, nothing collapses. The presenter asks its view `BrowseView.hidesUnusedSections()` (default false; the modern fragment returns true), so a classic view never hides anything.
-- OK on More or Less toggles (`onSectionClicked`). Collapse: on Back (`onBackPressed`, before the rail takes the focus) and on leaving the rail (`onFocusLeft`). The account item, More and Less cancel the pending use (`onFocusOnNonSection`, `cancelSidebarUse`).
+- OK on More or Less toggles (`onSectionClicked`). Collapse: on Back (`onBackPressed`, before the rail takes the focus) and on leaving the rail (`onFocusLeft`). More, Less and the account item never count a use.
 - The rail is updated in place (`rebuildSections(false)`, `updateRail`): the replacement More or Less is added before the stale one is removed, so the rail keeps the focused item, and nothing is cleared or reloaded when only More or Less changes. The modern rail restores the focus on the replacement after its single rebuild. The open section stays selected, so the content is not reloaded.
 - Focus on More or Less is never reported as a section and never toggles; moving onto More, Less or the account item cancels the pending use of the section left.
 - Classic skin (`BrowseFragment`): unchanged from main. `BrowsePresenterSidebarTest.theClassicSkinShowsEverySectionAndNoMore` pins that a view without the modern flag gets every section and no More.
-- The requested start section (`selectSection` before the screen exists) and the configured boot section are never hidden. The start section counts after 30 s; the other focus counts after 2 s.
-- Timing: the presenter's sidebar clock is one `LongSupplier` (`System::currentTimeMillis` in the app, set by tests only), so the 2 s and 30 s rules are tested through the presenter.
+- The requested start section (`selectSection` before the screen exists) and the configured boot section are never hidden. The start section counts nothing until the viewer enters it.
+- Timing: the presenter's sidebar clock is one `LongSupplier` (`System::currentTimeMillis` in the app, set by tests only), which stamps the use; `BrowsePresenterSidebarTest` pins the entry rules through the presenter.
 - Clients: the TV (`stutubot`) only, the modern skin. The browser extension has no sidebar, so it is Not applicable; the rule is not part of the parity matrix.
 
 ### Devices, prompts, videos
@@ -2410,3 +2454,10 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - Wake case: the wake phrase starts a recording (`capture#<n> start`, then the page shows "Listening. Tap to send."); a tap ends it (`recording end reason=user ... -> sending`) and the page shows `Heard: <text>`. It needs a synthetic wake fixture (`wake-capital.wav` in `$FIXTURES`); with none the case prints `SKIP` with the reason and the run lists it under `SKIPPED:`, never PASS.
 - Notices and log lines are the ones on main (UTB-783): `Heard: <text>`, "I didn't hear words. ...", `recording end reason=<user|cap|timeout|cancel> ... -> sending|dropped:<why>`.
 - Clients: the phone app only (the extension has no microphone): not applicable.
+
+## Gateway tool calls (addendum, UTB-1029, research agent checkpoint A2)
+
+- Backend only (`src/utubot/llm.py`); no client wire changes. `LLMClient.complete()` and `chat_result()` take optional `tools` (OpenAI function schemas) and `tool_choice`. Without `tools` the request body is unchanged (`model`, `messages`, `max_tokens`, `temperature`, plus `reasoning_effort` when the task sets it); `tool_choice` alone is not sent.
+- A reply's `choices[0].message.tool_calls` is parsed into `Completion.tool_calls` and `ChatResult.tool_calls`: a list of `ToolCall(id, name, arguments, raw_arguments, error)`, in the order the model sent them. `arguments` is the parsed JSON object; when it is not valid JSON or not an object, `arguments` is None, `raw_arguments` keeps the string and `error` says why. The call is kept, not dropped, so the caller can answer it with the error. An entry without a function name is ignored. A `tool_calls` value that is not a list is a malformed reply (`LLMError`), as before.
+- A reply with `tool_calls` and no text is no longer an error in `chat_result()` ("model returned no answer" is raised only when there is neither text nor tool calls). Callers that never pass `tools` see no change.
+- Clients: backend-only plumbing for the research agent (checkpoint A2 of the research agent plan); the phone and the extension see nothing new in this checkpoint: not applicable.
