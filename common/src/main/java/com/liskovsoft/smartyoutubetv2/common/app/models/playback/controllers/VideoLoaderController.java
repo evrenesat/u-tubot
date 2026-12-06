@@ -27,7 +27,10 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.VideoActionP
 import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.FormatAttempts;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.PlayerFailure;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotNeighborFilm;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmDevice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmFormat;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamKeeper;
@@ -61,6 +64,7 @@ import io.reactivex.schedulers.Schedulers;
 public class VideoLoaderController extends BasePlayerController {
     private static final String TAG = VideoLoaderController.class.getSimpleName();
     private static final int MIN_SHUFFLE_SIZE = 30;
+    private static final int EPISODE_TITLE_TIMEOUT_MS = 8_000;
     /**
      * A live stream a client answered OK for with nothing to play it from: the clients tried for it, one after another, before it's
      * only reloaded (see processFormatInfo)
@@ -299,18 +303,9 @@ public class VideoLoaderController extends BasePlayerController {
                 throw new IOException("The episode has no playable stream");
             }
 
-            return new UtubotFilmPlay(
-                    episode.videoId(film.titleId),
-                    film.type,
-                    film.titleId,
-                    film.name,
-                    film.poster,
-                    episode.season,
-                    episode.number,
-                    streams.get(0).url,
-                    streams.get(0).name,
-                    0L,
-                    streams.get(0).sizeBytes);
+            UtubotFilmsProgress progress = new UtubotFilmsProgress(getContext());
+            return UtubotNeighborFilm.create(film, episode, progress.episodeName(film.titleId, episode.season, episode.number),
+                    () -> episodeNameFromServer(settings, progress, film.titleId, episode), streams.get(0));
         })
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
@@ -324,6 +319,26 @@ public class VideoLoaderController extends BasePlayerController {
                     Log.e(TAG, "Episode navigation failed: %s", error.getMessage());
                     MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_failed);
                 });
+    }
+
+    /** The episode's name the server knows, asked on the navigation's worker thread and kept on the TV; null when it cannot answer */
+    @Nullable
+    private static String episodeNameFromServer(UtubotSettings settings, UtubotFilmsProgress progress, String titleId,
+                                                UtubotFilmsCatalog.Episode episode) {
+        if (!titleId.startsWith("tt")) {
+            return null;
+        }
+
+        try {
+            String name = new UtubotClient(settings.getUrl(), settings.getToken())
+                    .filmEpisodeTitle(titleId, episode.season, episode.number, EPISODE_TITLE_TIMEOUT_MS);
+            progress.rememberEpisodeName(titleId, episode.season, episode.number, name);
+
+            return name;
+        } catch (IOException e) {
+            Log.w(TAG, "Episode title lookup failed: " + e.getMessage());
+            return null;
+        }
     }
 
     public void loadPrevious() {
