@@ -221,3 +221,17 @@ test("a follow-up keeps the question and the spoken line it answers at the top o
   assert.equal(tags(thread, "STRONG")[0].textContent, "Who is the keeper?");
   assert.ok(allIn(thread).some((n) => n.textContent === "The keeper is a lighthouse man."), "the spoken line of the previous answer is shown");
 });
+
+test("a reloaded follow-up rebuilds the thread line from its parent answer", async () => {
+  const parent = String(accepted + 1);
+  const follow = String(accepted + 2);
+  replies.set(parent, { id: parent, question: "Who is the keeper?", mode: "quick", status: "done", steps: [], answer: { spoken: "The keeper is a lighthouse man.", blocks: [] }, seconds: 1, speech: "none", about: null, created_at: new Date().toISOString(), session_id: null, parent_id: null });
+  replies.set(follow, { id: follow, question: "And what is his age?", mode: "quick", status: "done", steps: [], answer: { spoken: "He is sixty.", blocks: [] }, seconds: 1, speech: "none", about: null, created_at: new Date().toISOString(), session_id: null, parent_id: parent });
+  hashTo("#/r/" + follow);
+  await flush();
+  await flush();
+  const thread = allIn(stage()).find((n) => n.tagName === "BUTTON" && n.className === "thread-so-far");
+  assert.ok(thread, "the thread line is drawn after a reload of the follow-up");
+  assert.equal(tags(thread, "STRONG")[0].textContent, "Who is the keeper?");
+  assert.ok(allIn(thread).some((n) => n.textContent === "The keeper is a lighthouse man."), "the spoken line of the parent is shown");
+});

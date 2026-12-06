@@ -301,12 +301,28 @@ async function showDocument(id) {
     if (!app.current || app.current.id !== id) return;
     app.current = { ...view, speak: false };
     renderStage();
+    if (view.parent_id) {
+      const thread = await threadOf(view.parent_id);
+      if (app.current && app.current.id === id && thread) {
+        app.current.thread = thread;
+        renderStage();
+      }
+    }
     if (view.status !== "done" && view.status !== "failed") watch(id, false, false, Math.max(0, ...view.steps.map((s) => s.seq)));
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
     const gone = err instanceof ApiError && err.status === 404;
     Object.assign(app.current, { loading: false, status: "failed", error: gone ? "This research was not found. It may have expired." : "The research could not be loaded." });
     renderStage();
+  }
+}
+
+async function threadOf(parentId) {
+  try {
+    const parent = await api("/v1/me/research/" + encodeURIComponent(parentId));
+    return { id: parent.id, question: asked(parent.question), line: parent.answer ? parent.answer.spoken || "" : "" };
+  } catch {
+    return null;
   }
 }
 

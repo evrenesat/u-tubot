@@ -1,0 +1,31 @@
+const { chromium } = require('/opt/suno-live-personas-review/releases/721d43a73c512a826a2c7c4c610c449dddf2cea0/node_modules/playwright');
+const B = 'http://127.0.0.1:8961';
+(async () => {
+  const b = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome', args: ['--no-sandbox'] });
+  const ctx = await b.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('pageerror', e => errs.push(String(e)));
+  const measure = () => page.evaluate(() => {
+    const f = document.querySelector('.followup'); const r = f.getBoundingClientRect();
+    return { bottom: Math.round(r.bottom), vh: innerHeight, h: Math.round(r.height), h2: getComputedStyle(f.querySelector('h2')).fontSize, scrollY: Math.round(scrollY) };
+  });
+  await page.goto(B + '/phone/#/r/1');
+  await page.waitForSelector('.followup textarea', { timeout: 15000 });
+  await page.waitForTimeout(600);
+  console.log('top:', JSON.stringify(await measure()));
+  await page.screenshot({ path: 'top.png' });
+  await page.evaluate(() => window.scrollTo(0, 1e6)); await page.waitForTimeout(300);
+  console.log('end:', JSON.stringify(await measure()));
+  await page.screenshot({ path: 'end.png' });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const ta = page.locator('.followup textarea');
+  await ta.fill('And what is his age?'); await ta.press('Enter');
+  await page.waitForTimeout(3000);
+  console.log('followup hash:', await page.evaluate(() => location.hash), 'thread(live):', await page.evaluate(() => !!document.querySelector('.thread-so-far')));
+  await page.reload(); await page.waitForSelector('.followup textarea', { timeout: 15000 }); await page.waitForTimeout(800);
+  console.log('after reload thread:', await page.evaluate(() => (document.querySelector('.thread-so-far') || {}).textContent || null));
+  await page.screenshot({ path: 'reload.png' });
+  console.log('errors:', JSON.stringify(errs));
+  await b.close();
+})().catch(e => { console.error('ERR', e); process.exit(1); });
