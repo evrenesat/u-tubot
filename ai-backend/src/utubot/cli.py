@@ -356,6 +356,26 @@ def cmd_youtube_record(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_research_probe(args: argparse.Namespace) -> int:
+    """Run one research-mode search and read its top pages: hosts, sizes, times and cache state,
+    never page text. The owner runs this by hand on the server (checkpoint 2 of the research mode
+    plan); it reaches the search engine and the open web, so it refuses under tests and CI."""
+    import asyncio
+
+    from .db import Database
+    from .researchmode.probe import guard_probe, probe
+    from .researchmode.store import ResearchStore
+
+    guard_probe()
+    cfg = load_config(args.config)
+    database = Database(cfg.db_path)
+    try:
+        ok = asyncio.run(probe(cfg, ResearchStore(database), args.query))
+    finally:
+        database.close()
+    return 0 if ok else 1
+
+
 def cmd_captions_score(args: argparse.Namespace) -> int:
     """Score a stored track against windows of its archived audio transcribed by a named engine."""
     import asyncio
@@ -742,6 +762,16 @@ def main(argv: list[str] | None = None) -> int:
     record.add_argument("--out", help="write the cassette here (default: the fixtures directory)")
     record.add_argument("--note", help="a note stored in the cassette, e.g. why it was recorded")
     record.set_defaults(func=cmd_youtube_record)
+    probe = sub.add_parser(
+        "research-probe",
+        help=(
+            "run one research-mode search and read its top pages, printing hosts, sizes, times"
+            " and cache state, never page text (owner only: it reaches the search engine and"
+            " the open web)"
+        ),
+    )
+    probe.add_argument("query", help="the search query to run")
+    probe.set_defaults(func=cmd_research_probe)
     score = sub.add_parser(
         "captions-score",
         help=(
