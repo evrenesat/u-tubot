@@ -352,6 +352,17 @@ CREATE INDEX IF NOT EXISTS research_urls_task ON research_urls(task_id);
 CREATE TABLE IF NOT EXISTS intent_verdicts(
   day TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(day, kind, reason));
+CREATE TABLE IF NOT EXISTS research_searches(
+  cache_key TEXT PRIMARY KEY, language TEXT NOT NULL DEFAULT '', results TEXT NOT NULL,
+  created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS research_pages(
+  cache_key TEXT PRIMARY KEY, url TEXT NOT NULL, final_url TEXT, status INTEGER,
+  state TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT 'plain',
+  title TEXT, date TEXT, text TEXT, text_sha256 TEXT, bytes INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS research_pages_created ON research_pages(created_at);
+CREATE TABLE IF NOT EXISTS research_robots(
+  host TEXT PRIMARY KEY, body TEXT, created_at REAL NOT NULL);
 """
 
 JOB_COLUMNS = {
