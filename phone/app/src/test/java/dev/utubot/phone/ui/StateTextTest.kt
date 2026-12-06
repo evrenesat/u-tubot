@@ -30,8 +30,7 @@ class StateTextTest {
     }
 
     @Test
-    fun theCapShowsADraftCaptionAndUnderstandingWhileThinking() {
-        assertEquals("The recording hit its limit. Tap to send.", stateText(status(VoiceState.Draft), wakeConfigured = false))
+    fun understandingWhileThinking() {
         assertEquals("Understanding...", stateText(status(VoiceState.Transcribing), wakeConfigured = false))
         assertEquals("Understanding...", stateText(status(VoiceState.Asking), wakeConfigured = false))
     }

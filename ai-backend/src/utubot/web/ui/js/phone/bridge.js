@@ -6,7 +6,7 @@
 
 import { DEFAULT_SPOKEN_DETAIL, spokenDetailOf } from "./logic.js";
 
-export const VOICE_STATES = ["idle", "listening", "recording", "draft", "transcribing", "asking", "speaking", "error"];
+export const VOICE_STATES = ["idle", "listening", "recording", "transcribing", "asking", "speaking", "error"];
 
 function native() {
   const n = typeof window !== "undefined" ? window.UtubotNative : null;

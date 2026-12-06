@@ -33,18 +33,31 @@ test("the view follows the turn; only the wake word state looks like ambient lis
   assert.equal(turnView({ native: "error" }), "error");
 });
 
+test("no draft view: a native draft or an unknown state shows as idle, never as a send prompt", () => {
+  assert.equal(turnView({ native: "draft" }), "idle");
+  assert.equal(turnView({ native: "draft", playing: true }), "speaking");
+  assert.equal(VOICE_VIEWS.draft, undefined);
+  assert.equal(micAction("draft"), "start");
+  assert.equal(userHasTurn("draft"), false);
+});
+
+test("a wake capture that reaches the cap is recording until it is sent, then listens again", () => {
+  assert.equal(turnView({ native: "recording" }), "recording");
+  assert.equal(turnView({ native: "transcribing" }), "transcribing");
+  assert.equal(turnView({ native: "listening" }), "wake");
+});
+
 test("the mic sends while recording, interrupts while speaking and is dead while transcribing", () => {
   assert.equal(micAction("idle"), "start");
   assert.equal(micAction("wake"), "start");
   assert.equal(micAction("thinking"), "start");
   assert.equal(micAction("recording"), "send");
-  assert.equal(micAction("draft"), "send");
   assert.equal(micAction("speaking"), "interrupt");
   assert.equal(micAction("transcribing"), "none");
 });
 
-test("nothing plays over the user: recording, the draft and transcribing hold speech, a late item is shown as text", () => {
-  for (const view of ["recording", "draft", "transcribing"]) assert.ok(userHasTurn(view), view);
+test("nothing plays over the user: recording and transcribing hold speech, a late item is shown as text", () => {
+  for (const view of ["recording", "transcribing"]) assert.ok(userHasTurn(view), view);
   for (const view of ["idle", "wake", "thinking", "speaking"]) assert.ok(!userHasTurn(view), view);
   assert.equal(heldSpeechPlan(1_000), "play");
   assert.equal(heldSpeechPlan(HOLD_MAX_MS), "play");
