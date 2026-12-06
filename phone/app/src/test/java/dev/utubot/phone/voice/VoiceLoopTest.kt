@@ -631,6 +631,31 @@ class VoiceLoopTest {
     }
 
     @Test
+    fun aFailedUploadKeepsTheQuestionToSendAgain() = runTest {
+        val api = object : PhoneApi by FakeApi() {
+            var calls = 0
+            override suspend fun speech(wav: ByteArray, language: String?): String {
+                calls++
+                if (calls == 1) throw dev.utubot.phone.net.ApiException(413, "too large")
+                return "what is this film"
+            }
+        }
+        val transcripts = mutableListOf<String>()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 60 }, null, { transcripts += it }, {})
+        loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
+        repeat(10) { loop.onFrame(LOUD) }
+        loop.tap()
+        advanceUntilIdle()
+        assertEquals("the failed upload is not sent to the answer", emptyList<String>(), transcripts)
+        assertEquals(VoiceState.Draft, loop.state.value.state)
+        loop.tap()
+        advanceUntilIdle()
+        assertEquals(listOf("what is this film"), transcripts)
+        loop.stop()
+    }
+
+    @Test
     fun aCaptureStartLogsItsTriggerSource() = runTest {
         val logs = mutableListOf<String>()
         val wake = FakeWake()

@@ -483,10 +483,18 @@ class VoiceLoop(
                 if (fromWake != null && isNoSpeech(e)) falseTrigger(fromWake)
                 log("speech error: ${errorLine(e)}")
                 onError(errorLine(e))
+                if (e is ApiException && !isNoSpeech(e)) keepDraft(result, fromWake)
             } finally {
                 backToListening()
             }
         }
+    }
+
+    /** A question whose upload failed stays as a draft: a tap sends it again, a cancel drops it. */
+    @Synchronized
+    private fun keepDraft(result: PromptResult, fromWake: Trigger?) {
+        draft = result to fromWake
+        set(VoiceState.Draft)
     }
 
     @Synchronized

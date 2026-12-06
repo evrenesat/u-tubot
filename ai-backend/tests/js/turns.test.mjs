@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
-import { HOLD_MAX_MS, VOICE_VIEWS, heldSpeechPlan, meterBars, micAction, recordingText, turnView, userHasTurn, wakeLabel, wakeStopText } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { HOLD_MAX_MS, VOICE_VIEWS, heldSpeechPlan, meterBars, micAction, playerFraction, recordingText, turnView, userHasTurn, wakeLabel, wakeStopText } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { createPlayback, hasPlaybackBridge, install } from "../../src/utubot/web/ui/js/phone/bridge.js";
 import { createVoiceControls } from "../../src/utubot/web/ui/js/phone/voiceui.js";
 
@@ -167,4 +167,16 @@ test("level and stop calls from the shell reach the page", () => {
   api.setVoiceLevel(0.4, 3);
   api.stopPlayback();
   assert.deepEqual(seen, [["level", 0.4, 3], ["stop"]]);
+});
+
+test("the answer bar follows the real audio time and stops when the audio pauses or is not the active player", () => {
+  const audio = { currentTime: 30, duration: 120, paused: false, ended: false };
+  assert.equal(playerFraction(audio, true), 0.25);
+  audio.paused = true;
+  assert.equal(playerFraction(audio, true), 0.25, "a paused element keeps its place, the bar does not move on");
+  audio.currentTime = 200;
+  assert.equal(playerFraction(audio, true), 1, "clamped to the end");
+  assert.equal(playerFraction(audio, false), 0, "another answer's player shows nothing");
+  assert.equal(playerFraction({ currentTime: 5, duration: 0 }, true), 0, "no length, no bar");
+  assert.equal(playerFraction(null, true), 0);
 });

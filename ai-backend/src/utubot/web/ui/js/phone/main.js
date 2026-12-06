@@ -10,7 +10,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, addHeld, answerTitle, askBody, dismissHeld, docHash, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, addHeld, answerTitle, askBody, dismissHeld, docHash, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, playerFraction, progress, stateLine, stepLabel, stripContent, suggestions } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -493,8 +493,7 @@ function updatePlayers() {
     button.setAttribute("aria-label", playing ? "Pause" : "Play the answer");
     button.replaceChildren(icon(playing ? "pause" : "play"));
     node.querySelector(".player-text").textContent = state === "pending" ? "Preparing the voice" : playing ? "Playing" : "Listen to the answer";
-    const fraction = active && audio.duration ? audio.currentTime / audio.duration : 0;
-    node.querySelector(".fill").style.setProperty("--p", String(Math.max(0, Math.min(1, fraction))));
+    node.querySelector(".fill").style.setProperty("--p", String(playerFraction(audio, active)));
   }
 }
 

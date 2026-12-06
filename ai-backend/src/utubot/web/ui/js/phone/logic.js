@@ -130,6 +130,13 @@ export function progress(state) {
   return Math.max(0, Math.min(1, state.position_s / state.duration_s));
 }
 
+// The answer player's bar: the real audio time over its length, and only for the player that owns the audio element.
+// A paused or ended element keeps its position, so the bar stops with the sound.
+export function playerFraction(audio, active) {
+  if (!active || !audio || !audio.duration) return 0;
+  return Math.max(0, Math.min(1, audio.currentTime / audio.duration));
+}
+
 export function stepLabel(kind) {
   return { context: "Screen", vision: "Picture", search: "Search", read: "Reading", write: "Writing" }[kind] || kind;
 }

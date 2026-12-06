@@ -1,3 +1,13 @@
+## 2026-12-06 (UTB-1015: a spoken answer goes silent while its bar fills)
+
+- Cause found: the page's `setDuck` took the shell's boolean through `Number()`, so restoring the volume (`false`) set the answer to 0. Every leave of the speaking state (pause, stop, a tap, the end of a barge-in) muted the answer while the progress bar kept moving. `duckLevel` now maps `true` to 0.7 and `false` to 1; a number 0 to 1 is kept as it is.
+- The answer bar follows the real audio time: `playerFraction` (logic.js) is 0 for an inactive player and stays put when the element pauses.
+- Every capture start logs its trigger (`capture start trigger=wake|barge-in|tap app=playing|quiet`).
+- A failed upload (an `ApiException`, such as a 413) keeps the question as a draft: a tap sends it again, a cancel drops it. Generic errors still rest the loop (existing contract).
+- Tests: `VoiceLoopTest` (pause and stop restore the duck, trigger log, failed upload keeps the draft), `onset.test.mjs` (boolean duck), `turns.test.mjs` (`playerFraction`). Phone unit tests and node tests pass.
+- Not verified on a device: the Galaxy (R3CXB0G2CMP) was not reachable by mDNS. The 413 source (server `max_upload_bytes` or a proxy) is not in this repo; the phone cap of 240 s stays under 8 MiB.
+- Open: no capture-length cap change; the 56 s capture was not size-limited.
+
 ## 2026-12-06 (UTB-1007 checkpoint 5: watch progress removal identity and clock correction)
 
 - Server: a removal keeps its type, name and device; the DELETE takes optional `at_ms` and the PUT an optional `sent_ms`, so a late removal does not hide newer progress and a slow TV clock is corrected. Old clients unchanged.
