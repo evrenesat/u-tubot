@@ -29,6 +29,8 @@ internal fun statusEntries(status: UpdateStatus, previous: Map<String, String?>)
         KEY_FILE to feed?.file,
         KEY_SHA to feed?.sha256,
         KEY_SIZE to feed?.size?.toString(),
+        KEY_NOTES to feed?.notes?.ifEmpty { null },
+        KEY_NOTES_TITLE to feed?.notesTitle?.ifEmpty { null },
     )
 }
 
@@ -51,7 +53,11 @@ internal fun statusFromEntries(entries: Map<String, String?>, installed: Int): U
         val file = entries[KEY_FILE]
         val sha = entries[KEY_SHA]
         val size = entries[KEY_SIZE]?.toLongOrNull()
-        if (name != null && file != null && sha != null && size != null) UpdateFeed(code, name, file, sha, size) else null
+        if (name != null && file != null && sha != null && size != null) {
+            UpdateFeed(code, name, file, sha, size, entries[KEY_NOTES].orEmpty(), entries[KEY_NOTES_TITLE].orEmpty())
+        } else {
+            null
+        }
     }
     val saved = when (entries[KEY_STATE]) {
         "UpToDate" -> UpdateState.UpToDate
@@ -71,3 +77,5 @@ internal const val KEY_NAME = "status_latest_name"
 internal const val KEY_FILE = "status_latest_file"
 internal const val KEY_SHA = "status_latest_sha"
 internal const val KEY_SIZE = "status_latest_size"
+internal const val KEY_NOTES = "status_latest_notes"
+internal const val KEY_NOTES_TITLE = "status_latest_notes_title"

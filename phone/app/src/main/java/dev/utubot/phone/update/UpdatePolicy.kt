@@ -100,7 +100,7 @@ fun bannerText(state: UpdateState, latest: UpdateFeed?, voice: VoiceState, insta
     if (loopBusy(voice) || !newerKnown(latest, installed)) return null
     val name = latest?.versionName ?: return null
     return when (state) {
-        UpdateState.Ready -> "Update $name ready (tap Install)"
+        UpdateState.Ready -> readyText(latest)
         is UpdateState.Downloading -> "Downloading update $name, ${state.percent}%"
         UpdateState.Installing -> "Installing update $name"
         UpdateState.AwaitingConfirm -> "Confirm update $name to install it"

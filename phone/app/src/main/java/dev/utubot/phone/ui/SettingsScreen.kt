@@ -127,7 +127,7 @@ fun SettingsScreen(
         Text(server, style = MaterialTheme.typography.bodyMedium)
         TextButton(onClick = onForget) { Text("Unpair this phone") }
         Spacer(Modifier.height(8.dp))
-        UpdateSettingsBlock(settings, onSave, onCheckUpdates, onInstallUpdate)
+        UpdateSettingsBlock(settings, server, onSave, onCheckUpdates, onInstallUpdate)
         Spacer(Modifier.height(8.dp))
         Text("Voice", style = MaterialTheme.typography.titleMedium)
         ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", wake) {

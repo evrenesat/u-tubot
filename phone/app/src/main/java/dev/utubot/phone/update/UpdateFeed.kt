@@ -17,7 +17,16 @@ data class UpdateFeed(
     val file: String,
     val sha256: String,
     val size: Long,
+    val notes: String = "",
+    val notesTitle: String = "",
 )
+
+/** The notes limits of the feed; a longer or non-text note is left out and the update still works. */
+const val NOTES_MAX_CHARS = 2000
+const val NOTES_TITLE_MAX_CHARS = 120
+
+/** The first line of the notes: the title the banner and Settings show with the version. */
+fun UpdateFeed.firstNoteLine(): String = notes.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
 
 /** Why a feed was refused; the reason is for the Settings row only. */
 class BadFeedException(message: String) : IllegalArgumentException(message)
@@ -38,7 +47,9 @@ fun parseUpdateFeed(text: String): UpdateFeed {
         ?: throw BadFeedException("feed sha256 is malformed")
     val size = obj.number("size")
     if (size == null || size <= 0L) throw BadFeedException("feed size is invalid")
-    return UpdateFeed(code.toInt(), name, file, sha, size)
+    val notes = obj.text("notes")?.takeIf { it.length <= NOTES_MAX_CHARS }.orEmpty()
+    val notesTitle = obj.text("notes_title")?.takeIf { it.length <= NOTES_TITLE_MAX_CHARS }.orEmpty()
+    return UpdateFeed(code.toInt(), name, file, sha, size, notes, notesTitle)
 }
 
 private fun JsonObject.primitive(key: String): JsonPrimitive? = this[key] as? JsonPrimitive

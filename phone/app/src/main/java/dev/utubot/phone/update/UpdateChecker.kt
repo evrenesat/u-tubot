@@ -15,4 +15,15 @@ class UpdateChecker(private val http: OkHttpClient) {
             return parseUpdateFeed(response.body?.string().orEmpty())
         }
     }
+
+    /** The phone's release list at `/app/phone-changelog.json` (public, no token); an unreachable server reads as no list. */
+    fun history(server: HttpUrl): List<PhoneRelease> {
+        val url = server.resolve("app/phone-changelog.json") ?: return emptyList()
+        val request = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) emptyList() else parsePhoneHistory(response.body?.string().orEmpty())
+            }
+        }.getOrDefault(emptyList())
+    }
 }
