@@ -1353,6 +1353,8 @@ Frames are JSON text, every one has `"t"`; unknown types and fields are ignored.
 per device, the latest one wins. A failed post is silent: the next change sends the state again.
 The film's release facts (`source_kind`, `source_key`, `release_key`, `release_duration_ms`, `file_name`, `stream_size`, `stream_fps`, `sub_lang`) are optional: the TV sends the same facts as the cut routes, an unknown one is left out, and the server ignores them when absent. The stream address stays only in `stream_url`, never a key.
 
+Film subtitles near the position (`film.subtitles_near`, UTB-1012): an optional list, at most 40 items, of `{"t_s":<seconds>,"text":<line>}` (text at most 300 characters) that the TV reported for the lines around the paused position. The server keeps the well-formed items and drops the others without refusing the post; an absent or empty list is left out. A research question on a film puts them in the context as `Subtitles near the position:` (within `[research] transcript_window_s` of the position, or only those before it for a watch-along question).
+
 Sent on every change (screen, focus, play, pause, seek) after a debounce of about 1 s, with a heartbeat every 30 s while the player runs.
 With the device setting `screen.share` off the TV sends one `{"screen":"other"}` and stops. The setting is device scope, default on.
 The browser extension sends the same document from its watch, search and channel pages (parity row `screen-share`, not built yet).
@@ -1804,6 +1806,15 @@ All routes take a user token or browser session (a state-changing call from a se
 - Page bridge for the native shell (all optional): `window.UtubotNative` `speak(text)`, `stopSpeaking()`, `startVoice()`, `voiceState()`; the shell
   calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
   The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
+
+### Phone research: the picture strip and the subtitles (addendum, UTB-1012)
+
+- The picture of a question is a strip of frames, not one: the paused moment (0 s) and the offsets in `[research] vision_offsets_s` (default `[-3.0, -1.5, 0.0, 1.0]`, at most 8) around the position, clamped to 0 and to the duration when known, fetched concurrently by the existing frame cache keys. A `no_future` (watch-along) question asks only the offsets at or before the position.
+- The moment must arrive (it is the stored `research_tasks.frame`); a failed offset is left out and the others are kept. A failed moment says what it said before (no picture, or the film could not be taken).
+- The vision model gets the strip as several images in time order, each text-labelled `Frame at <offset> s`, with the note that the viewer paused at 0 s and may mean anything in the strip. With `vision_multi_image = false` (a model that takes one image) the strip is one labelled contact sheet, side by side, no wider than `[screens] frame_width` (`vision_strip.py`, Pillow).
+- The YouTube transcript in the vision prompt is the lines from `vision_transcript_before_s` (20) before to `vision_transcript_after_s` (5) after the position. The writer's context keeps `transcript_window_s` as before.
+- A film's `film.subtitles_near` (see "Screen state, frame and asks") goes into the context as `Subtitles near the position:`.
+- Tests: `tests/test_research_vision_strip.py`. Clients: server only (parity n/a); the TV's `subtitles_near` report is a separate task.
 
 ### Phone research: documents, sessions, server speech (addendum, 2026-12-02)
 

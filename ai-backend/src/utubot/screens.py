@@ -61,6 +61,8 @@ TEXT_MAX_CHARS = 300
 URL_MAX_CHARS = 4000
 ID_MAX_CHARS = 200
 IMDB_MAX_CHARS = 20
+SUBTITLE_LINES_MAX = 40
+SUBTITLE_CHARS_MAX = 300
 EPISODE_MAX = 10**4
 SECONDS_MAX = 10**10
 HTTP_OK = 200
@@ -165,6 +167,29 @@ def _seconds(value: Any, name: str) -> float | None:
     return float(value)
 
 
+def _subtitle_lines(value: Any) -> list[dict[str, Any]]:
+    """The subtitle lines the TV reports near a film's position: `{t_s, text}`; a malformed line is left out."""
+    if not isinstance(value, list):
+        return []
+    out = []
+    for line in value[:SUBTITLE_LINES_MAX]:
+        if not isinstance(line, dict):
+            continue
+        t_s, text = line.get("t_s"), line.get("text")
+        if (
+            isinstance(t_s, bool)
+            or not isinstance(t_s, int | float)
+            or not math.isfinite(t_s)
+            or not 0 <= t_s <= SECONDS_MAX
+            or not isinstance(text, str)
+            or not text
+            or len(text) > SUBTITLE_CHARS_MAX
+        ):
+            continue
+        out.append({"t_s": float(t_s), "text": text})
+    return out
+
+
 def _speed(value: Any) -> float | None:
     if value is None:
         return None
@@ -240,6 +265,9 @@ def validate_state(doc: Any) -> dict[str, Any]:
             "episode": _episode_number(film.get("episode"), "episode"),
         }
         out["film"] = {k: v for k, v in out["film"].items() if v is not None}
+        near = _subtitle_lines(film.get("subtitles_near"))
+        if near:
+            out["film"]["subtitles_near"] = near
     paused = doc.get("paused")
     if paused is not None and not isinstance(paused, bool):
         raise ScreenRefused(400, "paused must be true or false")
