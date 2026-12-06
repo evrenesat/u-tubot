@@ -2272,7 +2272,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                                 appendLocalHistory(videoGroup, isShortsRow(videoGroup), false);
 
                                 if (cached) {
-                                    int oldId = UtubotBrowseCache.findOldId(mCachedShownGroups, videoGroup);
+                                    int oldId = UtubotBrowseCache.findOldId(mCachedShownGroups, videoGroup, usedCachedIds);
 
                                     if (oldId != -1) {
                                         videoGroup.setId(oldId);

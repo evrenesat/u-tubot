@@ -37,9 +37,11 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.reactivex.Observable;
@@ -62,6 +64,7 @@ public class BrowsePresenterCacheTest {
     private static final long MINUTE = 60_000;
     private static final String LIKED_MUSIC = "Liked music";
     private static final String MUSIC = "Music";
+    private static final String SHORTS = "Shorts";
     private FakeBrowseView mView;
     private BrowsePresenter mPresenter;
     private UtubotBrowseCache mCache;
@@ -315,6 +318,31 @@ public class BrowsePresenterCacheTest {
         Video card = mView.lastGroup(9_800).getVideos().get(0);
         assertEquals("UC-row-channel", mPresenter.findAddedHomeRowChannelId(card));
         assertEquals(HomeRowsData.Row.TYPE_CHANNEL, card.getGroup().getAddedHomeRowType());
+    }
+
+    @Test
+    public void untitledRowsOfACachedSectionDoNotShareACachedId() throws Exception {
+        BrowseSection section = musicSection();
+        seed(section, cachedGroups(section, group(section, SHORTS, 0, 7_000, "old-a0"), group(section, SHORTS, 1, 7_100, "old-b0"),
+                group(section, SHORTS, 2, 7_200, "old-c0")), now() - 20 * MINUTE, true);
+        List<MediaGroup> rows = Arrays.asList(mediaGroup(SHORTS, 6, "new-a"), mediaGroup(SHORTS, 6, "new-b"),
+                mediaGroup(SHORTS, 6, "new-c"), mediaGroup(SHORTS, 6, "new-d"));
+        putMapping("mRowMapping", MediaGroup.TYPE_MUSIC, Observable.just(rows));
+
+        mPresenter.onSectionFocused(MediaGroup.TYPE_MUSIC);
+        awaitCachedRows(section, 4);
+
+        List<VideoGroup> cached = mCache.groups(section, identity());
+        assertEquals(0, mView.errors);
+        assertNotNull(cached);
+        assertEquals(4, cached.size());
+        Set<Integer> ids = new HashSet<>();
+        for (VideoGroup row : cached) {
+            ids.add(row.getId());
+        }
+        assertEquals(4, ids.size());
+        assertEquals("new-a0", cached.get(0).getVideos().get(0).videoId);
+        assertEquals("new-d0", cached.get(3).getVideos().get(0).videoId);
     }
 
     @Test
@@ -787,6 +815,23 @@ public class BrowsePresenterCacheTest {
         field.setAccessible(true);
         Map<Integer, Observable<?>> map = (Map<Integer, Observable<?>>) field.get(mPresenter);
         map.put(sectionId, observable);
+    }
+
+    private void awaitCachedRows(BrowseSection section, int rows) throws Exception {
+        long deadline = System.currentTimeMillis() + 5_000;
+
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper();
+            List<VideoGroup> cached = mCache.groups(section, identity());
+
+            if (cached != null && cached.size() == rows) {
+                return;
+            }
+
+            Thread.sleep(20);
+        }
+
+        throw new AssertionError("the refresh didn't save the rows");
     }
 
     private void awaitRefresh() throws Exception {
