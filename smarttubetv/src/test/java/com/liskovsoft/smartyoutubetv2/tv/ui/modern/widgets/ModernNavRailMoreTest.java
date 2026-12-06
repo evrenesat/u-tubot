@@ -35,6 +35,8 @@ public class ModernNavRailMoreTest {
     private ModernNavRail mRail;
     private final List<Integer> mFocused = new ArrayList<>();
     private final List<Integer> mClicked = new ArrayList<>();
+    private int mLeft;
+    private int mNonSection;
 
     @Before
     public void setUp() {
@@ -69,10 +71,12 @@ public class ModernNavRailMoreTest {
 
             @Override
             public void onFocusLeft() {
+                mLeft++;
             }
 
             @Override
             public void onFocusOnNonSection() {
+                mNonSection++;
             }
         });
         activity.setContentView(mRail);
@@ -145,6 +149,45 @@ public class ModernNavRailMoreTest {
         mRail.setModel(model(HOME, SHORTS, UtubotSidebarUsage.LESS_ID));
 
         assertEquals(UtubotSidebarUsage.LESS_ID, focusedSectionId());
+    }
+
+    /** Leaving the rail reports it once: the fragment collapses the hidden sections on it */
+    @Test
+    public void leavingTheRailReportsFocusLeft() {
+        mRail.setModel(model(HOME, SHORTS, UtubotSidebarUsage.MORE_ID));
+        mRail.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        assertTrue(findRow(HOME).requestFocus());
+        assertEquals(0, mLeft);
+
+        View outside = new View(mRail.getContext());
+        outside.setFocusable(true);
+        ((android.view.ViewGroup) mRail.getParent()).addView(outside);
+        assertTrue(outside.requestFocus());
+
+        assertEquals(1, mLeft);
+    }
+
+    /** The account item, More and Less are not sections: focus on them reports the non-section, and never a section */
+    @Test
+    public void focusOnMoreReportsANonSection() {
+        mRail.setModel(model(HOME, SHORTS, UtubotSidebarUsage.MORE_ID));
+        mRail.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+
+        assertTrue(findRow(UtubotSidebarUsage.MORE_ID).requestFocus());
+
+        assertEquals(1, mNonSection);
+        assertTrue(mFocused.isEmpty());
+    }
+
+    /** Focus on a section is not a non-section: the rail reports the section and no non-section */
+    @Test
+    public void focusOnASectionIsNotANonSection() {
+        mRail.setModel(model(HOME, SHORTS, UtubotSidebarUsage.MORE_ID));
+        mRail.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+
+        assertTrue(findRow(SHORTS).requestFocus());
+
+        assertEquals(0, mNonSection);
     }
 
     /** The section id of the focused row, or -1 when the focus is not on a section (the rail's own rows are tagged with Entry) */

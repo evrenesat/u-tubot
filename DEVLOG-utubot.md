@@ -1,3 +1,10 @@
+## 2026-12-06 (UTB-958: review round 5 on PR 560, in place: modern skin only)
+
+- Scope cut: the sidebar hiding runs only in the modern skin. `BrowseView.hidesUnusedSections()` (default false) is true only in `ModernBrowseFragment`; `BrowsePresenter.findHiddenSectionIds` returns nothing for any other view. Hybrid uses the modern activity, so it has the feature too.
+- `BrowseFragment.java` is back to main (`git diff origin/main` is empty): the classic More handling, collapse listener, transition code and `focusOnContent` collapse are removed. The classic skin shows every section, no More, no collapse. This removes review blockers 1 and 3 (the wrong section after Right, no Back collapse), so they no longer apply.
+- Tests for the modern hooks: `ModernBrowseFragmentSidebarTest` (source-level, as the classic one was) pins OK on More and Less, Back collapsing first, `onFocusLeft` (cancel and collapse), `onFocusOnNonSection` (cancel), and `hidesUnusedSections`. `ModernNavRailMoreTest` adds `leavingTheRailReportsFocusLeft`, `focusOnMoreReportsANonSection`, `focusOnASectionIsNotANonSection`. `BrowsePresenterSidebarTest.theClassicSkinShowsEverySectionAndNoMore` covers the view flag.
+- `BrowseFragmentSidebarTest` is removed: its classic-skin checks no longer apply.
+
 ## 2026-12-06 (UTB-952: review round 3 on PR 560, in place)
 
 - `d10e1280` had removed #557's `BrowsePresenter` changes: restored the Films progress dialog calls (`filmsBrowseOpened`, `showNext`, before and after the sync round) and the `mIsViewPaused` guard. `UtubotFilmsDialogCallersTest` fails if the Films open loses them.

@@ -289,7 +289,7 @@ public class BrowsePresenterSidebarTest {
         assertFalse("nothing to collapse once collapsed", mPresenter.collapseSidebar());
     }
 
-    /** Back and the content focus both collapse an expanded rail: the classic skin reaches them through its header transition */
+    /** The content focus collapses an expanded rail (the modern skin's Back and leaving the rail reach it the same way) */
     @Test
     public void contentFocusCollapsesTheExpandedRail() throws Exception {
         useAllSectionsSince(NOW - 30 * DAY);
