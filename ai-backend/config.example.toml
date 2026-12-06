@@ -519,6 +519,7 @@ max_tokens = 2000
 # max_args_bytes = 4096
 # history_page_max = 200
 # commands_per_min = 120         # filed records per user
+# prune_interval_s = 86400       # how often the retention job drops each user's expired command rows
 
 # Web settings (ai/WEB_SETTINGS_PLAN.md): the Settings page, the schema route and the TV's settings sync.
 # Off: the routes answer 404 and clients see nothing new.
