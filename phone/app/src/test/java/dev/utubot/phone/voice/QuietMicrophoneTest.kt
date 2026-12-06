@@ -157,11 +157,11 @@ class QuietMicrophoneTest {
         repeat(3_000 / FRAME_MS_Q.toInt()) { loop.onFrame(ROOM) }
         wake.fire = true
         loop.onFrame(LOUD)
-        repeat(1_000 / FRAME_MS_Q.toInt()) { loop.onFrame(LOUD) }
+        repeat(2_000 / FRAME_MS_Q.toInt()) { loop.onFrame(LOUD) }
         loop.tap()
         advanceUntilIdle()
         val sentMs = (pcmOf(api.lastWav).size) * 1000L / SAMPLE_RATE
-        val expectedMs = (PRE_TRIGGER_MS - WAKE_PHRASE_TRIM_MS) + FRAME_MS_Q + 1_000
+        val expectedMs = (PRE_TRIGGER_MS - WAKE_PHRASE_TRIM_MS) + FRAME_MS_Q + 2_000
         assertTrue("the pre-roll (3 s minus the phrase tail) plus the speech after it, got $sentMs ms", kotlin.math.abs(sentMs - expectedMs) <= 2 * FRAME_MS_Q)
         loop.stop()
     }

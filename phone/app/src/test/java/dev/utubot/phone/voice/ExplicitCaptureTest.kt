@@ -77,10 +77,10 @@ class ExplicitCaptureTest {
         wake.fire = true
         loop.onFrame(ShortArray(TEST_FRAME_SAMPLES) { 9 })
         assertEquals(VoiceState.Recording, loop.state.value.state)
-        frames(1_000, 3000).forEach { loop.onFrame(it) }
+        frames(2_000, 3000).forEach { loop.onFrame(it) }
         loop.tap()
         advanceUntilIdle()
-        val expectedMs = (PRE_TRIGGER_MS - WAKE_PHRASE_TRIM_MS) + FRAME_MS + 1_000
+        val expectedMs = (PRE_TRIGGER_MS - WAKE_PHRASE_TRIM_MS) + FRAME_MS + 2_000
         val sentMs = dataBytes(api.lastWav) / 2 * 1000 / 16_000
         assertTrue("the pre-roll (3 s minus the phrase tail) plus the speech after it, got $sentMs ms", kotlin.math.abs(sentMs - expectedMs) <= 2 * FRAME_MS)
         loop.stop()
