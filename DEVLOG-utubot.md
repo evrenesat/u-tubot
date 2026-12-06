@@ -1,3 +1,9 @@
+## 2026-12-06 (UTB-961: in-place fix of PR 556 round 6: step 8 has its own film, not the cut film)
+
+- Cause (three emulator runs, node dump at the failure): steps 2 to 4 use "Paper Moons" (`tt0000003`) and step 4 applies a cut for it, so step 8 pressed Play on the cut. The cut plays with no Subtitles button on the controls bar, and `open_subtitles_menu` could not find it. The app logged the right track count (`embedded 4, unsupported 1`).
+- Now: the subtitle film is "Glass Orchard" (`tt0000004`, `SUBS_FILM` in `scripts/emulator_mock_films.py`, `SUBS_FILM_ID` and `SUBS_FILM_TITLE` in `scripts/happy_path/run.py`). No earlier step touches it. `open_film_player(what, title=FILM_TITLE)` takes the title; step 8 and `reopen_remembered` pass `SUBS_FILM_TITLE`. Step 8 fails with `the film plays a cut, the subtitle step needs a film without one` when a "Cut:" text is on the screen before the Subtitles button is looked for.
+- Not run here: the emulator suite (no root); `py_compile` of the two scripts only.
+
 ## 2026-12-05 (UTB-940: in-place fix of PR 556 after review 3: dark band for the cue check, stored track first, upstream rule)
 
 - The subtitle film is `film-subs-dark.mkv`: the video is re-encoded with `drawbox` that blackens the bottom 30% of the picture (the audio and the

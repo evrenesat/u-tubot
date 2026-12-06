@@ -36,6 +36,8 @@ DETAILS_BUDGET_S = 2.0
 PLAYER_START_S = 30
 CUT_BUILD_S = 90
 FILM_TITLE = "Paper Moons"
+SUBS_FILM_ID = "tt0000004"
+SUBS_FILM_TITLE = "Glass Orchard"
 PREFS = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
     <string name="url">http://10.0.2.2:%(backend)s</string>
@@ -398,10 +400,10 @@ def close_picker():
     time.sleep(6)  # the controls go on their own a few seconds after the last key
 
 
-def open_film_player(what):
+def open_film_player(what, title=FILM_TITLE):
     """From the main screen: the Films rows, the film's details, its Play button, the player (the picture runs)."""
     go_to_films()
-    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
+    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == title][:1], "the %s card" % title)
     key("DPAD_CENTER", pause=0)
     wait_for("the details page", lambda n: has_text(n, "Streams", exact=True) and any(x.text.endswith(" GB") for x in n), timeout=15)
     focus_node(lambda ns: [n for n in ns if n.text.startswith("\u25b6")][:1], "the Play button")
@@ -412,13 +414,15 @@ def open_film_player(what):
 def step_8_embedded_subtitles():
     """A film whose stream carries four embedded tracks, in the file's order: Czech forced, Czech, English [CC] and a PGS image track.
     The Subtitles picker lists the text tracks with the viewer's language first, marks the forced one and names the image one
-    unsupported (it cannot be chosen). English turns on and its cues are drawn; the remembered track then turns on again when the film
+    unsupported (it cannot be chosen). The film is SUBS_FILM_TITLE, which no earlier step gives a cut. English turns on and its cues are drawn; the remembered track then turns on again when the film
     opens, with its stored track id changed so the remembered language decides: the Czech full track (not its forced one) is marked."""
     shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
     wait_for("the main screen", lambda n: text_of(n, "modern_top_bar_search"), timeout=20)
     subs_stream(True)
     try:
-        open_film_player("embedded subtitles")
+        open_film_player("embedded subtitles", SUBS_FILM_TITLE)
+        if [n for n in dump() if n.text.startswith("Cut:")]:
+            raise StepFailed("the film plays a cut, the subtitle step needs a film without one")
         open_subtitles_menu()
         lines = embedded_lines(open_subtitles_category())
         log("the menu lists: %s" % lines)
@@ -454,7 +458,7 @@ def tamper_stored_track():
     language must decide. The app is stopped while its preferences are written."""
     shell("am force-stop " + PKG)
     xml = ("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
-           "    <string name=\"%s\">embedded\t0:99\tcze\t0</string>\n</map>\n") % "tt0000003"
+           "    <string name=\"%s\">embedded\t0:99\tcze\t0</string>\n</map>\n") % SUBS_FILM_ID
     p = subprocess.run(["adb", "-s", droid.SERIAL, "shell", "run-as %s sh -c 'mkdir -p shared_prefs; cat > shared_prefs/utubot_film_subtitles.xml'" % PKG],
                        input=xml.encode(), capture_output=True, env=dict(os.environ, HOME=os.environ["HP_ADB_HOME"]))
     if p.returncode:
@@ -468,7 +472,7 @@ def reopen_remembered():
     Czech full track (not the forced one), its cues are drawn, and the picker marks that line."""
     tamper_stored_track()
     subs_stream(True)
-    open_film_player("remembered subtitles")
+    open_film_player("remembered subtitles", SUBS_FILM_TITLE)
     open_subtitles_menu()
     lines = embedded_lines(open_subtitles_category())
     marked = checked_line(dump())

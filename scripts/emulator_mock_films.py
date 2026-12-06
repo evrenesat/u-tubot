@@ -63,7 +63,7 @@ STORY_LINES = [
     "The sea keeps what it is given.", "Count the lanterns twice.", "We sail at dawn, with or without them.",
     "The map ends here, and the water does not.",
 ]
-SUBS_FILM = "tt0000003"
+SUBS_FILM = "tt0000004"
 SUB_CUE_S = 7.0
 SUB_CUE_LENGTH_S = 3.5
 FRAME_DRIFT = 25.0 / 23.976
