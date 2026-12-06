@@ -79,6 +79,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         }
 
         pullPrefs();
+        logTracks("open");
 
         UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
         Choice choice = store.get(video.film.progressId);
@@ -98,6 +99,8 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
             if (track != null) {
                 getPlayer().setFormat(track);
+            } else if (applyStoredEmbedded(video, choice) == null) {
+                scheduleStoredEmbedded(video, choice);
             }
         }
     }
@@ -110,8 +113,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         for (long delay : LATE_TRACK_CHECKS_MS) {
             mHandler.postDelayed(() -> {
                 if (video == getVideo() && getPlayer() != null && !mChosenForVideo) {
-                    logTracks(video, "late");
-                    UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
+                    logTracks("late");
                     applyDefault(video);
                 }
             }, delay);
@@ -132,7 +134,6 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
         boolean internet = UtubotFilmTracks.SOURCE_ADDON.equals(plan.source);
         Choice remembered = new Choice(internet ? Choice.EXTERNAL : Choice.EMBEDDED, "", plan.language, 0);
-        logTracks(video, "open");
         applyRemembered(video, remembered);
     }
 
@@ -165,25 +166,73 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
                         if (found != null) {
                             applyExternal(video, new Choice(Choice.EXTERNAL, found.id, found.lang, 0), null);
                         } else {
-                            applyRememberedEmbedded(last);
+                            applyRememberedTrack(last);
                         }
-                    }, error -> applyRememberedEmbedded(last));
+                    }, error -> applyRememberedTrack(last));
             return;
         }
 
-        applyRememberedEmbedded(last);
+        applyRememberedTrack(last);
     }
 
-    private void applyRememberedEmbedded(Choice last) {
+    @Nullable
+    private UtubotFilmTracks.Track applyRememberedTrack(Choice last) {
         if (getPlayer() == null) {
-            return;
+            return null;
         }
 
-        Embedded track = UtubotSubtitlePicker.rememberedEmbedded(embeddedTracks(), last);
+        List<Embedded> tracks = embeddedTracks();
+        return playTrack(tracks, UtubotFilmTracks.rememberedTrack(toTracks(tracks), last.lang));
+    }
 
-        if (track != null && track.handle instanceof FormatItem) {
-            getPlayer().setFormat((FormatItem) track.handle);
+    @Nullable
+    private UtubotFilmTracks.Track playTrack(List<Embedded> tracks, @Nullable UtubotFilmTracks.Track picked) {
+        for (Embedded track : tracks) {
+            if (picked != null && track.id.equals(picked.id) && track.handle instanceof FormatItem) {
+                getPlayer().setFormat((FormatItem) track.handle);
+                return picked;
+            }
         }
+
+        return null;
+    }
+
+    /**
+     * The title's stored track is gone from the file (its id changed or the tracks are not announced yet): the remembered language
+     * picks the track, and the title's choice follows it. Null while the file has no track of that language.
+     */
+    @Nullable
+    private UtubotFilmTracks.Track applyStoredEmbedded(Video video, Choice choice) {
+        UtubotFilmTracks.Track picked = applyRememberedTrack(choice);
+
+        if (picked != null) {
+            new UtubotFilmSubtitles.Store(getContext()).set(video.film.progressId, new Choice(Choice.EMBEDDED, picked.id, choice.lang, 0));
+        }
+
+        return picked;
+    }
+
+    private void scheduleStoredEmbedded(Video video, Choice choice) {
+        for (long delay : LATE_TRACK_CHECKS_MS) {
+            mHandler.postDelayed(() -> {
+                if (video == getVideo() && getPlayer() != null && !mChosenForVideo) {
+                    applyLateEmbedded(video, choice);
+                }
+            }, delay);
+        }
+    }
+
+    /** The stored track first (it may have been announced late), the remembered language only when the file lacks it */
+    @Nullable
+    private UtubotFilmTracks.Track applyLateEmbedded(Video video, Choice choice) {
+        List<Embedded> tracks = embeddedTracks();
+        UtubotFilmTracks.Track picked = playTrack(tracks, UtubotFilmTracks.lateTrack(toTracks(tracks), choice.id, choice.lang));
+
+        if (picked != null) {
+            new UtubotFilmSubtitles.Store(getContext()).set(video.film.progressId, new Choice(Choice.EMBEDDED, picked.id, choice.lang, 0));
+        }
+
+        return picked;
     }
 
     @Nullable
@@ -280,7 +329,13 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         List<OptionItem> options = new ArrayList<>();
 
         for (Entry entry : entries) {
-            options.add(UiOptionItem.from(entry.label, option -> choose(video, entry, current), entry.selected));
+            OptionItem item = UiOptionItem.from(entry.label, option -> {
+                if (!entry.unsupported) {
+                    choose(video, entry, current);
+                }
+            }, entry.selected);
+            item.setEnabled(!entry.unsupported);
+            options.add(item);
         }
 
         AppDialogPresenter dialog = getAppDialogPresenter();
@@ -322,19 +377,24 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         return categories;
     }
 
-    /** The debug log's count of the tracks per source, so a miss is visible (no address in it) */
-    private void logTracks(Video video, String when) {
-        List<UtubotFilmTracks.Track> tracks = readTextTracks();
-        Log.d(TAG, "Film subtitle tracks (%s): %s", when, UtubotFilmTracks.summary(tracks));
-
-        if (UtubotPlayerLog.isEnabled()) {
-            UtubotPlayerLog.event("subtitle.tracks", when + " " + UtubotFilmTracks.summary(tracks));
-        }
+    /** The debug log's count of the file's tracks: "subtitle tracks: embedded 3, unsupported 1" (no titles, no addresses) */
+    private void logTracks(String when) {
+        UtubotFilmLog.info("subtitle tracks: " + UtubotFilmTracks.summary(toTracks(embeddedTracks())) + " (" + when + ")");
     }
 
-    /** The stream's own subtitle tracks as the player announced them, image ones included (named unsupported, not hidden) */
-    List<UtubotFilmTracks.Track> readTextTracks() {
+    private static List<UtubotFilmTracks.Track> toTracks(List<Embedded> embedded) {
         List<UtubotFilmTracks.Track> tracks = new ArrayList<>();
+
+        for (Embedded track : embedded) {
+            tracks.add(track.track());
+        }
+
+        return tracks;
+    }
+
+    /** The stream's own subtitle tracks as the player announced them (image ones included: they are named unsupported, not hidden) */
+    private List<Embedded> embeddedTracks() {
+        List<Embedded> tracks = new ArrayList<>();
         List<FormatItem> formats = getPlayer() == null ? null : getPlayer().getSubtitleFormats();
 
         for (FormatItem format : formats == null ? Collections.<FormatItem>emptyList() : formats) {
@@ -349,25 +409,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
             boolean sdh = raw != null && (raw.roleFlags & C.ROLE_FLAG_CAPTION) != 0;
             String mime = raw != null ? raw.sampleMimeType : null;
             CharSequence title = format.getTitle();
-            tracks.add(new UtubotFilmTracks.Track(id, format.getLanguage(), mime, forced, sdh, title == null ? "" : title.toString()));
-        }
-
-        return tracks;
-    }
-
-    private List<Embedded> embeddedTracks() {
-        List<Embedded> tracks = new ArrayList<>();
-        List<FormatItem> formats = getPlayer().getSubtitleFormats();
-
-        for (FormatItem format : formats == null ? Collections.<FormatItem>emptyList() : formats) {
-            String id = format.getFormatId();
-
-            if (format.isDefault() || id == null || id.startsWith(UtubotFilmSubtitles.TRACK_PREFIX) || UtubotCaptions.isCaptionTrackId(id)) {
-                continue;
-            }
-
-            CharSequence title = format.getTitle();
-            tracks.add(new Embedded(id, format.getLanguage(), title == null ? "" : title.toString(), format));
+            tracks.add(new Embedded(id, format.getLanguage(), title == null ? "" : title.toString(), format, mime, forced, sdh));
         }
 
         return tracks;

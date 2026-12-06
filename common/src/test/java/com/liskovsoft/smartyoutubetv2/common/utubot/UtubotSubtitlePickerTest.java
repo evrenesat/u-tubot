@@ -83,7 +83,7 @@ public class UtubotSubtitlePickerTest {
                 Collections.emptyList(), "en", null, "Off", "F: ", "N: ", "best");
 
         assertEquals("F: English", entries.get(1).label);
-        assertEquals("F: Turkish - Forced", entries.get(2).label);
+        assertEquals("F: Turkish", entries.get(2).label);
     }
 
     @Test
@@ -95,13 +95,34 @@ public class UtubotSubtitlePickerTest {
     }
 
     @Test
-    public void rememberedChoiceFindsTheSameLanguageInTheNextFile() {
-        Choice french = new Choice(Choice.EMBEDDED, "other", "fr", 0);
-        assertEquals("f1", UtubotSubtitlePicker.rememberedEmbedded(FILE, french).id);
-        assertEquals("f3", UtubotSubtitlePicker.rememberedEmbedded(FILE, new Choice(Choice.EMBEDDED, "", "tur", 0)).id);
-        org.junit.Assert.assertNull(UtubotSubtitlePicker.rememberedEmbedded(FILE, new Choice(Choice.EMBEDDED, "", "de", 0)));
-        org.junit.Assert.assertNull(UtubotSubtitlePicker.rememberedEmbedded(FILE, new Choice(Choice.OFF, "", "", 0)));
-        org.junit.Assert.assertNull(UtubotSubtitlePicker.rememberedEmbedded(FILE, null));
+    public void theMenuMarksImageTracksUnsupportedAndAForcedTrackWithItsFlag() {
+        List<Embedded> file = Arrays.asList(
+                new Embedded("cz-forced", "cze", "Čeština[Forced]", "h1", "application/x-subrip", true, false),
+                new Embedded("cz", "cze", "Čeština", "h2", "application/x-subrip", false, false),
+                new Embedded("en", "eng", "English [CC]", "h3", "application/x-subrip", false, false),
+                new Embedded("pgs", "eng", "", "h4", "application/pgs", false, false));
+        List<Entry> entries = UtubotSubtitlePicker.build(file, Collections.emptyList(), "cs", null, "Off", "In the file: ", "N: ", "best");
+
+        assertEquals("In the file: Czech - SRT", entries.get(1).label);
+        assertEquals("In the file: Czech (forced) - SRT", entries.get(2).label);
+        assertEquals("In the file: English - SRT", entries.get(3).label);
+        assertTrue(entries.get(4).unsupported);
+        assertTrue(entries.get(4).label.endsWith("image subtitles (not supported)"));
+        assertEquals(null, entries.get(4).handle);
+        assertEquals("h2", entries.get(1).handle);
+    }
+
+    @Test
+    public void anImageTrackIsNotChosenAndTheRadioMarkStaysOnTheTextTrack() {
+        List<Embedded> file = Arrays.asList(
+                new Embedded("en", "eng", "English", "h1", "application/x-subrip", false, false),
+                new Embedded("pgs", "eng", "PGS", "h2", "application/pgs", false, false));
+        List<Entry> entries = UtubotSubtitlePicker.build(file, Collections.emptyList(), "en", new Choice(Choice.EMBEDDED, "en", "eng", 0),
+                "Off", "In the file: ", "N: ", "best");
+
+        assertTrue(entries.get(1).selected);
+        assertTrue(entries.get(2).unsupported);
+        assertFalse(entries.get(2).selected);
     }
 
     @Test

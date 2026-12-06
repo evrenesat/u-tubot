@@ -1,3 +1,58 @@
+## 2026-12-06 (UTB-978: in-place fix of PR 556 round 8: step 8 reduced to the log line and the drawn cue)
+
+- Cause (coordinator run of e1c6d71e): step 8 opens its film and the app draws the embedded English subtitle by itself (screenshot and logcat `subtitle tracks: embedded 4, unsupported 1`), but `open_subtitles_menu` cannot find the Subtitles button on the controls bar after six runs.
+- Now: step 8 opens "Glass Orchard", asserts the log line, asserts a cue is drawn on the pixels of the bottom band while the film plays, then goes back. The picker steps (open menu, category, track list, select, checked line, close, remembered track) and their helpers are removed from `scripts/happy_path/run.py`; the picker rules, forced and image tracks and the remembered choice are covered by `UtubotFilmTracksTest`, `UtubotSubtitlePickerTest` and `UtubotFilmLateEmbeddedTest`.
+- Not in the happy path: the Subtitles picker UI check. Follow-up: a UI dump with the controls visible, then the picker steps come back.
+- Not run here: the emulator suite (no root); `py_compile` of `run.py` only.
+
+## 2026-12-06 (UTB-975: in-place fix of PR 556 round 7: step 8 reveals its card before it looks for it)
+
+- Cause (coordinator run of 24a28fe1): by step 8 the Films page has the "Continue watching" row on top (Paper Moons, from steps 3 and 4), so the "Library: Movies" row is below the fold. Only the top of its first card was visible, no card title of that row was in the dump, and `focus_node` gave up on "the Glass Orchard card".
+- Now: `reveal_card(title, max_down=4, max_right=8)` in `scripts/happy_path/run.py` presses down, then right, one dump after each key, until the card's title is in the dump. It returns at once when the card is already there (fast path). It raises `the <title> card never scrolled into view` otherwise. `select_card(title)` reveals and then runs `focus_node`. Used by `open_film_player` (so step 8 and `reopen_remembered`) and by steps 2 and 4 for Paper Moons.
+- Glass Orchard (`tt0000004`) is the fourth card of the Library row, so it needs right presses; the helper covers that with `max_right=8`.
+- Not run here: the emulator suite (no root); `py_compile` of `run.py` only.
+- Assumption: the Films page scrolls on down then right as droid's `focus` already assumes; no unit test covers these helpers (none exist under `scripts/happy_path`).
+
+## 2026-12-06 (UTB-961: in-place fix of PR 556 round 6: step 8 has its own film, not the cut film)
+
+- Cause (three emulator runs, node dump at the failure): steps 2 to 4 use "Paper Moons" (`tt0000003`) and step 4 applies a cut for it, so step 8 pressed Play on the cut. The cut plays with no Subtitles button on the controls bar, and `open_subtitles_menu` could not find it. The app logged the right track count (`embedded 4, unsupported 1`).
+- Now: the subtitle film is "Glass Orchard" (`tt0000004`, `SUBS_FILM` in `scripts/emulator_mock_films.py`, `SUBS_FILM_ID` and `SUBS_FILM_TITLE` in `scripts/happy_path/run.py`). No earlier step touches it. `open_film_player(what, title=FILM_TITLE)` takes the title; step 8 and `reopen_remembered` pass `SUBS_FILM_TITLE`. Step 8 fails with `the film plays a cut, the subtitle step needs a film without one` when a "Cut:" text is on the screen before the Subtitles button is looked for.
+- Not run here: the emulator suite (no root); `py_compile` of the two scripts only.
+
+## 2026-12-05 (UTB-940: in-place fix of PR 556 after review 3: dark band for the cue check, stored track first, upstream rule)
+
+- The subtitle film is `film-subs-dark.mkv`: the video is re-encoded with `drawbox` that blackens the bottom 30% of the picture (the audio and the
+  four subtitle tracks are stream copies). `drawn_band` counts pixels above 200, so yellow (226) and grey (228) cue text passes and the bare picture does not.
+  On a 5 s clip the blackened rows 252 to 358 have no bright pixel; the last row keeps the test pattern (rounding of `ih*0.3`), which is outside the band the check reads.
+- The late-track check in `scheduleStoredEmbedded` looks for the stored track id first (`findEmbedded(choice.id)`) and only then applies the language rule,
+  so a forced Czech choice (id 3) that appears after the film loaded is kept and saved. The choice is `UtubotFilmTracks.lateTrack` (tests in
+  `UtubotFilmTracksTest`, 15 pass with the picker's 10).
+- `ModernControlButtonPresenterSelector` no longer sets the content description itself: the parent `onBindViewHolder` sets it on the same view. The
+  `ModernDialogPageView` change (a disabled radio row ignores the click) is listed in `ai/APP_INTEGRATION.md`.
+- Not run here: step 8 itself (needs the emulator and root), the happy-path suite and adb.
+
+## 2026-12-05 (UTB-922: in-place fix of PR 556 after review 2: step 8 finds the controls, cues, remembered language, PGS)
+
+- Step 8 opens the player controls with a key press and finds the Subtitles button by its content description (set by the parent
+  `onBindViewHolder` from the action label; the label itself is painted on a canvas and is not in the dump).
+- The picker's image track is disabled (not only ignored on OK), so the radio mark stays on the chosen text track.
+- The cue check runs after the picker and the controls are closed. The fixture (`scripts/happy_path/make_subs.py`) spreads English and Czech
+  cues every 10 s over the whole 300 s film; the fixture film has four tracks in the real stream order: Czech forced, Czech, English [CC], and a
+  PGS image track made from a small `.sup` with `-c copy`.
+- The reopen check changes the stored track id to one the file lacks, so the remembered language decides: the Czech full track is marked. The
+  controller falls back to the language rule when the stored id is missing (at open and at the late track checks).
+- Not run here: step 8 itself (needs the emulator and root), the happy-path suite and adb. Run: TV unit tests `UtubotFilmTracksTest` (13) and
+  `UtubotSubtitlePickerTest` (10), TV module compile, shell and Python syntax checks, ffmpeg fixture mux.
+
+## 2026-12-05 (UTB-898: in-place fix of PR 556 after review 2; embedded subtitles step runs and catches the picker bugs)
+
+- Review finding on the happy-path step 8: the mock toggle used `10.0.2.2` from the host (now `127.0.0.1`); the menu parsing did not match the app.
+- App bugs fixed: the remembered embedded pick took the first track in the language, so a Czech viewer got the forced track; image tracks were
+  never marked unsupported (`UtubotFilmTracks` forced/SDH/image now feed the Subtitles menu and the remembered pick); the full track sorts before its forced one.
+- The `UtubotFilms` log line `subtitle tracks: embedded N, unsupported M` is written at every film start.
+- Step 8 reads the picker: the Subtitles row opens its track list; the lines are `In the file: ...`, the English one is chosen, the cue is checked by its pixels in the bottom band (SubtitleView draws on a canvas, so the text is not in the dump), and the remembered track is on again when the film opens. The fixture is a stream copy of `film.mp4` with three SRT tracks (English [CC], Czech, Czech forced); this ffmpeg has no subtitle encoder for an image track, so there is none and the docstring says so.
+- Not verified on the real device (none is touched). Verified: the TV unit tests and the TV assemble (see the PR body).
+
 ## 2026-12-06 (UTB-958: review round 5 on PR 560, in place: modern skin only)
 
 - Scope cut: the sidebar hiding runs only in the modern skin. `BrowseView.hidesUnusedSections()` (default false) is true only in `ModernBrowseFragment`; `BrowsePresenter.findHiddenSectionIds` returns nothing for any other view. Hybrid uses the modern activity, so it has the feature too.

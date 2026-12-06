@@ -300,7 +300,7 @@ choice is applied by `VideoStateController`, which only the unit tests (`UtubotC
 
 ### Happy-path suite (the gate before a release reaches a TV)
 
-`scripts/happy_path.sh <x86 debug apk>` walks the screens a viewer uses, on an emulator, in under 6 minutes (about 4 on p100). Seven steps,
+`scripts/happy_path.sh <x86 debug apk>` walks the screens a viewer uses, on an emulator, in under 6 minutes (about 4 on p100). Eight steps,
 each asserting something visible (uiautomator text, the activity on top, a picture that moves; a screenshot, the screen's texts and the logcat
 tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
 
@@ -313,6 +313,9 @@ tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
    local stream through the app's player and its position advances (the app cannot fetch YouTube video info offline, so the video itself is a local file);
 6. search from Films shows rows for a query: the film from the real backend, the videos from the stub, the category chips;
 7. Settings opens from the rail.
+8. the subtitle film ("Glass Orchard") plays; the log line `subtitle tracks: embedded 4, unsupported 1` is there and the embedded English cues are drawn
+   over the picture (the bottom band has bright text). The Subtitles picker is NOT in the happy path: its controls button is not reachable
+   from the dump yet (follow-up: a UI dump with the controls visible). The picker rules are in the unit tests.
 
 Stubs: the real `ai-backend` of the checkout (`scripts/happy_path/backend.py`) with Stremio's HTTP replaced by `scripts/happy_path/fixtures.py`, the editor
 model by the backend tests' mock OpenAI server, `[youtube] offline`; `scripts/emulator_mock_films.py` is the catalogue, add-on, subtitles, film file

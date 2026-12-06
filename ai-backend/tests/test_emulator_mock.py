@@ -366,3 +366,16 @@ def test_voice_routes_are_off_until_switched_on_and_follow_the_contract(mock):
     assert mock.delete(f"/v1/voice/commands/{filed['id']}").status_code == 404
     mock.put("/v1/me/voice", json={"all_off": True})
     assert mock.get("/v1/me").json()["voice"]["enabled"] is False
+
+
+def test_the_subtitle_film_is_a_catalogue_movie_no_earlier_step_uses():
+    films = importlib.util.spec_from_file_location(
+        "emulator_mock_films", REPO / "scripts" / "emulator_mock_films.py"
+    )
+    module = importlib.util.module_from_spec(films)
+    films.loader.exec_module(module)
+
+    titles = {movie[0]: movie[1] for movie in module.MOVIES}
+    assert module.SUBS_FILM == "tt0000004"
+    assert titles[module.SUBS_FILM] == "Glass Orchard"
+    assert module.SUBS_FILM != "tt0000003"

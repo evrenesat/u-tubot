@@ -34,18 +34,33 @@ public final class UtubotSubtitlePicker {
     private UtubotSubtitlePicker() {
     }
 
-    /** A track of the file, as the player lists it */
+    /** A track of the file, as the player lists it: its codec, flags and the player's own handle */
     public static final class Embedded {
         public final String id;
         public final String language;
         public final String title;
         public final Object handle;
+        public final String mime;
+        public final boolean forced;
+        public final boolean sdh;
 
         public Embedded(String id, @Nullable String language, @Nullable String title, @Nullable Object handle) {
+            this(id, language, title, handle, null, false, false);
+        }
+
+        public Embedded(String id, @Nullable String language, @Nullable String title, @Nullable Object handle, @Nullable String mime,
+                        boolean forced, boolean sdh) {
             this.id = id;
             this.language = language == null ? "" : language;
             this.title = title == null ? "" : title;
             this.handle = handle;
+            this.mime = mime == null ? "" : mime;
+            this.forced = forced;
+            this.sdh = sdh;
+        }
+
+        UtubotFilmTracks.Track track() {
+            return new UtubotFilmTracks.Track(id, language, mime, forced, sdh, title);
         }
     }
 
@@ -56,16 +71,22 @@ public final class UtubotSubtitlePicker {
         public final String label;
         public final boolean selected;
         public final boolean best;
+        public final boolean unsupported;
         @Nullable
         public final Object handle;
 
         Entry(String kind, String id, String lang, String label, boolean selected, boolean best, @Nullable Object handle) {
+            this(kind, id, lang, label, selected, best, false, handle);
+        }
+
+        Entry(String kind, String id, String lang, String label, boolean selected, boolean best, boolean unsupported, @Nullable Object handle) {
             this.kind = kind;
             this.id = id;
             this.lang = lang;
             this.label = label;
             this.selected = selected;
             this.best = best;
+            this.unsupported = unsupported;
             this.handle = handle;
         }
     }
@@ -80,9 +101,19 @@ public final class UtubotSubtitlePicker {
         boolean off = current == null || Choice.OFF.equals(current.kind);
         entries.add(new Entry(Choice.OFF, "", "", offLabel, off, false, null));
 
-        for (Embedded track : sortEmbedded(embedded, viewerLanguage)) {
-            boolean selected = current != null && Choice.EMBEDDED.equals(current.kind) && track.id.equals(current.id);
-            entries.add(new Entry(Choice.EMBEDDED, track.id, track.language, embeddedPrefix + describe(track), selected, false, track.handle));
+        Map<String, Embedded> byId = new HashMap<>();
+        List<UtubotFilmTracks.Track> tracks = new ArrayList<>();
+
+        for (Embedded track : embedded) {
+            byId.put(track.id, track);
+            tracks.add(track.track());
+        }
+
+        for (UtubotFilmTracks.Line line : UtubotFilmTracks.embeddedLines(tracks, viewerLanguage)) {
+            Embedded track = byId.get(line.id);
+            boolean selected = current != null && Choice.EMBEDDED.equals(current.kind) && line.id.equals(current.id);
+            entries.add(new Entry(Choice.EMBEDDED, line.id, line.language, embeddedPrefix + line.title, selected, false, line.unsupported,
+                    line.unsupported || track == null ? null : track.handle));
         }
 
         for (int i = 0; i < external.size(); i++) {
@@ -94,35 +125,6 @@ public final class UtubotSubtitlePicker {
         }
 
         return entries;
-    }
-
-    private static List<Embedded> sortEmbedded(List<Embedded> tracks, @Nullable String viewerLanguage) {
-        List<Embedded> sorted = new ArrayList<>(tracks);
-        String viewer = normalize(viewerLanguage);
-
-        sorted.sort((a, b) -> Integer.compare(rank(a.language, viewer), rank(b.language, viewer)));
-
-        return sorted;
-    }
-
-    private static int rank(String language, String viewer) {
-        String lang = normalize(language);
-
-        if (!viewer.isEmpty() && lang.equals(viewer)) {
-            return 0;
-        }
-
-        return lang.equals("en") ? 1 : 2;
-    }
-
-    private static String describe(Embedded track) {
-        String language = languageName(track.language);
-
-        if (track.title.isEmpty() || track.title.equalsIgnoreCase(language) || normalize(track.title).equals(normalize(track.language))) {
-            return language;
-        }
-
-        return language.isEmpty() ? track.title : language + " - " + track.title;
     }
 
     /** Two letters for a two or three letter code, else the code as it came; empty for none */
@@ -153,22 +155,6 @@ public final class UtubotSubtitlePicker {
     @Nullable
     public static External bestExternal(List<External> external) {
         return external.isEmpty() ? null : external.get(0);
-    }
-
-    /** The file's track in the language of the remembered choice (the first one the player lists), or none when the file has no such track */
-    @Nullable
-    public static Embedded rememberedEmbedded(List<Embedded> tracks, @Nullable Choice last) {
-        if (last == null || Choice.OFF.equals(last.kind) || normalize(last.lang).isEmpty()) {
-            return null;
-        }
-
-        for (Embedded track : tracks) {
-            if (normalize(track.language).equals(normalize(last.lang))) {
-                return track;
-            }
-        }
-
-        return null;
     }
 
     /** The subtitle from the internet in the language of the remembered choice, best release match first, or none when none was found */

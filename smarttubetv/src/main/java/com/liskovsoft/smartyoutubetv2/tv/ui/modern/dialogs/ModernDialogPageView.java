@@ -316,6 +316,10 @@ public class ModernDialogPageView extends FrameLayout implements AppDialogView {
                     row.checked = item == radioSelected(category);
                     row.role = ModernOptionRow.ROLE_RADIO;
                     row.onClick = () -> {
+                        if (!item.isEnabled()) {
+                            return;
+                        }
+
                         mRadioSelection.put(category, item);
                         item.onSelect(true);
                         onOptionsChanged(onChanged);

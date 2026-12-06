@@ -36,6 +36,7 @@ DETAILS_BUDGET_S = 2.0
 PLAYER_START_S = 30
 CUT_BUILD_S = 90
 FILM_TITLE = "Paper Moons"
+SUBS_FILM_TITLE = "Glass Orchard"
 PREFS = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
     <string name="url">http://10.0.2.2:%(backend)s</string>
@@ -146,7 +147,7 @@ def step_2_film_details():
     cards = [n for n in nodes if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE]
     if not cards:
         raise StepFailed("no %s card in the Films rows" % FILM_TITLE)
-    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
+    select_card(FILM_TITLE)
     pressed = time.time()
     key("DPAD_CENTER", pause=0)
     deadline_ok = []
@@ -208,7 +209,7 @@ def step_3_play():
 
 def step_4_cut():
     """Cuts: the menu opens, a built-in preset builds with the stubbed model, the cut is ready and plays."""
-    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
+    select_card(FILM_TITLE)
     key("DPAD_CENTER", pause=0)
     wait_for("the details page", lambda n: has_text(n, "Streams", exact=True) and any(x.text.endswith(" GB") for x in n), timeout=15)
     log("looking for the Cuts button")
@@ -328,10 +329,100 @@ def step_7_settings():
     log("settings after %.1f s: %s" % (took, sorted({x.text for x in nodes if x.text})[:8]))
 
 
+def card_on_screen(nodes, title):
+    return [n for n in nodes if n.rid.endswith("modern_card_title") and n.text == title][:1]
+
+
+def reveal_card(title, max_down=4, max_right=8):
+    """The Films rows scroll: a card below the fold (or to the right of the row) is not in the dump. Press down, then right, until its title
+    is on the screen; the fast path returns at once when it is already there."""
+    nodes = dump()
+    for key_name, limit in (("down", max_down), ("right", max_right)):
+        for _ in range(limit):
+            if card_on_screen(nodes, title):
+                return
+            key(key_name, pause=1.0)
+            nodes = dump()
+    if not card_on_screen(nodes, title):
+        raise StepFailed("the %s card never scrolled into view" % title)
+
+
+def select_card(title):
+    reveal_card(title)
+    focus_node(lambda ns: card_on_screen(ns, title), "the %s card" % title)
+
+
+def open_film_player(what, title=FILM_TITLE):
+    """From the main screen: the Films rows, the film's details, its Play button, the player (the picture runs)."""
+    go_to_films()
+    select_card(title)
+    key("DPAD_CENTER", pause=0)
+    wait_for("the details page", lambda n: has_text(n, "Streams", exact=True) and any(x.text.endswith(" GB") for x in n), timeout=15)
+    focus_node(lambda ns: [n for n in ns if n.text.startswith("\u25b6")][:1], "the Play button")
+    key("DPAD_CENTER", pause=0)
+    player_up(what)
+
+
+def step_8_embedded_subtitles():
+    """The subtitle film (SUBS_FILM_TITLE, no earlier step gives it a cut) has four embedded tracks: Czech forced, Czech, English [CC] and
+    a PGS image track. The film's start logs the count (embedded 4, unsupported 1), and the app draws the default English cues by itself
+    over the picture: the bottom band gets bright text while the film plays. The step does not open the Subtitles picker (its controls
+    button is not reachable from the dump yet; follow-up). The picker rules, the forced and image tracks and the remembered choice are
+    covered by the unit tests UtubotFilmTracksTest, UtubotSubtitlePickerTest and UtubotFilmLateEmbeddedTest."""
+    shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
+    wait_for("the main screen", lambda n: text_of(n, "modern_top_bar_search"), timeout=20)
+    subs_stream(True)
+    try:
+        open_film_player("embedded subtitles", SUBS_FILM_TITLE)
+        if [n for n in dump() if n.text.startswith("Cut:")]:
+            raise StepFailed("the film plays a cut, the subtitle step needs a film without one")
+        check_track_log()
+        cue_on_screen()
+        log("the embedded English cues are drawn over the picture")
+        back_to("FilmDetailsActivity")
+        back_to("ModernBrowseActivity")
+    finally:
+        subs_stream(False)
+
+
+def check_track_log():
+    """The film's start wrote its count of the file's tracks to the UtubotFilms log: four embedded, one of them an image track"""
+    out = shell("logcat -d -s UtubotFilms:I | tail -n 200")
+    if "subtitle tracks: embedded 4, unsupported 1" not in out:
+        raise StepFailed("the UtubotFilms log has no 'subtitle tracks: embedded 4, unsupported 1' line")
+
+
+def cue_on_screen():
+    """The English and Czech cues run 4 s every 10 s over the whole film, so a sample in 25 s always meets one (the picture plays, no
+    controls are on screen). SubtitleView paints the text on a canvas, so the uiautomator dump cannot read it; the check is
+    on the pixels of the bottom band, not the words."""
+    deadline = time.time() + 25
+    while time.time() < deadline:
+        shot = droid.screenshot("embedded-cue")
+        if drawn_band(shot):
+            return
+        time.sleep(0.8)
+    raise StepFailed("no subtitle text is drawn in the bottom band of the picture within 25 s")
+
+
+def drawn_band(path):
+    """True when the bottom band of the screenshot has bright text pixels: the cue (white) on the picture"""
+    from PIL import Image
+    img = Image.open(path).convert("L")
+    w, h = img.size
+    band = img.crop((int(w * 0.15), int(h * 0.78), int(w * 0.85), int(h * 0.94)))
+    bright = sum(1 for p in band.getdata() if p > 200)
+    return bright > 400
+
+
+def subs_stream(on):
+    urllib.request.urlopen("http://127.0.0.1:%s/__mock/subs?on=%d" % (FILMS, 1 if on else 0), timeout=5).read()
+
+
 STEPS = [("1", "app starts to the main screen", step_1_start), ("2", "film card opens details with streams", step_2_film_details),
          ("3", "play a stream, the picture runs", step_3_play), ("4", "build a cut, play it", step_4_cut),
          ("5", "YouTube video opens and plays", step_5_youtube), ("6", "search shows rows", step_6_search),
-         ("7", "settings opens", step_7_settings)]
+         ("7", "settings opens", step_7_settings), ("8", "embedded subtitles logged and drawn", step_8_embedded_subtitles)]
 
 
 def version_of(apk):

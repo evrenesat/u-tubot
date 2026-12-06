@@ -36,6 +36,7 @@ class Node:
         self.cls = el.get("class", "")
         self.focused = el.get("focused") == "true"
         self.selected = el.get("selected") == "true"
+        self.checked = el.get("checked") == "true"
         m = BOUNDS.match(el.get("bounds", ""))
         self.l, self.t, self.r, self.b = (int(x) for x in m.groups()) if m else (0, 0, 0, 0)
 
