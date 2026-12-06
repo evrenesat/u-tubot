@@ -121,6 +121,7 @@ Node.prototype.querySelector = function (selector) {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 30));
 const stage = () => element("stage");
+const tags = (node, tag) => allIn(node).filter((n) => n.tagName === tag);
 const buttons = (label) => allIn(stage()).filter((n) => n.tagName === "BUTTON" && n.textContent === label);
 const heldTexts = () => allIn(stage()).filter((n) => n.tagName === "P" && n.className === "held-text").map((n) => n.textContent.slice(1, -1));
 
@@ -182,4 +183,41 @@ test("playing the answer with Listen records the spoken text, so its echo is cau
   await flush();
   assert.ok(heldTexts().includes("tom hanks is herding sheep"), "the echo of the Listen replay is ignored");
   assert.equal(requests.filter((r) => r.method === "POST" && r.body.question === "tom hanks is herding sheep").length, 0);
+});
+
+test("the follow-up box on a finished answer: heading, field, aria-label, placeholder and mic are pinned", async () => {
+  const id = String(accepted + 1);
+  replies.set(id, { id, question: "Who is the keeper?", mode: "quick", status: "done", steps: [], answer: { spoken: "The keeper is a lighthouse man.", blocks: [] }, seconds: 1, speech: "none", about: null, created_at: new Date().toISOString(), session_id: null, parent_id: null });
+  hashTo("#/r/" + id);
+  await flush();
+  await flush();
+  const box = allIn(stage()).find((n) => n.tagName === "SECTION" && n.className === "followup");
+  assert.ok(box, "the follow-up section is drawn under the answer");
+  assert.equal(tags(box, "H2").map((n) => n.textContent).join("|"), "Ask a follow-up");
+  const field = tags(box, "TEXTAREA")[0];
+  assert.equal(field.attributes.placeholder, "Ask about this");
+  assert.equal(field.attributes["aria-label"], "Ask a follow-up");
+  assert.equal(tags(box, "BUTTON").filter((n) => n.attributes["aria-label"] === "Send follow-up").length, 1);
+});
+
+test("a follow-up keeps the question and the spoken line it answers at the top of the thread", async () => {
+  const id = String(accepted + 1);
+  replies.set(id, { id, question: "Who is the keeper?", mode: "quick", status: "done", steps: [], answer: { spoken: "The keeper is a lighthouse man.", blocks: [] }, seconds: 1, speech: "none", about: null, created_at: new Date().toISOString(), session_id: null, parent_id: null });
+  hashTo("#/r/" + id);
+  await flush();
+  await flush();
+  const box = allIn(stage()).find((n) => n.tagName === "SECTION" && n.className === "followup");
+  tags(box, "TEXTAREA")[0].value = "And what is his age?";
+  tags(box, "BUTTON").find((n) => n.attributes["aria-label"] === "Send follow-up").dispatch("click");
+  listeners.hashchange();
+  await flush();
+  const follow = String(accepted);
+  replies.set(follow, { id: follow, question: "And what is his age?", mode: "quick", status: "done", steps: [], answer: { spoken: "He is sixty.", blocks: [] }, seconds: 1, speech: "none", about: null, created_at: new Date().toISOString(), session_id: null, parent_id: id });
+  hashTo("#/r/" + follow);
+  await flush();
+  await flush();
+  const thread = allIn(stage()).find((n) => n.tagName === "BUTTON" && n.className === "thread-so-far");
+  assert.ok(thread, "the thread line is drawn above the follow-up's answer");
+  assert.equal(tags(thread, "STRONG")[0].textContent, "Who is the keeper?");
+  assert.ok(allIn(thread).some((n) => n.textContent === "The keeper is a lighthouse man."), "the spoken line of the previous answer is shown");
 });

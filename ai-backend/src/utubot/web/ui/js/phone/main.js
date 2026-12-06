@@ -217,6 +217,8 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     return;
   }
   stopAudio();
+  const previous = parentId && app.current && app.current.id === parentId ? app.current : null;
+  const thread = previous ? { id: previous.id, question: asked(previous.question), line: previous.answer ? previous.answer.spoken || "" : "" } : null;
   if (app.route.view !== "home") {
     app.route = parseRoute("");
     shell.dataset.view = "home";
@@ -235,8 +237,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     renderStage();
     return;
   }
-  const previous = parentId && app.current && app.current.id === parentId ? app.current : null;
-  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice, thread: previous ? { id: previous.id, question: asked(previous.question), line: previous.answer ? previous.answer.spoken || "" : "" } : null };
+  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice, thread };
   renderStage();
   watch(accepted.id, true, true);
 }
@@ -758,7 +759,7 @@ function renderThread(thread) {
 }
 
 function renderFollowUp(cur) {
-  const field = h("textarea", { class: "field", rows: 1, placeholder: "Ask about this", "aria-label": "Ask about this" });
+  const field = h("textarea", { class: "field", rows: 1, placeholder: "Ask about this", "aria-label": "Ask a follow-up" });
   const send = () => {
     const value = field.value.trim();
     if (value) ask(value, modeToSend(app.toggle, value), false, cur.id);
@@ -771,7 +772,7 @@ function renderFollowUp(cur) {
   });
   const mic = hasVoice() ? createVoiceControls({ onMic: () => onFollowUpMic(cur), onCancel: () => { followUp.clear(); cancelVoice(); }, wakeText: () => wakeLabel(wakePhrase()), wakeStop: () => wakeStopText(wakePhrase()) }) : null;
   followUpControls = mic;
-  return h("section", { class: "followup" }, h("div", { class: "compose" }, field, mic ? mic.mic : null, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
+  return h("section", { class: "followup" }, h("h2", { text: "Ask a follow-up" }), h("div", { class: "compose" }, field, mic ? mic.mic : null, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
 }
 
 function renderStage() {
