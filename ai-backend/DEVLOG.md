@@ -12,6 +12,87 @@
 - Tests: `tests/test_research_spoiler.py` (10), `tests/js/spoiler.test.mjs` (4). Full backend run: 3201 passed; node suite 166 passed; ruff check and format clean.
 - Screenshots (412x915, synthetic fixture, before = HEAD, after = this branch) were taken outside the repo and are not committed.
 - Extension: n/a, it renders no research answers yet (`ai/CONTRACT.md` "Spoilers").
+## 2026-12-06 (UTB-1029 checkpoint A2: gateway client with tools and tool_calls)
+
+- `llm.py`: `complete()` and `chat_result()` take optional `tools` and `tool_choice`; the body gets them only when `tools` is set. `_parse()` keeps `message.tool_calls` as `ToolCall(id, name, arguments, raw_arguments, error)` (`parse_tool_call`): malformed or non-object arguments stay raw with `error` set, never dropped. `chat_result()` returns a content-less reply that has tool calls instead of raising "no answer"; a reply with neither text nor calls still raises.
+- Tests: `tests/test_llm_tools.py` (14): request body with and without tools, single and parallel calls, malformed and non-object arguments, empty arguments, unusable entries, the unchanged text path, a malformed `tool_calls` value.
+- Contract: "Gateway tool calls" addendum in `ai/CONTRACT.md`. No client change.
+## 2026-12-06 (UTB-1028 checkpoint A1: tool-calling probe per gateway alias)
+
+- New `scripts/probe_tools.py` (opt-in, not in CI): for each alias (`--alias`, else every `[llm.<task>]` model and fallback) sends three single-tool requests (`get_time`) and one two-call request. Prints a Markdown table: tool_calls yes/partial/no, arguments valid JSON, parallel calls, p50 latency of the three calls, and the HTTP or transport error class (never a URL or key). Providers and key env vars come from the config; the key is never printed.
+- Tests: `tests/test_probe_tools.py` (13) on an `httpx.MockTransport`: good alias, plain-text alias, malformed and non-object arguments, partial use, HTTP and transport errors, key sent from env and not printed, alias collection, table shape, no-alias exit.
+- Real run against the gateway (6 Dec, key from the owner's local key file, host from a temporary config outside the tree):
+
+| alias | tool_calls | args valid JSON | parallel | p50 s | error |
+|---|---|---|---|---|---|
+| utubot | no | no | error | - | http 403 |
+| utubot-haiku | yes (3/3) | yes (3/3) | yes (2) | 0.54 | - |
+| utubot-watchdog | yes (3/3) | yes (3/3) | yes (2) | 0.52 | - |
+| fast | no | no | error | - | http 403 |
+| worker | no | no | error | - | http 403 |
+| light | no | no | error | - | http 403 |
+
+  Read: the key used for the probe reaches `utubot-haiku` and `utubot-watchdog`, both with native tool calls and parallel calls. `utubot` and the local-style aliases answer 403 to this key, so they could not be probed; the agent alias decision needs a key that is allowed `utubot` (open point for the owner).
+- No wire change: `ai/CONTRACT.md` untouched (the script is not served).
+## 2026-12-06 (UTB-1020: review fixes on the picture strip, subtitles to vision)
+
+- The vision transcript window has no fallback: a pause in a silent gap gets no transcript section (`_transcript_near` returns nothing when a windowed call finds no line; the writer's whole-transcript fallback is unchanged).
+- The YouTube frames of a research question are exact (`_video(exact=True)`, `@exact<bucket>` keys), so the four strip offsets at 63 s are four frames; watch-along keeps the rounded step.
+- `film.subtitles_near` reaches the vision prompt, filtered to the vision window (-20..+5 s) and labelled with times relative to the pause; the writer's context keeps the same filter. The YouTube transcript in the vision prompt is labelled the same way.
+- Tests: `tests/test_research_vision_strip.py` (silent gap, relative subtitles, window filter, relative transcript labels), `tests/test_screens.py` (four exact video offsets, watch-along keeps the step).
+- Contract: "Phone research: the picture strip and the subtitles" updated.
+## 2026-12-06 (UTB-964: research mode checkpoint 2 — search, fetch, extraction and caches, no model)
+
+- Checkpoint 2 of `ai/RESEARCH_MODE_PLAN.md` (issue #566, epic #161): the new package
+  `src/utubot/researchmode/` lands `search.py` (SearXNG JSON, canonical URLs, ranking, per-host cap,
+  deny and allow lists, pacing, the search cache), `fetch.py` (`urlguard.guarded_get`, the streamed
+  size cut, content types, `robots.txt` once per host honoured and cached, refused-page detection,
+  per-host pacing, the page and fail caches), `extract.py` (`trafilatura`, whitespace-folded text,
+  title and date; "not installed" without the extra), `store.py` (the three caches), `urls.py` and
+  `body.py`, and `probe.py` behind the owner command `utubot research-probe "<query>"` (hosts, sizes,
+  times and cache state, never page text; it refuses under tests and CI like `youtube-record`).
+- Naming (assumption, for the reviewer): the plan's `utubot/research/` package and `[research]`
+  section are taken by the landed phone research (`research.py`, `ResearchConfig`), so this
+  checkpoint uses `researchmode` for the package, the `[researchmode]` section and `ResearchModeConfig`
+  (the `watchalong` precedent). The tables, the extra `research` and the command name keep the plan's.
+  Checkpoint 1 (#170, not on main) and checkpoint 3 adapt to these names when they land.
+- The plan's precondition (checkpoint 1 merged, its migration bringing the cache tables) did not hold:
+  #170 is stale wip. The three cache tables of 2.6 (`research_searches`, `research_pages`,
+  `research_robots`) are therefore added here, additive (`CREATE TABLE IF NOT EXISTS`); checkpoint 1's
+  migration is a no-op over them when it lands. `urlguard.guarded_get` now carries the real final URL
+  in `resp.extensions["final_url"]` (the response URL is the pinned IP one) for the login-redirect
+  check and the page cache.
+- Config: `[researchmode]` (off by default; `search.url` has no default — a personal address never
+  enters the tree), the deny list defaults to YouTube's hosts, and every tunable is in
+  `config.example.toml`. `trafilatura` (Apache-2.0) is pinned in the new optional extra `research`
+  (`THIRD_PARTY.md`).
+- Tests: `tests/test_research_search.py` and `tests/test_research_fetch.py` (every case of 2.12 for
+  the two files, offline: one MockTransport world in `tests/researchmode_world.py`, a fake resolver
+  and `FakeClock`), and a second autouse guard in `tests/conftest.py` next to `block_youtube`: a
+  research-mode service built without its own fakes gets refusing ones, and any request or DNS lookup
+  fails the test. No model calls; the package is unused until checkpoint 3 (rollback: the switch off,
+  or reverting the PR). Owner step, still to do on the owner's server: one `research-probe` recorded
+  here (searches answered, pages read, refused and skipped, seconds, the second run fully cached).
+- Fix round 1: the backend CI failed because it synced only `--extra watched`, so `trafilatura` was
+  missing and the 12 fetch tests that read and extract pages failed. `utubot-ci.yml` now syncs
+  `--extra watched --extra research` (CI carries ffmpeg, Pillow and trafilatura, as before for the
+  first two), and those 12 tests carry a `NEEDS_RESEARCH_EXTRA` skip so a plain local sync without the
+  optional extra skips them instead of failing — the same arrangement as the ffmpeg and Pillow tests.
+  The guard, size-cut, content-type, robots-fetch, login and probe-off tests run with or without it.
+- Fix round 2 (review r1): the deny and allow lists are now checked on the final URL too
+  (`fetch.list_skip`, called on the URL asked for and on `resp.extensions["final_url"]` before the
+  body is read), so a host that answers `302` to `youtube.com` or outside a restrictive `allow_hosts`
+  is skipped and nothing of its page is extracted or stored. `[researchmode] enabled` is read by both
+  entry points (`SearchService.search`, `PageFetcher.fetch` answer a `disabled` outcome), so the
+  switch holds whatever calls them and checkpoint 3 cannot forget it. Docs: `[researchmode]` and
+  `utubot research-probe` are in `docs/server.md` (config reference, CLI) and the CLI block of
+  `ai-backend/README.md`, with the `uv sync --extra research` step pages need. Nits: the SearXNG
+  `url` joins `settings_version` (another engine invalidates the stored answers), the filtered count
+  is stored with the cached hits so a cached run reports it, the per-host pacing table forgets idle
+  hosts past `PACING_HOSTS_MAX` instead of growing for the life of the process, and the probe asks
+  `SearchService.configured`. Tests: 8 more (the two redirect-list cases and `list_skip`, both
+  switches, the cached count, the engine URL, the pacing table); `uv run pytest -q` → 3185 passed,
+  `ruff check` and `ruff format --check` clean.
 
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, the server episode list cache)
 
@@ -23,6 +104,16 @@
 - Red run: without `film_episodes.py` the test module fails to import (collection error, all 17 red).
 - Review fixes: the daily pass of `FilmsLibrary.run` catches an episode-pass failure and logs it, so the Stremio refresh runs on the next pass (`tests/test_stremio_library.py`, 1); one progress write starts at most `episodes_kick_max` fetches (test with 50 series, 1 more in `test_film_episodes.py`).
 - Full suite: 3182 passed. Ruff check and format clean.
+
+## 2026-12-06 (UTB-1012: the research picture is a strip around the pause, and film subtitles)
+
+- The picture of a question is a strip: the paused moment and `[research] vision_offsets_s` (default `[-3.0, -1.5, 0.0, 1.0]`) around the position, fetched concurrently through the existing frame cache. A failed offset is left out; the moment must arrive, as before.
+- The vision model gets the frames as several labelled images in time order, or one contact sheet when `vision_multi_image = false` (`vision_strip.py`, Pillow, no wider than `[screens] frame_width`).
+- The YouTube transcript in the vision prompt is `vision_transcript_before_s` (20) and `vision_transcript_after_s` (5); the writer's context keeps `transcript_window_s`.
+- A film's `film.subtitles_near` (`{t_s, text}`, the TV reports it in a separate task) goes into the context as `Subtitles near the position:`. `validate_state` keeps the well-formed lines and drops the others.
+- Assumption: the offsets reuse the existing frame cache keys (YouTube buckets of `frame_position_step_s`, film exact buckets), so two offsets in one bucket cost one grab; identical JPEGs are sent once.
+- Tests: `tests/test_research_vision_strip.py` (22); `tests/test_research_frames.py` now expects four exact grabs for a film question.
+- Contract: "Phone research: the picture strip and the subtitles" and "Screen state, frame and asks" (`film.subtitles_near`).
 
 ## 2026-12-06 (UTB-1007 checkpoint 5: removal identity and time, clock correction)
 
