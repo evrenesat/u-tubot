@@ -122,6 +122,31 @@ public class ModernNavRailMoreTest {
         assertTrue(left.isEmpty());
     }
 
+    /** Focus resting on More, as the viewer lands on it, is not a section: the rail reports nothing for it */
+    @Test
+    public void restingFocusOnMoreIsNotReportedAsASection() {
+        mRail.setModel(model(HOME, SHORTS, UtubotSidebarUsage.MORE_ID));
+        mRail.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+
+        assertTrue(findRow(UtubotSidebarUsage.MORE_ID).requestFocus());
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(1000, java.util.concurrent.TimeUnit.MILLISECONDS);
+
+        assertFalse(mFocused.contains(UtubotSidebarUsage.MORE_ID));
+        assertTrue(mFocused.isEmpty());
+    }
+
+    /** The viewer's OK on More: the rail swaps More for Less in one update and the focus stays on the expansion item */
+    @Test
+    public void theFocusFollowsMoreToLessInOneUpdate() {
+        mRail.setModel(model(HOME, SHORTS, UtubotSidebarUsage.MORE_ID));
+        mRail.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        assertTrue(findRow(UtubotSidebarUsage.MORE_ID).requestFocus());
+
+        mRail.setModel(model(HOME, SHORTS, UtubotSidebarUsage.LESS_ID));
+
+        assertEquals(UtubotSidebarUsage.LESS_ID, focusedSectionId());
+    }
+
     /** The section id of the focused row, or -1 when the focus is not on a section (the rail's own rows are tagged with Entry) */
     private int focusedSectionId() {
         View focused = mRail.findFocus();

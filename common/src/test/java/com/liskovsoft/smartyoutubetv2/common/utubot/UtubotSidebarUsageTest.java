@@ -88,6 +88,35 @@ public class UtubotSidebarUsageTest {
         assertFalse(hidden.contains(LATER));
     }
 
+    /**
+     * Pinned ids used moments ago take no recent slot. Home and Shorts are used a day ago, Subscriptions 20 days ago (past the 14-day
+     * limit, but the third most recent section), History 40 days ago. Subscriptions stays visible; a pinned id counted as a recent slot
+     * would push it out.
+     */
+    @Test
+    public void pinnedItemsUsedMomentsAgoTakeNoRecentSlot() {
+        final int search = 12;
+        final long now = T0 + 60 * DAY;
+        UtubotSidebarUsage usage = new UtubotSidebarUsage();
+        List<Integer> order = Arrays.asList(HOME, SHORTS, SUBS, HISTORY, SETTINGS, search);
+        usage.hiddenIds(order, none(), 14, T0);
+        usage.recordUse(HISTORY, now - 40 * DAY);
+        usage.recordUse(SUBS, now - 20 * DAY);
+        usage.recordUse(SHORTS, now - 1 * DAY);
+        usage.recordUse(HOME, now - 1 * DAY + 1);
+        usage.recordUse(SETTINGS, now - 2);
+        usage.recordUse(search, now - 1);
+
+        Set<Integer> hidden = usage.hiddenIds(order, set(SETTINGS, search), 14, now);
+
+        assertFalse("Subscriptions is one of the three recent sections", hidden.contains(SUBS));
+        assertTrue("History, older and past the limit, is hidden", hidden.contains(HISTORY));
+        assertFalse(hidden.contains(HOME));
+        assertFalse(hidden.contains(SHORTS));
+        assertFalse(hidden.contains(SETTINGS));
+        assertFalse(hidden.contains(search));
+    }
+
     @Test
     public void usedHiddenItemReturnsUntilItsPeriodPasses() {
         UtubotSidebarUsage usage = usedAtT0(ORDER);

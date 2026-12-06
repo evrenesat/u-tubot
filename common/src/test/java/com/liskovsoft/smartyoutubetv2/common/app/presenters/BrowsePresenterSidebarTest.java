@@ -251,6 +251,79 @@ public class BrowsePresenterSidebarTest {
         assertTrue(mView.rail.contains(MediaGroup.TYPE_HISTORY));
     }
 
+    /** The rail's entries in the order the view received them: a rebuild must never drop the focused item before its replacement is in */
+    @Test
+    public void moreIsAddedBeforeTheStaleOneIsRemoved() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        mPresenter.updateSections();
+        mView.events.clear();
+        mView.clearCalls = 0;
+
+        mPresenter.toggleSidebarExpansion();
+
+        int lessAdded = mView.events.indexOf("add " + UtubotSidebarUsage.LESS_ID);
+        int moreRemoved = mView.events.indexOf("remove " + UtubotSidebarUsage.MORE_ID);
+        assertTrue(mView.events.toString(), lessAdded != -1 && moreRemoved != -1);
+        assertTrue(mView.events.toString(), lessAdded < moreRemoved);
+        assertEquals(0, mView.clearCalls);
+    }
+
+    /** OK on More and on Less toggles the expansion in the presenter, and both collapse back on Back */
+    @Test
+    public void okOnMoreAndLessTogglesAndBackCollapses() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        mPresenter.updateSections();
+        assertFalse(mView.rail.contains(UtubotFilmsSection.ID));
+
+        mPresenter.toggleSidebarExpansion();
+        assertTrue(mView.rail.contains(UtubotFilmsSection.ID));
+        assertTrue(mView.rail.contains(UtubotSidebarUsage.LESS_ID));
+
+        mPresenter.toggleSidebarExpansion();
+        assertFalse(mView.rail.contains(UtubotFilmsSection.ID));
+        assertTrue(mView.rail.contains(UtubotSidebarUsage.MORE_ID));
+
+        mPresenter.toggleSidebarExpansion();
+        assertTrue(mPresenter.collapseSidebar());
+        assertFalse(mView.rail.contains(UtubotFilmsSection.ID));
+        assertFalse("nothing to collapse once collapsed", mPresenter.collapseSidebar());
+    }
+
+    /** Back and the content focus both collapse an expanded rail: the classic skin reaches them through its header transition */
+    @Test
+    public void contentFocusCollapsesTheExpandedRail() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        mPresenter.updateSections();
+        mPresenter.toggleSidebarExpansion();
+        assertTrue(mView.rail.contains(UtubotFilmsSection.ID));
+
+        mPresenter.collapseSidebar();
+
+        assertFalse(mView.rail.contains(UtubotFilmsSection.ID));
+    }
+
+    /** Focus on More or on the account item cancels the pending usage: the section left behind counts nothing */
+    @Test
+    public void focusOnMoreOrTheAccountItemCancelsTheUsageTimer() throws Exception {
+        useAllSectionsSince(NOW - 30 * DAY);
+        UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
+        mPresenter.updateSections();
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        long before = store.getUsage(UtubotFilmsSection.ID).lastUsedMs;
+
+        mPresenter.onSectionFocused(UtubotSidebarUsage.MORE_ID);
+        mClockMs = NOW + 5_000;
+        ShadowLooper.idleMainLooper(5_000, TimeUnit.MILLISECONDS);
+        assertEquals(before, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+
+        mPresenter.onSectionFocused(UtubotLaterSection.ID);
+        mPresenter.cancelSidebarUse();
+        mClockMs = NOW + 10_000;
+        ShadowLooper.idleMainLooper(5_000, TimeUnit.MILLISECONDS);
+        assertEquals(before, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
+        assertEquals(NOW - 30 * DAY, store.getUsage(UtubotLaterSection.ID).lastUsedMs);
+    }
+
     /** Every section was last used at the given time, Home and the first ones last of all, so the lists are easy to predict */
     private void useAllSectionsSince(long lastUsedMs) throws Exception {
         UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
@@ -316,10 +389,12 @@ public class BrowsePresenterSidebarTest {
         int selected = -1;
         int selectCalls;
         int clearCalls;
+        final List<String> events = new ArrayList<>();
         private boolean lastProgress;
 
         @Override
         public void addSection(int index, BrowseSection section) {
+            events.add("add " + section.getId());
             rail.remove(Integer.valueOf(section.getId()));
             titles.put(section.getId(), section.getTitle());
             if (index < 0 || index > rail.size()) {
@@ -331,6 +406,7 @@ public class BrowsePresenterSidebarTest {
 
         @Override
         public void removeSection(BrowseSection section) {
+            events.add("remove " + section.getId());
             rail.remove(Integer.valueOf(section.getId()));
         }
 
