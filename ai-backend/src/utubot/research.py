@@ -1064,6 +1064,10 @@ def client_answer(
 # ---- the service ---------------------------------------------------------------------------------------
 
 
+def _label(t: float, position: float, relative: bool) -> str:
+    return f"{t - position:+.1f} s" if relative else clock_text(t)
+
+
 def _in_window(
     start: float, end: float, position: float, before: float, after: float, no_future: bool
 ) -> bool:
@@ -1617,6 +1621,7 @@ class ResearchService:
         no_future: bool = False,
         before: int | None = None,
         after: int | None = None,
+        relative: bool = False,
     ) -> str:
         rc = self.cfg.research
         found = self._transcript_of(state)
@@ -1631,32 +1636,53 @@ class ResearchService:
                 window if before is None else before,
                 window if after is None else after,
                 no_future,
+                relative=relative,
             )
             if near:
                 return near
+        if before is not None or after is not None:
+            return ""
         return "" if no_future else found.text[: rc.transcript_max_chars]
 
-    def _subtitles_near(self, film: dict[str, Any], position: float, no_future: bool) -> str:
-        """The subtitle lines the TV reported near a film's position (`film.subtitles_near`: `{t_s, text}`)."""
+    def _subtitles_near(
+        self,
+        film: dict[str, Any],
+        position: float,
+        no_future: bool,
+        *,
+        relative: bool = False,
+    ) -> str:
+        """The subtitle lines the TV reported near a film's position (`film.subtitles_near`: `{t_s, text}`),
+        within the vision window (`vision_transcript_before_s` before, `vision_transcript_after_s` after)."""
+        rc = self.cfg.research
+        high = 0.0 if no_future else float(rc.vision_transcript_after_s)
+        low = position - rc.vision_transcript_before_s
         near = [
-            f"[{clock_text(line['t_s'])}] {line['text']}"
+            f"[{_label(line['t_s'], position, relative)}] {line['text']}"
             for line in film.get("subtitles_near") or []
             if isinstance(line, dict)
             and isinstance(line.get("t_s"), int | float)
             and isinstance(line.get("text"), str)
-            and not (no_future and line["t_s"] > position)
+            and low <= line["t_s"] <= position + high
         ]
-        return "\n".join(near)[: self.cfg.research.transcript_max_chars]
+        return "\n".join(near)[: rc.transcript_max_chars]
 
     def _transcript_of(self, state: dict[str, Any]):
         video = state.get("video_id") if state.get("screen") == "player" else None
         return self.transcripts.cached(video) if video else None
 
     def _segment_lines(
-        self, found, position: float, before: float, after: float, no_future: bool
+        self,
+        found,
+        position: float,
+        before: float,
+        after: float,
+        no_future: bool,
+        *,
+        relative: bool = False,
     ) -> str:
         near = [
-            f"[{clock_text(start)}] {text}"
+            f"[{_label(start, position, relative)}] {text}"
             for start, end, text in found.segments
             if _in_window(start, end, position, before, after, no_future)
         ]
@@ -1691,14 +1717,21 @@ class ResearchService:
         self.step(task_id, STEP_VISION, "Looking at the picture")
         task = self.cfg.llm.cuts_vision or self.cfg.llm.summary
         words = f"Question: {question}\n{STRIP_NOTE}"
+        position = float(state.get("position_s") or 0.0)
         around = self._transcript_near(
             state,
             no_future=local_only,
             before=rc.vision_transcript_before_s,
             after=rc.vision_transcript_after_s,
+            relative=True,
         )
         if around:
-            words += "\nTranscript near the position:\n" + around
+            words += "\nTranscript near the position (times relative to the pause):\n" + around
+        subtitles = self._subtitles_near(
+            state.get("film") or {}, position, local_only, relative=True
+        )
+        if subtitles:
+            words += "\nSubtitles near the position (times relative to the pause):\n" + subtitles
         content: list[dict[str, Any]] = [{"type": "text", "text": words}]
         if rc.vision_multi_image or len(strip) == 1:
             for offset, jpeg in strip:

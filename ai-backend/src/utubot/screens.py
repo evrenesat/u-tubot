@@ -889,13 +889,14 @@ class ScreenFrames:
         self._grabs = asyncio.Semaphore(cfg.screens.frame_max_concurrent)
 
     async def frame(self, state: dict[str, Any], *, exact: bool = False) -> bytes:
-        """The picture of `state`. `exact` (a research question on a film) takes the film at its exact position in
-        `FILM_EXACT_BUCKET_S` buckets; otherwise the position is rounded to `frame_position_step_s` (watch-along, the TV)."""
+        """The picture of `state`. `exact` (a research question) takes a film or a YouTube video at its exact position
+        (films and videos in `FILM_EXACT_BUCKET_S` buckets); otherwise the position is rounded to `frame_position_step_s`
+        (watch-along, the TV)."""
         screens = self.cfg.screens
         step = screens.frame_position_step_s
         position = state.get("position_s") or 0.0
         if state.get("screen") == "player" and state.get("video_id"):
-            return await self._video(state["video_id"], position)
+            return await self._video(state["video_id"], position, exact=exact)
         film = state.get("film") or {}
         if state.get("screen") == "film" and film.get("stream_url"):
             source = film["stream_url"]
@@ -958,10 +959,13 @@ class ScreenFrames:
             **({"film": True, "out_max_bytes": screens.frame_max_bytes} if film else {}),
         )
 
-    async def _video(self, video_id: str, position: float) -> bytes:
-        step = self.cfg.screens.frame_position_step_s
-        bucket = bucket_of(position, step)
-        key = f"yt:{video_id}@{bucket}"
+    async def _video(self, video_id: str, position: float, *, exact: bool = False) -> bytes:
+        if exact:
+            bucket = round(max(0.0, position), 3)
+            key = f"yt:{video_id}@exact{exact_bucket_of(position):.1f}"
+        else:
+            bucket = bucket_of(position, self.cfg.screens.frame_position_step_s)
+            key = f"yt:{video_id}@{bucket}"
         cached = self.cache.get(key)
         if cached is not None:
             return cached

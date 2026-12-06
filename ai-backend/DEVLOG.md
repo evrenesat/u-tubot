@@ -1,3 +1,11 @@
+## 2026-12-06 (UTB-1020: review fixes on the picture strip, subtitles to vision)
+
+- The vision transcript window has no fallback: a pause in a silent gap gets no transcript section (`_transcript_near` returns nothing when a windowed call finds no line; the writer's whole-transcript fallback is unchanged).
+- The YouTube frames of a research question are exact (`_video(exact=True)`, `@exact<bucket>` keys), so the four strip offsets at 63 s are four frames; watch-along keeps the rounded step.
+- `film.subtitles_near` reaches the vision prompt, filtered to the vision window (-20..+5 s) and labelled with times relative to the pause; the writer's context keeps the same filter. The YouTube transcript in the vision prompt is labelled the same way.
+- Tests: `tests/test_research_vision_strip.py` (silent gap, relative subtitles, window filter, relative transcript labels), `tests/test_screens.py` (four exact video offsets, watch-along keeps the step).
+- Contract: "Phone research: the picture strip and the subtitles" updated.
+
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, the server episode list cache)
 
 - Tables `film_episodes(title_id,season,episode,name,released_ms)` and `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`, added in `db.py` by `CREATE TABLE IF NOT EXISTS` (no migration of rows, nothing rewritten; rollback needs no database step).

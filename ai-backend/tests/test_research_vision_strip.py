@@ -280,8 +280,8 @@ async def test_the_youtube_transcript_in_the_prompt_is_20_seconds_before_to_5_af
     await with_tv(env, PLAYER)
     await finished(env, (await ask(env, QUESTION))["id"])
     head = vision[0][1]["content"][0]["text"]
-    assert "Transcript near the position:" in head
-    assert "[0:54] line 54" in head and "[1:18] line 78" in head
+    assert "Transcript near the position (times relative to the pause):" in head
+    assert "[-19.4 s] line 54" in head and "[+4.6 s] line 78" in head
     assert "line 52" not in head and "line 80" not in head
 
 
@@ -358,3 +358,71 @@ def test_a_malformed_subtitle_line_is_left_out_and_the_rest_is_kept():
 def test_a_state_without_subtitles_keeps_its_film_as_before():
     state = validate_state({"screen": "film", "film": {"id": "imdb:tt1", "name": "A film"}})
     assert state["film"] == {"id": "imdb:tt1", "name": "A film"}
+
+
+async def test_a_pause_in_a_silent_gap_gets_no_transcript_section(
+    env,
+    world,  # noqa: F811
+    frames,  # noqa: F811
+    vision,  # noqa: F811
+    monkeypatch,  # noqa: F811
+):
+    from utubot.transcripts import Transcript
+
+    segments = [(s, s + 2.0, f"line {s:.0f}") for s in range(0, 40, 2)]
+    found = Transcript(
+        VIDEO, " ".join(t for *_, t in segments), "en", "captions", segments=segments
+    )
+    monkeypatch.setattr(env.svc.research.transcripts, "cached", lambda video: found)
+    await with_tv(env, PLAYER)
+    await finished(env, (await ask(env, QUESTION))["id"])
+    head = vision[0][1]["content"][0]["text"]
+    assert "Transcript near the position" not in head
+    assert "line 0" not in head
+
+
+async def test_the_vision_prompt_carries_the_subtitles_with_times_relative_to_the_pause(
+    env,
+    world,  # noqa: F811
+    frames,  # noqa: F811
+    vision,  # noqa: F811
+):
+    state = {
+        **FILM,
+        "film": {
+            **FILM["film"],
+            "subtitles_near": [
+                {"t_s": 71.0, "text": "We leave at dawn."},
+                {"t_s": 74.0, "text": "Not yet."},
+            ],
+        },
+    }
+    await with_tv(env, state)
+    await finished(env, (await ask(env, QUESTION))["id"])
+    head = vision[0][1]["content"][0]["text"]
+    assert "Subtitles near the position (times relative to the pause):" in head
+    assert "[-2.4 s] We leave at dawn." in head and "[+0.6 s] Not yet." in head
+
+
+async def test_subtitles_outside_the_vision_window_are_left_out_of_the_context(
+    env,
+    world,  # noqa: F811
+    frames,  # noqa: F811
+    vision,  # noqa: F811
+):
+    state = {
+        **FILM,
+        "film": {
+            **FILM["film"],
+            "subtitles_near": [
+                {"t_s": 40.0, "text": "Far before."},
+                {"t_s": 79.0, "text": "Far after."},
+                {"t_s": 60.0, "text": "Inside."},
+            ],
+        },
+    }
+    await with_tv(env, state)
+    await finished(env, (await ask(env, QUESTION))["id"])
+    prompt = world.last_messages[1]["content"]
+    assert "Inside." in prompt
+    assert "Far before." not in prompt and "Far after." not in prompt
