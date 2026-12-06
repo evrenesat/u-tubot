@@ -178,6 +178,9 @@ class _GuardedGet:
                 await resp.aclose()
                 url = target
                 continue
+            # the response carries the pinned IP url; callers that need the real final url (redirect
+            # checks, the research page cache) read it from here
+            resp.extensions["final_url"] = str(url)
             self.resp = resp
             return resp
         raise UrlRejected("too many redirects")

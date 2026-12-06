@@ -350,6 +350,10 @@ max_tokens = 2000
 # write_max_tokens = 6000
 # transcript_window_s = 90        # transcript lines this far either side of the position go into the context
 # transcript_max_chars = 3000
+# vision_offsets_s = [-3.0, -1.5, 0.0, 1.0]  # frames of the picture, seconds from the paused position (0 is the moment; at most 8)
+# vision_multi_image = true       # false: the strip is one contact sheet (for a vision model that takes one image)
+# vision_transcript_before_s = 20 # YouTube transcript lines this far before the position go into the vision prompt
+# vision_transcript_after_s = 5
 # context_max_chars = 6000
 # cache_ttl_s = 3600              # same question + screen position bucket + mode is answered from the cache for this long
 # position_bucket_s = 30
@@ -381,6 +385,33 @@ max_tokens = 2000
 # tts_retry_wait_s = 2.0
 # tts_sentence_max_chars = 400
 # tts_max_chars = 2000
+
+# [researchmode]                 # research mode: answers about a video looked up on the open web, with sources (ai/RESEARCH_MODE_PLAN.md); off until enabled
+# enabled = false
+# [researchmode.search]
+# url = "http://searxng.example:8080/search"   # SearXNG JSON endpoint (placeholder); no default, a personal address never enters the tree; empty: not configured
+# language = ""                  # sent as the SearXNG language parameter; empty = the engine's default
+# timeout_s = 15.0
+# max_bytes = 1048576
+# max_redirects = 3
+# min_interval_s = 1.0           # at most one search in flight and this long between two searches
+# [researchmode.urls]            # suffix matches on the host; the lists are yours to edit
+# deny_hosts = ["youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "youtube-nocookie.com"]   # every YouTube access stays behind the gate; add shorteners (bit.ly, t.co, ...) and the sign-in hosts of large providers (accounts.google.com, ...) here
+# allow_hosts = []               # empty: every public host; when filled, only these are fetched
+# results_per_query = 8
+# max_pages = 10                 # the search round's budget of pages
+# max_pages_per_host = 3
+# query_max_chars = 120
+# fetch_timeout_s = 20.0
+# page_max_bytes = 2097152       # the streamed read is cut here
+# page_max_redirects = 4
+# host_min_interval_s = 2.0      # one request per host at a time, and this long between their starts
+# min_text_chars = 400           # a page under this many extracted characters counts as refused
+# page_store_chars = 200000      # the extracted text stored per page
+# search_ttl_h = 24
+# page_ttl_d = 7
+# page_fail_ttl_h = 1            # refused, skipped and failed pages are retried after this long
+# robots_ttl_h = 24
 
 # [films]
 # subtitles_url = "https://opensubtitles-v3.strem.io"
