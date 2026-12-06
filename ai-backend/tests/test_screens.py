@@ -595,3 +595,18 @@ async def test_the_stream_headers_reach_the_grab(env, monkeypatch):
     await client.post("/v1/device/screen", json=PLAYER)
     assert (await env.client.get("/v1/me/screen/frame")).status_code == 200
     assert got == [{"User-Agent": "ua"}]
+
+
+async def test_four_research_offsets_at_63_seconds_of_a_video_are_four_distinct_grabs(env, grabs):
+    frames = env.svc.screen_frames
+    state = {**PLAYER, "position_s": 63.0}
+    for at in (60.0, 61.5, 63.0, 64.0):
+        await frames.frame({**state, "position_s": at}, exact=True)
+    assert sorted(position for _, position in grabs.frames) == [60.0, 61.5, 63.0, 64.0]
+
+
+async def test_a_watch_along_video_frame_keeps_the_rounded_step(env, grabs):
+    frames = env.svc.screen_frames
+    for at in (60.0, 61.5, 63.0, 64.0):
+        await frames.frame({**PLAYER, "position_s": at})
+    assert [position for _, position in grabs.frames] == [60.0]
