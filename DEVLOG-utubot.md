@@ -1,3 +1,14 @@
+## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
+
+- Cause: the answer's language was only asked for in the writer's prompt ("in the language of the question"). An English question on a Turkish video with an English screen got a half-Turkish answer, and the spoken answer used the one English voice, so Turkish was read as gibberish.
+- Now: each task decides `answer_lang` before the writer runs: the recogniser's language (`question_language` on `POST /v1/me/research`, from `POST /v1/speech`'s new `language`), else an offline stop-word detector on the typed question (`research_lang.py`, no network), else the user's last answer, else `[research] answer_default_lang`.
+- The writer is told to write every field in that language, screen and transcript text translated. The reply is checked on its prose: one repair round naming the foreign field (REPAIR_NOTE path); still foreign, only the conforming parts are published, never mixed. A reply with nothing in the language says so in it.
+- Voice: `[research] tts_voices` maps language to voice (default `en = Jasper`). A language with no voice gets `speech: none` and `speech_reason: "no voice for <Language>"`; the phone shows that and never reads it with its own voice. Foreign sentences are dropped before synthesis and logged.
+- Phone page: shows `speech_reason` in the player line and does not fall back to `speak()` for a no-voice answer.
+- Assumption: the KittenTTS service in the repo docs is English-only, so the default map has only `en`; other voices are for the owner to add when the service supports them.
+- Parity: the browser extension has no research feature, so the rule applies to the server only (`ai/CONTRACT.md`, "Phone research").
+- Tests: `tests/test_research_language.py` (25): the owner's case with a Turkish transcript and English screen, the repair, mixed reply never published, the voice choice, a Turkish question, the decision order, the detector. Full backend suite 3236 passed, node 160 passed, ruff clean.
+
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, server episode list cache)
 
 - The server keeps the episode list of each series (`film_episodes`, `film_episode_lists`), read from the catalogue the TV uses, refreshed on series progress writes and daily. `GET /v1/films/episodes/{title_id}` answers the list with its age and error. Nothing on the TV changes yet; the list is the input of checkpoints 2 and 3.

@@ -19,19 +19,24 @@ from tests.test_research import (  # noqa: F401  (the `world` fixture)
     finished,
     speech_ready,
     with_tv,
-    world,
+    world,  # noqa: F401
 )
-from tests.test_screens import PLAYER
 from utubot.research import LANGUAGE_RULE, REPAIR_NOTE, WRITE_SYSTEM, language_problems
 from utubot.research_lang import detect_language, drop_other_sentences, other_language, prose
 
 LANGS = ("en", "tr", "de", "fr", "es", "it", "pt", "nl")
 ENGLISH = "Who built this bridge?"
 TURKISH_ANSWER = {
-    "document": {**DOC, "markdown": "Bu köprü 1932 yılında açıldı [1]. Şehrin en eski köprülerinden biridir."},
+    "document": {
+        **DOC,
+        "markdown": "Bu köprü 1932 yılında açıldı [1]. Şehrin en eski köprülerinden biridir.",
+    },
     "spoken": "Bu köprü 1932 yılında açıldı. Şehrin en eski köprülerinden biridir.",
     "blocks": [
-        {"type": "text", "markdown": "Bu köprü 1932 yılında açıldı ve iki yakayı birbirine bağlar [1]."},
+        {
+            "type": "text",
+            "markdown": "Bu köprü 1932 yılında açıldı ve iki yakayı birbirine bağlar [1].",
+        },
         {"type": "links", "items": [{"title": "Story", "url": PAGE_URL}]},
     ],
 }
@@ -114,12 +119,14 @@ def _turkish_transcript(env):
     )
 
 
-async def test_the_owners_case_the_writer_is_told_english_and_the_answer_is_english(env, world):
+async def test_the_owners_case_the_writer_is_told_english_and_the_answer_is_english(env, world):  # noqa: F811
     _turkish_transcript(env)
     await with_tv(env, TURKISH_CONTEXT_SCREEN)
     world.replies = [json.dumps(ENGLISH_ANSWER)]
     view, task = await _finish(env, "What is the story of this video?")
-    row = env.svc.db.one("SELECT answer_lang, lang_source FROM research_tasks WHERE id=?", [int(task)])
+    row = env.svc.db.one(
+        "SELECT answer_lang, lang_source FROM research_tasks WHERE id=?", [int(task)]
+    )
     assert row["answer_lang"] == "en" and row["lang_source"] == "typed"
     system = world.last_messages[0]["content"]
     user = world.last_messages[1]["content"]
@@ -129,7 +136,10 @@ async def test_the_owners_case_the_writer_is_told_english_and_the_answer_is_engl
     assert view["answer"]["spoken"].startswith("It is the harbour bridge")
 
 
-async def test_a_turkish_reply_to_an_english_question_gets_one_repair_naming_the_language(env, world):
+async def test_a_turkish_reply_to_an_english_question_gets_one_repair_naming_the_language(
+    env,
+    world,  # noqa: F811
+):
     await with_tv(env, TURKISH_CONTEXT_SCREEN)
     world.replies = [json.dumps(TURKISH_ANSWER), json.dumps(ENGLISH_ANSWER)]
     view, _task = await _finish(env, "What is the story of this video?")
@@ -138,10 +148,13 @@ async def test_a_turkish_reply_to_an_english_question_gets_one_repair_naming_the
     assert "must be written in English" in repair
     assert repair.startswith(REPAIR_NOTE.split("\n")[0].split(".")[0])
     assert view["answer"]["spoken"].startswith("It is the harbour bridge")
-    assert all(b.get("markdown", "") == "" or "köprü" not in b["markdown"] for b in view["answer"]["blocks"])
+    assert all(
+        b.get("markdown", "") == "" or "köprü" not in b["markdown"]
+        for b in view["answer"]["blocks"]
+    )
 
 
-async def test_a_reply_still_mixed_after_the_repair_is_published_only_in_english(env, world):
+async def test_a_reply_still_mixed_after_the_repair_is_published_only_in_english(env, world):  # noqa: F811
     await with_tv(env, TURKISH_CONTEXT_SCREEN)
     mixed = {
         "document": DOC,
@@ -164,7 +177,7 @@ async def test_a_reply_still_mixed_after_the_repair_is_published_only_in_english
     assert any(s["text"] == "Keeping only the parts in English" for s in view["steps"])
 
 
-async def test_the_spoken_answer_uses_the_english_voice_and_never_the_turkish_text(env, world):
+async def test_the_spoken_answer_uses_the_english_voice_and_never_the_turkish_text(env, world):  # noqa: F811
     await with_tv(env, TURKISH_CONTEXT_SCREEN)
     world.replies = [json.dumps(ENGLISH_ANSWER)]
     view, _task = await _finish(env, "What is the story of this video?")
@@ -177,7 +190,7 @@ async def test_the_spoken_answer_uses_the_english_voice_and_never_the_turkish_te
 # ---- a Turkish question: Turkish voice or no voice, never English ----------------------------------
 
 
-async def test_a_turkish_question_with_no_turkish_voice_gets_no_voice_and_the_reason(env, world):
+async def test_a_turkish_question_with_no_turkish_voice_gets_no_voice_and_the_reason(env, world):  # noqa: F811
     world.replies = [json.dumps(TURKISH_ANSWER)]
     task = (await ask(env, "Bu köprü neden önemli?"))["id"]
     view = await finished(env, task)
@@ -192,7 +205,7 @@ async def test_a_turkish_question_with_no_turkish_voice_gets_no_voice_and_the_re
     assert (await env.client.get(f"/v1/me/research/{task}/speech")).status_code == 404
 
 
-async def test_a_turkish_question_with_a_turkish_voice_is_spoken_with_that_voice(env, world):
+async def test_a_turkish_question_with_a_turkish_voice_is_spoken_with_that_voice(env, world):  # noqa: F811
     env.svc.cfg.research.tts_voices = {"en": "Jasper", "tr": "Bella"}
     world.replies = [json.dumps(TURKISH_ANSWER)]
     task = (await ask(env, "Bu köprü neden önemli?"))["id"]
@@ -201,7 +214,7 @@ async def test_a_turkish_question_with_a_turkish_voice_is_spoken_with_that_voice
     assert {r["voice"] for r in world.speech} == {"Bella"}
 
 
-async def test_a_turkish_question_is_answered_in_turkish_not_repaired_to_english(env, world):
+async def test_a_turkish_question_is_answered_in_turkish_not_repaired_to_english(env, world):  # noqa: F811
     world.replies = [json.dumps(TURKISH_ANSWER)]
     view = await finished(env, (await ask(env, "Bu köprü neden önemli?"))["id"])
     assert view["answer_lang"] == "tr" and world.kinds().count("write") == 1
@@ -212,26 +225,32 @@ async def test_a_turkish_question_is_answered_in_turkish_not_repaired_to_english
 # ---- language decision order ---------------------------------------------------------------------
 
 
-async def test_the_speech_recogniser_language_wins_over_the_typed_question(env, world):
+async def test_the_speech_recogniser_language_wins_over_the_typed_question(env, world):  # noqa: F811
     world.replies = [json.dumps(ENGLISH_ANSWER)]
     task = (await ask(env, "Bu köprü neden önemli?", question_language="en"))["id"]
-    row = env.svc.db.one("SELECT answer_lang, lang_source FROM research_tasks WHERE id=?", [int(task)])
+    row = env.svc.db.one(
+        "SELECT answer_lang, lang_source FROM research_tasks WHERE id=?", [int(task)]
+    )
     assert (row["answer_lang"], row["lang_source"]) == ("en", "asked")
 
 
-async def test_a_short_question_takes_the_language_of_the_last_answer(env, world):
+async def test_a_short_question_takes_the_language_of_the_last_answer(env, world):  # noqa: F811
     world.replies = [json.dumps(TURKISH_ANSWER)]
     await finished(env, (await ask(env, "Bu köprü neden önemli?"))["id"])
     world.replies = [json.dumps(TURKISH_ANSWER)]
     task = (await ask(env, "why?"))["id"]
-    row = env.svc.db.one("SELECT answer_lang, lang_source FROM research_tasks WHERE id=?", [int(task)])
+    row = env.svc.db.one(
+        "SELECT answer_lang, lang_source FROM research_tasks WHERE id=?", [int(task)]
+    )
     assert (row["answer_lang"], row["lang_source"]) == ("tr", "last")
 
 
-async def test_with_no_history_a_short_question_takes_the_configured_default(env, world):
+async def test_with_no_history_a_short_question_takes_the_configured_default(env, world):  # noqa: F811
     env.svc.cfg.research.answer_default_lang = "en"
     task = (await ask(env, "why?"))["id"]
-    row = env.svc.db.one("SELECT answer_lang, lang_source FROM research_tasks WHERE id=?", [int(task)])
+    row = env.svc.db.one(
+        "SELECT answer_lang, lang_source FROM research_tasks WHERE id=?", [int(task)]
+    )
     assert (row["answer_lang"], row["lang_source"]) == ("en", "default")
 
 
@@ -248,10 +267,15 @@ def test_the_check_names_each_foreign_field_and_ignores_quotes_and_citations():
     answer = {
         "spoken": "It opened in 1932.",
         "blocks": [
-            {"type": "text", "markdown": 'The Turkish word is "Bu köprü neden önemli" and it opened [1].'},
+            {
+                "type": "text",
+                "markdown": 'The Turkish word is "Bu köprü neden önemli" and it opened [1].',
+            },
             {"type": "links", "items": [{"title": "S", "url": PAGE_URL}]},
         ],
-        "document": {"markdown": "The bridge opened in 1932 [1]. It links two shores of the harbour."},
+        "document": {
+            "markdown": "The bridge opened in 1932 [1]. It links two shores of the harbour."
+        },
     }
     assert language_problems(answer, "en", LANGS) == []
     answer["spoken"] = "Bu köprü 1932 yılında açıldı ve şehrin simgesidir."
@@ -280,7 +304,10 @@ def test_the_conformed_answer_is_only_english_when_the_reply_was_mixed():
         "spoken": "It opened in 1932. Bu köprü çok eskidir ve şehrin simgesidir.",
         "blocks": [
             {"type": "text", "markdown": "The bridge opened in 1932 [1]."},
-            {"type": "text", "markdown": "Bu köprü 1932 yılında açıldı ve iki yakayı birbirine bağlar [1]."},
+            {
+                "type": "text",
+                "markdown": "Bu köprü 1932 yılında açıldı ve iki yakayı birbirine bağlar [1].",
+            },
             {"type": "links", "items": [{"title": "S", "url": PAGE_URL}]},
         ],
         "document": DOC,
@@ -302,8 +329,15 @@ def test_a_reply_with_nothing_in_the_language_says_so_in_that_language():
 
     turkish_only = {
         "spoken": "Bu köprü 1932 yılında açıldı ve şehrin simgesidir.",
-        "blocks": [{"type": "text", "markdown": "Bu köprü 1932 yılında açıldı ve iki yakayı birbirine bağlar."}],
+        "blocks": [
+            {
+                "type": "text",
+                "markdown": "Bu köprü 1932 yılında açıldı ve iki yakayı birbirine bağlar.",
+            }
+        ],
     }
     out = conform_language(turkish_only, "en", LANGS, ResearchConfig(), Found([], {}), "Q")
-    assert out["blocks"] == [{"type": "text", "markdown": "The answer could not be written in English."}]
+    assert out["blocks"] == [
+        {"type": "text", "markdown": "The answer could not be written in English."}
+    ]
     assert "Bu köprü" not in json.dumps(out, ensure_ascii=False)

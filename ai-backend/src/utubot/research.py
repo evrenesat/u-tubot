@@ -30,16 +30,9 @@ from .captions.asr import normalize_language
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
-from .research_lang import (
-    JUDGE_MIN_WORDS,
-    OTHER,
-    detect_language,
-    drop_other_sentences,
-    other_language,
-    prose,
-)
+from .research_lang import OTHER, detect_language, drop_other_sentences, other_language, prose
 from .research_sessions import SessionStore
-from .research_speech import SpeechFailed, read_key, split_sentences, synthesize
+from .research_speech import SpeechFailed, read_key, synthesize
 from .screens import (
     ONSET_KEY,
     FrameCache,
@@ -2024,7 +2017,11 @@ class ResearchService:
                 if not language_issues:
                     return answer
                 if attempt == 1:
-                    self.step(task_id, STEP_LANGUAGE_FIX, "Keeping only the parts in " + language_name(lang))
+                    self.step(
+                        task_id,
+                        STEP_LANGUAGE_FIX,
+                        "Keeping only the parts in " + language_name(lang),
+                    )
                     return conform_language(answer, lang, languages, rc, found, question)
                 problems = language_issues
                 self.step(task_id, STEP_LANGUAGE_FIX, "Asking again in " + language_name(lang))
@@ -2241,7 +2238,12 @@ def language_problems(answer: dict[str, Any], lang: str, languages: tuple[str, .
 
 
 def conform_language(
-    answer: dict[str, Any], lang: str, languages: tuple[str, ...], cfg: ResearchConfig, found: Found, question: str
+    answer: dict[str, Any],
+    lang: str,
+    languages: tuple[str, ...],
+    cfg: ResearchConfig,
+    found: Found,
+    question: str,
 ) -> dict[str, Any]:
     """The answer with only its parts in `lang`: foreign text blocks and sentences are dropped and the document is
     built again from what is left. Never a mixed answer; with nothing left, one line says so in `lang`."""
@@ -2251,16 +2253,21 @@ def conform_language(
         if not (b["type"] == "text" and other_language(b["markdown"], lang, languages) is not None)
     ]
     if not blocks:
-        blocks = [{"type": "text", "markdown": LANGUAGE_FAILED.format(language=language_name(lang))}]
-    spoken, _dropped = drop_other_sentences(answer.get("spoken") or "", lang, languages, cfg.spoken_max_chars)
+        blocks = [
+            {"type": "text", "markdown": LANGUAGE_FAILED.format(language=language_name(lang))}
+        ]
+    spoken, _dropped = drop_other_sentences(
+        answer.get("spoken") or "", lang, languages, cfg.spoken_max_chars
+    )
     if not spoken:
-        spoken = speakable(next((b["markdown"] for b in blocks if b["type"] == "text"), ""), cfg.spoken_max_chars)
+        spoken = speakable(
+            next((b["markdown"] for b in blocks if b["type"] == "text"), ""), cfg.spoken_max_chars
+        )
     out: dict[str, Any] = {"spoken": spoken, "blocks": blocks}
     out[DOCUMENT_KEY] = document_from_blocks(out, found, question)
     if answer.get(FALLBACK_KEY):
         out[FALLBACK_KEY] = True
     return out
-
 
 
 def _write_prompt(question: str, context: str, description: str | None, found: Found) -> str:

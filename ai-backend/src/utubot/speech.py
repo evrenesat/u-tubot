@@ -216,7 +216,9 @@ class SpeechService:
         `language` is the caller's hint (the TV's UI language); when set it overrides the
         server's `[speech] language`, so the same build serves any client's language.
         """
-        text, _language = await self.transcribe_detected(audio, filename, content_type, language, alias)
+        text, _language = await self.transcribe_detected(
+            audio, filename, content_type, language, alias
+        )
         return text
 
     async def transcribe_detected(
