@@ -1785,7 +1785,8 @@ All routes take a user token or browser session (a state-changing call from a se
   `{"type":"text","markdown"}` (Markdown subset; `[n]` cites item n of the links block), `{"type":"heading","text"}`,
   `{"type":"image","url","caption","source_url"}`, `{"type":"card","title","subtitle","image","url","facts":[[label,value]]}`,
   `{"type":"links","items":[{"title","url","site","snippet"}]}` (the sources, numbered; at most one block), `{"type":"video","youtube_id","start_s","title"}`,
-  `{"type":"timeline","items":[{"t","label"}]}`, `{"type":"quote","text","source_url"}`, `{"type":"table","columns","rows"}`.
+  `{"type":"timeline","items":[{"t","label"}]}`, `{"type":"quote","text","source_url"}`, `{"type":"table","columns","rows"}`,
+  `{"type":"spoiler","warning","markdown"}` (see "Spoilers" below).
   Clients render text as text (never as markup) and open `video` as a YouTube link.
 - Film frames at the exact onset (UTB-736): a research question on a `film` screen takes its frame at the exact playback position of
   the onset (`_onset`, the moment the user started speaking), not rounded to `frame_position_step_s`. The cache key of such a frame is
@@ -1808,6 +1809,23 @@ All routes take a user token or browser session (a state-changing call from a se
 - Page bridge for the native shell (all optional): `window.UtubotNative` `speak(text)`, `stopSpeaking()`, `startVoice()`, `voiceState()`; the shell
   calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
   The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
+
+### Phone research: spoilers (addendum, 2026-12-06, UTB-1014)
+
+- A film or series answer: the writer is told the viewer's position is the present (`SPOILER_RULE`, next to the screen rule).
+  Anything after the position is a spoiler and stays out unless the question clearly asks about the future. A spoiler goes ONLY in
+  `{"type":"spoiler","warning","markdown"}` (`warning` one short line with no spoiler words, at most `SHORT_MAX_CHARS` 120; `markdown`
+  at most `text_max_chars`). When the subject is ambiguous (for example "that device") the writer names in one line which one it means.
+- Validation: the block is accepted in its own position and kept whole. `spoiler_leaks` rejects the answer when any run of
+  `SPOILER_NGRAM` (5) words of a spoiler block (a spoiler of 3 to 4 words: the whole text and its 3-word runs; 1 to 2 words: the whole text) shows in `spoken`, a text, the document, a card, a quote or the warning; the reply is
+  repaired once, like any schema problem. The spoken answer is never built from a spoiler block (`speakable` reads the text blocks
+  only); the article (`document_from_blocks`) and the fallback text skip it too.
+- Clients: the phone page renders a spoiler as a blurred box "Spoiler: tap to show" with its warning; a tap shows the text, a tap again
+  hides it. An answer with a spoiler opens with a toast "This answer has a hidden spoiler" that leaves after 4 s (no button, not
+  blocking). The toast's motion is the page's reduced-motion rule (durations near zero).
+- Browser extension: n/a. The extension does not render research answers yet (`phone-research` in `ai/BROWSER_EXTENSION_PLAN.md` is
+  the page in a tab; the extension side is its row), so the spoiler box comes with that tab, not in this change.
+- Tests: `tests/test_research_spoiler.py`, `tests/js/spoiler.test.mjs`.
 
 ### Phone research: the picture strip and the subtitles (addendum, UTB-1012)
 

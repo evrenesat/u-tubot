@@ -1,3 +1,17 @@
+## 2026-12-06 (UTB-1021: review fixes on the spoilers, short spoilers and the fallback)
+
+- `spoiler_leaks`: a spoiler shorter than 5 words counts whole (1 to 2 words) or by its 3-word runs (3 to 4 words), so "Snape kills Dumbledore." repeated in spoken or a text block is caught. Longer spoilers keep the 5-word runs.
+- `fallback_answer`: drops every text block that shows a spoiler phrase, and takes the spoken line only when it is safe; with nothing safe left it returns the plain note.
+- Tests: `tests/test_research_spoiler.py` (short-spoiler cases, two leaky replies end to end and in `fallback_answer`). Research tests 169 passed; full backend 3231 passed; node 166 passed; ruff check and format clean.
+
+## 2026-12-06 (UTB-1014: answers keep spoilers past the viewer's position in a hidden block)
+
+- Prompt: `SPOILER_RULE` (next to the screen rule) says the position is the present for a film or series; later events are spoilers and go only in `{"type":"spoiler","warning","markdown"}`. An ambiguous subject ("that device") is named in one line.
+- Validation: the spoiler block is accepted and kept whole. `spoiler_leaks` rejects a reply whose 5-word run of a spoiler shows in the spoken line, a text, the document, a card, a quote or the warning (one repair call). The spoken answer, the article and the fallback text never read spoiler blocks.
+- Phone: a blurred "Spoiler: tap to show" box with its warning, tap to show and tap to hide. An answer with a spoiler opens with a toast that leaves after 4 s (`SPOILER_TOAST_MS`), via `toast.js`.
+- Tests: `tests/test_research_spoiler.py` (10), `tests/js/spoiler.test.mjs` (4). Full backend run: 3201 passed; node suite 166 passed; ruff check and format clean.
+- Screenshots (412x915, synthetic fixture, before = HEAD, after = this branch) were taken outside the repo and are not committed.
+- Extension: n/a, it renders no research answers yet (`ai/CONTRACT.md` "Spoilers").
 ## 2026-12-06 (UTB-1029 checkpoint A2: gateway client with tools and tool_calls)
 
 - `llm.py`: `complete()` and `chat_result()` take optional `tools` and `tool_choice`; the body gets them only when `tools` is set. `_parse()` keeps `message.tool_calls` as `ToolCall(id, name, arguments, raw_arguments, error)` (`parse_tool_call`): malformed or non-object arguments stay raw with `error` set, never dropped. `chat_result()` returns a content-less reply that has tool calls instead of raising "no answer"; a reply with neither text nor calls still raises.
