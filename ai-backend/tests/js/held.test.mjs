@@ -80,3 +80,9 @@ test("rendering held cards never speaks, however many are held", () => {
   assert.deepEqual(said, []);
   delete globalThis.window.UtubotNative;
 });
+
+test("a held follow-up keeps the answer it follows, so Ask anyway lands in that conversation", () => {
+  const list = addHeld([], "and the music?", 1000, "42");
+  assert.equal(list[0].parent, "42");
+  assert.equal(addHeld([], "who is this", 1000)[0].parent, null);
+});

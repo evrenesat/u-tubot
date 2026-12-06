@@ -1507,3 +1507,18 @@ async def test_without_a_search_address_the_answer_uses_the_screen_and_says_so(e
 
 def test_the_search_address_has_no_personal_default():
     assert ResearchConfig().search_url == ""
+
+
+async def test_an_answer_and_its_follow_up_are_one_conversation_with_two_questions(env, world):
+    await with_tv(env, VIDEO_A)
+    root = await ask(env, "who is in it?")
+    await finished(env, root["id"])
+    child = await ask(env, "and the music?", parent_id=int(root["id"]))
+    await finished(env, child["id"])
+    listing = (await env.client.get("/v1/me/research/sessions")).json()["items"]
+    assert len(listing) == 1
+    assert listing[0]["id"] == root["session_id"] == child["session_id"]
+    assert listing[0]["count"] == 2 and listing[0]["last_question"] == "and the music?"
+    assert listing[0]["updated_at"] >= float(
+        (await env.client.get(f"/v1/me/research/{root['id']}")).json()["created_at"]
+    )

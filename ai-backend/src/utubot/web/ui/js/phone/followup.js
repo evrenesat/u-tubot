@@ -9,6 +9,10 @@ export function createFollowUp({ now = () => Date.now() } = {}) {
     mark(id) {
       pending = { id, at: now() };
     },
+    // A recording runs as long as the user lets it; the window starts again when it ends and the transcript is made.
+    renew() {
+      if (pending) pending.at = now();
+    },
     clear() {
       pending = null;
     },

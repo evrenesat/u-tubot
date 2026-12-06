@@ -303,8 +303,8 @@ export function heldSpeechPlan(heldMs, maxMs = HOLD_MAX_MS) {
 export const HELD_TTL_MS = 24 * 60 * 60 * 1000;
 export const HELD_KEEP = 5;
 
-export function addHeld(list, text, now) {
-  const card = { id: now + ":" + text, text: String(text || ""), at: now };
+export function addHeld(list, text, now, parentId = null) {
+  const card = { id: now + ":" + text, text: String(text || ""), at: now, parent: parentId || null };
   return [card, ...list.filter((c) => c.text !== card.text)].slice(0, HELD_KEEP);
 }
 

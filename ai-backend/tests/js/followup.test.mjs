@@ -50,3 +50,20 @@ test("cancel and route change forget the tap", () => {
   follow.clear();
   assert.equal(follow.take("r1"), null);
 });
+
+test("a recording that is transcribed renews the mark, so a long recording still follows its answer", () => {
+  const clock = clockAt();
+  const follow = createFollowUp({ now: clock.now });
+  follow.mark("r1");
+  clock.advance(50_000);
+  follow.renew();
+  clock.advance(50_000);
+  assert.equal(follow.take("r1"), "r1");
+});
+
+test("renew does nothing without a mark", () => {
+  const clock = clockAt();
+  const follow = createFollowUp({ now: clock.now });
+  follow.renew();
+  assert.equal(follow.take("r1"), null);
+});
