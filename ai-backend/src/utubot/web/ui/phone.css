@@ -320,8 +320,10 @@ tr:last-child td { border-bottom: 0; }
 .art-figure figcaption { padding: 6px 18px 0; font-size: 13px; color: var(--muted); }
 .cite-sup { font-size: 0; line-height: 0; }
 .cite-sup .cite { font-size: 11px; line-height: 1; vertical-align: super; cursor: pointer; margin: 0 1px 0 2px; }
-.art-sources { padding-top: 12px; }
-.art-sources h2, .art-gallery h2 { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin: 28px 0 10px; }
+.art-sources { margin-top: 28px; }
+.art-sources summary, .blk.sources summary { cursor: pointer; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); padding: 8px 0; list-style-position: inside; }
+.art-sources[open] summary, .blk.sources[open] summary { margin-bottom: 10px; }
+.art-gallery h2 { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin: 28px 0 10px; }
 .art-sources ol { list-style: none; counter-reset: src; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .art-sources li { counter-increment: src; border-radius: 14px; transition: background 0.4s; }
 .art-sources li.flash { background: var(--flash); }
@@ -342,7 +344,7 @@ tr:last-child td { border-bottom: 0; }
 .reason { font-weight: 500; }
 
 /* ---- the spoken answer ---- */
-.player { display: flex; align-items: center; gap: 12px; margin: 14px 18px 0; padding: 10px 14px 10px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; max-width: calc(68ch - 0px); }
+.player { display: flex; align-items: center; gap: 12px; margin: 14px 18px 0; padding: 10px 14px 10px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; max-width: 68ch; }
 .player[hidden] { display: none; }
 .play-btn { width: 40px; height: 40px; border-radius: 50%; border: 0; display: grid; place-items: center; flex: none; cursor: pointer; background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--accent-contrast); }
 .play-btn:disabled { opacity: 0.5; cursor: default; }
@@ -353,8 +355,9 @@ tr:last-child td { border-bottom: 0; }
 .player .fill { display: block; height: 100%; width: 100%; transform-origin: left; transform: scaleX(var(--p, 0)); background: var(--accent); }
 
 /* ---- conversations ---- */
-.followup { max-width: 68ch; margin: 28px auto 0; padding: 0 18px; display: flex; flex-direction: column; gap: 10px; }
-.followup h2 { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.followup { position: sticky; bottom: 0; z-index: 2; max-width: 68ch; margin: 16px auto 0; padding: 10px 18px calc(env(safe-area-inset-bottom) + 10px); background: color-mix(in srgb, var(--bg2) 90%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.thread-so-far { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; text-align: left; margin: 12px 18px 0; padding: 10px 14px; border: 0; border-left: 3px solid var(--accent2); background: var(--surface); border-radius: 0 12px 12px 0; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; max-width: 68ch; }
+.thread-so-far .muted { font-size: 12px; }
 .linklike { align-self: flex-start; display: inline-flex; gap: 6px; align-items: center; background: none; border: 0; color: var(--accent); font-weight: 600; padding: 6px 0; cursor: pointer; }
 .session { display: block; }
 .thread { padding: 16px 16px 24px; display: flex; flex-direction: column; gap: 6px; }

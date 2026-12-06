@@ -235,7 +235,8 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     renderStage();
     return;
   }
-  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice };
+  const previous = parentId && app.current && app.current.id === parentId ? app.current : null;
+  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice, thread: previous ? { id: previous.id, question: asked(previous.question), line: previous.answer ? previous.answer.spoken || "" : "" } : null };
   renderStage();
   watch(accepted.id, true, true);
 }
@@ -609,6 +610,8 @@ const TOAST_MS = 2400;
 function scrollToSource(n) {
   const el = document.getElementById(sourceId(n));
   if (!el) return;
+  const box = el.closest("details");
+  if (box) box.open = true;
   el.scrollIntoView({ behavior: "smooth", block: "center" });
   el.classList.add("flash");
   setTimeout(() => el.classList.remove("flash"), FLASH_MS);
@@ -705,7 +708,7 @@ function renderDocument(cur) {
     body.push(h("div", { class: "blocks" }, renderBlocks(answer.blocks, { links })));
   }
   const player = cur.status === "done" && cur.speech && cur.speech !== "none" ? renderPlayer(cur) : null;
-  const out = h("article", { class: "doc" }, bar, heroBox, docMeta(cur), player, heldSection(), body, cur.status === "done" ? renderFollowUp(cur) : null);
+  const out = h("article", { class: "doc" }, bar, cur.thread ? renderThread(cur.thread) : null, heroBox, docMeta(cur), player, heldSection(), body, cur.status === "done" ? renderFollowUp(cur) : null);
   if (player) setTimeout(updatePlayers, 0);
   return out;
 }
@@ -744,8 +747,18 @@ function renderSession(session) {
   return h("article", { class: "session" }, bar, heldSection(), body);
 }
 
+function renderThread(thread) {
+  return h(
+    "button",
+    { class: "thread-so-far", type: "button", onclick: () => openDocument(thread.id) },
+    h("span", { class: "muted", text: "Earlier in this thread" }),
+    h("strong", { text: thread.question }),
+    thread.line ? h("span", { class: "muted clamp", text: thread.line }) : null,
+  );
+}
+
 function renderFollowUp(cur) {
-  const field = h("textarea", { class: "field", rows: 1, placeholder: "Ask a follow-up", "aria-label": "Ask a follow-up" });
+  const field = h("textarea", { class: "field", rows: 1, placeholder: "Ask about this", "aria-label": "Ask about this" });
   const send = () => {
     const value = field.value.trim();
     if (value) ask(value, modeToSend(app.toggle, value), false, cur.id);
@@ -758,7 +771,7 @@ function renderFollowUp(cur) {
   });
   const mic = hasVoice() ? createVoiceControls({ onMic: () => onFollowUpMic(cur), onCancel: () => { followUp.clear(); cancelVoice(); }, wakeText: () => wakeLabel(wakePhrase()), wakeStop: () => wakeStopText(wakePhrase()) }) : null;
   followUpControls = mic;
-  return h("section", { class: "followup" }, h("h2", { text: "Ask a follow-up" }), h("div", { class: "compose" }, field, mic ? mic.mic : null, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
+  return h("section", { class: "followup" }, h("div", { class: "compose" }, field, mic ? mic.mic : null, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
 }
 
 function renderStage() {
