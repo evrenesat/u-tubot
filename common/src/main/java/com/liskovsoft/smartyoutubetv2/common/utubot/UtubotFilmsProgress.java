@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Log;
 
 import androidx.annotation.Nullable;
 
@@ -13,6 +14,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -99,7 +102,14 @@ public class UtubotFilmsProgress {
     private static final long HOUR_MINUTES = 60;
 
     private static final String EPISODES_PREFS = "utubot_films_episodes";
+    /** When each series' episode list was stored, by IMDb id; kept apart so {@link #EPISODES_PREFS} stays the list an older build reads */
+    private static final String EPISODE_TIMES_PREFS = "utubot_films_episode_times";
     private static final String EPISODE_NAMES_PREFS = "utubot_films_episode_names";
+    private static final String EPISODE_REQUESTS_PREFS = "utubot_films_episode_requests";
+    /** An episode list older than this is fetched again when its series is in Continue watching */
+    public static final long EPISODES_FRESH_MS = 24 * 60 * MINUTE_MS;
+    /** At most one episode request per title in this span, failed or not */
+    public static final long EPISODE_REQUEST_GAP_MS = 10 * MINUTE_MS;
     private static final String DISMISSED_PREFS = "utubot_films_dismissed";
     private static final String SYNC_PREFS = "utubot_films_progress_sync";
     private static final String KEY_PENDING = "pending";
@@ -113,8 +123,12 @@ public class UtubotFilmsProgress {
     private final SharedPreferences mPrefs;
     /** The episode list of each series the viewer opened, so the row can name the next episode without the network */
     private final SharedPreferences mEpisodes;
+    /** When the episode list of each series was stored, by IMDb id */
+    private final SharedPreferences mEpisodeTimes;
     /** The name of each episode the viewer played or found, by {@code tt0000000:season:episode} */
     private final SharedPreferences mEpisodeNames;
+    /** When the episode list of each series was last requested, by IMDb id */
+    private final SharedPreferences mEpisodeRequests;
     /** The titles removed from the row before watch progress moved to the server: read once, by {@link #migrateDismissals} */
     private final SharedPreferences mDismissed;
     /** The ids changed on this TV and not yet taken by the server, and the change-feed cursor */
@@ -128,7 +142,9 @@ public class UtubotFilmsProgress {
         mPrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         mSync = context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE);
         mEpisodes = context.getSharedPreferences(EPISODES_PREFS, Context.MODE_PRIVATE);
+        mEpisodeTimes = context.getSharedPreferences(EPISODE_TIMES_PREFS, Context.MODE_PRIVATE);
         mEpisodeNames = context.getSharedPreferences(EPISODE_NAMES_PREFS, Context.MODE_PRIVATE);
+        mEpisodeRequests = context.getSharedPreferences(EPISODE_REQUESTS_PREFS, Context.MODE_PRIVATE);
         mDismissed = context.getSharedPreferences(DISMISSED_PREFS, Context.MODE_PRIVATE);
         mBases = context.getSharedPreferences(BASE_PREFS, Context.MODE_PRIVATE);
         mConflicts = context.getSharedPreferences(CONFLICT_PREFS, Context.MODE_PRIVATE);
@@ -284,9 +300,17 @@ public class UtubotFilmsProgress {
         mEpisodeNames.edit().putString(titleId + ":" + season + ":" + episode, name.trim()).apply();
     }
 
+    /**
+     * What a row card shows: {@code RESUME} an episode or film to continue, {@code NEXT} the aired, unfinished episode after a finished one,
+     * {@code FINISHED_UNKNOWN} a finished episode when no list says what follows it
+     */
+    public enum RowKind {
+        RESUME, NEXT, FINISHED_UNKNOWN
+    }
+
     /** One card of the "Continue watching" row: what to open (the entry's title) and which episode comes up */
     public static final class Row {
-        /** The title's latest entry: unfinished, or the last finished episode when {@link #next} */
+        /** The title's anchor: the newest started or finished entry of the title */
         public final Entry entry;
         public final String titleId;
         public final String name;
@@ -296,10 +320,9 @@ public class UtubotFilmsProgress {
         public final int season;
         public final int episode;
         public final String episodeTitle;
-        /** The last episode was finished and this is the one after it */
-        public final boolean next;
+        public final RowKind kind;
 
-        Row(Entry entry, int season, int episode, String episodeTitle, boolean next) {
+        Row(Entry entry, int season, int episode, String episodeTitle, RowKind kind) {
             this.entry = entry;
             this.titleId = entry.titleId;
             this.name = entry.name;
@@ -308,10 +331,10 @@ public class UtubotFilmsProgress {
             this.season = season;
             this.episode = episode;
             this.episodeTitle = episodeTitle;
-            this.next = next;
+            this.kind = kind;
         }
 
-        /** "Next: S01E02 Title", "S01E02 - 20 min left" or a film's time left */
+        /** "Next: S01E02 Title", "S01E02 finished", "S01E02 - 20 min left" or a film's time left */
         public String subtitle() {
             if (season <= 0) {
                 return entry.timeLeft();
@@ -319,23 +342,31 @@ public class UtubotFilmsProgress {
 
             String code = String.format(java.util.Locale.US, "S%02dE%02d", season, episode);
 
-            if (next) {
-                return "Next: " + code + (episodeTitle.isEmpty() ? "" : " " + episodeTitle);
+            switch (kind) {
+                case NEXT:
+                    return "Next: " + code + (episodeTitle.isEmpty() ? "" : " " + episodeTitle);
+                case FINISHED_UNKNOWN:
+                    return code + " finished";
+                default:
+                    String left = entry.timeLeft();
+
+                    return left.isEmpty() ? code : code + " - " + left;
             }
-
-            String left = entry.timeLeft();
-
-            return left.isEmpty() ? code : code + " - " + left;
         }
 
         /** The share of the progress bar: none for an episode that has not been started */
         public float share() {
-            return next ? 0f : entry.share();
+            return kind == RowKind.NEXT ? 0f : entry.share();
         }
     }
 
-    /** Keeps the episode list of a series; the row uses it to find the next episode */
+    /** Keeps the episode list of a series, dated now; the row uses it to find the next episode */
     public void rememberEpisodes(String titleId, List<UtubotFilmsCatalog.Episode> episodes) {
+        rememberEpisodes(titleId, episodes, System.currentTimeMillis());
+    }
+
+    /** Keeps the episode list of a series, dated {@code at}; an empty list is not kept */
+    public void rememberEpisodes(String titleId, List<UtubotFilmsCatalog.Episode> episodes, long at) {
         if (titleId == null || titleId.isEmpty() || episodes == null || episodes.isEmpty()) {
             return;
         }
@@ -348,18 +379,39 @@ public class UtubotFilmsProgress {
         }
 
         mEpisodes.edit().putString(titleId, list.toString()).apply();
+        mEpisodeTimes.edit().putLong(titleId, at).apply();
+    }
+
+    /** When the series' episode list was stored, 0 when there is none (or it was stored before the time was kept) */
+    public long episodesStoredAt(String titleId) {
+        return storedEpisodes(titleId).at;
     }
 
     private List<UtubotFilmsCatalog.Episode> episodesOf(String titleId) {
+        return storedEpisodes(titleId).episodes;
+    }
+
+    private StoredEpisodes storedEpisodes(String titleId) {
         List<UtubotFilmsCatalog.Episode> episodes = new ArrayList<>();
         String text = mEpisodes.getString(titleId, null);
+        long at = mEpisodeTimes.getLong(titleId, 0);
 
         if (text == null) {
-            return episodes;
+            return new StoredEpisodes(0, episodes);
         }
 
         try {
-            JSONArray list = new JSONArray(text);
+            JSONArray list;
+
+            if (text.startsWith("[")) {
+                list = new JSONArray(text);
+            } else {
+                JSONObject stored = new JSONObject(text);
+                at = stored.optLong("at", 0);
+                list = stored.getJSONArray("episodes");
+                mEpisodes.edit().putString(titleId, list.toString()).apply();
+                mEpisodeTimes.edit().putLong(titleId, at).apply();
+            }
 
             for (int i = 0; i < list.length(); i++) {
                 JSONArray item = list.getJSONArray(i);
@@ -367,11 +419,85 @@ public class UtubotFilmsProgress {
             }
         } catch (JSONException e) {
             episodes.clear();
+            at = 0;
         }
 
         Collections.sort(episodes, (a, b) -> a.season != b.season ? Integer.compare(a.season, b.season) : Integer.compare(a.number, b.number));
 
-        return episodes;
+        return new StoredEpisodes(at, episodes);
+    }
+
+    private static final class StoredEpisodes {
+        final long at;
+        final List<UtubotFilmsCatalog.Episode> episodes;
+
+        StoredEpisodes(long at, List<UtubotFilmsCatalog.Episode> episodes) {
+            this.at = at;
+            this.episodes = episodes;
+        }
+    }
+
+    /**
+     * The series whose newest entry is a finished episode (still in the row) and whose episode list is missing or older than
+     * {@link #EPISODES_FRESH_MS}. Only the rate limit of {@link #claimEpisodeRequest} is not applied here.
+     */
+    public List<String> seriesNeedingEpisodes(long now) {
+        Map<String, List<Entry>> byTitle = new HashMap<>();
+
+        for (Entry entry : allEntries()) {
+            if (!entry.removed && entry.season > 0) {
+                List<Entry> entries = byTitle.get(entry.titleId);
+
+                if (entries == null) {
+                    entries = new ArrayList<>();
+                    byTitle.put(entry.titleId, entries);
+                }
+
+                entries.add(entry);
+            }
+        }
+
+        List<String> due = new ArrayList<>();
+
+        for (Map.Entry<String, List<Entry>> title : byTitle.entrySet()) {
+            Entry anchor = anchorOf(title.getValue());
+
+            if (anchor == null || !anchor.isWatched() || dismissedAt(title.getKey()) > anchor.updatedAt) {
+                continue;
+            }
+
+            long at = episodesStoredAt(title.getKey());
+
+            if (at <= 0 || now - at >= EPISODES_FRESH_MS) {
+                due.add(title.getKey());
+            }
+        }
+
+        Collections.sort(due);
+
+        return due;
+    }
+
+    /** Takes the right to request the series' episode list now: false while the last request is less than {@link #EPISODE_REQUEST_GAP_MS} old */
+    public boolean claimEpisodeRequest(String titleId, long now) {
+        synchronized (LOCK) {
+            long last = mEpisodeRequests.getLong(titleId, 0);
+
+            if (last > 0 && now - last < EPISODE_REQUEST_GAP_MS) {
+                return false;
+            }
+
+            mEpisodeRequests.edit().putLong(titleId, now).apply();
+
+            return true;
+        }
+    }
+
+    /** Gives back the right taken by {@link #claimEpisodeRequest} when its request was interrupted before it said anything */
+    public void releaseEpisodeRequest(String titleId) {
+        synchronized (LOCK) {
+            mEpisodeRequests.edit().remove(titleId).apply();
+        }
     }
 
     /**
@@ -614,52 +740,176 @@ public class UtubotFilmsProgress {
     }
 
     /**
-     * The "Continue watching" row, newest first. A film stays while it is unfinished. A series stays after a finished episode with the next
-     * aired episode as its card ("Next: S01E02 ..."), and leaves when its last aired episode is finished or the viewer removes it. A title
-     * removed from the row stays out until progress newer than the removal is stored.
+     * The "Continue watching" row, newest first. Each title has one anchor: its newest started or finished entry (an entry under
+     * {@link #MIN_RESUME_MS} that is not finished never anchors). A started anchor is a resume card. A film that is finished leaves. A
+     * finished episode keeps its series with the first aired episode after it that is not finished ("Next: S01E02 ..."), or a finished
+     * card when no list is known; the series leaves when no unfinished episode is left or none of them has aired. A title removed from
+     * the row stays out until progress newer than the removal is stored. Every title considered logs one line (tag UtubotFilms).
      */
     public List<Row> continueRow(long now) {
-        List<Entry> entries = new ArrayList<>();
-        Map<String, Long> newest = new HashMap<>();
+        Map<String, List<Entry>> byTitle = new LinkedHashMap<>();
 
         for (Entry entry : allEntries()) {
-            if (!entry.removed) {
-                entries.add(entry);
-                Long known = newest.get(entry.titleId);
-                newest.put(entry.titleId, known == null ? entry.updatedAt : Math.max(known, entry.updatedAt));
-            }
-        }
+            List<Entry> entries = byTitle.get(entry.titleId);
 
-        Collections.sort(entries, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
+            if (entries == null) {
+                entries = new ArrayList<>();
+                byTitle.put(entry.titleId, entries);
+            }
+
+            entries.add(entry);
+        }
 
         List<Row> result = new ArrayList<>();
-        List<String> seen = new ArrayList<>();
 
-        for (Entry entry : entries) {
-            if (seen.contains(entry.titleId)) {
-                continue;
-            }
+        for (Map.Entry<String, List<Entry>> title : byTitle.entrySet()) {
+            Row row = rowOf(title.getKey(), title.getValue(), now);
 
-            seen.add(entry.titleId);
-
-            if (dismissedAt(entry.titleId) > newest.get(entry.titleId)) {
-                continue;
-            }
-
-            boolean series = entry.season > 0;
-
-            if (!entry.isWatched() && entry.positionMs >= MIN_RESUME_MS) {
-                result.add(new Row(entry, series ? entry.season : 0, entry.episode, episodeTitle(entry, entry.season, entry.episode), false));
-            } else if (series && entry.isWatched()) {
-                UtubotFilmsCatalog.Episode next = nextAired(entry, now);
-
-                if (next != null) {
-                    result.add(new Row(entry, next.season, next.number, next.shortTitle(), true));
-                }
+            if (row != null) {
+                result.add(row);
             }
         }
 
+        Collections.sort(result, (a, b) -> Long.compare(b.entry.updatedAt, a.entry.updatedAt));
+
         return result;
+    }
+
+    @Nullable
+    private Row rowOf(String titleId, List<Entry> all, long now) {
+        List<Entry> live = new ArrayList<>();
+        Entry dismissal = null;
+
+        for (Entry entry : all) {
+            if (!entry.removed) {
+                live.add(entry);
+            } else if (titleId.equals(entry.id)) {
+                dismissal = entry;
+            }
+        }
+
+        if (live.isEmpty()) {
+            logLine(titleId, nameOf(all), "hidden reason=" + (dismissal != null ? "dismissed" : "below_floor") + " anchor=none episodes="
+                    + episodesOf(titleId).size());
+
+            return null;
+        }
+
+        Entry anchor = anchorOf(live);
+        Set<String> finished = new HashSet<>();
+
+        for (Entry entry : live) {
+            if (entry.season > 0 && entry.isWatched()) {
+                finished.add(episodeKey(entry.season, entry.episode));
+            }
+        }
+
+        String name = nameOf(all);
+        String anchorCode = anchor == null ? "none" : anchorCode(anchor);
+        int episodeCount = episodesOf(titleId).size();
+
+        if (dismissal != null && anchor != null && dismissal.updatedAt > anchor.updatedAt) {
+            logLine(titleId, name, "hidden reason=dismissed anchor=" + anchorCode + " episodes=" + episodeCount);
+
+            return null;
+        }
+
+        if (anchor == null) {
+            logLine(titleId, name, "hidden reason=below_floor anchor=none episodes=" + episodeCount);
+
+            return null;
+        }
+
+        boolean series = anchor.season > 0;
+
+        if (!anchor.isWatched()) {
+            logLine(titleId, name, "shown kind=resume anchor=" + anchorCode + " episodes=" + episodeCount);
+
+            return new Row(anchor, series ? anchor.season : 0, anchor.episode, episodeTitle(anchor, anchor.season, anchor.episode), RowKind.RESUME);
+        }
+
+        if (!series) {
+            logLine(titleId, name, "hidden reason=film_finished anchor=" + anchorCode + " episodes=" + episodeCount);
+
+            return null;
+        }
+
+        UtubotFilmsCatalog.Episode next = null;
+        boolean laterUnaired = false;
+
+        for (UtubotFilmsCatalog.Episode episode : episodesOf(titleId)) {
+            boolean after = episode.season > anchor.season || (episode.season == anchor.season && episode.number > anchor.episode);
+
+            if (!after || finished.contains(episodeKey(episode.season, episode.number))) {
+                continue;
+            }
+
+            if (episode.isAired(now)) {
+                next = episode;
+                break;
+            }
+
+            laterUnaired = true;
+        }
+
+        if (next != null) {
+            logLine(titleId, name, "shown kind=next anchor=" + anchorCode + " episodes=" + episodeCount + " next="
+                    + episodeCode(next.season, next.number));
+
+            return new Row(anchor, next.season, next.number, next.shortTitle(), RowKind.NEXT);
+        }
+
+        if (episodeCount == 0) {
+            logLine(titleId, name, "shown kind=finished_unknown anchor=" + anchorCode + " episodes=0 next=unknown");
+
+            return new Row(anchor, anchor.season, anchor.episode, "", RowKind.FINISHED_UNKNOWN);
+        }
+
+        logLine(titleId, name, "hidden reason=" + (laterUnaired ? "waiting_for_air_date" : "series_complete") + " anchor=" + anchorCode
+                + " episodes=" + episodeCount + " next=none");
+
+        return null;
+    }
+
+    /** The newest started or finished entry of a title; an entry under {@link #MIN_RESUME_MS} that is not finished is never the anchor */
+    @Nullable
+    private static Entry anchorOf(List<Entry> live) {
+        Entry anchor = null;
+
+        for (Entry entry : live) {
+            if ((entry.isWatched() || entry.positionMs >= MIN_RESUME_MS) && (anchor == null || entry.updatedAt > anchor.updatedAt)) {
+                anchor = entry;
+            }
+        }
+
+        return anchor;
+    }
+
+    private static String nameOf(List<Entry> entries) {
+        for (Entry entry : entries) {
+            if (!entry.name.isEmpty()) {
+                return entry.name;
+            }
+        }
+
+        return "";
+    }
+
+    private static String episodeKey(int season, int number) {
+        return season + ":" + number;
+    }
+
+    private static String episodeCode(int season, int number) {
+        return String.format(java.util.Locale.US, "S%02dE%02d", season, number);
+    }
+
+    private static String anchorCode(Entry anchor) {
+        return anchor.season > 0 ? episodeCode(anchor.season, anchor.episode) : "film";
+    }
+
+    /** One line per title considered by the row: {@code continue: <title> "<name>" shown|hidden ... source=local} */
+    private static void logLine(String titleId, String name, String detail) {
+        Log.i(UtubotFilmLog.TAG, "continue: " + titleId + " \"" + name + "\" " + detail + " source=local");
     }
 
     /** When the title was taken out of the row, -1 when it was not; the title's own entry carries the removal for a film */
@@ -696,19 +946,6 @@ public class UtubotFilmsProgress {
         }
 
         return "";
-    }
-
-    @Nullable
-    private UtubotFilmsCatalog.Episode nextAired(Entry finished, long now) {
-        for (UtubotFilmsCatalog.Episode episode : episodesOf(finished.titleId)) {
-            boolean after = episode.season > finished.season || (episode.season == finished.season && episode.number > finished.episode);
-
-            if (after && episode.isAired(now)) {
-                return episode;
-            }
-        }
-
-        return null;
     }
 
     /** Where the position was left on another TV: "Resumed from Den at 12:34"; empty when this TV stopped it or the device is unknown */
