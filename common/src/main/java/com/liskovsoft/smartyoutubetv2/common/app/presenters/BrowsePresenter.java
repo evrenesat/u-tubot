@@ -695,6 +695,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      * (the setting) or no usage data yet: nothing is hidden.
      */
     private Set<Integer> findHiddenSectionIds() {
+        BrowseView view = getView();
+        if (view == null || !view.hidesUnusedSections()) {
+            return new HashSet<>(); // the classic skin shows every section (UTB-859)
+        }
+
         int hideAfterDays = getMainUIData().getSidebarHideAfterDays();
         List<Integer> sectionIds = new ArrayList<>();
         Set<Integer> protectedIds = new HashSet<>();

@@ -324,6 +324,18 @@ public class BrowsePresenterSidebarTest {
         assertEquals(NOW - 30 * DAY, store.getUsage(UtubotLaterSection.ID).lastUsedMs);
     }
 
+    /** The classic skin shows every section: nothing is hidden, More is never added, and nothing is collapsed (UTB-859) */
+    @Test
+    public void theClassicSkinShowsEverySectionAndNoMore() throws Exception {
+        mView.modern = false;
+        useAllSectionsSince(NOW - 30 * DAY);
+        mPresenter.updateSections();
+
+        assertTrue(mView.rail.contains(UtubotFilmsSection.ID));
+        assertTrue(mView.rail.contains(UtubotLaterSection.ID));
+        assertFalse(mView.rail.contains(UtubotSidebarUsage.MORE_ID));
+    }
+
     /** Every section was last used at the given time, Home and the first ones last of all, so the lists are easy to predict */
     private void useAllSectionsSince(long lastUsedMs) throws Exception {
         UtubotSidebarUsageStore store = UtubotSidebarUsageStore.instance(mView);
@@ -389,8 +401,14 @@ public class BrowsePresenterSidebarTest {
         int selected = -1;
         int selectCalls;
         int clearCalls;
+        boolean modern = true;
         final List<String> events = new ArrayList<>();
         private boolean lastProgress;
+
+        @Override
+        public boolean hidesUnusedSections() {
+            return modern;
+        }
 
         @Override
         public void addSection(int index, BrowseSection section) {

@@ -510,6 +510,11 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
     }
 
     @Override
+    public boolean hidesUnusedSections() {
+        return true;
+    }
+
+    @Override
     public void onFocusLeft() {
         mPresenter.cancelSidebarUse();
         mPresenter.collapseSidebar(); // leaving the rail collapses the hidden sections again (UTB-859)
