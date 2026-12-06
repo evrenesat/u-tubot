@@ -68,6 +68,12 @@
 - Code: `UtubotScreenState.subtitlesNear` (pure rule), `UtubotFilmCaptions.subtitleLines`, `UtubotScreenShare.refreshPlayback`. Contract: "Film subtitle lines".
 - Tests: `UtubotScreenStateTest` (window, order, cap, trimming, omitted case; 24 pass), `UtubotFilmCaptionsTest` (8 pass). Gradle `:common:testStutubotDebugUnitTest` filtered to these classes.
 - Parity: n/a (the extension plays no films).
+## 2026-12-06 (UTB-1017: TV film stall a few seconds into playback, subtitle re-prepare)
+
+- Cause (TV log): the late subtitle checks (5 s, 20 s) re-run the film subtitle default. Each re-attaches the same subtitle and calls `prepare` at the playing position, which flushes the decoder and audio and drops the buffer (BUFFERING at 2058 ms, `onPositionReset`).
+- Fix: `ExoPlayerController.setFilmSubtitle` skips the re-prepare when the same subtitle file and track are already attached and selected (`isFilmSubtitleAttached`). A change of file, track, or off still re-prepares.
+- Tests: `FilmSubtitleReattachTest` (6), `ExoPlayerControllerCaptionsTest` (4) pass.
+- Open: `UtubotFilmStart` instrumentation and the server-side hypotheses (a), (b), (c), (e) are not done; they need a device log from the next build.
 
 ## 2026-12-06 (UTB-1007 checkpoint 5: watch progress removal identity and clock correction)
 
