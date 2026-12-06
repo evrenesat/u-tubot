@@ -54,7 +54,7 @@ public class AppDataSourceManager {
 
         startSettingsIndex(context);
         settingItems.add(new SettingsItem(
-                context.getString(R.string.utubot_settings_search), () -> SettingsSearchPresenter.show(context, sSettingsIndex), R.drawable.settings_search));
+                context.getString(R.string.utubot_settings_search), () -> showSettingsSearch(context), R.drawable.settings_search));
         settingItems.add(new SettingsItem(
                 context.getString(R.string.settings_accounts), () -> AccountSettingsPresenter.instance(context).show(), R.drawable.settings_account));
         settingItems.add(new SettingsItem(
@@ -100,6 +100,10 @@ public class AppDataSourceManager {
      * The index of the settings, made by walking them once per app start in the background (see SettingsIndexBuilder).
      * The search waits for it when it's opened before it's ready.
      */
+    public void showSettingsSearch(Context context) {
+        SettingsSearchPresenter.show(context, sSettingsIndex);
+    }
+
     private static synchronized void startSettingsIndex(Context context) {
         if (sSettingsIndexStarted) {
             return;

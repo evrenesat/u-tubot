@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.app.presenters.settings;
 
 import android.content.Context;
 
+import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionCategory;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
@@ -59,7 +60,10 @@ public final class SettingsIndexBuilder {
 
         try {
             for (SettingsItem item : AppDataSourceManager.instance().getSettingItems(mContext)) {
-                walkItem(item);
+                // The search opens the index itself, it has no settings to walk
+                if (!item.title.equals(mContext.getString(R.string.utubot_settings_search))) {
+                    walkItem(item);
+                }
             }
         } finally {
             dialogs.setRecorder(null);
