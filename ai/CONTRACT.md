@@ -2374,3 +2374,16 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - Wake case: the wake phrase starts a recording (`capture#<n> start`, then the page shows "Listening. Tap to send."); a tap ends it (`recording end reason=user ... -> sending`) and the page shows `Heard: <text>`. It needs a synthetic wake fixture (`wake-capital.wav` in `$FIXTURES`); with none the case prints `SKIP` with the reason and the run lists it under `SKIPPED:`, never PASS.
 - Notices and log lines are the ones on main (UTB-783): `Heard: <text>`, "I didn't hear words. ...", `recording end reason=<user|cap|timeout|cancel> ... -> sending|dropped:<why>`.
 - Clients: the phone app only (the extension has no microphone): not applicable.
+
+## Apps and devices (addendum, 2026-12-06, UTB-987)
+
+What the admin-side pages show today (kept; pinned by `ai-backend/tests/js/admin-pages.test.mjs`, one test per page):
+
+- Admin (`#/admin`, admin only): Users (each row: admin, prime, password, token, TVs, today's cost and calls, upstream; set password,
+  pairing code, admin, prime, own upstream, remove devices), "Add a user", "Media archive" link, "Feature models" link, "Error ledger" link.
+- TV devices (`#/tvs`, any user): "Link a TV" (code or QR link), "Linked TVs" (name, linked and last used, Revoke, Settings of this TV),
+  voice control when on, "TV settings" (or a link to Settings), "Cut mode".
+- App updates (`#/updates`, any user): "On this server" (published version, time, builds, changelog), "Latest GitHub release" with Check
+  now, "Last sync", "App versions" (release list), "Backend deploys" (running version and list), "TV update address".
+- Changelog (`#/changelog`, any user): Server tab (running deploy and its list); TV app tab ("Your TVs" with each TV's version and
+  behind-count, "TV app releases").
