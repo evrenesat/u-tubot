@@ -1,3 +1,12 @@
+## 2026-12-06 (UTB-994: idle cost guard, a new background loop fails until it is inventoried)
+
+- Plan checkpoint 2 (`phone-battery-wakeword.md`, sections B and E). `phone/app/src/test/resources/idle-inventory.txt` lists today's 13 counted entries (loop and timer probes) of the phone app and the phone page, one comment line each saying what it is and when it stops (from the battery table, rows 1 to 14).
+- `IdleCostGuardTest` (JVM source scan of `phone/app/src/main/java`, paths from the system properties `phone.src` and `page.src` set in `phone/app/build.gradle.kts`) and `ai-backend/tests/js/phone-idle.test.mjs` (the page folder) compare file, probe and count with the inventory. A probe that finds more or fewer than the inventory fails with the message "New background loop in <file>: add it to the battery inventory (idle-inventory.txt) and say when it stops".
+- Regenerate with `python3 phone/scripts/idle-inventory.py` (stdlib Python, same rules as the tests). The inventory is generated from main as it is now; PR 559 and PR 561 change `VoiceService.kt`, `VoiceHub.kt`, `MicStatus.kt` and `Shell.kt`, so regenerate after both merge.
+- Probes verified: a `while (true) { delay(1000) }` added to `MicStatus.kt` and a `setInterval` added to a page file each fail their guard with the message above; both were reverted.
+- Contract: `ai/CONTRACT.md` "Phone battery inventory".
+- Tests: `IdleCostGuardTest` (4), `phone-idle.test.mjs` (4).
+
 ## 2026-12-06 (UTB-951: in place fix of PR 559, review round 6, stale notification and one page stop)
 
 - Every voice notification goes through `VoiceNotifier` (a lock and a foreground flag): `begin` starts the foreground and sets the flag under the lock, `shutdown` clears it and removes the foreground under the same lock, so a late mic-state post cannot re-post after the removal. `VoiceNotifierTest` covers a post after shutdown.

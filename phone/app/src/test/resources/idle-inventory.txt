@@ -1,0 +1,30 @@
+# Background loops of the phone app (phone) and the phone page (page): file | probe | count.
+# Each entry has a comment line above it: what it is and when it stops. Regenerate with
+# python3 phone/scripts/idle-inventory.py after a change that adds or removes a loop.
+
+# Screen long-poll /v1/me/screen (plan row 3, runs while signed in; stops at sign-out) and research watch long-poll (row 4; stops when the session ends or the page reloads).
+page|main.js|wait_ms|2
+# Watch-along status and roles refresh every 10 s (row 4); runs while the watch-along view is entered, stops when it is left.
+page|watchalong.js|setInterval|1
+# Watch-along event long-poll (row 4); runs while a session is open, stops when the session ends.
+page|watchalong.js|wait_ms|1
+# Native screen poll pacing and retry backoff (row 13) plus the ask poll pause; runs only while the activity is resumed, stops at pause.
+phone|dev/utubot/phone/state/PhoneModel.kt|delay(|3
+# Native screen long-poll (row 13, 25 s) and the ask poll; the screen poll stops at pause, the ask poll when no ask is open or its limit passes.
+phone|dev/utubot/phone/state/PhoneModel.kt|while (true)|2
+# Settings diagnostics refresh interval (row 14); runs only while Settings is resumed, stops when it leaves.
+phone|dev/utubot/phone/ui/SettingsScreen.kt|delay(|1
+# Settings diagnostics loop (row 14); runs only while Settings is resumed (repeatOnLifecycle), stops when the screen leaves.
+phone|dev/utubot/phone/ui/SettingsScreen.kt|while (true)|1
+# APK download copy and checksum reads (row 10); runs only during an update download, stops at end of file or on error.
+phone|dev/utubot/phone/update/UpdateDownloader.kt|while (true)|2
+# Update check every 6 h under WorkManager with a network constraint (row 10); runs until the schedule is cancelled.
+phone|dev/utubot/phone/update/UpdateScheduler.kt|PeriodicWorkRequestBuilder|1
+# Mic resume retry backoff and the 250 ms recheck of other apps' recordings (row 12); stops when the resume succeeds or no transition is pending.
+phone|dev/utubot/phone/voice/MicPause.kt|delay(|2
+# Mic resume retry loop and the other-app recheck loop (row 12); stop when the microphone is resumed or no transition is pending.
+phone|dev/utubot/phone/voice/MicPause.kt|while (true)|2
+# Service timers: courtesy poll every 1 s (row 5), count keeper every 60 s (row 7), level log every 5 s (row 6), wake report every 6 h (row 8); all stop when the service stops.
+phone|dev/utubot/phone/voice/VoiceService.kt|delay(|4
+# The four service loops behind those timers (rows 5 to 8); each stops when the voice service stops.
+phone|dev/utubot/phone/voice/VoiceService.kt|while (true)|4

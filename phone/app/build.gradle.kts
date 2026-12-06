@@ -168,6 +168,8 @@ tasks.withType<Test>().configureEach {
     dependsOn(fetchWakewordModels)
     systemProperty("wakeword.models", fetchWakewordModels.flatMap { it.outputDir }.get().asFile.resolve("wakeword").path)
     systemProperty("wakeword.meta", layout.projectDirectory.dir("src/main/assets/wakeword").asFile.path)
+    systemProperty("phone.src", layout.projectDirectory.dir("src/main/java").asFile.path)
+    systemProperty("page.src", layout.projectDirectory.dir("../../ai-backend/src/utubot/web/ui/js/phone").asFile.canonicalPath)
 }
 
 // Unit tests run on the desktop JVM: they use the JVM build of onnxruntime, not the Android archive.

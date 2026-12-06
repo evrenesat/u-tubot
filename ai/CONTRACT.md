@@ -2388,3 +2388,11 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - Wake case: the wake phrase starts a recording (`capture#<n> start`, then the page shows "Listening. Tap to send."); a tap ends it (`recording end reason=user ... -> sending`) and the page shows `Heard: <text>`. It needs a synthetic wake fixture (`wake-capital.wav` in `$FIXTURES`); with none the case prints `SKIP` with the reason and the run lists it under `SKIPPED:`, never PASS.
 - Notices and log lines are the ones on main (UTB-783): `Heard: <text>`, "I didn't hear words. ...", `recording end reason=<user|cap|timeout|cancel> ... -> sending|dropped:<why>`.
 - Clients: the phone app only (the extension has no microphone): not applicable.
+
+## Phone battery inventory (addendum, UTB-994, plan checkpoint 2)
+
+- Rule: every background loop of the phone app (`phone/app/src/main/java`) and of the phone page (`ai-backend/src/utubot/web/ui/js/phone`) is listed in `phone/app/src/test/resources/idle-inventory.txt` by file and probe name with its count, and a comment line above it says what it is and when it stops. A new loop, or a loop that goes away, fails `IdleCostGuardTest` (Kotlin, JVM source scan) and `ai-backend/tests/js/phone-idle.test.mjs` with "New background loop in <file>: add it to the battery inventory (idle-inventory.txt) and say when it stops".
+- Probes: phone `while (true)`, `PeriodicWorkRequestBuilder`, `AlarmManager`, `WakeLock`, `registerReceiver`, `Timer(`, `postDelayed`, `delay(` inside a loop; page `setInterval`, `wait_ms`, `EventSource`, `WebSocket`, `setTimeout(` inside a loop. Comments and `import` lines are not counted.
+- To add a loop: add it to the source, run `python3 phone/scripts/idle-inventory.py` (it writes a `NEW:` comment for the new entry), replace that comment with what the loop is and when it stops, and say in the pull request what the battery cost is.
+- The inventory was generated from main on 6 Dec 2026 (plan section B, rows 1 to 14 of the battery table); regenerate it after the phone pull requests that change `VoiceService.kt`, `VoiceHub.kt`, `MicStatus.kt` and `Shell.kt` merge.
+- Clients: the phone app and the phone page. The browser extension has no phone app, microphone or TV screen: not applicable.
