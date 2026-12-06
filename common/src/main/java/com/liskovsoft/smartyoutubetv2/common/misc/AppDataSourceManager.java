@@ -5,8 +5,6 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSettingsPresenter
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettingsPresenter;
 import android.content.Context;
-import android.os.Handler;
-import android.os.Looper;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
@@ -96,8 +94,8 @@ public class AppDataSourceManager {
     }
 
     /**
-     * The index of the settings, made by walking them once per app start in the background (see SettingsIndexBuilder).
-     * The search waits for it when it's opened before it's ready.
+     * The index of the settings: made once per app start by walking them on a background thread (see SettingsIndexBuilder).
+     * The search reports it isn't ready while the walk runs.
      */
     public void showSettingsSearch(Context context) {
         SettingsSearchPresenter.show(context, sSettingsIndex);
@@ -109,8 +107,8 @@ public class AppDataSourceManager {
         }
 
         sSettingsIndexStarted = true;
-        // Main thread, when the queue is idle: the recorders are the presenters' singletons, so the walk can't run beside the UI
-        new Handler(Looper.getMainLooper()).postDelayed(() -> sSettingsIndex = SettingsIndexBuilder.build(context.getApplicationContext()), 0);
+        Context appContext = context.getApplicationContext();
+        new Thread(() -> sSettingsIndex = SettingsIndexBuilder.build(appContext), "utubot-settings-index").start();
     }
 
     public VideoPreset[] getVideoPresets() {

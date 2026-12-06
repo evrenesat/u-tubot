@@ -2,12 +2,14 @@ package com.liskovsoft.smartyoutubetv2.common.app.presenters.settings;
 
 import android.content.Context;
 
+import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionCategory;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SettingsCardsPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
 
 import java.util.ArrayList;
@@ -16,44 +18,55 @@ import java.util.List;
 /**
  * Builds the {@link SettingsIndex} by walking the settings presenters in record mode: every dialog and card a row opens is
  * captured instead of shown, so nothing on the screen changes. Only the code that builds the dialogs runs; no row's action
- * is run. Runs on the main thread, where the presenters' singletons are used.
+ * is run. Runs on a background thread (see AppDataSourceManager.startSettingsIndex).
  */
 public final class SettingsIndexBuilder {
+    private static final String TAG = SettingsIndexBuilder.class.getSimpleName();
     private final Context mContext;
     private final List<SettingsIndex.Entry> mEntries = new ArrayList<>();
     // The sections being walked, outermost first, e.g. "System", "General", and the rows that open each one
     private final List<String> mPath = new ArrayList<>();
     private final List<Runnable> mSteps = new ArrayList<>();
 
-    private final RowObserver mObserver;
+    private final Listener mListener;
 
-    private SettingsIndexBuilder(Context context, RowObserver observer) {
+    private SettingsIndexBuilder(Context context, Listener listener) {
         mContext = context.getApplicationContext();
-        mObserver = observer;
+        mListener = listener;
     }
 
     /**
-     * Walks the settings on the calling thread, the main one
+     * Walks the settings on the calling thread
      */
     public static SettingsIndex build(Context context) {
         return new SettingsIndexBuilder(context, null).walk();
     }
 
     /**
-     * Walks the settings and tells each row it sees, as (dialog title, row title), to the observer: the check that the index
-     * has every row a presenter shows (see the test of the index)
+     * Walks the settings and reports to the listener what the presenters show, before the index filters it (see the test of
+     * the index)
      */
-    public static SettingsIndex build(Context context, RowObserver observer) {
-        return new SettingsIndexBuilder(context, observer).walk();
+    public static SettingsIndex build(Context context, Listener listener) {
+        return new SettingsIndexBuilder(context, listener).walk();
     }
 
-    public interface RowObserver {
-        void onRow(String dialogTitle, String rowTitle);
+    public interface Listener {
+        /**
+         * Every option a dialog shows, with a null title too
+         */
+        void onOption(String dialogTitle, String rowTitle);
+
+        /**
+         * A presenter that couldn't be walked: the rest of the walk goes on
+         */
+        void onFailure(String rowTitle, RuntimeException error);
     }
 
     private SettingsIndex walk() {
         AppDialogPresenter dialogs = AppDialogPresenter.instance(mContext);
         SettingsCardsPresenter cards = SettingsCardsPresenter.instance(mContext);
+        // The sidebar is made by the main settings list; a walk that makes it must not leave it listening to the profiles
+        boolean hadSidebar = SidebarService.peekInstance() != null;
 
         dialogs.setRecorder(this::recordDialog);
         cards.setRecorder(this::recordCards);
@@ -68,6 +81,10 @@ public final class SettingsIndexBuilder {
         } finally {
             dialogs.setRecorder(null);
             cards.setRecorder(null);
+
+            if (!hadSidebar) {
+                SidebarService.discardInstance();
+            }
         }
 
         return new SettingsIndex(mEntries);
@@ -83,6 +100,10 @@ public final class SettingsIndexBuilder {
             item.onClick.run();
         } catch (RuntimeException e) {
             // One presenter that can't be walked must not hide the others from the search
+            Log.e(TAG, "Settings walk failed at %s: %s", item.title, e.getMessage());
+            if (mListener != null) {
+                mListener.onFailure(item.title, e);
+            }
         } finally {
             mPath.remove(mPath.size() - 1);
             mSteps.remove(mSteps.size() - 1);
@@ -106,12 +127,10 @@ public final class SettingsIndexBuilder {
                               CharSequence titlePrefix) {
         String title = dialogTitle != null ? dialogTitle.toString() : "";
 
-        if (mObserver != null) {
+        if (mListener != null) {
             for (OptionCategory category : categories) {
                 for (OptionItem option : category.options) {
-                    if (option.getTitle() != null) {
-                        mObserver.onRow(title, option.getTitle().toString());
-                    }
+                    mListener.onOption(title, option.getTitle() != null ? option.getTitle().toString() : null);
                 }
             }
         }
