@@ -6,7 +6,7 @@
 
 import { DEFAULT_SPOKEN_DETAIL, spokenDetailOf } from "./logic.js";
 
-export const VOICE_STATES = ["idle", "listening", "recording", "draft", "transcribing", "asking", "speaking", "error"];
+export const VOICE_STATES = ["idle", "listening", "recording", "transcribing", "asking", "speaking", "error"];
 
 function native() {
   const n = typeof window !== "undefined" ? window.UtubotNative : null;
@@ -214,8 +214,12 @@ export function install(handlers) {
   return api;
 }
 
-// A volume from the shell: a number from 0 to 1; anything else restores full volume.
+// The volume the shell asks for: `true` lowers the page's audio to the barge-in level (0.7), `false` restores full volume.
+// A number from 0 to 1 is taken as it is; anything else restores full volume. A boolean must not go through Number(): false is 0.
+export const DUCK_LEVEL = 0.7;
+
 export function duckLevel(level) {
-  const value = Number(level);
-  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 1;
+  if (level === true) return DUCK_LEVEL;
+  if (typeof level !== "number" || !Number.isFinite(level)) return 1;
+  return Math.min(1, Math.max(0, level));
 }

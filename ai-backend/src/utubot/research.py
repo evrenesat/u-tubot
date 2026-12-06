@@ -48,6 +48,7 @@ from .secretstore import SecretsUnavailable
 from .urlguard import RequestTooLarge, UrlRejected, guarded_get, system_resolver
 from .userproviders import UserProvider, bind_call, unbind_call
 from .videoref import VIDEO_ID_RE
+from .vision_strip import contact_sheet, offset_label, strip_times
 from .youtube import YoutubeError
 
 log = logging.getLogger("utubot.research")
@@ -62,7 +63,19 @@ STEP_CONTEXT, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
     "read",
     "write",
 )
-BLOCK_TYPES = ("text", "heading", "image", "card", "links", "video", "timeline", "quote", "table")
+BLOCK_TYPES = (
+    "text",
+    "heading",
+    "image",
+    "card",
+    "links",
+    "video",
+    "timeline",
+    "quote",
+    "table",
+    "spoiler",
+)
+SPOILER_TYPE = "spoiler"
 DEFAULT_QUESTION = "What am I seeing?"
 WIKIMEDIA_USER_AGENT = "u-tubot/1.0 (personal research assistant)"
 WIKIMEDIA_DOMAINS = ("wikipedia.org", "wikimedia.org")
@@ -85,6 +98,7 @@ FACT_MAX_CHARS = 200
 TABLE_COLUMNS_MAX = 8
 URL_MAX_CHARS = 2000
 SPEECH_FALLBACK_SENTENCES = 2
+SPOILER_NGRAM = 5
 LOG_INDENT = 2
 TEXT_TYPES = ("text/html", "application/xhtml", "text/plain")
 IMAGE_MAGIC = (
@@ -163,6 +177,15 @@ SCREEN_BACKGROUND_RULE = (
     "Answer exactly what the user said, in their language. The screen context is background: use it only if the"
     " question refers to it or cannot be understood without it. Never describe the screen unless asked."
 )
+SPOILER_RULE = (
+    "When the viewer watches a film or series (the context names a film, a series, a season, an episode or a"
+    " position), the present is the position they are at. Anything after it (later in this episode, later episodes or"
+    " seasons, endings, deaths, reveals) is a spoiler. Leave spoilers out unless the question clearly asks about the"
+    ' future. If the answer needs one, put it ONLY in a block {"type":"spoiler","warning":"one short line, no spoiler'
+    ' words","markdown":"..."} and never in text, document markdown, card, quote or spoken. When the subject of the'
+    " question is ambiguous (for example 'that device'), take the thing visible on screen or named in the captions near"
+    " the position, and say in one short line which one you mean."
+)
 CHATTER_RULE = (
     "When the user's text is not a question or request (a test, a greeting, a remark such as \"I'm just testing\" or"
     ' "can you hear me"), the answer is one short sentence that acknowledges it, for example: '
@@ -176,6 +199,10 @@ PLAN_SYSTEM = (
     " on the screen: then name that title, person or episode in the query, each query self-contained (never"
     ' "this" or "it"). Otherwise never add the screen. When no web search is needed, reply with no queries. Reply with'
     ' JSON only: {"queries":["..."]} with at most {count} queries.'
+)
+STRIP_NOTE = (
+    "The viewer paused the picture at 0 s. The frames below run in time order, each labelled with its offset in"
+    " seconds from the pause; the viewer may mean anything shown in this strip."
 )
 VISION_SYSTEM = (
     "You look at one frame of what a viewer sees on a TV and describe what matters for their question: who or what is"
@@ -208,6 +235,7 @@ WRITE_SYSTEM = (
     '{"type":"timeline","items":[{"t":"1:13","label":"..."}]}\n'
     '{"type":"quote","text":"...","source_url":"<source url>"}\n'
     '{"type":"table","columns":["..."],"rows":[["..."]]}\n'
+    '{"type":"spoiler","warning":"one short line, no spoiler words","markdown":"..."}  (only what is after the position, see the rules)\n'
     'document: {"title":"...","subtitle":"one line","hero_image":"<one of the listed image urls, or the word frame>",'
     '"markdown":"..."} is the long-form article the viewer reads on a page. {document_style} Markdown only: a short lead'
     " paragraph, then sections with ## headings (for example What you're seeing, Background, Key facts as a table or"
@@ -217,6 +245,8 @@ WRITE_SYSTEM = (
     " the source in your links block, and there is one links block with the sources you cited. Use only urls from the"
     " list below, copied exactly. Never put HTML in any field. {language_rule} "
     + SCREEN_BACKGROUND_RULE
+    + " "
+    + SPOILER_RULE
     + " The document title and subtitle come from the question or its answer, never from the screen context unless the"
     " question asks about the screen. " + CHATTER_RULE + " {style}"
 )
@@ -713,7 +743,7 @@ def validate_answer(
                 problems.append(f"{where}: only one links block")
                 continue
             link_count = len(block["items"])
-        if block["type"] == "text":
+        if block["type"] in ("text", SPOILER_TYPE):
             cited.update(int(n) for n in CITATION_RE.findall(block["markdown"]))
         blocks.append(block)
     if link_count:
@@ -732,12 +762,51 @@ def validate_answer(
         spoken = speakable(first, cfg.spoken_max_chars)
     answer = {"spoken": spoken[: cfg.spoken_max_chars], "blocks": blocks}
     document, doc_problems = validate_document(doc.get(DOCUMENT_KEY), cfg, found, link_count)
-    if document is None:
-        if strict_document:
-            return None, doc_problems
+    if document is None and not strict_document:
         document = document_from_blocks(answer, found, question)
+    if document is None:
+        problems.extend(doc_problems)
+    problems.extend(spoiler_leaks(answer, document))
+    if problems:
+        return None, problems
     answer[DOCUMENT_KEY] = document
     return answer, []
+
+
+def _spoiler_phrases(text: str) -> list[str]:
+    """Word runs of a spoiler that must not show elsewhere: 5-word runs for a long text; for a shorter one the whole
+    text and its 3-word runs (3 to 4 words), or the whole text (1 to 2 words)."""
+    words = re.findall(r"\w+", text.casefold())
+    n = len(words)
+    sizes = {SPOILER_NGRAM} if n >= SPOILER_NGRAM else {min(3, n), n}
+    return [" ".join(words[i : i + size]) for size in sizes if size for i in range(n - size + 1)]
+
+
+def _shows(phrases: set[str], text: str) -> bool:
+    words = " ".join(re.findall(r"\w+", text.casefold()))
+    return any(f" {phrase} " in f" {words} " for phrase in phrases)
+
+
+def spoiler_leaks(answer: dict[str, Any], document: dict[str, Any] | None) -> list[str]:
+    """Problems when words of a spoiler block show outside it: in the spoken line, any other block, the article or a
+    spoiler warning. A long spoiler counts by its `SPOILER_NGRAM`-word runs, so a short common phrase does not trip
+    it; a short spoiler counts whole."""
+    hidden = [b["markdown"] for b in answer["blocks"] if b["type"] == SPOILER_TYPE]
+    if not hidden:
+        return []
+    secret = {phrase for text in hidden for phrase in _spoiler_phrases(text)}
+    public = [answer["spoken"], (document or {}).get("markdown") or ""]
+    for block in answer["blocks"]:
+        if block["type"] == SPOILER_TYPE:
+            public.append(block["warning"])
+        elif block["type"] != "links":
+            public.append(" ".join(str(v) for v in block.values()))
+    if any(_shows(secret, text) for text in public):
+        return [
+            "a spoiler's words must stay only in its spoiler block: not in spoken, text, document, card, quote,"
+            " or the warning"
+        ]
+    return []
 
 
 def validate_document(
@@ -807,6 +876,8 @@ def document_from_blocks(answer: dict[str, Any], found: Found, question: str) ->
     title = question
     for block in answer["blocks"]:
         kind = block["type"]
+        if kind == SPOILER_TYPE:
+            continue
         if kind == "text":
             parts.append(block["markdown"])
         elif kind == "heading":
@@ -978,6 +1049,12 @@ def _validate_block(
             problems.append(f"{where}: timeline needs items with t and label")
             return None
         return {"type": kind, "items": items}
+    if kind == SPOILER_TYPE:
+        warning = need("warning", SHORT_MAX_CHARS)
+        markdown = need("markdown", cfg.text_max_chars)
+        if warning is None or markdown is None:
+            return None
+        return {"type": kind, "warning": warning, "markdown": markdown}
     if kind == "quote":
         text = need("text", cfg.text_max_chars)
         if text is None:
@@ -1012,13 +1089,24 @@ def fallback_answer(
     except ValueError:
         doc = None
     if isinstance(doc, dict):
-        blocks = doc.get("blocks")
-        pieces = (
-            [b.get("markdown") or b.get("text") for b in blocks if isinstance(b, dict)]
-            if isinstance(blocks, list)
-            else []
-        )
-        text = "\n\n".join(p for p in pieces if isinstance(p, str)) or str(doc.get("spoken") or "")
+        blocks = doc.get("blocks") if isinstance(doc.get("blocks"), list) else []
+        hidden = {
+            phrase
+            for b in blocks
+            if isinstance(b, dict)
+            and b.get("type") == SPOILER_TYPE
+            and isinstance(b.get("markdown"), str)
+            for phrase in _spoiler_phrases(b["markdown"])
+        }
+        pieces = [
+            b.get("markdown") or b.get("text")
+            for b in blocks
+            if isinstance(b, dict) and b.get("type") != SPOILER_TYPE
+        ]
+        safe = [p for p in pieces if isinstance(p, str) and not _shows(hidden, p)]
+        if not safe and isinstance(doc.get("spoken"), str) and not _shows(hidden, doc["spoken"]):
+            safe = [doc["spoken"]]
+        text = "\n\n".join(safe)
     text = re.sub(r"<[^>]+>", "", text).strip() or FALLBACK_NOTE
     blocks: list[dict[str, Any]] = [{"type": "text", "markdown": text[: cfg.text_max_chars]}]
     if found.sources:
@@ -1098,11 +1186,17 @@ def client_answer(
 # ---- the service ---------------------------------------------------------------------------------------
 
 
-def _in_window(start: float, end: float, position: float, window: float, no_future: bool) -> bool:
+def _label(t: float, position: float, relative: bool) -> str:
+    return f"{t - position:+.1f} s" if relative else clock_text(t)
+
+
+def _in_window(
+    start: float, end: float, position: float, before: float, after: float, no_future: bool
+) -> bool:
     """A transcript line near the position; with `no_future` only lines that ended before it."""
     if no_future:
-        return position - window <= start and end <= position
-    return abs(start - position) <= window
+        return position - before <= start and end <= position
+    return position - before <= start <= position + after
 
 
 class ResearchService:
@@ -1688,27 +1782,86 @@ class ResearchService:
             around = self._transcript_near(state, no_future=no_future)
             if around:
                 lines.append("Transcript near the position:\n" + around)
+            subtitles = self._subtitles_near(film, float(state.get("position_s") or 0.0), no_future)
+            if subtitles:
+                lines.append("Subtitles near the position:\n" + subtitles)
         text = "\n".join(lines)[: rc.context_max_chars] or "The TV has reported nothing."
         self.step(task_id, STEP_CONTEXT, _context_step(state, raw))
         return text
 
-    def _transcript_near(self, state: dict[str, Any], *, no_future: bool = False) -> str:
+    def _transcript_near(
+        self,
+        state: dict[str, Any],
+        *,
+        no_future: bool = False,
+        before: int | None = None,
+        after: int | None = None,
+        relative: bool = False,
+    ) -> str:
         rc = self.cfg.research
-        video = state.get("video_id") if state.get("screen") == "player" else None
-        found = self.transcripts.cached(video) if video else None
+        found = self._transcript_of(state)
         if found is None:
             return ""
         position = float(state.get("position_s") or 0.0)
         if found.segments:
             window = rc.transcript_window_s
-            near = [
-                f"[{clock_text(start)}] {text}"
-                for start, end, text in found.segments
-                if _in_window(start, end, position, window, no_future)
-            ]
+            near = self._segment_lines(
+                found,
+                position,
+                window if before is None else before,
+                window if after is None else after,
+                no_future,
+                relative=relative,
+            )
             if near:
-                return "\n".join(near)[: rc.transcript_max_chars]
+                return near
+        if before is not None or after is not None:
+            return ""
         return "" if no_future else found.text[: rc.transcript_max_chars]
+
+    def _subtitles_near(
+        self,
+        film: dict[str, Any],
+        position: float,
+        no_future: bool,
+        *,
+        relative: bool = False,
+    ) -> str:
+        """The subtitle lines the TV reported near a film's position (`film.subtitles_near`: `{t_s, text}`),
+        within the vision window (`vision_transcript_before_s` before, `vision_transcript_after_s` after)."""
+        rc = self.cfg.research
+        high = 0.0 if no_future else float(rc.vision_transcript_after_s)
+        low = position - rc.vision_transcript_before_s
+        near = [
+            f"[{_label(line['t_s'], position, relative)}] {line['text']}"
+            for line in film.get("subtitles_near") or []
+            if isinstance(line, dict)
+            and isinstance(line.get("t_s"), int | float)
+            and isinstance(line.get("text"), str)
+            and low <= line["t_s"] <= position + high
+        ]
+        return "\n".join(near)[: rc.transcript_max_chars]
+
+    def _transcript_of(self, state: dict[str, Any]):
+        video = state.get("video_id") if state.get("screen") == "player" else None
+        return self.transcripts.cached(video) if video else None
+
+    def _segment_lines(
+        self,
+        found,
+        position: float,
+        before: float,
+        after: float,
+        no_future: bool,
+        *,
+        relative: bool = False,
+    ) -> str:
+        near = [
+            f"[{_label(start, position, relative)}] {text}"
+            for start, end, text in found.segments
+            if _in_window(start, end, position, before, after, no_future)
+        ]
+        return "\n".join(near)[: self.cfg.research.transcript_max_chars]
 
     async def _vision(
         self, task_id: int, state: dict[str, Any], question: str, *, local_only: bool = False
@@ -1717,33 +1870,58 @@ class ResearchService:
         if local_only and (state.get("screen") or "") == "film":
             self.step(task_id, STEP_VISION, FILM_NO_PICTURE_STEP)
             return FILM_NO_PICTURE
-        try:
-            jpeg = await self.frames.frame(state, exact=True)
-        except (FrameUnavailable, YoutubeError) as exc:
-            if (state.get("screen") or "") == "film" and (state.get("film") or {}).get(
-                "stream_url"
-            ):
-                reason = getattr(exc, "reason", None)
-                text = FILM_NO_PICTURE_STEP
-                if reason:
-                    text += FILM_HOST_REFUSED_STEP
-                self.step(task_id, STEP_VISION, text)
-                return FILM_NO_PICTURE
-            self.step(task_id, STEP_VISION, "No picture of the screen is available")
-            return None
-        self.db.execute("UPDATE research_tasks SET frame=? WHERE id=?", [jpeg, task_id])
+        position = float(state.get("position_s") or 0.0)
+        offsets = [o for o in rc.vision_offsets_s if not (local_only and o > 0)]
+        times = strip_times(offsets, position, state.get("duration_s"))
+        results = await asyncio.gather(
+            *(self._frame_at(state, at) for _, at, _ in times), return_exceptions=True
+        )
+        strip: list[tuple[float, bytes]] = []
+        moment: bytes | None = None
+        for (offset, _, is_moment), result in zip(times, results, strict=True):
+            if isinstance(result, bytes):
+                if is_moment:
+                    moment = result
+                if is_moment or all(result != jpeg for _, jpeg in strip):
+                    strip.append((offset, result))
+            elif is_moment:
+                return self._vision_failed(task_id, state, result)
+            elif not isinstance(result, FrameUnavailable | YoutubeError):
+                raise result
+        self.db.execute("UPDATE research_tasks SET frame=? WHERE id=?", [moment, task_id])
         self.step(task_id, STEP_VISION, "Looking at the picture")
         task = self.cfg.llm.cuts_vision or self.cfg.llm.summary
-        image = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
+        words = f"Question: {question}\n{STRIP_NOTE}"
+        position = float(state.get("position_s") or 0.0)
+        around = self._transcript_near(
+            state,
+            no_future=local_only,
+            before=rc.vision_transcript_before_s,
+            after=rc.vision_transcript_after_s,
+            relative=True,
+        )
+        if around:
+            words += "\nTranscript near the position (times relative to the pause):\n" + around
+        subtitles = self._subtitles_near(
+            state.get("film") or {}, position, local_only, relative=True
+        )
+        if subtitles:
+            words += "\nSubtitles near the position (times relative to the pause):\n" + subtitles
+        content: list[dict[str, Any]] = [{"type": "text", "text": words}]
+        if rc.vision_multi_image or len(strip) == 1:
+            for offset, jpeg in strip:
+                content.append({"type": "text", "text": f"Frame at {offset_label(offset)}:"})
+                content.append({"type": "image_url", "image_url": {"url": _data_url(jpeg)}})
+        else:
+            sheet = await asyncio.to_thread(
+                contact_sheet,
+                [(offset_label(offset), jpeg) for offset, jpeg in strip],
+                self.cfg.screens.frame_width,
+            )
+            content.append({"type": "image_url", "image_url": {"url": _data_url(sheet)}})
         messages = [
             {"role": "system", "content": VISION_SYSTEM},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": f"Question: {question}"},
-                    {"type": "image_url", "image_url": {"url": image}},
-                ],
-            },
+            {"role": "user", "content": content},
         ]
         try:
             return await self.llm.chat(
@@ -1757,6 +1935,22 @@ class ResearchService:
         except LLMError:
             self.step(task_id, STEP_VISION, "The picture could not be described")
             return None
+
+    async def _frame_at(self, state: dict[str, Any], at: float) -> bytes:
+        return await self.frames.frame({**state, "position_s": at}, exact=True)
+
+    def _vision_failed(self, task_id: int, state: dict[str, Any], exc: BaseException) -> str | None:
+        if not isinstance(exc, FrameUnavailable | YoutubeError):
+            raise exc
+        if (state.get("screen") or "") == "film" and (state.get("film") or {}).get("stream_url"):
+            reason = getattr(exc, "reason", None)
+            text = FILM_NO_PICTURE_STEP
+            if reason:
+                text += FILM_HOST_REFUSED_STEP
+            self.step(task_id, STEP_VISION, text)
+            return FILM_NO_PICTURE
+        self.step(task_id, STEP_VISION, "No picture of the screen is available")
+        return None
 
     async def _plan(self, task_id, user, question, context, description, quick) -> list[str]:
         rc = self.cfg.research
@@ -2192,6 +2386,10 @@ def _absolute(page: str, image: str) -> str:
 
 def _categories(rc: ResearchConfig) -> tuple[str, ...]:
     return ("general", "images") if rc.search_images else ("general",)
+
+
+def _data_url(jpeg: bytes) -> str:
+    return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
 
 
 def _has_picture(state: dict[str, Any]) -> bool:

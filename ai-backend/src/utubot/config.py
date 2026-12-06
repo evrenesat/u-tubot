@@ -711,6 +711,15 @@ class ResearchConfig(BaseModel):
     # transcript lines this far either side of the position go into the context
     transcript_window_s: int = Field(90, ge=1)
     transcript_max_chars: int = Field(3000, ge=100)
+    # the picture of a question is a strip of frames at these offsets (seconds) from the paused position; 0 is the moment
+    vision_offsets_s: list[float] = Field(
+        default_factory=lambda: [-3.0, -1.5, 0.0, 1.0], max_length=8
+    )
+    # several images in one request (true), or one contact sheet of the strip (false, for a vision model that takes one image)
+    vision_multi_image: bool = True
+    # transcript lines this far before and after the position go into the vision prompt
+    vision_transcript_before_s: int = Field(20, ge=0)
+    vision_transcript_after_s: int = Field(5, ge=0)
     context_max_chars: int = Field(6000, ge=500)
     # answers are reused for this long when the question, the screen position bucket and the mode match
     cache_ttl_s: int = Field(3600, ge=0)
@@ -771,6 +780,66 @@ class ResearchConfig(BaseModel):
             "okay",
         ]
     )
+
+
+class ResearchModeSearchConfig(BaseModel):
+    """The SearXNG endpoint of research mode (`ai/RESEARCH_MODE_PLAN.md`, 2.4). A configured service, reached
+    directly: `url` has no default because a personal address never enters the tree; empty means not configured."""
+
+    url: str = ""
+    # sent as the SearXNG `language` parameter; empty asks for the engine's default
+    language: str = ""
+    timeout_s: float = Field(15.0, gt=0)
+    max_bytes: int = Field(1024 * 1024, ge=1024)
+    max_redirects: int = Field(3, ge=0)
+    # at most one search in flight and this long between two searches
+    min_interval_s: float = Field(1.0, ge=0)
+
+
+class ResearchModeUrlsConfig(BaseModel):
+    """The deny and allow lists of research mode (2.4). Both are suffix matches on the host. `allow_hosts` is
+    empty by default (every public host); when filled, only those are fetched."""
+
+    # every YouTube access stays behind `YoutubeGate`; research never fetches YouTube
+    deny_hosts: list[str] = Field(
+        default_factory=lambda: [
+            "youtube.com",
+            "youtu.be",
+            "googlevideo.com",
+            "ytimg.com",
+            "youtube-nocookie.com",
+        ]
+    )
+    allow_hosts: list[str] = Field(default_factory=list)
+
+
+class ResearchModeConfig(BaseModel):
+    """Research mode: answers about a video that are looked up on the open web, with sources
+    (`ai/RESEARCH_MODE_PLAN.md`). Off until `enabled`; checkpoint 2 lands the search, fetch, extraction and
+    caches without any model call. The plan's `[research]` section is the phone research's (`ResearchConfig`),
+    which landed first, so research mode keeps its own section and package."""
+
+    enabled: bool = False
+    search: ResearchModeSearchConfig = Field(default_factory=ResearchModeSearchConfig)
+    urls: ResearchModeUrlsConfig = Field(default_factory=ResearchModeUrlsConfig)
+    # the plan's bounds (2.1) that the search and fetch stages use; the model bounds come with checkpoint 3
+    results_per_query: int = Field(8, ge=1)
+    max_pages: int = Field(10, ge=1)
+    max_pages_per_host: int = Field(3, ge=1)
+    query_max_chars: int = Field(120, ge=10)
+    # fetch (2.4): public addresses only, default ports, one request per host at a time
+    fetch_timeout_s: float = Field(20.0, gt=0)
+    page_max_bytes: int = Field(2 * 1024 * 1024, ge=1024)
+    page_max_redirects: int = Field(4, ge=0)
+    host_min_interval_s: float = Field(2.0, ge=0)
+    # a page under this many extracted characters, a 401/403/429 or a redirect to a login path is "refused"
+    min_text_chars: int = Field(400, ge=0)
+    # extraction and caches (2.4, 2.6)
+    page_store_chars: int = Field(200000, ge=100)
+    search_ttl_h: int = Field(24, ge=0)
+    page_ttl_d: int = Field(7, ge=0)
+    page_fail_ttl_h: int = Field(1, ge=0)
+    robots_ttl_h: int = Field(24, ge=0)
 
 
 class WatchAlongRoles(BaseModel):
@@ -1765,6 +1834,7 @@ class Config(BaseModel):
     reports: ReportsConfig = Field(default_factory=ReportsConfig)
     screens: ScreensConfig = Field(default_factory=ScreensConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
+    researchmode: ResearchModeConfig = Field(default_factory=ResearchModeConfig)
     intent: IntentConfig = Field(default_factory=IntentConfig)
     watchalong: WatchAlongConfig = Field(default_factory=WatchAlongConfig)
     classes: ClassesConfig = Field(default_factory=ClassesConfig)
