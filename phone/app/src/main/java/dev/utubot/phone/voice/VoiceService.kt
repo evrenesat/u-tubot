@@ -57,6 +57,9 @@ class VoiceService : Service() {
     private var recordingWatch: OtherAppRecording? = null
     private var recordingRegistration: GuardedRegistration? = null
     private val pauses = PauseLedger()
+    private val notifier = VoiceNotifier { message ->
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
+    }
     @Volatile private var signalSeen = false
     @Volatile private var detector: OpenWakeWordDetector? = null
     private var counts: WakeCountStore? = null
@@ -131,7 +134,9 @@ class VoiceService : Service() {
 
     private fun begin(reason: String) {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) foregroundMicrophone() else startForeground(NOTIFICATION_ID, notification())
+            notifier.begin {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) foregroundMicrophone() else startForeground(NOTIFICATION_ID, notification())
+            }
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Voice service not started in the foreground: ${e.message}")
             stopSelf()
@@ -233,7 +238,7 @@ class VoiceService : Service() {
             store.settings.collect { releaseWatch(it.releaseMicForOtherApps) }
         }
         session { courtesy() }
-        session { VoiceHub.mic.collect { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification()) } }
+        session { VoiceHub.mic.collect { notifier.post() } }
         val speaker = TtsHolder.get(this)
         val cue = AndroidCue(this).also { this.cue = it }
         val voice = VoiceLoop(
@@ -259,7 +264,7 @@ class VoiceService : Service() {
         )
         loop = voice
         VoiceHub.loop = voice
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+        notifier.post()
         session {
             var previous = VoiceState.Idle
             voice.state.collect { status ->
@@ -477,7 +482,7 @@ class VoiceService : Service() {
         VoiceHub.serviceRunning = false
         VoiceHub.startSent = false
         VoiceHub.publish(VoiceStatus())
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        notifier.shutdown { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
 
@@ -529,11 +534,10 @@ class VoiceService : Service() {
     /** Shows a voice message in the notification for at least [MESSAGE_HOLD_MS], then goes back to the usual text. */
     private fun notifyMessage(message: String) {
         messageJob?.cancel()
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, notification(message))
+        notifier.post(message)
         messageJob = scope.launch {
             delay(MESSAGE_HOLD_MS)
-            manager.notify(NOTIFICATION_ID, notification())
+            notifier.post()
         }
     }
 
