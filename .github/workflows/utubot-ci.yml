@@ -8,7 +8,7 @@ name: u-tubot CI
 on:
   pull_request:
   push:
-    branches: [ main ]
+    branches: [ main, 'conduktor/**', 'flow-*' ]
 
 permissions:
   contents: read
@@ -288,7 +288,7 @@ jobs:
     # happens, so an app released from it would meet a server that does not speak its version yet. Skipped jobs count as passed.
     needs: [changes, backend, app]
     if: >-
-      !cancelled() && github.event_name == 'push' && github.repository == 'evrenesat/u-tubot'
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'evrenesat/u-tubot'
       && needs.changes.outputs.release == 'true' && needs.app.result == 'success'
       && (needs.backend.result == 'success' || needs.backend.result == 'skipped')
     runs-on: ubuntu-24.04
