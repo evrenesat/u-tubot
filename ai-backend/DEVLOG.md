@@ -1,3 +1,10 @@
+## 2026-12-06 (UTB-1003 checkpoint 2: derive_continue, the pure rule of Continue watching)
+
+- New `src/utubot/film_continue.py`: `derive_continue(progress_rows, watched_states, episode_lists, dismissals, now_ms)` returns `(items, hidden)` for rules R1-R8 of the design (`watch-progress-stable-design.md` section C). Pure: no clock, database or route. Route is checkpoint 3.
+- Table test `tests/test_film_continue_table.py` (40 cases, one per shape of section B) on synthetic fixtures `tests/fixtures/film_continue/rows.json` and `episodes.json`: invented ids and names, a fixed `now_ms`. The real export stays out of git. Before the module existed the test failed at collection, so every case was red.
+- Decision: a series next card uses the first aired, unwatched and unfinished episode after the anchor; `watched_states` and finished rows both skip. Assumption for the reviewer: a dismissal and a title removal are both `hidden` with reason `dismissed`.
+- Tests: ai-backend `uv run pytest -q` 3163 passed; `node --test tests/js/*.mjs` 161 passed; ruff check and format clean.
+
 ## 2026-12-06 (UTB-959: the voice retention job is wired; checkpoint 11 of the voice plan, issue #188)
 
 - `VoiceService.prune` existed but was never called on a schedule. Added `prune_all` (every user whose
