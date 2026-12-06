@@ -14,7 +14,7 @@ HERE=$(git rev-parse --show-toplevel)
 WT=/root/code/worktrees/happy-path-release-$VERSION
 OUT=/tmp/utubot-happy-path/release-$VERSION
 mkdir -p "$OUT"
-git -C "$HERE" fetch -q origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || git -C "$HERE" rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { echo "no tag $TAG"; exit 2; }
+git -C "$HERE" fetch -q github "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || git -C "$HERE" fetch -q origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || git -C "$HERE" rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { echo "no tag $TAG"; exit 2; }
 rm -rf "${WT:?}" 2>/dev/null || true
 git -C "$HERE" worktree prune
 git -C "$HERE" worktree add -q --detach "$WT" "$TAG"
