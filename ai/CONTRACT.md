@@ -2084,6 +2084,17 @@ A conflict is two independent changes of the same title since the last state bot
   - A watched mark wins over positions in `furthest`, on the TV (`UtubotProgressConflicts.furthest`) and on the server (`film_progress._furthest_key`): a finished title is stored as 1 of 1 and must not lose to a parked position.
   - The dialog gate is one choke point: `UtubotProgressConflictDialog.showNext` checks foreground and the player flag itself (`mayShow`). The films browse sync callback is ignored once the browse view paused.
 
+### Watch progress: removal identity and clock correction (addendum, 2026-12-06, UTB-1007 checkpoint 5)
+
+Design: `/var/tmp/utubot-plans/watch-progress-stable-design.md`, rules R5 and R9. Server only; the TV is a later checkpoint and keeps working unchanged.
+
+- Removal identity (`FilmProgress.remove`): a removal keeps the type, name and device of the stored row. A title with no stored row takes the hints the DELETE carries (`kind`, `name`, `device`); without hints it is as before (`movie`, empty name and device). Before, every removal lost its name and device (design row 17).
+- Removal time (R5): `DELETE /v1/films/progress/{id}` takes optional `at_ms` (the TV clock when the viewer removed the title, corrected by `sent_ms`). The removal is dated `min(server now, at_ms corrected)`. Progress stored after that time is newer and is kept, so a removal sent late does not hide what was watched later on another TV (design row 8). A removal without `at_ms` keeps the old rule (the stored `updated_ms` or server now, whichever is later).
+- Clock correction (R9): `PUT /v1/films/progress` takes optional `sent_ms` (the TV clock at send). Each item's `updated_ms` is shifted by `server now - sent_ms` when the two differ by more than 5 s (`film_progress.clock_shift`), then clamped to server time + 5 min as before. A TV whose clock is slow is no longer ignored; a small skew (5 s or less) is kept as sent. Without `sent_ms` the old behaviour holds.
+- Wire: optional fields only. Query of the DELETE: `sent_ms`, `at_ms`, `device`, `name`, `kind` (`movie|series`, anything else is `400` naming the id; `name` and `device` are cut to 300 and 100 characters). A bad `sent_ms` or `at_ms` (negative, not a whole number, bool) is `400`. Old TVs send none of them and keep working.
+- Tests: `ai-backend/tests/test_film_progress_removal_clock.py` (29 tests, 23 of them red on the code before this checkpoint).
+- Clients: the TV and the browser extension have no change in this checkpoint (the TV sends the fields in a later checkpoint). Not applicable for the extension: it has no Continue watching row.
+
 ### Films Continue watching, the pure rule (addendum, 2026-12-06, UTB-1003 checkpoint 2)
 
 - `derive_continue(progress_rows, watched_states, episode_lists, dismissals, now_ms)` in `ai-backend/src/utubot/film_continue.py` returns `(items, hidden)`. No route yet; checkpoint 3 serves it as `GET /v1/films/continue`. Pure: no clock, database or network. The design is `watch-progress-stable-design.md`, sections C and D.

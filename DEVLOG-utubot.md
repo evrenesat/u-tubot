@@ -1,3 +1,7 @@
+## 2026-12-06 (UTB-1007 checkpoint 5: watch progress removal identity and clock correction)
+
+- Server: a removal keeps its type, name and device; the DELETE takes optional `at_ms` and the PUT an optional `sent_ms`, so a late removal does not hide newer progress and a slow TV clock is corrected. Old clients unchanged.
+- Tests: `ai-backend/tests/test_film_progress_removal_clock.py`. Contract: "Watch progress: removal identity and clock correction". Details in `ai-backend/DEVLOG.md`.
 ## 2026-12-06 (UTB-1003 checkpoint 2: derive_continue, pure rule for Continue watching)
 
 - Server: `derive_continue` in `ai-backend/src/utubot/film_continue.py` (rules R1-R8 of the watch progress design), with the table test on synthetic fixtures. No route or TV change yet; checkpoints 3 and 7 use it.
