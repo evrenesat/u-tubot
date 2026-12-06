@@ -553,7 +553,7 @@ def cmd_reader_check(args: argparse.Namespace) -> int:
     async def run() -> tuple[str, str]:
         reader = WebReader.from_config(cfg)
         try:
-            return await reader.read(args.url)
+            return await reader.open_page(args.url)
         finally:
             await reader.aclose()
 

@@ -2455,13 +2455,17 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - Notices and log lines are the ones on main (UTB-783): `Heard: <text>`, "I didn't hear words. ...", `recording end reason=<user|cap|timeout|cancel> ... -> sending|dropped:<why>`.
 - Clients: the phone app only (the extension has no microphone): not applicable.
 
-### Phone research: research browser reader (addendum, UTB-1030, checkpoint B1)
+### Phone research: research browser reader (addendum, UTB-1030, checkpoints B1 to B3)
 
-- Outbound only; the phone wire does not change in this checkpoint. `ai-backend/src/utubot/web_reader.py` (`WebReader`) talks to the official Playwright MCP server over Streamable HTTP at `[research] browser_mcp_url` (no default host), with `Authorization: Bearer <token>` read from the environment variable `[research] browser_token_env` (default `RESEARCH_MCP_TOKEN`).
-- Session: `initialize` (protocol `2025-06-18`), then `notifications/initialized`; the `Mcp-Session-Id` answer header is sent on every later call. Answers may be `application/json` or `text/event-stream`. A 404, or a 400 naming the session, re-initializes once; a second loss is `failed`.
-- Only two tools are sent: `browser_navigate` with `{"url"}` and `browser_snapshot` with `{}` (no filename).
-- One process-wide lock: a caller waits `reader_wait_s` (20) for it, then gets `busy`; a read is cut at `reader_timeout_s` (30) with `timeout`. Outcomes of the client: `ok`, `busy`, `timeout`, `unavailable` (no URL or token, refused token, no answer), `failed`.
-- Not in this checkpoint: login detection, URL safety, owner gate and use from the research pipeline (B2 to B4).
+- Outbound only; the phone wire does not change. `ai-backend/src/utubot/web_reader.py` uses the official MCP Python SDK (`mcp`) over Streamable HTTP at `[research] browser_mcp_url` (no default host), with `Authorization: Bearer <token>` read from the environment variable `[research] browser_token_env` (default `RESEARCH_MCP_TOKEN`).
+- One MCP session per read: `initialize` (protocol `2025-06-18`), `notifications/initialized`, then the calls; the session ends when the read finishes (the SDK sends `DELETE`). A 404 mid-read reopens the session once; a second loss is `failed`.
+- Only two tools are sent: `browser_navigate` with `{"url"}` and `browser_snapshot` with `{}` (no filename). A tool result with `isError` is `failed`.
+- The page URL is the `Page URL:` line of the snapshot; if the snapshot has none the read is `failed` (never the requested URL).
+- One process-wide lock: a caller waits `reader_wait_s` (20) for it, then gets `busy`; a read is cut at `reader_timeout_s` (30) with `timeout`. An answer larger than `browser_snapshot_max_bytes` (256 KiB) is refused while it is read (`failed`).
+- Outcomes of the client: `ok`, `busy`, `timeout`, `unavailable` (no URL or token, refused token, no answer), `failed`.
+- `read_page(url, user=...)` (B3) wraps the client: the browser is used only for a user with `research_browser = true` in `users.toml` (default off; others and no user get `unavailable`); the URL is checked before the browser navigates (http(s) only, public addresses only) and the final page URL is checked the same way (`unsafe`); a snapshot whose host is neither the requested host nor its registrable domain (public suffix list, `publicsuffix2`, offline) is discarded and retried once; a cross-domain redirect that persists is `login_required`.
+- Outcome names: `unsafe` is a URL refused by the safety check, so it does not collide with the research pipeline's `blocked` page outcome.
+- Not in this checkpoint: use from the research pipeline (B4).
 - CLI: `utubot reader-check <url>` prints `final url: ...`, `outcome: ok` and the first 300 characters of the snapshot; on error prints `outcome: <name>` and exits 1.
 
 ## Gateway tool calls (addendum, UTB-1029, research agent checkpoint A2)

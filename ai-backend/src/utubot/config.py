@@ -692,6 +692,8 @@ class ResearchConfig(BaseModel):
     # one browser read waits this long for the shared browser, then gives up; a read may take `reader_timeout_s`
     reader_wait_s: float = Field(20.0, gt=0)
     reader_timeout_s: float = Field(30.0, gt=0)
+    # the research browser: one snapshot at most this many bytes; a larger one is refused while it is read
+    browser_snapshot_max_bytes: int = Field(256 * 1024, ge=1024)
     # web results and image results kept per query
     search_results: int = Field(6, ge=1)
     search_images: int = Field(6, ge=0)
@@ -1548,6 +1550,8 @@ class UserConfig(BaseModel):
     token_sha256: str = ""
     admin: bool = False
     prime: bool = False
+    # may read pages through the research browser (signed-in sessions); off by default, set in users.toml
+    research_browser: bool = False
     policy: UserPolicy = Field(default_factory=UserPolicy)
     # Per-user overrides of the global `[usage]` limits (issue 247, follow-up to #212). Left null
     # the server-wide value applies; a non-null value caps just this user, so an owner keeps the

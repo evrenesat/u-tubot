@@ -1,3 +1,15 @@
+## 2026-12-06 (UTB-1046: research browser reader on the official MCP SDK, fail closed, safety merged)
+
+- `web_reader.py` now uses the official MCP Python SDK (`mcp` 2.3, `streamable_http_client` + `ClientSession`) instead of the hand-written HTTP client. Thin wrapper kept: the global lock, the two-tool allowlist, `RESEARCH_MCP_TOKEN`, timeouts and outcomes. One session per read, ended when the read finishes.
+- Fail closed: a snapshot with no `Page URL:` line is `failed`, never the requested URL. An `isError` tool result is `failed`.
+- The snapshot cap (`[research] browser_snapshot_max_bytes`, 256 KiB) is enforced while the body is read, not after.
+- Safety merged from UTB-1032 into `read_page` (`web_reader.py`): owner-only gate (`users.toml` `research_browser`), URL pre-check and final-URL check (`unsafe`), foreign-host snapshot discarded and retried once, cross-domain result is `login_required`.
+- Registrable domain from `publicsuffix2` (bundled public suffix list, no network) instead of `TWO_LABEL_SUFFIXES`.
+- Dependencies added with uv: `mcp>=2.3`, `publicsuffix2`.
+- Tests: `tests/test_web_reader.py` (protocol against a fake server through the SDK transport) and `tests/test_web_reader_safety.py` (`read_page`).
+- UTB-1032 (PR 587) is merged into this branch and closed as superseded.
+- Live proof on svc (`utubot reader-check`) is still pending the I0 infrastructure gate.
+
 ## 2026-12-06 (UTB-1030 checkpoint B1: the research browser reader, MCP over HTTP client)
 
 - New `src/utubot/web_reader.py` (`WebReader`): Playwright MCP over Streamable HTTP. `initialize`, `notifications/initialized`, `Mcp-Session-Id` on later calls, JSON or SSE answers, one re-initialize when the session is gone, bearer token from the env var named in `[research] browser_token_env`. Only `browser_navigate(url)` and `browser_snapshot()` are sent.
