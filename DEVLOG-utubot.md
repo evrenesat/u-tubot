@@ -6,7 +6,7 @@
 - Voice: `[research] tts_voices` maps language to voice (default `en = Jasper`). A language with no voice gets `speech: none` and `speech_reason: "no voice for <Language>"`; the phone shows that and never reads it with its own voice. Foreign sentences are dropped before synthesis and logged.
 - Phone page: shows `speech_reason` in the player line and does not fall back to `speak()` for a no-voice answer.
 - Assumption: the KittenTTS service in the repo docs is English-only, so the default map has only `en`; other voices are for the owner to add when the service supports them.
-- Parity: the browser extension has no research feature, so the rule applies to the server only (`ai/CONTRACT.md`, "Phone research").
+- Parity: the phone page is the extension's side of `phone-research` (plan parity matrix, row 429). The `/v1/speech` `language` key is additive; the TV (`UtubotClient`) and phone (`UtubotApi.kt`) read `text` by name and ignore it.
 - Tests: `tests/test_research_language.py` (25): the owner's case with a Turkish transcript and English screen, the repair, mixed reply never published, the voice choice, a Turkish question, the decision order, the detector. Full backend suite 3236 passed, node 160 passed, ruff clean.
 
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, server episode list cache)
