@@ -63,6 +63,8 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.SectionFilterData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBrowseCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsEpisodes;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalogRows;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProgressConflictDialog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
@@ -1863,6 +1865,28 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         mActions.add(sync);
         loadFilmsCatalogs(section, appContext);
+        loadContinueEpisodes(section, appContext);
+    }
+
+    /** Fetches the episode lists the Continue watching row lacks, then draws the row again when one arrived */
+    private void loadContinueEpisodes(BrowseSection section, Context appContext) {
+        if (!UtubotSettings.instance(appContext).isConfigured()) {
+            return;
+        }
+
+        UtubotSettings settings = UtubotSettings.instance(appContext);
+        UtubotFilmsCatalog catalog = new UtubotFilmsCatalog(settings.getFilmsCatalogUrl());
+        Disposable fetch = UtubotRx.fromCallable(() -> UtubotFilmsEpisodes.refresh(new UtubotFilmsProgress(appContext),
+                titleId -> catalog.meta(UtubotStremioClient.TYPE_SERIES, titleId).episodes, System.currentTimeMillis()))
+                .subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(stored -> {
+                    if (stored > 0 && getView() != null && !mIsViewPaused && isFilmsSectionShown()) {
+                        showFilmsRows(section);
+                    }
+                }, error -> Log.e(TAG, "Continue episodes failed: %s", error.getMessage()));
+
+        mActions.add(fetch);
     }
 
     /** The search and mic buttons of the top bar: see {@link #startSearchFrom} */
