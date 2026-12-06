@@ -874,6 +874,12 @@ public class MainUIDataTest {
 
         assertEquals(0, getData().getSidebarHideAfterDays());
 
+        getData().setSidebarHideAfterDays(1);
+        ShadowLooper.shadowMainLooper().idle();
+        MainUIData.resetInstanceForTesting();
+
+        assertEquals(1, getData().getSidebarHideAfterDays());
+
         getData().setSidebarHideAfterDays(10);
 
         assertEquals(14, getData().getSidebarHideAfterDays());
