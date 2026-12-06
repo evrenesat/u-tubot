@@ -1,3 +1,11 @@
+## 2026-12-06 (UTB-1043: the player's controls scrim is dark and band-free, darker under HDR and Dolby Vision)
+
+- Cause (owner's TCL, 4K Dolby Vision episode, Android 14): the bottom gradient of the controls was a 3-stop `GradientDrawable` (transparent, 44% at 33%, opaque grey `#131313` at the bottom). Its steps show as bands, and the TV's HDR blending lifts the dark end to light grey. The buttons were fine.
+- Now: `ModernPlayerScrim` draws the same layout (base dim `modern_player_scrim_base`, gradient from 243 dp) as 17 dithered stops along a smoothstep ramp. HDR, HLG and Dolby Vision (ColorInfo transfer, MIME type, codecs) use a more opaque middle (`#B3`) that ends in black. SDR keeps the middle at `#70` and the scheme's dark end; OLED ends in black as before. The scheme's gradient colors are theme color attributes now (`modernPlayerScrimControls` is a color). `modern_player_scrim_controls*.xml` are removed.
+- Survey (library first): `GradientDrawable` has no dithering and only supports few stops in XML, so the scrim is drawn with `LinearGradient` (many stops) and `Paint.setDither(true)`; the ease is computed here. Media3 guidance on UI over HDR: the UI is drawn in SDR and the TV blends it, so an opaque dark layer is the safe choice.
+- Tests: `ModernPlayerScrimTest` (7): the ease, rendered 1920x1080 columns without a step above 2 levels and monotonic, the HDR gradient darker than SDR at the bottom and over a mid-grey frame, HDR detection by transfer, MIME and codec.
+- Not confirmed: the real DV look on the TCL. The coordinator checks it after release.
+
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, server episode list cache)
 
 - The server keeps the episode list of each series (`film_episodes`, `film_episode_lists`), read from the catalogue the TV uses, refreshed on series progress writes and daily. `GET /v1/films/episodes/{title_id}` answers the list with its age and error. Nothing on the TV changes yet; the list is the input of checkpoints 2 and 3.
