@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from utubot.page_outcome import BLOCKED, FAILED, LOGIN_REQUIRED, OK, Outcome, classify
+from utubot.page_outcome import BLOCKED, FAILED, LOGIN_REQUIRED, OK, Outcome, _parse, classify
 
 FIXTURES = Path(__file__).parent / "fixtures" / "page_outcome"
 ARTICLE_URL = "https://news.example.com/story/harbour-ferry"
@@ -146,3 +146,68 @@ def test_article_fixtures_never_login_required():
     article = _read("news_article_login_link.yaml")
     for url in (ARTICLE_URL, "https://news.example.com/world/story-2", "https://news.example.com/"):
         assert classify(url, url, 200, article).kind == OK
+
+
+def test_short_news_brief_with_header_log_in_and_searchbox_is_ok():
+    out = classify(ARTICLE_URL, ARTICLE_URL, 200, _read("short_news_brief_header_login.yaml"))
+    assert out.kind == OK
+
+
+def test_front_page_of_listitems_with_header_sign_in_is_ok():
+    out = classify(ARTICLE_URL, ARTICLE_URL, 200, _read("front_page_listitems_header_sign_in.yaml"))
+    assert out.kind == OK
+
+
+def test_stats_table_with_header_log_in_is_ok():
+    out = classify(ARTICLE_URL, ARTICLE_URL, 200, _read("stats_table_header_log_in.yaml"))
+    assert out.kind == OK
+
+
+def test_short_help_page_about_signing_in_is_login_required():
+    out = classify(ARTICLE_URL, ARTICLE_URL, 200, _read("help_page_sign_in.yaml"))
+    assert out.kind == LOGIN_REQUIRED
+    assert out.reason == "login_phrase"
+
+
+def test_a_matching_button_alone_does_not_set_the_phrase():
+    text = (
+        '- main:\n  - heading "Council approves ferry route" [level=1]\n  - button "Log in"\n'
+        "  - paragraph: The regional council approved a ferry route on Tuesday and construction starts next spring.\n"
+    )
+    tree = _parse(text)
+    assert tree.login_button and not tree.login_phrase
+    assert classify(ARTICLE_URL, ARTICLE_URL, 200, text).kind == OK
+
+
+def test_a_login_button_on_a_form_in_a_small_page_is_login_required():
+    text = (
+        '- main:\n  - heading "Welcome back" [level=1]\n  - textbox "Email"\n  - button "Log in"\n'
+        "  - paragraph: Enter your details to continue.\n"
+    )
+    out = classify(WALL_URL, WALL_URL, 200, text)
+    assert out.kind == LOGIN_REQUIRED
+    assert out.reason == "login_button_form"
+
+
+def test_a_searchbox_is_not_a_form_field():
+    text = (
+        '- main:\n  - heading "Welcome" [level=1]\n  - searchbox "Search"\n  - button "Log in"\n'
+        "  - paragraph: Find a story about the harbour and the council vote on the new ferry route.\n"
+    )
+    assert _parse(text).form_field is False
+    assert classify(ARTICLE_URL, ARTICLE_URL, 200, text).kind == OK
+
+
+def test_login_phrase_needs_word_boundaries():
+    text = "- main:\n  - paragraph: The catalog in the library lists every volume about the harbour and the ferry route.\n"
+    assert _parse(text).login_phrase is False
+    assert classify(ARTICLE_URL, ARTICLE_URL, 200, text).kind == OK
+
+
+def test_small_gate_uses_total_words_not_prose():
+    body = "\n".join(
+        f'  - listitem "Item {i} about the harbour and the council vote"' for i in range(40)
+    )
+    text = f'- main:\n{body}\n  - heading "Sign in to see more" [level=1]\n'
+    out = classify(ARTICLE_URL, ARTICLE_URL, 200, text)
+    assert out.kind == OK

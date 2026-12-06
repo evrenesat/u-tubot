@@ -233,7 +233,7 @@ class PageFetcher:
                 return _outcome(canonical, final_url, status, REFUSED, "refused")
             if status != 200:
                 return _outcome(canonical, final_url, status, FAILED, f"status {status}")
-            if is_login_path(final_url):
+            if is_login_path(final_url) and not is_login_path(canonical):
                 return _outcome(canonical, final_url, status, REFUSED, "login redirect")
             declared = resp.headers.get("content-length", "")
             if declared.isdigit() and int(declared) > rc.page_max_bytes:

@@ -23,7 +23,6 @@ BLOCKED = "blocked"
 FAILED = "failed"
 Kind = Literal["ok", "login_required", "blocked", "failed"]
 
-LOGIN_PROSE_MAX_WORDS = 80
 SMALL_PAGE_WORDS = 150
 MIN_TEXT_WORDS = 15
 STATUS_UNAUTHORIZED = 401
@@ -62,10 +61,10 @@ PASSWORD_NAME = re.compile(
     re.IGNORECASE,
 )
 LOGIN_PHRASE = re.compile(
-    r"log in|log into|log-in|login to|sign in|sign into|see more on|"
+    r"\b(?:log in|log into|log-in|login to|sign in|sign into|see more on|"
     r"anmelden|einloggen|melden sie sich an|connectez-vous|se connecter|inicia(?:r)? sesi[oó]n|"
     r"accedi|effettua l.accesso|fazer login|iniciar sess[aã]o|inloggen|aanmelden|"
-    r"giri[sş] yap|oturum a[cç]|войти|войдите|zaloguj|ログイン|登录|登入",
+    r"giri[sş] yap|oturum a[cç]|войти|войдите|zaloguj)\b|ログイン|登录|登入",
     re.IGNORECASE,
 )
 BLOCKED_PHRASE = re.compile(
@@ -80,7 +79,7 @@ LINE = re.compile(
 )
 WORD = re.compile(r"\w+")
 PROSE_ROLES = frozenset({"paragraph", "text", "heading", "strong", "emphasis", "blockquote"})
-FORM_ROLES = frozenset({"textbox", "combobox", "searchbox", "spinbutton"})
+FORM_ROLES = frozenset({"textbox", "combobox", "spinbutton"})
 BUTTON_ROLES = frozenset({"button"})
 
 
@@ -94,7 +93,6 @@ class Outcome:
 @dataclass(frozen=True)
 class _Tree:
     total_words: int
-    prose_words: int
     text: str
     password_field: bool
     form_field: bool
@@ -108,7 +106,6 @@ def _words(value: str) -> int:
 
 def _parse(text: str) -> _Tree:
     total = 0
-    prose = 0
     pieces: list[str] = []
     password = False
     form = False
@@ -127,20 +124,18 @@ def _parse(text: str) -> _Tree:
         if not shown:
             continue
         pieces.append(shown)
-        if role in PROSE_ROLES:
-            prose += count
         if role in FORM_ROLES:
             form = True
             if PASSWORD_NAME.search(name):
                 password = True
         if role in PROSE_ROLES or role in BUTTON_ROLES or role == "heading":
             if LOGIN_PHRASE.search(shown):
-                phrase = True
                 if role in BUTTON_ROLES:
                     login_button = True
+                else:
+                    phrase = True
     return _Tree(
         total_words=total,
-        prose_words=prose,
         text=" ".join(pieces).lower(),
         password_field=password,
         form_field=form,
@@ -161,7 +156,6 @@ def _is_login_url(url: str) -> bool:
 def classify(requested_url: str, final_url: str, status: int | None, text: str) -> Outcome:
     tree = _parse(text)
     small = tree.total_words < SMALL_PAGE_WORDS
-    little_prose = tree.prose_words < LOGIN_PROSE_MAX_WORDS
     final = final_url or requested_url
 
     if _is_login_url(final) and not _is_login_url(requested_url):
@@ -170,11 +164,11 @@ def classify(requested_url: str, final_url: str, status: int | None, text: str) 
         return Outcome(BLOCKED, f"status_{status}", CONFIDENCE_STATUS)
     if small and BLOCKED_PHRASE.search(tree.text):
         return Outcome(BLOCKED, "blocked_phrase", CONFIDENCE_BLOCKED)
-    if little_prose and tree.password_field:
+    if small and tree.password_field:
         return Outcome(LOGIN_REQUIRED, "password_form", CONFIDENCE_PASSWORD)
-    if little_prose and tree.form_field and tree.login_button:
+    if small and tree.form_field and tree.login_button:
         return Outcome(LOGIN_REQUIRED, "login_button_form", CONFIDENCE_FORM_BUTTON)
-    if little_prose and tree.login_phrase:
+    if small and tree.login_phrase:
         return Outcome(LOGIN_REQUIRED, "login_phrase", CONFIDENCE_PHRASE)
     if status == STATUS_UNAUTHORIZED:
         return Outcome(LOGIN_REQUIRED, "status_401", CONFIDENCE_STATUS)

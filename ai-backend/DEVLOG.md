@@ -1,3 +1,12 @@
+## 2026-12-06 (UTB-1047: review fixes on the page outcome, no false login walls)
+
+- `page_outcome.py`: the login rules (password, login button on a form, login phrase) apply to a page under 150 words in total (`small`), not to prose under 80 words. A header button "Log in" or "Sign in" on a list, a table or a short brief no longer makes the page login_required.
+- `FORM_ROLES` drops `searchbox`: a search box alone is not a login form.
+- A login button sets `login_button` only; the phrase flag is for headings, paragraphs and text. `LOGIN_PHRASE` has word boundaries on the Latin phrases ("catalog in" is not "log in").
+- `researchmode/fetch.py`: a final login path is refused only when the requested URL was not a login path too, as `classify` does. Test: a requested `/account/signin` that stays there is read.
+- Fixtures (synthetic): short news brief with a header "Log in" and a searchbox, front page of 40 listitems with a header "Sign in", stats table with a header "Log in"; the short help page about signing in stays login_required.
+- Tests: `tests/test_page_outcome.py` (+9), `tests/test_research_fetch.py` (+2, run with `--extra research`).
+
 ## 2026-12-06 (UTB-1021: review fixes on the spoilers, short spoilers and the fallback)
 
 - `spoiler_leaks`: a spoiler shorter than 5 words counts whole (1 to 2 words) or by its 3-word runs (3 to 4 words), so "Snape kills Dumbledore." repeated in spoken or a text block is caught. Longer spoilers keep the 5-word runs.
