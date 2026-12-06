@@ -565,7 +565,7 @@ class FilmProgress:
             dated = now_ms if current is None else max(now_ms, current["updated_ms"] + 1)
 
             if choice == FURTHEST:
-                winner = max(candidates, key=lambda side: side["position_ms"])
+                winner = max(candidates, key=_furthest_key)
                 self._write(conn, user, _from_side(winner, dated), removed=False)
             elif not newer:
                 side = mine if choice == MINE else theirs
@@ -752,9 +752,18 @@ def _incoming(item: Clean) -> Position:
     return Position(item.position_ms, item.duration_ms, item.updated_ms)
 
 
+def _furthest_key(side: dict[str, Any]) -> tuple[bool, int]:
+    """A finished title is further than any position (its mark is stored as position 1 of 1)."""
+    return (watched(side["position_ms"], side["duration_ms"], False), side["position_ms"])
+
+
+def _incoming_side(item: Clean) -> dict[str, Any]:
+    return {"position_ms": item.position_ms, "duration_ms": item.duration_ms}
+
+
 def _furthest(item: Clean, mine: Any, now: int) -> Clean:
     """The larger of the incoming item and the stored row, dated now, with the device of the winner."""
-    if item.position_ms > mine["position_ms"]:
+    if _furthest_key(_incoming_side(item)) > _furthest_key(mine):
         return replace(item, updated_ms=now)
 
     return Clean(

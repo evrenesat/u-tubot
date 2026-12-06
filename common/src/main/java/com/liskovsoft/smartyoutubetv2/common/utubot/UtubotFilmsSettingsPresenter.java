@@ -64,6 +64,8 @@ public class UtubotFilmsSettingsPresenter extends BasePresenter<Void> {
         categories.add(OptionCategory.singleSwitch(UiOptionItem.from(context.getString(R.string.utubot_films_clock),
                 context.getString(R.string.utubot_films_clock_desc),
                 option -> mSettings.setFilmClockEnabled(option.isSelected()), mSettings.isFilmClockEnabled())));
+        categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_films_progress_conflict),
+                progressConflictLabel(context), option -> showProgressConflict())));
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_films_few_streams),
                 context.getString(R.string.utubot_films_few_streams_value, mSettings.getFilmsFewStreams()),
                 option -> showFewStreams())));
@@ -77,6 +79,55 @@ public class UtubotFilmsSettingsPresenter extends BasePresenter<Void> {
 
     private String addonNote(Context context) {
         return mSettings.getFilmsAddonUrl().isEmpty() ? context.getString(R.string.utubot_token_unset) : context.getString(R.string.utubot_token_set);
+    }
+
+    private String progressConflictLabel(Context context) {
+        switch (mSettings.getFilmsProgressConflict()) {
+            case UtubotProgressConflicts.MODE_FURTHEST:
+                return context.getString(R.string.utubot_films_progress_conflict_furthest);
+            case UtubotProgressConflicts.MODE_NEWEST:
+                return context.getString(R.string.utubot_films_progress_conflict_newest);
+            default:
+                return context.getString(R.string.utubot_films_progress_conflict_ask);
+        }
+    }
+
+    /** The three modes: ask (the default), always the furthest, always the newest. The choice is kept on this TV and sent with the settings sync. */
+    private void showProgressConflict() {
+        Context context = getContext();
+        AppDialogPresenter dialog = AppDialogPresenter.instance(context);
+        List<OptionItem> options = new ArrayList<>();
+        String[] modes = {UtubotProgressConflicts.MODE_ASK, UtubotProgressConflicts.MODE_FURTHEST, UtubotProgressConflicts.MODE_NEWEST};
+        int[] labels = {R.string.utubot_films_progress_conflict_ask, R.string.utubot_films_progress_conflict_furthest,
+                R.string.utubot_films_progress_conflict_newest};
+
+        for (int i = 0; i < modes.length; i++) {
+            String mode = modes[i];
+            options.add(UiOptionItem.from(context.getString(labels[i]), option -> {
+                saveProgressConflict(mode);
+                dialog.closeDialog();
+                show();
+            }, mode.equals(mSettings.getFilmsProgressConflict())));
+        }
+
+        dialog.appendRadioCategory(context.getString(R.string.utubot_films_progress_conflict), options);
+        dialog.showDialog(context.getString(R.string.utubot_films_progress_conflict));
+    }
+
+    /** Keeps the rule on this TV and sends it to the server, which decides the conflicts; a failed send is shown and the TV keeps its choice */
+    void saveProgressConflict(String mode) {
+        Context context = getContext();
+        mSettings.setFilmsProgressConflict(mode);
+        RxHelper.disposeActions(mAction);
+        mAction = Single.fromCallable(() -> {
+            UtubotClient client = new UtubotClient(mSettings.getUrl(), mSettings.getToken()).quiet();
+
+            return client.setProgressConflictMode(mode);
+        })
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(kept -> {
+                }, error -> MessageHelpers.showLongMessage(context, error.getMessage()));
     }
 
     private void showFewStreams() {
