@@ -163,9 +163,13 @@ class FilmsLibrary:
         return done
 
     async def run(self) -> None:
-        """The daily loop: look for due libraries every ``refresh_check_s``."""
+        """The daily loop: look for due libraries and due episode lists every ``refresh_check_s``."""
         check_s = self.svc.cfg.films.stremio.refresh_check_s
 
         while True:
             await self.refresh_due()
+            try:
+                await self.svc.film_episodes.refresh_due()
+            except Exception:  # noqa: BLE001 - a failed episode pass must not stop the Stremio refresh
+                log.exception("episode list refresh pass failed")
             await asyncio.sleep(check_s)

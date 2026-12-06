@@ -1,3 +1,8 @@
+## 2026-12-06 (UTB-1005: watch progress checkpoint 1, server episode list cache)
+
+- The server keeps the episode list of each series (`film_episodes`, `film_episode_lists`), read from the catalogue the TV uses, refreshed on series progress writes and daily. `GET /v1/films/episodes/{title_id}` answers the list with its age and error. Nothing on the TV changes yet; the list is the input of checkpoints 2 and 3.
+- Tests: `ai-backend/tests/test_film_episodes.py` (18), `ai-backend/tests/test_stremio_library.py` (1). Contract: `ai/CONTRACT.md`, "Episode lists on the server"; docs: `docs/server.md`, "Episode lists of a series".
+
 ## 2026-12-06 (UTB-1016: skip-next to an episode shows its name)
 
 - Cause: `VideoLoaderController.loadEpisode` (skip previous and skip next in the player) built the neighbour episode's `UtubotFilmPlay` without `setCatalogue`, so the title fell back to the stream's file name and showed "Stargate SG-1 · S02E17" with no name. The details path already set the name.

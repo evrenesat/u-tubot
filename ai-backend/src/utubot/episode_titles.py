@@ -23,7 +23,7 @@ MAX_NAME_CHARS = 200
 META_LIMIT_BYTES = 4 * 1024 * 1024
 
 
-def _clean(text: Any) -> str:
+def clean_name(text: Any) -> str:
     if not isinstance(text, str):
         return ""
     return " ".join(text.split())[:MAX_NAME_CHARS]
@@ -36,7 +36,7 @@ def episode_name(meta: dict[str, Any], season: int, episode: int) -> str:
         if not isinstance(video, dict):
             continue
         if video.get("season") == season and video.get("episode", video.get("number")) == episode:
-            name = _clean(video.get("name")) or _clean(video.get("title"))
+            name = clean_name(video.get("name")) or clean_name(video.get("title"))
             if name:
                 return name
     return ""
@@ -69,7 +69,7 @@ class EpisodeTitles:
         return row["name"] if row else ""
 
     def remember(self, title_id: str, season: int, episode: int, name: str) -> str:
-        name = _clean(name)
+        name = clean_name(name)
         if not name:
             return ""
         self.db.execute(
