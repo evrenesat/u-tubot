@@ -2,7 +2,7 @@
 
 - The presenter's sidebar clock is one `LongSupplier` (`setSidebarClockForTest`, default `System::currentTimeMillis`), so the 2 s focus and 30 s start dwells, and the recent-use window, are tested through `BrowsePresenter`, not only through `UtubotSidebarDwell`.
 - A section selected by itself at start counts after 30 s (`mStartSectionId`), not after the 2 s focus dwell.
-- Tests fixed to fail without the fix: `pinnedIdsDoNotTakeARecentSlot` uses distinct times; `pinnedSectionsUsedMomentsAgoDoNotPushOutTheRecentOnes` (Settings and Search used moments ago); `aSingleFocusReportOnMoreLeavesTheRailAsItWas`; `leavingTheExpandedRailThroughTheRailPathCollapsesIt`.
+- New or repaired tests (not yet run against the old presenter): `pinnedIdsDoNotTakeARecentSlot` uses distinct times; `pinnedSectionsUsedMomentsAgoDoNotPushOutTheRecentOnes` (Settings and Search used moments ago); `aSingleFocusReportOnMoreLeavesTheRailAsItWas`; `leavingTheExpandedRailThroughTheRailPathCollapsesIt`.
 - Docs: `ai/CONTRACT.md` names both TV skins and the in-place rail update; `ai/APP_INTEGRATION.md` no longer lists `SidebarService.java` (unchanged by this PR).
 
 ## 2026-12-05 (TV: hide unused sidebar sections behind a More item, UTB-859)
