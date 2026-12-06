@@ -52,7 +52,6 @@ public class AppDataSourceManager {
     public List<SettingsItem> getSettingItems(Context context) {
         List<SettingsItem> settingItems = new ArrayList<>();
 
-        startSettingsIndex(context);
         settingItems.add(new SettingsItem(
                 context.getString(R.string.utubot_settings_search), () -> showSettingsSearch(context), R.drawable.settings_search));
         settingItems.add(new SettingsItem(
@@ -104,7 +103,7 @@ public class AppDataSourceManager {
         SettingsSearchPresenter.show(context, sSettingsIndex);
     }
 
-    private static synchronized void startSettingsIndex(Context context) {
+    public static synchronized void startSettingsIndex(Context context) {
         if (sSettingsIndexStarted) {
             return;
         }
