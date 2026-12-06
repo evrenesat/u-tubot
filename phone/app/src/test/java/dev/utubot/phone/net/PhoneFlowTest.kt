@@ -39,8 +39,10 @@ private class ScriptedServer : Dispatcher() {
     /** The last scripted response of a route repeats, so a poll that comes later than the script expected still gets an answer. */
     override fun dispatch(request: RecordedRequest): MockResponse {
         val route = routeOf(request)
-        synchronized(seen) { seen += route }
-        if (route == "GET /v1/me/screen") screenQueries += (request.requestUrl?.query.orEmpty())
+        synchronized(seen) {
+            seen += route
+            if (route == "GET /v1/me/screen") screenQueries += request.requestUrl?.query.orEmpty()
+        }
         val response = synchronized(scripts) {
             val queue = scripts[route] ?: return NO_ROUTE
             if (queue.size > 1) queue.removeFirst() else queue.firstOrNull()
@@ -73,6 +75,14 @@ class PhoneFlowTest {
         val deadline = System.currentTimeMillis() + 10_000
         while (!done(model.ui.value)) {
             check(System.currentTimeMillis() < deadline) { "timed out waiting for $what: ${model.ui.value}" }
+            Thread.sleep(20)
+        }
+    }
+
+    private fun awaitQueried(what: String, done: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!synchronized(script.seen) { done() }) {
+            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
             Thread.sleep(20)
         }
     }
@@ -116,6 +126,7 @@ class PhoneFlowTest {
             assertEquals("**Film**", done.answer)
             awaitUi(model, "the ask frame") { it.askFrames["a1"] != null }
             assertEquals(listOf<Byte>(7), model.ui.value.askFrames["a1"]!!.toList())
+            awaitQueried("a screen poll that sends the revision it has") { script.screenQueries.any { it.contains("have=") } }
             model.pause()
         } finally {
             scope.cancel()
@@ -126,6 +137,6 @@ class PhoneFlowTest {
         assertTrue(script.seen.contains("GET /v1/me/screen/frame"))
         assertTrue(script.seen.contains("GET /v1/me/screen/frame?device=tv"))
         assertTrue(script.seen.contains("POST /v1/me/screen/ask"))
-        assertTrue(script.screenQueries.any { it.contains("have=") })
+        assertTrue(synchronized(script.seen) { script.screenQueries.any { it.contains("have=") } })
     }
 }
