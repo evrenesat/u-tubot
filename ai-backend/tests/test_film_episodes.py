@@ -1,0 +1,328 @@
+"""The server's episode list cache: one list per series from the catalogue, refreshed on writes and daily (`film_episodes.py`)."""
+
+from __future__ import annotations
+
+import httpx
+
+from tests.conftest import anon_client
+from tests.test_films import public
+from utubot.config import FilmsConfig
+from utubot.db import Database
+from utubot.film_episodes import FilmEpisodes
+
+TITLE = "tt9000001"
+OTHER = "tt9000002"
+META_PATH = f"/meta/series/{TITLE}.json"
+DAY_S = 24 * 3600.0
+HOUR_S = 3600.0
+T0 = 1_800_000_000.0
+VIDEOS = [
+    {
+        "id": f"{TITLE}:1:1",
+        "season": 1,
+        "episode": 1,
+        "name": "Synthetic Pilot",
+        "released": "2001-01-01T00:00:00.000Z",
+    },
+    {"id": f"{TITLE}:1:2", "season": 1, "episode": 2, "name": "Second Invented Step"},
+    {"id": f"{TITLE}:0:1", "season": 0, "episode": 1, "name": "Invented Special"},
+    {"id": f"{TITLE}:2:1", "season": 2, "episode": 1, "title": "Season Two Opener"},
+]
+
+
+class Meta:
+    def __init__(self, status=200, videos=VIDEOS, body=None):
+        self.status = status
+        self.videos = videos
+        self.body = body
+        self.requests: list[str] = []
+
+    def transport(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request.url.path)
+            if self.status != 200:
+                return httpx.Response(self.status)
+            if self.body is not None:
+                return httpx.Response(200, content=self.body)
+            return httpx.Response(200, json={"meta": {"id": TITLE, "videos": self.videos}})
+
+        return httpx.MockTransport(handler)
+
+
+class Clock:
+    def __init__(self, now=T0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+def cache(meta: Meta | None, db: Database | None = None, clock: Clock | None = None):
+    database = db or Database(":memory:")
+    clock = clock or Clock()
+    cfg = FilmsConfig(meta_url="http://meta.test", timeout_s=5.0)
+    transport = meta.transport() if meta else None
+    return FilmEpisodes(database, cfg, transport, public, clock), database, clock
+
+
+def watch(db, title_id: str) -> None:
+    db.execute(
+        "INSERT INTO film_progress(user,id,title_id,type,name,season,episode,position_ms,duration_ms,updated_ms,device,removed,seq)"
+        " VALUES('u',?,?,'series','Synthetic',1,1,10,100,1,'tv',0,1)",
+        [f"{title_id}:1:1", title_id],
+    )
+
+
+def names(found):
+    return [(e["season"], e["episode"], e["name"]) for e in found["episodes"]]
+
+
+async def test_the_list_is_stored_from_the_meta_answer():
+    meta = Meta()
+    found, _, _ = cache(meta)
+
+    assert await found.refresh(TITLE) is True
+
+    got = found.list_of(TITLE)
+    assert got["fetched_ms"] == int(T0 * 1000) and got["ok_ms"] == int(T0 * 1000)
+    assert got["episode_count"] == 3 and got["error"] == ""
+    assert names(got) == [
+        (1, 1, "Synthetic Pilot"),
+        (1, 2, "Second Invented Step"),
+        (2, 1, "Season Two Opener"),
+    ]
+    assert got["episodes"][0]["released_ms"] == 978307200000
+    assert got["episodes"][1]["released_ms"] is None
+    assert got["episodes"][2]["released_ms"] is None
+    assert meta.requests == [META_PATH]
+
+
+async def test_a_series_without_a_row_has_no_list_until_fetched():
+    found, _, _ = cache(None)
+
+    assert found.list_of(TITLE) is None
+
+
+async def test_a_failed_fetch_keeps_the_old_list_and_records_the_attempt_and_error():
+    found, _, clock = cache(Meta())
+    await found.refresh(TITLE)
+    before = found.list_of(TITLE)
+
+    found.transport = Meta(status=503).transport()
+    clock.now = T0 + 2 * HOUR_S
+    assert await found.refresh(TITLE) is False
+
+    got = found.list_of(TITLE)
+    assert names(got) == names(before)
+    assert got["ok_ms"] == before["ok_ms"]
+    assert got["fetched_ms"] == int((T0 + 2 * HOUR_S) * 1000)
+    assert got["error"] == "The meta service answered HTTP 503."
+
+
+async def test_an_answer_without_episodes_or_not_json_never_replaces_a_good_list():
+    found, _, clock = cache(Meta())
+    await found.refresh(TITLE)
+    before = names(found.list_of(TITLE))
+
+    found.transport = Meta(videos=[{"season": 0, "episode": 1, "name": "Only special"}]).transport()
+    clock.now = T0 + 2 * HOUR_S
+    assert await found.refresh(TITLE) is False
+    assert names(found.list_of(TITLE)) == before
+
+    found.transport = Meta(body=b"not json").transport()
+    clock.now = T0 + 4 * HOUR_S
+    assert await found.refresh(TITLE) is False
+    assert names(found.list_of(TITLE)) == before
+    assert found.list_of(TITLE)["error"]
+
+
+async def test_a_failed_first_fetch_stores_the_error_and_no_episodes():
+    found, _, _ = cache(Meta(status=404))
+
+    assert await found.refresh(TITLE) is False
+    got = found.list_of(TITLE)
+    assert got["episode_count"] == 0 and got["ok_ms"] is None and got["error"]
+    assert got["episodes"] == []
+
+
+async def test_a_good_list_is_refreshed_after_a_day_and_not_before():
+    meta = Meta()
+    found, db, clock = cache(meta)
+    watch(db, TITLE)
+    await found.refresh(TITLE)
+
+    clock.now = T0 + DAY_S - 60
+    assert found.due(TITLE) is False
+    assert await found.refresh_due() == 0
+    assert meta.requests == [META_PATH]
+
+    clock.now = T0 + DAY_S + 60
+    assert found.due(TITLE) is True
+    assert await found.refresh_due() == 1
+    assert meta.requests == [META_PATH, META_PATH]
+
+
+async def test_a_failed_list_is_asked_again_after_the_retry_wait():
+    meta = Meta(status=500)
+    found, _, clock = cache(meta)
+    await found.refresh(TITLE)
+
+    clock.now = T0 + HOUR_S - 60
+    assert found.due(TITLE) is False
+    clock.now = T0 + HOUR_S + 60
+    assert found.due(TITLE) is True
+    assert await found.refresh(TITLE) is False
+    assert len(meta.requests) == 2
+
+
+async def test_the_daily_pass_covers_series_with_live_progress_or_a_watched_episode_only():
+    meta = Meta()
+    found, db, _ = cache(meta)
+    watch(db, TITLE)
+    db.execute(
+        "INSERT INTO film_states(user,title_id,video_id,state,value,changed_ms,origin,seq)"
+        " VALUES('u',?,?,'watched',1,1,'tv',1)",
+        [OTHER, f"{OTHER}:1:1"],
+    )
+    db.execute(
+        "INSERT INTO film_progress(user,id,title_id,type,name,position_ms,duration_ms,updated_ms,device,removed,seq)"
+        " VALUES('u','tt9000003','tt9000003','movie','Film',10,100,1,'tv',0,2)"
+    )
+    db.execute(
+        "INSERT INTO film_progress(user,id,title_id,type,name,season,episode,position_ms,duration_ms,updated_ms,device,removed,seq)"
+        " VALUES('u','tt9000004:1:1','tt9000004','series','Gone',1,1,10,100,1,'tv',1,3)"
+    )
+
+    assert await found.refresh_due() == 2
+    assert sorted(meta.requests) == sorted([META_PATH, f"/meta/series/{OTHER}.json"])
+
+
+async def test_a_series_row_write_starts_a_fetch_in_the_background(env):
+    meta = Meta()
+    env.svc.film_episodes = FilmEpisodes(
+        env.svc.db, FilmsConfig(meta_url="http://meta.test"), meta.transport(), public, Clock()
+    )
+    episode = {
+        "id": f"{TITLE}:1:1",
+        "title_id": TITLE,
+        "type": "series",
+        "name": "Synthetic",
+        "season": 1,
+        "episode": 1,
+        "position_ms": 60_000,
+        "duration_ms": 1_800_000,
+        "updated_ms": 1_800_000_000_000,
+        "device": "tv-a",
+    }
+
+    put = await env.client.put("/v1/films/progress", json={"items": [episode]})
+    assert put.status_code == 200, put.text
+    await env.svc.film_episodes.drain()
+
+    assert meta.requests == [META_PATH]
+    assert env.svc.film_episodes.list_of(TITLE)["episode_count"] == 3
+
+
+async def test_a_movie_write_starts_no_fetch(env):
+    meta = Meta()
+    env.svc.film_episodes = FilmEpisodes(
+        env.svc.db, FilmsConfig(meta_url="http://meta.test"), meta.transport(), public, Clock()
+    )
+    film = {
+        "id": "tt9000005",
+        "title_id": "tt9000005",
+        "type": "movie",
+        "name": "Synthetic Film",
+        "position_ms": 60_000,
+        "duration_ms": 6_000_000,
+        "updated_ms": 1_800_000_000_000,
+        "device": "tv-a",
+    }
+
+    await env.client.put("/v1/films/progress", json={"items": [film]})
+    await env.svc.film_episodes.drain()
+
+    assert meta.requests == []
+
+
+async def test_the_route_fetches_a_missing_list_once_and_then_answers_from_the_cache(env):
+    meta = Meta()
+    env.svc.film_episodes = FilmEpisodes(
+        env.svc.db, FilmsConfig(meta_url="http://meta.test"), meta.transport(), public, Clock()
+    )
+
+    got = await env.client.get(f"/v1/films/episodes/{TITLE}")
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert body["title_id"] == TITLE and body["episode_count"] == 3
+    assert body["fetched_ms"] and body["ok_ms"] and body["error"] == ""
+    assert (1, 1, "Synthetic Pilot") in names(body)
+
+    again = await env.client.get(f"/v1/films/episodes/{TITLE}")
+    assert again.status_code == 200
+    assert meta.requests == [META_PATH]
+
+
+async def test_the_route_answers_a_failed_first_fetch_with_the_error(env):
+    env.svc.film_episodes = FilmEpisodes(
+        env.svc.db,
+        FilmsConfig(meta_url="http://meta.test"),
+        Meta(status=503).transport(),
+        public,
+        Clock(),
+    )
+
+    got = await env.client.get(f"/v1/films/episodes/{TITLE}")
+    assert got.status_code == 200
+    assert got.json()["episodes"] == [] and got.json()["error"]
+
+
+async def test_the_route_refuses_a_bad_id(env):
+    bad = await env.client.get("/v1/films/episodes/not-an-id")
+    assert bad.status_code == 400
+
+
+async def test_the_route_needs_a_signed_in_user(env):
+    denied = await anon_client(env).get(f"/v1/films/episodes/{TITLE}")
+    assert denied.status_code == 401
+
+
+def test_the_migration_adds_the_tables_to_an_old_database_and_keeps_its_rows(tmp_path):
+    path = tmp_path / "old.db"
+    first = Database(path)
+    first.execute(
+        "INSERT INTO film_progress(user,id,title_id,type,name,position_ms,duration_ms,updated_ms,device,removed,seq)"
+        " VALUES('u','tt9000006','tt9000006','movie','Synthetic',1,2,3,'tv',0,1)"
+    )
+    first.execute("DROP TABLE film_episodes")
+    first.execute("DROP TABLE film_episode_lists")
+    first.close()
+
+    database = Database(path)
+    tables = {
+        row["name"] for row in database.all("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    assert {"film_episodes", "film_episode_lists"} <= tables
+    assert database.one("SELECT COUNT(*) AS n FROM film_episodes")["n"] == 0
+    assert database.one("SELECT id FROM film_progress")["id"] == "tt9000006"
+    database.close()
+
+    reopened = Database(path)
+    assert reopened.one("SELECT COUNT(*) AS n FROM film_episode_lists")["n"] == 0
+    reopened.close()
+
+
+async def test_specials_are_left_out_of_the_list():
+    found, _, _ = cache(Meta(videos=[{"season": 0, "episode": 1, "name": "Invented Special"}]))
+
+    assert await found.refresh(TITLE) is False
+    assert found.list_of(TITLE)["episode_count"] == 0
+
+
+def test_the_tables_hold_the_list_per_title_and_per_season_and_episode():
+    database = Database(":memory:")
+    columns = {row["name"] for row in database.all("PRAGMA table_info(film_episodes)")}
+    assert {"title_id", "season", "episode", "name", "released_ms"} <= columns
+    lists = {row["name"] for row in database.all("PRAGMA table_info(film_episode_lists)")}
+    assert {"title_id", "fetched_ms", "ok_ms", "episode_count", "error"} <= lists
+    database.close()

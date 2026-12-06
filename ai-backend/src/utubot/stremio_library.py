@@ -163,9 +163,10 @@ class FilmsLibrary:
         return done
 
     async def run(self) -> None:
-        """The daily loop: look for due libraries every ``refresh_check_s``."""
+        """The daily loop: look for due libraries and due episode lists every ``refresh_check_s``."""
         check_s = self.svc.cfg.films.stremio.refresh_check_s
 
         while True:
             await self.refresh_due()
+            await self.svc.film_episodes.refresh_due()
             await asyncio.sleep(check_s)
