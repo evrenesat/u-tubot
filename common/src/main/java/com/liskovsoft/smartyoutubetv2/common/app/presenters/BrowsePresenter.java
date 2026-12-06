@@ -665,8 +665,6 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                     getView().removeSection(section); // hidden now
                 }
             }
-            getView().removeSection(createMoreSection(false));
-            getView().removeSection(createMoreSection(true));
         }
 
         for (BrowseSection section : entries) {
@@ -677,6 +675,13 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         }
 
         if (!full) {
+            // The replacement is in before the stale More or Less goes: the rail keeps the focused item (UTB-859)
+            int shownExpansionId = hidden.isEmpty() ? -1 : (mSidebarExpansion.isExpanded() ? UtubotSidebarUsage.LESS_ID : UtubotSidebarUsage.MORE_ID);
+            for (int expansionId : new int[] {UtubotSidebarUsage.MORE_ID, UtubotSidebarUsage.LESS_ID}) {
+                if (expansionId != shownExpansionId) {
+                    getView().removeSection(createMoreSection(expansionId == UtubotSidebarUsage.LESS_ID));
+                }
+            }
             return; // the open section stays selected: the rail is updated under it (UTB-859)
         }
 
