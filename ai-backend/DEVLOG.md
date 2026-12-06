@@ -1,3 +1,10 @@
+## 2026-12-05 (UTB-937: PR 551 review round 4, fixed in place: pulled set and rollback by playable id)
+
+- Fix (blocking review 4 of 551, finding 1): the rollback covered every episode of a pulled series, so a failed put could mark an unsent TV episode (40 min) as synced; Stremio's later 12 min move then overwrote it in `ask` and `furthest`. `reconcile` now keys the pulled set and the rollback by playable id (film or episode), not by title.
+- Fix (finding 2): a furthest conflict that Stremio wins is stamped with the current time, so the check "stored `updated_ms` equals Stremio's" missed it and the base kept the old copy. A row now counts as pulled when its `seq` changed and it holds Stremio's position (`_pull_progress`). Without it, the failed put pushed 20 min back over a rewind to 12 min.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestPulledPlayableAfterAFailedPut` (episode 1 at 40 min, episode 2 pulled, failed put, Stremio moves episode 1 to 12 min: ask parks it and keeps 40, furthest keeps 40) and `TestFurthestWonPullInAFailedPut` (furthest stores 20, failed put of the same film, a rewind to 12 min is kept and nothing pushes 20). The three tests fail on the code before this fix.
+- Not verified against a live Stremio account.
+
 ## 2026-12-05 (UTB-924: a failed put rolls back only its own titles; a pulled title gets the fetched base)
 
 - Fix (blocking review 3 of 551): a failed put restored the whole saved base, so a title only pulled (Stremio at 20 min, the server row pulled to match) went back to 5 min. The next Stremio move then parked a false conflict in `ask` and undid a rewind in `furthest`. `StremioStateSync.sync` now passes `restore` only the titles the failed put carried; a title the pull also stored gets Stremio's fetched copy and the pulled server row as its base.
