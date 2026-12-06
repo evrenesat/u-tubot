@@ -2083,14 +2083,14 @@ def create_app(
             language = form.get("language")
         finally:
             await form.close()
-        text = await svc.speech.transcribe(
+        text, heard = await svc.speech.transcribe_detected(
             audio,
             alias=user.policy.speech_alias,
             filename=upload.filename or "recording",
             content_type=upload.content_type or "application/octet-stream",
             language=language if isinstance(language, str) else None,
         )
-        return {"text": text}
+        return {"text": text, "language": heard}
 
     @app.get("/v1/speech/backends")
     async def speech_backends(user: UserConfig = Depends(current_user)):

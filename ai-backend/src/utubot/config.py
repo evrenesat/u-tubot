@@ -736,11 +736,16 @@ class ResearchConfig(BaseModel):
     # earlier questions of a follow-up's thread given to the writer: how many answers back, and the characters
     followup_depth: int = Field(4, ge=1)
     followup_context_chars: int = Field(3000, ge=200)
-    # the spoken answer is made here, by an OpenAI-compatible text-to-speech service (English only, answers 429 when busy);
+    # the language of an answer: the languages the server writes in and detects (`research_lang.py`), the default when
+    # the question is too short to tell, and the voice of each language (a language without one gets no spoken answer)
+    answer_languages: list[str] = Field(default_factory=lambda: ["en", "tr", "de", "fr", "es", "it", "pt", "nl"])
+    answer_default_lang: str = Field("en", min_length=2)
+    # the spoken answer is made here, by an OpenAI-compatible text-to-speech service (answers 429 when busy);
     # off until `tts_enabled` and `tts_url` are set, and the page then uses the phone's own voice
     tts_url: str = ""
     tts_model: str = "kitten-tts-nano-0.8-int8"
     tts_voice: str = "Jasper"
+    tts_voices: dict[str, str] = Field(default_factory=lambda: {"en": "Jasper"})
     tts_key_file: str = ""
     tts_speed: float = Field(1.0, gt=0)
     tts_timeout_s: float = Field(30.0, gt=0)

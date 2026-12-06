@@ -24,7 +24,7 @@ async def test_a_recording_becomes_text_through_the_alias(env):
     )
 
     assert r.status_code == 200, r.text
-    assert r.json() == {"text": env.llm.audio_text}
+    assert r.json() == {"text": env.llm.audio_text, "language": "en"}
     assert env.llm.audio_calls[-1]["model"] == "stt"
 
 

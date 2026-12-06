@@ -61,6 +61,9 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
         parent = _id_field(body, "parent_id")
         session = _id_field(body, "session_id")
         snapshot_of = _id_field(body, "snapshot_of")
+        asked = body.get("question_language")
+        if asked is not None and not isinstance(asked, str):
+            raise HTTPException(400, "question_language must be a language code")
         offset = body.get("utc_offset_min", 0)
         if isinstance(offset, bool) or not isinstance(offset, int):
             raise HTTPException(400, "utc_offset_min must be a whole number of minutes")
@@ -76,6 +79,7 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
                 onset_ago_ms=onset_ago_ms(body.get("onset_ago_ms")),
                 onset_source=onset_source(body.get("onset_source")),
                 snapshot_of=snapshot_of,
+                asked_language=asked,
             )
         except ResearchRefused as exc:
             raise HTTPException(exc.status, exc.message) from None
