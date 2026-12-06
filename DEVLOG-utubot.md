@@ -8,7 +8,7 @@
 ## 2026-12-06 (UTB-944: in place fix of PR 559, review round 5, tap while the page plays with a pause held)
 
 - `stopAndPrompt` refuses at once when a pause is held (`paused || isPaused()`), so a tap that reaches Speaking before the pause is set no longer waits for the page and drops its message; the page is still stopped once.
-- Tests: `ServiceIdleTest` covers a held page pause with a page playing (one page stop, one message, then Shutdown) and a delivered tap that a held pause keeps up until it ends; the duplicate `VoiceIdleTest` case is removed.
+- Tests: `ServiceIdleTest` covers a held page pause with a page playing (one page stop, one message, then Shutdown) and a delivered tap that does not settle while a pause is held (Shutdown when the pause ends); the duplicate `VoiceIdleTest` case is removed.
 - Contract: the silent retry text is set once per release (no countdown); a pause during a tap's 1.5 s wait drops it and, with the wake word off, shuts the service down with no message.
 - Not run on a device; the Robolectric service test is not added (no Robolectric in the phone module).
 
