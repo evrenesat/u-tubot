@@ -111,6 +111,14 @@ public final class UtubotFilmCaptions {
     }
 
     /**
+     * The cues of the film read so far, as the screen state's lines (the start in seconds); empty when the film has no reader
+     */
+    public static List<UtubotScreenState.Line> subtitleLines(String filmVideoId) {
+        Session session = SESSIONS.get(filmVideoId);
+        return session != null ? session.lines() : Collections.<UtubotScreenState.Line>emptyList();
+    }
+
+    /**
      * The film stopped: drop its track so the next play reads it fresh.
      */
     public static void onFilmStopped(String filmVideoId) {
@@ -212,21 +220,36 @@ public final class UtubotFilmCaptions {
         public void onCues(List<Cue> newCues) {
             long position = positionProvider != null ? positionProvider.getAsLong() : positionMs.get();
 
-            for (Cue cue : newCues) {
-                String text = cue.text == null ? "" : cue.text.toString().trim();
-                if (text.isEmpty()) {
-                    continue;
-                }
+            synchronized (entries) {
+                for (Cue cue : newCues) {
+                    String text = cue.text == null ? "" : cue.text.toString().trim();
+                    if (text.isEmpty()) {
+                        continue;
+                    }
 
-                long start = position == C.TIME_UNSET ? 0 : position;
-                if (hasStart(start)) {
-                    continue;
-                }
+                    long start = position == C.TIME_UNSET ? 0 : position;
+                    if (hasStart(start)) {
+                        continue;
+                    }
 
-                entries.add(new CueEntry(cue, start));
+                    entries.add(new CueEntry(cue, start));
+                }
             }
 
             uploadIfNeeded();
+        }
+
+        /** The cues read so far as lines: each start is the batch position in seconds; copied under the lock */
+        List<UtubotScreenState.Line> lines() {
+            List<UtubotScreenState.Line> lines = new ArrayList<>();
+
+            synchronized (entries) {
+                for (CueEntry entry : entries) {
+                    lines.add(new UtubotScreenState.Line(Math.max(0, entry.startMs) / 1000.0, entry.cue.text == null ? "" : entry.cue.text.toString()));
+                }
+            }
+
+            return lines;
         }
 
         private boolean hasStart(long start) {
