@@ -25,6 +25,10 @@ from utubot.researchmode.fetch import PageFetcher, is_login_path
 from utubot.researchmode.probe import probe
 from utubot.researchmode.store import ResearchStore
 
+NEEDS_RESEARCH_EXTRA = pytest.mark.skipif(
+    not extract.INSTALLED, reason="trafilatura (the research extra) is required"
+)
+
 STORY = "https://news.example/story"
 WIKI = "https://wiki.example/bridge"
 
@@ -36,6 +40,7 @@ async def private_resolver(host: str, port: int) -> list[str]:
 # --- reading, extraction and the page cache -------------------------------------------------------
 
 
+@NEEDS_RESEARCH_EXTRA
 async def test_a_page_is_read_extracted_and_cached():
     world = World()
     world.add_page("news.example/story", article_html())
@@ -63,6 +68,7 @@ async def test_a_page_is_read_extracted_and_cached():
     assert world.count("news.example/story") == 1  # the cache answered, no second request
 
 
+@NEEDS_RESEARCH_EXTRA
 async def test_the_text_is_cut_at_page_store_chars():
     world = World()
     world.add_page("news.example/story", article_html(paragraphs=200))
@@ -160,6 +166,7 @@ async def test_a_non_web_url_fails_and_is_not_cached():
 # --- robots.txt ----------------------------------------------------------------------------------
 
 
+@NEEDS_RESEARCH_EXTRA
 async def test_robots_is_honoured_per_path():
     world = World()
     world.robots["blocked.example"] = "User-agent: *\nDisallow: /private\n"
@@ -174,6 +181,7 @@ async def test_robots_is_honoured_per_path():
     assert world.count("blocked.example/robots.txt") == 1  # fetched once for the host
 
 
+@NEEDS_RESEARCH_EXTRA
 async def test_robots_is_cached_for_its_ttl():
     world = World()
     world.robots["news.example"] = "User-agent: *\nDisallow:\n"
@@ -192,6 +200,7 @@ async def test_robots_is_cached_for_its_ttl():
     assert world.count("news.example/robots.txt") == 2  # the cache expired
 
 
+@NEEDS_RESEARCH_EXTRA
 async def test_an_unreadable_robots_leaves_the_host_allowed():
     world = World()
     world.robots["news.example"] = None  # a 404: the robots.txt cannot be read
@@ -214,6 +223,7 @@ async def test_a_refusal_status_is_refused(status):
     assert outcome.status == status
 
 
+@NEEDS_RESEARCH_EXTRA
 async def test_a_page_under_min_text_chars_is_refused():
     world = World()
     world.add_page("news.example/story", "<html><body><p>Too short.</p></body></html>")
@@ -251,6 +261,7 @@ def test_the_login_path_rule():
 # --- the fail cache ------------------------------------------------------------------------------
 
 
+@NEEDS_RESEARCH_EXTRA
 async def test_a_refused_page_is_cached_for_the_fail_ttl():
     world = World()
     world.add_page("news.example/story", b"", status=401)
@@ -268,6 +279,7 @@ async def test_a_refused_page_is_cached_for_the_fail_ttl():
     assert world.count("news.example/story") == 2
 
 
+@NEEDS_RESEARCH_EXTRA
 async def test_a_read_page_is_cached_for_its_ttl():
     world = World()
     world.add_page("news.example/story", article_html())
@@ -292,6 +304,7 @@ async def test_a_denied_host_is_skipped_without_a_request():
     assert world.requests == []
 
 
+@NEEDS_RESEARCH_EXTRA
 async def test_the_allow_list_excludes_other_hosts():
     world = World()
     world.add_page("wiki.example/bridge", article_html())
@@ -307,6 +320,7 @@ async def test_the_allow_list_excludes_other_hosts():
 # --- pacing with the fake clock ------------------------------------------------------------------
 
 
+@NEEDS_RESEARCH_EXTRA
 async def test_one_request_per_host_and_the_min_interval():
     world = World()
     world.add_page("news.example/a", article_html())
@@ -329,6 +343,7 @@ async def test_one_request_per_host_and_the_min_interval():
 # --- the optional extra --------------------------------------------------------------------------
 
 
+@NEEDS_RESEARCH_EXTRA
 async def test_without_trafilatura_the_page_reports_not_installed_and_is_not_cached(monkeypatch):
     world = World()
     world.add_page("news.example/story", article_html())
@@ -355,6 +370,7 @@ async def test_the_guard_refuses_a_fetcher_built_without_its_own_fakes():
 # --- the owner command ----------------------------------------------------------------------------
 
 
+@NEEDS_RESEARCH_EXTRA
 async def test_the_probe_prints_hosts_sizes_times_and_cache_state_and_never_page_text():
     world = World()
     world.add_page("news.example/story", article_html())

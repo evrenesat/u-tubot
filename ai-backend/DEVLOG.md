@@ -30,6 +30,12 @@
   fails the test. No model calls; the package is unused until checkpoint 3 (rollback: the switch off,
   or reverting the PR). Owner step, still to do on the owner's server: one `research-probe` recorded
   here (searches answered, pages read, refused and skipped, seconds, the second run fully cached).
+- Fix round 1: the backend CI failed because it synced only `--extra watched`, so `trafilatura` was
+  missing and the 12 fetch tests that read and extract pages failed. `utubot-ci.yml` now syncs
+  `--extra watched --extra research` (CI carries ffmpeg, Pillow and trafilatura, as before for the
+  first two), and those 12 tests carry a `NEEDS_RESEARCH_EXTRA` skip so a plain local sync without the
+  optional extra skips them instead of failing — the same arrangement as the ffmpeg and Pillow tests.
+  The guard, size-cut, content-type, robots-fetch, login and probe-off tests run with or without it.
 
 ## 2026-12-06 (UTB-959: the voice retention job is wired; checkpoint 11 of the voice plan, issue #188)
 
