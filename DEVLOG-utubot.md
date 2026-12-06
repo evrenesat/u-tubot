@@ -1,3 +1,10 @@
+## 2026-12-06 (UTB-1016: skip-next to an episode shows its name)
+
+- Cause: `VideoLoaderController.loadEpisode` (skip previous and skip next in the player) built the neighbour episode's `UtubotFilmPlay` without `setCatalogue`, so the title fell back to the stream's file name and showed "Stargate SG-1 · S02E17" with no name. The details path already set the name.
+- Now: `UtubotNeighborFilm.create` builds that film with the episode's name from `EpisodeTitle.chain`: the series' episode list (the meta the navigation fetches), the name kept on this TV, the server's name (asked on the navigation's worker thread and kept, `episodeNameFromServer`), then the file name. The name is known before the film opens, so there is no late update on screen; the lookup is a single worker call with the 8 s timeout the details screen uses.
+- Tests: `UtubotNeighborFilmTest` (list name, kept name, server asked only when the list and kept name give none, a late name updates the title, file name fallback). Not covered: the Rx chain in `VideoLoaderController` (emulator only).
+- Assumption: the previous episode uses the same path (`loadEpisode(video, false)`), so it gets the name too.
+
 ## 2026-12-06 (UTB-1007 checkpoint 5: watch progress removal identity and clock correction)
 
 - Server: a removal keeps its type, name and device; the DELETE takes optional `at_ms` and the PUT an optional `sent_ms`, so a late removal does not hide newer progress and a slow TV clock is corrected. Old clients unchanged.
