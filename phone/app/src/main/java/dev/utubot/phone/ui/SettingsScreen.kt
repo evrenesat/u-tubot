@@ -20,6 +20,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
@@ -43,6 +44,8 @@ import dev.utubot.phone.voice.MAX_MAX_RECORD_S
 import dev.utubot.phone.voice.MIN_INPUT_GAIN
 import dev.utubot.phone.voice.MIN_MAX_RECORD_S
 import dev.utubot.phone.voice.MicSource
+import dev.utubot.phone.voice.MicStatus
+import dev.utubot.phone.voice.VoiceService
 import dev.utubot.phone.voice.MAX_PROMPT_TIMEOUT_S
 import dev.utubot.phone.voice.MIN_PROMPT_TIMEOUT_S
 import dev.utubot.phone.voice.Sensitivity
@@ -56,6 +59,7 @@ import dev.utubot.phone.voice.clampInputGain
 import dev.utubot.phone.voice.clampMaxRecord
 import dev.utubot.phone.voice.wakeLevelsText
 import android.content.pm.ApplicationInfo
+import android.widget.Toast
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -70,6 +74,7 @@ fun SettingsScreen(
     server: String,
     onSave: (VoiceSettings) -> Unit,
     onForget: () -> Unit,
+    onSendVoiceLog: ((String?) -> Unit) -> Unit,
     onBack: () -> Unit,
     onCheckUpdates: () -> Unit = {},
     onInstallUpdate: () -> Unit = {},
@@ -126,6 +131,14 @@ fun SettingsScreen(
         Text("Server", style = MaterialTheme.typography.titleMedium)
         Text(server, style = MaterialTheme.typography.bodyMedium)
         TextButton(onClick = onForget) { Text("Unpair this phone") }
+        OutlinedButton(
+            onClick = { onSendVoiceLog { message -> Toast.makeText(context, message ?: "Sent", Toast.LENGTH_SHORT).show() } },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Send voice log now") }
+        Text(
+            "Sends the last lines of the voice log to your server, so a voice problem can be read there. Nothing you say is in it.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Spacer(Modifier.height(8.dp))
         UpdateSettingsBlock(settings, onSave, onCheckUpdates, onInstallUpdate)
         Spacer(Modifier.height(8.dp))
@@ -139,9 +152,17 @@ fun SettingsScreen(
             onSave(currentSettings.copy(releaseMicForOtherApps = it))
         }
         Text(
-            "Needed for keyboard dictation. Off by default.",
+            "Lets keyboard dictation, calls and other recorders use the microphone; listening resumes by itself.",
             style = MaterialTheme.typography.bodySmall,
         )
+        val mic by VoiceHub.mic.collectAsState()
+        Text("Microphone: ${mic.label}", style = MaterialTheme.typography.bodyLarge)
+        if (mic != MicStatus.Off) {
+            OutlinedButton(
+                onClick = { VoiceService.pauseForTenMinutes(context) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Pause listening for 10 minutes") }
+        }
         Text(
             "The wake word listens while the app is running. Open the app once after a restart.",
             style = MaterialTheme.typography.bodySmall,

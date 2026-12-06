@@ -4,6 +4,7 @@ import dev.utubot.phone.audio.SAMPLE_RATE
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import dev.utubot.phone.net.ApiException
 import dev.utubot.phone.net.PhoneApi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -226,7 +227,7 @@ class QuietMicrophoneTest {
     @Test
     fun aSpeechErrorIsLogged() = runTest {
         val api = object : PhoneApi by FakeApi() {
-            override suspend fun speech(wav: ByteArray, language: String?): String = error("Server error (HTTP 502)")
+            override suspend fun speech(wav: ByteArray, language: String?): String = throw ApiException(502, "Server error (HTTP 502)")
         }
         val lines = mutableListOf<String>()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 60 }, null, {}, { }, log = { lines += it })
@@ -235,6 +236,6 @@ class QuietMicrophoneTest {
         repeat(40) { loop.onFrame(LOUD) }
         loop.tap()
         advanceUntilIdle()
-        assertEquals("speech error: Server error (HTTP 502)", lines.last())
+        assertEquals("speech error: ApiException status=502", lines.last())
     }
 }

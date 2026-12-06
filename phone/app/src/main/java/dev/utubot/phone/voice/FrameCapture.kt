@@ -5,7 +5,6 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.audiofx.AcousticEchoCanceler
-import android.util.Log
 import dev.utubot.phone.audio.SAMPLE_RATE
 import java.io.IOException
 
@@ -73,7 +72,7 @@ private const val INJECTED_MIC_CLASS = "dev.utubot.phone.voice.InjectedMic"
 class FrameCapture(
     val requested: MicSource = MicSource.VoiceRecognition,
     private val opener: MicOpener = ::androidRecorder,
-    private val log: (String) -> Unit = { Log.i(LOG_TAG, it) },
+    private val log: (String) -> Unit = { VoiceLog.i(it) },
 ) : PausableCapture {
     private class Session(val number: Int) {
         @Volatile var live = true
@@ -218,7 +217,7 @@ private fun androidRecorder(source: MicSource): MicRecorder? {
     }
     if (!echoLogged) {
         echoLogged = true
-        Log.i(LOG_TAG, "AcousticEchoCanceler.isAvailable=${AcousticEchoCanceler.isAvailable()} (not attached)")
+        VoiceLog.i("AcousticEchoCanceler.isAvailable=${AcousticEchoCanceler.isAvailable()} (not attached)")
     }
     return object : MicRecorder {
         override fun startRecording() = record.startRecording()

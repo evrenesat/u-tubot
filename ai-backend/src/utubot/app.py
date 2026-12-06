@@ -147,6 +147,7 @@ from .usage import METRIC_YOUTUBE_FORBIDDEN, Usage
 from .userproviders import UserBudgetError, UserProvider, UserProviders, bind_call
 from .videoref import VIDEO_ID_RE
 from .voice import VoiceService, install_voice_routes
+from .voicelogs import VoiceLogs, install_voice_log_routes
 from .watchalong.routes import install_watchalong_routes
 from .watchalong.service import WatchAlongService
 from .webauth import (
@@ -277,6 +278,7 @@ class Services:
     ledger: LedgerService
     user_providers: UserProviders
     device_reports: Any = None
+    voice_logs: Any = None
     device_settings: Any = None
     screens: Any = None
     screen_frames: Any = None
@@ -394,6 +396,7 @@ def build_services(
         user_providers=user_providers,
         secrets=secret_store,
         device_reports=DeviceReports(cfg.reports, db),
+        voice_logs=VoiceLogs(db),
         screens=ScreenStore(cfg, db),
         stremio_transport=stremio_transport,
         stremio_resolver=stremio_resolver,
@@ -2175,6 +2178,7 @@ def create_app(
     install_playback_routes(app, deps)
     install_settings_routes(app, deps)
     install_report_routes(app, deps)
+    install_voice_log_routes(app, deps)
     install_screen_routes(app, deps)
     install_research_routes(app, deps)
     install_watchalong_routes(app, deps)

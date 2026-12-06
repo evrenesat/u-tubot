@@ -31,7 +31,10 @@ import dev.utubot.phone.update.notificationAction
 import dev.utubot.phone.update.tapAction
 import dev.utubot.phone.voice.ListeningController
 import dev.utubot.phone.voice.ServiceVoiceControl
+import dev.utubot.phone.voice.VoiceError
 import dev.utubot.phone.voice.VoiceHub
+import dev.utubot.phone.voice.VoiceLog
+import dev.utubot.phone.voice.voiceLogSender
 import dev.utubot.phone.voice.VoiceService
 import dev.utubot.phone.voice.microphoneGranted
 import dev.utubot.phone.voice.VoiceSettings
@@ -153,11 +156,23 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Sends the voice log now; [onDone] gets null when the server took it, else the text to show. */
+    fun sendVoiceLog(onDone: (String?) -> Unit) {
+        val value = paired.value ?: return onDone("Pair this phone first.")
+        val server = UtubotApi.parseBaseUrl(value.server) ?: return onDone("Pair this phone first.")
+        val sender = voiceLogSender(getApplication(), server, value.token)
+        viewModelScope.launch {
+            val result = runCatching { sender.sendNow() }
+            onDone(result.exceptionOrNull()?.let { VoiceLog.failed("Voice log not sent", it); errorLine(it) }
+                ?: if (result.getOrNull() == true) null else NOTHING_TO_SEND)
+        }
+    }
+
     val voiceSettings: StateFlow<VoiceSettings> = voiceStore.settings
         .onEach { VoiceHub.setReleaseEnabled(it.releaseMicForOtherApps) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, VoiceSettings())
     val voice: StateFlow<VoiceStatus> = VoiceHub.status
-    val voiceError: StateFlow<String?> = VoiceHub.error
+    val voiceError: StateFlow<VoiceError?> = VoiceHub.error
 
     fun saveVoiceSettings(value: VoiceSettings) {
         viewModelScope.launch {
@@ -293,6 +308,9 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
 
     fun ask(question: String, onSent: () -> Unit = {}) = model.ask(question, onSent)
 }
+
+/** The text the Settings button shows when the voice log is empty and nothing was uploaded. */
+const val NOTHING_TO_SEND = "Nothing to send"
 
 private fun Pairing.baseUrl() = UtubotApi.parseBaseUrl(server)!!
 

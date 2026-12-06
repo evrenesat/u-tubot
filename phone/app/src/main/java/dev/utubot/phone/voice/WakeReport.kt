@@ -140,3 +140,9 @@ class WakeReporter(
         return true
     }
 }
+
+/** Uploads the pending wake counts; a failure is logged as its class and status, never its message. */
+suspend fun flushWakeReportLogged(reporter: WakeReporter): Boolean =
+    runCatching { reporter.flush() }
+        .onFailure { VoiceLog.failed("Wake report not sent", it) }
+        .getOrDefault(false)

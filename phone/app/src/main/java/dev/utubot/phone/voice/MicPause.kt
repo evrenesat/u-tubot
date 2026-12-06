@@ -3,7 +3,6 @@ package dev.utubot.phone.voice
 import android.media.AudioManager
 import android.media.AudioRecordingConfiguration
 import android.os.Build
-import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -121,7 +120,7 @@ class PauseLedger(private val clock: () -> Long = System::currentTimeMillis) {
 class GuardedRegistration(
     private val register: () -> Unit,
     private val unregister: () -> Unit,
-    private val log: (String) -> Unit = { Log.w(LOG_TAG, it) },
+    private val log: (String) -> Unit = { VoiceLog.w(it) },
 ) {
     private var active = false
 
@@ -133,7 +132,7 @@ class GuardedRegistration(
             active = true
             true
         } catch (e: RuntimeException) {
-            log("Registration not started: ${e.message}")
+            log("Registration not started: ${errorNote(e)}")
             false
         }
     }
@@ -145,7 +144,7 @@ class GuardedRegistration(
         try {
             unregister()
         } catch (e: RuntimeException) {
-            log("Registration not removed: ${e.message}")
+            log("Registration not removed: ${errorNote(e)}")
         }
     }
 }
@@ -161,6 +160,8 @@ class MicPauseControl(
     private val paused: StateFlow<Boolean>,
     private val onPausedChanged: (Boolean) -> Unit,
 ) {
+    /** Called once when a reopen after a pause fails for the first time; set before [start]. */
+    var onResumeFailed: () -> Unit = {}
     private val lock = Mutex()
     private var collector: Job? = null
     private var job: Job? = null
@@ -204,7 +205,8 @@ class MicPauseControl(
                 onPausedChanged(false)
                 return
             } catch (e: IOException) {
-                delay(retryDelayMs(attempt++))
+                if (attempt++ == 0) onResumeFailed()
+                delay(retryDelayMs(attempt - 1))
             }
         }
     }
@@ -222,7 +224,7 @@ class OtherAppRecording(
     private val now: () -> Long,
     private val onBusy: () -> Unit,
     private val onFree: () -> Unit,
-    private val log: (String) -> Unit = { Log.w(LOG_TAG, it) },
+    private val log: (String) -> Unit = { VoiceLog.w(it) },
 ) : AudioManager.AudioRecordingCallback() {
     private var lastSessions: List<Int> = emptyList()
     private var recheck: Job? = null
