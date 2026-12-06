@@ -2084,6 +2084,14 @@ A conflict is two independent changes of the same title since the last state bot
   - A watched mark wins over positions in `furthest`, on the TV (`UtubotProgressConflicts.furthest`) and on the server (`film_progress._furthest_key`): a finished title is stored as 1 of 1 and must not lose to a parked position.
   - The dialog gate is one choke point: `UtubotProgressConflictDialog.showNext` checks foreground and the player flag itself (`mayShow`). The films browse sync callback is ignored once the browse view paused.
 
+### Films Continue watching, the pure rule (addendum, 2026-12-06, UTB-1003 checkpoint 2)
+
+- `derive_continue(progress_rows, watched_states, episode_lists, dismissals, now_ms)` in `ai-backend/src/utubot/film_continue.py` returns `(items, hidden)`. No route yet; checkpoint 3 serves it as `GET /v1/films/continue`. Pure: no clock, database or network. The design is `watch-progress-stable-design.md`, sections C and D.
+- R1 finished: a row with duration >= 120 000 ms and position >= 90 %, or a mark (position 1 of 1), or the id is in `watched_states` (`film_states` `watched`). R2 started: position >= 30 000 ms (1 000 ms for device `Stremio`) and not finished.
+- R3 anchor: the started or finished live row with the largest `(updated_ms, seq)`; a row under the floor is never the anchor. R4 card: a started anchor is `resume`; a finished film leaves (`film_finished`); a finished series anchor gives `next` (the first aired, unfinished episode after the anchor in season and episode order), or leaves (`series_complete`, `waiting_for_air_date`); a missing list, or an anchor absent from it, or a season-0 anchor with no other, gives `finished_unknown` with reason `episodes_unknown` and is never dropped.
+- R5: a title-level removal (id equal to title_id) hides the title while no anchor is newer than it; dismissals (`dismissals`, title id to ms) hide it the same way. R6 order: `updated_ms` descending, then `seq`, then `title_id`. R8: every other title with a live row is in `hidden` with a reason from `HIDDEN_REASONS` (`dismissed`, `film_finished`, `series_complete`, `waiting_for_air_date`, `below_floor`, `unsupported_id`).
+- Tests: `tests/test_film_continue_table.py` on the synthetic fixtures in `tests/fixtures/film_continue/` (titles and names invented, times fixed by `now_ms`).
+
 ### Sidebar hide by use (addendum, 2026-12-05, UTB-859)
 
 TV only, no wire change. The setting `ui.sidebarHideAfterDays` (0 Off, 7, 14, 30, 60; 14 by default) is synced like the other UI settings. The usage is per device (`utubot_sidebar_usage`, not synced) and never reaches the server.
