@@ -9,6 +9,16 @@
 - Review fixes: the daily pass of `FilmsLibrary.run` catches an episode-pass failure and logs it, so the Stremio refresh runs on the next pass (`tests/test_stremio_library.py`, 1); one progress write starts at most `episodes_kick_max` fetches (test with 50 series, 1 more in `test_film_episodes.py`).
 - Full suite: 3182 passed. Ruff check and format clean.
 
+## 2026-12-06 (UTB-1012: the research picture is a strip around the pause, and film subtitles)
+
+- The picture of a question is a strip: the paused moment and `[research] vision_offsets_s` (default `[-3.0, -1.5, 0.0, 1.0]`) around the position, fetched concurrently through the existing frame cache. A failed offset is left out; the moment must arrive, as before.
+- The vision model gets the frames as several labelled images in time order, or one contact sheet when `vision_multi_image = false` (`vision_strip.py`, Pillow, no wider than `[screens] frame_width`).
+- The YouTube transcript in the vision prompt is `vision_transcript_before_s` (20) and `vision_transcript_after_s` (5); the writer's context keeps `transcript_window_s`.
+- A film's `film.subtitles_near` (`{t_s, text}`, the TV reports it in a separate task) goes into the context as `Subtitles near the position:`. `validate_state` keeps the well-formed lines and drops the others.
+- Assumption: the offsets reuse the existing frame cache keys (YouTube buckets of `frame_position_step_s`, film exact buckets), so two offsets in one bucket cost one grab; identical JPEGs are sent once.
+- Tests: `tests/test_research_vision_strip.py` (22); `tests/test_research_frames.py` now expects four exact grabs for a film question.
+- Contract: "Phone research: the picture strip and the subtitles" and "Screen state, frame and asks" (`film.subtitles_near`).
+
 ## 2026-12-06 (UTB-1007 checkpoint 5: removal identity and time, clock correction)
 
 - A removal keeps the type, name and device of the stored row (before: `movie`, empty name and device, so no one could tell who removed what). A title with no stored row takes the optional `kind`, `name` and `device` of the DELETE.

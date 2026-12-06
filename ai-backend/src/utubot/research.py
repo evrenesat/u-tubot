@@ -46,6 +46,7 @@ from .secretstore import SecretsUnavailable
 from .urlguard import RequestTooLarge, UrlRejected, guarded_get, system_resolver
 from .userproviders import UserProvider, bind_call, unbind_call
 from .videoref import VIDEO_ID_RE
+from .vision_strip import contact_sheet, offset_label, strip_times
 from .youtube import YoutubeError
 
 log = logging.getLogger("utubot.research")
@@ -173,6 +174,10 @@ PLAN_SYSTEM = (
     " on the screen: then name that title, person or episode in the query, each query self-contained (never"
     ' "this" or "it"). Otherwise never add the screen. When no web search is needed, reply with no queries. Reply with'
     ' JSON only: {"queries":["..."]} with at most {count} queries.'
+)
+STRIP_NOTE = (
+    "The viewer paused the picture at 0 s. The frames below run in time order, each labelled with its offset in"
+    " seconds from the pause; the viewer may mean anything shown in this strip."
 )
 VISION_SYSTEM = (
     "You look at one frame of what a viewer sees on a TV and describe what matters for their question: who or what is"
@@ -1059,11 +1064,13 @@ def client_answer(
 # ---- the service ---------------------------------------------------------------------------------------
 
 
-def _in_window(start: float, end: float, position: float, window: float, no_future: bool) -> bool:
+def _in_window(
+    start: float, end: float, position: float, before: float, after: float, no_future: bool
+) -> bool:
     """A transcript line near the position; with `no_future` only lines that ended before it."""
     if no_future:
-        return position - window <= start and end <= position
-    return abs(start - position) <= window
+        return position - before <= start and end <= position
+    return position - before <= start <= position + after
 
 
 class ResearchService:
@@ -1596,27 +1603,64 @@ class ResearchService:
             around = self._transcript_near(state, no_future=no_future)
             if around:
                 lines.append("Transcript near the position:\n" + around)
+            subtitles = self._subtitles_near(film, float(state.get("position_s") or 0.0), no_future)
+            if subtitles:
+                lines.append("Subtitles near the position:\n" + subtitles)
         text = "\n".join(lines)[: rc.context_max_chars] or "The TV has reported nothing."
         self.step(task_id, STEP_CONTEXT, _context_step(state, raw))
         return text
 
-    def _transcript_near(self, state: dict[str, Any], *, no_future: bool = False) -> str:
+    def _transcript_near(
+        self,
+        state: dict[str, Any],
+        *,
+        no_future: bool = False,
+        before: int | None = None,
+        after: int | None = None,
+    ) -> str:
         rc = self.cfg.research
-        video = state.get("video_id") if state.get("screen") == "player" else None
-        found = self.transcripts.cached(video) if video else None
+        found = self._transcript_of(state)
         if found is None:
             return ""
         position = float(state.get("position_s") or 0.0)
         if found.segments:
             window = rc.transcript_window_s
-            near = [
-                f"[{clock_text(start)}] {text}"
-                for start, end, text in found.segments
-                if _in_window(start, end, position, window, no_future)
-            ]
+            near = self._segment_lines(
+                found,
+                position,
+                window if before is None else before,
+                window if after is None else after,
+                no_future,
+            )
             if near:
-                return "\n".join(near)[: rc.transcript_max_chars]
+                return near
         return "" if no_future else found.text[: rc.transcript_max_chars]
+
+    def _subtitles_near(self, film: dict[str, Any], position: float, no_future: bool) -> str:
+        """The subtitle lines the TV reported near a film's position (`film.subtitles_near`: `{t_s, text}`)."""
+        near = [
+            f"[{clock_text(line['t_s'])}] {line['text']}"
+            for line in film.get("subtitles_near") or []
+            if isinstance(line, dict)
+            and isinstance(line.get("t_s"), int | float)
+            and isinstance(line.get("text"), str)
+            and not (no_future and line["t_s"] > position)
+        ]
+        return "\n".join(near)[: self.cfg.research.transcript_max_chars]
+
+    def _transcript_of(self, state: dict[str, Any]):
+        video = state.get("video_id") if state.get("screen") == "player" else None
+        return self.transcripts.cached(video) if video else None
+
+    def _segment_lines(
+        self, found, position: float, before: float, after: float, no_future: bool
+    ) -> str:
+        near = [
+            f"[{clock_text(start)}] {text}"
+            for start, end, text in found.segments
+            if _in_window(start, end, position, before, after, no_future)
+        ]
+        return "\n".join(near)[: self.cfg.research.transcript_max_chars]
 
     async def _vision(
         self, task_id: int, state: dict[str, Any], question: str, *, local_only: bool = False
@@ -1625,33 +1669,51 @@ class ResearchService:
         if local_only and (state.get("screen") or "") == "film":
             self.step(task_id, STEP_VISION, FILM_NO_PICTURE_STEP)
             return FILM_NO_PICTURE
-        try:
-            jpeg = await self.frames.frame(state, exact=True)
-        except (FrameUnavailable, YoutubeError) as exc:
-            if (state.get("screen") or "") == "film" and (state.get("film") or {}).get(
-                "stream_url"
-            ):
-                reason = getattr(exc, "reason", None)
-                text = FILM_NO_PICTURE_STEP
-                if reason:
-                    text += FILM_HOST_REFUSED_STEP
-                self.step(task_id, STEP_VISION, text)
-                return FILM_NO_PICTURE
-            self.step(task_id, STEP_VISION, "No picture of the screen is available")
-            return None
-        self.db.execute("UPDATE research_tasks SET frame=? WHERE id=?", [jpeg, task_id])
+        position = float(state.get("position_s") or 0.0)
+        offsets = [o for o in rc.vision_offsets_s if not (local_only and o > 0)]
+        times = strip_times(offsets, position, state.get("duration_s"))
+        results = await asyncio.gather(
+            *(self._frame_at(state, at) for _, at, _ in times), return_exceptions=True
+        )
+        strip: list[tuple[float, bytes]] = []
+        moment: bytes | None = None
+        for (offset, _, is_moment), result in zip(times, results, strict=True):
+            if isinstance(result, bytes):
+                if is_moment:
+                    moment = result
+                if is_moment or all(result != jpeg for _, jpeg in strip):
+                    strip.append((offset, result))
+            elif is_moment:
+                return self._vision_failed(task_id, state, result)
+            elif not isinstance(result, FrameUnavailable | YoutubeError):
+                raise result
+        self.db.execute("UPDATE research_tasks SET frame=? WHERE id=?", [moment, task_id])
         self.step(task_id, STEP_VISION, "Looking at the picture")
         task = self.cfg.llm.cuts_vision or self.cfg.llm.summary
-        image = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
+        words = f"Question: {question}\n{STRIP_NOTE}"
+        around = self._transcript_near(
+            state,
+            no_future=local_only,
+            before=rc.vision_transcript_before_s,
+            after=rc.vision_transcript_after_s,
+        )
+        if around:
+            words += "\nTranscript near the position:\n" + around
+        content: list[dict[str, Any]] = [{"type": "text", "text": words}]
+        if rc.vision_multi_image or len(strip) == 1:
+            for offset, jpeg in strip:
+                content.append({"type": "text", "text": f"Frame at {offset_label(offset)}:"})
+                content.append({"type": "image_url", "image_url": {"url": _data_url(jpeg)}})
+        else:
+            sheet = await asyncio.to_thread(
+                contact_sheet,
+                [(offset_label(offset), jpeg) for offset, jpeg in strip],
+                self.cfg.screens.frame_width,
+            )
+            content.append({"type": "image_url", "image_url": {"url": _data_url(sheet)}})
         messages = [
             {"role": "system", "content": VISION_SYSTEM},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": f"Question: {question}"},
-                    {"type": "image_url", "image_url": {"url": image}},
-                ],
-            },
+            {"role": "user", "content": content},
         ]
         try:
             return await self.llm.chat(
@@ -1665,6 +1727,22 @@ class ResearchService:
         except LLMError:
             self.step(task_id, STEP_VISION, "The picture could not be described")
             return None
+
+    async def _frame_at(self, state: dict[str, Any], at: float) -> bytes:
+        return await self.frames.frame({**state, "position_s": at}, exact=True)
+
+    def _vision_failed(self, task_id: int, state: dict[str, Any], exc: BaseException) -> str | None:
+        if not isinstance(exc, FrameUnavailable | YoutubeError):
+            raise exc
+        if (state.get("screen") or "") == "film" and (state.get("film") or {}).get("stream_url"):
+            reason = getattr(exc, "reason", None)
+            text = FILM_NO_PICTURE_STEP
+            if reason:
+                text += FILM_HOST_REFUSED_STEP
+            self.step(task_id, STEP_VISION, text)
+            return FILM_NO_PICTURE
+        self.step(task_id, STEP_VISION, "No picture of the screen is available")
+        return None
 
     async def _plan(self, task_id, user, question, context, description, quick) -> list[str]:
         rc = self.cfg.research
@@ -2071,6 +2149,10 @@ def _absolute(page: str, image: str) -> str:
 
 def _categories(rc: ResearchConfig) -> tuple[str, ...]:
     return ("general", "images") if rc.search_images else ("general",)
+
+
+def _data_url(jpeg: bytes) -> str:
+    return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
 
 
 def _has_picture(state: dict[str, Any]) -> bool:

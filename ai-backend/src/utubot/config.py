@@ -711,6 +711,15 @@ class ResearchConfig(BaseModel):
     # transcript lines this far either side of the position go into the context
     transcript_window_s: int = Field(90, ge=1)
     transcript_max_chars: int = Field(3000, ge=100)
+    # the picture of a question is a strip of frames at these offsets (seconds) from the paused position; 0 is the moment
+    vision_offsets_s: list[float] = Field(
+        default_factory=lambda: [-3.0, -1.5, 0.0, 1.0], max_length=8
+    )
+    # several images in one request (true), or one contact sheet of the strip (false, for a vision model that takes one image)
+    vision_multi_image: bool = True
+    # transcript lines this far before and after the position go into the vision prompt
+    vision_transcript_before_s: int = Field(20, ge=0)
+    vision_transcript_after_s: int = Field(5, ge=0)
     context_max_chars: int = Field(6000, ge=500)
     # answers are reused for this long when the question, the screen position bucket and the mode match
     cache_ttl_s: int = Field(3600, ge=0)
