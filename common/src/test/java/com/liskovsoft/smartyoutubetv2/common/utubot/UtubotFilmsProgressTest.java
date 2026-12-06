@@ -10,6 +10,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLog;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -222,10 +223,14 @@ public class UtubotFilmsProgressTest {
     }
 
     @Test
-    public void withoutAnEpisodeListAFinishedEpisodeLeavesTheRow() {
+    public void withoutAnEpisodeListAFinishedEpisodeStaysWithAFinishedCard() {
         finish(1, 1, 1);
 
-        assertTrue(mProgress.continueRow(NOW).isEmpty());
+        List<UtubotFilmsProgress.Row> row = mProgress.continueRow(NOW);
+
+        assertEquals(1, row.size());
+        assertFalse(row.get(0).next);
+        assertEquals("S01E01 finished", row.get(0).subtitle());
     }
 
     @Test
@@ -258,5 +263,100 @@ public class UtubotFilmsProgressTest {
         mProgress.removeFromContinue("tt1", 200);
 
         assertEquals(1, UtubotFilmsBrowse.libraryRows(mProgress, watchlist, NOW).get(0).cards.size());
+    }
+
+    @Test
+    public void episodesArrivingLaterTurnTheFinishedCardIntoTheNextCard() {
+        finish(1, 1, 1);
+        assertEquals("S01E01 finished", mProgress.continueRow(NOW).get(0).subtitle());
+
+        mProgress.rememberEpisodes("tt9", episodes(), NOW);
+        UtubotFilmsProgress.Row row = mProgress.continueRow(NOW).get(0);
+
+        assertTrue(row.next);
+        assertEquals("Next: S01E02 Back and Back", row.subtitle());
+    }
+
+    @Test
+    public void aSeriesWithALaterEpisodeOfUnknownAirDateKeepsTheNextCard() {
+        mProgress.rememberEpisodes("tt9", Arrays.asList(new UtubotFilmsCatalog.Episode(1, 1, "A"), new UtubotFilmsCatalog.Episode(1, 2, "B")), NOW);
+        finish(1, 1, 1);
+
+        UtubotFilmsProgress.Row row = mProgress.continueRow(NOW).get(0);
+
+        assertTrue(row.next);
+        assertEquals(2, row.episode);
+    }
+
+    @Test
+    public void aRemovedSeriesWithoutAListStaysOutOfTheRow() {
+        finish(1, 1, 1);
+        mProgress.removeFromContinue("tt9", 5);
+
+        assertTrue(mProgress.continueRow(NOW).isEmpty());
+    }
+
+    @Test
+    public void aSeriesWithoutAListIsDueForAFetch() {
+        finish(1, 1, 1);
+
+        assertEquals(Arrays.asList("tt9"), mProgress.seriesNeedingEpisodes(NOW));
+    }
+
+    @Test
+    public void aFreshListIsNotDueAndAStaleOneIs() {
+        finish(1, 1, 1);
+        mProgress.rememberEpisodes("tt9", episodes(), NOW);
+
+        assertTrue(mProgress.seriesNeedingEpisodes(NOW + UtubotFilmsProgress.EPISODES_FRESH_MS - 1).isEmpty());
+        assertEquals(Arrays.asList("tt9"), mProgress.seriesNeedingEpisodes(NOW + UtubotFilmsProgress.EPISODES_FRESH_MS));
+    }
+
+    @Test
+    public void aSeriesStillInProgressIsNotDueForAFetch() {
+        mProgress.save("tt9:1:1", "series", "tt9", "Show", "", 1, 1, 20 * MINUTE, 45 * MINUTE, 1);
+
+        assertTrue(mProgress.seriesNeedingEpisodes(NOW).isEmpty());
+    }
+
+    @Test
+    public void aSeriesRemovedFromTheRowIsNotDueForAFetch() {
+        finish(1, 1, 1);
+        mProgress.removeFromContinue("tt9", 5);
+
+        assertTrue(mProgress.seriesNeedingEpisodes(NOW).isEmpty());
+    }
+
+    @Test
+    public void anEpisodeRequestIsRateLimitedPerTitle() {
+        assertTrue(mProgress.claimEpisodeRequest("tt9", NOW));
+        assertFalse(mProgress.claimEpisodeRequest("tt9", NOW + UtubotFilmsProgress.EPISODE_REQUEST_GAP_MS - 1));
+        assertTrue(mProgress.claimEpisodeRequest("tt9", NOW + UtubotFilmsProgress.EPISODE_REQUEST_GAP_MS));
+        assertTrue(mProgress.claimEpisodeRequest("tt10", NOW));
+    }
+
+    @Test
+    public void theContinueRowLogsOneLinePerFinishedSeries() {
+        ShadowLog.reset();
+        finish(1, 1, 1);
+        mProgress.continueRow(NOW);
+
+        assertEquals("continue: tt9 S01E01 finished, episodes 0, next unknown", lastLog());
+
+        mProgress.rememberEpisodes("tt9", episodes(), NOW);
+        mProgress.continueRow(NOW);
+
+        assertEquals("continue: tt9 S01E01 finished, episodes 4, next S01E02", lastLog());
+
+        finish(2, 1, 2);
+        mProgress.continueRow(NOW);
+
+        assertEquals("continue: tt9 S02E01 finished, episodes 4, next none", lastLog());
+    }
+
+    private static String lastLog() {
+        List<ShadowLog.LogItem> logs = ShadowLog.getLogsForTag("UtubotFilms");
+
+        return logs.get(logs.size() - 1).msg;
     }
 }

@@ -1,3 +1,10 @@
+## 2026-12-06 (UTB-1004: a finished series stays in Continue watching, the episode list is fetched)
+
+- A series whose finished episode has no stored episode list stays in Continue watching with a card `S02E12 finished` (it used to vanish). The list is fetched in the background from the catalogue's series meta, at most once per title per 10 min, stored with its time and refreshed after 24 h; the Films rows are drawn again when a list arrives.
+- The row logs `continue: <title> S02E12 finished, episodes <n>, next <S02E13|none|unknown>` (tag `UtubotFilms`) for each finished series.
+- Tests: `UtubotFilmsProgressTest` (finished card, list arrives, stale and fresh lists, rate limit, log line, removal still hides) and `UtubotFilmsEpisodesTest` (fetch, failure retried after the gap, stale refresh). Contract: "Continue watching, finished series (UTB-1004)".
+- Not run on a device (no adb).
+
 ## 2026-12-06 (UTB-951: in place fix of PR 559, review round 6, stale notification and one page stop)
 
 - Every voice notification goes through `VoiceNotifier` (a lock and a foreground flag): `begin` starts the foreground and sets the flag under the lock, `shutdown` clears it and removes the foreground under the same lock, so a late mic-state post cannot re-post after the removal. `VoiceNotifierTest` covers a post after shutdown.
