@@ -552,7 +552,7 @@ chosen; if none passes, checkpoint 4 stops and reports with the table.
   `test_emulator_mock.py`, `test_webui.py` (the result page; no `innerHTML`; only `http(s)` links rendered),
   `test_settings.py` and `test_config.py` for the new tables.
 - TV: `UtubotResearchParserTest`, `UtubotResearchFollowerTest` (with `FakeScheduler`), `UtubotResearchModelTest`,
-  `UtubotProcessedTilesTest` extended; an emulator run against the mock recorded in the checkpoint.   Extension: unit tests
+  `UtubotProcessedTilesTest` extended; an emulator run against the mock recorded in the checkpoint. Extension: unit tests
   for the models and messages when its tab is built.
 
 ### 2.13 Better takes (#193, checkpoint 3b)
