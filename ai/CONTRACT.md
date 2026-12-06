@@ -2435,3 +2435,10 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - Wake case: the wake phrase starts a recording (`capture#<n> start`, then the page shows "Listening. Tap to send."); a tap ends it (`recording end reason=user ... -> sending`) and the page shows `Heard: <text>`. It needs a synthetic wake fixture (`wake-capital.wav` in `$FIXTURES`); with none the case prints `SKIP` with the reason and the run lists it under `SKIPPED:`, never PASS.
 - Notices and log lines are the ones on main (UTB-783): `Heard: <text>`, "I didn't hear words. ...", `recording end reason=<user|cap|timeout|cancel> ... -> sending|dropped:<why>`.
 - Clients: the phone app only (the extension has no microphone): not applicable.
+
+## Gateway tool calls (addendum, UTB-1029, research agent checkpoint A2)
+
+- Backend only (`src/utubot/llm.py`); no client wire changes. `LLMClient.complete()` and `chat_result()` take optional `tools` (OpenAI function schemas) and `tool_choice`. Without `tools` the request body is unchanged (`model`, `messages`, `max_tokens`, `temperature`, plus `reasoning_effort` when the task sets it); `tool_choice` alone is not sent.
+- A reply's `choices[0].message.tool_calls` is parsed into `Completion.tool_calls` and `ChatResult.tool_calls`: a list of `ToolCall(id, name, arguments, raw_arguments, error)`, in the order the model sent them. `arguments` is the parsed JSON object; when it is not valid JSON or not an object, `arguments` is None, `raw_arguments` keeps the string and `error` says why. The call is kept, not dropped, so the caller can answer it with the error. An entry without a function name is ignored. A `tool_calls` value that is not a list is a malformed reply (`LLMError`), as before.
+- A reply with `tool_calls` and no text is no longer an error in `chat_result()` ("model returned no answer" is raised only when there is neither text nor tool calls). Callers that never pass `tools` see no change.
+- Clients: backend-only plumbing for the research agent (checkpoint A2 of the research agent plan); the phone and the extension see nothing new in this checkpoint: not applicable.
