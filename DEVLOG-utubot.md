@@ -1,3 +1,10 @@
+## 2026-12-06 (UTB-1013: TV sends the film's subtitle lines around the pause)
+
+- TV: a film's state carries `film.subtitles_near`, the cues of the selected subtitle track whose start lies in `[position-20 s, position+5 s]`, at most 30, text stripped of markup and cut to 200 characters, time-ordered. Omitted when no track is selected or no cue is in the window. The lines come from the film reader's cues already in memory (read on the scheduler thread, no IO).
+- Code: `UtubotScreenState.subtitlesNear` (pure rule), `UtubotFilmCaptions.subtitleLines`, `UtubotScreenShare.refreshPlayback`. Contract: "Film subtitle lines".
+- Tests: `UtubotScreenStateTest` (window, order, cap, trimming, omitted case; 24 pass), `UtubotFilmCaptionsTest` (8 pass). Gradle `:common:testStutubotDebugUnitTest` filtered to these classes.
+- Parity: n/a (the extension plays no films).
+
 ## 2026-12-06 (UTB-1007 checkpoint 5: watch progress removal identity and clock correction)
 
 - Server: a removal keeps its type, name and device; the DELETE takes optional `at_ms` and the PUT an optional `sent_ms`, so a late removal does not hide newer progress and a slow TV clock is corrected. Old clients unchanged.
