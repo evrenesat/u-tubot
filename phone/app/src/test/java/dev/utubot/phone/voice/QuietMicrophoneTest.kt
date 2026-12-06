@@ -220,7 +220,7 @@ class QuietMicrophoneTest {
         loop.tap()
         advanceUntilIdle()
         assertEquals(0, api.speechCalls)
-        assertTrue(lines.single().endsWith("-> dropped:no-voice"))
+        assertTrue(lines.single { it.startsWith("recording end") }.endsWith("-> dropped:no-voice"))
     }
 
     @Test

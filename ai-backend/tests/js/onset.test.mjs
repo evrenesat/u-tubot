@@ -159,6 +159,17 @@ test("setDuck reaches the page, queues until it is ready, and clamps the level",
   assert.equal(duckLevel(undefined), 1);
 });
 
+test("the shell's boolean duck: true lowers the page volume, false restores it to full", () => {
+  assert.equal(duckLevel(true), 0.7);
+  assert.equal(duckLevel(false), 1);
+  const heard = [];
+  const api = install({ ask() {}, voice() {}, duck: (level) => heard.push(level) });
+  api.ready();
+  globalThis.window.utubotPhone.setDuck(true);
+  globalThis.window.utubotPhone.setDuck(false);
+  assert.deepEqual(heard.map(duckLevel), [0.7, 1]);
+});
+
 test("the shell's onset meta passes through ask() with the page's receive time", () => {
   const heard = [];
   const api = install({ ask: (q, m, meta) => heard.push([q, m, meta]), voice() {} });

@@ -604,6 +604,48 @@ class VoiceLoopTest {
     }
 
     @Test
+    fun pausingWhileTheAppSpeaksRestoresTheDuckedVolume() = runTest {
+        val ducks = mutableListOf<Boolean>()
+        val speaker = FakeSpeaker()
+        val loop = VoiceLoop(this, FakeApi(), FakeWake(), speaker, FakeCue(), { 15 }, "en", {}, { error(it) }, onDuck = { ducks += it })
+        loop.start()
+        loop.playbackStarted()
+        assertEquals(BARGE_IN_DUCK_VOLUME, speaker.lastVolume, 0f)
+        loop.pause()
+        assertEquals("a paused loop leaves Speaking, so the page volume is restored", listOf(true, false), ducks)
+        assertEquals(1f, speaker.lastVolume, 0f)
+        loop.playbackEnded()
+        loop.stop()
+    }
+
+    @Test
+    fun stoppingWhileTheAppSpeaksRestoresTheDuckedVolume() = runTest {
+        val ducks = mutableListOf<Boolean>()
+        val speaker = FakeSpeaker()
+        val loop = VoiceLoop(this, FakeApi(), FakeWake(), speaker, FakeCue(), { 15 }, "en", {}, { error(it) }, onDuck = { ducks += it })
+        loop.start()
+        loop.playbackStarted()
+        loop.stop()
+        assertEquals(listOf(true, false), ducks)
+        assertEquals(1f, speaker.lastVolume, 0f)
+    }
+
+    @Test
+    fun aCaptureStartLogsItsTriggerSource() = runTest {
+        val logs = mutableListOf<String>()
+        val wake = FakeWake()
+        val loop = VoiceLoop(this, FakeApi(), wake, FakeSpeaker(), FakeCue(), { 15 }, "en", {}, { error(it) }, log = { logs += it })
+        loop.start()
+        loop.playbackStarted()
+        loop.tap()
+        testScheduler.advanceTimeBy(STOP_WAIT_MS + 1)
+        testScheduler.runCurrent()
+        assertTrue("the trigger is logged on every capture start", logs.any { it.startsWith("capture start trigger=tap") })
+        loop.cancelPrompt()
+        loop.stop()
+    }
+
+    @Test
     fun aTranscriptThatRepeatsWhatTheAppSaidIsDropped() = runTest {
         var now = 1_000L
         val api = FakeApi().apply { speechText = "The film is about a lighthouse keeper" }

@@ -401,10 +401,12 @@ class VoiceLoop(
         promptAfterStop = false
         draft = null
         wakePrompt = pendingWake
+        val trigger = pendingWake
         pendingWake = null
         speaker.stop()
         cue.heard()
         val rec = PromptRecorder(maxRecordS(), promptTimeoutS())
+        log("capture start trigger=${triggerName(trigger)} app=${if (appPlaying) "playing" else "quiet"} state=${status.value.state}")
         if (wakePrompt != null) rec.preroll(preTrigger.snapshot(dropTailMs = WAKE_PHRASE_TRIM_MS))
         preTrigger.clear()
         recorder = rec
@@ -491,6 +493,12 @@ class VoiceLoop(
     private fun backToListening() {
         val s = status.value.state
         if (s == VoiceState.Transcribing || s == VoiceState.Asking) rest()
+    }
+
+    private fun triggerName(kind: Trigger?): String = when (kind) {
+        Trigger.Wake -> "wake"
+        Trigger.BargeIn -> "barge-in"
+        null -> "tap"
     }
 
     private fun falseTrigger(kind: Trigger) = when (kind) {
