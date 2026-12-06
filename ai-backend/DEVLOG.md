@@ -1,3 +1,51 @@
+## 2026-12-05 (UTB-933: round 6 on PR 557, in place: the server side of the kept unsent row)
+
+- No server change in this round: the TV re-dates its kept unsent row to `reply.updated_ms + 1`, which the server's `updated_ms` rule accepts as newer than the resolved row.
+- `film_progress.py` (already in the PR) keeps the watched-first `furthest` ranking; its tests pass.
+
+## 2026-12-05 (UTB-926: progress conflict retry must not overwrite unsent progress, round 5 on PR 557, in place)
+
+- Round order: the batch's writes and removals go out before the due automatic resolves are retried (`UtubotFilmProgressSync.round`). The retry compares the row as it was sent (snapshot taken when the batch is built), so a save made during the batch is kept.
+- `takeResolved` keeps an unsent local row (queued, and a removal or further than the reply by `furthest`) and only sets the base; an older reply never replaces it, whatever the dialog answer.
+- Tests (TV, `UtubotFilmProgressSyncTest`, 62 pass): a write and a watched mark between a failed resolve and its retry; a save during the batch send; the unsent row with Furthest, This TV and Other. Six of them fail on the previous code. The 30 s clock-ahead test is renamed (it said seventeen seconds).
+- Server: `film_progress.py` is changed in the PR (`furthest` watched-first ranking), not only the TV; the tests of progress and conflicts pass (132).
+
+## 2026-12-05 (UTB-905: progress conflicts round 3 on PR 557, in place; TV clock ahead)
+
+- Both TV resolve paths (automatic `dropPassedConflicts` and the dialog's `UtubotProgressConflictDialog.resolve`) set the base from the reply and take the reply row through `UtubotFilmsProgress.takeResolved`, unless the row changed after the request (snapshot compare). No TV-clock comparison: a TV clock ahead of the server no longer keeps the old row or reopens the conflict.
+- The automatic resolve's network failure is retried at the start of the next round.
+- Tests: the three clock-ahead scenarios, a round after the resolve parks nothing, the dialog's real `resolve`, a local change in flight, dialog triggers.
+- Server unchanged in this round.
+
+## 2026-12-05 (UTB-885: progress conflicts review fixes on PR 557, in place)
+
+- `furthest` (`ProgressPrefs.resolve`) picks a watched side over any position (`_furthest_key`), and the incoming side of `_furthest` the same way: a finished mark (1 of 1) is not lost to a parked position.
+- Test: `test_furthest_keeps_a_watched_mark_over_a_larger_parked_position` in `test_film_progress_resolve.py`.
+## 2026-12-05 (UTB-923: PR 554 review round 2, fixed in place)
+
+- Flaky cap test (`test_a_cap_at_a_realistic_share_of_the_read_reports_budget`): the proxy's byte count for the same window varies run to run. It now expects `budget` only when `sent` reached the cap; otherwise a full window with no reason. Strict truncation checks stay at 30 and 50 %. 90 runs of the cap test: 0 failures (before: about 14 of 90).
+- Stereo late-audio test (`test_late_starting_stereo_audio_is_aligned_to_the_window_start_at_zero`, 0.5 s late stream, window at 0): fails with `aresample` removed from the stereo chain.
+- `extract_window` deletes `target` before ffmpeg runs; a spent cap with an old WAV at the target now raises `budget` with 0 s (test fails without the unlink).
+- `FilmSeekProxy._forward` records the spent cap before writing the chunk that uses it; a client drop on that chunk still records `budget` (test with a fake writer fails without the reorder).
+- Test counts: `tests/test_subsync_audio.py` 28 (was 25 in the review), screens tests with it 84 passed, three runs in a row. Full suite 3042 passed; `node --test tests/js/*.mjs` 161 passed.
+- Not verified: live streams (owner only).
+
+## 2026-12-05 (UTB-857: checkpoint 3 review fixes: cap reason, empty and short windows, beep test, late audio)
+
+- A client disconnect (ffmpeg dropping a seek) is no origin failure: writes to the client that fail are swallowed, so a successful uncapped cut no longer ends with `origin_refused_host`; a spent cap reports `budget`, and only then.
+- `extract_window` counts the WAV frames (the 78-byte empty WAV passed the old `<= 44` check). A window under 90 % of its planned length raises `AudioWindowTruncated` (`budget` or `short`, with the seconds that arrived); an empty window is truncated with 0 s. The `proxy=` argument tells a spent cap from a failed read.
+- `aresample=first_pts=0` on the 5.1 and stereo chains: a film whose audio starts 0.5 s late gives its beeps at film time (checked: 2.5 s became 3.0 s on a 0.5 s late stream before the fix).
+- Beep test: one onset per beep (gap > 0.5 s), every planned window of a 240 s film (4 windows, 5.1 and stereo), and a negative test: a window cut 200 ms late fails the 50 ms tolerance. Byte cap tests at 30/50/70/90 % of the real read of the synthetic MKV.
+- Temporary directory: this module neither creates nor removes one; the test that wrote into a scratch directory is replaced by one that checks the WAV is written into the target directory.
+- Measured on this run (synthetic 60 s 5.1 film, one 20 s window at 50 %): caps at 30/50/70 % stopped at 2.6/6.4/12.3 s of audio (`budget`); 90 % of the read arrived as a success (315227 of 320000 frames).
+
+## 2026-12-05 (UTB-857: subtitle auto-sync checkpoint 3: window plan, audio windows, byte cap)
+
+- New `subsync_audio.py`: `plan_windows(duration_s, size_bytes, budget_bytes)` (4 windows at 10/35/60/85 % under an hour, 6 at 8/24/40/56/72/88 % from an hour, 90 s windows shrunk by the 2 GiB budget to 40..90 s) and `extract_window(url, window, channels=, target=)` (ffmpeg through the loopback proxy, `-ss` before `-i`, centre channel `pan=mono|c0=FC` for 6+ channels, plain downmix otherwise, 16 kHz mono WAV). Errors are classified (`AudioWindowError`, `from None`).
+- `FilmSeekProxy(max_bytes=None)`: opt-in byte cap. A spent cap stops the read and sets `reason` to `budget`; default none, so frame grabs are unchanged.
+- Tests: `tests/test_subsync_audio.py` (14). Synthetic MKVs from ffmpeg lavfi: 5.1 with the beep on the centre channel only, stereo, and 5.1 with a 0.5 s container audio offset; beeps found within 50 ms in each extracted window; plan table for 30 min, 2 h and 60 GB; cap and `read_range` cap; no address in an error or in `utubot` log records.
+- Not measured: bytes and seconds on a live stream (M0, owner only).
+- Not verified: `tests/test_shelf.py::test_another_users_pipeline_is_not_visible` failed once in the full run and passes alone and on main; not investigated further.
 ## 2026-12-05 (UTB-928: in-place fix of PR 564 after review round 2)
 
 - Text: `config.example.toml` says `github_token_env` is GitHub only and that `UTUBOT_FORGE_TOKEN` is Forgejo's token, which GitHub never reads. The `Forge.request` docstring now states that asset requests pass `asset_headers(url)`, which carries only the Forgejo token and only to the forge's own host and port.
@@ -724,3 +772,15 @@
 - Bad input is a 400 naming the id: `duration_ms` at most 100 hours, text that cannot be encoded as UTF-8 (`name`, `device`, `id`), a `poster` that does not parse. Before, these raised OverflowError, UnicodeEncodeError or ValueError.
 - Removal dated `max(server clock, stored updated_ms)`: a replay of a fast-clock write after a removal is ignored; a newer write brings the title back.
 - Tests: `TestAtomicBatch`, `TestBadItemsAreRefused`, `TestRemovalDate`, and `test_the_api_answers_400_for_each_bad_item_and_stores_nothing` in `tests/test_film_progress.py`.
+
+## 2026-12-05 (UTB-845: TV progress conflicts, the schema list)
+
+- Server code unchanged. `films_progress_conflict` is listed device-only in `tests/test_settings_schema.py` (the rule has its own route, `/v1/films/prefs/progress`); the TV keeps the same classification in `UtubotSettingsSchemaTest`.
+- Contract: the TV half is in `ai/CONTRACT.md` ("Films progress conflicts", TV half).
+
+## 2026-12-05 (UTB-865: progress conflicts on the TV, fixes on PR 550)
+
+- Server code unchanged. The three TV defects are fixed in the app: resume from the furthest of the local entry and both parked sides; a passed conflict is resolved `furthest` on the server; the dialog gate checks the player and the foreground in `showNext`; a refused batch keeps its base.
+- Tests: the probes in `UtubotFilmPlayTest`, `UtubotFilmProgressSyncTest` (refused base, passed conflict, resolve round), `UtubotProgressClientTest` (rule GET and PUT), `UtubotProgressConflictsTest` (dialog gate, snooze).
+- Contract: `ai/CONTRACT.md` ("Films progress conflicts", TV half, UTB-865 lines).
+

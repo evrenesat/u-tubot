@@ -64,6 +64,7 @@ public class UtubotSettings {
     private static final String KEY_FILMS_ADDON = "films_addon_url";
     private static final String KEY_FILMS_RD_TOKEN = "films_rd_token";
     private static final String KEY_FILMS_FEW_STREAMS = "films_few_streams";
+    private static final String KEY_FILMS_PROGRESS_CONFLICT = "films_progress_conflict";
     private static final String KEY_FILMS_PREFERRED_GB = "films_preferred_gb";
     private static final String KEY_FILMS_STREAM_PREFS = "films_stream_prefs";
     private static final String KEY_SEARCH_FIXTURE = "search_fixture_url";
@@ -827,6 +828,21 @@ public class UtubotSettings {
 
     public void setFilmsFewStreams(int value) {
         mPrefs.edit().putInt(KEY_FILMS_FEW_STREAMS, Math.max(1, value)).apply();
+    }
+
+    /**
+     * What to do when the server reports that two sources changed the same progress: {@code ask} (the default), {@code furthest} or
+     * {@code newest}. Mirrors the account setting {@code progress_conflict} (the server keeps it per user; the TV reads it here).
+     */
+    public String getFilmsProgressConflict() {
+        String mode = mPrefs.getString(KEY_FILMS_PROGRESS_CONFLICT, UtubotProgressConflicts.MODE_ASK);
+
+        return UtubotProgressConflicts.MODE_FURTHEST.equals(mode) || UtubotProgressConflicts.MODE_NEWEST.equals(mode) ? mode
+                : UtubotProgressConflicts.MODE_ASK;
+    }
+
+    public void setFilmsProgressConflict(String mode) {
+        mPrefs.edit().putString(KEY_FILMS_PROGRESS_CONFLICT, mode).apply();
     }
 
     /** The size in GB above which a film stream is not the default one (kept on this TV, not synced) */

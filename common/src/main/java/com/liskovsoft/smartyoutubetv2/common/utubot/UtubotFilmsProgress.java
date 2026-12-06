@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -48,9 +49,16 @@ public class UtubotFilmsProgress {
         public final boolean removed;
         /** The server's change-feed position; 0 for an entry that did not come from the feed */
         public final long seq;
+        /** The {@link #updatedAt} of the copy this write started from; 0 when it started from nothing (sent as {@code base_updated_ms}) */
+        public final long baseUpdatedAt;
 
         Entry(String id, String type, String titleId, String name, String poster, int season, int episode, long positionMs, long durationMs,
               long updatedAt, String device, boolean removed, long seq) {
+            this(id, type, titleId, name, poster, season, episode, positionMs, durationMs, updatedAt, device, removed, seq, 0);
+        }
+
+        Entry(String id, String type, String titleId, String name, String poster, int season, int episode, long positionMs, long durationMs,
+              long updatedAt, String device, boolean removed, long seq, long baseUpdatedAt) {
             this.id = id;
             this.type = type;
             this.titleId = titleId;
@@ -64,6 +72,7 @@ public class UtubotFilmsProgress {
             this.device = device == null ? "" : device;
             this.removed = removed;
             this.seq = seq;
+            this.baseUpdatedAt = baseUpdatedAt;
         }
 
         public boolean isWatched() {
@@ -97,6 +106,9 @@ public class UtubotFilmsProgress {
     private static final String KEY_SEQ = "seq";
     private static final String KEY_DISMISSALS_MIGRATED = "dismissals_migrated";
     private static final String KEY_MIGRATED = "migrated";
+    private static final String KEY_RESOLVE_DUE = "resolve_due";
+    private static final String BASE_PREFS = "utubot_films_progress_base";
+    private static final String CONFLICT_PREFS = "utubot_films_progress_conflicts";
 
     private final SharedPreferences mPrefs;
     /** The episode list of each series the viewer opened, so the row can name the next episode without the network */
@@ -107,6 +119,10 @@ public class UtubotFilmsProgress {
     private final SharedPreferences mDismissed;
     /** The ids changed on this TV and not yet taken by the server, and the change-feed cursor */
     private final SharedPreferences mSync;
+    /** The base of each id's next write: the {@code updatedAt} of the copy the viewer started from or last sent, by id */
+    private final SharedPreferences mBases;
+    /** The progress conflicts the server parked for this TV, until the viewer answers */
+    private final SharedPreferences mConflicts;
 
     public UtubotFilmsProgress(Context context) {
         mPrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -114,7 +130,97 @@ public class UtubotFilmsProgress {
         mEpisodes = context.getSharedPreferences(EPISODES_PREFS, Context.MODE_PRIVATE);
         mEpisodeNames = context.getSharedPreferences(EPISODE_NAMES_PREFS, Context.MODE_PRIVATE);
         mDismissed = context.getSharedPreferences(DISMISSED_PREFS, Context.MODE_PRIVATE);
+        mBases = context.getSharedPreferences(BASE_PREFS, Context.MODE_PRIVATE);
+        mConflicts = context.getSharedPreferences(CONFLICT_PREFS, Context.MODE_PRIVATE);
         migrateDismissals();
+    }
+
+    /** The progress conflicts this TV holds for the viewer to answer */
+    public UtubotProgressConflicts conflicts() {
+        return new UtubotProgressConflicts(mConflicts);
+    }
+
+    /** The base of the id's next write (0 when it started from nothing) */
+    public long baseOf(String id) {
+        return mBases.getLong(id, 0);
+    }
+
+    /** The stored copy of the id as text: a resolve compares it before and after its request, so any local write shows */
+    @Nullable
+    String snapshot(String id) {
+        return mPrefs.getString(id, null);
+    }
+
+    /**
+     * Applies the row the server stored for a resolved conflict. The base becomes the reply's time (the server's clock, never this TV's).
+     * The row is replaced unless this TV changed it after {@code before} (its {@link #snapshot} at the request); then the local change
+     * stays queued. The id's conflict leaves the list.
+     */
+    void takeResolved(String id, @Nullable String before, Entry reply) {
+        Entry local = get(id);
+        boolean unsentAhead = isPending(id) && local != null && (local.removed || UtubotProgressConflicts.furthest(local, reply) == local);
+
+        if (Objects.equals(before, snapshot(id)) && !unsentAhead) {
+            try {
+                mPrefs.edit().putString(id, toJson(reply).toString()).apply();
+                clearPending(Collections.singletonList(id), Long.MAX_VALUE);
+            } catch (JSONException e) {
+                return;
+            }
+        }
+
+        Entry kept = get(id);
+
+        if (kept != null && isPending(id) && kept.updatedAt <= reply.updatedAt) {
+            write(new Entry(kept.id, kept.type, kept.titleId, kept.name, kept.poster, kept.season, kept.episode, kept.positionMs, kept.durationMs,
+                    reply.updatedAt + 1, "", kept.removed, 0), false);
+        }
+
+        mBases.edit().putLong(id, reply.updatedAt).apply();
+        conflicts().remove(id);
+        clearResolveDue(id);
+    }
+
+    /** Whether the id's local change is queued and not yet taken by the server */
+    boolean isPending(String id) {
+        synchronized (LOCK) {
+            return pendingIds().contains(id);
+        }
+    }
+
+    /** A conflict whose automatic resolve failed on the network: the next round sends it again */
+    void markResolveDue(String id) {
+        synchronized (LOCK) {
+            Set<String> ids = readIds(KEY_RESOLVE_DUE);
+            ids.add(id);
+            writeIds(KEY_RESOLVE_DUE, ids);
+        }
+    }
+
+    void clearResolveDue(String id) {
+        synchronized (LOCK) {
+            Set<String> ids = readIds(KEY_RESOLVE_DUE);
+
+            if (ids.remove(id)) {
+                writeIds(KEY_RESOLVE_DUE, ids);
+            }
+        }
+    }
+
+    List<String> resolveDue() {
+        synchronized (LOCK) {
+            return new ArrayList<>(readIds(KEY_RESOLVE_DUE));
+        }
+    }
+
+    /**
+     * The base is the {@code updatedAt} of the last server copy this TV received for the id. It only moves forward to a newer server value:
+     * a local time never replaces it, so a write queued before another TV's change still carries the base it started from.
+     */
+    void setBase(String id, long serverUpdatedAt) {
+        if (serverUpdatedAt > mBases.getLong(id, 0)) {
+            mBases.edit().putLong(id, serverUpdatedAt).apply();
+        }
     }
 
     /**
@@ -317,7 +423,7 @@ public class UtubotFilmsProgress {
             return;
         }
 
-        write(new Entry(id, type, titleId, name, poster, season, episode, positionMs, durationMs, now, "", false, 0));
+        write(new Entry(id, type, titleId, name, poster, season, episode, positionMs, durationMs, now, "", false, 0), false);
     }
 
     /** Stores an entry and queues its id for the server. Used by local changes only; {@link #merge} does not queue. */
@@ -325,7 +431,11 @@ public class UtubotFilmsProgress {
         write(entry, false);
     }
 
-    /** As {@link #write(Entry)}; a migrated removal is flagged so the sync checks the server before it is sent */
+    /**
+     * Stores and queues an entry; a migrated removal is flagged so the sync checks the server before it is sent. The base of the id is not
+     * touched here: it is the server copy the TV last received or sent (see {@link #setBase}), so a local change never makes its own time
+     * the base.
+     */
     private void write(Entry entry, boolean migrated) {
         try {
             mPrefs.edit().putString(entry.id, toJson(entry).toString()).apply();
@@ -335,6 +445,7 @@ public class UtubotFilmsProgress {
 
         synchronized (LOCK) {
             Set<String> pending = pendingIds();
+
             pending.add(entry.id);
             saveIds(pending);
 
@@ -368,6 +479,8 @@ public class UtubotFilmsProgress {
         } catch (JSONException e) {
             return false;
         }
+
+        setBase(remote.id, remote.updatedAt);
 
         return true;
     }
@@ -450,8 +563,16 @@ public class UtubotFilmsProgress {
     }
 
     private Set<String> migratedIds() {
+        return readIds(KEY_MIGRATED);
+    }
+
+    private void saveMigratedIds(Set<String> ids) {
+        writeIds(KEY_MIGRATED, ids);
+    }
+
+    private Set<String> readIds(String key) {
         Set<String> ids = new LinkedHashSet<>();
-        String text = mSync.getString(KEY_MIGRATED, null);
+        String text = mSync.getString(key, null);
 
         if (text == null) {
             return ids;
@@ -470,11 +591,11 @@ public class UtubotFilmsProgress {
         return ids;
     }
 
-    private void saveMigratedIds(Set<String> ids) {
-        mSync.edit().putString(KEY_MIGRATED, new JSONArray(new ArrayList<>(ids)).toString()).apply();
+    private void writeIds(String key, Set<String> ids) {
+        mSync.edit().putString(key, new JSONArray(new ArrayList<>(ids)).toString()).apply();
     }
 
-    private static JSONObject toJson(Entry entry) throws JSONException {
+    static JSONObject toJson(Entry entry) throws JSONException {
         return new JSONObject()
                 .put("type", entry.type).put("titleId", entry.titleId).put("name", entry.name).put("poster", entry.poster == null ? "" : entry.poster)
                 .put("season", entry.season).put("episode", entry.episode).put("position", entry.positionMs).put("duration", entry.durationMs)
@@ -627,7 +748,7 @@ public class UtubotFilmsProgress {
     }
 
     @Nullable
-    private static Entry parse(String id, @Nullable String text) {
+    static Entry parse(String id, @Nullable String text) {
         if (text == null) {
             return null;
         }
