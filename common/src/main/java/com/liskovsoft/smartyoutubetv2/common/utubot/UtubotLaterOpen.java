@@ -8,13 +8,10 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.BrowseSection;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfState;
 
 /**
- * Opening a tile of the Later section: a video whose slow work is still running plays normally, so the work carries on and the
- * video can be watched meanwhile. A ready video opens its result where it stands, like an Inbox tile: a summary or a research
- * answer shows over the screen the tile is on, a ready HQ caption is selected, and a ready cut is offered by the player's
- * {@link UtubotCutController} as at any video start. A ready video without a result opens as a normal video.
+ * Opening a tile of the Later section: the video plays, and its slow work carries on meanwhile. The section holds only waiting and
+ * processing videos, so a tile never opens a result; the ready results are opened from the Inbox and Processed.
  */
 public final class UtubotLaterOpen {
     public interface Player {
@@ -35,31 +32,11 @@ public final class UtubotLaterOpen {
     }
 
     /**
-     * The open of a tile with its carried result flags (see {@link UtubotLaterSection#toVideo})
+     * The open of a tile: the video plays
      */
     public static void open(@Nullable Video video, @Nullable Player player) {
         if (video == null || video.videoId == null || player == null) {
             return;
-        }
-
-        if (!ShelfState.READY.equals(video.shelfState)) {
-            player.openVideo(video);
-            return;
-        }
-
-        if (video.shelfSummary) {
-            UtubotUiHost.request(UtubotOpenRequests.Kind.SUMMARY, video);
-            return;
-        }
-
-        if (video.shelfResearch) {
-            UtubotUiHost.request(UtubotOpenRequests.Kind.ANSWER, video);
-            return;
-        }
-
-        if (video.shelfCaptions) {
-            // The ready HQ captions are selected, like the Processed and Inbox sections.
-            UtubotCaptionsOpen.request(video.videoId);
         }
 
         player.openVideo(video);

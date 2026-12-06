@@ -1107,49 +1107,52 @@ affect only the caller's items; another user's rows are untouched.
 ## Later shelf (addendum, 2026-11-30, issue 16)
 
 The TV's *Later* section answers "where is the video I asked about?" without reopening it. A
-caption/transcript job, a cut or a ready result can take minutes, so the viewer leaves and comes
-back to one list. This is a read-only view: it combines the caller's jobs (kinds `captions`,
-`transcript`), the caller's `cut_requests` and the caller's non-dismissed [Inbox](#inbox-addendum-2026-11-26)
-results. No new storage is written and nothing reaches YouTube or a model. Only the caller's rows
-are combined; another user's jobs, cuts and results never appear. (The `summaries` table is shared
-per video, so it is not used here; the summary flag comes from the caller's Inbox.)
+caption/transcript job or a cut can take minutes, so the viewer leaves and comes back to one list.
+The section holds only work still **waiting or processing**: once a video's requested work is ready
+it leaves Later (its result is in the [Inbox](#inbox-addendum-2026-11-26) and in "Processed videos"),
+and a video the viewer has **watched** never appears in Later, even while its work runs. This is a
+read-only view over the caller's jobs (kinds `captions`, `transcript`) and `cut_requests`. No new
+storage is written for the list and nothing reaches YouTube or a model. Only the caller's rows are
+combined; another user's jobs and cuts never appear.
+
+Watched is the caller's `video_watched` row (per user, kept for good). The server writes it from the
+TV's player report (`POST /v1/device/screen` with `screen:"player"`, a `video_id`, `position_s` and
+`duration_s`): a report with the position at 90% of the duration or more marks the video watched. The
+screen history is pruned after two hours, so the mark is kept apart from it. Films are not in Later.
 
 `GET /v1/shelf?limit=50` (auth required; default 50, 1..200, `400` outside the range) returns one
-item per video, in three groups always present in this order:
+item per video, in two groups always present in this order:
 
 ```json
 {"groups":[
   {"state":"waiting","videos":[...]},
-  {"state":"processing","videos":[...]},
-  {"state":"ready","videos":[...]}]}
+  {"state":"processing","videos":[...]}]}
 ```
 
 A video's group is the furthest its work has got: `processing` when any of its work is running,
-else `waiting` when any is queued, else `ready` (a video whose work only failed or was cancelled is
-not listed). Job `queued` is `waiting`, `running` is `processing`, `ready` is `ready`; a cut
-`waiting` or `needs_transcript` is `waiting`, `building` is `processing`, `ready` is `ready`; an
-Inbox result is `ready`. `limit` caps the number of videos across all groups, taking `waiting`
-first, then `processing`, then `ready`; within a group the newest change is first, ties by
-`video_id`.
+else `waiting` when any is queued. Job `queued` is `waiting`, `running` is `processing`; a cut
+`waiting` or `needs_transcript` is `waiting`, `building` is `processing`; a `ready`, `failed` or
+`cancelled` job or cut is not in the list, so a video whose requested work is all ready (or
+failed or cancelled) is not listed. Failed work is not shown as failed here: the Processed section and
+the video's own status carry it, and a retry queues it again (it then waits). A video with some work
+still running stays in `processing` while its other requests are ready. `limit` caps the number of
+videos across both groups, taking `waiting` first, then `processing`; within a group the newest change
+is first, ties by `video_id`.
 
 Item:
 
 ```json
 {"video_id":"dQw4w9WgXcQ",
- "title":"...",              // cached metadata title, else the newest job/inbox title, else the video id
- "thumbnail":"https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg", // metadata thumbnail_url/thumbnail, else the inbox thumbnail, else this standard URL
- "duration_s":633.0,         // cached metadata duration, else the inbox length; null when unknown
- "state":"waiting|processing|ready",
+ "title":"...",              // cached metadata title, else the newest job title, else the video id
+ "thumbnail":"https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg", // metadata thumbnail_url/thumbnail, else this standard URL
+ "duration_s":633.0,         // cached metadata duration; null when unknown
+ "state":"waiting|processing",
  "progress":0.4,             // the running job's or cut's progress, 0..1; 0 when nothing is running
- "updated_at":1763900000.0,  // newest change among the item's jobs, cuts and results
- "summary":false,            // a ready summary in the Inbox
- "captions":false,           // a ready caption job or caption result
- "cuts":false,               // a ready cut
- "research":false}           // a ready research/insight answer
+ "updated_at":1763900000.0}  // newest change among the item's jobs and cuts
 ```
 
-A ready item can be opened with the video's existing summary, transcript and cut routes; the shelf
-itself adds no result payload.
+The result flags of the earlier shelf (`summary`, `captions`, `cuts`, `research`) are gone with the
+ready group: a finished video is not on the shelf.
 
 ## Voice control (addendum, 2026-11-26)
 

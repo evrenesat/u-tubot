@@ -1,3 +1,12 @@
+## 2026-12-06 (UTB-990: the Later shelf keeps only waiting and processing work, and not the watched videos)
+
+- Cause (UTB-588, owner request 6 Dec): `ShelfService.groups` kept a `ready` group, so finished work stayed in Later as well as in Inbox and Processed. The TV, the web page and their result flags followed it.
+- The shelf now has two groups, `waiting` and `processing`. A video leaves once none of its requested jobs or cuts is queued or running; ready, failed and cancelled work is not listed. The Inbox source is gone from the shelf (Inbox and Processed are untouched).
+- Watched: there was no durable YouTube watch record. The only watch signal is the TV's `player` screen report (`video_id`, `position_s`, `duration_s`), and `screen_history` is pruned after two hours. Added `video_watched(user, video_id, watched_at)`: `ScreenStore.save` marks a video watched when a player report reaches `WATCHED_SHARE` (0.9, the film threshold) of its duration, and the shelf excludes those videos for that user. Films are not in Later.
+- Failed work stays out of Later (as before); the video's own status and Processed show the failure, and a retry queues it again.
+- Tests: `test_shelf.py` (ready leaves, mixed ready+processing stays, watched never shows even while processing, watched is per user, the two-group limit); `test_screens.py` (90% marks watched, a non-finished player or a non-player report marks nothing, the mark survives the history prune, the TV report removes the video from the shelf); `test_webui.py` pins the two-group page; `tests/js/later.test.mjs` renders no ready group.
+- Assumption: the 90% share of a player report is the watched rule (the same `WATCHED_SHARE` film progress uses); a viewer who stops at 89% keeps the video in Later.
+
 ## 2026-12-06 (UTB-959: the voice retention job is wired; checkpoint 11 of the voice plan, issue #188)
 
 - `VoiceService.prune` existed but was never called on a schedule. Added `prune_all` (every user whose

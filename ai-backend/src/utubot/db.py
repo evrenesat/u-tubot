@@ -352,6 +352,9 @@ CREATE INDEX IF NOT EXISTS research_urls_task ON research_urls(task_id);
 CREATE TABLE IF NOT EXISTS intent_verdicts(
   day TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(day, kind, reason));
+CREATE TABLE IF NOT EXISTS video_watched(
+  user TEXT NOT NULL, video_id TEXT NOT NULL, watched_at REAL NOT NULL,
+  PRIMARY KEY(user, video_id));
 """
 
 JOB_COLUMNS = {

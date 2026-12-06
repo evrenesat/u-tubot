@@ -1,5 +1,5 @@
-// Frontend tests for the Later page: the three groups of GET /v1/shelf, the state and progress of
-// a tile, and the result pills of a ready one.
+// Frontend tests for the Later page: the two groups of GET /v1/shelf (waiting, processing), the state
+// and progress of a tile. Finished and watched videos are not on the page.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -24,24 +24,18 @@ function install(groups) {
 
 const at = Date.now() / 1000 - 30;
 
-test("the three groups list each video with its state, progress and ready results", async () => {
+test("the two groups list each video with its state and progress, and no finished video", async () => {
   install([
     {
       state: "waiting",
       videos: [
-        { video_id: "waiting0001", title: "Waiting video", thumbnail: null, duration_s: 120, state: "waiting", progress: 0, updated_at: at, summary: false, captions: false, cuts: false, research: false },
+        { video_id: "waiting0001", title: "Waiting video", thumbnail: null, duration_s: 120, state: "waiting", progress: 0, updated_at: at },
       ],
     },
     {
       state: "processing",
       videos: [
-        { video_id: "running0001", title: "Running video", thumbnail: "https://i.ytimg.com/vi/running0001/hqdefault.jpg", duration_s: 60, state: "processing", progress: 0.4, updated_at: at, summary: false, captions: false, cuts: false, research: false },
-      ],
-    },
-    {
-      state: "ready",
-      videos: [
-        { video_id: "ready000001", title: "Ready video", thumbnail: null, duration_s: null, state: "ready", progress: 0, updated_at: at, summary: true, captions: true, cuts: true, research: false },
+        { video_id: "running0001", title: "Running video", thumbnail: "https://i.ytimg.com/vi/running0001/hqdefault.jpg", duration_s: 60, state: "processing", progress: 0.4, updated_at: at },
       ],
     },
   ]);
@@ -50,16 +44,13 @@ test("the three groups list each video with its state, progress and ready result
   await settle();
 
   const text = view.textContent;
-  for (const word of ["Waiting", "Processing", "Ready", "Waiting video", "Running video", "Ready video", "40%"]) {
+  for (const word of ["Waiting", "Processing", "Waiting video", "Running video", "40%"]) {
     assert.ok(text.includes(word), word);
   }
-  assert.deepEqual(
-    find(view, (n) => n.className.split(/\s+/).includes("pill") && ["Summary", "Captions", "Cut"].includes(n.textContent)).map((n) => n.textContent),
-    ["Summary", "Captions", "Cut"],
-  );
+  assert.ok(!text.includes("Ready"));
+  assert.equal(find(view, (n) => n.className.split(/\s+/).includes("pill") && ["Summary", "Captions", "Cut", "Research"].includes(n.textContent)).length, 0);
   const links = find(view, (n) => n.tagName === "A").map((n) => n.attributes.href);
   assert.ok(links.includes("https://www.youtube.com/watch?v=waiting0001"));
-  assert.ok(links.includes("https://www.youtube.com/watch?v=ready000001"));
   const imgs = find(view, (n) => n.tagName === "IMG").map((n) => n.attributes.src);
   assert.ok(imgs.includes("https://i.ytimg.com/vi/waiting0001/mqdefault.jpg"));
   assert.ok(imgs.includes("https://i.ytimg.com/vi/running0001/hqdefault.jpg"));
@@ -73,7 +64,6 @@ test("empty groups say so and a video without an id has no YouTube links", async
   install([
     { state: "waiting", videos: [] },
     { state: "processing", videos: [] },
-    { state: "ready", videos: [{ video_id: "film-id-1", title: "Film", thumbnail: "https://example.test/poster.jpg", duration_s: 3600, state: "ready", progress: 0, updated_at: at, summary: true, captions: false, cuts: false, research: false }] },
   ]);
   const view = document.createElement("div");
   const stop = await render(view);

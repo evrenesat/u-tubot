@@ -10,7 +10,6 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -19,27 +18,20 @@ import static org.junit.Assert.assertTrue;
 public class UtubotShelfParserTest {
     private static final String WAITING = "{\"video_id\":\"dQw4w9WgXcQ\",\"title\":\"A video\"," +
             "\"thumbnail\":\"https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg\",\"duration_s\":240," +
-            "\"state\":\"waiting\",\"progress\":0,\"summary\":false,\"captions\":false,\"cuts\":false," +
-            "\"research\":false,\"updated_at\":1763900000.0}";
+            "\"state\":\"waiting\",\"progress\":0,\"updated_at\":1763900000.0}";
     private static final String PROCESSING = "{\"video_id\":\"abcdefghijk\",\"title\":null,\"thumbnail\":null," +
-            "\"duration_s\":null,\"state\":\"processing\",\"progress\":0.4,\"summary\":false,\"captions\":false," +
-            "\"cuts\":false,\"research\":false,\"updated_at\":1763899000.0}";
-    private static final String READY = "{\"video_id\":\"zyxwvutsrqp\",\"title\":\"Ready video\",\"thumbnail\":\"t\"," +
-            "\"duration_s\":302,\"state\":\"ready\",\"progress\":1.0,\"summary\":true,\"captions\":true," +
-            "\"cuts\":true,\"research\":true,\"updated_at\":1763898000.0}";
+            "\"duration_s\":null,\"state\":\"processing\",\"progress\":0.4,\"updated_at\":1763899000.0}";
     private static final String SHELF = "{\"groups\":[" +
             "{\"state\":\"waiting\",\"videos\":[" + WAITING + "]}," +
-            "{\"state\":\"processing\",\"videos\":[" + PROCESSING + "]}," +
-            "{\"state\":\"ready\",\"videos\":[" + READY + "]}]}";
+            "{\"state\":\"processing\",\"videos\":[" + PROCESSING + "]}]}";
 
     @Test
-    public void parsesEveryGroupAndVideoInOrder() throws Exception {
+    public void parsesTheWaitingAndProcessingGroupsInOrder() throws Exception {
         ShelfList list = UtubotParser.parseShelf(SHELF);
 
-        assertEquals(3, list.groups.size());
+        assertEquals(2, list.groups.size());
         assertEquals(ShelfState.WAITING, list.groups.get(0).state);
         assertEquals(ShelfState.PROCESSING, list.groups.get(1).state);
-        assertEquals(ShelfState.READY, list.groups.get(2).state);
 
         ShelfVideo waiting = list.groups.get(0).videos.get(0);
         assertEquals("dQw4w9WgXcQ", waiting.videoId);
@@ -48,10 +40,6 @@ public class UtubotShelfParserTest {
         assertEquals(240, waiting.durationS);
         assertEquals(ShelfState.WAITING, waiting.state);
         assertEquals(0.0, waiting.progress, 0.0);
-        assertFalse(waiting.summary);
-        assertFalse(waiting.captions);
-        assertFalse(waiting.cuts);
-        assertFalse(waiting.research);
         assertEquals(1763900000.0, waiting.updatedAt, 0.0);
 
         ShelfVideo processing = list.groups.get(1).videos.get(0);
@@ -59,16 +47,8 @@ public class UtubotShelfParserTest {
         assertNull(processing.thumbnail);
         assertEquals(UtubotModels.UNKNOWN, processing.durationS);
         assertEquals(0.4, processing.progress, 0.0);
-
-        ShelfVideo ready = list.groups.get(2).videos.get(0);
-        assertEquals("Ready video", ready.title);
-        assertEquals(302, ready.durationS);
-        assertEquals(1.0, ready.progress, 0.0);
-        assertTrue(ready.summary);
-        assertTrue(ready.captions);
-        assertTrue(ready.cuts);
-        assertTrue(ready.research);
-        assertTrue(ready.isReady());
+        assertEquals(ShelfState.PROCESSING, processing.state);
+        assertTrue(processing.progress > 0);
     }
 
     @Test
@@ -96,18 +76,14 @@ public class UtubotShelfParserTest {
 
     @Test
     public void missingFieldsKeepTheirDefaults() throws Exception {
-        ShelfVideo video = UtubotParser.parseShelf("{\"groups\":[{\"state\":\"ready\",\"videos\":[" +
+        ShelfVideo video = UtubotParser.parseShelf("{\"groups\":[{\"state\":\"waiting\",\"videos\":[" +
                 "{\"video_id\":\"a\"}]}]}").groups.get(0).videos.get(0);
 
-        assertEquals(ShelfState.READY, video.state);
+        assertEquals(ShelfState.WAITING, video.state);
         assertNull(video.title);
         assertNull(video.thumbnail);
         assertEquals(UtubotModels.UNKNOWN, video.durationS);
         assertEquals(0.0, video.progress, 0.0);
-        assertFalse(video.summary);
-        assertFalse(video.captions);
-        assertFalse(video.cuts);
-        assertFalse(video.research);
         assertEquals(0.0, video.updatedAt, 0.0);
     }
 }
