@@ -60,13 +60,15 @@ def host_matches(host: str, suffixes: Iterable[str]) -> bool:
 
 
 def settings_version(rc: ResearchModeConfig) -> str:
-    """sha256 of the search settings the cache key depends on (plan 2.6): a changed deny or allow list,
-    result cap or ranking bound invalidates the stored search answers without a version column."""
+    """sha256 of the search settings the cache key depends on (plan 2.6): a changed engine URL, deny or
+    allow list, result cap or ranking bound invalidates the stored search answers without a version
+    column (another engine answers another question)."""
     payload = {
         "results_per_query": rc.results_per_query,
         "max_pages": rc.max_pages,
         "max_pages_per_host": rc.max_pages_per_host,
         "query_max_chars": rc.query_max_chars,
+        "url": rc.search.url,
         "language": rc.search.language,
         "deny_hosts": sorted(rc.urls.deny_hosts),
         "allow_hosts": sorted(rc.urls.allow_hosts),

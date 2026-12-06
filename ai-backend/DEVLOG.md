@@ -36,6 +36,20 @@
   first two), and those 12 tests carry a `NEEDS_RESEARCH_EXTRA` skip so a plain local sync without the
   optional extra skips them instead of failing — the same arrangement as the ffmpeg and Pillow tests.
   The guard, size-cut, content-type, robots-fetch, login and probe-off tests run with or without it.
+- Fix round 2 (review r1): the deny and allow lists are now checked on the final URL too
+  (`fetch.list_skip`, called on the URL asked for and on `resp.extensions["final_url"]` before the
+  body is read), so a host that answers `302` to `youtube.com` or outside a restrictive `allow_hosts`
+  is skipped and nothing of its page is extracted or stored. `[researchmode] enabled` is read by both
+  entry points (`SearchService.search`, `PageFetcher.fetch` answer a `disabled` outcome), so the
+  switch holds whatever calls them and checkpoint 3 cannot forget it. Docs: `[researchmode]` and
+  `utubot research-probe` are in `docs/server.md` (config reference, CLI) and the CLI block of
+  `ai-backend/README.md`, with the `uv sync --extra research` step pages need. Nits: the SearXNG
+  `url` joins `settings_version` (another engine invalidates the stored answers), the filtered count
+  is stored with the cached hits so a cached run reports it, the per-host pacing table forgets idle
+  hosts past `PACING_HOSTS_MAX` instead of growing for the life of the process, and the probe asks
+  `SearchService.configured`. Tests: 8 more (the two redirect-list cases and `list_skip`, both
+  switches, the cached count, the engine URL, the pacing table); `uv run pytest -q` → 3185 passed,
+  `ruff check` and `ruff format --check` clean.
 
 ## 2026-12-06 (UTB-959: the voice retention job is wired; checkpoint 11 of the voice plan, issue #188)
 

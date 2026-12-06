@@ -23,25 +23,35 @@ class ResearchStore:
         folded = fold_query(query).lower()
         return hashlib.sha256(f"{folded}\n{language}\n{version}".encode()).hexdigest()
 
-    def get_search(self, key: str, ttl_s: float, now: float) -> list[dict[str, Any]] | None:
+    def get_search(self, key: str, ttl_s: float, now: float) -> tuple[list[dict], int] | None:
+        """The stored answer as `(result rows, results the lists dropped)`; `None` when there is no
+        fresh row. The count is stored with the hits so a cached run reports it like a fresh one."""
         row = self.db.one(
             "SELECT results, created_at FROM research_searches WHERE cache_key=?", [key]
         )
         if row is None or now - row["created_at"] > ttl_s:
             return None
         try:
-            results = json.loads(row["results"])
+            doc = json.loads(row["results"])
         except ValueError:
             return None
-        return results if isinstance(results, list) else None
+        if not isinstance(doc, dict) or not isinstance(doc.get("hits"), list):
+            return None
+        return doc["hits"], int(doc.get("filtered") or 0)
 
     def put_search(
-        self, key: str, language: str, results: list[dict[str, Any]], now: float
+        self,
+        key: str,
+        language: str,
+        results: list[dict[str, Any]],
+        filtered: int,
+        now: float,
     ) -> None:
+        doc = {"filtered": filtered, "hits": results}
         self.db.execute(
             "INSERT OR REPLACE INTO research_searches(cache_key, language, results, created_at)"
             " VALUES(?,?,?,?)",
-            [key, language, json.dumps(results, ensure_ascii=False), now],
+            [key, language, json.dumps(doc, ensure_ascii=False), now],
         )
 
     @staticmethod

@@ -37,18 +37,18 @@ async def probe(
     """Run one probe and print its report; `True` when the search ran. `transport`/`resolver` exist
     for the tests' fakes; the command leaves them `None` and the real network answers."""
     rc = cfg.researchmode
-    if not rc.enabled:
-        out("research mode is not enabled ([researchmode] enabled = false)")
-        return False
-    if not rc.search.url:
-        out("search is not configured ([researchmode.search] url is empty)")
-        return False
     injected: dict = {}
     if transport is not None:
         injected["transport"] = transport
     if resolver is not None:
         injected["resolver"] = resolver
     search = SearchService(cfg, store, **injected)
+    if not rc.enabled:
+        out("research mode is not enabled ([researchmode] enabled = false)")
+        return False
+    if not search.configured:
+        out("search is not configured ([researchmode.search] url is empty)")
+        return False
     fetcher = PageFetcher(cfg, store, **injected)
     started = time.monotonic()
     outcome = await search.search(query)

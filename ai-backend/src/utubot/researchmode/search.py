@@ -1,9 +1,11 @@
 """Research mode search (plan 2.4): one SearXNG JSON request per query — `q`, `format=json`,
 `safesearch=1`, the configured `language`, a timeout and a byte cap. At most one search is in flight
 and `search_min_interval_s` stays between two searches; the trimmed answer is cached in
-`research_searches`. The deny and allow lists are applied before ranking and counted. A failed search
-is a warning event and an empty failed outcome; it is never cached. The SearXNG host is a configured
-service reached directly (`allow_hosts` names it, so a LAN address works); it is not a fetch target."""
+`research_searches`, with the count the lists dropped so a cached run reports it too. The deny and
+allow lists are applied before ranking and counted. A failed search is a warning event and an empty
+failed outcome; it is never cached. `[researchmode] enabled` is read here too: when it is off no
+request is made. The SearXNG host is a configured service reached directly (`allow_hosts` names it,
+so a LAN address works); it is not a fetch target."""
 
 from __future__ import annotations
 
@@ -65,6 +67,8 @@ class SearchOutcome:
     filtered: int = 0
     cached: bool = False
     failed: bool = False
+    # `[researchmode] enabled = false`: the switch stopped it, so this says nothing about the query
+    disabled: bool = False
 
 
 def _text(value: Any, limit: int) -> str:
@@ -105,14 +109,21 @@ class SearchService:
         text = fold_query(query)[: rc.query_max_chars]
         if not text:
             return SearchOutcome(query="", hits=[], failed=True)
+        if not rc.enabled:
+            # the switch is the rollback of the whole feature: no request and nothing cached
+            return SearchOutcome(query=text, hits=[], disabled=True)
         language = rc.search.language
         key = ResearchStore.search_key(text, language, settings_version(rc))
         ttl_s = rc.search_ttl_h * 3600
         if ttl_s:
             cached = self.store.get_search(key, ttl_s, self.clock.now())
             if cached is not None:
+                rows, filtered = cached
                 return SearchOutcome(
-                    query=text, hits=[Hit.from_dict(row) for row in cached], cached=True
+                    query=text,
+                    hits=[Hit.from_dict(row) for row in rows],
+                    filtered=filtered,
+                    cached=True,
                 )
         async with self._lock:
             if self._last is not None:
@@ -135,7 +146,9 @@ class SearchService:
                 log.warning("research search failed (%s): %s", host_of(rc), type(exc).__name__)
                 return SearchOutcome(query=text, hits=[], failed=True)
         if ttl_s:
-            self.store.put_search(key, language, [hit.to_dict() for hit in hits], self.clock.now())
+            self.store.put_search(
+                key, language, [hit.to_dict() for hit in hits], filtered, self.clock.now()
+            )
         return SearchOutcome(query=text, hits=hits, filtered=filtered)
 
     async def _request(self, query: str) -> tuple[list[Hit], int]:

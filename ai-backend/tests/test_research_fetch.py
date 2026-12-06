@@ -20,8 +20,8 @@ from tests.researchmode_world import (
     make_store,
     services,
 )
-from utubot.researchmode import extract
-from utubot.researchmode.fetch import PageFetcher, is_login_path
+from utubot.researchmode import extract, fetch
+from utubot.researchmode.fetch import PageFetcher, is_login_path, list_skip
 from utubot.researchmode.probe import probe
 from utubot.researchmode.store import ResearchStore
 
@@ -250,6 +250,16 @@ async def test_an_error_status_fails():
     assert outcome.state == "failed" and outcome.reason == "status 404"
 
 
+def test_the_deny_list_comes_before_the_allow_list():
+    rc = make_cfg().researchmode
+    rc.urls.allow_hosts = ["news.example"]
+    rc.urls.deny_hosts = ["other.example"]
+    assert list_skip("news.example", rc) == ""
+    assert list_skip("sub.other.example", rc) == "denied by list"  # denied, whatever the allow list
+    assert list_skip("wiki.example", rc) == "not in the allow list"
+    assert list_skip("", rc) == "not in the allow list"
+
+
 def test_the_login_path_rule():
     assert is_login_path("https://x.example/login")
     assert is_login_path("https://x.example/sign-in/step")
@@ -304,6 +314,33 @@ async def test_a_denied_host_is_skipped_without_a_request():
     assert world.requests == []
 
 
+async def test_a_redirect_to_a_denied_host_is_skipped_before_its_body_is_read():
+    world = World()
+    world.add_redirect("news.example/story", "https://www.youtube.com/watch?v=x")
+    world.add_page("www.youtube.com/watch", article_html(title="A video"))
+    _cfg, store, _clock, _search, fetcher = services(world)
+    outcome = await fetcher.fetch(STORY)
+    assert outcome.state == "skipped" and outcome.reason == "denied by list"
+    assert outcome.final_url == "https://www.youtube.com/watch?v=x"
+    assert outcome.text == ""  # no page of the denied host is read, extracted or stored
+    row = store.db.one(
+        "SELECT * FROM research_pages WHERE cache_key=?", [ResearchStore.page_key(STORY)]
+    )
+    assert row is not None and row["state"] == "skipped" and not row["text"]
+
+
+@NEEDS_RESEARCH_EXTRA
+async def test_a_redirect_outside_the_allow_list_is_skipped():
+    world = World()
+    world.add_redirect("news.example/story", "https://other.example/x")
+    world.add_page("other.example/x", article_html())
+    cfg, _store, _clock, _search, fetcher = services(world)
+    cfg.researchmode.urls.allow_hosts = ["wiki.example"]
+    outcome = await fetcher.fetch(STORY)
+    assert outcome.state == "skipped" and outcome.reason == "not in the allow list"
+    assert outcome.text == ""
+
+
 @NEEDS_RESEARCH_EXTRA
 async def test_the_allow_list_excludes_other_hosts():
     world = World()
@@ -315,6 +352,23 @@ async def test_the_allow_list_excludes_other_hosts():
     assert excluded.state == "skipped" and excluded.reason == "not in the allow list"
     assert world.count("news.example/story") == 0
     assert (await fetcher.fetch(WIKI)).read
+
+
+# --- the switch ------------------------------------------------------------------------------------
+
+
+@NEEDS_RESEARCH_EXTRA
+async def test_a_disabled_research_mode_reads_no_page_and_caches_nothing():
+    world = World()
+    world.add_page("news.example/story", article_html())
+    cfg, store, _clock, _search, fetcher = services(world)
+    cfg.researchmode.enabled = False
+    outcome = await fetcher.fetch(STORY)
+    assert outcome.disabled and outcome.state == "skipped" and outcome.reason == "not enabled"
+    assert world.requests == []
+    assert store.db.one("SELECT COUNT(*) AS n FROM research_pages")["n"] == 0
+    cfg.researchmode.enabled = True
+    assert (await fetcher.fetch(STORY)).read  # the switch is the only thing that held it
 
 
 # --- pacing with the fake clock ------------------------------------------------------------------
@@ -338,6 +392,18 @@ async def test_one_request_per_host_and_the_min_interval():
     outcome = await second
     assert outcome.read
     assert world.count("news.example/a") == 1 and world.count("news.example/b") == 1
+
+
+@NEEDS_RESEARCH_EXTRA
+async def test_the_pacing_table_forgets_the_hosts_it_is_no_longer_pacing(monkeypatch):
+    world = World()
+    for index in range(4):
+        world.add_page(f"host{index}.example/p", article_html())
+    _cfg, _store, _clock, _search, fetcher = services(world)
+    monkeypatch.setattr(fetch, "PACING_HOSTS_MAX", 2)
+    for index in range(4):
+        assert (await fetcher.fetch(f"https://host{index}.example/p")).read
+    assert len(fetcher._locks) <= 2  # the table does not grow for the life of the process
 
 
 # --- the optional extra --------------------------------------------------------------------------

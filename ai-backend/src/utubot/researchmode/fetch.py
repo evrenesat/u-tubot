@@ -1,8 +1,11 @@
 """Research mode fetch (plan 2.4): plain guarded page reads — public addresses only, default ports, a
 pinned connection, `max_redirects`, a streamed read cut at `page_max_bytes`, and the content types
 `text/html`, `application/xhtml+xml` and `text/plain` only (PDF and others are skipped and listed as
-"not read"). The user agent names the backend; there are no cookies and no referrer (each fetch is a
-fresh client). One request per host at a time and `host_min_interval_s` between their starts.
+"not read"). The deny and allow lists are checked on the URL asked for *and* on the final URL, so a
+redirect to a host outside them is skipped before its body is read. `[researchmode] enabled` is read
+here too: when it is off nothing is fetched and nothing is cached. The user agent names the backend;
+there are no cookies and no referrer (each fetch is a fresh client). One request per host at a time
+and `host_min_interval_s` between their starts.
 `robots.txt` is fetched once per host through the same guard, cached for `robots_ttl_h` and honoured
 for plain fetches (`urllib.robotparser`); a host whose `robots.txt` cannot be read is treated as
 allowed. A page under `min_text_chars` extracted characters, a 401/403/429 or a redirect to a login
@@ -24,7 +27,7 @@ from urllib.robotparser import RobotFileParser
 import httpx
 
 from .. import __version__
-from ..config import Config
+from ..config import Config, ResearchModeConfig
 from ..urlguard import RequestTooLarge, UrlRejected, guarded_get, system_resolver
 from ..youtube import Clock
 from .body import read_capped
@@ -60,6 +63,8 @@ LOGIN_SEGMENTS = frozenset(
 )
 LOGIN_PREFIXES = ("login", "signin", "sign-in", "sign_in")
 SECONDS_PER_DAY = 86400
+# hosts the pacing table keeps; past it the idle ones are dropped (an internal bound, not a tunable)
+PACING_HOSTS_MAX = 256
 
 
 @dataclass
@@ -77,6 +82,8 @@ class PageOutcome:
     bytes: int = 0
     cached: bool = False
     elapsed_s: float = 0.0
+    # `[researchmode] enabled = false`: the switch stopped it, so this says nothing about the page
+    disabled: bool = False
 
     @property
     def host(self) -> str:
@@ -118,6 +125,18 @@ class PageOutcome:
         )
 
 
+def list_skip(host: str, rc: ResearchModeConfig) -> str:
+    """The reason a host must not be fetched (`""` when it may): the deny list first, then the allow
+    list when it is filled (plan 2.4). Checked on the URL asked for *and* on the final URL of a
+    redirect, so a host that answers `302` to a denied one cannot get its page read."""
+    host = (host or "").lower().rstrip(".")
+    if host_matches(host, rc.urls.deny_hosts):
+        return "denied by list"
+    if rc.urls.allow_hosts and not host_matches(host, rc.urls.allow_hosts):
+        return "not in the allow list"
+    return ""
+
+
 def is_login_path(url: str) -> bool:
     """True when a path segment of the URL is a sign-in marker (the plan's "redirects to a login path")."""
     segments = [s for s in urlsplit(url).path.lower().split("/") if s]
@@ -146,6 +165,9 @@ class PageFetcher:
 
     async def fetch(self, url: str) -> PageOutcome:
         started = self.clock.now()
+        if not self.rc.enabled:
+            # the switch is the rollback of the whole feature: nothing is read and nothing is cached
+            return PageOutcome(url=url, state=SKIPPED, reason="not enabled", disabled=True)
         canonical = canonical_url(url)
         if canonical is None:
             return PageOutcome(url=url, state=FAILED, reason="not a web url")
@@ -163,18 +185,17 @@ class PageFetcher:
             return outcome
         outcome = await self._fetch(canonical)
         outcome.elapsed_s = self.clock.now() - started
-        if outcome.reason != "not installed":
-            # a missing extra is a server state, not a page state: never cached
+        if not outcome.disabled and outcome.reason != "not installed":
+            # a missing extra and a disabled feature are server states, not page states: never cached
             self.store.put_page(key, outcome.to_row(), self.clock.now())
         return outcome
 
     async def _fetch(self, canonical: str) -> PageOutcome:
         rc = self.rc
         host = urlsplit(canonical).hostname or ""
-        if host_matches(host, rc.urls.deny_hosts):
-            return PageOutcome(url=canonical, state=SKIPPED, reason="denied by list")
-        if rc.urls.allow_hosts and not host_matches(host, rc.urls.allow_hosts):
-            return PageOutcome(url=canonical, state=SKIPPED, reason="not in the allow list")
+        reason = list_skip(host, rc)
+        if reason:
+            return PageOutcome(url=canonical, state=SKIPPED, reason=reason)
         if not await self._robots_allowed(canonical, host):
             return PageOutcome(url=canonical, state=SKIPPED, reason="denied by robots")
         try:
@@ -202,6 +223,11 @@ class PageFetcher:
         ) as resp:
             status = resp.status_code
             final_url = str(resp.extensions.get("final_url") or canonical)
+            # the lists are checked again on where the response really came from: a host outside them
+            # must not have its page read, extracted or stored, whatever it answered
+            redirected = list_skip(urlsplit(final_url).hostname or "", rc)
+            if redirected:
+                return _outcome(canonical, final_url, status, SKIPPED, redirected)
             if status in REFUSAL_STATUSES:
                 return _outcome(canonical, final_url, status, REFUSED, "refused")
             if status != 200:
@@ -286,6 +312,7 @@ class PageFetcher:
     @asynccontextmanager
     async def _paced(self, host: str):
         """One request per host at a time and `host_min_interval_s` between their starts (plan 2.4)."""
+        self._forget_idle_hosts()
         async with self._locks.setdefault(host, asyncio.Lock()):
             last = self._last.get(host)
             if last is not None:
@@ -294,6 +321,16 @@ class PageFetcher:
                     await self.clock.sleep(wait)
             self._last[host] = self.clock.now()
             yield
+
+    def _forget_idle_hosts(self) -> None:
+        """The pacing table holds one lock and one timestamp per host seen: past `PACING_HOSTS_MAX`
+        hosts the idle ones (no request in flight, so their lock is free to be replaced) are dropped,
+        and the table cannot grow for the life of the process."""
+        if len(self._locks) < PACING_HOSTS_MAX:
+            return
+        for host, _lock in [item for item in self._locks.items() if not item[1].locked()]:
+            del self._locks[host]
+            self._last.pop(host, None)
 
 
 def _outcome(

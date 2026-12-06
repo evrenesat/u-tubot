@@ -195,6 +195,31 @@ async def test_an_expired_search_is_asked_again():
     assert world.queries == ["bridge history", "bridge history"]
 
 
+async def test_a_cached_search_reports_the_count_the_lists_dropped():
+    world = World(
+        results=[
+            {"url": "https://www.youtube.com/watch?v=x", "title": "vid", "score": 9},
+            {"url": "https://news.example/story", "title": "story", "score": 1},
+        ]
+    )
+    _cfg, _store, _clock, search, _fetcher = services(world)
+    first = await search.search("bridge")
+    second = await search.search("bridge")
+    assert not first.cached and second.cached
+    assert first.filtered == second.filtered == 1
+
+
+async def test_a_changed_engine_url_invalidates_the_cache_key():
+    world = World()
+    cfg, _store, _clock, search, _fetcher = services(world)
+    await search.search("bridge history")
+    before = settings_version(cfg.researchmode)
+    cfg.researchmode.search.url = "http://searx.example/other"
+    assert settings_version(cfg.researchmode) != before
+    second = await search.search("bridge history")
+    assert not second.cached
+
+
 async def test_a_changed_setting_invalidates_the_cache_key():
     world = World()
     cfg, _store, _clock, search, _fetcher = services(world)
@@ -232,6 +257,20 @@ async def test_a_search_over_the_byte_cap_fails():
     cfg.researchmode.search.max_bytes = 10
     result = await search.search("bridge history")
     assert result.failed
+
+
+# --- the switch ------------------------------------------------------------------------------------
+
+
+async def test_a_disabled_research_mode_searches_nothing():
+    world = World()
+    cfg, _store, _clock, search, _fetcher = services(world)
+    cfg.researchmode.enabled = False
+    result = await search.search("bridge history")
+    assert result.disabled and result.hits == [] and not result.failed
+    assert world.queries == []
+    cfg.researchmode.enabled = True
+    assert not (await search.search("bridge history")).disabled
 
 
 # --- pacing with the fake clock ------------------------------------------------------------------
