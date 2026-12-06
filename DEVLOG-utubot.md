@@ -3,6 +3,23 @@
 - The server keeps the episode list of each series (`film_episodes`, `film_episode_lists`), read from the catalogue the TV uses, refreshed on series progress writes and daily. `GET /v1/films/episodes/{title_id}` answers the list with its age and error. Nothing on the TV changes yet; the list is the input of checkpoints 2 and 3.
 - Tests: `ai-backend/tests/test_film_episodes.py` (18), `ai-backend/tests/test_stremio_library.py` (1). Contract: `ai/CONTRACT.md`, "Episode lists on the server"; docs: `docs/server.md`, "Episode lists of a series".
 
+## 2026-12-06 (UTB-1016: skip-next to an episode shows its name)
+
+- Cause: `VideoLoaderController.loadEpisode` (skip previous and skip next in the player) built the neighbour episode's `UtubotFilmPlay` without `setCatalogue`, so the title fell back to the stream's file name and showed "Stargate SG-1 · S02E17" with no name. The details path already set the name.
+- Now: `UtubotNeighborFilm.create` builds that film with the episode's name from `EpisodeTitle.chain`: the series' episode list (the meta the navigation fetches), the name kept on this TV, the server's name (asked on the navigation's worker thread and kept, `episodeNameFromServer`), then the file name. The name is known before the film opens, so there is no late update on screen; the lookup is a single worker call with the 8 s timeout the details screen uses.
+- Tests: `UtubotNeighborFilmTest` (list name, kept name, server asked only when the list and kept name give none, a late name updates the title, file name fallback). Not covered: the Rx chain in `VideoLoaderController` (emulator only).
+- Assumption: the previous episode uses the same path (`loadEpisode(video, false)`), so it gets the name too.
+## 2026-12-06 (UTB-1013: TV sends the film's subtitle lines around the pause)
+
+- TV: a film's state carries `film.subtitles_near`, the cues of the selected subtitle track whose start lies in `[position-20 s, position+5 s]`, at most 30, text stripped of markup and cut to 200 characters, time-ordered. Omitted when no track is selected or no cue is in the window. The lines come from the film reader's cues already in memory (read on the scheduler thread, no IO).
+- Code: `UtubotScreenState.subtitlesNear` (pure rule), `UtubotFilmCaptions.subtitleLines`, `UtubotScreenShare.refreshPlayback`. Contract: "Film subtitle lines".
+- Tests: `UtubotScreenStateTest` (window, order, cap, trimming, omitted case; 24 pass), `UtubotFilmCaptionsTest` (8 pass). Gradle `:common:testStutubotDebugUnitTest` filtered to these classes.
+- Parity: n/a (the extension plays no films).
+
+## 2026-12-06 (UTB-1007 checkpoint 5: watch progress removal identity and clock correction)
+
+- Server: a removal keeps its type, name and device; the DELETE takes optional `at_ms` and the PUT an optional `sent_ms`, so a late removal does not hide newer progress and a slow TV clock is corrected. Old clients unchanged.
+- Tests: `ai-backend/tests/test_film_progress_removal_clock.py`. Contract: "Watch progress: removal identity and clock correction". Details in `ai-backend/DEVLOG.md`.
 ## 2026-12-06 (UTB-1003 checkpoint 2: derive_continue, pure rule for Continue watching)
 
 - Server: `derive_continue` in `ai-backend/src/utubot/film_continue.py` (rules R1-R8 of the watch progress design), with the table test on synthetic fixtures. No route or TV change yet; checkpoints 3 and 7 use it.

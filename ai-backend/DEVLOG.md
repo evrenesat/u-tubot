@@ -9,6 +9,13 @@
 - Review fixes: the daily pass of `FilmsLibrary.run` catches an episode-pass failure and logs it, so the Stremio refresh runs on the next pass (`tests/test_stremio_library.py`, 1); one progress write starts at most `episodes_kick_max` fetches (test with 50 series, 1 more in `test_film_episodes.py`).
 - Full suite: 3182 passed. Ruff check and format clean.
 
+## 2026-12-06 (UTB-1007 checkpoint 5: removal identity and time, clock correction)
+
+- A removal keeps the type, name and device of the stored row (before: `movie`, empty name and device, so no one could tell who removed what). A title with no stored row takes the optional `kind`, `name` and `device` of the DELETE.
+- `DELETE /v1/films/progress/{id}` takes optional `at_ms` (the TV clock at the removal, corrected by `sent_ms`): the removal is dated then, never after server time, and progress stored after it is kept. Without `at_ms` the old rule holds.
+- `PUT /v1/films/progress` takes optional `sent_ms`: an item's `updated_ms` is shifted by server time minus `sent_ms` when they differ by more than 5 s (`film_progress.clock_shift`). A slow TV clock is no longer ignored; without `sent_ms` nothing changes.
+- Tests: `tests/test_film_progress_removal_clock.py` (29). The red run on the code before the change: 23 failed, 6 passed (the 6 pin behaviour that must not change).
+- Design rows 8, 9 and 17 of `watch-progress-stable-design.md`. Contract: "Watch progress: removal identity and clock correction". TV not changed in this checkpoint.
 ## 2026-12-06 (UTB-1003 checkpoint 2: derive_continue, the pure rule of Continue watching)
 
 - New `src/utubot/film_continue.py`: `derive_continue(progress_rows, watched_states, episode_lists, dismissals, now_ms)` returns `(items, hidden)` for rules R1-R8 of the design (`watch-progress-stable-design.md` section C). Pure: no clock, database or route. Route is checkpoint 3.

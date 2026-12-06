@@ -34,6 +34,7 @@ MAX_DEVICE_CHARS = 100
 WATCHED_SHARE = 0.9
 POSITION_SLACK = 1.1
 MAX_CLOCK_SKEW_MS = 5 * 60_000
+CLOCK_TOLERANCE_MS = 5_000
 MAX_DURATION_MS = 100 * 3600 * 1000
 ASK = "ask"
 FURTHEST = "furthest"
@@ -90,6 +91,27 @@ def _int(value: Any, field: str, ident: str) -> int:
     return value
 
 
+def whole_ms(value: Any, field: str) -> int | None:
+    """An optional client time in milliseconds (``sent_ms``, ``at_ms``): None, or a whole number not negative."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ProgressError(f"{field} is a whole number of milliseconds, not negative.")
+
+    return value
+
+
+def clock_shift(server_ms: int, sent_ms: int | None) -> int:
+    """What to add to a client time so it reads on the server clock: the difference when the client clock is off by more
+    than ``CLOCK_TOLERANCE_MS``, else 0. Without a send time the client time is kept as sent."""
+    if sent_ms is None:
+        return 0
+
+    difference = server_ms - sent_ms
+
+    return difference if abs(difference) > CLOCK_TOLERANCE_MS else 0
+
+
 def _poster_parses(poster: str) -> bool:
     try:
         urlsplit(poster)
@@ -99,8 +121,9 @@ def _poster_parses(poster: str) -> bool:
     return True
 
 
-def clean_item(raw: Any, now_ms: int, poster_ok: Any = None) -> Clean:
-    """One item checked and normalised; raises ProgressError naming its id."""
+def clean_item(raw: Any, now_ms: int, poster_ok: Any = None, sent_ms: int | None = None) -> Clean:
+    """One item checked and normalised; raises ProgressError naming its id. ``sent_ms`` is the client clock at send:
+    ``updated_ms`` is corrected by the difference to the server clock (``clock_shift``) before the skew clamp."""
     if not isinstance(raw, dict):
         raise ProgressError("An item is a JSON object.")
 
@@ -187,7 +210,7 @@ def clean_item(raw: Any, now_ms: int, poster_ok: Any = None) -> Clean:
         episode=number,
         position_ms=position,
         duration_ms=duration,
-        updated_ms=min(updated, now_ms + MAX_CLOCK_SKEW_MS),
+        updated_ms=min(max(0, updated + clock_shift(now_ms, sent_ms)), now_ms + MAX_CLOCK_SKEW_MS),
         device=device.strip()[:MAX_DEVICE_CHARS],
         base_updated_ms=base,
     )
@@ -374,6 +397,22 @@ class StremioBase:
                     for item_id, row in final.items()
                 ],
             )
+
+
+def _hint_text(value: str, item_id: str, limit: int) -> str:
+    if not isinstance(value, str) or not _encodable(value):
+        raise ProgressError(f"{_ident(item_id)}: name and device are text.")
+
+    return value.strip()[:limit]
+
+
+def _hint_type(value: str | None, item_id: str) -> str | None:
+    if value is None:
+        return None
+    if value not in TYPES:
+        raise ProgressError(f"{_ident(item_id)}: type is movie or series.")
+
+    return value
 
 
 def _title(playable_id: str) -> str:
@@ -615,17 +654,50 @@ class FilmProgress:
                 [row["updated_ms"], now_ms, user, item_id],
             )
 
-    def remove(self, user: str, item_id: str, now_ms: int) -> int:
+    def remove(
+        self,
+        user: str,
+        item_id: str,
+        now_ms: int,
+        *,
+        at_ms: int | None = None,
+        sent_ms: int | None = None,
+        device: str = "",
+        name: str = "",
+        kind: str | None = None,
+    ) -> int:
         """Drop an item from continue watching on every TV: a removal row with a new seq. Returns the seq.
 
-        Dated no earlier than the stored row, so a replay of an older write (a TV whose clock runs fast) stays ignored.
+        The removal keeps the type, name and device of the stored row (the hints name them for a title not stored here)
+        and takes ``device`` when the TV sends one. Without ``at_ms`` it is dated no earlier than the stored row, so a
+        replay of an older write (a TV whose clock runs fast) stays ignored. With ``at_ms`` (the TV's clock when the viewer
+        removed it, corrected by ``sent_ms``) it is dated then, never after the server clock; progress stored after that
+        time is newer and is kept, so a removal sent late hides only what it was made over.
         """
         target = check_id(item_id)
+        name = _hint_text(name, item_id, MAX_NAME_CHARS)
+        device = _hint_text(device, item_id, MAX_DEVICE_CHARS)
+        hint = _hint_type(kind, item_id)
+        at = whole_ms(at_ms, "at_ms")
+        sent = whole_ms(sent_ms, "sent_ms")
 
         with self.db.transaction() as conn:
             mine = self._row(conn, user, item_id)
+
+            if at is None:
+                when = max(now_ms, mine["updated_ms"]) if mine is not None else now_ms
+            else:
+                when = min(now_ms, max(0, at + clock_shift(now_ms, sent)))
+
+                if mine is not None and mine["updated_ms"] > when:
+                    return self._top(conn, user)
+
+            target.updated_ms = when
             target.duration_ms = mine["duration_ms"] if mine is not None else 0
-            target.updated_ms = max(now_ms, mine["updated_ms"]) if mine is not None else now_ms
+            target.name = name or (mine["name"] if mine is not None else "") or ""
+            target.device = device or (mine["device"] if mine is not None else "") or ""
+            if target.season is None:
+                target.type = (mine["type"] if mine is not None else None) or hint or MOVIE
             self._write(conn, user, target, removed=True)
             seq = self._top(conn, user)
 
