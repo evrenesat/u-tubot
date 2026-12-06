@@ -1,6 +1,7 @@
 import { ApiError, api, loadSession } from "../api.js";
 import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
+import { createToast } from "./toast.js";
 import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, trackTextFocus, wakePhrase } from "./bridge.js";
 import { createFollowUp } from "./followup.js";
 import { aboutLine, createOnsetTracker } from "./onset.js";
@@ -10,7 +11,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, addHeld, answerTitle, askBody, dismissHeld, docHash, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, playerFraction, progress, stateLine, stepLabel, stripContent, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -582,10 +583,19 @@ function aboutNode(about) {
   return text ? h("details", { class: "about muted" }, h("summary", { text })) : null;
 }
 
+// An answer with a hidden spoiler says so once when it opens; the toast leaves by itself and blocks nothing.
+const spoilerNoted = new Set();
+function noteSpoiler(cur) {
+  if (cur.status !== "done" || !hasSpoiler(cur.answer) || spoilerNoted.has(cur.id)) return;
+  spoilerNoted.add(cur.id);
+  toast(SPOILER_TOAST, SPOILER_TOAST_MS);
+}
+
 function renderAnswer(cur) {
   const failed = cur.status === "failed";
   const done = cur.status === "done";
   const ctx = { links: linksOf(cur.answer && cur.answer.blocks) };
+  noteSpoiler(cur);
   const meta = [modePill(cur.mode)];
   if (done) meta.push(h("span", { class: "muted", text: (cur.cached ? "From cache" : Math.round(cur.seconds || 0) + " s") }));
   if (!done && !failed) meta.push(h("span", { class: "muted busy", text: "Working" }));
@@ -625,18 +635,14 @@ function shareUrl(id) {
   return location.origin + location.pathname + docHash(id);
 }
 
-let toastTimer = null;
+const showToast = createToast(() => {
+  const el = h("div", { id: "toast", class: "toast", role: "status" });
+  document.body.appendChild(el);
+  return el;
+});
 
 function toast(message, ms = TOAST_MS) {
-  let el = document.getElementById("toast");
-  if (!el) {
-    el = h("div", { id: "toast", class: "toast", role: "status" });
-    document.body.appendChild(el);
-  }
-  el.textContent = message;
-  el.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), ms);
+  showToast(message, ms);
 }
 
 // A voice message (nothing heard, no words, an error) stays on screen at least this long.
@@ -693,6 +699,7 @@ function renderDocument(cur) {
   );
   heroBox.querySelector("img") && heroBox.querySelector("img").addEventListener("error", () => heroBox.classList.add("plain"));
   const body = [];
+  noteSpoiler(cur);
   if (cur.status === "failed") {
     body.push(h("div", { class: "fail" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")));
   } else if (cur.status !== "done") {
@@ -700,6 +707,7 @@ function renderDocument(cur) {
   } else if (doc) {
     const shown = [hero, ...inlineImages(doc.markdown)];
     body.push(h("div", { class: "doc-body" }, renderArticle(doc.markdown, { links, cite: citeChip })), renderGallery(galleryImages(answer, shown)), renderSources(links));
+    if (hasSpoiler(answer)) body.push(h("div", { class: "blocks" }, renderBlocks(answer.blocks.filter((b) => b.type === "spoiler"), { links })));
   } else {
     body.push(h("div", { class: "blocks" }, renderBlocks(answer.blocks, { links })));
   }

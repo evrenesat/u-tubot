@@ -28,3 +28,10 @@ The copied files are adapted, not vendored unchanged: paths come from the scratc
 thresholds from `[cuts.watched]`, child `ffmpeg` calls go through `watch/ffmpeg.py` with a
 cancel event, and the backend's job/event/progress rules wrap them. Do not remove the origin
 header from a copied file.
+
+## Optional dependencies used as libraries
+
+`trafilatura` (Apache-2.0) is pinned in the optional extra `research`
+(`pyproject.toml`, `uv.lock`): research mode (`src/utubot/researchmode/extract.py`) calls it as a
+library and copies none of its code. Without the extra installed, research mode reports
+"not installed" and reads no pages.

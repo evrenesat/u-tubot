@@ -224,6 +224,10 @@ public class UtubotSidebarUsageTest {
     @Test
     public void choicesAreTheSettingValues() {
         assertTrue(UtubotSidebarUsage.isChoice(0));
+        assertTrue(UtubotSidebarUsage.isChoice(1));
+        assertTrue(UtubotSidebarUsage.isChoice(2));
+        assertTrue(UtubotSidebarUsage.isChoice(3));
+        assertTrue(UtubotSidebarUsage.isChoice(7));
         assertTrue(UtubotSidebarUsage.isChoice(14));
         assertFalse(UtubotSidebarUsage.isChoice(10));
     }

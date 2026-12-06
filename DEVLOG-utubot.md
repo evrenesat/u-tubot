@@ -18,6 +18,38 @@
 - Tests: `VoiceLoopTest` (pause and stop restore the duck, trigger log, failed upload), `onset.test.mjs` (boolean duck), `turns.test.mjs` (`playerFraction`). Phone unit tests and node tests pass.
 - Not verified on a device: the owner's Galaxy was not reachable by mDNS. The 413 source (server `max_upload_bytes` or a proxy) is not in this repo; the phone cap of 240 s stays under 8 MiB.
 - Open: no capture-length cap change; the 56 s capture was not size-limited.
+## 2026-12-06 (UTB-1018: a removed series stays out after a start under 30 s, PR 576 review)
+
+- A title-level removal is compared with the title's anchor (newest started or finished entry), not with the newest entry of any kind. A start under 30 s no longer brings a removed series back: `UtubotFilmsProgress.rowOf` hides it when `dismissal.updatedAt > anchor.updatedAt`, and `seriesNeedingEpisodes` skips it when `dismissedAt > anchor.updatedAt`, so no episode fetch is due for it. `newestOf` is gone.
+- Tests: `UtubotFilmsProgressTest.aStartUnderTheFloorDoesNotBringARemovedSeriesBack` (E1 finished, series removed, E2 opened for 10 s: no card, no fetch due). Gradle `:common:testStutubotDebugUnitTest --tests 'com.liskovsoft.smartyoutubetv2.common.utubot.*'`: 1497 run, 0 failed, 1 skipped (pre-existing).
+- Branch merged with origin/main (PRs 577, 578, 582, 583); DEVLOG conflict kept both sections.
+- Not run on a device (no adb). Happy-path suite left to the coordinator.
+
+## 2026-12-06 (UTB-1009: watch progress checkpoint 0 review fixes on PR 576)
+
+- The row anchors each title on its newest started or finished entry. An entry under 30 s that is not finished no longer hides the title (`UtubotFilmsProgress.continueRow`, `anchorOf`), so a 10 s start after S01E12 finished keeps "Next: S01E13" or the finished card.
+- `nextAired` is gone: the next card is the first aired episode after the anchor that is not finished. The row kinds are the enum `UtubotFilmsProgress.RowKind` (`RESUME`, `NEXT`, `FINISHED_UNKNOWN`), replacing the `next` and `finished` booleans.
+- The log is one line per title considered (tag `UtubotFilms`): `continue: <title> "<name>" shown|hidden ... source=local`, dismissed and under-floor titles included. Format in `ai/CONTRACT.md`.
+- The list time is in its own prefs `utubot_films_episode_times`; `utubot_films_episodes` holds the plain array an older build reads. The wrapped `{"at","episodes"}` value is migrated on read.
+- The Films episode fetch starts after the sync round outcome (success or failure), so a series that arrives by sync gets its list in the same open.
+- An episode request interrupted by leaving the screen gives its 10-minute slot back (`releaseEpisodeRequest`).
+- Tests: `UtubotFilmsProgressTest` (under-floor anchor, next skips finished, log lines) and `UtubotFilmsEpisodesTest` (plain array and time prefs, migration, interrupted slot). Not run on a device (no adb).
+
+## 2026-12-06 (UTB-1004: a finished series stays in Continue watching, the episode list is fetched)
+
+- A series whose finished episode has no stored episode list stays in Continue watching with a card `S02E12 finished` (it used to vanish). The list is fetched in the background from the catalogue's series meta, at most once per title per 10 min, stored with its time and refreshed after 24 h; the Films rows are drawn again when a list arrives.
+- The row logs `continue: <title> S02E12 finished, episodes <n>, next <S02E13|none|unknown>` (tag `UtubotFilms`) for each finished series.
+- Tests: `UtubotFilmsProgressTest` (finished card, list arrives, stale and fresh lists, rate limit, log line, removal still hides) and `UtubotFilmsEpisodesTest` (fetch, failure retried after the gap, stale refresh). Contract: "Continue watching, finished series (UTB-1004)".
+- Not run on a device (no adb).
+## 2026-12-06 (UTB-1035: sidebar hide-by-use: periods from 1 day, count only real entry)
+
+- Owner (6 Dec): 7 days is too long a minimum, and a focus resting on the rail (2 s) or the section selected at start (30 s) counted as a use.
+- Now: periods are Off, 1, 2, 3, 7, 14, 30, 60 days (`UtubotSidebarUsage.HIDE_AFTER_DAYS_CHOICES`); the label is a plural (`sidebar_hide_days`). Stored values are kept.
+- Now: a use counts only on entry: DPAD right from the rail into the section's content (`ModernBrowseFragment.routeKey`) or OK on the section (`onSectionClicked`), via `BrowsePresenter.onSidebarSectionEntered`. The timers (`UtubotSidebarDwell`, 2 s and 30 s, `cancelSidebarUse`) are removed; a rail focus, More, Less and the account item count nothing.
+- Library survey: no library needed. The rule is a timestamp per section and a count of entries, in the existing `UtubotSidebarUsageStore`; the Android leanback focus callbacks already report the rail focus and the content entry we need.
+- Tests: `BrowsePresenterSidebarTest` (rail focus resting counts nothing, entering the content counts, OK counts, More and Less count nothing, the start section counts nothing until entered, the periods), `UtubotSidebarUsageTest.choicesAreTheSettingValues`, `MainUIDataTest.sidebarHideAfterDaysIsPersisted` (1 day round trip), `ModernBrowseFragmentSidebarTest` (the hooks in their methods).
+- Not a flake fix: `UtubotAssessFlowTest` fails about one run in two on main and on this branch, with the same "resolver did not finish" (5 s wall-clock poll); it is not caused by this change.
+- Not done: before/after screenshots (emulator), see the pull request.
 
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, server episode list cache)
 

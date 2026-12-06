@@ -52,6 +52,11 @@ utubot app sync-github ...          alias of sync-release --forge github (the CD
 utubot app ci-state --sha SHA [--repo OWNER/NAME] [--forge github|forgejo]
                                     print a commit's CI state: success, pending or failure (exit 0, 2, 1)
 utubot prompts validate FILE        check a prompt set file
+utubot research-probe "QUERY"       run one research-mode search and read its top pages: hosts, sizes,
+                                    times and cache state, never page text. Owner only, like
+                                    youtube-record: it reaches your search engine and the open web
+                                    (needs [researchmode] enabled, [researchmode.search] url and
+                                    `uv sync --extra research`); it refuses under tests and CI
 ```
 
 ## Configuration reference
@@ -154,6 +159,20 @@ the app applies on import (`assess`, `mark_only`, `answer_in_menu`, `summary_pan
 Updates from GitHub ([Updates](#updates)): `forge` (`github` or `forgejo`), `forgejo_url`, `github_repo`, `signing_cert_sha256`, `apksigner_path`, `github_token_env`,
 `keep_versions`, `apksigner_timeout_s`, `sync_timeout_s`, `sync_releases_per_page`, `sync_max_apk_bytes`; for the web UI's update
 page `release_check_ttl_s` (600), `release_check_error_ttl_s` (60), `release_check_min_interval_s` (30).
+
+**`[researchmode]`**: research mode — answers about a video looked up on the open web, with sources
+(`ai/RESEARCH_MODE_PLAN.md`); off until `enabled`, and nothing is fetched while it is off. `[researchmode.search]`: `url` (your own
+SearXNG JSON endpoint, no default; empty = not configured), `language`, `timeout_s`, `max_bytes`, `max_redirects`, `min_interval_s`
+(at most one search in flight and this long between two searches). `[researchmode.urls]`: `deny_hosts` (suffix matches; the YouTube
+hosts are in the default list — every YouTube access stays behind the gate — and shorteners and the sign-in hosts of large providers
+are yours to add) and `allow_hosts` (empty: every public host; when filled, only these are fetched, on the URL asked for and on the
+final URL of a redirect). Then the bounds: `results_per_query`, `max_pages`, `max_pages_per_host`, `query_max_chars`, `fetch_timeout_s`,
+`page_max_bytes` (the streamed read is cut here), `page_max_redirects`, `host_min_interval_s` (one request per host at a time and this
+long between their starts), `min_text_chars` (a page under it counts as refused), `page_store_chars`, and the cache lifetimes
+`search_ttl_h`, `page_ttl_d`, `page_fail_ttl_h` (refused, skipped and failed pages are retried after this long), `robots_ttl_h`.
+Reading pages needs the optional extra: `uv sync --extra research` (trafilatura, Apache-2.0); without it every page reports
+`not installed`. Check the setup with `utubot research-probe "QUERY"` (below), which prints hosts, sizes, times and cache state and
+never page text.
 
 **`[default_policy]`** and **`[[users]]`**: see [policy.md](policy.md). They also carry the defaults of the [per-user
 settings](#per-user-settings): `models`, `auto_transcribe`, `auto_transcribe_max_minutes`, `cut_mode`, `summary_delay_ms`, `update_checks`,

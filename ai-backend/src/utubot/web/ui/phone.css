@@ -237,6 +237,13 @@ figcaption { font-size: 13px; color: var(--muted); padding: 6px 2px 0; }
 .timeline li::before { content: ""; position: absolute; left: -20px; top: 8px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
 .timeline .t { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--accent); min-width: 48px; }
 
+.spoiler { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+.spoiler-head { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 12px 16px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.spoiler-label { font-weight: 600; color: var(--accent); }
+.spoiler-warning { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.spoiler-body { padding: 0 16px 12px; filter: blur(7px); user-select: none; transition: filter 0.2s; }
+.spoiler.open .spoiler-body { filter: none; user-select: auto; }
+.spoiler-body p { margin-bottom: 8px; }
 .quote { margin: 0; padding: 12px 16px; border-left: 3px solid var(--accent2); background: var(--surface); border-radius: 0 var(--radius) var(--radius) 0; font-style: italic; }
 .quote p { margin-bottom: 6px; }
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 14px; }
