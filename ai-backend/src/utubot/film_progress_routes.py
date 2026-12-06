@@ -1,8 +1,8 @@
 """Watch progress of films and episodes, shared by every TV of the user (see ``film_progress.py``).
 
-- ``PUT    /v1/films/progress``            ``{"items":[{"id","title_id","type","name","poster"?,"season"?,"episode"?,"position_ms","duration_ms","updated_ms","device"}]}`` (1 to 50 items); ``{"stored","ignored","seq"}``.
+- ``PUT    /v1/films/progress``            ``{"items":[{"id","title_id","type","name","poster"?,"season"?,"episode"?,"position_ms","duration_ms","updated_ms","device"}],"sent_ms"?}`` (1 to 50 items); ``{"stored","ignored","seq"}``.
 - ``GET    /v1/films/progress``            every title with a position (at most 500, newest first) as ``{"seq","items"}``; with ``since=<seq>`` the changes after it as ``{"seq","more","items"}`` (removals included, ``removed:true``).
-- ``DELETE /v1/films/progress/{id}``       remove from continue watching: a removal with a new seq, so every TV drops it.
+- ``DELETE /v1/films/progress/{id}?sent_ms=&at_ms=&device=&name=&kind=``  remove from continue watching: a removal with a new seq, so every TV drops it. ``at_ms`` is when the viewer removed it on the TV's clock (``sent_ms`` the same clock at send); all optional.
 - ``GET    /v1/films/progress/conflicts``  the unresolved progress conflicts (at most 50) as ``{"items"}``.
 - ``POST   /v1/films/progress/conflicts/{id}/resolve``  ``{"choice":"furthest"|"mine"|"theirs"}`` -> ``{"ok","seq","item"}``; a resolved conflict is a no-op.
 - ``GET|PUT /v1/films/prefs/progress``     ``{"progress_conflict":"ask|furthest|newest"}``, the rule for conflicting positions (default ``ask``).
@@ -25,6 +25,7 @@ from .film_progress import (
     ProgressPrefs,
     check_id,
     clean_item,
+    whole_ms,
 )
 from .stremio_sync import StremioStateSync
 
@@ -75,9 +76,14 @@ def install_film_progress_routes(app: FastAPI, d: Any) -> None:
         now = now_ms()
         checked = []
 
+        try:
+            sent = whole_ms(body.get("sent_ms"), "sent_ms")
+        except ProgressError as exc:
+            return bad(str(exc))
+
         for raw in items:
             try:
-                checked.append(clean_item(raw, now, poster_ok))
+                checked.append(clean_item(raw, now, poster_ok, sent))
             except ProgressError as exc:
                 return bad(str(exc))
 
@@ -120,10 +126,28 @@ def install_film_progress_routes(app: FastAPI, d: Any) -> None:
         return {"ok": True, "seq": result["seq"], "item": result["item"]}
 
     @app.delete("/v1/films/progress/{item_id}")
-    async def films_progress_remove(item_id: str, user=Depends(current_user)) -> Any:
+    async def films_progress_remove(
+        item_id: str,
+        sent_ms: int | None = Query(None, ge=0),
+        at_ms: int | None = Query(None, ge=0),
+        device: str | None = None,
+        name: str | None = None,
+        kind: str | None = None,
+        user=Depends(current_user),
+    ) -> Any:
         try:
             check_id(item_id)
+            seq = progress.remove(
+                user.name,
+                item_id,
+                now_ms(),
+                at_ms=at_ms,
+                sent_ms=sent_ms,
+                device=device or "",
+                name=name or "",
+                kind=kind,
+            )
         except ProgressError as exc:
             return bad(str(exc))
 
-        return {"ok": True, "seq": progress.remove(user.name, item_id, now_ms())}
+        return {"ok": True, "seq": seq}

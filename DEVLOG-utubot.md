@@ -1,3 +1,8 @@
+## 2026-12-06 (UTB-1007 checkpoint 5: watch progress removal identity and clock correction)
+
+- Server: a removal keeps its type, name and device; the DELETE takes optional `at_ms` and the PUT an optional `sent_ms`, so a late removal does not hide newer progress and a slow TV clock is corrected. Old clients unchanged.
+- Tests: `ai-backend/tests/test_film_progress_removal_clock.py`. Contract: "Watch progress: removal identity and clock correction". Details in `ai-backend/DEVLOG.md`.
+
 ## 2026-12-06 (UTB-951: in place fix of PR 559, review round 6, stale notification and one page stop)
 
 - Every voice notification goes through `VoiceNotifier` (a lock and a foreground flag): `begin` starts the foreground and sets the flag under the lock, `shutdown` clears it and removes the foreground under the same lock, so a late mic-state post cannot re-post after the removal. `VoiceNotifierTest` covers a post after shutdown.
