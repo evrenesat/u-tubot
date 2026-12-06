@@ -50,7 +50,6 @@ import java.util.List;
  */
 public class ModernPlaybackFragment extends PlaybackFragment {
     private static final long FOCUS_PLAY_ON_SHOW_MS = 1_000;
-    private static final int BASE_DIM_COLOR = 0x4D000000;
     private final ViewTreeObserver.OnGlobalLayoutListener mStyleProgress = this::styleOverlay;
     private final OnChildViewHolderSelectedListener mRowSelected = new OnChildViewHolderSelectedListener() {
         @Override
@@ -199,7 +198,7 @@ public class ModernPlaybackFragment extends PlaybackFragment {
 
     @Override
     protected Drawable getControlsBackgroundDrawable() {
-        return new ModernPlayerScrim(BASE_DIM_COLOR, ModernColorScheme.playerScrim(requireContext()),
+        return new ModernPlayerScrim(ContextCompat.getColor(requireContext(), R.color.modern_player_scrim_base), ModernColorScheme.playerScrim(requireContext()),
                 getResources().getDimensionPixelSize(R.dimen.modern_player_scrim_top), ModernPlayerScrim.isHdr(getPlayingVideoFormat()));
     }
 
