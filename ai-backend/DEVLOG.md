@@ -1,3 +1,13 @@
+## 2026-12-06 (UTB-1031 checkpoint B2: page outcome classifier, research browser reads)
+
+- New `page_outcome.py`: `classify(requested_url, final_url, status, text)` returns `Outcome(kind, reason, confidence)`, kind `ok|login_required|blocked|failed`. Pure: input is the Playwright accessibility snapshot text (YAML-like tree), no HTML, no network, no site list.
+- Rules, in order: redirect to a login path or login host (not when the request was already one); status 403/429 blocked; captcha / unusual traffic / access denied phrases on a page under 150 words; password field or login button in a form on a page with under 80 words of prose; login phrases in several languages on such a page; status 401 login; other 4xx/5xx failed; under 15 words failed; else ok.
+- A login link in the header of a normal article stays ok (the prose-length guard).
+- Fixtures `tests/fixtures/page_outcome/`: synthetic social login wall, photo login wall, news article with a header "Sign in" link, captcha page, empty page. Hosts are example placeholders.
+- Tests: `tests/test_page_outcome.py` (22): the fixtures, redirects, statuses, multilingual phrases, long-article false-positive guards.
+- No wire change (internal module; B4 wires it into the reader). `ai/CONTRACT.md` unchanged.
+- Full suite: 3233 passed. Ruff check and format clean.
+
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, the server episode list cache)
 
 - Tables `film_episodes(title_id,season,episode,name,released_ms)` and `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`, added in `db.py` by `CREATE TABLE IF NOT EXISTS` (no migration of rows, nothing rewritten; rollback needs no database step).
