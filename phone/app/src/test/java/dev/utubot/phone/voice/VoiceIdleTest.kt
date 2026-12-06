@@ -62,11 +62,6 @@ class VoiceIdleTest {
     }
 
     @Test
-    fun aRefusedTapShutsDownOnceItIsNoLongerPending() {
-        assertEquals(IdleAction.Shutdown, action(wake = false, otherPauses = setOf(PAUSE_REASON_OTHER_APP), tapPending = false))
-    }
-
-    @Test
     fun wakeWordOffMidRecordingShutsDownWhenTheCaptureEnds() {
         assertEquals(IdleAction.Shutdown, action(wake = false, stopWhenIdle = true))
         assertEquals(IdleAction.Shutdown, action(wake = true, stopWhenIdle = true, silenced = true))

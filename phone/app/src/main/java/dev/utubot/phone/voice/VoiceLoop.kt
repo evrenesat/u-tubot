@@ -298,7 +298,7 @@ class VoiceLoop(
         promptAfterStop = true
         onStopPlayback()
         if (promptAfterStop) {
-            if (!appPlaying) {
+            if (!appPlaying || paused || isPaused()) {
                 beginPrompt()
             } else {
                 stopWait = scope.launch {

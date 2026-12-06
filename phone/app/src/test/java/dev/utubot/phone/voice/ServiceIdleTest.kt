@@ -37,8 +37,34 @@ class ServiceIdleTest {
         h.idle.attach { block -> backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { block() } }
         assertEquals("a pending tap holds the service up", emptyList<String>(), h.actions)
         h.idle.tapDelivered()
-        h.idle.settle()
+        assertEquals("the held pause keeps a delivered tap's service up", emptyList<String>(), h.actions)
+        h.pauses.value = emptySet()
         assertEquals(listOf(IdleAction.Shutdown.name), h.actions)
+    }
+
+    @Test
+    fun aPauseHeldWhileThePagePlaysStopsThePageOnceAndShutsDownAfterTheRefusal() = runTest {
+        val events = mutableListOf<String>()
+        var pageStops = 0
+        val h = harness(this, held = setOf(PAUSE_REASON_PAGE))
+        val loop = VoiceLoop(
+            this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, { error("unexpected $it") },
+            { events += "message" },
+            onStopPlayback = { pageStops++ },
+            isPaused = { true }, pausedText = { "paused" }, onRefused = { h.idle.tapRefused() },
+        )
+        loop.playbackStarted()
+        h.idle.tapStarted()
+        h.idle.attach { block -> backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { block() } }
+        loop.tap()
+        h.idle.tapDelivered()
+        loop.pause()
+        loop.playbackEnded()
+        advanceUntilIdle()
+        assertEquals(1, pageStops)
+        assertEquals(listOf("message"), events)
+        assertEquals(listOf(IdleAction.Shutdown.name), h.actions)
+        loop.stop()
     }
 
     @Test
