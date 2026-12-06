@@ -32,12 +32,19 @@ public class UtubotProgressClientTest {
     private final AtomicReference<String> mQuery = new AtomicReference<>();
     private final AtomicReference<String> mBody = new AtomicReference<>();
     private final AtomicReference<String> mAuth = new AtomicReference<>();
+    private final AtomicReference<String> mPrefsBody = new AtomicReference<>();
     private volatile int mPutCode = 200;
     private volatile int mDeleteCode = 200;
 
     @Before
     public void start() throws IOException {
         mServer = new TinyHttpServer();
+        mServer.on("/v1/films/prefs/progress", request -> {
+            mPath.set(request.path);
+            mPrefsBody.set(request.body);
+
+            return new TinyHttpServer.Response(200, "{\"progress_conflict\":\"furthest\"}");
+        });
         mServer.on("/v1/films/progress", request -> {
             mMethod.set(request.method);
             mPath.set(request.path);
@@ -51,6 +58,12 @@ public class UtubotProgressClientTest {
 
             if ("PUT".equals(request.method) && mPutCode != 200) {
                 return new TinyHttpServer.Response(mPutCode, "{\"error\":\"bad item " + FILM + "\"}");
+            }
+
+            if ("POST".equals(request.method) && request.path.endsWith("/resolve")) {
+                return new TinyHttpServer.Response(200, "{\"ok\":true,\"seq\":9,\"item\":{\"id\":\"" + FILM + "\",\"title_id\":\"" + FILM
+                        + "\",\"type\":\"movie\",\"name\":\"Heat\",\"poster\":\"\",\"season\":0,\"episode\":0,\"position_ms\":900000,"
+                        + "\"duration_ms\":6000000,\"updated_ms\":800,\"device\":\"resolved\",\"watched\":false,\"removed\":false,\"seq\":9}}");
             }
 
             if ("GET".equals(request.method)) {
@@ -164,6 +177,34 @@ public class UtubotProgressClientTest {
         assertEquals("DELETE", mMethod.get());
         assertEquals("/v1/films/progress/" + FILM, mPath.get());
         assertEquals("Bearer " + TOKEN, mAuth.get());
+    }
+
+    @Test
+    public void resolveReadsTheStoredRowFromTheItemOfTheServersReply() throws Exception {
+        Entry stored = new UtubotClient(base(), TOKEN).resolveProgressConflict(FILM, "furthest");
+
+        assertEquals("POST", mMethod.get());
+        assertEquals("/v1/films/progress/conflicts/" + FILM + "/resolve", mPath.get());
+        assertEquals("{\"choice\":\"furthest\"}", mBody.get());
+        assertEquals(FILM, stored.id);
+        assertEquals(900_000, stored.positionMs);
+        assertEquals(800, stored.updatedAt);
+        assertEquals(9, stored.seq);
+    }
+
+    @Test
+    public void theRuleIsReadAndSavedOnTheAccountsPrefsRoute() throws Exception {
+        UtubotClient client = new UtubotClient(base(), TOKEN);
+
+        assertEquals("furthest", client.setProgressConflictMode("furthest"));
+        assertTrue(mPrefsBody.get().contains("\"progress_conflict\":\"furthest\""));
+        assertEquals("/v1/films/prefs/progress", mPath.get());
+    }
+
+    @Test
+    public void theRuleIsReadFromThePrefsRouteToo() throws Exception {
+        assertEquals("furthest", new UtubotClient(base(), TOKEN).progressConflictMode());
+        assertEquals("/v1/films/prefs/progress", mPath.get());
     }
 
     @Test

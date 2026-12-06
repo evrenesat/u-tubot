@@ -1,3 +1,26 @@
+## 2026-12-05 (UTB-933: round 6 on PR 557, in place: kept unsent rows re-dated after the reply)
+
+- `takeResolved` re-dates a queued local row that is not newer than the reply to `reply.updatedAt + 1` (device cleared), so the server accepts it as newer than the resolved row and the pull's `merge()` does not overwrite it. Fixes the unsent 45:00 with Furthest (41:00 kept) and a save during the resolve request.
+- Tests (`UtubotFilmProgressSyncTest`, 67 pass): the save-timing tests date TV saves before the server's resolved row (`BEFORE_SERVER`); `aSaveMadeWhileTheBatchIsInFlightIsKeptAfterThePassedResolve` and `anUnsentRowIsKeptWhenTheDialogAnswerIsFurthestAndItIsTheFurther` fail without the re-date. New: an unsent watched mark with Furthest; a save during the resolve request; a save during the batch below the resolved row; retry after the round's writes; a bare retry.
+- Mutations: removing the round order fails three retry tests; removing the sent-row snapshot fails the in-flight save below the resolved row.
+- Not run on a device.
+
+## 2026-12-05 (UTB-885: progress conflicts review fixes on PR 557, in place)
+
+- A write that passes a parked pair resolves `furthest` even when the server parks it again; the old `parkedAgain` exclusion left the conflict open and the server behind (cases: this TV 12 / other 41 and 41 then 70; this TV 41 / other 12; a skip to 45 before the first send).
+- A watched mark wins in `furthest` on the TV and the server; a conflicted title with a mark no longer resumes at the parked position.
+- Tests: the passed-pair test starts from a real parked state; the resolve round parses the real `{"ok","seq","item"}` reply through `UtubotClient`; dialog triggers (films browse, after a sync round, never in playback or background) are tested through `UtubotProgressConflictDialog.nextToShow`.
+- Not run on a device.
+
+## 2026-12-05 (UTB-845: progress conflicts TV fixes on PR 546, replaces 546)
+
+- Resolve reads the row from `item` of the server's `{"ok","seq","item"}` (it always failed before with "not readable"). A client test answers the real shape.
+- The base of a title is the last server copy received (`merge`) and only moves forward; a local write no longer replaces it, and `startFrom` is removed.
+- The rule `films_progress_conflict` is read each sync round from `GET /v1/films/prefs/progress` and saved from the films settings with `PUT`; classified device-only in both schema tests.
+- Remember my choice is shown only on Furthest and sets `furthest`; This TV and Other never change the rule. Back snoozes a conflict; one resolve at a time; the dialog opens on films browse open and after a sync round.
+- Tests: the films settings list has six options; `UtubotProgressConflictsTest` (remember rule, snooze and in-flight, the answers); `UtubotProgressClientTest` (resolve item, rule route); `UtubotFilmProgressSyncTest` (rule mirror, base).
+- Not run on a device.
+
 ## 2026-12-05 (UTB-848 fixed in place: update banner, saved status, notification question, texts, tests)
 
 - Main screen: "Update X available" or "Update X ready" banner with an Install button, hidden during a voice turn. Install runs the Settings pass.
