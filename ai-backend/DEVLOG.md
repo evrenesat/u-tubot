@@ -1,3 +1,9 @@
+## 2026-12-06 (UTB-1029 checkpoint A2: gateway client with tools and tool_calls)
+
+- `llm.py`: `complete()` and `chat_result()` take optional `tools` and `tool_choice`; the body gets them only when `tools` is set. `_parse()` keeps `message.tool_calls` as `ToolCall(id, name, arguments, raw_arguments, error)` (`parse_tool_call`): malformed or non-object arguments stay raw with `error` set, never dropped. `chat_result()` returns a content-less reply that has tool calls instead of raising "no answer"; a reply with neither text nor calls still raises.
+- Tests: `tests/test_llm_tools.py` (14): request body with and without tools, single and parallel calls, malformed and non-object arguments, empty arguments, unusable entries, the unchanged text path, a malformed `tool_calls` value.
+- Contract: "Gateway tool calls" addendum in `ai/CONTRACT.md`. No client change.
+
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, the server episode list cache)
 
 - Tables `film_episodes(title_id,season,episode,name,released_ms)` and `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`, added in `db.py` by `CREATE TABLE IF NOT EXISTS` (no migration of rows, nothing rewritten; rollback needs no database step).
