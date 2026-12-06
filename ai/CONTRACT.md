@@ -1355,6 +1355,8 @@ The film's release facts (`source_kind`, `source_key`, `release_key`, `release_d
 
 Film subtitle lines (UTB-1013): a film's `film` object may carry `"subtitles_near":[{"t_s","text"}]`, at most 30 entries in time order. These are the cues of the subtitle track selected on the TV (embedded or from the internet, whatever the player holds) whose start lies in `[position_s - 20, position_s + 5]`. `text` has its markup and `{...}` tags removed, white space collapsed and is cut to 200 characters. The field is omitted when no subtitle track is selected, nothing is loaded yet, or no cue falls in the window. The TV reads the lines from memory on the scheduler thread, never from disk. Not sent for a YouTube video.
 
+Film subtitles near the position (`film.subtitles_near`, UTB-1012): an optional list, at most 40 items, of `{"t_s":<seconds>,"text":<line>}` (text at most 300 characters) that the TV reported for the lines around the paused position. The server keeps the well-formed items and drops the others without refusing the post; an absent or empty list is left out. A research question on a film puts them in the context and in the vision prompt as `Subtitles near the position:` (only the lines inside the vision window: from `[research] vision_transcript_before_s` (20) before the position to `vision_transcript_after_s` (5) after it; a watch-along question keeps only those before it). In the vision prompt the times are relative to the pause (`[-2.4 s] ...`).
+
 Sent on every change (screen, focus, play, pause, seek) after a debounce of about 1 s, with a heartbeat every 30 s while the player runs.
 With the device setting `screen.share` off the TV sends one `{"screen":"other"}` and stops. The setting is device scope, default on.
 The browser extension sends the same document from its watch, search and channel pages (parity row `screen-share`, not built yet).
@@ -1806,6 +1808,16 @@ All routes take a user token or browser session (a state-changing call from a se
 - Page bridge for the native shell (all optional): `window.UtubotNative` `speak(text)`, `stopSpeaking()`, `startVoice()`, `voiceState()`; the shell
   calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
   The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
+
+### Phone research: the picture strip and the subtitles (addendum, UTB-1012)
+
+- The picture of a question is a strip of frames, not one: the paused moment (0 s) and the offsets in `[research] vision_offsets_s` (default `[-3.0, -1.5, 0.0, 1.0]`, at most 8) around the position, clamped to 0 and to the duration when known, fetched concurrently by the existing frame cache keys. A `no_future` (watch-along) question asks only the offsets at or before the position.
+- The strip's offsets are exact for a YouTube video too (`@exact<bucket>` keys, the 0.5 s bucket, no rounding to `frame_position_step_s`), so each offset is its own frame; watch-along keeps the rounded step.
+- The moment must arrive (it is the stored `research_tasks.frame`); a failed offset is left out and the others are kept. A failed moment says what it said before (no picture, or the film could not be taken).
+- The vision model gets the strip as several images in time order, each text-labelled `Frame at <offset> s`, with the note that the viewer paused at 0 s and may mean anything in the strip. With `vision_multi_image = false` (a model that takes one image) the strip is one labelled contact sheet, side by side, no wider than `[screens] frame_width` (`vision_strip.py`, Pillow).
+- The YouTube transcript in the vision prompt is the lines from `vision_transcript_before_s` (20) before to `vision_transcript_after_s` (5) after the position. The writer's context keeps `transcript_window_s` as before.
+- A film's `film.subtitles_near` (see "Screen state, frame and asks") goes into the vision prompt and the context as `Subtitles near the position:`, only the lines in the vision window (-20..+5 s). The vision prompt's transcript and subtitle times are relative to the pause (`-2.4 s`); a pause in a silent gap gets no transcript section (no fallback to the start of the transcript).
+- Tests: `tests/test_research_vision_strip.py`. Clients: server only (parity n/a); the TV's `subtitles_near` report is a separate task.
 
 ### Phone research: documents, sessions, server speech (addendum, 2026-12-02)
 
