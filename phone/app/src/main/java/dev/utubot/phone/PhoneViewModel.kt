@@ -31,6 +31,7 @@ import dev.utubot.phone.update.notificationAction
 import dev.utubot.phone.update.tapAction
 import dev.utubot.phone.voice.ListeningController
 import dev.utubot.phone.voice.ServiceVoiceControl
+import dev.utubot.phone.voice.VoiceError
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceLog
 import dev.utubot.phone.voice.voiceLogSender
@@ -171,7 +172,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         .onEach { VoiceHub.setReleaseEnabled(it.releaseMicForOtherApps) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, VoiceSettings())
     val voice: StateFlow<VoiceStatus> = VoiceHub.status
-    val voiceError: StateFlow<String?> = VoiceHub.error
+    val voiceError: StateFlow<VoiceError?> = VoiceHub.error
 
     fun saveVoiceSettings(value: VoiceSettings) {
         viewModelScope.launch {

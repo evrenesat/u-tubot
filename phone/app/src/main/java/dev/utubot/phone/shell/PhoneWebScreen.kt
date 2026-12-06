@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,8 +59,9 @@ import dev.utubot.phone.ui.childCanScrollUp
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import dev.utubot.phone.ui.stateText
 import dev.utubot.phone.voice.PAUSE_REASON_PAGE
+import dev.utubot.phone.voice.MicStatus
+import dev.utubot.phone.voice.VoiceError
 import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.TtsHolder
@@ -74,14 +76,14 @@ import kotlinx.coroutines.launch
 private const val HTTP_UNAUTHORIZED = 401
 private const val HTTP_FORBIDDEN = 403
 private const val ERROR_AUTO_HIDE_MS = 6_000L
+private const val PERMISSION_ERROR_ID = -1L
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun PhoneWebScreen(
     pairing: Pairing,
     voice: VoiceStatus,
-    voiceError: String?,
-    wakeConfigured: Boolean,
+    voiceError: VoiceError?,
     spokenDetail: SpokenDetail,
     onMic: () -> Unit,
     themeMode: ThemeMode,
@@ -199,29 +201,28 @@ fun PhoneWebScreen(
                 modifier = Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onSettings),
             ) { Box(contentAlignment = Alignment.Center) { Text("⚙") } }
         }
-        val errorLine = if (permissionDenied) "Microphone permission is needed." else voiceError
-        var dismissed by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(errorLine) {
+        val errorLine = if (permissionDenied) VoiceError(PERMISSION_ERROR_ID, "Microphone permission is needed.") else voiceError
+        var dismissed by remember { mutableStateOf<Long?>(null) }
+        LaunchedEffect(errorLine?.id) {
             if (errorLine != null) {
                 delay(ERROR_AUTO_HIDE_MS)
-                dismissed = errorLine
+                dismissed = errorLine.id
             }
         }
-        val shownError = errorLine?.takeIf { it != dismissed }
-        if (shownError != null) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = if (shownError != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
-                modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 8.dp, end = 56.dp)
-                    .clip(RoundedCornerShape(16.dp)).clickable { dismissed = errorLine },
-            ) {
-                Text(
-                    shownError ?: stateText(voice, wakeConfigured),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (shownError != null) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        val shownError = errorLine?.takeIf { it.id != dismissed }?.message
+        val mic by VoiceHub.mic.collectAsState()
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (shownError != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 8.dp, end = 56.dp)
+                .clip(RoundedCornerShape(16.dp)).clickable { dismissed = errorLine?.id },
+        ) {
+            Text(
+                shownError ?: "Microphone: ${mic.label}",
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (shownError != null) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         error?.let { message ->
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
