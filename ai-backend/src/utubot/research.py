@@ -60,7 +60,19 @@ STEP_CONTEXT, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
     "read",
     "write",
 )
-BLOCK_TYPES = ("text", "heading", "image", "card", "links", "video", "timeline", "quote", "table")
+BLOCK_TYPES = (
+    "text",
+    "heading",
+    "image",
+    "card",
+    "links",
+    "video",
+    "timeline",
+    "quote",
+    "table",
+    "spoiler",
+)
+SPOILER_TYPE = "spoiler"
 DEFAULT_QUESTION = "What am I seeing?"
 WIKIMEDIA_USER_AGENT = "u-tubot/1.0 (personal research assistant)"
 WIKIMEDIA_DOMAINS = ("wikipedia.org", "wikimedia.org")
@@ -83,6 +95,7 @@ FACT_MAX_CHARS = 200
 TABLE_COLUMNS_MAX = 8
 URL_MAX_CHARS = 2000
 SPEECH_FALLBACK_SENTENCES = 2
+SPOILER_NGRAM = 5
 LOG_INDENT = 2
 TEXT_TYPES = ("text/html", "application/xhtml", "text/plain")
 IMAGE_MAGIC = (
@@ -160,6 +173,15 @@ SCREEN_BACKGROUND_RULE = (
     "Answer exactly what the user said, in their language. The screen context is background: use it only if the"
     " question refers to it or cannot be understood without it. Never describe the screen unless asked."
 )
+SPOILER_RULE = (
+    "When the viewer watches a film or series (the context names a film, a series, a season, an episode or a"
+    " position), the present is the position they are at. Anything after it (later in this episode, later episodes or"
+    " seasons, endings, deaths, reveals) is a spoiler. Leave spoilers out unless the question clearly asks about the"
+    ' future. If the answer needs one, put it ONLY in a block {"type":"spoiler","warning":"one short line, no spoiler'
+    ' words","markdown":"..."} and never in text, document markdown, card, quote or spoken. When the subject of the'
+    " question is ambiguous (for example 'that device'), take the thing visible on screen or named in the captions near"
+    " the position, and say in one short line which one you mean."
+)
 CHATTER_RULE = (
     "When the user's text is not a question or request (a test, a greeting, a remark such as \"I'm just testing\" or"
     ' "can you hear me"), the answer is one short sentence that acknowledges it, for example: '
@@ -205,6 +227,7 @@ WRITE_SYSTEM = (
     '{"type":"timeline","items":[{"t":"1:13","label":"..."}]}\n'
     '{"type":"quote","text":"...","source_url":"<source url>"}\n'
     '{"type":"table","columns":["..."],"rows":[["..."]]}\n'
+    '{"type":"spoiler","warning":"one short line, no spoiler words","markdown":"..."}  (only what is after the position, see the rules)\n'
     'document: {"title":"...","subtitle":"one line","hero_image":"<one of the listed image urls, or the word frame>",'
     '"markdown":"..."} is the long-form article the viewer reads on a page. {document_style} Markdown only: a short lead'
     " paragraph, then sections with ## headings (for example What you're seeing, Background, Key facts as a table or"
@@ -214,6 +237,8 @@ WRITE_SYSTEM = (
     " the source in your links block, and there is one links block with the sources you cited. Use only urls from the"
     " list below, copied exactly. Never put HTML in any field. Answer in the language of the question. "
     + SCREEN_BACKGROUND_RULE
+    + " "
+    + SPOILER_RULE
     + " The document title and subtitle come from the question or its answer, never from the screen context unless the"
     " question asks about the screen. " + CHATTER_RULE + " {style}"
 )
@@ -674,7 +699,7 @@ def validate_answer(
                 problems.append(f"{where}: only one links block")
                 continue
             link_count = len(block["items"])
-        if block["type"] == "text":
+        if block["type"] in ("text", SPOILER_TYPE):
             cited.update(int(n) for n in CITATION_RE.findall(block["markdown"]))
         blocks.append(block)
     if link_count:
@@ -693,12 +718,43 @@ def validate_answer(
         spoken = speakable(first, cfg.spoken_max_chars)
     answer = {"spoken": spoken[: cfg.spoken_max_chars], "blocks": blocks}
     document, doc_problems = validate_document(doc.get(DOCUMENT_KEY), cfg, found, link_count)
-    if document is None:
-        if strict_document:
-            return None, doc_problems
+    if document is None and not strict_document:
         document = document_from_blocks(answer, found, question)
+    if document is None:
+        problems.extend(doc_problems)
+    problems.extend(spoiler_leaks(answer, document))
+    if problems:
+        return None, problems
     answer[DOCUMENT_KEY] = document
     return answer, []
+
+
+def _words_ngrams(text: str, size: int = SPOILER_NGRAM) -> set[tuple[str, ...]]:
+    words = re.findall(r"\w+", text.casefold())
+    return {tuple(words[i : i + size]) for i in range(len(words) - size + 1)}
+
+
+def spoiler_leaks(answer: dict[str, Any], document: dict[str, Any] | None) -> list[str]:
+    """Problems when words of a spoiler block show outside it: in the spoken line, any other block, the article or a
+    spoiler warning. Only word runs of `SPOILER_NGRAM` words count, so a short common phrase does not trip it."""
+    hidden = [b["markdown"] for b in answer["blocks"] if b["type"] == SPOILER_TYPE]
+    if not hidden:
+        return []
+    secret: set[tuple[str, ...]] = set()
+    for text in hidden:
+        secret |= _words_ngrams(text)
+    public = [answer["spoken"], (document or {}).get("markdown") or ""]
+    for block in answer["blocks"]:
+        if block["type"] == SPOILER_TYPE:
+            public.append(block["warning"])
+        elif block["type"] != "links":
+            public.append(" ".join(str(v) for v in block.values()))
+    if any(secret & _words_ngrams(text) for text in public):
+        return [
+            "a spoiler's words must stay only in its spoiler block: not in spoken, text, document, card, quote,"
+            " or the warning"
+        ]
+    return []
 
 
 def validate_document(
@@ -768,6 +824,8 @@ def document_from_blocks(answer: dict[str, Any], found: Found, question: str) ->
     title = question
     for block in answer["blocks"]:
         kind = block["type"]
+        if kind == SPOILER_TYPE:
+            continue
         if kind == "text":
             parts.append(block["markdown"])
         elif kind == "heading":
@@ -939,6 +997,12 @@ def _validate_block(
             problems.append(f"{where}: timeline needs items with t and label")
             return None
         return {"type": kind, "items": items}
+    if kind == SPOILER_TYPE:
+        warning = need("warning", SHORT_MAX_CHARS)
+        markdown = need("markdown", cfg.text_max_chars)
+        if warning is None or markdown is None:
+            return None
+        return {"type": kind, "warning": warning, "markdown": markdown}
     if kind == "quote":
         text = need("text", cfg.text_max_chars)
         if text is None:
@@ -975,7 +1039,11 @@ def fallback_answer(
     if isinstance(doc, dict):
         blocks = doc.get("blocks")
         pieces = (
-            [b.get("markdown") or b.get("text") for b in blocks if isinstance(b, dict)]
+            [
+                b.get("markdown") or b.get("text")
+                for b in blocks
+                if isinstance(b, dict) and b.get("type") != SPOILER_TYPE
+            ]
             if isinstance(blocks, list)
             else []
         )

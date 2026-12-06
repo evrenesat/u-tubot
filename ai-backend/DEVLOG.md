@@ -1,3 +1,12 @@
+## 2026-12-06 (UTB-1014: answers keep spoilers past the viewer's position in a hidden block)
+
+- Prompt: `SPOILER_RULE` (next to the screen rule) says the position is the present for a film or series; later events are spoilers and go only in `{"type":"spoiler","warning","markdown"}`. An ambiguous subject ("that device") is named in one line.
+- Validation: the spoiler block is accepted and kept whole. `spoiler_leaks` rejects a reply whose 5-word run of a spoiler shows in the spoken line, a text, the document, a card, a quote or the warning (one repair call). The spoken answer, the article and the fallback text never read spoiler blocks.
+- Phone: a blurred "Spoiler: tap to show" box with its warning, tap to show and tap to hide. An answer with a spoiler opens with a toast that leaves after 4 s (`SPOILER_TOAST_MS`), via `toast.js`.
+- Tests: `tests/test_research_spoiler.py` (10), `tests/js/spoiler.test.mjs` (4). Full backend run: 3201 passed; node suite 166 passed; ruff check and format clean.
+- Screenshots (412x915, synthetic fixture, before = HEAD, after = this branch) were taken outside the repo and are not committed.
+- Extension: n/a, it renders no research answers yet (`ai/CONTRACT.md` "Spoilers").
+
 ## 2026-12-06 (UTB-1007 checkpoint 5: removal identity and time, clock correction)
 
 - A removal keeps the type, name and device of the stored row (before: `movie`, empty name and device, so no one could tell who removed what). A title with no stored row takes the optional `kind`, `name` and `device` of the DELETE.

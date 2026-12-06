@@ -322,6 +322,14 @@ export function isHeld(reply) {
 
 // Input the page ignored (a held reason from the server, or the page's own voice): a notice that stays NOTICE_MS, never silence.
 export const NOTICE_MS = 6_000;
+// The spoiler toast of an answer with a hidden spoiler: it leaves by itself, no button, and blocks nothing.
+export const SPOILER_TOAST = "This answer has a hidden spoiler";
+export const SPOILER_TOAST_MS = 4_000;
+export const SPOILER_SHOW = "Spoiler: tap to show";
+export const SPOILER_HIDE = "Spoiler: tap to hide";
+export function hasSpoiler(answer) {
+  return (answer && answer.blocks || []).some((b) => b && b.type === "spoiler");
+}
 export const OWN_VOICE_MS = 120_000;
 export const BLANK_NOTICE = NO_WORDS_NOTICE;
 const IGNORED_REASON = {
