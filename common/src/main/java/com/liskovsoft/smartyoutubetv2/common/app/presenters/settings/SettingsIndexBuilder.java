@@ -111,7 +111,8 @@ public final class SettingsIndexBuilder {
                 }
             }
         }
-        String path = String.join(" > ", mPath);
+        // The last row walked opened this dialog: it names the dialog, so the path is the sections above it
+        String path = String.join(" > ", mPath.subList(0, Math.max(0, mPath.size() - 1)));
 
         for (OptionCategory category : categories) {
             for (OptionItem option : category.options) {
