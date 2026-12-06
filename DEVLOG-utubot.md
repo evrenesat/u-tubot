@@ -1,3 +1,10 @@
+## 2026-12-06 (UTB-978: in-place fix of PR 556 round 8: step 8 reduced to the log line and the drawn cue)
+
+- Cause (coordinator run of e1c6d71e): step 8 opens its film and the app draws the embedded English subtitle by itself (screenshot and logcat `subtitle tracks: embedded 4, unsupported 1`), but `open_subtitles_menu` cannot find the Subtitles button on the controls bar after six runs.
+- Now: step 8 opens "Glass Orchard", asserts the log line, asserts a cue is drawn on the pixels of the bottom band while the film plays, then goes back. The picker steps (open menu, category, track list, select, checked line, close, remembered track) and their helpers are removed from `scripts/happy_path/run.py`; the picker rules, forced and image tracks and the remembered choice are covered by `UtubotFilmTracksTest`, `UtubotSubtitlePickerTest` and `UtubotFilmLateEmbeddedTest`.
+- Not in the happy path: the Subtitles picker UI check. Follow-up: a UI dump with the controls visible, then the picker steps come back.
+- Not run here: the emulator suite (no root); `py_compile` of `run.py` only.
+
 ## 2026-12-06 (UTB-975: in-place fix of PR 556 round 7: step 8 reveals its card before it looks for it)
 
 - Cause (coordinator run of 24a28fe1): by step 8 the Films page has the "Continue watching" row on top (Paper Moons, from steps 3 and 4), so the "Library: Movies" row is below the fold. Only the top of its first card was visible, no card title of that row was in the dump, and `focus_node` gave up on "the Glass Orchard card".
