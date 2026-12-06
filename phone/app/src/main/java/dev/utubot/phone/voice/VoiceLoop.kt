@@ -284,7 +284,13 @@ class VoiceLoop(
     @Synchronized
     fun tap() {
         when (status.value.state) {
-            VoiceState.Idle, VoiceState.Listening -> beginPrompt()
+            VoiceState.Idle, VoiceState.Listening -> {
+                if (appPlaying) {
+                    speaker.stop()
+                    onStopPlayback()
+                }
+                beginPrompt()
+            }
             VoiceState.Speaking -> stopAndPrompt()
             VoiceState.Recording -> recorder?.let { handle(it.finish(EndReason.USER_DONE)) }
             VoiceState.Draft -> draft?.let { (result, from) -> draft = null; send(result, from) }

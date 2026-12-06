@@ -187,6 +187,29 @@ class VoiceLoopTest {
     }
 
     @Test
+    fun aTapAfterAPauseStopsThePagePlaybackOnceAndSaysSoOnce() = runTest {
+        var stopAsked = 0
+        val errors = mutableListOf<String>()
+        val speaker = FakeSpeaker()
+        val loop = VoiceLoop(
+            this, FakeApi(), null, speaker, FakeCue(), { 15 }, null, { error("unexpected $it") }, { errors += it },
+            onStopPlayback = { stopAsked++ },
+            isPaused = { true }, pausedText = { "paused" },
+        )
+        loop.start()
+        loop.playbackStarted()
+        loop.pause()
+        val stops = speaker.stops
+        loop.tap()
+        assertTrue("the speaker is stopped", speaker.stops > stops)
+        assertEquals("the page is asked to stop once", 1, stopAsked)
+        assertEquals("one message, not one per step", 1, errors.size)
+        assertEquals(VoiceState.Idle, loop.state.value.state)
+        loop.stop()
+        advanceUntilIdle()
+    }
+
+    @Test
     fun aRecordingIsNeverStartedWhileTheMicrophoneIsGivenUpByAnyPause() = runTest {
         val errors = mutableListOf<String>()
         val loop = VoiceLoop(this, FakeApi(), FakeWake(), FakeSpeaker(), FakeCue(), { 15 }, null, { error("unexpected $it") }, { errors += it }, isPaused = { true })
