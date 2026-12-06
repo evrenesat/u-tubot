@@ -2,7 +2,7 @@
 // outside links only as http(s) with rel="noopener noreferrer".
 
 import { h, icon } from "../dom.js";
-import { externalHref, isProxyImage, youtubeUrl } from "./logic.js";
+import { SPOILER_HIDE, SPOILER_SHOW, externalHref, isProxyImage, youtubeUrl } from "./logic.js";
 import { renderMarkdown } from "./markdown.js";
 
 function picture(url, alt, cls) {
@@ -15,7 +15,25 @@ function outside(url, label, cls = "ext") {
   return href ? h("a", { class: cls, href, target: "_blank", rel: "noopener noreferrer" }, label, icon("external")) : null;
 }
 
+// A spoiler is hidden until tapped: the box says so, its warning line shows, the text is blurred; a tap shows it, a tap again hides it.
+export function spoilerBox(b, ctx) {
+  const body = h("div", { class: "spoiler-body", "aria-hidden": "true" }, renderMarkdown(b.markdown, ctx.links));
+  const label = h("span", { class: "spoiler-label", text: SPOILER_SHOW });
+  const head = h("button", { class: "spoiler-head", type: "button", "aria-expanded": "false" }, label, h("span", { class: "spoiler-warning", text: b.warning }));
+  const box = h("section", { class: "blk spoiler" }, head, body);
+  head.addEventListener("click", () => {
+    const open = !box.classList.contains("open");
+    if (open) box.classList.add("open");
+    else box.classList.remove("open");
+    head.setAttribute("aria-expanded", String(open));
+    body.setAttribute("aria-hidden", String(!open));
+    label.textContent = open ? SPOILER_HIDE : SPOILER_SHOW;
+  });
+  return box;
+}
+
 const RENDER = {
+  spoiler: (b, ctx) => spoilerBox(b, ctx),
   text: (b, ctx) => h("section", { class: "blk text" }, renderMarkdown(b.markdown, ctx.links)),
   heading: (b) => h("h3", { class: "blk heading", text: b.text }),
   image: (b) => {

@@ -138,7 +138,6 @@ fun stateText(voice: VoiceStatus, wakeConfigured: Boolean): String = when (voice
     } else {
         "Listening. Tap to send. ${voice.elapsedS}s"
     }
-    VoiceState.Draft -> "The recording hit its limit. Tap to send."
     VoiceState.Transcribing, VoiceState.Asking -> "Understanding..."
     VoiceState.Speaking -> "Speaking… tap to stop"
 }

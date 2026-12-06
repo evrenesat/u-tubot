@@ -237,6 +237,13 @@ figcaption { font-size: 13px; color: var(--muted); padding: 6px 2px 0; }
 .timeline li::before { content: ""; position: absolute; left: -20px; top: 8px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
 .timeline .t { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--accent); min-width: 48px; }
 
+.spoiler { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+.spoiler-head { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 12px 16px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.spoiler-label { font-weight: 600; color: var(--accent); }
+.spoiler-warning { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.spoiler-body { padding: 0 16px 12px; filter: blur(7px); user-select: none; transition: filter 0.2s; }
+.spoiler.open .spoiler-body { filter: none; user-select: auto; }
+.spoiler-body p { margin-bottom: 8px; }
 .quote { margin: 0; padding: 12px 16px; border-left: 3px solid var(--accent2); background: var(--surface); border-radius: 0 var(--radius) var(--radius) 0; font-style: italic; }
 .quote p { margin-bottom: 6px; }
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 14px; }
@@ -396,14 +403,14 @@ tr:last-child td { border-bottom: 0; }
 .voice-label-row { display: inline-flex; align-items: center; gap: 10px; }
 .voice-hint { font-size: 12px; font-weight: 500; opacity: 0.8; }
 .voice-hint[hidden] { display: none; }
-.voice-row[data-voice="recording"] .voice-label, .voice-row[data-voice="draft"] .voice-label { color: var(--ok); }
+.voice-row[data-voice="recording"] .voice-label { color: var(--ok); }
 .voice-row[data-voice="error"] .voice-label { color: var(--bad); }
 .voice-row[data-voice="transcribing"] .voice-label, .voice-row[data-voice="thinking"] .voice-label, .voice-row[data-voice="speaking"] .voice-label, .voice-row[data-voice="wake"] .voice-label { color: var(--accent); }
-.askbar[data-voice="recording"] .field, .askbar[data-voice="draft"] .field { border-color: var(--ok); }
+.askbar[data-voice="recording"] .field { border-color: var(--ok); }
 .mic.idle, .mic.thinking, .mic.error { background: var(--surface2); color: var(--text); }
 .mic.wake { background: var(--surface2); color: var(--accent); animation: calm 4s ease-in-out infinite; }
-.mic.recording, .mic.draft { background: var(--ok); color: #fff; box-shadow: 0 0 0 calc(var(--level, 0) * 10px + 2px) color-mix(in srgb, var(--ok) 35%, transparent); }
-.mic.recording .icon, .mic.draft .icon { width: 18px; height: 18px; }
+.mic.recording { background: var(--ok); color: #fff; box-shadow: 0 0 0 calc(var(--level, 0) * 10px + 2px) color-mix(in srgb, var(--ok) 35%, transparent); }
+.mic.recording .icon { width: 18px; height: 18px; }
 .mic.recording .icon { color: var(--bad); fill: var(--bad); }
 .mic.transcribing { background: color-mix(in srgb, var(--accent) 18%, var(--surface2)); color: var(--accent); opacity: 0.8; cursor: default; }
 .mic.transcribing .icon { animation: spin 0.9s linear infinite; }
