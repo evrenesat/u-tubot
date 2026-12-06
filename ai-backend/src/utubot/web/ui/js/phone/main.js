@@ -1,6 +1,7 @@
 import { ApiError, api, loadSession } from "../api.js";
 import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
+import { createStallDetector, reportVoiceStall } from "./stalls.js";
 import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, trackTextFocus, wakePhrase } from "./bridge.js";
 import { createFollowUp } from "./followup.js";
 import { aboutLine, createOnsetTracker } from "./onset.js";
@@ -467,6 +468,10 @@ async function speakAnswer(id, spoken, state) {
   }
 }
 
+const stalls = createStallDetector(reportVoiceStall);
+for (const type of ["waiting", "stalled", "suspend", "playing", "pause", "ended", "emptied", "error"]) {
+  audio.addEventListener(type, () => stalls.event(type, { id: app.audioId, currentTime: audio.currentTime }));
+}
 audio.addEventListener("play", () => updatePlayers());
 audio.addEventListener("pause", () => updatePlayers());
 audio.addEventListener("ended", () => updatePlayers());

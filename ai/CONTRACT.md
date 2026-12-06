@@ -1831,6 +1831,8 @@ All routes take a user token or browser session (a state-changing call from a se
 - Server speech: after the answer is stored, a background job sends `spoken` sentence by sentence to `[research] tts_url` (OpenAI-compatible
   `POST {tts_url}/audio/speech` with `{model,input,voice,response_format:"mp3",speed}`, bearer key from `tts_key_file`, one retry after
   `tts_retry_wait_s` on 429; one request at a time) and joins the MP3 pieces without their ID3 tags and Xing/Info frames; a cached answer copies the file; a voice interrupted by a restart is made again at start; the file is kept under `<data_dir>/research-speech/<id>.mp3` and deleted with the task.
+  Delivery is one file: the page plays nothing until `speech` is `ready`, so no sentence reaches the phone before the last one is made. Each answer logs one line (`utubot.research.speech`: sentence count, `synth_s` and `audio_s` per sentence, `total_audio_s`; no text).
+  The page's stall detector (`phone/stalls.js`) reports each `waiting`/`stalled` wait of the answer's audio element that lasts 200 ms or more (`id`, `at_ms`, `stalled_ms`, `currentTime`) to `UtubotNative.logVoice(json)` when the shell has it, else to the console.
   `GET /v1/me/research/{id}/speech` -> `audio/mpeg`, 404 until `speech` is `ready`. The service is English only. Off by default (`tts_enabled`, `tts_url` empty): the server's own config turns it on; the page then uses `UtubotNative.speak`.
 - Page: `/phone/?theme=auto|light|dark` (default auto; auto follows `prefers-color-scheme` live); routes `#/r/<id>` (document view, opened
   automatically when a research the page started finishes) and `#/s/<id>` (session thread). The page plays the server speech with an `<audio>` element

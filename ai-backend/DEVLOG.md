@@ -1,3 +1,13 @@
+## 2026-12-06 (UTB-1002: spoken answer stall measurement; the gap is not in the server's sentence pipeline)
+
+- Read path: `research_routes.py` serves `GET /v1/me/research/{id}/speech` from `research.speech_of`, which returns one MP3 only once `speech_state` is `ready`. `research_speech.synthesize` makes the sentences one at a time (the TTS gate allows one request at a time) and joins them. No segment, streaming or prefetch exists on this branch, so the page never plays a sentence before the last one is made.
+- Measurement added: `synthesize` logs one line per answer (`spoken answer made: N sentences, synth_s=[...] audio_s=[...] total_audio_s=...`, no text). `audio_seconds` reads the play length from the MP3 frame headers.
+- Page stall detector: `phone/stalls.js` reports `waiting`/`stalled` waits of the answer's `<audio>` of 200 ms or more via `UtubotNative.logVoice` (console when absent; the shell has no such method yet).
+- Test that reproduces the gap mechanism: a fake synthesiser with sentence 2 at 2.0 s and sentence 1 at 0.1 s; the answer is READY only after about 2.1 s, so the player's wait is the whole synthesis time. Passes on this code, as it documents the current behaviour.
+- Not done: the owner's fix (start after the first two sentences, prefetch next sentence). It needs a segmented delivery endpoint and a page player that queues segments; that is a contract change and is left for an owner decision. Prefetch on the server would also send two TTS requests at once, against the one-at-a-time gate.
+- Not verified: the phone's mid-answer stop, the double audio-focus request and the barge-in timing (no phone, no adb). The numbers for those come from the new log line and the stall report once a phone runs this build.
+- Tests: `tests/test_research.py` (`audio_seconds`, the one log line without text, the slow second sentence), `tests/js/stalls.test.mjs` (4 cases).
+
 ## 2026-12-06 (UTB-959: the voice retention job is wired; checkpoint 11 of the voice plan, issue #188)
 
 - `VoiceService.prune` existed but was never called on a schedule. Added `prune_all` (every user whose

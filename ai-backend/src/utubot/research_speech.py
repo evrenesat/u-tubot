@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
+import time
 from pathlib import Path
 
 import httpx
 
+log = logging.getLogger("utubot.research.speech")
 SENTENCE_RE = re.compile(r"(?<=[.!?…])\s+")
 HTTP_OK = 200
 HTTP_BUSY = 429
@@ -27,6 +30,8 @@ SYNC_MASK = 0xE0
 MPEG1 = 3
 LAYER3 = 1
 BITRATE_STEPS = 15
+MPEG1_SAMPLES = 1152
+MPEG2_SAMPLES = 576
 RATE_STEPS = 3
 
 
@@ -69,8 +74,13 @@ async def synthesize(
     retry_wait_s: float,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> bytes:
-    """One MP3 of `text`; a busy service (429) is asked once more after a short wait."""
+    """One MP3 of `text`; a busy service (429) is asked once more after a short wait.
+
+    Each sentence's synthesis time and audio length are logged (no text): the one line per answer
+    that tells a slow service from a slow player.
+    """
     parts: list[bytes] = []
+    timings: list[tuple[float, float]] = []
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     async with httpx.AsyncClient(timeout=timeout_s, transport=transport, headers=headers) as client:
         for sentence in split_sentences(text, sentence_max):
@@ -81,6 +91,7 @@ async def synthesize(
                 "response_format": SPEECH_FORMAT,
                 "speed": speed,
             }
+            started = time.monotonic()
             for attempt in range(2):
                 try:
                     resp = await client.post(url.rstrip("/") + "/audio/speech", json=body)
@@ -92,10 +103,26 @@ async def synthesize(
                 break
             if resp.status_code != HTTP_OK or not resp.content:
                 raise SpeechFailed(f"status {resp.status_code}")
+            timings.append((time.monotonic() - started, audio_seconds(resp.content)))
             parts.append(resp.content)
     if not parts:
         raise SpeechFailed("nothing to say")
-    return join_mp3(parts)
+    audio = join_mp3(parts)
+    log_timings(timings, audio_seconds(audio))
+    return audio
+
+
+def log_timings(timings: list[tuple[float, float]], total_s: float) -> None:
+    """One line per answer: sentence count, synthesis seconds per sentence, audio seconds per sentence."""
+    synth = [round(s, 2) for s, _ in timings]
+    audio = [round(a, 2) for _, a in timings]
+    log.info(
+        "spoken answer made: %d sentences, synth_s=%s audio_s=%s total_audio_s=%.2f",
+        len(timings),
+        synth,
+        audio,
+        total_s,
+    )
 
 
 def _id3_length(data: bytes) -> int:
@@ -130,6 +157,20 @@ def clean_mp3(piece: bytes) -> bytes:
     if size and (b"Xing" in data[:XING_SEARCH] or b"Info" in data[:XING_SEARCH]):
         data = data[size:]
     return data
+
+
+def audio_seconds(data: bytes) -> float:
+    """Play length of MP3 frames from their headers (0 when the bytes are not MP3 frames)."""
+    data = data[_id3_length(data) :]
+    seconds = 0.0
+    while True:
+        size = _frame_length(data)
+        if not size or size > len(data):
+            return seconds
+        version = (data[1] >> 3) & 3
+        samples = MPEG1_SAMPLES if version == MPEG1 else MPEG2_SAMPLES
+        seconds += samples / MP3_RATES[version][(data[2] >> 2) & 3]
+        data = data[size:]
 
 
 def join_mp3(pieces: list[bytes]) -> bytes:

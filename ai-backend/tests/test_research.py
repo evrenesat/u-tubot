@@ -1507,3 +1507,55 @@ async def test_without_a_search_address_the_answer_uses_the_screen_and_says_so(e
 
 def test_the_search_address_has_no_personal_default():
     assert ResearchConfig().search_url == ""
+
+
+def test_the_audio_length_of_mp3_frames_is_read_from_their_headers():
+    from utubot.research_speech import audio_seconds
+
+    frame = b"\xff\xfb\x90\x64" + b"\x00" * 413
+    assert audio_seconds(frame) == pytest.approx(1152 / 44100, abs=1e-6)
+    assert audio_seconds(frame * 38) == pytest.approx(38 * 1152 / 44100, abs=1e-6)
+    assert audio_seconds(frame * 2 + b"\xff") == pytest.approx(2 * 1152 / 44100, abs=1e-6)
+    assert audio_seconds(b"not mp3 at all") == 0.0
+
+
+async def test_each_answer_logs_one_line_with_per_sentence_times_and_no_text(env, world, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="utubot.research.speech")
+    world.replies = [json.dumps({**GOOD, "spoken": "Secret words here. Second one!"})]
+    task = (await ask(env, "quick: timing"))["id"]
+    await speech_ready(env, task)
+    lines = [r.getMessage() for r in caplog.records if r.name == "utubot.research.speech"]
+    assert len(lines) == 1
+    assert lines[0].startswith("spoken answer made: 2 sentences, synth_s=[")
+    assert "audio_s=[" in lines[0] and "total_audio_s=" in lines[0]
+    assert "Secret" not in lines[0] and "Second" not in lines[0]
+
+
+async def test_a_slow_second_sentence_is_a_gap_in_the_pipeline_the_current_code_has_no_prefetch(
+    env, world, monkeypatch
+):
+    """The fake synthesiser: sentence 2 takes 2 s, sentence 1 takes 0.1 s. Synthesis is sequential and
+    the answer is served only once it is complete, so the player's wait is the whole synthesis time."""
+    import time
+
+    calls: list[tuple[str, float]] = []
+
+    class Slow(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            body = json.loads(request.content)
+            started = time.monotonic()
+            await asyncio.sleep(2.0 if body["input"].startswith("Second") else 0.1)
+            calls.append((body["input"], time.monotonic() - started))
+            return httpx.Response(200, content=_frame(b"\x01") * 38)
+
+    env.svc.research.speech_transport = Slow()
+    world.replies = [json.dumps({**GOOD, "spoken": "First one. Second one is slow."})]
+    started = time.monotonic()
+    task = (await ask(env, "quick: slow"))["id"]
+    view = await speech_ready(env, task, 10)
+    waited = time.monotonic() - started
+    assert view["speech"] == "ready"
+    assert [name for name, _ in calls] == ["First one.", "Second one is slow."]
+    assert waited >= 2.1
