@@ -1815,7 +1815,7 @@ All routes take a user token or browser session (a state-changing call from a se
   `{"type":"spoiler","warning","markdown"}` (`warning` one short line with no spoiler words, at most `SHORT_MAX_CHARS` 120; `markdown`
   at most `text_max_chars`). When the subject is ambiguous (for example "that device") the writer names in one line which one it means.
 - Validation: the block is accepted in its own position and kept whole. `spoiler_leaks` rejects the answer when any run of
-  `SPOILER_NGRAM` (5) words of a spoiler block shows in `spoken`, a text, the document, a card, a quote or the warning; the reply is
+  `SPOILER_NGRAM` (5) words of a spoiler block (a spoiler of 3 to 4 words: the whole text and its 3-word runs; 1 to 2 words: the whole text) shows in `spoken`, a text, the document, a card, a quote or the warning; the reply is
   repaired once, like any schema problem. The spoken answer is never built from a spoiler block (`speakable` reads the text blocks
   only); the article (`document_from_blocks`) and the fallback text skip it too.
 - Clients: the phone page renders a spoiler as a blurred box "Spoiler: tap to show" with its warning; a tap shows the text, a tap again
