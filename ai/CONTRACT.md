@@ -1185,6 +1185,25 @@ reads `features.voice`.
 - Clients: the TV app is the screen and, later, a controller; this checkpoint adds no TV code (it ignores the new keys). The
   extension's row is `voice-control` in the plan's parity matrix.
 
+**What is stored, where it is processed and how voice is turned off** (checkpoint 11, plan section 2.13). Stored: the command
+records only — the heard text, the tool, its arguments, the outcome, the timing marks and the timestamps, per device. No audio
+is stored anywhere: `POST /v1/speech` answers and forgets, the live server holds an utterance in memory until the engine
+answered, writes no file and logs no audio (its statistics carry marks, not sound). Retention is the user's (`retention_days`,
+default `[voice] retention_days` = 30, 0 keeps nothing): a job started with the app (`[voice] prune_interval_s`, a day by
+default) walks every user's history and drops the expired rows; lowering the retention or choosing 0 deletes at once, and a
+record filed by a user who keeps nothing is gone before the request answers. Processed: the gateway's own engines — the TV's
+"Describe by voice…" and the phone app post their recording to `POST /v1/speech` (`[speech] alias`); the cloud alias never
+receives audio. The platform recogniser (Google's) is a per-device choice of voice control, off by default and labelled as
+Google's; it belongs to the checkpoint that delivers the TV microphone (checkpoint 9, #185), and the "Record for evaluation"
+switch of the plan belongs to the checkpoint that delivers the recording flow (checkpoint 4, #182) — until then neither
+exists and nothing records audio for evaluation. The listening indicator: the phone app shows it in the app and in its
+microphone foreground notification; the TV's mic symbol belongs to checkpoint 3 (#183). Voice is turned off three ways, each
+reaching the live server within its 60 s identity-cache window: per device (the Devices page switch, or
+`PUT /v1/me/devices/{id}/voice`), for every device at once (`PUT /v1/me/voice {"all_off":true}`, after which switching one
+on asks for consent again), and for the whole server (`[voice] enabled = false`: every voice route answers 404 and
+`/setup.json` has no `realtime_url`). The live server closes a switched-off device's sockets, ends its open utterance at
+once (the user's other devices are told `heard failed`, so no indicator stays on) and refuses its next `hello`.
+
 ## Playback control (addendum, 2026-12-03, UTB-765)
 
 Plan: `ai/PLAYBACK_CONTROL_PLAN.md` (checkpoint 3: the dry run and the boundaries). Everything here is behind `[voice] enabled`
@@ -1314,9 +1333,10 @@ Frames are JSON text, every one has `"t"`; unknown types and fields are ignored.
 - `ping`/`pong`: either side sends `{"t":"ping","ts"}` and the other answers `{"t":"pong","ts"(echoed),"server_ms"}`; a device answers the server's
   ping (every 20 s) with `{"t":"pong","ts":<its clock ms>}`, from which the server keeps the clock offset. A socket silent for 45 s is dropped
   (`idle_timeout`).
-- A device whose token is revoked, or whose voice switch is turned off, is closed within the cache window (`revoked`, `voice_off`). The server
-  shutting down closes with `shutdown`; clients reconnect with backoff (1 s to 30 s, jitter). A backend that cannot be reached does not
-  close sockets: the last good answer stays in use.
+- A device whose token is revoked, or whose voice switch is turned off, is closed within the cache window (`revoked`, `voice_off`);
+  the close removes the device at once: its open utterance ends (the user's other devices are told `heard failed`) and no audio
+  frame of it is accepted afterwards. The server shutting down closes with `shutdown`; clients reconnect with backoff (1 s to 30 s,
+  jitter). A backend that cannot be reached does not close sockets: the last good answer stays in use.
 - After a command ends the server files one record with `POST /v1/voice/commands` using the speaker's own token (outcome mapped to the
   route's vocabulary, `marks` of `server_ms`, `push_ack_ms`, `act_ms`, `total_ms`, `queue_ms`). Best effort: filing goes through a bounded queue and a record is dropped when it is full, a failure is logged only. The `queue`/`server` hops stop when the frame is queued for the socket's writer, not when it is written.
 - Clients: the TV app is the screen (checkpoint 3), the phone page, the phone app and later the extension are controllers. Server only in this
