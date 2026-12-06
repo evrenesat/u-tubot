@@ -1,3 +1,11 @@
+## 2026-12-06 (UTB-1037: TV settings search, index from the presenters, help text and jump to the setting)
+
+- Index: `SettingsIndexBuilder` walks the settings presenters in record mode (`AppDialogPresenter.setRecorder`, `SettingsCardsPresenter.setRecorder`), so each dialog and card is captured, not shown. The index holds title, help, section path and the rows to reopen the setting. Built once per app start on the main thread.
+- Search: "Search settings" is the first row of the main settings list, and the settings screen's search key opens it. Results rank title > path > help, accent-insensitive, every word must match.
+- Tests: `SettingsSearchTest` (ranking, help-text match, accents, words, cap), `SettingsIndexBuilderTest` (index has the home refresh period, help text searchable, every walked row indexed), `AppDataSourceManagerSettingsTest` (search first, rest of the list unchanged).
+- Not covered: the Leanback keyboard and the voice input on a device (emulator only); the screenshots of the results.
+- Assumption: the walk's recorder is the only hook; a presenter that opens its dialog without `AppDialogPresenter.showDialog` would not be indexed.
+
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, server episode list cache)
 
 - The server keeps the episode list of each series (`film_episodes`, `film_episode_lists`), read from the catalogue the TV uses, refreshed on series progress writes and daily. `GET /v1/films/episodes/{title_id}` answers the list with its age and error. Nothing on the TV changes yet; the list is the input of checkpoints 2 and 3.

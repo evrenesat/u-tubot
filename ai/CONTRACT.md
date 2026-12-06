@@ -2423,3 +2423,13 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - Wake case: the wake phrase starts a recording (`capture#<n> start`, then the page shows "Listening. Tap to send."); a tap ends it (`recording end reason=user ... -> sending`) and the page shows `Heard: <text>`. It needs a synthetic wake fixture (`wake-capital.wav` in `$FIXTURES`); with none the case prints `SKIP` with the reason and the run lists it under `SKIPPED:`, never PASS.
 - Notices and log lines are the ones on main (UTB-783): `Heard: <text>`, "I didn't hear words. ...", `recording end reason=<user|cap|timeout|cancel> ... -> sending|dropped:<why>`.
 - Clients: the phone app only (the extension has no microphone): not applicable.
+
+## Settings search (addendum, 2026-12-06, UTB-1037)
+
+- TV only, no wire change: the search is local. Nothing is sent to the server.
+- The index is made from the settings presenters: `SettingsIndexBuilder` walks the top-level rows of `AppDataSourceManager.getSettingItems` in record mode. `AppDialogPresenter.setRecorder` and `SettingsCardsPresenter.setRecorder` capture each dialog and card a row opens instead of showing it; no row's action runs. The walk runs once per app start, on the main thread, when the settings list is first built (a deferred post, since the recorders are the presenters' singletons).
+- Each entry has its title (the row), help text (the row's description), section path (the sections above its dialog, e.g. "System > General") and the rows to run to open it again.
+- "Search settings" is the first row of the main settings list. The settings screen's search key opens it too (`BrowseFragment` when the settings grid is shown). It asks for the query with the Leanback keyboard and voice input (`SimpleEditDialog.showName`).
+- Ranking (`SettingsSearch.rank`): every word of the query must match. Title matches score most, then path, then help; a title may also match in order with letters skipped. Case and accents are ignored. At most 30 results.
+- A result's OK runs the rows that lead to its dialog, so the setting's dialog opens directly.
+- Clients: the TV app only. The browser extension has no settings screen; not applicable.
