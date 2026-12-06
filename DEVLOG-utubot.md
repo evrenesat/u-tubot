@@ -4,6 +4,8 @@
 - `BrowseFragment.java` is back to main (`git diff origin/main` is empty): the classic More handling, collapse listener, transition code and `focusOnContent` collapse are removed. The classic skin shows every section, no More, no collapse. This removes review blockers 1 and 3 (the wrong section after Right, no Back collapse), so they no longer apply.
 - Tests for the modern hooks: `ModernBrowseFragmentSidebarTest` (source-level, as the classic one was) pins OK on More and Less, Back collapsing first, `onFocusLeft` (cancel and collapse), `onFocusOnNonSection` (cancel), and `hidesUnusedSections`. `ModernNavRailMoreTest` adds `leavingTheRailReportsFocusLeft`, `focusOnMoreReportsANonSection`, `focusOnASectionIsNotANonSection`. `BrowsePresenterSidebarTest.theClassicSkinShowsEverySectionAndNoMore` covers the view flag.
 - `BrowseFragmentSidebarTest` is removed: its classic-skin checks no longer apply.
+- Checks: TV 257 tests, 0 failures (17 classes, sidebar and #557); backend `pytest -q` 3120 passed, `test_settings_schema.py` 15, `node --test` 161, ruff clean. Probes: seven hooks removed one at a time each fail their test.
+- Probe note: a probe that left its edit in the worktree was auto-committed by the runner; restored from git in `66479cb81`.
 
 ## 2026-12-06 (UTB-952: review round 3 on PR 560, in place)
 
