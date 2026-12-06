@@ -462,7 +462,7 @@ public class UtubotFilmsProgress {
         for (Map.Entry<String, List<Entry>> title : byTitle.entrySet()) {
             Entry anchor = anchorOf(title.getValue());
 
-            if (anchor == null || !anchor.isWatched() || dismissedAt(title.getKey()) > newestOf(title.getValue())) {
+            if (anchor == null || !anchor.isWatched() || dismissedAt(title.getKey()) > anchor.updatedAt) {
                 continue;
             }
 
@@ -795,7 +795,6 @@ public class UtubotFilmsProgress {
             return null;
         }
 
-        long newest = newestOf(live);
         Entry anchor = anchorOf(live);
         Set<String> finished = new HashSet<>();
 
@@ -809,7 +808,7 @@ public class UtubotFilmsProgress {
         String anchorCode = anchor == null ? "none" : anchorCode(anchor);
         int episodeCount = episodesOf(titleId).size();
 
-        if (dismissal != null && dismissal.updatedAt > newest) {
+        if (dismissal != null && anchor != null && dismissal.updatedAt > anchor.updatedAt) {
             logLine(titleId, name, "hidden reason=dismissed anchor=" + anchorCode + " episodes=" + episodeCount);
 
             return null;
@@ -884,16 +883,6 @@ public class UtubotFilmsProgress {
         }
 
         return anchor;
-    }
-
-    private static long newestOf(List<Entry> entries) {
-        long newest = 0;
-
-        for (Entry entry : entries) {
-            newest = Math.max(newest, entry.updatedAt);
-        }
-
-        return newest;
     }
 
     private static String nameOf(List<Entry> entries) {

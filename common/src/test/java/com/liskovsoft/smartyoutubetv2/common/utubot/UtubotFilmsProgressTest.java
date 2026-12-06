@@ -399,6 +399,16 @@ public class UtubotFilmsProgressTest {
     }
 
     @Test
+    public void aStartUnderTheFloorDoesNotBringARemovedSeriesBack() {
+        finish(1, 12, 1);
+        mProgress.removeFromContinue("tt9", 2);
+        mProgress.save("tt9:1:13", "series", "tt9", "Show", "", 1, 13, 10_000, 45 * MINUTE, 3);
+
+        assertTrue(mProgress.continueRow(NOW).isEmpty());
+        assertTrue(mProgress.seriesNeedingEpisodes(NOW).isEmpty());
+    }
+
+    @Test
     public void theNextEpisodeSkipsEpisodesAlreadyFinished() {
         List<UtubotFilmsCatalog.Episode> list = new ArrayList<>();
 

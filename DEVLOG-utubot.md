@@ -1,3 +1,10 @@
+## 2026-12-06 (UTB-1018: a removed series stays out after a start under 30 s, PR 576 review)
+
+- A title-level removal is compared with the title's anchor (newest started or finished entry), not with the newest entry of any kind. A start under 30 s no longer brings a removed series back: `UtubotFilmsProgress.rowOf` hides it when `dismissal.updatedAt > anchor.updatedAt`, and `seriesNeedingEpisodes` skips it when `dismissedAt > anchor.updatedAt`, so no episode fetch is due for it. `newestOf` is gone.
+- Tests: `UtubotFilmsProgressTest.aStartUnderTheFloorDoesNotBringARemovedSeriesBack` (E1 finished, series removed, E2 opened for 10 s: no card, no fetch due). Gradle `:common:testStutubotDebugUnitTest --tests 'com.liskovsoft.smartyoutubetv2.common.utubot.*'`: 1497 run, 0 failed, 1 skipped (pre-existing).
+- Branch merged with origin/main (PRs 577, 578, 582, 583); DEVLOG conflict kept both sections.
+- Not run on a device (no adb). Happy-path suite left to the coordinator.
+
 ## 2026-12-06 (UTB-1009: watch progress checkpoint 0 review fixes on PR 576)
 
 - The row anchors each title on its newest started or finished entry. An entry under 30 s that is not finished no longer hides the title (`UtubotFilmsProgress.continueRow`, `anchorOf`), so a 10 s start after S01E12 finished keeps "Next: S01E13" or the finished card.
