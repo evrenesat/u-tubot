@@ -1,3 +1,10 @@
+## 2026-12-06 (UTB-1038: search every setting, including help text, server index)
+
+- Server: `GET /v1/settings/index?q=` ranks every schema setting by title, then group path, then help text, accent- and case-insensitive, every word must match. The pure rule is `ai-backend/src/utubot/settingsindex.py`; the route is in `devicesettings.py` beside the schema route. Contract: `ai/CONTRACT.md`, "GET /v1/settings/index".
+- Web: the Settings search asks the index and shows the path and the matched help text under each hit. The local match stays as the fallback when the index is unreachable.
+- Not covered: the phone app's native `SettingsScreen.kt` and the per-user admin forms are hand-written (no schema render), so they do not pick up the index; they need a schema-driven rewrite first.
+- Tests: `ai-backend/tests/test_settings_index.py` (11), `ai-backend/tests/js/settings.test.mjs` (31 with the server-hit case).
+
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, server episode list cache)
 
 - The server keeps the episode list of each series (`film_episodes`, `film_episode_lists`), read from the catalogue the TV uses, refreshed on series progress writes and daily. `GET /v1/films/episodes/{title_id}` answers the list with its age and error. Nothing on the TV changes yet; the list is the input of checkpoints 2 and 3.

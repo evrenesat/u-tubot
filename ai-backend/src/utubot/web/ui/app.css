@@ -380,6 +380,7 @@ details > h3 { font-size: 0.95rem; margin: 8px 0 2px; }
 .set-row.focus { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
 .set-head { justify-items: start; display: grid; gap: 2px; min-width: 0; }
 .set-head small { overflow-wrap: anywhere; }
+.set-path { font-size: 12px; }
 .set-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; min-height: 0; }
 .set-meta:empty { display: none; }
 .chips-row { display: grid; gap: 6px; }
