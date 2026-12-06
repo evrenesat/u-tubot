@@ -31,6 +31,7 @@ public class UtubotFilmsEpisodesTest {
         Context context = RuntimeEnvironment.application;
         context.getSharedPreferences("utubot_films_progress", Context.MODE_PRIVATE).edit().clear().commit();
         context.getSharedPreferences("utubot_films_episodes", Context.MODE_PRIVATE).edit().clear().commit();
+        context.getSharedPreferences("utubot_films_episode_times", Context.MODE_PRIVATE).edit().clear().commit();
         context.getSharedPreferences("utubot_films_episode_requests", Context.MODE_PRIVATE).edit().clear().commit();
         mProgress = new UtubotFilmsProgress(context);
         mProgress.save("tt9:1:1", "series", "tt9", "Show", "", 1, 1, 44 * MINUTE, 45 * MINUTE, 1);
@@ -101,6 +102,42 @@ public class UtubotFilmsEpisodesTest {
             return episodes();
         }, NOW + MINUTE));
         assertTrue(asked.isEmpty());
+    }
+
+    @Test
+    public void theListIsStoredAsAPlainArrayWithItsTimeInItsOwnPrefs() throws Exception {
+        mProgress.rememberEpisodes("tt9", episodes(), NOW);
+
+        String stored = RuntimeEnvironment.application.getSharedPreferences("utubot_films_episodes", Context.MODE_PRIVATE).getString("tt9", null);
+
+        assertTrue(stored.startsWith("["));
+        assertEquals(NOW, RuntimeEnvironment.application.getSharedPreferences("utubot_films_episode_times", Context.MODE_PRIVATE)
+                .getLong("tt9", 0));
+        assertEquals(NOW, mProgress.episodesStoredAt("tt9"));
+    }
+
+    @Test
+    public void theWrappedListOfAnEarlierBuildIsReadAndMigrated() throws Exception {
+        String wrapped = new org.json.JSONObject().put("at", NOW).put("episodes", new org.json.JSONArray()
+                .put(new org.json.JSONArray().put(1).put(1).put("A").put(0))
+                .put(new org.json.JSONArray().put(1).put(2).put("B").put(0))).toString();
+        RuntimeEnvironment.application.getSharedPreferences("utubot_films_episodes", Context.MODE_PRIVATE).edit().putString("tt9", wrapped).commit();
+
+        assertEquals(NOW, mProgress.episodesStoredAt("tt9"));
+        assertEquals("Next: S01E02 B", mProgress.continueRow(NOW).get(0).subtitle());
+    }
+
+    @Test
+    public void anInterruptedRequestGivesItsRateLimitBack() {
+        List<String> asked = new ArrayList<>();
+        UtubotFilmsEpisodes.Fetch interrupted = titleId -> {
+            asked.add(titleId);
+            throw new java.io.InterruptedIOException("interrupted");
+        };
+
+        assertEquals(0, UtubotFilmsEpisodes.refresh(mProgress, interrupted, NOW));
+        assertEquals(1, asked.size());
+        assertTrue(mProgress.claimEpisodeRequest("tt9", NOW + MINUTE));
     }
 
     @Test

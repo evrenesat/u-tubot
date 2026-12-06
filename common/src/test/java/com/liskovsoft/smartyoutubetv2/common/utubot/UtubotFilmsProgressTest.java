@@ -105,7 +105,7 @@ public class UtubotFilmsProgressTest {
         List<UtubotFilmsProgress.Row> row = mProgress.continueRow(NOW);
 
         assertEquals(1, row.size());
-        assertTrue(row.get(0).next);
+        assertEquals(UtubotFilmsProgress.RowKind.NEXT, row.get(0).kind);
         assertEquals(1, row.get(0).season);
         assertEquals(2, row.get(0).episode);
         assertEquals("Next: S01E02 Back and Back", row.get(0).subtitle());
@@ -139,7 +139,7 @@ public class UtubotFilmsProgressTest {
 
         UtubotFilmsProgress.Row row = mProgress.continueRow(NOW).get(0);
 
-        assertFalse(row.next);
+        assertEquals(UtubotFilmsProgress.RowKind.RESUME, row.kind);
         assertEquals(2, row.episode);
         assertEquals("S01E02 - 35 min left", row.subtitle());
     }
@@ -187,7 +187,7 @@ public class UtubotFilmsProgressTest {
 
         List<UtubotFilmsProgress.Row> row = mProgress.continueRow(NOW);
         assertEquals(1, row.size());
-        assertFalse(row.get(0).next);
+        assertEquals(UtubotFilmsProgress.RowKind.RESUME, row.get(0).kind);
         assertEquals(2, row.get(0).episode);
     }
 
@@ -201,7 +201,7 @@ public class UtubotFilmsProgressTest {
 
         List<UtubotFilmsProgress.Row> row = mProgress.continueRow(NOW);
         assertEquals(1, row.size());
-        assertTrue(row.get(0).next);
+        assertEquals(UtubotFilmsProgress.RowKind.NEXT, row.get(0).kind);
         assertTrue(mProgress.isWatched("tt9:1:1"));
     }
 
@@ -229,7 +229,7 @@ public class UtubotFilmsProgressTest {
         List<UtubotFilmsProgress.Row> row = mProgress.continueRow(NOW);
 
         assertEquals(1, row.size());
-        assertFalse(row.get(0).next);
+        assertEquals(UtubotFilmsProgress.RowKind.FINISHED_UNKNOWN, row.get(0).kind);
         assertEquals("S01E01 finished", row.get(0).subtitle());
     }
 
@@ -273,7 +273,7 @@ public class UtubotFilmsProgressTest {
         mProgress.rememberEpisodes("tt9", episodes(), NOW);
         UtubotFilmsProgress.Row row = mProgress.continueRow(NOW).get(0);
 
-        assertTrue(row.next);
+        assertEquals(UtubotFilmsProgress.RowKind.NEXT, row.kind);
         assertEquals("Next: S01E02 Back and Back", row.subtitle());
     }
 
@@ -284,7 +284,7 @@ public class UtubotFilmsProgressTest {
 
         UtubotFilmsProgress.Row row = mProgress.continueRow(NOW).get(0);
 
-        assertTrue(row.next);
+        assertEquals(UtubotFilmsProgress.RowKind.NEXT, row.kind);
         assertEquals(2, row.episode);
     }
 
@@ -341,17 +341,99 @@ public class UtubotFilmsProgressTest {
         finish(1, 1, 1);
         mProgress.continueRow(NOW);
 
-        assertEquals("continue: tt9 S01E01 finished, episodes 0, next unknown", lastLog());
+        assertEquals("continue: tt9 \"Show\" shown kind=finished_unknown anchor=S01E01 episodes=0 next=unknown source=local", lastLog());
 
         mProgress.rememberEpisodes("tt9", episodes(), NOW);
         mProgress.continueRow(NOW);
 
-        assertEquals("continue: tt9 S01E01 finished, episodes 4, next S01E02", lastLog());
+        assertEquals("continue: tt9 \"Show\" shown kind=next anchor=S01E01 episodes=4 next=S01E02 source=local", lastLog());
 
         finish(2, 1, 2);
         mProgress.continueRow(NOW);
 
-        assertEquals("continue: tt9 S02E01 finished, episodes 4, next none", lastLog());
+        assertEquals("continue: tt9 \"Show\" hidden reason=waiting_for_air_date anchor=S02E01 episodes=4 next=none source=local", lastLog());
+    }
+
+    @Test
+    public void everyTitleConsideredLogsItsReasonIncludingHiddenOnes() {
+        ShadowLog.reset();
+        mProgress.save("tt5:1:1", "series", "tt5", "Early", "", 1, 1, 10_000, 45 * MINUTE, 1);
+        mProgress.save("tt6", "movie", "tt6", "Gone", "", 0, 0, 20 * MINUTE, 100 * MINUTE, 2);
+        mProgress.removeFromContinue("tt6", 3);
+        mProgress.save("tt7", "movie", "tt7", "Shown", "", 0, 0, 20 * MINUTE, 100 * MINUTE, 4);
+
+        assertEquals(1, mProgress.continueRow(NOW).size());
+
+        List<String> lines = logs();
+
+        assertEquals(3, lines.size());
+        assertTrue(lines.contains("continue: tt5 \"Early\" hidden reason=below_floor anchor=none episodes=0 source=local"));
+        assertTrue(lines.contains("continue: tt6 \"Gone\" hidden reason=dismissed anchor=none episodes=0 source=local"));
+        assertTrue(lines.contains("continue: tt7 \"Shown\" shown kind=resume anchor=film episodes=0 source=local"));
+    }
+
+    @Test
+    public void aStartUnderTheFloorNeverHidesAnOlderFinishedSeries() {
+        List<UtubotFilmsCatalog.Episode> list = Arrays.asList(new UtubotFilmsCatalog.Episode(1, 12, "Twelve"),
+                new UtubotFilmsCatalog.Episode(1, 13, "Thirteen"));
+        mProgress.rememberEpisodes("tt9", list, NOW);
+        finish(1, 12, 1);
+        mProgress.save("tt9:1:13", "series", "tt9", "Show", "", 1, 13, 10_000, 45 * MINUTE, 2);
+
+        List<UtubotFilmsProgress.Row> row = mProgress.continueRow(NOW);
+
+        assertEquals(1, row.size());
+        assertEquals(UtubotFilmsProgress.RowKind.NEXT, row.get(0).kind);
+        assertEquals("Next: S01E13 Thirteen", row.get(0).subtitle());
+    }
+
+    @Test
+    public void aStartUnderTheFloorWithoutAListKeepsTheFinishedCard() {
+        finish(1, 12, 1);
+        mProgress.save("tt9:1:13", "series", "tt9", "Show", "", 1, 13, 10_000, 45 * MINUTE, 2);
+
+        List<UtubotFilmsProgress.Row> row = mProgress.continueRow(NOW);
+
+        assertEquals(1, row.size());
+        assertEquals("S01E12 finished", row.get(0).subtitle());
+    }
+
+    @Test
+    public void theNextEpisodeSkipsEpisodesAlreadyFinished() {
+        List<UtubotFilmsCatalog.Episode> list = new ArrayList<>();
+
+        for (int number = 1; number <= 10; number++) {
+            list.add(new UtubotFilmsCatalog.Episode(1, number, "Title " + number));
+        }
+
+        mProgress.rememberEpisodes("tt9", list, NOW);
+        finish(1, 6, 1);
+        finish(1, 8, 2);
+        finish(1, 9, 3);
+        finish(1, 5, 4);
+
+        UtubotFilmsProgress.Row row = mProgress.continueRow(NOW).get(0);
+
+        assertEquals(UtubotFilmsProgress.RowKind.NEXT, row.kind);
+        assertEquals("Next: S01E07 Title 7", row.subtitle());
+    }
+
+    @Test
+    public void aTitleUnderTheFloorAloneIsNotAnAnchor() {
+        mProgress.save("tt9:1:1", "series", "tt9", "Show", "", 1, 1, 10_000, 45 * MINUTE, 1);
+
+        assertTrue(mProgress.continueRow(NOW).isEmpty());
+        assertTrue(mProgress.seriesNeedingEpisodes(NOW).isEmpty());
+    }
+
+    private static List<String> logs() {
+        List<String> lines = new ArrayList<>();
+
+        for (ShadowLog.LogItem item : ShadowLog.getLogsForTag("UtubotFilms")) {
+            lines.add(item.msg);
+        }
+
+        return lines;
     }
 
     private static String lastLog() {

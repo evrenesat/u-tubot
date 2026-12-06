@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog.Episode;
 
+import java.io.InterruptedIOException;
 import java.util.List;
 
 /**
@@ -20,7 +21,8 @@ public final class UtubotFilmsEpisodes {
 
     /**
      * Requests the due series one by one and keeps each list that came back. A failure is logged and the title is retried after the rate
-     * limit. Returns how many lists were stored.
+     * limit. A request interrupted by the caller (the screen went away) gives its right back and ends the run. Returns how many lists were
+     * stored.
      */
     public static int refresh(UtubotFilmsProgress progress, Fetch fetch, long now) {
         int stored = 0;
@@ -38,6 +40,12 @@ public final class UtubotFilmsEpisodes {
                     stored++;
                 }
             } catch (Exception e) {
+                if (e instanceof InterruptedIOException || Thread.currentThread().isInterrupted()) {
+                    progress.releaseEpisodeRequest(titleId);
+
+                    break;
+                }
+
                 UtubotFilmLog.failed("continue episodes", null, e);
             }
         }

@@ -1,3 +1,13 @@
+## 2026-12-06 (UTB-1009: watch progress checkpoint 0 review fixes on PR 576)
+
+- The row anchors each title on its newest started or finished entry. An entry under 30 s that is not finished no longer hides the title (`UtubotFilmsProgress.continueRow`, `anchorOf`), so a 10 s start after S01E12 finished keeps "Next: S01E13" or the finished card.
+- `nextAired` is gone: the next card is the first aired episode after the anchor that is not finished. The row kinds are the enum `UtubotFilmsProgress.RowKind` (`RESUME`, `NEXT`, `FINISHED_UNKNOWN`), replacing the `next` and `finished` booleans.
+- The log is one line per title considered (tag `UtubotFilms`): `continue: <title> "<name>" shown|hidden ... source=local`, dismissed and under-floor titles included. Format in `ai/CONTRACT.md`.
+- The list time is in its own prefs `utubot_films_episode_times`; `utubot_films_episodes` holds the plain array an older build reads. The wrapped `{"at","episodes"}` value is migrated on read.
+- The Films episode fetch starts after the sync round outcome (success or failure), so a series that arrives by sync gets its list in the same open.
+- An episode request interrupted by leaving the screen gives its 10-minute slot back (`releaseEpisodeRequest`).
+- Tests: `UtubotFilmsProgressTest` (under-floor anchor, next skips finished, log lines) and `UtubotFilmsEpisodesTest` (plain array and time prefs, migration, interrupted slot). Not run on a device (no adb).
+
 ## 2026-12-06 (UTB-1004: a finished series stays in Continue watching, the episode list is fetched)
 
 - A series whose finished episode has no stored episode list stays in Continue watching with a card `S02E12 finished` (it used to vanish). The list is fetched in the background from the catalogue's series meta, at most once per title per 10 min, stored with its time and refreshed after 24 h; the Films rows are drawn again when a list arrives.

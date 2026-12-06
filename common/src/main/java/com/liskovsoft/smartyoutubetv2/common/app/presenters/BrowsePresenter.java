@@ -1861,11 +1861,14 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                     }
 
                     UtubotProgressConflictDialog.showNext(getContext());
-                }, error -> Log.e(TAG, "Films sync failed: %s", error.getMessage()));
+                    loadContinueEpisodes(section, appContext);
+                }, error -> {
+                    Log.e(TAG, "Films sync failed: %s", error.getMessage());
+                    loadContinueEpisodes(section, appContext);
+                });
 
         mActions.add(sync);
         loadFilmsCatalogs(section, appContext);
-        loadContinueEpisodes(section, appContext);
     }
 
     /** Fetches the episode lists the Continue watching row lacks, then draws the row again when one arrived */
