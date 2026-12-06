@@ -38,6 +38,39 @@
 - Step 8 reads the picker: the Subtitles row opens its track list; the lines are `In the file: ...`, the English one is chosen, the cue is checked by its pixels in the bottom band (SubtitleView draws on a canvas, so the text is not in the dump), and the remembered track is on again when the film opens. The fixture is a stream copy of `film.mp4` with three SRT tracks (English [CC], Czech, Czech forced); this ffmpeg has no subtitle encoder for an image track, so there is none and the docstring says so.
 - Not verified on the real device (none is touched). Verified: the TV unit tests and the TV assemble (see the PR body).
 
+## 2026-12-06 (UTB-958: review round 5 on PR 560, in place: modern skin only)
+
+- Scope cut: the sidebar hiding runs only in the modern skin. `BrowseView.hidesUnusedSections()` (default false) is true only in `ModernBrowseFragment`; `BrowsePresenter.findHiddenSectionIds` returns nothing for any other view. Hybrid uses the modern activity, so it has the feature too.
+- `BrowseFragment.java` is back to main (`git diff origin/main` is empty): the classic More handling, collapse listener, transition code and `focusOnContent` collapse are removed. The classic skin shows every section, no More, no collapse. This removes review blockers 1 and 3 (the wrong section after Right, no Back collapse), so they no longer apply.
+- Tests for the modern hooks: `ModernBrowseFragmentSidebarTest` (source-level, as the classic one was) pins OK on More and Less, Back collapsing first, `onFocusLeft` (cancel and collapse), `onFocusOnNonSection` (cancel), and `hidesUnusedSections`. `ModernNavRailMoreTest` adds `leavingTheRailReportsFocusLeft`, `focusOnMoreReportsANonSection`, `focusOnASectionIsNotANonSection`. `BrowsePresenterSidebarTest.theClassicSkinShowsEverySectionAndNoMore` covers the view flag.
+- `BrowseFragmentSidebarTest` is removed: its classic-skin checks no longer apply.
+- Checks: TV 257 tests, 0 failures (17 classes, sidebar and #557); backend `pytest -q` 3120 passed, `test_settings_schema.py` 15, `node --test` 161, ruff clean. Probes: seven hooks removed one at a time each fail their test.
+- Probe note: a probe that left its edit in the worktree was auto-committed by the runner; restored from git in `66479cb81`.
+
+## 2026-12-06 (UTB-952: review round 3 on PR 560, in place)
+
+- `d10e1280` had removed #557's `BrowsePresenter` changes: restored the Films progress dialog calls (`filmsBrowseOpened`, `showNext`, before and after the sync round) and the `mIsViewPaused` guard. `UtubotFilmsDialogCallersTest` fails if the Films open loses them.
+- The rail update is add-before-remove: `rebuildSections(false)` adds the replacement More or Less, then removes the stale one, so the focused item survives (`ModernNavRail.setModel` restores focus on the replacement). Tests: `moreIsAddedBeforeTheStaleOneIsRemoved`, `ModernNavRailMoreTest` (focus follows More to Less, resting focus on More is no section).
+- The classic skin collapses on Right and Back through Leanback's `BrowseTransitionListener.onHeadersTransitionStart(false)`, as well as on content focus; OK on More and Less toggles the same way as in the modern rail. `BrowseFragmentSidebarTest` reads the source.
+- Pinned ids take no recent slot: `UtubotSidebarUsageTest.pinnedItemsUsedMomentsAgoTakeNoRecentSlot` (Subscriptions 20 days old, past the 14-day limit) fails with the old rule.
+- Docs: CONTRACT and APP_INTEGRATION describe the add-before-remove rebuild, both skins' collapse paths, and that the feature has no flavor gate.
+
+## 2026-12-06 (UTB-916: review round 2 on PR 560, in place)
+
+- The presenter's sidebar clock is one `LongSupplier` (`setSidebarClockForTest`, default `System::currentTimeMillis`), so the 2 s focus and 30 s start dwells, and the recent-use window, are tested through `BrowsePresenter`, not only through `UtubotSidebarDwell`.
+- A section selected by itself at start counts after 30 s (`mStartSectionId`), not after the 2 s focus dwell.
+- New or repaired tests (not yet run against the old presenter): `pinnedIdsDoNotTakeARecentSlot` uses distinct times; `pinnedSectionsUsedMomentsAgoDoNotPushOutTheRecentOnes` (Settings and Search used moments ago); `aSingleFocusReportOnMoreLeavesTheRailAsItWas`; `leavingTheExpandedRailThroughTheRailPathCollapsesIt`.
+- Docs: `ai/CONTRACT.md` names both TV skins and the in-place rail update; `ai/APP_INTEGRATION.md` no longer lists `SidebarService.java` (unchanged by this PR).
+
+## 2026-12-05 (TV: hide unused sidebar sections behind a More item, UTB-859)
+
+- The TV rail hides enabled sections not used for the setting's days (`ui.sidebarHideAfterDays`: Off, 7, 14, 30, 60; 14 by default; synced). Usage is per device in `utubot_sidebar_usage` (`UtubotSidebarUsageStore`), not synced. Search, Settings, the open section and the focused one are never hidden; at least three most recent sections stay visible.
+- A More item (last visible row, only while something is hidden) expands in place and turns into Less. Selecting it, Back, or leaving the rail toggles or collapses it (`BrowsePresenter.toggleSidebarExpansion`, `collapseSidebar`; `ModernBrowseFragment`).
+- Settings > Main UI > Sidebar: "Hide unused sidebar items" picks the days and "Show all items again (reset usage)" clears the usage.
+- Review fixes: the index of a section counts the rail as shown (hidden sections left out while collapsed, More or Less last), so a section opened from elsewhere is in the list and selected instead of clamping to More. More and Less toggle on OK only, the rebuild keeps the focus. Leaving the rail collapses the hidden sections (`ModernNavRail.Listener.onFocusLeft`).
+- Usage counts by dwell (`UtubotSidebarDwell`): a focus counts after 2 s resting on it, the section selected at start after 30 s. A focus that moves on before counts nothing. Settings and Search never take one of the three recent slots.
+- Tests: `UtubotSidebarUsageTest`, `UtubotSidebarDwellTest` (fake clock), `UtubotSidebarUsageStoreTest`, `BrowsePresenterSidebarTest` (the reviewer's reproducer, the rail with the feature Off equal to the old list, focus and OK rules), `MainUIDataTest.sidebarHideAfterDaysIsPersisted`, `SidebarServiceTest.defaultSidebarEntriesAreUnchanged`.
+- Not yet: emulator screenshots for the PR body, the happy-path step for the rail.
 ## 2026-12-05 (UTB-933: round 6 on PR 557, in place: kept unsent rows re-dated after the reply)
 
 - `takeResolved` re-dates a queued local row that is not newer than the reply to `reply.updatedAt + 1` (device cleared), so the server accepts it as newer than the resolved row and the pull's `merge()` does not overwrite it. Fixes the unsent 45:00 with Furthest (41:00 kept) and a save during the resolve request.

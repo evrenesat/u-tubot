@@ -56,6 +56,7 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.common.DataChangeBase.OnDataC
 import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SplashPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsage;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.presenter.CardHold;
 import com.liskovsoft.smartyoutubetv2.tv.ui.modern.common.ModernColorScheme;
@@ -239,6 +240,10 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
     public boolean onBackPressed() {
         if (mAccountPicker != null) {
             hideAccountPicker();
+            return true;
+        }
+
+        if (mPresenter.collapseSidebar()) {
             return true;
         }
 
@@ -475,6 +480,11 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
 
     @Override
     public void onSectionClicked(int sectionId) {
+        if (UtubotSidebarUsage.isExpansionItem(sectionId)) {
+            mPresenter.toggleSidebarExpansion(); // OK only: the hidden sections show, or go back to hidden (UTB-859)
+            return;
+        }
+
         if (sectionId != mSectionId) {
             mFocusOnContent = true;
             onSectionFocused(sectionId);
@@ -497,6 +507,22 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
     @Override
     public void onAccountLongClicked() {
         AccountSettingsPresenter.instance(getContext()).show();
+    }
+
+    @Override
+    public boolean hidesUnusedSections() {
+        return true;
+    }
+
+    @Override
+    public void onFocusLeft() {
+        mPresenter.cancelSidebarUse();
+        mPresenter.collapseSidebar(); // leaving the rail collapses the hidden sections again (UTB-859)
+    }
+
+    @Override
+    public void onFocusOnNonSection() {
+        mPresenter.cancelSidebarUse(); // the account item, More or Less: the section left counts nothing (UTB-859)
     }
 
     @Override
