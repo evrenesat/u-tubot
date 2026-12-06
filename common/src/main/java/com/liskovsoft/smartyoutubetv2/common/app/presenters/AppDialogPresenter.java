@@ -17,8 +17,16 @@ import java.util.List;
 import java.util.Set;
 
 public class AppDialogPresenter extends BasePresenter<AppDialogView> {
+    /**
+     * Gets the dialogs a settings walk would show, instead of showing them (see SettingsIndexBuilder)
+     */
+    public interface Recorder {
+        void onDialog(CharSequence title, List<OptionCategory> categories, boolean isNestedTitlesEnabled, CharSequence titlePrefix);
+    }
+
     @SuppressLint("StaticFieldLeak")
     private static AppDialogPresenter sInstance;
+    private Recorder mRecorder;
     private final Handler mHandler;
     private final Runnable mCloseDialog = this::closeDialog;
     private final Set<Runnable> mOnStart = new HashSet<>();
@@ -137,6 +145,12 @@ public class AppDialogPresenter extends BasePresenter<AppDialogView> {
     }
 
     public void showDialog(CharSequence dialogTitle, Runnable onFinish) {
+        if (mRecorder != null) {
+            mRecorder.onDialog(dialogTitle, mCategories, mIsNestedTitlesEnabled, mTitlePrefix);
+            resetData();
+            return;
+        }
+
         mTitle = dialogTitle;
         mOnFinish.add(onFinish);
         
@@ -210,6 +224,13 @@ public class AppDialogPresenter extends BasePresenter<AppDialogView> {
      */
     public boolean isNestedTitlesEnabled() {
         return mBackupIsNestedTitlesEnabled;
+    }
+
+    /**
+     * Until null: the dialogs go to the recorder and none is shown (e.g. the walk of the settings index)
+     */
+    public void setRecorder(Recorder recorder) {
+        mRecorder = recorder;
     }
 
     public void closeDialog() {
