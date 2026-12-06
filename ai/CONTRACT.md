@@ -530,6 +530,8 @@ contract is built for both. Exceptions, each with its reason:
   extension's tab is a later step.
 - Screen at speech start (F1a: `onset_ago_ms`, the history resolver, `changed_ago_ms`/`sampled_ago_ms`/`speed`/`away`, the About line): phone and TV app. The extension has no TV screen to describe and no phone microphone: not applicable (row `screen-at-speech-start` in the plan's parity matrix).
 - The browse cache: TV only. YouTube's site owns its own loading.
+  A refreshed row takes the id of its cached row by title and position, then by title and first video, and by title alone only
+  when the title is not empty; a cached row is taken by one new row only, so rows sharing a title keep their own cards.
 - The 3-day disk cache of ready verdicts and summaries: TV only. It is scoped to the backend version; the extension
   keeps its caches in `storage.session`, which ends with the browser session, and does not keep failures either.
 - Caption upload (`POST /v1/videos/{id}/captions/client`): TV only for now. The TV player is handed YouTube's caption tracks with

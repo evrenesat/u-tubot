@@ -1,3 +1,10 @@
+## 2026-12-06 (UTB-977: YouTube Home rows showing the same videos from the cache)
+
+- Cause: `UtubotBrowseCache.findOldId` matched a new row to a cached row by title alone. Untitled rows (empty title, or the section title they inherit) all took the id of the first cached row with that title, so they shared one adapter and showed the same videos. The `usedCachedIds` guard then hid the other cached rows.
+- Fix: an old row is taken by one new row only (`findOldId(old, new, usedIds)`). Matching goes by title+position, then title+first video, and title alone only when the title is not empty.
+- Test: `BrowsePresenterCacheTest.untitledRowsOfACachedSectionDoNotShareACachedId` failed before the fix (`expected:<4> but was:<3>`); `UtubotBrowseCacheTest` gained `rowsSharingATitleTakeDifferentOldIds`, `anEmptyTitleIsNotMatchedByTitleAlone`, `aRowIsFoundByItsFirstVideoAmongRowsSharingATitle`.
+- Checked and not the cause here: the JSON round trip of ids, positions and videos; `mergeByPosition`; `replayCachedGroups`. The sidebar rebuild and section switch were not reproduced in this change.
+
 ## 2026-12-06 (UTB-958: review round 5 on PR 560, in place: modern skin only)
 
 - Scope cut: the sidebar hiding runs only in the modern skin. `BrowseView.hidesUnusedSections()` (default false) is true only in `ModernBrowseFragment`; `BrowsePresenter.findHiddenSectionIds` returns nothing for any other view. Hybrid uses the modern activity, so it has the feature too.
