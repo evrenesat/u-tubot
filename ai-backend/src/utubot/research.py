@@ -30,7 +30,12 @@ from .captions.asr import normalize_language
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
-from .research_lang import OTHER, detect_language, drop_other_sentences, other_language, prose
+from .research_lang import (
+    OTHER,
+    drop_other_sentences,
+    other_language,
+    question_language,
+)
 from .research_sessions import SessionStore
 from .research_speech import SpeechFailed, read_key, synthesize
 from .screens import (
@@ -1355,7 +1360,7 @@ class ResearchService:
         asked_code = normalize_language(asked)
         if asked_code and asked_code in languages:
             return asked_code, LANGUAGE_SOURCE_ASKED
-        found = detect_language(prose(question), languages)
+        found = question_language(question, languages)
         if found is not None and found != OTHER:
             return found, LANGUAGE_SOURCE_TYPED
         last = self.db.one(
@@ -1593,7 +1598,11 @@ class ResearchService:
 
     def voice_of(self, lang: str | None) -> str | None:
         """The configured voice of a language, None when the service has none for it."""
-        return self.cfg.research.tts_voices.get(lang or self.cfg.research.answer_default_lang)
+        rc = self.cfg.research
+        code = lang or rc.answer_default_lang
+        if code in rc.tts_voices:
+            return rc.tts_voices[code]
+        return rc.tts_voice if code == rc.answer_default_lang else None
 
     def _start_speech(self, task_id: int, spoken: str, lang: str | None = None) -> None:
         """Make the audio of the answer in the background; the answer is already readable. A language with no voice

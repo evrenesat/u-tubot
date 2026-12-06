@@ -1,19 +1,47 @@
-"""Which language a text is in, offline. Stop words and letters that only one language uses decide it, for the
-languages of `[research] answer_languages` (and the answer's own language when it is one of them). No network, no
-model: `research.py` decides the answer's language, enforces it in the prompt, checks the reply and the voice with
-these functions. A language without a stop-word list here cannot be judged, so nothing is flagged for it."""
+"""Which language a text is in, offline. A typed question is judged by the `lingua-language-detector` library (Apache-2.0,
+restricted to `[research] answer_languages`; None when unsure). The writer's reply is judged by stop words and letters
+that only one language uses, for the same languages. No network at runtime: `research.py` decides the answer's language,
+enforces it in the prompt, checks the reply and the voice with these functions. A language without a stop-word list here
+cannot be judged, so nothing is flagged for it."""
 
 from __future__ import annotations
 
 import re
+from functools import cache
+
+from lingua import IsoCode639_1
 
 from .research_speech import split_sentences
+
+LIBRARY_CODES = frozenset(name.lower() for name in vars(IsoCode639_1) if name.isupper())
+COMPETITORS = (
+    "en",
+    "tr",
+    "de",
+    "fr",
+    "es",
+    "it",
+    "pt",
+    "nl",
+    "pl",
+    "sv",
+    "da",
+    "fi",
+    "ru",
+    "ro",
+    "hu",
+    "cs",
+    "el",
+)
 
 OTHER = "other"
 WORD_RE = re.compile(r"[^\W\d_]+")
 LATIN_END = 0x250
 NON_LATIN_SHARE = 0.5
 MIN_SCORE = 2
+QUESTION_MIN_WORDS = 2
+QUESTION_MIN_CONFIDENCE = 0.25
+QUESTION_MIN_MARGIN = 0.1
 JUDGE_MIN_WORDS = 6
 SENTENCE_MIN_WORDS = 2
 QUOTE_RE = re.compile(r'"[^"\n]*"|“[^”\n]*”|„[^“\n]*“|«[^»\n]*»')
@@ -118,3 +146,33 @@ def drop_other_sentences(
             continue
         kept.append(sentence)
     return " ".join(kept), dropped
+
+
+@cache
+def _detector():
+    from lingua import Language, LanguageDetectorBuilder
+
+    codes = dict.fromkeys(COMPETITORS)
+    languages = [
+        Language.from_iso_code_639_1(getattr(IsoCode639_1, code.upper())) for code in codes
+    ]
+    return LanguageDetectorBuilder.from_languages(*languages).build()
+
+
+def question_language(text: str, languages: tuple[str, ...] | list[str]) -> str | None:
+    """The language of a typed question when it is one of `languages`, judged by the library over a few common
+    languages; `OTHER` for a script outside Latin; None when the question is too short, the library is not sure, or the
+    language is not one of `languages` (the caller keeps its own fallback, never a forced listed language)."""
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return None
+    if sum(1 for c in letters if ord(c) >= LATIN_END) > NON_LATIN_SHARE * len(letters):
+        return OTHER
+    if len(WORD_RE.findall(text.lower())) < QUESTION_MIN_WORDS:
+        return None
+    ranked = _detector().compute_language_confidence_values(text)
+    top, second = ranked[0], ranked[1]
+    if top.value < QUESTION_MIN_CONFIDENCE or top.value - second.value < QUESTION_MIN_MARGIN:
+        return None
+    code = top.language.iso_code_639_1.name.lower()
+    return code if code in languages else None

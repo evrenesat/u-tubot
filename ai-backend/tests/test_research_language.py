@@ -22,7 +22,13 @@ from tests.test_research import (  # noqa: F401  (the `world` fixture)
     world,  # noqa: F401
 )
 from utubot.research import LANGUAGE_RULE, REPAIR_NOTE, WRITE_SYSTEM, language_problems
-from utubot.research_lang import detect_language, drop_other_sentences, other_language, prose
+from utubot.research_lang import (
+    detect_language,
+    drop_other_sentences,
+    other_language,
+    prose,
+    question_language,
+)
 
 LANGS = ("en", "tr", "de", "fr", "es", "it", "pt", "nl")
 ENGLISH = "Who built this bridge?"
@@ -84,6 +90,34 @@ async def _finish(env, question, *, asked=None):
 )
 def test_the_typed_question_is_detected_offline(text, expected):
     assert detect_language(prose(text), LANGS) == expected
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Wie is die acteur in deze film?", "nl"),
+        ("Oyuncu kim?", "tr"),
+        ("Who is the actor in this film?", "en"),
+        ("Wer ist der Schauspieler in diesem Film?", "de"),
+        ("Kim bu filmde oynuyor?", "tr"),
+        ("Wer spielt in diesem Film mit?", "de"),
+        ("Quién actúa en esta película?", "es"),
+        ("Who directed this film?", "en"),
+    ],
+)
+def test_the_typed_question_is_detected_by_the_library(text, expected):
+    assert question_language(text, LANGS) == expected
+
+
+@pytest.mark.parametrize("text", ["okay", "Wat is dat?", "Was ist das?", "Qui est-ce?"])
+def test_a_short_question_the_library_is_not_sure_of_is_left_to_the_fallback(text):
+    assert question_language(text, LANGS) is None
+
+
+def test_the_question_detector_only_answers_in_the_listed_languages():
+    assert question_language("Oyuncu kim?", ("en", "de")) is None
+    assert question_language("Oyuncu kim?", ("en",)) is None
+    assert question_language("完全に中国語です", LANGS) == "other"
 
 
 def test_a_short_or_unclear_question_is_not_detected():
@@ -205,6 +239,24 @@ async def test_a_turkish_question_with_no_turkish_voice_gets_no_voice_and_the_re
     assert (await env.client.get(f"/v1/me/research/{task}/speech")).status_code == 404
 
 
+async def test_the_tts_voice_is_the_default_language_voice_when_tts_voices_has_none(env, world):  # noqa: F811
+    env.svc.cfg.research.tts_voices = {}
+    env.svc.cfg.research.tts_voice = "Bella"
+    world.replies = [json.dumps(ENGLISH_ANSWER)]
+    view, _task = await _finish(env, "Who built this bridge?")
+    assert view["speech"] == "ready"
+    assert {r["voice"] for r in world.speech} == {"Bella"}
+
+
+async def test_a_language_without_a_voice_is_not_read_with_the_tts_voice(env, world):  # noqa: F811
+    env.svc.cfg.research.tts_voices = {}
+    env.svc.cfg.research.tts_voice = "Bella"
+    world.replies = [json.dumps(TURKISH_ANSWER)]
+    view = await finished(env, (await ask(env, "Bu köprü neden önemli?"))["id"])
+    assert view["answer_lang"] == "tr"
+    assert env.svc.research.voice_of("tr") is None
+
+
 async def test_a_turkish_question_with_a_turkish_voice_is_spoken_with_that_voice(env, world):  # noqa: F811
     env.svc.cfg.research.tts_voices = {"en": "Jasper", "tr": "Bella"}
     world.replies = [json.dumps(TURKISH_ANSWER)]
@@ -232,6 +284,25 @@ async def test_the_speech_recogniser_language_wins_over_the_typed_question(env, 
         "SELECT answer_lang, lang_source FROM research_tasks WHERE id=?", [int(task)]
     )
     assert (row["answer_lang"], row["lang_source"]) == ("en", "asked")
+
+
+@pytest.mark.parametrize(
+    "question,expected",
+    [
+        ("Wie is die acteur in deze film?", "nl"),
+        ("Oyuncu kim?", "tr"),
+        ("Who is the actor in this film?", "en"),
+        ("Wer ist der Schauspieler in diesem Film?", "de"),
+    ],
+)
+async def test_the_short_typed_question_sets_the_answer_language(env, world, question, expected):  # noqa: F811
+    env.svc.cfg.research.answer_languages = ["en", "tr", "de", "nl"]
+    world.replies = [json.dumps(ENGLISH_ANSWER)]
+    task = (await ask(env, question))["id"]
+    row = env.svc.db.one(
+        "SELECT answer_lang, lang_source FROM research_tasks WHERE id=?", [int(task)]
+    )
+    assert (row["answer_lang"], row["lang_source"]) == (expected, "typed")
 
 
 async def test_a_short_question_takes_the_language_of_the_last_answer(env, world):  # noqa: F811

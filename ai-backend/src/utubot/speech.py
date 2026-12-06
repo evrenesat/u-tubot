@@ -263,7 +263,7 @@ class SpeechService:
         key = self.cfg.api_key(provider)
         if key:
             headers["Authorization"] = f"Bearer {key}"
-        data = {"model": alias}
+        data = {"model": alias, "response_format": "verbose_json"}
         if hint:
             data["language"] = hint
 
