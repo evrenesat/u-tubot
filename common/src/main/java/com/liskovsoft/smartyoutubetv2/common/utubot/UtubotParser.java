@@ -808,7 +808,7 @@ public final class UtubotParser {
     //region Later shelf
 
     /**
-     * The caller's slow pipeline (`GET /v1/shelf`): the waiting, processing and ready groups, in that order
+     * The caller's slow pipeline (`GET /v1/shelf`): the waiting and processing groups, in that order
      */
     public static ShelfList parseShelf(String body) throws JSONException {
         JSONObject json = new JSONObject(body);
@@ -852,10 +852,6 @@ public final class UtubotParser {
                         video.durationS = optSeconds(videoJson, "duration_s");
                         video.state = videoJson.optString("state", group.state);
                         video.progress = videoJson.optDouble("progress", 0);
-                        video.summary = videoJson.optBoolean("summary", false);
-                        video.captions = videoJson.optBoolean("captions", false);
-                        video.cuts = videoJson.optBoolean("cuts", false);
-                        video.research = videoJson.optBoolean("research", false);
                         video.updatedAt = videoJson.optDouble("updated_at", 0);
                         parsedVideos.add(video);
                     }

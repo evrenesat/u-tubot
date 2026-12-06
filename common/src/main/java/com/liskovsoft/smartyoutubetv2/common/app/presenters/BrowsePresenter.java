@@ -913,7 +913,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return;
         }
 
-        // A Later tile is a video in the slow pipeline: a ready result opens where it stands, the rest open the video (see UtubotLaterOpen)
+        // A Later tile is a video whose slow work is still running: it opens the video (see UtubotLaterOpen)
         if (UtubotLaterOpen.isLater(item)) {
             UtubotLaterOpen.open(getContext(), item);
             return;

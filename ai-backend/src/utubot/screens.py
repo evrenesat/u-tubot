@@ -47,6 +47,7 @@ log = logging.getLogger("utubot.screens")
 SCREENS = ("browse", "search", "channel", "player", "film", "settings", "other", "away")
 AWAY = "away"
 PLAYING_SCREENS = ("player", "film")
+WATCHED_SHARE = 0.9
 SPEED_MIN, SPEED_MAX = 0.1, 4.0
 DEFAULT_SPEED = 1.0
 MS_PER_S = 1000.0
@@ -352,7 +353,21 @@ class ScreenStore:
             [device_id, user, rev, now, body, changed_at, sampled_at],
         )
         self._prune(device_id, now)
+        self._mark_watched(user, state, now)
         return rev
+
+    def _mark_watched(self, user: str, state: dict[str, Any], now: float) -> None:
+        """A player report at or past WATCHED_SHARE of a YouTube video marks it watched for the user, for good."""
+        video_id = state.get("video_id")
+        position, duration = state.get("position_s"), state.get("duration_s")
+        if state.get("screen") != "player" or not video_id or not position or not duration:
+            return
+        if position < duration * WATCHED_SHARE:
+            return
+        self.db.execute(
+            "INSERT OR IGNORE INTO video_watched(user,video_id,watched_at) VALUES(?,?,?)",
+            [user, video_id, now],
+        )
 
     def prune_old(self) -> None:
         """Rows older than the age bound go, for every device (a TV that went quiet never inserts again)."""

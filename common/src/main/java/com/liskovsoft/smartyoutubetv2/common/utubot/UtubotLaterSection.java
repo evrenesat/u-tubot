@@ -16,8 +16,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The TV's Later section: the videos of the user's slow pipeline in one grid, waiting first, then processing, then the ready
- * results. A tile says where its work stands under the title; a ready tile also says which results it has.
+ * The TV's Later section: the unwatched videos whose slow work is waiting or processing, in one grid, waiting first. A tile says
+ * where its work stands under the title. Finished work leaves the section (it is in Inbox and Processed).
  */
 public final class UtubotLaterSection {
     /** A reserved sidebar id, past the Inbox section (27) and the Films section (28) (MediaGroup is a pinned sibling repo) */
@@ -25,13 +25,12 @@ public final class UtubotLaterSection {
     /** The backend's default count of videos across the groups (ai/CONTRACT.md, GET /v1/shelf) */
     public static final int LIMIT = 50;
     private static final String SECONDARY_DELIM = " \u00b7 ";
-    private static final String RESULT_DELIM = ", ";
 
     private UtubotLaterSection() {
     }
 
     /**
-     * The section's tiles from the answer of {@code GET /v1/shelf}: the waiting, processing and ready groups in that order
+     * The section's tiles from the answer of {@code GET /v1/shelf}: the waiting and processing groups in that order
      */
     public static VideoGroup toGroup(Context context, BrowseSection section, ShelfList list) {
         List<Video> videos = new ArrayList<>();
@@ -68,10 +67,6 @@ public final class UtubotLaterSection {
         video.cardImageUrl = item.thumbnail;
         video.secondTitle = stateText(context, item, groupState);
         video.shelfState = item.state != null ? item.state : groupState;
-        video.shelfSummary = item.summary;
-        video.shelfCaptions = item.captions;
-        video.shelfCuts = item.cuts;
-        video.shelfResearch = item.research;
         if (item.durationS != UtubotModels.UNKNOWN) {
             video.badge = ServiceHelper.millisToTimeText(item.durationS * 1000);
         }
@@ -80,7 +75,7 @@ public final class UtubotLaterSection {
     }
 
     /**
-     * Where the video's work stands under the title: "Waiting", "Processing · 40%", "Ready · Summary, HQ captions, Director's cut"
+     * Where the video's work stands under the title: "Waiting" or "Processing · 40%"
      */
     public static String stateText(Context context, ShelfVideo item, String groupState) {
         String state = item != null && item.state != null ? item.state : groupState;
@@ -91,36 +86,10 @@ public final class UtubotLaterSection {
                         ? context.getString(R.string.utubot_later_processing) + SECONDARY_DELIM
                                 + context.getString(R.string.utubot_later_progress, Math.min(100, Math.round(item.progress * 100)))
                         : context.getString(R.string.utubot_later_processing);
-            case ShelfState.READY:
-                List<String> results = resultLabels(context, item);
-                return results.isEmpty()
-                        ? context.getString(R.string.utubot_later_ready)
-                        : context.getString(R.string.utubot_later_ready) + SECONDARY_DELIM + String.join(RESULT_DELIM, results);
             case ShelfState.WAITING:
                 return context.getString(R.string.utubot_later_waiting);
             default:
                 return state != null ? state : context.getString(R.string.utubot_later_waiting);
         }
-    }
-
-    private static List<String> resultLabels(Context context, ShelfVideo item) {
-        List<String> results = new ArrayList<>();
-
-        if (item != null) {
-            if (item.summary) {
-                results.add(context.getString(R.string.utubot_summary));
-            }
-            if (item.captions) {
-                results.add(context.getString(R.string.utubot_captions));
-            }
-            if (item.cuts) {
-                results.add(context.getString(R.string.utubot_cut));
-            }
-            if (item.research) {
-                results.add(context.getString(R.string.utubot_research));
-            }
-        }
-
-        return results;
     }
 }

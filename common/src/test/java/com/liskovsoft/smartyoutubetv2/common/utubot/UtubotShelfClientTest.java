@@ -25,8 +25,7 @@ public class UtubotShelfClientTest {
     private static final String TOKEN = "secret-token";
     private static final String VIDEO = "{\"video_id\":\"dQw4w9WgXcQ\",\"title\":\"A video\"," +
             "\"thumbnail\":\"https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg\",\"duration_s\":240," +
-            "\"state\":\"processing\",\"progress\":0.4,\"summary\":false,\"captions\":false,\"cuts\":true," +
-            "\"research\":false,\"updated_at\":1763900000.0}";
+            "\"state\":\"processing\",\"progress\":0.4,\"updated_at\":1763900000.0}";
     private TinyHttpServer mServer;
     private final AtomicReference<String> mQuery = new AtomicReference<>();
     private final AtomicReference<String> mAuth = new AtomicReference<>();
@@ -63,7 +62,7 @@ public class UtubotShelfClientTest {
         assertEquals("A video", video.title);
         assertEquals(240, video.durationS);
         assertEquals(0.4, video.progress, 0.0);
-        assertTrue(video.cuts);
+        assertEquals("processing", video.state);
         assertEquals("limit=50", mQuery.get());
         assertEquals("Bearer " + TOKEN, mAuth.get());
     }

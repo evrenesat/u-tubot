@@ -725,6 +725,20 @@ off, and opens with the cut the viewer chose for that video (or the preset used 
 ready cut here); with no such cut it offers every ready director's cut with one Apply each (the
 player's cut controller, as at any video start).
 
+## Later
+
+The TV's *Later* section, the web Later page and the extension's Later list show only the videos
+whose slow work is still **waiting or processing** (`GET /v1/shelf`, in the groups `waiting` and
+`processing`). Wire details: [../ai/CONTRACT.md](../ai/CONTRACT.md#later-shelf-addendum-2026-11-30-issue-16).
+
+- A video leaves Later once its requested work is ready (its result is in Inbox and Processed). Failed
+  or cancelled work is not listed.
+- A video the viewer has watched never appears in Later, even while its work runs. The server keeps a
+  `video_watched` row per user and video, set when a TV player report shows the video at 90% of its
+  length or more (the TV sends `POST /v1/device/screen`). The row is kept for good, unlike the screen
+  history, which is pruned after two hours.
+- Nothing is stored for the list itself; it is read from the caller's jobs and cut requests.
+
 ## Web settings
 
 `[settings_sync] enabled = true` switches on the Settings page of the web UI and the TV's settings sync (plan

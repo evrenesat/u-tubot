@@ -155,6 +155,50 @@ async def test_history_keeps_full_rows_per_device(env):
     assert env.svc.db.one("SELECT COUNT(*) n FROM screen_state")["n"] == 1
 
 
+def watched_rows(env, user="owner"):
+    return [
+        row["video_id"]
+        for row in env.svc.db.all("SELECT video_id FROM video_watched WHERE user=?", [user])
+    ]
+
+
+async def test_a_player_report_past_nine_tenths_marks_the_video_watched(env):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={**PLAYER, "position_s": 539, "duration_s": 600})
+    assert watched_rows(env) == []
+    await client.post("/v1/device/screen", json={**PLAYER, "position_s": 541, "duration_s": 600})
+    assert watched_rows(env) == ["abcdefghijk"]
+    assert watched_rows(env, "partner") == []
+
+
+async def test_a_watched_mark_survives_the_history_being_pruned(env):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={**PLAYER, "position_s": 600, "duration_s": 600})
+    env.svc.db.execute("DELETE FROM screen_history")
+    env.svc.db.execute("DELETE FROM screen_state")
+    assert watched_rows(env) == ["abcdefghijk"]
+
+
+async def test_a_report_that_is_not_a_finished_player_marks_nothing(env):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={**PLAYER, "position_s": 0, "duration_s": 600})
+    await client.post("/v1/device/screen", json={**PLAYER, "screen": "browse", "position_s": 600})
+    await client.post("/v1/device/screen", json={**PLAYER, "video_id": None, "position_s": 600})
+    await client.post("/v1/device/screen", json={**PLAYER, "duration_s": None, "position_s": 600})
+    assert watched_rows(env) == []
+
+
+async def test_a_watched_video_leaves_the_shelf_on_the_tv_report(env):
+    _, client = await tv(env)
+    env.svc.db.execute(
+        "INSERT INTO jobs(id,user,video_id,lang,translate_to,status,progress,created_at,updated_at,kind,priority)"
+        " VALUES('j1','owner','abcdefghijk','en','en','running',0.4,1,1,'captions',1)"
+    )
+    await client.post("/v1/device/screen", json={**PLAYER, "position_s": 600, "duration_s": 600})
+    body = (await env.client.get("/v1/shelf")).json()
+    assert all(group["videos"] == [] for group in body["groups"])
+
+
 # ---- frame ----------------------------------------------------------------------------------
 
 

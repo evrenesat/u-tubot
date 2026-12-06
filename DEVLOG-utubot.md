@@ -1,3 +1,9 @@
+## 2026-12-06 (UTB-990: Later shows only waiting and processing videos, watched ones leave it)
+
+- TV, web and extension "Later" lists showed finished work (the ready group, which duplicated Inbox and Processed) and videos already watched. Fixed on the server (`ai-backend/src/utubot/shelf.py`, `video_watched` written from the TV's player reports); the contract is `ai/CONTRACT.md` "Later shelf". See `ai-backend/DEVLOG.md` (UTB-990).
+- TV: the Later section, `UtubotLaterSection`/`UtubotLaterOpen` and the parser have two states, `waiting` and `processing`; the result flags on a tile are removed, a tile always opens the video. Empty state is "Nothing is waiting or processing"; the "Ready" string is gone. Tests: `UtubotLaterSectionTest` (6), `UtubotLaterOpenTest` (4), `UtubotShelfParserTest` (5), `UtubotShelfClientTest` (2), `BrowsePresenterLaterTest` (2).
+- Web: the Later page has Waiting and Processing only (`pages/later.js`); extension: no Later page exists yet, its row in `ai/BROWSER_EXTENSION_PLAN.md` is updated to the two groups.
+
 ## 2026-12-06 (UTB-977: YouTube Home rows showing the same videos from the cache)
 
 - Cause: `UtubotBrowseCache.findOldId` matched a new row to a cached row by title alone. Untitled rows (empty title, or the section title they inherit) all took the id of the first cached row with that title, so they shared one adapter and showed the same videos. The `usedCachedIds` guard then hid the other cached rows.
