@@ -1,3 +1,11 @@
+## 2026-12-06 (UTB-975: in-place fix of PR 556 round 7: step 8 reveals its card before it looks for it)
+
+- Cause (coordinator run of 24a28fe1): by step 8 the Films page has the "Continue watching" row on top (Paper Moons, from steps 3 and 4), so the "Library: Movies" row is below the fold. Only the top of its first card was visible, no card title of that row was in the dump, and `focus_node` gave up on "the Glass Orchard card".
+- Now: `reveal_card(title, max_down=4, max_right=8)` in `scripts/happy_path/run.py` presses down, then right, one dump after each key, until the card's title is in the dump. It returns at once when the card is already there (fast path). It raises `the <title> card never scrolled into view` otherwise. `select_card(title)` reveals and then runs `focus_node`. Used by `open_film_player` (so step 8 and `reopen_remembered`) and by steps 2 and 4 for Paper Moons.
+- Glass Orchard (`tt0000004`) is the fourth card of the Library row, so it needs right presses; the helper covers that with `max_right=8`.
+- Not run here: the emulator suite (no root); `py_compile` of `run.py` only.
+- Assumption: the Films page scrolls on down then right as droid's `focus` already assumes; no unit test covers these helpers (none exist under `scripts/happy_path`).
+
 ## 2026-12-06 (UTB-961: in-place fix of PR 556 round 6: step 8 has its own film, not the cut film)
 
 - Cause (three emulator runs, node dump at the failure): steps 2 to 4 use "Paper Moons" (`tt0000003`) and step 4 applies a cut for it, so step 8 pressed Play on the cut. The cut plays with no Subtitles button on the controls bar, and `open_subtitles_menu` could not find it. The app logged the right track count (`embedded 4, unsupported 1`).

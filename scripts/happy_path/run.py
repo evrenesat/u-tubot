@@ -148,7 +148,7 @@ def step_2_film_details():
     cards = [n for n in nodes if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE]
     if not cards:
         raise StepFailed("no %s card in the Films rows" % FILM_TITLE)
-    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
+    select_card(FILM_TITLE)
     pressed = time.time()
     key("DPAD_CENTER", pause=0)
     deadline_ok = []
@@ -210,7 +210,7 @@ def step_3_play():
 
 def step_4_cut():
     """Cuts: the menu opens, a built-in preset builds with the stubbed model, the cut is ready and plays."""
-    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
+    select_card(FILM_TITLE)
     key("DPAD_CENTER", pause=0)
     wait_for("the details page", lambda n: has_text(n, "Streams", exact=True) and any(x.text.endswith(" GB") for x in n), timeout=15)
     log("looking for the Cuts button")
@@ -400,10 +400,33 @@ def close_picker():
     time.sleep(6)  # the controls go on their own a few seconds after the last key
 
 
+def card_on_screen(nodes, title):
+    return [n for n in nodes if n.rid.endswith("modern_card_title") and n.text == title][:1]
+
+
+def reveal_card(title, max_down=4, max_right=8):
+    """The Films rows scroll: a card below the fold (or to the right of the row) is not in the dump. Press down, then right, until its title
+    is on the screen; the fast path returns at once when it is already there."""
+    nodes = dump()
+    for key_name, limit in (("down", max_down), ("right", max_right)):
+        for _ in range(limit):
+            if card_on_screen(nodes, title):
+                return
+            key(key_name, pause=1.0)
+            nodes = dump()
+    if not card_on_screen(nodes, title):
+        raise StepFailed("the %s card never scrolled into view" % title)
+
+
+def select_card(title):
+    reveal_card(title)
+    focus_node(lambda ns: card_on_screen(ns, title), "the %s card" % title)
+
+
 def open_film_player(what, title=FILM_TITLE):
     """From the main screen: the Films rows, the film's details, its Play button, the player (the picture runs)."""
     go_to_films()
-    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == title][:1], "the %s card" % title)
+    select_card(title)
     key("DPAD_CENTER", pause=0)
     wait_for("the details page", lambda n: has_text(n, "Streams", exact=True) and any(x.text.endswith(" GB") for x in n), timeout=15)
     focus_node(lambda ns: [n for n in ns if n.text.startswith("\u25b6")][:1], "the Play button")
