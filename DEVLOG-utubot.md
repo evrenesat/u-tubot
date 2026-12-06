@@ -36,7 +36,7 @@
 - Code: `UtubotScreenState.subtitlesNear` (pure rule), `UtubotFilmCaptions.subtitleLines`, `UtubotScreenShare.refreshPlayback`. Contract: "Film subtitle lines".
 - Tests: `UtubotScreenStateTest` (window, order, cap, trimming, omitted case; 24 pass), `UtubotFilmCaptionsTest` (8 pass). Gradle `:common:testStutubotDebugUnitTest` filtered to these classes.
 - Parity: n/a (the extension plays no films).
->
+
 ## 2026-12-06 (UTB-1007 checkpoint 5: watch progress removal identity and clock correction)
 
 - Server: a removal keeps its type, name and device; the DELETE takes optional `at_ms` and the PUT an optional `sent_ms`, so a late removal does not hide newer progress and a slow TV clock is corrected. Old clients unchanged.
