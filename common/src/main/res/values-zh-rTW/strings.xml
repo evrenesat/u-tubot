@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="header_home">首頁</string>
+  <string name="header_home">YouTube 首頁</string>
+  <string name="search_films_series_youtube_hint">電影、影集和 YouTube</string>
   <string name="title_search">搜尋</string>
   <string name="header_subscriptions">訂閱內容</string>
   <string name="header_history">觀看記錄</string>

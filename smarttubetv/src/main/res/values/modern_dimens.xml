@@ -188,6 +188,10 @@
     <dimen name="modern_search_field_width">492dp</dimen>
     <dimen name="modern_search_field_text">18sp</dimen>
     <dimen name="modern_search_panel_top">87dp</dimen>
+    <!-- The one-line hint under the query box: left, top (box bottom + gap), text size -->
+    <dimen name="modern_search_scope_left">139dp</dimen>
+    <dimen name="modern_search_scope_top">71dp</dimen>
+    <dimen name="modern_search_scope_text">13sp</dimen>
     <!-- The category chips under the query box: top (box bottom + gap), height, gap, the room they take off the suggestions -->
     <dimen name="modern_search_chips_top">78dp</dimen>
     <dimen name="modern_search_chip_height">30dp</dimen>

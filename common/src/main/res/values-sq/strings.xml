@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="header_home">Kryefaqja</string>
+  <string name="header_home">Kryefaqja e YouTube</string>
+  <string name="search_films_series_youtube_hint">Filma, seri dhe YouTube</string>
   <string name="title_search">Kërko</string>
   <string name="header_subscriptions">Abonimet</string>
   <string name="header_history">Historiku</string>
