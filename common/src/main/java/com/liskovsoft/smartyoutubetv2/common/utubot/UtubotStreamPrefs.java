@@ -117,14 +117,6 @@ public final class UtubotStreamPrefs {
     }
 
     /**
-     * Whether a play of {@code playedS} seconds without an error counts as started: only after {@link UtubotStreamChoice#STICKY_AFTER_S}, so a
-     * stream that failed at once never counts.
-     */
-    public static boolean keepAfterPlay(long playedS, boolean errored) {
-        return !errored && playedS >= UtubotStreamChoice.STICKY_AFTER_S;
-    }
-
-    /**
      * The next candidate after one that did not start: the first of the rest that is not the failed one, or null when none is left. A failed
      * stream is never tried again for the same play.
      */
