@@ -599,9 +599,7 @@ def fallback_query(question: str, titles: list[str]) -> str:
     return f"{question} {names}".strip()[:TITLE_MAX_CHARS]
 
 
-BEST_EFFORT_NOTE = (
-    "I could not give a full answer, so here is what is on screen{titles}. Ask again to narrow it down."
-)
+BEST_EFFORT_NOTE = "I could not give a full answer, so here is what is on screen{titles}. Ask again to narrow it down."
 
 
 def public_state(state: dict[str, Any]) -> dict[str, Any]:
