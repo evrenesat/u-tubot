@@ -11,6 +11,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarServi
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 
 import org.robolectric.Shadows;
@@ -18,7 +19,10 @@ import org.robolectric.util.ReflectionHelpers;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Builds the {@link SettingsIndex} by walking the settings presenters in record mode: every dialog and card a row opens is
@@ -41,27 +45,74 @@ final class SettingsIndexWalker {
     }
 
     /**
-     * Puts the app back to a clean install before a walk: every preference file is emptied and the package has a version name,
-     * so the index doesn't take in what another test stored (a server address, a sync status) or a null version
+     * Empties the app's preferences and sets the package version, so the index doesn't take in what another test stored (a
+     * server address, a sync status) or a null version. The snapshot taken first is what restore() puts back, so the other
+     * tests keep the state they set.
      */
-    static void resetState(Context context) {
+    static Snapshot resetState(Context context) {
         Context app = context.getApplicationContext();
+        Snapshot snapshot = new Snapshot(app);
         ReflectionHelpers.setStaticField(UtubotSettings.class, "sInstance", null);
-        File[] files = new File(app.getApplicationInfo().dataDir, "shared_prefs").listFiles();
-        if (files != null) {
-            for (File file : files) {
-                String name = file.getName();
-                if (name.endsWith(".xml")) {
-                    app.getSharedPreferences(name.substring(0, name.length() - ".xml".length()), Context.MODE_PRIVATE)
-                            .edit().clear().commit();
-                }
-            }
+
+        for (String name : snapshot.prefs.keySet()) {
+            app.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit();
         }
 
         PackageInfo info = new PackageInfo();
         info.packageName = app.getPackageName();
         info.versionName = VERSION_NAME;
         Shadows.shadowOf(app.getPackageManager()).installPackage(info);
+        return snapshot;
+    }
+
+    static final class Snapshot {
+        private final Context mApp;
+        private final UtubotSettings mSettings;
+        private final Map<String, Map<String, ?>> prefs = new HashMap<>();
+
+        private Snapshot(Context app) {
+            mApp = app;
+            mSettings = ReflectionHelpers.getStaticField(UtubotSettings.class, "sInstance");
+            File[] files = new File(app.getApplicationInfo().dataDir, "shared_prefs").listFiles();
+            if (files != null) {
+                for (File file : files) {
+                    String name = file.getName();
+                    if (name.endsWith(".xml")) {
+                        String prefsName = name.substring(0, name.length() - ".xml".length());
+                        prefs.put(prefsName, new HashMap<>(app.getSharedPreferences(prefsName, Context.MODE_PRIVATE).getAll()));
+                    }
+                }
+            }
+        }
+
+        void restore() {
+            ReflectionHelpers.setStaticField(UtubotSettings.class, "sInstance", mSettings);
+            for (Map.Entry<String, Map<String, ?>> file : prefs.entrySet()) {
+                SharedPreferences.Editor editor = mApp.getSharedPreferences(file.getKey(), Context.MODE_PRIVATE).edit().clear();
+                for (Map.Entry<String, ?> entry : file.getValue().entrySet()) {
+                    putRaw(editor, entry.getKey(), entry.getValue());
+                }
+                editor.commit();
+            }
+        }
+
+        private static void putRaw(SharedPreferences.Editor editor, String key, Object value) {
+            if (value instanceof String) {
+                editor.putString(key, (String) value);
+            } else if (value instanceof Boolean) {
+                editor.putBoolean(key, (Boolean) value);
+            } else if (value instanceof Integer) {
+                editor.putInt(key, (Integer) value);
+            } else if (value instanceof Long) {
+                editor.putLong(key, (Long) value);
+            } else if (value instanceof Float) {
+                editor.putFloat(key, (Float) value);
+            } else if (value instanceof Set) {
+                @SuppressWarnings("unchecked")
+                Set<String> set = (Set<String>) value;
+                editor.putStringSet(key, set);
+            }
+        }
     }
 
     private SettingsIndex run() {

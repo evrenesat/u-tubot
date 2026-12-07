@@ -10,6 +10,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarServi
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SearchData;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -32,9 +33,16 @@ import static org.junit.Assert.assertTrue;
 public class SettingsIndexWalkTest {
     private final Context mContext = RuntimeEnvironment.getApplication();
 
+    private SettingsIndexWalker.Snapshot mState;
+
     @Before
     public void setUp() {
-        SettingsIndexWalker.resetState(RuntimeEnvironment.getApplication());
+        mState = SettingsIndexWalker.resetState(RuntimeEnvironment.getApplication());
+    }
+
+    @After
+    public void tearDown() {
+        mState.restore();
     }
 
     @Test

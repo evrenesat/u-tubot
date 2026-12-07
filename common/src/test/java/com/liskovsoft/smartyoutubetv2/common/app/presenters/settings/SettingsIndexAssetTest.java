@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.app.presenters.settings;
 
 import android.content.Context;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -23,9 +24,16 @@ import static org.junit.Assert.assertTrue;
 public class SettingsIndexAssetTest {
     private static final String ASSET_PATH = "src/main/assets/" + SettingsIndex.ASSET;
 
+    private SettingsIndexWalker.Snapshot mState;
+
     @Before
     public void setUp() {
-        SettingsIndexWalker.resetState(RuntimeEnvironment.getApplication());
+        mState = SettingsIndexWalker.resetState(RuntimeEnvironment.getApplication());
+    }
+
+    @After
+    public void tearDown() {
+        mState.restore();
     }
 
     /**
