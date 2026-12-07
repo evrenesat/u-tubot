@@ -3236,6 +3236,9 @@
 - Pictures in the fixture are generated locally with PIL and labelled as test artwork; no third-party image or quote is used.
 - Tests: `tests/js/briefing.test.mjs` (model and renderer under the DOM stub, text nodes only, same-origin pictures, key steps); `tests/test_briefing_page.py` and `tests/test_webui.py` (served with the page policy, assets typed, public route list); `scripts/briefing_check.cjs` (Playwright, both sizes: every page type, no overflow per page, keys, no external request, no console or CSP error, palette contrast 4.5:1 minimum; screenshots to `docs/briefing-mock/`).
 - Full backend suite: 3634 passed, 1 failed (`test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer`, which also fails on the base commit and is not this change's).
+## 2026-12-07 (UTB-1107 B0: profiles inventory and design, no code change)
+
+- Read-only: `docs/PROFILES_PLAN.md` classifies the 54 `user`-column tables (15 profile-scoped, 30 user-scoped, 9 auth), maps the TV's per-account local stores (not per account yet), and sets the B1 migration (additive tables only, backup, counts, no row moved). Account fields checked in source: `getId()` is 0 from the live API and an index from the persisted spec; `getEmail()` is nullable. The TCL and onn TVs were not touched.
 
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
