@@ -526,6 +526,20 @@ public class UtubotScreenStateTest {
     }
 
     @Test
+    public void aFocusedRowWithNoValidCardGivesNoRowTitleAndNoRowSlot() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "", "no id", null, null, -1));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Empty focus", cards, true));
+        rows.add(new UtubotScreenState.Row("Films", Collections.singletonList(card(1)), false));
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows));
+
+        assertFalse(doc.has("row"));
+        assertEquals(1, doc.getJSONArray("rows").length());
+    }
+
+    @Test
     public void aRowWithNoValidCardIsLeftOut() throws Exception {
         List<UtubotScreenState.Card> cards = new ArrayList<>();
         cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "", "no id", null, null, -1));

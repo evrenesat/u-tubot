@@ -339,7 +339,7 @@ public final class UtubotScreenState {
         }
 
         for (Row row : extras.rows) {
-            if (row.focused) {
+            if (row.focused && !valid(row.cards).isEmpty()) {
                 putLimitedText(doc, "row", row.title);
             }
         }
@@ -370,18 +370,26 @@ public final class UtubotScreenState {
     }
 
     private static JSONArray rows(List<Row> rows, @Nullable Card focusedCard, int cardsMax, int rowsMax) throws JSONException {
+        List<Row> shown = new ArrayList<>();
+
+        for (Row row : rows) {
+            if (!valid(row.cards).isEmpty()) {
+                shown.add(row);
+            }
+        }
+
         int focusedAt = -1;
 
-        for (int i = 0; i < rows.size() && focusedAt < 0; i++) {
-            if (rows.get(i).focused) {
+        for (int i = 0; i < shown.size() && focusedAt < 0; i++) {
+            if (shown.get(i).focused) {
                 focusedAt = i;
             }
         }
 
         JSONArray out = new JSONArray();
 
-        for (int i : window(rows.size(), focusedAt, rowsMax)) {
-            Row row = rows.get(i);
+        for (int i : window(shown.size(), focusedAt, rowsMax)) {
+            Row row = shown.get(i);
             JSONObject item = new JSONObject();
             putLimitedText(item, "title", row.title);
 
@@ -389,15 +397,9 @@ public final class UtubotScreenState {
                 item.put("focused", true);
             }
 
-            List<Card> valid = valid(row.cards);
-
-            if (valid.isEmpty()) {
-                continue;
-            }
-
             JSONArray cards = new JSONArray();
 
-            for (Card card : window(valid, focusedCard, cardsMax)) {
+            for (Card card : window(valid(row.cards), focusedCard, cardsMax)) {
                 cards.put(card(card, false, card.sameAs(focusedCard)));
             }
 

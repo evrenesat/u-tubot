@@ -11,6 +11,7 @@ import android.widget.FrameLayout;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxKind;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotOpenRequests;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenReporter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
@@ -195,8 +196,7 @@ public class UtubotPanelControllerTest {
 
     @Test
     public void aFocusedFilmPosterIsReportedAsTheFocusedCardAndInItsRow() {
-        Video film = com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse.card("movie", "tt0111161", "Shawshank", "", "Film", 0f,
-                "1994", "9.3");
+        Video film = UtubotFilmsBrowse.card("movie", "tt0111161", "Shawshank", "", "Film", 0f, "1994", "9.3");
         film.videoId = null;
         VideoGroup films = new VideoGroup();
         films.setTitle("Popular - Movies");

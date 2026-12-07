@@ -291,7 +291,7 @@ public final class UtubotScreenReporter {
     private static double parseRating(String rating) {
         try {
             double score = Double.parseDouble(rating);
-            return score >= 0 && score <= IMDB_SCORE_MAX ? score * RATING_SCALE : -1;
+            return score >= 0 && score <= IMDB_SCORE_MAX ? Math.round(score * RATING_SCALE) : -1;
         } catch (NumberFormatException e) {
             return -1;
         }
