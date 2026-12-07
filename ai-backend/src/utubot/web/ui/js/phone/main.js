@@ -35,6 +35,7 @@ const app = {
   session: null,
   collapsed: new Set(),
   speech: {},
+  speechReason: {},
   audioId: null,
   speechToken: 0,
   voice: "idle",
@@ -269,11 +270,11 @@ async function watch(id, speakWhenDone, openWhenDone = false, startAfter = 0) {
       cur.steps.push(s);
       after = Math.max(after, s.seq);
     }
-    Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, about: view.about, created_at: view.created_at, speech: view.speech, session_id: view.session_id, parent_id: view.parent_id });
+    Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, about: view.about, created_at: view.created_at, speech: view.speech, speech_reason: view.speech_reason, session_id: view.session_id, parent_id: view.parent_id });
     renderStage();
     if (view.status === "done" || view.status === "failed") {
       if (view.status === "done" && speakWhenDone && view.answer) {
-        speakAnswer(id, view.answer.spoken, view.speech);
+        speakAnswer(id, view.answer.spoken, view.speech, view.speech_reason);
       }
       loadHistory();
       if (view.status === "done" && openWhenDone && app.route.view === "home") openDocument(id);
@@ -449,8 +450,14 @@ function recordSpoken(text) {
   app.spoken = { text, at: Date.now() };
 }
 
-async function speakAnswer(id, spoken, state) {
+async function speakAnswer(id, spoken, state, reason) {
   if (!speaksAnswers(app.spokenDetail)) return;
+  if (reason) {
+    app.speech[id] = "none";
+    app.speechReason[id] = reason;
+    updatePlayers();
+    return;
+  }
   const mine = ++app.speechToken;
   app.speech[id] = state || "none";
   for (let i = 0; i < SPEECH_POLLS && mine === app.speechToken; i += 1) {
@@ -506,12 +513,13 @@ function updatePlayers() {
     const active = app.audioId === id;
     const playing = active && !audio.paused && !audio.ended;
     node.classList.toggle("pending", state === "pending");
-    node.hidden = !(state === "pending" || state === "ready");
+    node.hidden = !(state === "pending" || state === "ready" || app.speechReason[id]);
     const button = node.querySelector("button");
     button.disabled = state !== "ready";
     button.setAttribute("aria-label", playing ? "Pause" : "Play the answer");
     button.replaceChildren(icon(playing ? "pause" : "play"));
-    node.querySelector(".player-text").textContent = state === "pending" ? "Preparing the voice" : playing ? "Playing" : "Listen to the answer";
+    const reason = app.speechReason[id];
+    node.querySelector(".player-text").textContent = reason ? reason : state === "pending" ? "Preparing the voice" : playing ? "Playing" : "Listen to the answer";
     node.querySelector(".fill").style.setProperty("--p", String(playerFraction(audio, active)));
   }
 }
@@ -731,7 +739,8 @@ function renderDocument(cur) {
   } else {
     body.push(h("div", { class: "blocks" }, renderBlocks(answer.blocks, { links })));
   }
-  const player = cur.status === "done" && cur.speech && cur.speech !== "none" ? renderPlayer(cur) : null;
+  if (cur.speech_reason) app.speechReason[cur.id] = cur.speech_reason;
+  const player = cur.status === "done" && cur.speech && (cur.speech !== "none" || cur.speech_reason) ? renderPlayer(cur) : null;
   const out = h("article", { class: "doc" }, bar, cur.thread ? renderThread(cur.thread) : null, heroBox, docMeta(cur), player, heldSection(), body, cur.status === "done" ? renderFollowUp(cur) : null);
   if (player) setTimeout(updatePlayers, 0);
   return out;

@@ -12,7 +12,7 @@ Nothing here is installed automatically. Target layout:
 
 ```sh
 cd /opt/utubot/ai-backend
-uv sync --frozen --extra asr        # builds .venv; add --extra diarization for pyannote (torch, large)
+uv sync --frozen --extra asr --extra research        # builds .venv; add --extra diarization for pyannote (torch, large)
 install -d -m 0750 /etc/utubot /var/lib/utubot /var/lib/utubot/app
 cp config.example.toml /etc/utubot/config.toml    # then edit
 install -m 0600 /dev/null /etc/utubot/env         # then fill in
@@ -21,7 +21,7 @@ systemctl daemon-reload && systemctl enable --now utubot
 ```
 
 The unit starts `.venv/bin/utubot` directly (no `uv run`, so nothing syncs or downloads at
-start; rerun `uv sync --frozen --extra asr` and restart after updating the checkout). It is
+start; rerun `uv sync --frozen --extra asr --extra research` and restart after updating the checkout). It is
 hardened (`ProtectSystem=strict`, `ReadWritePaths=/var/lib/utubot`, read-only home) and keeps
 Hugging Face, torch and yt-dlp caches under `/var/lib/utubot/cache` via `HF_HOME`, `TORCH_HOME`
 and `XDG_CACHE_HOME`. ffmpeg must be installed on the host (`/usr/bin/ffmpeg`). The first admin:

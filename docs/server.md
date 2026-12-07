@@ -873,11 +873,20 @@ Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video
 Tables `research_tasks`, `research_steps`, `research_urls` and `research_sessions` are `CREATE IF NOT EXISTS`, and the new task columns (`session_id`,
 `parent_id`, `mode_reason`, `raw_question`, `speech_state`) are additive: a rollback needs no database step.
 
+The answer's language follows the question (`[research] answer_languages`, default `en tr de fr es it pt nl`): the speech recogniser's
+language when the phone sends it, else the typed question judged offline by the `lingua-language-detector` library (installed with the
+`research` extra, Apache-2.0, no network at runtime), else the user's last answer when the question is short or unclear, else
+`answer_default_lang` (default `en`). A language the library is not sure of, or one not listed, keeps that fallback; it is never forced into English.
+The spoken answer uses `tts_voices` (a map from language to voice, default `{en = "Jasper"}`); a language with no entry uses `tts_voice`
+only for `answer_default_lang`, and any other language gets no spoken audio with the reason "no voice for <Language>".
+
 Answers also carry a long-form `document` (shown at `/phone/#/r/<id>`), tasks are grouped in sessions (one per video or film, one `other` per day;
 follow-ups form a tree), and the spoken answer is made on the server: `[research] tts_url` (an OpenAI-compatible
 `/audio/speech` service such as KittenTTS; English only; off until `tts_enabled = true` and the url are set in the server's own config, then the page uses the phone's voice), `tts_model`, `tts_voice` (Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo), `tts_speed`, `tts_key_file` (the bearer key, read
 at each use), `tts_timeout_s`, `tts_retry_wait_s`, `tts_sentence_max_chars`, `tts_max_chars`, `tts_enabled`. The MP3 is kept in `<data_dir>/research-speech/`
 and goes with the task after `keep_days`. A question's picture (`frame`) is cleared after `frame_keep_days` (7) by a daily job; the answer stays. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
+
+Research browser reads (`ai/CONTRACT.md`, UTB-1030 and UTB-1061): a user with `research_browser = true` may have pages read through one of two drivers, chosen in this order. With `RESEARCH_MCP_TOKEN` set and `[research] browser_mcp_url` set, the Playwright MCP server; otherwise, with `[research] browser_gateway_url` set (your own read-only gateway, e.g. the VM104 gateway at `http://gateway.example:8933`, placeholder), `GET <url>/page?url=<page>` with no token and a 30 s timeout. Neither set: browser reads are `unavailable` and the answer falls back to a plain fetch. A gateway `403` "host not allowed" is reported as `not_allowed`, so the caller falls back to the plain fetch. Check a setup with `utubot reader-check <url>`.
 
 ## Watch along
 
@@ -1016,7 +1025,7 @@ signing out at *Account* clears it until the next load.
 
 ```sh
 cd /opt/utubot/ai-backend
-uv sync --frozen --extra asr
+uv sync --frozen --extra asr --extra research
 install -d -m 0750 /etc/utubot /var/lib/utubot /var/lib/utubot/app
 cp config.example.toml /etc/utubot/config.toml        # edit; set data_dir = "/var/lib/utubot"
 install -m 0600 /dev/null /etc/utubot/env             # NAME=value lines: provider keys, UTUBOT_HF_TOKEN
@@ -1026,7 +1035,7 @@ UTUBOT_CONFIG=/etc/utubot/config.toml .venv/bin/utubot user add owner --admin
 ```
 
 The unit runs the venv binary (nothing downloads at start), keeps model caches under `/var/lib/utubot/cache`, and needs
-`ffmpeg` in `/usr/bin`. Logs: `journalctl -u utubot`. After updating the checkout run `uv sync --frozen --extra asr` and restart.
+`ffmpeg` in `/usr/bin`. Logs: `journalctl -u utubot`. After updating the checkout run `uv sync --frozen --extra asr --extra research` and restart.
 
 ### Updating and rolling back
 

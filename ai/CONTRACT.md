@@ -964,6 +964,7 @@ the route answers `503 {"error":"Speech is not configured on this server; type t
 and `GET /v1/me` features carries `"speech": false`.
 
 - `GET /v1/speech/backends`: `{"listed", "default", "current", "backends":[{"id","class","balanced","targets":[{"engine","role"}]}]}`, the speech aliases the user may choose (`voice.speech_alias`); `POST /v1/speech` uses the user's choice, else `[speech] alias`.
+- `POST /v1/speech` answers `{"text","language"}` (`language` is the recogniser's code, from the `verbose_json` response, or null). The web page's voice does not yet pass it on as `question_language`; the native phone voice path does not either (its `speech` returns only the text).
 - `POST /v1/speech`: `multipart/form-data` with one recording in the field `audio` (the field
   name `file` is accepted too) and an optional `language` hint (the caller's language; it overrides
   `[speech] language` for that request). Authenticated like every `/v1` route. It has its own body cap,
@@ -1863,7 +1864,8 @@ All routes take a user token or browser session (a state-changing call from a se
 - Server speech: after the answer is stored, a background job sends `spoken` sentence by sentence to `[research] tts_url` (OpenAI-compatible
   `POST {tts_url}/audio/speech` with `{model,input,voice,response_format:"mp3",speed}`, bearer key from `tts_key_file`, one retry after
   `tts_retry_wait_s` on 429; one request at a time) and joins the MP3 pieces without their ID3 tags and Xing/Info frames; a cached answer copies the file; a voice interrupted by a restart is made again at start; the file is kept under `<data_dir>/research-speech/<id>.mp3` and deleted with the task.
-  `GET /v1/me/research/{id}/speech` -> `audio/mpeg`, 404 until `speech` is `ready`. The service is English only. Off by default (`tts_enabled`, `tts_url` empty): the server's own config turns it on; the page then uses `UtubotNative.speak`.
+  `GET /v1/me/research/{id}/speech` -> `audio/mpeg`, 404 until `speech` is `ready`. The voice is `[research] tts_voices[answer_lang]` (default `{en = "Jasper"}`); a language with no voice gets no audio: `speech` is `none` and `speech_reason` is `no voice for <Language>` (the phone shows it, never its own voice). Off by default (`tts_enabled`, `tts_url` empty): the server's own config turns it on; the page then uses `UtubotNative.speak`.
+- One language end to end (`ai-backend/src/utubot/research_lang.py`, `research.py`). Each task has `answer_lang` (a code of `[research] answer_languages`) and `lang_source`: `asked` (the speech recogniser's language, sent as `question_language` on `POST /v1/me/research`; no client sends it yet), `typed` (the `lingua-language-detector` library on the question, restricted to `answer_languages`, unsure below a confidence floor, offline), `last` (the user's last answer's language, for a short or unclear question) or `default` (`[research] answer_default_lang`, English). The writer is told `Write every field (spoken, blocks, document) in <Language>.` Its reply is checked on its prose (quotes, citations, links and marks ignored): a field not in `answer_lang` gets one repair round naming it; if still foreign, only the conforming parts are published (a foreign text block and sentences dropped), never a mixed answer. Spoken sentences not in the language are dropped before synthesis (logged). The view carries `answer_lang` and `speech_reason`. Chatter acknowledgements are kept in English and the languages listed in `CHATTER_ANSWERS`.
 - Page: `/phone/?theme=auto|light|dark` (default auto; auto follows `prefers-color-scheme` live); routes `#/r/<id>` (document view, opened
   automatically when a research the page started finishes) and `#/s/<id>` (session thread). The page plays the server speech with an `<audio>` element
   (CSP `media-src 'self'`) and falls back to `UtubotNative.speak(spoken)` only when the server speech fails; a new question calls `stopSpeaking()`.
@@ -2476,6 +2478,10 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - Outcome names: `unsafe` is a URL refused by the safety check, so it does not collide with the research pipeline's `blocked` page outcome.
 - Not in this checkpoint: use from the research pipeline (B4).
 - CLI: `utubot reader-check <url>` prints `final url: ...`, `outcome: ok` and the first 300 characters of the snapshot; on error prints `outcome: <name>` and exits 1.
+- Second driver, `GatewayReader` (UTB-1061): the read-only research gateway on VM104 (evreniops PR 289). `GET {[research] browser_gateway_url}/page?url=<URL>` returns the page text with a `Page URL:` line; no token is sent; the request has a 30 s client timeout. `browser_gateway_url` has no default host in code.
+- `WebReader.from_config` picks the MCP driver when `RESEARCH_MCP_TOKEN` (`browser_token_env`) is set and `browser_mcp_url` is set, else the gateway when `browser_gateway_url` is set, else `unavailable`.
+- Gateway outcomes: a `403` whose body says `host not allowed` is `not_allowed` (the caller falls back to a plain fetch); `5xx` and no answer are `unavailable`; a timeout is `timeout`; other `4xx`, an oversized answer or no `Page URL:` line is `failed`. `read_page` runs the same final-URL and same-site checks on the gateway's answer (the gateway checks only the requested host, not redirects).
+- Clients: backend-only (the research browser reader); the phone and the extension see nothing new: not applicable.
 
 ## Gateway tool calls (addendum, UTB-1029, research agent checkpoint A2)
 

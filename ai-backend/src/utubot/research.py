@@ -26,9 +26,16 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from .browser_headers import ACCEPT_LANGUAGE, browser_headers
+from .captions.asr import normalize_language
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
+from .research_lang import (
+    OTHER,
+    drop_other_sentences,
+    other_language,
+    question_language,
+)
 from .research_sessions import SessionStore
 from .research_speech import SpeechFailed, read_key, synthesize
 from .screens import (
@@ -118,6 +125,7 @@ SPEECH_DIR = "research-speech"
 SPEECH_PENDING = "pending"
 SPEECH_READY = "ready"
 SPEECH_FAILED = "failed"
+SPEECH_NONE = "none"
 SUMMARY_CHARS = 500
 DOCUMENT_KEY = "document"
 HERO_FRAME = "frame"
@@ -218,7 +226,7 @@ WRITE_SYSTEM = (
     " description and the numbered sources; say so when they do not tell. Reply with JSON only, no prose:\n"
     '{"spoken":"...","blocks":[...],"document":{...}}\n'
     "spoken is what a friendly, knowledgeable person would say out loud to a friend who asked: 2 to 4 natural"
-    " sentences with a varied rhythm, warm and lively, in the language of the question. No lists, no markdown, no"
+    " sentences with a varied rhythm, warm and lively. No lists, no markdown, no"
     " citation markers, no URLs, no spelled-out symbols; write numbers and years the way they are spoken.\n"
     "Block types, in the order they should be shown (all optional):\n"
     '{"type":"text","markdown":"short paragraphs; **bold**, lists and [1] citations allowed"}\n'
@@ -241,7 +249,7 @@ WRITE_SYSTEM = (
     " to watch, read or do next, and no recommendation sections, unless the question asks for them.\n"
     "Rules: every fact from outside the screen context cites its source in the text as [n], where n is the position of"
     " the source in your links block, and there is one links block with the sources you cited. Use only urls from the"
-    " list below, copied exactly. Never put HTML in any field. Answer in the language of the question. "
+    " list below, copied exactly. Never put HTML in any field. {language_rule} "
     + SCREEN_BACKGROUND_RULE
     + " "
     + SPOILER_RULE
@@ -253,6 +261,42 @@ ACCURATE_STYLE = "Be thorough but compact: lead with the answer, then the useful
 QUICK_DOCUMENT_STYLE = "Write 120 to 300 words."
 ACCURATE_DOCUMENT_STYLE = "Write 400 to 900 words."
 REPAIR_NOTE = "Your reply broke the schema. Problems:\n{problems}\nReply again with the corrected JSON only, same content."
+LANGUAGE_NAMES = {
+    "en": "English",
+    "tr": "Turkish",
+    "de": "German",
+    "fr": "French",
+    "es": "Spanish",
+    "it": "Italian",
+    "pt": "Portuguese",
+    "nl": "Dutch",
+}
+LANGUAGE_RULE = (
+    "Write every field (spoken, blocks, document) in {language}. Screen text, captions and transcripts may be in other"
+    " languages: translate what you use; quote original words only inside quotation marks."
+)
+LANGUAGE_PROBLEM = "{field} must be written in {language}"
+LANGUAGE_FIELD_SPOKEN = "spoken"
+LANGUAGE_FIELD_TEXT = "a text block"
+LANGUAGE_FIELD_DOCUMENT = "document.markdown"
+LANGUAGE_FAILED = "The answer could not be written in {language}."
+LANGUAGE_SOURCE_ASKED = "asked"
+LANGUAGE_SOURCE_TYPED = "typed"
+LANGUAGE_SOURCE_LAST = "last"
+LANGUAGE_SOURCE_DEFAULT = "default"
+STEP_LANGUAGE_FIX = "Fixing the answer language"
+SPEECH_NO_VOICE = "no voice for {language}"
+SPEECH_DROPPED_LOG = "a spoken sentence in another language was left out (%s)"
+CHATTER_ANSWERS = {
+    "en": CHATTER_ANSWER,
+    "tr": "Sizi duyuyorum. İzlediklerinizle ilgili her şeyi sorabilirsiniz, ya da başka bir şey.",
+    "de": "Ich höre Sie. Fragen Sie mich alles über das, was Sie sehen, oder etwas anderes.",
+    "fr": "Je vous entends. Demandez-moi ce que vous voulez sur ce que vous regardez, ou autre chose.",
+    "es": "Te oigo. Pregúntame lo que quieras sobre lo que estás viendo, o cualquier otra cosa.",
+    "it": "Ti sento. Chiedimi qualsiasi cosa su quello che stai guardando, o altro.",
+    "pt": "Estou ouvindo você. Pergunte-me o que quiser sobre o que está assistindo, ou qualquer outra coisa.",
+    "nl": "Ik hoor je. Vraag me alles over wat je kijkt, of iets anders.",
+}
 
 
 class ResearchFailed(RuntimeError):
@@ -1206,6 +1250,7 @@ class ResearchService:
         onset_ago_ms: float | None = None,
         onset_source: str | None = None,
         snapshot_of: int | None = None,
+        asked_language: str | None = None,
     ) -> dict[str, str]:
         """`no_future` marks research for watch along: it reads no transcript after the position and never shares
         an answer with other tasks. `background` also runs its model calls in the background class."""
@@ -1261,11 +1306,13 @@ class ResearchService:
             if parent
             else self.sessions.join(user, state, now, utc_offset_min)
         )
-        key = cache_key(text, state, resolved, rc.position_bucket_s)
+        answer_lang, lang_source = self.answer_language(user, question, asked_language, parent)
+        key = cache_key(text, state, resolved, rc.position_bucket_s) + f":{answer_lang}"
         task_id = self.db.execute_id(
             "INSERT INTO research_tasks(user,device_id,question,mode,status,screen,cache_key,created_at,updated_at,"
-            "mode_reason,raw_question,session_id,parent_id,no_future,background,onset_at,onset_source,asr_loop)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "mode_reason,raw_question,session_id,parent_id,no_future,background,onset_at,onset_source,asr_loop,"
+            "answer_lang,lang_source)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 user,
                 task_device,
@@ -1287,6 +1334,8 @@ class ResearchService:
                 onset_at,
                 (onset_source or "page") if onset_at is not None else None,
                 int(looped),
+                answer_lang,
+                lang_source,
             ],
         )
         self.sessions.touch(session, now)
@@ -1300,6 +1349,29 @@ class ResearchService:
             "mode_reason": reason,
             "session_id": str(session),
         }
+
+    def answer_language(
+        self, user: str, question: str, asked: str | None, parent: Any
+    ) -> tuple[str, str]:
+        """The language the answer is written in, and where it came from: the language the speech recogniser heard
+        (`asked`), else the language of the typed question, else the language of the user's last answer, else the
+        configured default. A short or ambiguous question takes the last answer's language."""
+        rc = self.cfg.research
+        languages = tuple(rc.answer_languages)
+        asked_code = normalize_language(asked)
+        if asked_code and asked_code in languages:
+            return asked_code, LANGUAGE_SOURCE_ASKED
+        found = question_language(question, languages)
+        if found is not None and found != OTHER:
+            return found, LANGUAGE_SOURCE_TYPED
+        last = self.db.one(
+            "SELECT answer_lang FROM research_tasks WHERE user=? AND answer_lang IS NOT NULL"
+            " ORDER BY id DESC LIMIT 1",
+            [user],
+        )
+        if last is not None and last["answer_lang"] in languages:
+            return str(last["answer_lang"]), LANGUAGE_SOURCE_LAST
+        return rc.answer_default_lang, LANGUAGE_SOURCE_DEFAULT
 
     def _notify(self) -> None:
         event, self._changed = self._changed, asyncio.Event()
@@ -1386,7 +1458,7 @@ class ResearchService:
     def resume_speech(self) -> None:
         """A voice that was being made when the server stopped is made again, so no player waits for ever."""
         for row in self.db.all(
-            "SELECT id, answer FROM research_tasks WHERE speech_state=? AND status=?",
+            "SELECT id, answer, answer_lang FROM research_tasks WHERE speech_state=? AND status=?",
             [SPEECH_PENDING, DONE],
         ):
             task_id = int(row["id"])
@@ -1397,7 +1469,7 @@ class ResearchService:
             if not spoken or not self._speech_on():
                 self._set(task_id, DONE, speech_state=SPEECH_FAILED)
             else:
-                self._start_speech(task_id, spoken)
+                self._start_speech(task_id, spoken, row["answer_lang"])
         self.db.execute(
             "UPDATE research_tasks SET speech_state=? WHERE speech_state=? AND status<>?",
             [SPEECH_FAILED, SPEECH_PENDING, DONE],
@@ -1463,7 +1535,7 @@ class ResearchService:
             answer=json.dumps(answer, ensure_ascii=False),
             finished_at=self.clock(),
         )
-        self._start_speech(task_id, answer["spoken"])
+        self._start_speech(task_id, answer["spoken"], row["answer_lang"])
 
     def _bind(self, user: UserConfig):
         try:
@@ -1501,7 +1573,7 @@ class ResearchService:
             finished_at=self.clock(),
         )
         if not self._copy_speech(int(earlier["id"]), earlier["speech_state"], task_id):
-            self._start_speech(task_id, json.loads(earlier["answer"])["spoken"])
+            self._start_speech(task_id, json.loads(earlier["answer"])["spoken"], row["answer_lang"])
         return True
 
     # -- the spoken answer
@@ -1525,20 +1597,47 @@ class ResearchService:
         rc = self.cfg.research
         return rc.tts_enabled and bool(rc.tts_url.strip())
 
-    def _start_speech(self, task_id: int, spoken: str) -> None:
-        """Make the audio of the answer in the background; the answer is already readable."""
+    def voice_of(self, lang: str | None) -> str | None:
+        """The configured voice of a language, None when the service has none for it."""
+        rc = self.cfg.research
+        code = lang or rc.answer_default_lang
+        if code in rc.tts_voices:
+            return rc.tts_voices[code]
+        return rc.tts_voice if code == rc.answer_default_lang else None
+
+    def _start_speech(self, task_id: int, spoken: str, lang: str | None = None) -> None:
+        """Make the audio of the answer in the background; the answer is already readable. A language with no voice
+        gets no audio and the reason, never a voice that reads another language."""
         rc = self.cfg.research
         if not self._speech_on() or not spoken.strip() or self._queue is None:
             return
-        self._set(task_id, DONE, speech_state=SPEECH_PENDING)
-        job = asyncio.create_task(self._speak(task_id, spoken[: rc.tts_max_chars]))
+        lang = lang or rc.answer_default_lang
+        voice = self.voice_of(lang)
+        if voice is None:
+            self._set(
+                task_id,
+                DONE,
+                speech_state=SPEECH_NONE,
+                speech_reason=SPEECH_NO_VOICE.format(language=language_name(lang)),
+            )
+            return
+        self._set(task_id, DONE, speech_state=SPEECH_PENDING, speech_reason=None)
+        job = asyncio.create_task(self._speak(task_id, spoken[: rc.tts_max_chars], lang, voice))
         self._speech_jobs.add(job)
         job.add_done_callback(self._speech_jobs.discard)
 
-    async def _speak(self, task_id: int, spoken: str) -> None:
+    async def _speak(self, task_id: int, spoken: str, lang: str, voice: str) -> None:
+        rc = self.cfg.research
+        languages = tuple(rc.answer_languages)
+        spoken, dropped = drop_other_sentences(spoken, lang, languages, rc.tts_sentence_max_chars)
+        if dropped:
+            log.info("research speech: %s sentence(s) left out of task %s", dropped, task_id)
         try:
+            if not spoken.strip():
+                self._set(task_id, DONE, speech_state=SPEECH_FAILED)
+                return
             async with self._tts_gate:
-                audio = await self._synthesize(spoken)
+                audio = await self._synthesize(spoken, voice)
             path = self._speech_path(task_id)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(audio)
@@ -1552,13 +1651,13 @@ class ResearchService:
             log.warning("the spoken answer could not be stored: %s", type(exc).__name__)
             self._set(task_id, DONE, speech_state=SPEECH_FAILED)
 
-    async def _synthesize(self, spoken: str) -> bytes:
+    async def _synthesize(self, spoken: str, voice: str) -> bytes:
         rc = self.cfg.research
         return await synthesize(
             spoken,
             url=rc.tts_url,
             model=rc.tts_model,
-            voice=rc.tts_voice,
+            voice=voice,
             speed=rc.tts_speed,
             key=read_key(rc.tts_key_file),
             timeout_s=rc.tts_timeout_s,
@@ -1623,7 +1722,7 @@ class ResearchService:
                 STEP_CONTEXT,
                 f'Asked: "{row["raw_question"] or question}". Only a remark, no search',
             )
-            return chatter_answer()
+            return chatter_answer(row["answer_lang"] or self.cfg.research.answer_default_lang)
         screen = self._context(
             task_id, state, row["raw_question"], no_future=bool(row["no_future"])
         )
@@ -1645,7 +1744,9 @@ class ResearchService:
         found = await self._search(task_id, queries) if queries or not rc.search_url else Found()
         if not quick and rc.read_pages:
             await self._read(task_id, found)
-        answer = await self._write(task_id, user, question, context, description, found, quick)
+        answer = await self._write(
+            task_id, user, question, context, description, found, quick, row["answer_lang"]
+        )
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
         return answer
@@ -2062,16 +2163,28 @@ class ResearchService:
         return None
 
     async def _write(
-        self, task_id, user, question, context, description, found: Found, quick: bool
+        self,
+        task_id,
+        user,
+        question,
+        context,
+        description,
+        found: Found,
+        quick: bool,
+        lang: str | None = None,
     ):
         rc = self.cfg.research
+        lang = lang or rc.answer_default_lang
+        languages = tuple(rc.answer_languages)
         task = (self.cfg.llm.summary if quick else self.cfg.llm.answer).model_copy(
             update={"max_tokens": rc.write_max_tokens}
         )
         model = (rc.quick_model if quick else rc.accurate_model) or None
         self.step(task_id, STEP_WRITE, "Writing the answer")
-        system = WRITE_SYSTEM.replace("{style}", QUICK_STYLE if quick else ACCURATE_STYLE).replace(
-            "{document_style}", QUICK_DOCUMENT_STYLE if quick else ACCURATE_DOCUMENT_STYLE
+        system = (
+            WRITE_SYSTEM.replace("{style}", QUICK_STYLE if quick else ACCURATE_STYLE)
+            .replace("{document_style}", QUICK_DOCUMENT_STYLE if quick else ACCURATE_DOCUMENT_STYLE)
+            .replace("{language_rule}", LANGUAGE_RULE.format(language=language_name(lang)))
         )
         messages = [
             {"role": "system", "content": system},
@@ -2084,6 +2197,7 @@ class ResearchService:
             )
 
         raw: str | None = None
+        answer: dict[str, Any] | None = None
         for attempt in range(2):
             try:
                 raw = await ask(messages)
@@ -2103,20 +2217,34 @@ class ResearchService:
                 if NO_PICTURE_SAID not in str(answer.get("spoken", "")).casefold():
                     answer, problems = None, ["say: I could not get the picture from the film"]
             if answer is not None:
-                return answer
-            if attempt == 0:
+                language_issues = language_problems(answer, lang, languages)
+                if not language_issues:
+                    return answer
+                if attempt == 1:
+                    self.step(
+                        task_id,
+                        STEP_LANGUAGE_FIX,
+                        "Keeping only the parts in " + language_name(lang),
+                    )
+                    return conform_language(answer, lang, languages, rc, found, question)
+                problems = language_issues
+                self.step(task_id, STEP_LANGUAGE_FIX, "Asking again in " + language_name(lang))
+            elif attempt == 1:
+                break
+            else:
                 self.step(task_id, STEP_WRITE, "Fixing the answer format")
-                messages = [
-                    *messages,
-                    {"role": "assistant", "content": raw},
-                    {
-                        "role": "user",
-                        "content": REPAIR_NOTE.format(
-                            problems="\n".join(f"- {p}" for p in problems)
-                        ),
-                    },
-                ]
-        return fallback_answer(raw, found, rc, question)
+            messages = [
+                *messages,
+                {"role": "assistant", "content": raw},
+                {
+                    "role": "user",
+                    "content": REPAIR_NOTE.format(problems="\n".join(f"- {p}" for p in problems)),
+                },
+            ]
+        fallback = fallback_answer(raw, found, rc, question)
+        if language_problems(fallback, lang, languages):
+            return conform_language(fallback, lang, languages, rc, found, question)
+        return fallback
 
     def _remember_urls(self, user: str, task_id: int, found: Found, answer: dict[str, Any]) -> None:
         """The image addresses the proxy may fetch for this user: those the writer saw, and those in the answer."""
@@ -2162,6 +2290,8 @@ class ResearchService:
             "session_id": str(row["session_id"]) if row["session_id"] is not None else None,
             "parent_id": str(row["parent_id"]) if row["parent_id"] is not None else None,
             "speech": row["speech_state"] or "none",
+            "speech_reason": row["speech_reason"],
+            "answer_lang": row["answer_lang"],
             "screen": public_state(json.loads(row["screen"])),
             "about": about_of(json.loads(row["screen"])),
             "frame_url": FRAME_ROUTE.format(id=row["id"]) if row["has_frame"] else None,
@@ -2172,7 +2302,7 @@ class ResearchService:
 
     def one(self, user: str, task_id: int):
         return self.db.one(
-            "SELECT id,user,question,mode,mode_reason,session_id,parent_id,speech_state,status,screen,answer,error,cached,"
+            "SELECT id,user,question,mode,mode_reason,session_id,parent_id,speech_state,speech_reason,answer_lang,status,screen,answer,error,cached,"
             "created_at,finished_at,"
             "frame IS NOT NULL AS has_frame FROM research_tasks WHERE id=? AND user=?",
             [task_id, user],
@@ -2288,9 +2418,64 @@ def _context_step(state: dict[str, Any], raw: str | None = None) -> str:
     return f"{asked}On screen: {title}"
 
 
-def chatter_answer() -> dict[str, Any]:
+def chatter_answer(lang: str = "en") -> dict[str, Any]:
     """The acknowledgement of a remark that is not a question: one sentence, no document, no sources."""
-    return {"spoken": CHATTER_ANSWER, "blocks": [{"type": "text", "markdown": CHATTER_ANSWER}]}
+    text = CHATTER_ANSWERS.get(lang, CHATTER_ANSWER)
+    return {"spoken": text, "blocks": [{"type": "text", "markdown": text}]}
+
+
+def language_name(lang: str) -> str:
+    return LANGUAGE_NAMES.get(lang, lang)
+
+
+def language_problems(answer: dict[str, Any], lang: str, languages: tuple[str, ...]) -> list[str]:
+    """The fields of an answer not written in `lang`, as problems for the repair note (empty when all are)."""
+    name = language_name(lang)
+    problems: list[str] = []
+    if other_language(answer.get("spoken") or "", lang, languages) is not None:
+        problems.append(LANGUAGE_PROBLEM.format(field=LANGUAGE_FIELD_SPOKEN, language=name))
+    if any(
+        b["type"] == "text" and other_language(b["markdown"], lang, languages) is not None
+        for b in answer["blocks"]
+    ):
+        problems.append(LANGUAGE_PROBLEM.format(field=LANGUAGE_FIELD_TEXT, language=name))
+    document = answer.get(DOCUMENT_KEY) or {}
+    if document and other_language(document.get("markdown") or "", lang, languages) is not None:
+        problems.append(LANGUAGE_PROBLEM.format(field=LANGUAGE_FIELD_DOCUMENT, language=name))
+    return problems
+
+
+def conform_language(
+    answer: dict[str, Any],
+    lang: str,
+    languages: tuple[str, ...],
+    cfg: ResearchConfig,
+    found: Found,
+    question: str,
+) -> dict[str, Any]:
+    """The answer with only its parts in `lang`: foreign text blocks and sentences are dropped and the document is
+    built again from what is left. Never a mixed answer; with nothing left, one line says so in `lang`."""
+    blocks = [
+        b
+        for b in answer["blocks"]
+        if not (b["type"] == "text" and other_language(b["markdown"], lang, languages) is not None)
+    ]
+    if not blocks:
+        blocks = [
+            {"type": "text", "markdown": LANGUAGE_FAILED.format(language=language_name(lang))}
+        ]
+    spoken, _dropped = drop_other_sentences(
+        answer.get("spoken") or "", lang, languages, cfg.spoken_max_chars
+    )
+    if not spoken:
+        spoken = speakable(
+            next((b["markdown"] for b in blocks if b["type"] == "text"), ""), cfg.spoken_max_chars
+        )
+    out: dict[str, Any] = {"spoken": spoken, "blocks": blocks}
+    out[DOCUMENT_KEY] = document_from_blocks(out, found, question)
+    if answer.get(FALLBACK_KEY):
+        out[FALLBACK_KEY] = True
+    return out
 
 
 def _write_prompt(question: str, context: str, description: str | None, found: Found) -> str:
