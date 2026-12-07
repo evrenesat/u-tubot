@@ -1816,7 +1816,7 @@ class ResearchService:
             if rc.read_pages:
                 await self._read(task_id, found)
         scene_part = SCENE_HEAD + scene if scene else ""
-        taste_part = await self._taste_part(user, question, quick)
+        taste_part = self._taste_part(user, question, quick)
         context = "\n\n".join(
             part for part in (screen_text, scene_part, earlier, taste_part) if part
         )
@@ -1827,21 +1827,19 @@ class ResearchService:
         self._remember_urls(user.name, task_id, found, answer)
         return answer
 
-    async def _taste_part(self, user: UserConfig, question: str, quick: bool) -> str:
-        """The user's stored taste brief for the writer, when the question is about taste and the writer is local."""
+    def _taste_part(self, user: UserConfig, question: str, quick: bool) -> str:
+        """The user's stored taste brief for the writer, when the question is about taste and every model the writer
+        may run on is local (the same chain `_write` routes through)."""
         taste = getattr(self, "taste", None)
         if taste is None:
             return ""
         rc = self.cfg.research
-        writer = (rc.quick_model if quick else rc.accurate_model) or (
-            self.cfg.llm.summary if quick else self.cfg.llm.answer
-        ).model
-        brief = await taste.brief_for(
+        task = self.cfg.llm.summary if quick else self.cfg.llm.answer
+        model = (rc.quick_model if quick else rc.accurate_model) or None
+        brief = taste.brief_for(
             user.name,
             question,
-            quick=quick,
-            writer=writer,
-            provider=(self.cfg.llm.summary if quick else self.cfg.llm.answer).provider,
+            targets=self.llm.chain(task, model, task.feature),
         )
         return (
             f"The user's taste (their own watching, for this answer only):\n{brief}"

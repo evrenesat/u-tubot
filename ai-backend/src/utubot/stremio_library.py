@@ -178,7 +178,7 @@ class FilmsLibrary:
             taste = getattr(self.svc, "taste", None)
             try:
                 if taste is not None:
-                    await asyncio.to_thread(taste.recompute_due)
+                    await taste.daily()
             except Exception:  # noqa: BLE001 - a failed taste pass must not stop the Stremio refresh
                 log.exception("taste profile pass failed")
             await asyncio.sleep(check_s)

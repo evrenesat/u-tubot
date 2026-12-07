@@ -14,10 +14,8 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
+from .config import TasteConfig
 from .taste_profile import EXCLUDE_KINDS
-
-MAX_EXCLUDE = 500
-MAX_KEY_CHARS = 200
 
 
 def install_taste_routes(app: FastAPI, d: Any) -> None:
@@ -47,32 +45,47 @@ def install_taste_routes(app: FastAPI, d: Any) -> None:
     async def taste_put(body: dict[str, Any], user=Depends(current_user)) -> Any:
         if not isinstance(body, dict):
             return bad("The body is a JSON object.")
-        if "enabled" in body:
-            if not isinstance(body["enabled"], bool):
-                return bad("enabled is true or false.")
-            svc.taste.set_enabled(user.name, body["enabled"])
-        exclude = body.get("exclude")
-        if exclude is not None:
-            if not isinstance(exclude, dict):
-                return bad("exclude is an object with title and channel lists.")
-            for kind in exclude:
-                if kind not in EXCLUDE_KINDS:
-                    return bad("exclude names title or channel.")
-            for kind in EXCLUDE_KINDS:
-                if kind not in exclude:
-                    continue
-                keys = exclude[kind]
-                if not isinstance(keys, list) or len(keys) > MAX_EXCLUDE:
-                    return bad(f"exclude.{kind} is a list of up to {MAX_EXCLUDE} entries.")
-                if any(
-                    not isinstance(k, str) or not k.strip() or len(k) > MAX_KEY_CHARS for k in keys
-                ):
-                    return bad(
-                        f"exclude.{kind} holds ids or names of 1 to {MAX_KEY_CHARS} characters."
-                    )
-                svc.taste.set_exclusions(user.name, kind, [k.strip() for k in keys])
-        if body.get("clear") is True:
+        checked = check_body(body, svc.taste.tcfg)
+        if isinstance(checked, str):
+            return bad(checked)
+        enabled, exclude, clear, refresh = checked
+        if enabled is not None:
+            svc.taste.set_enabled(user.name, enabled)
+        for kind, keys in exclude.items():
+            svc.taste.set_exclusions(user.name, kind, keys)
+        if clear:
             svc.taste.clear(user.name)
-        if body.get("refresh") is True:
+        if refresh or exclude or enabled is not None:
             svc.taste.mark(user.name)
         return view(user.name)
+
+
+def check_body(
+    body: dict[str, Any], cfg: TasteConfig
+) -> tuple[bool | None, dict[str, list[str]], bool, bool] | str:
+    """The whole body checked before anything is written: a bad field refuses the whole change (no partial write)."""
+    enabled = body.get("enabled")
+    if "enabled" in body and not isinstance(enabled, bool):
+        return "enabled is true or false."
+    clear, refresh = body.get("clear", False), body.get("refresh", False)
+    if not isinstance(clear, bool) or not isinstance(refresh, bool):
+        return "clear and refresh are true or false."
+    exclude: dict[str, list[str]] = {}
+    raw = body.get("exclude")
+    if raw is not None:
+        if not isinstance(raw, dict):
+            return "exclude is an object with title and channel lists."
+        if any(kind not in EXCLUDE_KINDS for kind in raw):
+            return "exclude names title or channel."
+        for kind in EXCLUDE_KINDS:
+            if kind not in raw:
+                continue
+            keys = raw[kind]
+            if not isinstance(keys, list) or len(keys) > cfg.max_exclude:
+                return f"exclude.{kind} is a list of up to {cfg.max_exclude} entries."
+            if any(
+                not isinstance(k, str) or not k.strip() or len(k) > cfg.max_key_chars for k in keys
+            ):
+                return f"exclude.{kind} holds ids or names of 1 to {cfg.max_key_chars} characters."
+            exclude[kind] = [k.strip() for k in keys]
+    return enabled, exclude, clear, refresh

@@ -28,16 +28,13 @@ from .db import Database
 from .film_progress import STREMIO_DEVICE, WATCHED_SHARE
 from .film_states import DISLIKED, LIKED, WATCHED
 from .llm import LLMError
+from .userproviders import USER_PROVIDER
 
 log = logging.getLogger(__name__)
 
 TASTE_VERSION = 1
-CLASS_CACHE_S = 300.0
 MS_PER_S = 1000
 DAY_MS = 24 * 3600 * MS_PER_S
-MIN_ABANDON_FRAC = 0.05
-TOP_TITLES = 3
-SHARE_MIN = 2
 PART_NIGHT, PART_MORNING, PART_AFTERNOON, PART_EVENING = "night", "morning", "afternoon", "evening"
 HOUR_PARTS = (
     (0, 6, PART_NIGHT),
@@ -128,6 +125,7 @@ def _events(
         return entry
 
     progress_ids: set[str] = set()
+    watched_states: set[str] = set()
     for row in inputs.progress:
         if row.get("removed"):
             continue
@@ -146,7 +144,7 @@ def _events(
         done = duration > 0 and position >= duration * WATCHED_SHARE
         if kind == MOVIE and done:
             entry["finished"] = True
-            entry["finished_ms"] = updated
+            entry["finished_ms"] = max(entry.get("finished_ms", 0), updated)
         current = entry["progress"]
         if current is None or updated >= current["updated_ms"]:
             entry["progress"] = {
@@ -164,6 +162,8 @@ def _events(
         title_id = row["title_id"]
         state, on = row["state"], bool(row.get("value"))
         changed = int(row.get("changed_ms") or 0)
+        if state == WATCHED:
+            watched_states.add(title_id)
         if state == WATCHED and on:
             counts["states"] += 1
             kind = SERIES if row.get("video_id") else MOVIE
@@ -177,7 +177,8 @@ def _events(
                 entry["finished_ms"] = max(entry.get("finished_ms", 0), changed)
         elif state in (LIKED, DISLIKED) and on:
             counts["states"] += 1
-            entry = slot(title_id, MOVIE)
+            kind = SERIES if (inputs.titles.get(title_id) or {}).get("type") == SERIES else MOVIE
+            entry = slot(title_id, kind)
             entry[state] = changed
             entry["last_ms"] = max(entry["last_ms"], changed)
 
@@ -191,7 +192,7 @@ def _events(
         at = int(item.get("last_watched_ms") or 0)
         entry["last_ms"] = max(entry["last_ms"], at)
         entry["devices"][DEVICE_STREMIO] += 1
-        if item.get("watched") and kind == MOVIE:
+        if item.get("watched") and kind == MOVIE and title_id not in watched_states:
             entry["finished"] = True
             entry["finished_ms"] = at
         if item.get("name"):
@@ -240,7 +241,7 @@ def compute(inputs: Inputs, cfg: TasteConfig, now_ms: int, offset_min: int = 0) 
                     "updated_ms": progress["updated_ms"],
                 }
             )
-        stopped = _stopped_early(entry, now_ms, abandon_ms)
+        stopped = _stopped_early(entry, now_ms, abandon_ms, cfg)
         if stopped:
             abandoned.append(
                 {"title_id": tid, "name": _name(inputs.titles, tid), "kind": entry["kind"]}
@@ -275,16 +276,16 @@ def compute(inputs: Inputs, cfg: TasteConfig, now_ms: int, offset_min: int = 0) 
         "half_life_days": cfg.half_life_days,
         "kinds": _top(kinds, 2),
         "genres": _top(genres, cfg.top_n),
-        "series_in_progress": in_progress[: TOP_TITLES * 2],
-        "finished_recent": finished_names[: TOP_TITLES * 2],
+        "series_in_progress": in_progress[: cfg.list_n * 2],
+        "finished_recent": finished_names[: cfg.list_n * 2],
         "finished_recent_count": len(finished_names),
-        "abandoned": abandoned[: TOP_TITLES * 2],
+        "abandoned": abandoned[: cfg.list_n * 2],
         "abandoned_count": len(abandoned),
-        "liked": [_title_ref(inputs, tid) for tid in liked][: TOP_TITLES * 2],
-        "disliked": [_title_ref(inputs, tid) for tid in disliked][: TOP_TITLES * 2],
+        "liked": [_title_ref(inputs, tid) for tid in liked][: cfg.list_n * 2],
+        "disliked": [_title_ref(inputs, tid) for tid in disliked][: cfg.list_n * 2],
         "liked_shares": {
-            "kind": [k for k, n in shared.most_common(1) if n >= SHARE_MIN],
-            "genre": [g for g, n in shared_genres.most_common(1) if n >= SHARE_MIN],
+            "kind": [k for k, n in shared.most_common(1) if n >= cfg.share_min],
+            "genre": [g for g, n in shared_genres.most_common(1) if n >= cfg.share_min],
         },
         "viewing": {
             "part": _top(hours, 1)[0]["name"] if hours else None,
@@ -306,20 +307,22 @@ def _title_ref(inputs: Inputs, title_id: str) -> dict[str, str]:
     return {"title_id": title_id, "name": _name(inputs.titles, title_id)}
 
 
-def _stopped_early(entry: dict[str, Any], now_ms: int, abandon_ms: int) -> bool:
+def _stopped_early(entry: dict[str, Any], now_ms: int, abandon_ms: int, cfg: TasteConfig) -> bool:
     if entry["kind"] == MOVIE:
         progress = entry.get("progress")
         if entry.get("finished") or progress is None:
             return False
         duration = progress["duration_ms"]
         frac = progress["position_ms"] / duration if duration else 0.0
-        return MIN_ABANDON_FRAC <= frac < WATCHED_SHARE and now_ms - entry["last_ms"] >= abandon_ms
+        return (
+            cfg.abandon_min_frac <= frac < WATCHED_SHARE and now_ms - entry["last_ms"] >= abandon_ms
+        )
     progress = entry.get("progress")
     if progress is None or progress["done"]:
         return False
     duration = progress["duration_ms"]
     frac = progress["position_ms"] / duration if duration else 0.0
-    return MIN_ABANDON_FRAC <= frac < WATCHED_SHARE and now_ms - entry["last_ms"] >= abandon_ms
+    return cfg.abandon_min_frac <= frac < WATCHED_SHARE and now_ms - entry["last_ms"] >= abandon_ms
 
 
 def _trends(
@@ -353,7 +356,7 @@ def _trends(
             fell.append({"name": key, "change": delta})
     rose.sort(key=lambda row: (-row["change"], row["name"]))
     fell.sort(key=lambda row: (row["change"], row["name"]))
-    return {"rose": rose[:TOP_TITLES], "fell": fell[:TOP_TITLES]}
+    return {"rose": rose[: cfg.list_n], "fell": fell[: cfg.list_n]}
 
 
 def brief(profile: dict[str, Any], cfg: TasteConfig) -> str:
@@ -379,24 +382,24 @@ def brief(profile: dict[str, Any], cfg: TasteConfig) -> str:
         for row in profile.get("series_in_progress") or []
     ]
     if progress:
-        sentences.append("In progress: " + ", ".join(progress[:TOP_TITLES]) + ".")
+        sentences.append("In progress: " + ", ".join(progress[: cfg.list_n]) + ".")
     if profile.get("finished_recent_count"):
         names = [row["name"] for row in profile.get("finished_recent") or []]
         sentences.append(
             f"Finished {profile['finished_recent_count']} recently: "
-            + ", ".join(names[:TOP_TITLES])
+            + ", ".join(names[: cfg.list_n])
             + "."
         )
     if profile.get("abandoned_count"):
         names = [row["name"] for row in profile.get("abandoned") or []]
-        sentences.append("Stopped early and not resumed: " + ", ".join(names[:TOP_TITLES]) + ".")
+        sentences.append("Stopped early and not resumed: " + ", ".join(names[: cfg.list_n]) + ".")
     if profile.get("liked"):
         sentences.append(
-            "Liked: " + ", ".join(row["name"] for row in profile["liked"][:TOP_TITLES]) + "."
+            "Liked: " + ", ".join(row["name"] for row in profile["liked"][: cfg.list_n]) + "."
         )
     if profile.get("disliked"):
         sentences.append(
-            "Disliked: " + ", ".join(row["name"] for row in profile["disliked"][:TOP_TITLES]) + "."
+            "Disliked: " + ", ".join(row["name"] for row in profile["disliked"][: cfg.list_n]) + "."
         )
     trends = profile.get("trends") or {}
     if trends.get("rose"):
@@ -425,6 +428,8 @@ def wants_taste(
     if question_class in SCENE_CLASSES:
         return False
     text = " ".join((question or "").casefold().split())
+    if any(cue.casefold() in text for cue in cfg.factual_cues if cue):
+        return False
     if any(cue.casefold() in text for cue in cfg.cue_words if cue):
         return True
     return preset or question_class in TASTE_CLASSES
@@ -439,7 +444,7 @@ class TasteService:
         self.llm = llm
         self.clock = clock
         self._pending: dict[str, asyncio.Task] = {}
-        self._classes: tuple[float, dict[str, str]] | None = None
+        self._classes: dict[str, dict[str, str]] = {}
 
     @property
     def tcfg(self) -> TasteConfig:
@@ -515,45 +520,44 @@ class TasteService:
             out.setdefault(row["kind"], []).append(row["key"])
         return out
 
-    async def brief_for(
+    def brief_for(
         self,
         user: str,
         question: str,
         *,
-        quick: bool,
-        writer: str,
-        provider: str | None,
+        targets: list[tuple[str, str]],
         question_class: str | None = None,
         preset: bool = False,
     ) -> str:
-        """The stored brief for a writer the gateway lists as local; never a cloud alias. Reads only; no compute here."""
+        """The stored brief for a writer whose every routed target is a local engine; never a cloud one.
+
+        `targets` is the provider and model list the writer call goes through (`LLMService.chain`), fallbacks
+        included. Reads only: the engine classes come from `refresh_classes` (daily pass), never from a request.
+        """
         if not self.enabled(user) or not wants_taste(question, self.tcfg, question_class, preset):
             return ""
-        if not await self.is_local(writer, provider):
+        if not targets or not all(self.is_local(provider, name) for provider, name in targets):
             return ""
         row = self.db.one("SELECT brief FROM taste_profiles WHERE user=?", [user])
         return row["brief"] if row is not None else ""
 
-    async def is_local(self, alias: str, provider: str | None) -> bool:
-        """Whether the gateway lists the alias as a local engine. Unknown or unreachable counts as not local."""
-        classes = await self._model_classes(provider)
-        bare = (
-            alias.partition(":")[2] if alias.partition(":")[0] in self.cfg.llm.providers else alias
-        )
-        return classes.get(bare) == "local" and not alias.endswith(":cloud-fallback")
+    def is_local(self, provider: str, name: str) -> bool:
+        """Whether the cached gateway list names this model on this provider as a local engine.
 
-    async def _model_classes(self, provider: str | None) -> dict[str, str]:
-        now = self.clock()
-        if self._classes and now - self._classes[0] < CLASS_CACHE_S:
-            return self._classes[1]
-        name = provider or self.cfg.llm.default_provider
-        found: dict[str, str] = {}
-        try:
-            found = await self.llm.list_model_classes(name, self.cfg.models.timeout_s)
-        except LLMError:
-            found = (self._classes or (0.0, {}))[1]
-        self._classes = (now, found)
-        return found
+        A user's own upstream is never local (it is not in the gateway list). An unknown or stale-unknown model is not local.
+        """
+        if provider == USER_PROVIDER:
+            return False
+        return self._classes.get(provider, {}).get(name) == "local"
+
+    async def refresh_classes(self) -> None:
+        """Read the gateway's engine classes for every configured provider. A failed read keeps the last good map."""
+        for provider in self.cfg.llm.providers:
+            try:
+                found = await self.llm.list_model_classes(provider, self.cfg.models.timeout_s)
+            except LLMError:
+                continue
+            self._classes[provider] = found
 
     # -- writing
 
@@ -609,8 +613,13 @@ class TasteService:
         now = self.clock() if now is None else now
         return row is None or now - row["computed_at"] >= self.tcfg.max_age_s
 
+    async def daily(self, now: float | None = None) -> int:
+        """The daily pass: refresh the engine classes, then recompute every due profile. Returns how many were recomputed."""
+        await self.refresh_classes()
+        return await asyncio.to_thread(self.recompute_due, now)
+
     def recompute_due(self, now: float | None = None) -> int:
-        """The daily pass: every user whose profile is missing or older than ``max_age_s``. Returns how many."""
+        """Recompute every user whose profile is missing or older than ``max_age_s``. Returns how many."""
         done = 0
         for user in self.users():
             if self.due(user, now):
@@ -641,7 +650,7 @@ class TasteService:
         finally:
             handle.cancel()
         try:
-            self.recompute(user)
+            await asyncio.to_thread(self.recompute, user)
         except Exception:  # noqa: BLE001 - a failed compute must not stop the server; the next pass retries
             log.exception("taste profile recompute failed")
 

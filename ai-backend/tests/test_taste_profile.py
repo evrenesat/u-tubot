@@ -207,13 +207,20 @@ def db():
 
 
 class FakeLLM:
-    def __init__(self, classes):
+    """A gateway whose engine list is `classes` (provider -> model -> class); a provider in `broken` fails."""
+
+    def __init__(self, classes, broken=()):
         self.classes = classes
+        self.broken = set(broken)
         self.calls = 0
 
     async def list_model_classes(self, provider, timeout_s):
+        from utubot.llm import LLMError
+
         self.calls += 1
-        return dict(self.classes)
+        if provider in self.broken:
+            raise LLMError("down")
+        return dict(self.classes.get(provider, {}))
 
 
 class TestCompute:
@@ -361,28 +368,27 @@ class TestRelevanceGate:
 
 
 class TestService:
-    def service(self, db, classes=None, now=NOW / 1000):
+    LOCAL = {"default": {"utubot-haiku": "local", "utubot-fallback": "local"}}
+    CLOUD = {"default": {"utubot-haiku": "local", "utubot-cloud": "cloud"}}
+
+    def service(self, db, classes=None, broken=(), now=NOW / 1000):
         cfg = Config()
-        llm = FakeLLM(classes or {"utubot-haiku": "local", "utubot-cloud": "cloud"})
-        return TasteService(cfg, db, llm, clock=lambda: now), llm
+        llm = FakeLLM(classes if classes is not None else self.LOCAL, broken)
+        service = TasteService(cfg, db, llm, clock=lambda: now)
+        asyncio.run(service.refresh_classes())
+        return service, llm
 
     def seed(self, db, user="alice"):
         """Real rows through the stores the server writes, so the compute reads what production reads."""
         from utubot.film_progress import FilmProgress, clean_item
+        from utubot.film_states import FilmStates
 
-        rows = fixture_inputs().progress
-        items = []
-        for raw in rows:
-            body = dict(raw)
-            body.pop("removed", None)
-            items.append(clean_item(body, NOW + 1000))
+        items = [clean_item(dict(raw), NOW + 1000) for raw in fixture_inputs().progress]
         FilmProgress(db).put_many(user, items, NOW + 1000)
         db.execute(
             "INSERT INTO films_library(user, json, synced_at) VALUES(?,?,?)",
             [user, json.dumps({"items": fixture_inputs().stremio}), NOW / 1000],
         )
-        from utubot.film_states import FilmStates
-
         states = FilmStates(db)
         for entry in fixture_inputs().states:
             states.set(
@@ -399,58 +405,73 @@ class TestService:
         self.seed(db)
         stored = service.recompute("alice")
         assert stored["version"] == 1
-        assert stored["brief"]
-        assert len(stored["brief"]) <= CFG.brief_max_chars
-        assert stored["source_counts"]["progress"] > 0
+        assert 0 < len(stored["brief"]) <= CFG.brief_max_chars
+        stored_rows = db.one(
+            "SELECT COUNT(*) AS n FROM film_progress WHERE user=? AND removed=0", ["alice"]
+        )
+        assert stored["source_counts"]["progress"] == stored_rows["n"] > 0
 
     def test_request_path_reads_only_the_stored_brief(self, db):
         service, llm = self.service(db)
         self.seed(db)
         service.recompute("alice")
         calls = llm.calls
-        text = asyncio.run(
-            service.brief_for(
-                "alice", "what should I watch?", quick=True, writer="utubot-haiku", provider=None
-            )
+        text = service.brief_for(
+            "alice", "what should I watch?", targets=[("default", "utubot-haiku")]
         )
         assert text
-        assert llm.calls >= calls
+        assert llm.calls == calls
 
     def test_a_cloud_writer_gets_no_brief(self, db):
-        service, _ = self.service(db)
+        service, _ = self.service(db, classes=self.CLOUD)
         self.seed(db)
         service.recompute("alice")
-        text = asyncio.run(
+        assert (
             service.brief_for(
-                "alice", "what should I watch?", quick=True, writer="utubot-cloud", provider=None
+                "alice", "what should I watch?", targets=[("default", "utubot-cloud")]
             )
+            == ""
         )
-        assert text == ""
 
     def test_an_unknown_writer_gets_no_brief(self, db):
         service, _ = self.service(db)
         self.seed(db)
         service.recompute("alice")
-        text = asyncio.run(
+        assert (
             service.brief_for(
-                "alice", "what should I watch?", quick=True, writer="utubot-unlisted", provider=None
+                "alice", "what should I watch?", targets=[("default", "utubot-unlisted")]
             )
+            == ""
         )
-        assert text == ""
+
+    def test_one_cloud_fallback_in_the_chain_withholds_the_brief(self, db):
+        service, _ = self.service(db, classes=self.CLOUD)
+        self.seed(db)
+        service.recompute("alice")
+        targets = [("default", "utubot-haiku"), ("default", "utubot-cloud")]
+        assert service.brief_for("alice", "what should I watch?", targets=targets) == ""
+
+    def test_a_per_user_upstream_never_gets_the_brief(self, db):
+        service, _ = self.service(db)
+        self.seed(db)
+        service.recompute("alice")
+        assert service.brief_for("alice", "what should I watch?", targets=[("self", "x")]) == ""
+
+    def test_an_empty_chain_gets_no_brief(self, db):
+        service, _ = self.service(db)
+        self.seed(db)
+        service.recompute("alice")
+        assert service.brief_for("alice", "what should I watch?", targets=[]) == ""
 
     def test_a_question_that_is_factual_gets_no_brief(self, db):
         service, _ = self.service(db)
         self.seed(db)
         service.recompute("alice")
-        text = asyncio.run(
-            service.brief_for(
-                "alice",
-                "who plays the sheriff?",
-                quick=True,
-                writer="utubot-haiku",
-                provider=None,
-                question_class="scene",
-            )
+        text = service.brief_for(
+            "alice",
+            "who plays the sheriff, is it better than the book?",
+            targets=[("default", "utubot-haiku")],
+            question_class="scene",
         )
         assert text == ""
 
@@ -459,12 +480,12 @@ class TestService:
         self.seed(db)
         service.recompute("alice")
         service.set_enabled("alice", False)
-        text = asyncio.run(
+        assert (
             service.brief_for(
-                "alice", "what should I watch?", quick=True, writer="utubot-haiku", provider=None
+                "alice", "what should I watch?", targets=[("default", "utubot-haiku")]
             )
+            == ""
         )
-        assert text == ""
 
     def test_exclusions_are_kept_per_user(self, db):
         service, _ = self.service(db)
@@ -487,6 +508,18 @@ class TestService:
         service.recompute("alice")
         service.clear("alice")
         assert service.stored("alice") is None
+
+    def test_a_failed_class_read_keeps_the_last_good_map(self, db):
+        service, llm = self.service(db)
+        llm.broken = {"default"}
+        asyncio.run(service.refresh_classes())
+        assert service.is_local("default", "utubot-haiku") is True
+
+    def test_a_provider_never_inherits_another_providers_classes(self, db):
+        classes = {"default": {"shared": "local"}, "other": {}}
+        service, _ = self.service(db, classes=classes)
+        assert service.is_local("default", "shared") is True
+        assert service.is_local("other", "shared") is False
 
     def test_daily_pass_recomputes_only_due_profiles(self, db):
         service, _ = self.service(db)
@@ -518,16 +551,6 @@ class TestService:
             assert service.mark("alice") is False
 
         asyncio.run(scenario())
-
-    def test_a_failed_list_is_not_local(self, db):
-        class Broken:
-            async def list_model_classes(self, provider, timeout_s):
-                from utubot.llm import LLMError
-
-                raise LLMError("down")
-
-        service = TasteService(Config(), db, Broken(), clock=lambda: NOW / 1000)
-        assert asyncio.run(service.is_local("utubot-haiku", None)) is False
 
     def test_the_profile_is_never_logged_in_full(self, db, caplog):
         service, _ = self.service(db)
