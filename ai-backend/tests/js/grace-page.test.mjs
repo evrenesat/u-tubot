@@ -11,8 +11,7 @@ let clock = 0;
 const timers = new Map();
 let timerId = 1;
 
-const realNow = Date.now;
-Date.now = () => realNow() + clock;
+Date.now = () => 1_000_000 + clock;
 
 globalThis.setTimeout = (fn, ms = 0) => {
   const id = timerId++;

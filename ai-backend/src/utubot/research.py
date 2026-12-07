@@ -1454,10 +1454,13 @@ class ResearchService:
         speaking = self._speaking.pop(task_id, None)
         if speaking is not None:
             speaking.cancel()
+        states = [SPEECH_PENDING, SPEECH_READY] if row["status"] == CANCELLED else [SPEECH_PENDING]
+        if row["speech_state"] in states:
             self.db.execute(
-                "UPDATE research_tasks SET speech_state=?, speech_reason=NULL WHERE id=? AND speech_state=?",
-                [SPEECH_NONE, task_id, SPEECH_PENDING],
+                "UPDATE research_tasks SET speech_state=?, speech_reason=NULL WHERE id=?",
+                [SPEECH_NONE, task_id],
             )
+            self._speech_path(task_id).unlink(missing_ok=True)
             row = self.one(user, task_id)
         return self.view(row)
 
@@ -1579,7 +1582,8 @@ class ResearchService:
         if row is None or row["status"] != QUEUED:
             return
         self._set(task_id, WORKING)
-        if self.one(row["user"], task_id)["status"] != WORKING:
+        current = self.one(row["user"], task_id)
+        if current is None or current["status"] != WORKING:
             return
         try:
             if self._reuse(row):

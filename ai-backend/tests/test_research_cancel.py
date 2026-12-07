@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
-from tests.conftest import OTHER_TOKEN, anon_client
+from tests.conftest import OTHER_TOKEN, PASSWORD, anon_client
 from tests.test_research import ask, finished, with_tv, world  # noqa: F401
 from utubot.research import CANCELLED, DONE, QUEUED, WORKING
 
@@ -132,6 +132,42 @@ async def test_cancel_stops_the_speech_of_the_answer(env, world, monkeypatch):  
     assert (await env.client.get(f"/v1/me/research/{task_id}/speech")).status_code == 404
 
 
+async def test_cancel_clears_ready_speech_so_the_audio_is_not_fetchable(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env)
+    monkeypatch.setattr(type(env.svc.research), "_synthesize", _ready_audio)
+    task_id = int((await ask(env, "quick: q"))["id"])
+    await finished(env, task_id)
+    for _ in range(100):
+        if _status(env, task_id)["speech_state"] == "ready":
+            break
+        await asyncio.sleep(0.01)
+    env.svc.research.db.execute("UPDATE research_tasks SET status=? WHERE id=?", [WORKING, task_id])
+    assert (await env.client.get(f"/v1/me/research/{task_id}/speech")).status_code == 200
+    res = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    assert res.json()["status"] == CANCELLED
+    assert _status(env, task_id)["speech_state"] == "none"
+    assert (await env.client.get(f"/v1/me/research/{task_id}/speech")).status_code == 404
+
+
+async def _ready_audio(self, spoken, voice):
+    return b"mp3"
+
+
+async def test_cancel_of_a_done_answer_keeps_its_ready_speech(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env)
+    monkeypatch.setattr(type(env.svc.research), "_synthesize", _ready_audio)
+    task_id = int((await ask(env, "quick: q"))["id"])
+    await finished(env, task_id)
+    for _ in range(100):
+        if _status(env, task_id)["speech_state"] == "ready":
+            break
+        await asyncio.sleep(0.01)
+    res = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    assert res.json()["status"] == DONE
+    assert _status(env, task_id)["speech_state"] == "ready"
+    assert (await env.client.get(f"/v1/me/research/{task_id}/speech")).status_code == 200
+
+
 async def test_only_the_owner_can_cancel_and_another_user_gets_404(env, world, monkeypatch):  # noqa: F811
     await with_tv(env)
     monkeypatch.setattr(env.svc.research, "_pipeline", _held_forever)
@@ -164,3 +200,18 @@ async def test_a_cancelled_task_is_not_answered_from_the_cache_or_listed_as_done
     again = await ask(env, "quick: q")
     assert again["id"] != str(task_id)
     assert (await finished(env, again["id"]))["status"] == DONE
+
+
+async def test_a_browser_session_cancel_needs_the_csrf_header(env, world):  # noqa: F811
+    await with_tv(env)
+    task_id = int((await ask(env, "quick: q"))["id"])
+    await finished(env, task_id)
+    env.svc.webauth.set_password("owner", PASSWORD)
+    client = anon_client(env)
+    login = await client.post("/v1/auth/login", json={"username": "owner", "password": PASSWORD})
+    missing = await client.post(f"/v1/me/research/{task_id}/cancel")
+    assert missing.status_code == 403
+    ok = await client.post(
+        f"/v1/me/research/{task_id}/cancel", headers={"X-CSRF-Token": login.json()["csrf"]}
+    )
+    assert ok.status_code == 200

@@ -699,8 +699,7 @@ function renderAnswer(cur) {
   noteSpoiler(cur);
   const meta = [modePill(cur.mode)];
   if (done) meta.push(h("span", { class: "muted", text: (cur.cached ? "From cache" : Math.round(cur.seconds || 0) + " s") }));
-  if (cancelled) meta.push(h("span", { class: "muted", text: "Cancelled" }));
-  else if (!done && !failed) meta.push(h("span", { class: "muted busy", text: "Working" }));
+  if (!done && !failed && !cancelled) meta.push(h("span", { class: "muted busy", text: "Working" }));
   return h(
     "article",
     { class: "answer" },
