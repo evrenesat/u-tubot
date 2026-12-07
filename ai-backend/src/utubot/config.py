@@ -116,9 +116,10 @@ class LLMConfig(BaseModel):
         Checked at load, so a config that breaks the rule does not start."""
         for name, route in self.tasks.items():
             for target in [route.alias, *route.fallback]:
+                prefix, sep, _rest = target.partition(":")
+                if sep and prefix not in self.providers:
+                    raise ValueError(f"llm.tasks.{name} names unknown provider {prefix!r}")
                 provider, model = self.split_alias(target)
-                if provider not in self.providers:
-                    raise ValueError(f"llm.tasks.{name} names unknown provider {provider!r}")
                 if self.is_cloud(provider, model) and (route.personal or not route.cloud_ok):
                     raise ValueError(
                         f"llm.tasks.{name} may not use cloud alias {target!r}: personal tasks never "
@@ -133,9 +134,7 @@ class LLMConfig(BaseModel):
         return self.default_provider, target
 
     def is_cloud(self, provider: str, model: str) -> bool:
-        return any(
-            self.split_alias(alias) == (provider, model) for alias in self.cloud_aliases
-        )
+        return any(self.split_alias(alias) == (provider, model) for alias in self.cloud_aliases)
 
     @model_validator(mode="after")
     def _vision_fallback_same_provider(self) -> LLMConfig:

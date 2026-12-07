@@ -426,6 +426,7 @@ class LLMClient:
         url = self._endpoint(provider)[0].rstrip("/") + "/chat/completions"
         limiter = self.limiter(provider, pool)
         attempt = 0
+        queued_at = loop.time()
         while True:
             try:
                 await asyncio.wait_for(
@@ -433,6 +434,7 @@ class LLMClient:
                 )
             except TimeoutError as exc:
                 raise LLMBusyError("llm slot wait exceeded deadline") from exc
+            queue_ms = max(0, int((loop.time() - queued_at) * 1000))
             retry_after: float | None = None
             try:
                 resp = await self._http.post(
@@ -458,6 +460,7 @@ class LLMClient:
                         failover=resp.status_code >= HTTP_SERVER_ERROR_FLOOR,
                     )
                 else:
+                    resp.extensions["queue_ms"] = queue_ms
                     return resp
             finally:
                 limiter.release()
@@ -491,7 +494,9 @@ class LLMClient:
         started = loop.time()
         priority = self.route_priority(task, priority)
         if deadline_at is None:
-            deadline_at = loop.time() + self.deadline_for(priority, self._route_deadline(task, deadline_s))
+            deadline_at = loop.time() + self.deadline_for(
+                priority, self._route_deadline(task, deadline_s)
+            )
         chain = self.chain(task, model, feature)
         last: LLMError | None = None
         caller = current_user()
@@ -529,8 +534,14 @@ class LLMClient:
             except LLMError as exc:
                 self.usage.add(METRIC_LLM_ERRORS)
                 last = exc
-                self._record_route(task, self.alias_value(provider, name), idx, priority, ok=False,
-                                   elapsed_ms=max(0, int((loop.time() - started) * 1000)))
+                self._record_route(
+                    task,
+                    self.alias_value(provider, name),
+                    idx,
+                    priority,
+                    ok=False,
+                    elapsed_ms=max(0, int((loop.time() - started) * 1000)),
+                )
                 recorder = STUDIO_RECORDER.get()
                 if recorder is not None:
                     recorder.call(
@@ -561,8 +572,15 @@ class LLMClient:
                 self.user_usage.add(caller, cost)
             done = self._parse(resp)
             self._record_route(
-                task, alias, idx, priority, ok=True, elapsed_ms=elapsed_ms,
-                prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+                task,
+                alias,
+                idx,
+                priority,
+                ok=True,
+                elapsed_ms=elapsed_ms,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                queue_ms=int(resp.extensions.get("queue_ms", 0)),
             )
             self._record_call(
                 alias, name, task, messages, done, prompt_tokens, completion_tokens, elapsed_ms
@@ -747,8 +765,14 @@ class LLMClient:
                 limiter.acquire(priority, klass), timeout=max(0.0, deadline_at - loop.time())
             )
         except TimeoutError as exc:
-            self._record_route(task, self.alias_value(provider, name), 0, priority, ok=False,
-                               elapsed_ms=max(0, int((loop.time() - started) * 1000)))
+            self._record_route(
+                task,
+                self.alias_value(provider, name),
+                0,
+                priority,
+                ok=False,
+                elapsed_ms=max(0, int((loop.time() - started) * 1000)),
+            )
             raise LLMBusyError("llm slot wait exceeded deadline") from exc
         queue_ms = max(0, int((loop.time() - started) * 1000))
         sent = loop.time()
@@ -817,9 +841,16 @@ class LLMClient:
         if caller is not None:
             self.user_usage.add(caller, cost)
         self._record_route(
-            task, alias, 0, priority, ok=True, elapsed_ms=total_ms,
-            prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
-            ttft_ms=ttft_ms, queue_ms=queue_ms,
+            task,
+            alias,
+            0,
+            priority,
+            ok=True,
+            elapsed_ms=total_ms,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            ttft_ms=ttft_ms,
+            queue_ms=queue_ms,
         )
         return Measured(
             strip_thinking("".join(parts)),

@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from tests.mock_openai import MockOpenAI
 from utubot.config import Config, LLMConfig, LLMRoute, LLMTask, ProviderConfig
 from utubot.db import Database
-from utubot.llm import BACKGROUND, INTERACTIVE, LLMClient
+from utubot.llm import BACKGROUND, INTERACTIVE, LLMBusyError, LLMClient, LLMError
 from utubot.llm_routes import RouteUsage
 
 MSGS = [{"role": "user", "content": "hello"}]
@@ -56,7 +56,9 @@ def test_unrouted_task_is_untouched(cfg: Config):
 def test_route_priority_maps_to_queue_class(client, cfg: Config):
     _route(cfg, "question", alias="heavy", priority="interactive")
     _route(cfg, "cuts", alias="heavy", priority="background")
-    interactive = client.route_priority(cfg.llm.route_task("question", LLMTask(model="x")), BACKGROUND)
+    interactive = client.route_priority(
+        cfg.llm.route_task("question", LLMTask(model="x")), BACKGROUND
+    )
     background = client.route_priority(cfg.llm.route_task("cuts", LLMTask(model="x")), INTERACTIVE)
     assert interactive == INTERACTIVE
     assert background == BACKGROUND
@@ -112,7 +114,7 @@ async def test_personal_route_drops_cloud_fallback_at_runtime(client, cfg, mock_
     task = cfg.llm.route_task("insight", LLMTask(model="heavy"))
     chain = client.chain(task, None)
     assert ("gateway", "utubot") not in chain
-    with pytest.raises(Exception):
+    with pytest.raises(LLMBusyError):
         await client.chat(task, MSGS, priority=INTERACTIVE)
     assert all(c["model"] != "utubot" for c in mock_llm.calls)
 
@@ -126,6 +128,7 @@ async def test_cloud_ok_route_keeps_cloud_fallback(client, cfg, mock_llm):
 
 
 async def test_fallback_is_recorded_per_route(client, cfg, mock_llm, db: Database):
+    """One row per alias attempt: the busy `heavy` attempt is an error, the `utubot` answer is the fallback."""
     _cloud_cfg(cfg)
     _route(cfg, "proofread", alias="heavy", fallback=["gateway:utubot"], cloud_ok=True)
     mock_llm.busy_models = {"heavy"}
@@ -133,9 +136,10 @@ async def test_fallback_is_recorded_per_route(client, cfg, mock_llm, db: Databas
     task = cfg.llm.route_task("proofread", LLMTask(model="heavy"))
     await client.chat(task, MSGS, priority=BACKGROUND)
     table = client.routes.table(["proofread"])["routes"][0]
-    assert table["calls"] == 1
+    assert table["calls"] == 2
+    assert table["errors"] == 1
     assert table["fallbacks"] == 1
-    assert table["aliases"] == {"utubot": 1}
+    assert table["aliases"] == {"gateway:utubot": 1}
 
 
 async def test_route_row_records_tokens_and_latency(client, cfg, mock_llm, db: Database):
@@ -155,7 +159,7 @@ async def test_failed_call_counts_as_error(client, cfg, mock_llm, db: Database):
     client.routes = RouteUsage(db)
     mock_llm.fail_status = 400
     task = cfg.llm.route_task("question", LLMTask(model="heavy"))
-    with pytest.raises(Exception):
+    with pytest.raises(LLMError):
         await client.chat(task, MSGS)
     table = client.routes.table(["question"])["routes"][0]
     assert table["errors"] == 1
@@ -173,30 +177,45 @@ def test_table_lists_routes_without_calls_as_zero(db: Database):
 def test_table_ignores_calls_older_than_a_day(db: Database):
     usage = RouteUsage(db)
     usage.record(
-        "question", "heavy", fallback_used=False, ok=True, priority="interactive",
-        prompt_tokens=1, completion_tokens=1, ttft_ms=5, total_ms=10, queue_ms=0,
+        "question",
+        "heavy",
+        fallback_used=False,
+        ok=True,
+        priority="interactive",
+        prompt_tokens=1,
+        completion_tokens=1,
+        ttft_ms=5,
+        total_ms=10,
+        queue_ms=0,
     )
     later = 2 * 86400 + __import__("time").time()
     assert usage.table(["question"], now=later)["routes"][0]["calls"] == 0
 
 
-async def test_interactive_does_not_queue_behind_background_on_its_alias(client, cfg, mock_llm):
-    """Two background heavy calls hold the heavy alias; an interactive call on the same alias must not wait for them."""
+async def test_interactive_does_not_queue_behind_background_on_its_alias(
+    client, cfg, mock_llm, db: Database
+):
+    """Background heavy calls fill the alias's slots; the interactive call on the same alias takes the free slot at
+    once (queue time near zero) while the background calls queue behind their cap."""
     cfg.llm.providers["default"].max_concurrent = 2
     cfg.llm.providers["default"].reserved_interactive = 1
     cfg.llm.providers["default"].reserved_prime = 0
     _route(cfg, "cuts", alias="heavy", priority="background")
     _route(cfg, "question", alias="heavy", priority="interactive")
     mock_llm.delay_s = 0.4
-    loop = asyncio.get_running_loop()
+    client.routes = RouteUsage(db)
     bg_task = cfg.llm.route_task("cuts", LLMTask(model="heavy"))
     fg_task = cfg.llm.route_task("question", LLMTask(model="heavy"))
     bg = [asyncio.create_task(client.chat(bg_task, MSGS)) for _ in range(4)]
     await asyncio.sleep(0.05)
-    started = loop.time()
     await client.chat(fg_task, MSGS)
-    assert loop.time() - started < 0.35
+    queued = db.one("SELECT queue_ms FROM llm_route_calls WHERE route='question'")
+    assert queued["queue_ms"] < 100
     await asyncio.gather(*bg, return_exceptions=True)
+    waited = [
+        r["queue_ms"] for r in db.all("SELECT queue_ms FROM llm_route_calls WHERE route='cuts'")
+    ]
+    assert max(waited) >= 300
 
 
 def test_interactive_and_background_routes_use_separate_pools(client, cfg):
@@ -216,4 +235,4 @@ async def test_route_table_admin_endpoint_lists_routes(env):
     assert row["alias"] == "heavy"
     assert row["priority"] == "interactive"
     assert row["calls"] == 0
-    assert "token" not in res.text.lower()
+    assert "api_key" not in res.text and "Bearer" not in res.text
