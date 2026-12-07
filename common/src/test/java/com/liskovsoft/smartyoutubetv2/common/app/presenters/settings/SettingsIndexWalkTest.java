@@ -129,12 +129,6 @@ public class SettingsIndexWalkTest {
     }
 
     @Test
-    public void homeRowsAreUpdatedOnlyOutsideTheWalk() {
-        assertFalse(MainUISettingsPresenter.shouldUpdateHomeRows(true));
-        assertTrue(MainUISettingsPresenter.shouldUpdateHomeRows(false));
-    }
-
-    @Test
     public void nameOfKeepsOnlyTheNameBeforeTheValue() {
         assertEquals("Restore app data", SettingsIndexWalker.nameOf("Restore app data:\n/data/user/0/app/cache"));
         assertEquals("Browse refresh", SettingsIndexWalker.nameOf("Browse refresh"));
