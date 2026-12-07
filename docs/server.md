@@ -1156,3 +1156,12 @@ Publish APKs signed with the same key as the installed app. TVs compare the mani
 
 Back up `data_dir`: `utubot.sqlite` (caches, jobs, prompt sets, device token hashes, password hashes, web sessions, per-user settings) and `users.toml`; plus
 `config.toml`, the env file and `app_dir`. Caches can be rebuilt; losing `users.toml` or the database means re-pairing.
+
+## Server settings (`[research]` without editing the file)
+
+Admins change `[research]` settings through `PUT /v1/admin/server-settings` (`{"settings":{"research.read_pages":2}}`; `null` removes the
+change and the `config.toml` value applies again). `GET /v1/admin/server-settings` lists every key with its value, its source
+(`config` or `overlay`) and whether it needs a restart. Changes are stored in the database, validated together and audited
+(`GET /v1/admin/server-settings/history`, the token id only). A restart key (`workers`, `image_cache_mb`, the browser addresses)
+is saved and marked `restart_needed` until the server restarts. Secrets and file paths (`tts_key_file`, `browser_token_env`) are
+not settings here. Plan and contract: `ai/CONTRACT.md` ("Server settings").
