@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="header_home">Koti</string>
+  <string name="header_home">YouTube-koti</string>
+  <string name="search_films_series_youtube_hint">Elokuvat, sarjat ja YouTube</string>
   <string name="title_search">Haku</string>
   <string name="header_subscriptions">Tilaukset</string>
   <string name="header_history">Historia</string>

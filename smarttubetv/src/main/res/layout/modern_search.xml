@@ -53,6 +53,19 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- What the search covers, under the box; hidden once the category chips show -->
+        <TextView
+            android:id="@+id/modern_search_scope"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/modern_search_scope_left"
+            android:layout_marginTop="@dimen/modern_search_scope_top"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="@string/search_films_series_youtube_hint"
+            android:textColor="@color/modern_search_hint"
+            android:textSize="@dimen/modern_search_scope_text" />
+
         <!-- The category chips: All, Films, Series, YouTube, Shorts, Playlists, Channels (filled by the screen once a search starts) -->
         <LinearLayout
             android:id="@+id/modern_search_chips"

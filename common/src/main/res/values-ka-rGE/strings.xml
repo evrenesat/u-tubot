@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="title_search">ძებნა</string>
-  <string name="header_home">მთავარი</string>
+  <string name="header_home">YouTube-ის მთავარი</string>
+  <string name="search_films_series_youtube_hint">ფილმები, სერიალები და YouTube</string>
   <string name="header_subscriptions">გამოწერები</string>
   <string name="header_history">ისტორია</string>
   <string name="history_videos">ვიდეოების ისტორია</string>

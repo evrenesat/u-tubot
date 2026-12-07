@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="header_home">Start</string>
+    <string name="header_home">YouTube-Start</string>
+    <string name="search_films_series_youtube_hint">Filme, Serien und YouTube</string>
     <string name="title_search">Suche</string>
     <string name="header_subscriptions">Abos</string>
     <string name="header_history">Verlauf</string>
