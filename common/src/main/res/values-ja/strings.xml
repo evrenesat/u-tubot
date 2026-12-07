@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="header_home">ホーム</string>
+    <string name="header_home">YouTube ホーム</string>
+    <string name="search_films_series_youtube_hint">映画、シリーズ、YouTube</string>
     <string name="title_search">検索</string>
     <string name="header_subscriptions">登録チャンネル</string>
     <string name="header_history">履歴</string>

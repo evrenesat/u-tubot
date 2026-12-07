@@ -752,6 +752,10 @@ old, and by the daily pass that also refreshes the library. A failed fetch keeps
 `[films] episodes_max_age_s` (a day), `episodes_retry_s` (an hour) and `episodes_kick_max` (5 background fetches per progress write). The tables are in the one database file, so the backups
 above cover them. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode lists on the server".
 
+## Continue watching
+
+`GET /v1/films/continue` is the Continue watching list of the signed-in user, computed on the server by `derive_continue` (`ai-backend/src/utubot/film_continue.py`) from the progress rows, the watched states and the stored episode lists. It returns the newest 100 cards (`more` is true when others are left out) and the titles it hides, each with its reason. `seq` and a strong `ETag` let a client skip an unchanged list with `If-None-Match`. A series whose list is missing starts a background fetch and is shown as `finished_unknown` until the list exists. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Continue watching on the server".
+
 ## Web settings
 
 `[settings_sync] enabled = true` switches on the Settings page of the web UI and the TV's settings sync (plan
@@ -874,6 +878,8 @@ follow-ups form a tree), and the spoken answer is made on the server: `[research
 `/audio/speech` service such as KittenTTS; English only; off until `tts_enabled = true` and the url are set in the server's own config, then the page uses the phone's voice), `tts_model`, `tts_voice` (Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo), `tts_speed`, `tts_key_file` (the bearer key, read
 at each use), `tts_timeout_s`, `tts_retry_wait_s`, `tts_sentence_max_chars`, `tts_max_chars`, `tts_enabled`. The MP3 is kept in `<data_dir>/research-speech/`
 and goes with the task after `keep_days`. A question's picture (`frame`) is cleared after `frame_keep_days` (7) by a daily job; the answer stays. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
+
+Research browser reads (`ai/CONTRACT.md`, UTB-1030 and UTB-1061): a user with `research_browser = true` may have pages read through one of two drivers, chosen in this order. With `RESEARCH_MCP_TOKEN` set and `[research] browser_mcp_url` set, the Playwright MCP server; otherwise, with `[research] browser_gateway_url` set (your own read-only gateway, e.g. the VM104 gateway at `http://gateway.example:8933`, placeholder), `GET <url>/page?url=<page>` with no token and a 30 s timeout. Neither set: browser reads are `unavailable` and the answer falls back to a plain fetch. A gateway `403` "host not allowed" is reported as `not_allowed`, so the caller falls back to the plain fetch. Check a setup with `utubot reader-check <url>`.
 
 ## Watch along
 

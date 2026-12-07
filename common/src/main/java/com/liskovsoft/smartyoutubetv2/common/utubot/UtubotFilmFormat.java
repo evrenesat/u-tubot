@@ -40,6 +40,9 @@ public final class UtubotFilmFormat {
     public interface Device {
         boolean decodes(Codec codec);
 
+        /** The tallest picture height the display shows (its physical mode), in pixels */
+        int maxHeight();
+
         boolean decodesDolbyVision();
 
         boolean displaysHdr10();

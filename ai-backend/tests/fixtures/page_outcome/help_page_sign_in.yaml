@@ -1,0 +1,4 @@
+- main:
+  - heading "How to sign in to your account" [level=1]
+  - paragraph: To sign in, open the app and enter your email address and the one time code we send you.
+  - paragraph: If the code does not arrive, check the spam folder or ask for a new code from the sign in screen.

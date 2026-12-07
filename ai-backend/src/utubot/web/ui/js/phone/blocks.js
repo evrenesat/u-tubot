@@ -65,9 +65,9 @@ const RENDER = {
   },
   links: (b) =>
     h(
-      "section",
+      "details",
       { class: "blk sources" },
-      h("h4", { text: "Sources" }),
+      h("summary", { text: "Sources (" + b.items.length + ")" }),
       h(
         "ol",
         { class: "chips" },

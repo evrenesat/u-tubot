@@ -368,6 +368,44 @@ class VoiceLoopTest {
     }
 
     @Test
+    fun aShortWakeQuestionOfAboutAThirdOfASecondIsSent() = runTest {
+        val api = FakeApi()
+        val transcripts = mutableListOf<String>()
+        val wake = FakeWake()
+        val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 240 }, "en", { transcripts += it }, { error(it) })
+        loop.start()
+        wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
+        repeat(11) { loop.onFrame(LOUD) }
+        repeat(20) { loop.onFrame(ROOM) }
+        loop.tap()
+        advanceUntilIdle()
+        assertEquals("a 0.35 s spoken word is sent", 1, api.speechCalls)
+        assertEquals(listOf("what is this"), transcripts)
+        loop.stop()
+    }
+
+    @Test
+    fun aShortWakeNoiseOfAboutATenthOfASecondIsDiscarded() = runTest {
+        val api = FakeApi()
+        val wake = FakeWake()
+        val errors = mutableListOf<String>()
+        val logs = mutableListOf<String>()
+        val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 240 }, "en", {}, { errors += it }, log = { logs += it })
+        loop.start()
+        wake.fire = true
+        repeat(20) { loop.onFrame(ROOM) }
+        repeat(3) { loop.onFrame(LOUD) }
+        repeat(20) { loop.onFrame(ROOM) }
+        loop.tap()
+        advanceUntilIdle()
+        assertEquals("a 0.1 s noise is not uploaded", 0, api.speechCalls)
+        assertEquals("a 0.1 s noise shows no message", emptyList<String>(), errors)
+        assertTrue(logs.any { it.startsWith("capture discarded: no speech, trigger=wake, voicedMs=") })
+        loop.stop()
+    }
+
+    @Test
     fun wakeRecordingEndedByTheUserWithoutSpeechIsDiscardedToo() = runTest {
         val api = FakeApi()
         val wake = FakeWake()

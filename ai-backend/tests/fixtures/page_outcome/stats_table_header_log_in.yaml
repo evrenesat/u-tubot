@@ -1,0 +1,134 @@
+- banner:
+  - link "League Stats":
+    - /url: /
+  - button "Log in"
+- main:
+  - heading "Season table" [level=1]
+  - table:
+    - row "Team and points":
+      - columnheader "Team"
+      - columnheader "Played"
+      - columnheader "Points"
+    - row "Team 1":
+      - cell "Team 1"
+      - cell "29"
+      - cell "3"
+    - row "Team 2":
+      - cell "Team 2"
+      - cell "28"
+      - cell "6"
+    - row "Team 3":
+      - cell "Team 3"
+      - cell "27"
+      - cell "9"
+    - row "Team 4":
+      - cell "Team 4"
+      - cell "26"
+      - cell "12"
+    - row "Team 5":
+      - cell "Team 5"
+      - cell "25"
+      - cell "15"
+    - row "Team 6":
+      - cell "Team 6"
+      - cell "24"
+      - cell "18"
+    - row "Team 7":
+      - cell "Team 7"
+      - cell "23"
+      - cell "21"
+    - row "Team 8":
+      - cell "Team 8"
+      - cell "22"
+      - cell "24"
+    - row "Team 9":
+      - cell "Team 9"
+      - cell "21"
+      - cell "27"
+    - row "Team 10":
+      - cell "Team 10"
+      - cell "20"
+      - cell "30"
+    - row "Team 11":
+      - cell "Team 11"
+      - cell "19"
+      - cell "33"
+    - row "Team 12":
+      - cell "Team 12"
+      - cell "18"
+      - cell "36"
+    - row "Team 13":
+      - cell "Team 13"
+      - cell "17"
+      - cell "39"
+    - row "Team 14":
+      - cell "Team 14"
+      - cell "16"
+      - cell "42"
+    - row "Team 15":
+      - cell "Team 15"
+      - cell "15"
+      - cell "45"
+    - row "Team 16":
+      - cell "Team 16"
+      - cell "14"
+      - cell "48"
+    - row "Team 17":
+      - cell "Team 17"
+      - cell "13"
+      - cell "51"
+    - row "Team 18":
+      - cell "Team 18"
+      - cell "12"
+      - cell "54"
+    - row "Team 19":
+      - cell "Team 19"
+      - cell "11"
+      - cell "57"
+    - row "Team 20":
+      - cell "Team 20"
+      - cell "10"
+      - cell "60"
+    - row "Team 21":
+      - cell "Team 21"
+      - cell "9"
+      - cell "63"
+    - row "Team 22":
+      - cell "Team 22"
+      - cell "8"
+      - cell "66"
+    - row "Team 23":
+      - cell "Team 23"
+      - cell "7"
+      - cell "69"
+    - row "Team 24":
+      - cell "Team 24"
+      - cell "6"
+      - cell "72"
+    - row "Team 25":
+      - cell "Team 25"
+      - cell "5"
+      - cell "75"
+    - row "Team 26":
+      - cell "Team 26"
+      - cell "4"
+      - cell "78"
+    - row "Team 27":
+      - cell "Team 27"
+      - cell "3"
+      - cell "81"
+    - row "Team 28":
+      - cell "Team 28"
+      - cell "2"
+      - cell "84"
+    - row "Team 29":
+      - cell "Team 29"
+      - cell "1"
+      - cell "87"
+    - row "Team 30":
+      - cell "Team 30"
+      - cell "0"
+      - cell "90"
+- contentinfo:
+  - link "Privacy":
+    - /url: /privacy

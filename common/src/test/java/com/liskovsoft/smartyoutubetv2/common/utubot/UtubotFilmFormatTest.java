@@ -23,6 +23,11 @@ public class UtubotFilmFormatTest {
             }
 
             @Override
+            public int maxHeight() {
+                return 2160;
+            }
+
+            @Override
             public boolean decodesDolbyVision() {
                 return dv;
             }
@@ -138,7 +143,7 @@ public class UtubotFilmFormatTest {
 
         List<Stream> sorted = UtubotRealDebridClient.sortedFor(Arrays.asList(dv5, hdr, hd, dv8), PLAIN_HDR_TV);
 
-        assertEquals(Arrays.asList(hd, hdr, dv8, dv5), sorted);
-        assertEquals(Arrays.asList(hd, hdr, dv8, dv5), UtubotRealDebridClient.sortedFor(Arrays.asList(hd, hdr, dv8, dv5), DV_TV, Long.MAX_VALUE));
+        assertEquals(Arrays.asList(dv8, hdr, hd, dv5), sorted);
+        assertEquals(Arrays.asList(dv5, dv8, hdr, hd), UtubotRealDebridClient.sortedFor(Arrays.asList(hd, hdr, dv8, dv5), DV_TV, Long.MAX_VALUE));
     }
 }
