@@ -31,6 +31,20 @@ class ArtifactKind:
     table: str
     size_sql: str  # bytes of one row
     ts_col: str  # newest-write column
+    span_keyed: bool = (
+        False  # rows of a span are keyed "<video_id>@<span>" (`ContentService.condensed`)
+    )
+
+
+def _video_match(kind: ArtifactKind, video_id: str) -> tuple[str, list[Any]]:
+    """The WHERE of one video's rows; a span-keyed table also takes the rows keyed `<video_id>@<span>`. The prefix
+    is compared by length, not LIKE, so `_` in an id is no wildcard."""
+    if not kind.span_keyed:
+        return "video_id=?", [video_id]
+    return (
+        "(video_id=? OR SUBSTR(video_id,1,?)=?)",
+        [video_id, len(video_id) + 1, video_id + "@"],
+    )
 
 
 KINDS: tuple[ArtifactKind, ...] = (
@@ -45,7 +59,9 @@ KINDS: tuple[ArtifactKind, ...] = (
     ArtifactKind("triage", "triage", "LENGTH(CAST(json AS BLOB))", "created_at"),
     ArtifactKind("analysis", "deep", "LENGTH(CAST(json AS BLOB))", "created_at"),
     ArtifactKind("summary", "summaries", "LENGTH(CAST(text AS BLOB))", "created_at"),
-    ArtifactKind("condensed", "condensed", "LENGTH(CAST(text AS BLOB))", "created_at"),
+    ArtifactKind(
+        "condensed", "condensed", "LENGTH(CAST(text AS BLOB))", "created_at", span_keyed=True
+    ),
     ArtifactKind("insight", "insights", "LENGTH(CAST(json AS BLOB))", "created_at"),
     ArtifactKind("pipeline", "stage_cache", "LENGTH(CAST(json AS BLOB))", "created_at"),
     ArtifactKind("verdict", "verdicts", "LENGTH(CAST(json AS BLOB))", "updated_at"),
@@ -83,10 +99,11 @@ class ArtifactCache:
         """What is stored for one video: per kind the row count, bytes and newest write time."""
         items: list[dict[str, Any]] = []
         for kind in KINDS:
+            where, params = _video_match(kind, video_id)
             row = self.db.one(
                 f"SELECT COUNT(*) AS n, IFNULL(SUM({kind.size_sql}),0) AS size,"
-                f" MAX({kind.ts_col}) AS newest FROM {kind.table} WHERE video_id=?",
-                [video_id],
+                f" MAX({kind.ts_col}) AS newest FROM {kind.table} WHERE {where}",
+                params,
             )
             if row["n"]:
                 items.append(
@@ -133,7 +150,8 @@ class ArtifactCache:
                 removed[name] = entries
             else:
                 kind = BY_NAME[name]
+                where, params = _video_match(kind, video_id)
                 removed[name] = self.db.execute_rc(
-                    f"DELETE FROM {kind.table} WHERE video_id=?", [video_id]
+                    f"DELETE FROM {kind.table} WHERE {where}", params
                 )
         return removed
