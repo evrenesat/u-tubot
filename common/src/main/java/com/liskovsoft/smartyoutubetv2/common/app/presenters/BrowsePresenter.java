@@ -1867,6 +1867,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         mActions.add(fetch);
     }
 
+    /** The search key on the settings screen: searches the settings (see SettingsSearchPresenter) */
+    public void onSettingsSearch() {
+        AppDataSourceManager.instance().showSettingsSearch(getContext());
+    }
+
     /** The search and mic buttons of the top bar: see {@link #startSearchFrom} */
     public void onTopBarSearch(boolean voice) {
         startSearchFrom(voice ? UtubotSearchRoute.Entry.TOP_BAR_MIC : UtubotSearchRoute.Entry.TOP_BAR_SEARCH, voice, true);
