@@ -1,0 +1,130 @@
+- banner:
+  - link "The Daily Ledger":
+    - /url: /
+  - button "Sign in"
+  - searchbox "Search"
+- main:
+  - heading "Top stories" [level=1]
+  - listitem: Story 1 about the economy and the weather in several cities today
+    - link "Story 1":
+      - /url: /stories/1
+  - listitem: Story 2 about the economy and the weather in several cities today
+    - link "Story 2":
+      - /url: /stories/2
+  - listitem: Story 3 about the economy and the weather in several cities today
+    - link "Story 3":
+      - /url: /stories/3
+  - listitem: Story 4 about the economy and the weather in several cities today
+    - link "Story 4":
+      - /url: /stories/4
+  - listitem: Story 5 about the economy and the weather in several cities today
+    - link "Story 5":
+      - /url: /stories/5
+  - listitem: Story 6 about the economy and the weather in several cities today
+    - link "Story 6":
+      - /url: /stories/6
+  - listitem: Story 7 about the economy and the weather in several cities today
+    - link "Story 7":
+      - /url: /stories/7
+  - listitem: Story 8 about the economy and the weather in several cities today
+    - link "Story 8":
+      - /url: /stories/8
+  - listitem: Story 9 about the economy and the weather in several cities today
+    - link "Story 9":
+      - /url: /stories/9
+  - listitem: Story 10 about the economy and the weather in several cities today
+    - link "Story 10":
+      - /url: /stories/10
+  - listitem: Story 11 about the economy and the weather in several cities today
+    - link "Story 11":
+      - /url: /stories/11
+  - listitem: Story 12 about the economy and the weather in several cities today
+    - link "Story 12":
+      - /url: /stories/12
+  - listitem: Story 13 about the economy and the weather in several cities today
+    - link "Story 13":
+      - /url: /stories/13
+  - listitem: Story 14 about the economy and the weather in several cities today
+    - link "Story 14":
+      - /url: /stories/14
+  - listitem: Story 15 about the economy and the weather in several cities today
+    - link "Story 15":
+      - /url: /stories/15
+  - listitem: Story 16 about the economy and the weather in several cities today
+    - link "Story 16":
+      - /url: /stories/16
+  - listitem: Story 17 about the economy and the weather in several cities today
+    - link "Story 17":
+      - /url: /stories/17
+  - listitem: Story 18 about the economy and the weather in several cities today
+    - link "Story 18":
+      - /url: /stories/18
+  - listitem: Story 19 about the economy and the weather in several cities today
+    - link "Story 19":
+      - /url: /stories/19
+  - listitem: Story 20 about the economy and the weather in several cities today
+    - link "Story 20":
+      - /url: /stories/20
+  - listitem: Story 21 about the economy and the weather in several cities today
+    - link "Story 21":
+      - /url: /stories/21
+  - listitem: Story 22 about the economy and the weather in several cities today
+    - link "Story 22":
+      - /url: /stories/22
+  - listitem: Story 23 about the economy and the weather in several cities today
+    - link "Story 23":
+      - /url: /stories/23
+  - listitem: Story 24 about the economy and the weather in several cities today
+    - link "Story 24":
+      - /url: /stories/24
+  - listitem: Story 25 about the economy and the weather in several cities today
+    - link "Story 25":
+      - /url: /stories/25
+  - listitem: Story 26 about the economy and the weather in several cities today
+    - link "Story 26":
+      - /url: /stories/26
+  - listitem: Story 27 about the economy and the weather in several cities today
+    - link "Story 27":
+      - /url: /stories/27
+  - listitem: Story 28 about the economy and the weather in several cities today
+    - link "Story 28":
+      - /url: /stories/28
+  - listitem: Story 29 about the economy and the weather in several cities today
+    - link "Story 29":
+      - /url: /stories/29
+  - listitem: Story 30 about the economy and the weather in several cities today
+    - link "Story 30":
+      - /url: /stories/30
+  - listitem: Story 31 about the economy and the weather in several cities today
+    - link "Story 31":
+      - /url: /stories/31
+  - listitem: Story 32 about the economy and the weather in several cities today
+    - link "Story 32":
+      - /url: /stories/32
+  - listitem: Story 33 about the economy and the weather in several cities today
+    - link "Story 33":
+      - /url: /stories/33
+  - listitem: Story 34 about the economy and the weather in several cities today
+    - link "Story 34":
+      - /url: /stories/34
+  - listitem: Story 35 about the economy and the weather in several cities today
+    - link "Story 35":
+      - /url: /stories/35
+  - listitem: Story 36 about the economy and the weather in several cities today
+    - link "Story 36":
+      - /url: /stories/36
+  - listitem: Story 37 about the economy and the weather in several cities today
+    - link "Story 37":
+      - /url: /stories/37
+  - listitem: Story 38 about the economy and the weather in several cities today
+    - link "Story 38":
+      - /url: /stories/38
+  - listitem: Story 39 about the economy and the weather in several cities today
+    - link "Story 39":
+      - /url: /stories/39
+  - listitem: Story 40 about the economy and the weather in several cities today
+    - link "Story 40":
+      - /url: /stories/40
+- contentinfo:
+  - link "Privacy":
+    - /url: /privacy
