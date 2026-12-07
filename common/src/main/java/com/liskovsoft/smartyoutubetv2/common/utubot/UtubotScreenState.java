@@ -29,6 +29,16 @@ public final class UtubotScreenState {
     public static final String AWAY = "away";
     public static final double DEFAULT_SPEED = 1.0;
     public static final int VISIBLE_MAX = 30;
+    /** The browse rows sent with the state: at most this many rows, the focused one always among them */
+    public static final int ROWS_MAX = 8;
+    /** The cards of one browse row sent with the state; the focused card always among them */
+    public static final int ROW_CARDS_MAX = 12;
+    /** The cards of the screen read for the rows and the focus (a superset of what is sent) */
+    public static final int SCAN_MAX = 200;
+    /** The whole state the backend takes (`[screens] max_state_bytes`): the rows are trimmed to fit under it */
+    public static final int STATE_BYTES_MAX = 32 * 1024;
+    private static final int ROWS_MARGIN_BYTES = 64;
+    private static final Charset UTF_8 = Charset.forName("UTF-8");
 
     /** The longest a query, a title or a film name may be: the backend refuses the whole state over a longer text field */
     public static final int TEXT_MAX = 300;
