@@ -7,8 +7,10 @@ export const DEFAULT_QUESTION = "What am I seeing?";
 // Shown when the server understood no words in a voice turn; such a turn asks nothing.
 export const NO_WORDS_NOTICE = "I didn't catch any words";
 // What the voice turn understood, shown before its answer arrives.
+export const HEARD_MAX_CHARS = 140;
 export function heardNotice(text) {
-  return `Heard: ${String(text || "").trim()}`;
+  const said = String(text || "").trim();
+  return `Heard: ${said.length > HEARD_MAX_CHARS ? said.slice(0, HEARD_MAX_CHARS).trimEnd() + "…" : said}`;
 }
 export const SEND_AFTER_DEFAULT_S = 3;
 export const SEND_AFTER_MAX_S = 10;
