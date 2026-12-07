@@ -11,6 +11,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -109,6 +110,11 @@ def latest_release(facts):
         return None, None
     best = max(tags, key=lambda r: vkey(r["tag"][len("utubot-v"):]))
     return best["tag"][len("utubot-v"):], best["published_at"]
+
+
+def release_commit(facts, tag):
+    rel = ((facts.get("forge") or {}).get("releases") or [])
+    return next((r.get("commit") for r in rel if r["tag"] == tag), None)
 
 
 def findings(facts, state):
@@ -243,9 +249,13 @@ def act(a, facts, found, state):
         if attempts.get(ver, 0) >= GATE_MAX_ATTEMPTS:
             return f"refused: gate for {ver} already tried {attempts[ver]} times"
         attempts[ver] = attempts.get(ver, 0) + 1
+        sha = release_commit(facts, tag)
+        if sha and re.fullmatch(r"[0-9a-f]{40}", sha):
+            fetch = f"{{ git fetch -q github tag {tag} || {{ git fetch -q github {sha} && git tag -f {tag} {sha}; }}; }} && "
+        else:
+            fetch = f"git fetch -q github tag {tag} && "
         cmd = (f"set -o pipefail; cd {UTUBOT_REPO_DIR} && {{ echo \"$(date -Is) watchdog gate {ver}\"; "
-               f"{{ git fetch -q github tag {tag} || {{ sha=$(git ls-remote origin 'refs/tags/{tag}^{{}}' | cut -f1) && "
-               f"[[ $sha =~ ^[0-9a-f]{{40}}$ ]] && git fetch -q github \"$sha\" && git tag -f {tag} \"$sha\"; }}; }} && "
+               f"{fetch}"
                f"git show {tag}:scripts/happy_path_release.sh > {script} && "
                f"bash {script} {ver} && {TV_INSTALL} --require-pass {ver}; }} >> {GATE_LOG} 2>&1")
         systemd_run(f"utubot-gate-{ver.replace('.', '-')}", cmd)

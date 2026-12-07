@@ -85,8 +85,39 @@ def test_release_gate_fetches_tag_from_github_remote(monkeypatch):
     assert len(commands) == 1
     unit, cmd = commands[0]
     assert unit == "utubot-gate-0-3-150"
-    assert "{ git fetch -q github tag utubot-v0.3.150 || { sha=$(git ls-remote origin 'refs/tags/utubot-v0.3.150^{}' | cut -f1) && " in cmd
-    assert "[[ $sha =~ ^[0-9a-f]{40}$ ]] && git fetch -q github \"$sha\" && git tag -f utubot-v0.3.150 \"$sha\"; }; } && " in cmd
-    assert "origin tag" not in cmd
+    assert "git fetch -q github tag utubot-v0.3.150 && " in cmd
     assert "git show utubot-v0.3.150:scripts/happy_path_release.sh > /tmp/happy_path_release.0.3.150.sh" in cmd
     assert f"bash /tmp/happy_path_release.0.3.150.sh 0.3.150 && {watchdog.TV_INSTALL} --require-pass 0.3.150" in cmd
+
+
+def test_release_gate_falls_back_to_release_commit_when_tag_missing(monkeypatch):
+    commands = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: commands.append((unit, cmd)))
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v0.3.150", "commit": sha, "published_at": "x"}]},
+        "gate": {"gate_or_install_running": [], "pass_versions": []},
+        "host": {"p100_free_gib": 100},
+    }
+    assert watchdog.act({"action": "run_release_gate", "version": "0.3.150"}, facts, [], {}) == "started gate for 0.3.150"
+    cmd = commands[0][1]
+    assert f"{{ git fetch -q github tag utubot-v0.3.150 || {{ git fetch -q github {sha} && git tag -f utubot-v0.3.150 {sha}; }}; }} && " in cmd
+    assert "ls-remote" not in cmd
+
+
+def test_release_gate_ignores_invalid_release_commit(monkeypatch):
+    commands = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: commands.append((unit, cmd)))
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v0.3.150", "commit": "main; rm -rf /", "published_at": "x"}]},
+        "gate": {"gate_or_install_running": [], "pass_versions": []},
+        "host": {"p100_free_gib": 100},
+    }
+    watchdog.act({"action": "run_release_gate", "version": "0.3.150"}, facts, [], {})
+    cmd = commands[0][1]
+    assert "rm -rf" not in cmd
+    assert "git fetch -q github tag utubot-v0.3.150 && git show utubot-v0.3.150:" in cmd
