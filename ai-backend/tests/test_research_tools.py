@@ -466,6 +466,18 @@ async def test_the_condensed_rows_of_a_span_are_listed_and_purged_with_the_video
     )
 
 
+async def test_a_char_budget_row_with_no_span_does_not_take_the_whole_video_row():
+    cfg, db, _llm, content, _fake = tools()
+    cfg.summary.token_budget = 100
+    db.execute(
+        "INSERT INTO condensed(video_id,budget,unit,text,created_at) VALUES(?,?,?,?,?)",
+        [VID, 400, "tokens", "whole video notes", 1.0],
+    )
+    out = await content.condensed(Transcript(VID, "word " * 2000, "en", "x"), budget_chars=400, span="")
+    assert out != "whole video notes"
+    assert db.one("SELECT COUNT(*) AS n FROM condensed WHERE video_id=? AND unit='tokens'", [VID])["n"] == 1
+
+
 async def test_a_whole_video_row_and_a_char_budget_row_do_not_collide():
     cfg, db, _llm, content, _fake = tools()
     cfg.summary.token_budget = 100

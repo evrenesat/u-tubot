@@ -165,8 +165,8 @@ class ContentService:
             return text
         if s.strategy == "truncate":
             return truncate_smart(text, budget)
-        key = f"{transcript.video_id}@{span}" if span else transcript.video_id
         unit = CHARS if budget_chars else TOKENS
+        key = f"{transcript.video_id}@{span}" if budget_chars else transcript.video_id
         stored_budget = budget_chars or s.token_budget
         if store:
             row = self.db.one(
