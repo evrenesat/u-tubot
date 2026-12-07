@@ -20119,7 +20119,7 @@
     },
     {
       "title": "Film disk cache",
-      "help": "Internal storage buffer\n0 MB used of 6.0 GB",
+      "help": "Downloads the film ahead to a USB stick (or the internal storage) while it plays, so a slow link or a big 4K file plays smoothly.",
       "path": "AI features",
       "dialog": "AI features",
       "steps": [

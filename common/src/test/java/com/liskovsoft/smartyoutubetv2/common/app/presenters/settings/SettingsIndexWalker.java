@@ -9,6 +9,9 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SettingsCardsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
+import com.liskovsoft.smartyoutubetv2.common.R;
+import com.liskovsoft.smartyoutubetv2.common.misc.AiSListManager;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
 import android.content.SharedPreferences;
@@ -53,6 +56,8 @@ final class SettingsIndexWalker {
         Context app = context.getApplicationContext();
         Snapshot snapshot = new Snapshot(app);
         ReflectionHelpers.setStaticField(UtubotSettings.class, "sInstance", null);
+        ReflectionHelpers.setStaticField(UtubotManager.class, "sInstance", null);
+        ReflectionHelpers.setStaticField(AiSListManager.class, "sInstance", null);
 
         for (String name : snapshot.prefs.keySet()) {
             app.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit();
@@ -68,11 +73,15 @@ final class SettingsIndexWalker {
     static final class Snapshot {
         private final Context mApp;
         private final UtubotSettings mSettings;
+        private final UtubotManager mManager;
+        private final AiSListManager mAiSList;
         private final Map<String, Map<String, ?>> prefs = new HashMap<>();
 
         private Snapshot(Context app) {
             mApp = app;
             mSettings = ReflectionHelpers.getStaticField(UtubotSettings.class, "sInstance");
+            mManager = ReflectionHelpers.getStaticField(UtubotManager.class, "sInstance");
+            mAiSList = ReflectionHelpers.getStaticField(AiSListManager.class, "sInstance");
             File[] files = new File(app.getApplicationInfo().dataDir, "shared_prefs").listFiles();
             if (files != null) {
                 for (File file : files) {
@@ -87,6 +96,8 @@ final class SettingsIndexWalker {
 
         void restore() {
             ReflectionHelpers.setStaticField(UtubotSettings.class, "sInstance", mSettings);
+            ReflectionHelpers.setStaticField(UtubotManager.class, "sInstance", mManager);
+            ReflectionHelpers.setStaticField(AiSListManager.class, "sInstance", mAiSList);
             for (Map.Entry<String, Map<String, ?>> file : prefs.entrySet()) {
                 SharedPreferences.Editor editor = mApp.getSharedPreferences(file.getKey(), Context.MODE_PRIVATE).edit().clear();
                 for (Map.Entry<String, ?> entry : file.getValue().entrySet()) {
@@ -189,6 +200,12 @@ final class SettingsIndexWalker {
 
                 String rowTitle = nameOf(option.getTitle().toString());
                 String help = option.getDescription() != null ? option.getDescription().toString() : "";
+                if (rowTitle.startsWith(mContext.getString(R.string.aislist_status).split(":")[0] + ":")) {
+                    rowTitle = mContext.getString(R.string.aislist_status_not_loaded);
+                }
+                if (rowTitle.equals(mContext.getString(R.string.utubot_film_cache)) && !help.isEmpty()) {
+                    help = mContext.getString(R.string.utubot_film_cache_desc);
+                }
                 mEntries.add(new SettingsIndex.Entry(rowTitle, help, path, title, new ArrayList<>(mSteps)));
             }
         }
