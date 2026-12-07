@@ -92,6 +92,10 @@ def clean_text(text: str) -> str:
     return text.strip()
 
 
+TOKENS = "tokens"
+CHARS = "chars"
+
+
 class ContentService:
     def __init__(
         self,
@@ -142,20 +146,35 @@ class ContentService:
             transcript.meta.setdefault(key, value)
         return transcript
 
-    async def condensed(self, transcript: Transcript, priority: int = INTERACTIVE) -> str:
+    async def condensed(
+        self,
+        transcript: Transcript,
+        priority: int = INTERACTIVE,
+        *,
+        budget_chars: int | None = None,
+        span: str = "",
+        store: bool = True,
+    ) -> str:
+        """The transcript's text, condensed to notes when it is over the budget. A `budget_chars` (with the `span`
+        of the text it condenses) keeps its own cache rows, in characters (`unit` `chars`), apart from the whole
+        video's rows, which are in tokens (`unit` `tokens`). `store=False` neither reads nor writes the cache."""
         s = self.cfg.summary
-        budget_chars = s.token_budget * s.chars_per_token
+        budget = budget_chars or s.token_budget * s.chars_per_token
         text = transcript.text
-        if len(text) <= budget_chars:
+        if len(text) <= budget:
             return text
         if s.strategy == "truncate":
-            return truncate_smart(text, budget_chars)
-        row = self.db.one(
-            "SELECT text FROM condensed WHERE video_id=? AND budget=?",
-            [transcript.video_id, s.token_budget],
-        )
-        if row:
-            return row["text"]
+            return truncate_smart(text, budget)
+        unit = CHARS if budget_chars else TOKENS
+        key = f"{transcript.video_id}@{span}" if budget_chars else transcript.video_id
+        stored_budget = budget_chars or s.token_budget
+        if store:
+            row = self.db.one(
+                "SELECT text FROM condensed WHERE video_id=? AND budget=? AND unit=?",
+                [key, stored_budget, unit],
+            )
+            if row:
+                return row["text"]
         chunks = split_chunks(text, s.chunk_tokens * s.chars_per_token)
         focus = self._focus(transcript)
         notes = await asyncio.gather(
@@ -177,12 +196,12 @@ class ContentService:
             )
         )
         merged = truncate_smart(
-            "\n\n".join(n.text + CUT_MARK if n.truncated else n.text for n in notes), budget_chars
+            "\n\n".join(n.text + CUT_MARK if n.truncated else n.text for n in notes), budget
         )
-        if not any(n.truncated for n in notes):
+        if store and not any(n.truncated for n in notes):
             self.db.execute(
-                "INSERT OR REPLACE INTO condensed(video_id,budget,text,created_at) VALUES(?,?,?,?)",
-                [transcript.video_id, s.token_budget, merged, time.time()],
+                "INSERT OR REPLACE INTO condensed(video_id,budget,unit,text,created_at) VALUES(?,?,?,?,?)",
+                [key, stored_budget, unit, merged, time.time()],
             )
         return merged
 
