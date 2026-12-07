@@ -164,7 +164,7 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
                 getResources().getDimensionPixelSize(R.dimen.modern_search_chip_height));
         rowParams.leftMargin = getResources().getDimensionPixelSize(R.dimen.modern_content_left);
         rowParams.topMargin = getResources().getDimensionPixelSize(R.dimen.modern_search_chips_top);
-        frame.addView(mResultsFilterRow, rowParams);
+        root.addView(mResultsFilterRow, rowParams);
 
         mRail = new ModernNavRail(requireContext());
         mRail.setListener(this);
