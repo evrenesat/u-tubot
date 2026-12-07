@@ -1019,7 +1019,7 @@ signing out at *Account* clears it until the next load.
 
 ```sh
 cd /opt/utubot/ai-backend
-uv sync --frozen --extra asr
+uv sync --frozen --extra asr --extra research
 install -d -m 0750 /etc/utubot /var/lib/utubot /var/lib/utubot/app
 cp config.example.toml /etc/utubot/config.toml        # edit; set data_dir = "/var/lib/utubot"
 install -m 0600 /dev/null /etc/utubot/env             # NAME=value lines: provider keys, UTUBOT_HF_TOKEN
@@ -1029,7 +1029,7 @@ UTUBOT_CONFIG=/etc/utubot/config.toml .venv/bin/utubot user add owner --admin
 ```
 
 The unit runs the venv binary (nothing downloads at start), keeps model caches under `/var/lib/utubot/cache`, and needs
-`ffmpeg` in `/usr/bin`. Logs: `journalctl -u utubot`. After updating the checkout run `uv sync --frozen --extra asr` and restart.
+`ffmpeg` in `/usr/bin`. Logs: `journalctl -u utubot`. After updating the checkout run `uv sync --frozen --extra asr --extra research` and restart.
 
 ### Updating and rolling back
 

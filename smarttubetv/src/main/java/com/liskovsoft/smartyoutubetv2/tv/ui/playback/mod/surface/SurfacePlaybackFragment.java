@@ -5,6 +5,7 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -188,6 +189,18 @@ public class SurfacePlaybackFragment extends PlaybackSupportFragment {
         if (backgroundView != null) {
             backgroundView.setBackgroundResource(resId);
             mBackgroundResId = resId;
+        }
+    }
+
+    /**
+     * Same as {@link #setBackgroundResource(int)}, for a drawable built at run time (not cached: the next resource is set again)
+     */
+    protected void setBackgroundDrawable(Drawable background) {
+        View backgroundView = (View) Helpers.getField(this, "mBackgroundView");
+
+        if (backgroundView != null) {
+            backgroundView.setBackground(background);
+            mBackgroundResId = 0;
         }
     }
 

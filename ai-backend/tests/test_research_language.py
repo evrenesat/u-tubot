@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -118,6 +120,20 @@ def test_the_question_detector_only_answers_in_the_listed_languages():
     assert question_language("Oyuncu kim?", ("en", "de")) is None
     assert question_language("Oyuncu kim?", ("en",)) is None
     assert question_language("完全に中国語です", LANGS) == "other"
+
+
+def test_the_app_starts_and_the_question_is_left_to_the_fallback_without_the_research_extra():
+    script = (
+        "import sys\n"
+        "sys.modules['lingua'] = None\n"
+        "sys.modules['trafilatura'] = None\n"
+        "import utubot.app\n"
+        "from utubot.research_lang import question_language\n"
+        "assert question_language('Who directed this film?', ('en', 'de')) is None\n"
+        "assert question_language('Oyuncu kim?', ('en', 'tr')) is None\n"
+    )
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
 
 
 def test_a_short_or_unclear_question_is_not_detected():

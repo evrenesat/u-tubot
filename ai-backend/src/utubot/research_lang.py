@@ -9,11 +9,8 @@ from __future__ import annotations
 import re
 from functools import cache
 
-from lingua import IsoCode639_1
-
 from .research_speech import split_sentences
 
-LIBRARY_CODES = frozenset(name.lower() for name in vars(IsoCode639_1) if name.isupper())
 COMPETITORS = (
     "en",
     "tr",
@@ -150,7 +147,7 @@ def drop_other_sentences(
 
 @cache
 def _detector():
-    from lingua import Language, LanguageDetectorBuilder
+    from lingua import IsoCode639_1, Language, LanguageDetectorBuilder
 
     codes = dict.fromkeys(COMPETITORS)
     languages = [
@@ -170,7 +167,11 @@ def question_language(text: str, languages: tuple[str, ...] | list[str]) -> str 
         return OTHER
     if len(WORD_RE.findall(text.lower())) < QUESTION_MIN_WORDS:
         return None
-    ranked = _detector().compute_language_confidence_values(text)
+    try:
+        detector = _detector()
+    except ImportError:
+        return None
+    ranked = detector.compute_language_confidence_values(text)
     top, second = ranked[0], ranked[1]
     if top.value < QUESTION_MIN_CONFIDENCE or top.value - second.value < QUESTION_MIN_MARGIN:
         return None

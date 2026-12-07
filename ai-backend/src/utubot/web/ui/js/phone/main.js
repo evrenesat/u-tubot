@@ -219,6 +219,8 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     return;
   }
   stopAudio();
+  const previous = parentId && app.current && app.current.id === parentId ? app.current : null;
+  const thread = previous ? { id: previous.id, question: asked(previous.question), line: previous.answer ? previous.answer.spoken || "" : "" } : null;
   if (app.route.view !== "home") {
     app.route = parseRoute("");
     shell.dataset.view = "home";
@@ -237,7 +239,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     renderStage();
     return;
   }
-  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice };
+  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice, thread };
   renderStage();
   watch(accepted.id, true, true);
 }
@@ -300,12 +302,28 @@ async function showDocument(id) {
     if (!app.current || app.current.id !== id) return;
     app.current = { ...view, speak: false };
     renderStage();
+    if (view.parent_id) {
+      const thread = await threadOf(view.parent_id);
+      if (app.current && app.current.id === id && thread) {
+        app.current.thread = thread;
+        renderStage();
+      }
+    }
     if (view.status !== "done" && view.status !== "failed") watch(id, false, false, Math.max(0, ...view.steps.map((s) => s.seq)));
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
     const gone = err instanceof ApiError && err.status === 404;
     Object.assign(app.current, { loading: false, status: "failed", error: gone ? "This research was not found. It may have expired." : "The research could not be loaded." });
     renderStage();
+  }
+}
+
+async function threadOf(parentId) {
+  try {
+    const parent = await api("/v1/me/research/" + encodeURIComponent(parentId));
+    return { id: parent.id, question: asked(parent.question), line: parent.answer ? parent.answer.spoken || "" : "" };
+  } catch {
+    return null;
   }
 }
 
@@ -626,6 +644,8 @@ const TOAST_MS = 2400;
 function scrollToSource(n) {
   const el = document.getElementById(sourceId(n));
   if (!el) return;
+  const box = el.closest("details");
+  if (box) box.open = true;
   el.scrollIntoView({ behavior: "smooth", block: "center" });
   el.classList.add("flash");
   setTimeout(() => el.classList.remove("flash"), FLASH_MS);
@@ -721,7 +741,7 @@ function renderDocument(cur) {
   }
   if (cur.speech_reason) app.speechReason[cur.id] = cur.speech_reason;
   const player = cur.status === "done" && cur.speech && (cur.speech !== "none" || cur.speech_reason) ? renderPlayer(cur) : null;
-  const out = h("article", { class: "doc" }, bar, heroBox, docMeta(cur), player, heldSection(), body, cur.status === "done" ? renderFollowUp(cur) : null);
+  const out = h("article", { class: "doc" }, bar, cur.thread ? renderThread(cur.thread) : null, heroBox, docMeta(cur), player, heldSection(), body, cur.status === "done" ? renderFollowUp(cur) : null);
   if (player) setTimeout(updatePlayers, 0);
   return out;
 }
@@ -760,8 +780,18 @@ function renderSession(session) {
   return h("article", { class: "session" }, bar, heldSection(), body);
 }
 
+function renderThread(thread) {
+  return h(
+    "button",
+    { class: "thread-so-far", type: "button", onclick: () => openDocument(thread.id) },
+    h("span", { class: "muted", text: "Earlier in this thread" }),
+    h("strong", { text: thread.question }),
+    thread.line ? h("span", { class: "muted clamp", text: thread.line }) : null,
+  );
+}
+
 function renderFollowUp(cur) {
-  const field = h("textarea", { class: "field", rows: 1, placeholder: "Ask a follow-up", "aria-label": "Ask a follow-up" });
+  const field = h("textarea", { class: "field", rows: 1, placeholder: "Ask about this", "aria-label": "Ask a follow-up" });
   const send = () => {
     const value = field.value.trim();
     if (value) ask(value, modeToSend(app.toggle, value), false, cur.id);

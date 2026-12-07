@@ -121,9 +121,9 @@ export function renderArticle(markdown, ctx) {
 export function renderSources(links) {
   if (!links.length) return null;
   return h(
-    "section",
+    "details",
     { class: "art-sources" },
-    h("h2", { text: "Sources" }),
+    h("summary", { text: "Sources (" + links.length + ")" }),
     h(
       "ol",
       null,

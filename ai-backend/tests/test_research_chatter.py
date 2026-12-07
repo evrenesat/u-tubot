@@ -103,6 +103,12 @@ def test_the_default_chatter_list_has_the_owner_phrases():
         assert phrase in phrases
 
 
+def test_the_writer_prompt_has_no_watch_next_section_and_answers_only_what_was_asked():
+    assert "watch next" not in WRITE_SYSTEM.lower()
+    assert "Answer only what was asked" in WRITE_SYSTEM
+    assert "no suggestions of what to watch, read or do next" in WRITE_SYSTEM
+
+
 def test_the_writer_prompt_carries_the_background_and_chatter_rules():
     assert SCREEN_BACKGROUND_RULE in WRITE_SYSTEM
     assert CHATTER_RULE in WRITE_SYSTEM

@@ -10,10 +10,17 @@
 - Parity: the phone page is the extension's side of `phone-research` (plan parity matrix, row 429). The `/v1/speech` `language` key is additive; the TV (`UtubotClient`) and phone (`UtubotApi.kt`) read `text` by name and ignore it.
 - Tests: `tests/test_research_language.py` (25): the owner's case with a Turkish transcript and English screen, the repair, mixed reply never published, the voice choice, a Turkish question, the decision order, the detector. Full backend suite 3236 passed, node 160 passed, ruff clean.
 
+## 2026-12-06 (UTB-1043: the player's controls scrim is dark and band-free, darker under HDR and Dolby Vision)
+
+- Cause (owner's TCL, 4K Dolby Vision episode, Android 14): the bottom gradient of the controls was a 3-stop `GradientDrawable` (transparent, 44% at 33%, opaque grey `#131313` at the bottom). Its steps show as bands, and the TV's HDR blending lifts the dark end to light grey. The buttons were fine.
+- Now: `ModernPlayerScrim` draws the same layout (base dim `modern_player_scrim_base`, gradient from 243 dp) as 17 dithered stops along a smoothstep ramp. HDR, HLG and Dolby Vision (ColorInfo transfer, MIME type, codecs) use a more opaque middle (`#B3`) that ends in black. SDR keeps the middle at `#70` and the scheme's dark end; OLED ends in black as before. The scheme's gradient colors are theme color attributes now (`modernPlayerScrimControls` is a color). `modern_player_scrim_controls*.xml` are removed.
+- Survey (library first, from the platform APIs in this tree, not a web check): `GradientDrawable` in XML has no dithering and few stops, so the scrim uses `LinearGradient` (many stops) and `Paint.setDither(true)`; the ease is computed here. No Media3 guidance on UI over HDR was checked; the darker opaque layer is the owner's requested fix, confirmed on the TCL only after release.
+- Tests: `ModernPlayerScrimTest` (7): the ease, rendered 1920x1080 columns without a step above 2 levels and monotonic, the HDR gradient darker than SDR at the bottom and over a mid-grey frame, HDR detection by transfer, MIME and codec.
+- Not confirmed: the real DV look on the TCL. The coordinator checks it after release.
 ## 2026-12-06 (UTB-1024: wake captures with speech are always sent; PR 585 review)
 
 - Cause of the stray "The recording hit its limit. Tap to send.": a wake capture that reached its cap was kept as a `Draft` the page showed until a tap, even when the user never meant to record. Across a restart the same capture could reappear.
-- Owner rule (replaces the draft design of 2026-12-03 in this log): there is no draft. A wake or barge-in capture ends on the normal end of speech, or is sent automatically at the cap when speech is still going. A capture with less voiced time than `WAKE_SPEECH_MIN_MS` (1.5 s over the noise floor) is discarded silently, with the log `capture discarded: no speech, trigger=<wake|barge-in>, voicedMs=<n>`: no upload, no message. A tap capture is sent at its end or at the cap, as before.
+- Owner rule (replaces the draft design of 2026-12-03 in this log): there is no draft. A wake or barge-in capture ends on the normal end of speech, or is sent automatically at the cap when speech is still going. A capture with less voiced time than `WAKE_SPEECH_MIN_MS` (350 ms over the noise floor, about the shortest real word such as "stop") is discarded silently; longer captures are sent and the server drops noise ("I didn't hear words"), with the log `capture discarded: no speech, trigger=<wake|barge-in>, voicedMs=<n>`: no upload, no message. A tap capture is sent at its end or at the cap, as before.
 - Removed: `VoiceState.Draft`, the page's `draft` view and its CSS, the `keepDraft` path. A failed upload (`ApiException`) rests the loop with an error; HTTP 413 shows "That recording was too long; please ask a shorter question".
 - Barge-in threshold: the wake detector uses `BARGE_IN_THRESHOLD` (0.85) for as long as the app's audio plays (`playbackStarted` to `playbackEnded`), in every state, not only Speaking.
 - No capture state survives a restart: the loop is a new object, and the draft that could be kept is gone.
@@ -80,6 +87,12 @@
 - Code: `UtubotScreenState.subtitlesNear` (pure rule), `UtubotFilmCaptions.subtitleLines`, `UtubotScreenShare.refreshPlayback`. Contract: "Film subtitle lines".
 - Tests: `UtubotScreenStateTest` (window, order, cap, trimming, omitted case; 24 pass), `UtubotFilmCaptionsTest` (8 pass). Gradle `:common:testStutubotDebugUnitTest` filtered to these classes.
 - Parity: n/a (the extension plays no films).
+## 2026-12-06 (UTB-1017: TV film stall a few seconds into playback, subtitle re-prepare)
+
+- Cause (TV log): the late subtitle checks (5 s, 20 s) re-run the film subtitle default. Each re-attaches the same subtitle and calls `prepare` at the playing position, which flushes the decoder and audio and drops the buffer (BUFFERING at 2058 ms, `onPositionReset`).
+- Fix: `ExoPlayerController.setFilmSubtitle` skips the re-prepare when the same subtitle file and track are already attached and selected (`isFilmSubtitleAttached`). A change of file, track, or off still re-prepares.
+- Tests: `FilmSubtitleReattachTest` (6), `ExoPlayerControllerCaptionsTest` (4) pass.
+- Open: `UtubotFilmStart` instrumentation and the server-side hypotheses (a), (b), (c), (e) are not done; they need a device log from the next build.
 
 ## 2026-12-06 (UTB-1007 checkpoint 5: watch progress removal identity and clock correction)
 
