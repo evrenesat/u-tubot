@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""Preview build of a branch: the fast fix cycle that does not wait for a GitHub release.
+
+    scripts/utubot-preview <branch>                 build, impacted tests, happy path (x86), install (arm64) on the devices
+    scripts/utubot-preview <branch> --no-install    stop after the suite
+    scripts/utubot-preview <branch> --skip-happy    no happy-path run; nothing is installed then
+    scripts/utubot-preview --impact <branch>        print which Android test classes the diff touches and exit (no build)
+
+The branch is checked out at its head in a detached worktree next to the siblings (SharedModules, MediaServiceCore), built as debug
+APKs named `<series>.<patch>-pr<N>` (N: the branch's pull request), so the version never goes below the release or the installed build.
+Full suites run only at merge (CI); a preview runs the test classes its diff touches, and the full module when a change has no test of its
+own. Every run appends one line of stage timings to the timings log so the owner can compare cycles.
+
+Environment: JAVA_HOME (default /opt/jdk-25), ANDROID_HOME (default /opt/android-sdk), UTUBOT_PREVIEW_HOME (default temp/preview,
+gitignored: worktrees, apks, timings.jsonl), UTUBOT_PREVIEW_LOG (the timings file). The devices are the gitignored `adb-devices` list (one host:port per line), as for dev_install.py.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+REPO = SCRIPTS.parent
+sys.path.insert(0, str(SCRIPTS))
+import dev_install  # noqa: E402  (device list and adb install, shared with the owner's tool)
+
+APP_ID = "dev.utubot.tv"
+MODULES = ("common", "smarttubetv")
+SERIES_FILE = REPO / "utubot.version"
+INIT_SCRIPT = SCRIPTS / "utubot_preview_init.gradle"
+LOCK = "/tmp/utubot-android.lock"
+TEST_DIRS = re.compile(r"^(common|smarttubetv)/src/(test[^/]*)/")
+MAIN_DIRS = re.compile(r"^(common|smarttubetv)/src/[^/]+/")
+SOURCE = re.compile(r"\.(java|kt)$")
+GLOBAL_INPUTS = re.compile(
+    r"^(build\.gradle|settings\.gradle|gradle\.properties|gradlew|gradlew\.bat|gradle/|utubot\.version$|"
+    r"scripts/utubot_preview_init\.gradle$|common/build\.gradle$|smarttubetv/build\.gradle$|"
+    r"exoplayer-amzn-2\.10\.6/|chatkit/|leanback-1\.0\.0/|fragment-1\.1\.0/|filepicker-lib/|doubletapplayerview/|"
+    r"slidableactivity/|leanbackassistant/)"
+)
+TEST_TASK = {"common": ":common:testStutubotDebugUnitTest", "smarttubetv": ":smarttubetv:testStutubotDebugUnitTest"}
+RESULTS_DIR = {m: REPO / m / "build" / "test-results" / "testStutubotDebugUnitTest" for m in MODULES}
+
+
+@dataclass
+class Impact:
+    """What a diff needs from the Android unit tests: per module, the test class names, or ALL for the full module."""
+
+    ALL = "ALL"
+    modules: dict[str, object] = field(default_factory=dict)
+    reasons: list[str] = field(default_factory=list)
+
+    def empty(self) -> bool:
+        return not self.modules
+
+    def gradle_args(self) -> list[str]:
+        args: list[str] = []
+        for module in MODULES:
+            if module not in self.modules:
+                continue
+            args.append(TEST_TASK[module])
+            classes = self.modules[module]
+            if classes != self.ALL:
+                for name in sorted(classes):
+                    args += ["--tests", f"*.{name}"]
+        return args
+
+
+def test_class_names(files: list[str]) -> dict[str, set[str]]:
+    """Simple names of the test sources of each module, from the list of repository paths under src/test*."""
+    names: dict[str, set[str]] = {m: set() for m in MODULES}
+    for path in files:
+        match = TEST_DIRS.match(path)
+        if match and SOURCE.search(path):
+            names[match.group(1)].add(Path(path).stem)
+    return names
+
+
+def referencing_tests(sha: str, name: str) -> dict[str, set[str]]:
+    """The test classes of each module whose source names the class `name` (a word match, from git grep at `sha`)."""
+    out = subprocess.run(
+        ["git", "grep", "-l", "-w", name, sha, "--", "common/src/test*", "smarttubetv/src/test*"],
+        capture_output=True, text=True, timeout=120, cwd=REPO,
+    ).stdout
+    found: dict[str, set[str]] = {m: set() for m in MODULES}
+    for line in out.splitlines():
+        path = line.split(":", 1)[1] if ":" in line else line
+        match = TEST_DIRS.match(path)
+        if match and SOURCE.search(path) and Path(path).stem.endswith(("Test", "Tests")):
+            found[match.group(1)].add(Path(path).stem)
+    return found
+
+
+def impact(changed: list[str], tests: dict[str, set[str]], referencing=None) -> Impact:
+    """The test classes a diff touches. A changed test class runs itself; a changed main source runs the test classes that name it
+    (`referencing(name)`), else its own `<Name>Test`, else the whole module. A build input, a resource or a changed test helper selects
+    the whole module; a change in common also selects the whole smarttubetv suite (it runs on common's code)."""
+    result = Impact()
+    full: set[str] = set()
+    common_source = False
+    picked: dict[str, set[str]] = {m: set() for m in MODULES}
+    for path in changed:
+        if GLOBAL_INPUTS.match(path):
+            full |= set(MODULES)
+            result.reasons.append(f"{path}: build input, all modules")
+            continue
+        test = TEST_DIRS.match(path)
+        main = MAIN_DIRS.match(path)
+        if not test and not main:
+            continue
+        module = (test or main).group(1)
+        if test:
+            stem = Path(path).stem
+            if not SOURCE.search(path) or not stem.endswith(("Test", "Tests")):
+                full.add(module)
+                result.reasons.append(f"{path}: test support file, {module} in full")
+            else:
+                picked[module].add(stem)
+            continue
+        if not SOURCE.search(path):
+            full.add(module)
+            result.reasons.append(f"{path}: resource, {module} in full")
+            continue
+        if module == "common":
+            common_source = True
+        name = Path(path).stem
+        named = referencing(name) if referencing else {m: set() for m in MODULES}
+        if any(named.values()):
+            for m in MODULES:
+                picked[m] |= named[m]
+            result.reasons.append(f"{path}: {sum(len(v) for v in named.values())} test classes name {name}")
+        elif name + "Test" in tests[module]:
+            picked[module].add(name + "Test")
+        else:
+            full.add(module)
+            result.reasons.append(f"{path}: no test names {name}, {module} in full")
+    if common_source:
+        full.add("smarttubetv")
+        result.reasons.append("common source changed: smarttubetv in full")
+    for module in MODULES:
+        if module in full:
+            result.modules[module] = Impact.ALL
+        elif picked[module]:
+            result.modules[module] = picked[module]
+    return result
+
+
+def duplicate_test_names(tests: dict[str, set[str]]) -> list[str]:
+    seen: dict[str, int] = {}
+    for names in tests.values():
+        for name in names:
+            seen[name] = seen.get(name, 0) + 1
+    return sorted(name for name, count in seen.items() if count > 1)
+
+
+def slowest_tests(results_dirs: list[Path], top: int = 20) -> list[tuple[float, str]]:
+    """The slowest test cases in the Gradle JUnit XML reports of the given directories."""
+    cases: list[tuple[float, str]] = []
+    for directory in results_dirs:
+        for xml in directory.glob("*.xml"):
+            try:
+                root = ET.parse(xml).getroot()
+            except ET.ParseError:
+                continue
+            for case in root.iter("testcase"):
+                cases.append((float(case.get("time") or 0), f"{case.get('classname')}.{case.get('name')}"))
+    cases.sort(reverse=True)
+    return cases[:top]
+
+
+def run(argv: list[str], cwd: Path | None = None, env: dict[str, str] | None = None, timeout: int | None = None) -> int:
+    print("$ " + " ".join(argv), flush=True)
+    try:
+        return subprocess.run(argv, cwd=cwd, env=env, timeout=timeout).returncode
+    except subprocess.TimeoutExpired:
+        print(f"timed out after {timeout}s: {argv[0]}", file=sys.stderr)
+        return 124
+
+
+def git(*args: str, cwd: Path = REPO) -> str:
+    out = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=120)
+    if out.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)}: {out.stderr.strip()}")
+    return out.stdout.strip()
+
+
+def series() -> str:
+    return SERIES_FILE.read_text().strip()
+
+
+def release_patch(series_name: str) -> int:
+    """The highest patch of a release tag in the series (0 when there is none)."""
+    tags = git("tag", "-l", f"utubot-v{series_name}.*").split()
+    patches = [int(m.group(1)) for t in tags if (m := re.fullmatch(rf"utubot-v{re.escape(series_name)}\.(\d+)", t))]
+    return max(patches, default=0)
+
+
+def installed_patch(series_name: str, adb: str, devices: list[str]) -> int:
+    """The highest patch of the app installed on a reachable device in the series (0 when none)."""
+    best = 0
+    for device in devices:
+        out = subprocess.run(
+            [adb, "-s", device, "shell", "dumpsys", "package", APP_ID],
+            capture_output=True, text=True, timeout=30,
+        ).stdout
+        m = re.search(r"versionName=(\d+)\.(\d+)\.(\d+)", out)
+        if m and f"{m.group(1)}.{m.group(2)}" == series_name:
+            best = max(best, int(m.group(3)))
+    return best
+
+
+def pull_request_number(branch: str) -> str | None:
+    out = subprocess.run(
+        ["gh", "pr", "list", "--head", branch, "--state", "all", "--json", "number", "--jq", ".[0].number"],
+        capture_output=True, text=True, timeout=60, cwd=REPO,
+    )
+    value = out.stdout.strip()
+    return value if out.returncode == 0 and value.isdigit() else None
+
+
+def slug(branch: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-")
+
+
+def checkout(branch: str, worktree: Path) -> str:
+    try:
+        git("fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+        sha = git("rev-parse", f"origin/{branch}^{{commit}}")
+    except RuntimeError:
+        sha = git("rev-parse", f"{branch}^{{commit}}")
+    if worktree.exists():
+        subprocess.run(["git", "worktree", "remove", "--force", str(worktree)], cwd=REPO, capture_output=True)
+        shutil.rmtree(worktree, ignore_errors=True)
+    git("worktree", "prune")
+    git("worktree", "add", "-q", "--detach", str(worktree), sha)
+    return sha
+
+
+def changed_files(base: str, sha: str) -> list[str]:
+    merge_base = git("merge-base", base, sha)
+    return [f for f in git("diff", "--name-only", f"{merge_base}...{sha}").splitlines() if f]
+
+
+def gradle_cmd(worktree: Path, tasks: list[str]) -> list[str]:
+    return [
+        str(worktree / "gradlew"), "--console=plain", "--configuration-cache", "-Dorg.gradle.caching=true",
+        "--init-script", str(worktree / "scripts" / "utubot_preview_init.gradle"), *tasks,
+    ]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Preview build of a branch: APKs, impacted tests, happy path, install")
+    parser.add_argument("branch")
+    parser.add_argument("--base", default="origin/main", help="the branch the diff is taken against (default origin/main)")
+    parser.add_argument("--impact", action="store_true", help="print the impacted test classes and exit")
+    parser.add_argument("--no-install", action="store_true", help="stop after the happy path, install nothing")
+    parser.add_argument("--skip-happy", action="store_true", help="no happy-path run; the install is then refused")
+    parser.add_argument("--devices", default=str(REPO / "adb-devices"), help="device list (default adb-devices)")
+    parser.add_argument("--adb", default="adb")
+    args = parser.parse_args(argv)
+
+    stages: dict[str, float] = {}
+    started = time.time()
+    clock = time.time()
+
+    def mark(name: str) -> None:
+        nonlocal clock
+        stages[name] = round(time.time() - clock, 1)
+        clock = time.time()
+
+    home = Path(os.environ.get("UTUBOT_PREVIEW_HOME", REPO / "temp" / "preview"))
+    worktrees = home / "worktrees"
+    out_root = home / "apks"
+    timings = Path(os.environ.get("UTUBOT_PREVIEW_LOG", home / "timings.jsonl"))
+    java_home = os.environ.get("JAVA_HOME", "/opt/jdk-25")
+    android_home = os.environ.get("ANDROID_HOME", "/opt/android-sdk")
+
+    worktree = worktrees / f"preview-{slug(args.branch)}"
+    if args.impact:
+        sha = git("rev-parse", f"{args.branch}^{{commit}}")
+        plan = impact(changed_files(args.base, sha), test_class_names(git("ls-files").splitlines()),
+                      lambda name: referencing_tests(sha, name))
+        for reason in plan.reasons:
+            print(f"  {reason}")
+        for module, classes in plan.modules.items():
+            print(f"tests {module}: {'full' if classes == Impact.ALL else ', '.join(sorted(classes))}")
+        return 0
+    try:
+        sha = checkout(args.branch, worktree)
+        mark("checkout")
+        files = changed_files(args.base, sha)
+        tests = test_class_names(git("ls-files", cwd=worktree).splitlines())
+        plan = impact(files, tests, lambda name: referencing_tests(sha, name))
+        print(f"branch {args.branch} at {sha[:10]}, {len(files)} changed files")
+        for reason in plan.reasons:
+            print(f"  {reason}")
+        if plan.empty():
+            print("tests: no Android test is impacted")
+        else:
+            for module, classes in plan.modules.items():
+                shown = "full" if classes == Impact.ALL else ", ".join(sorted(classes))
+                print(f"tests {module}: {shown}")
+
+        pr = pull_request_number(args.branch)
+        suffix = f"pr{pr}" if pr else f"sha{sha[:8]}"
+        devices = dev_install.parse_devices(Path(args.devices).read_text()) if Path(args.devices).is_file() else []
+        base_patch = max(release_patch(series()), installed_patch(series(), args.adb, devices) if devices else 0)
+        version = f"{series()}.{base_patch + 1}-{suffix}"
+        print(f"version {version}")
+        mark("plan")
+
+        tasks = [":smarttubetv:assembleStutubotDebug"]
+        if not plan.empty():
+            tasks += plan.gradle_args()
+        env = dict(os.environ, JAVA_HOME=java_home, ANDROID_HOME=android_home, UTUBOT_VERSION_NAME=version)
+        rc = run(["flock", LOCK, *gradle_cmd(worktree, tasks)], cwd=worktree, env=env)
+        mark("build_and_tests")
+        results = {"build_and_tests": "pass" if rc == 0 else "fail"}
+        apks = sorted((worktree / "smarttubetv/build/outputs/apk/stutubot/debug").glob(f"u-tubot_{version}_*.apk"))
+        if rc != 0:
+            print("build or tests failed", file=sys.stderr)
+            return _finish(timings, args, sha, version, stages, started, results, plan, 1)
+        out = out_root / version
+        out.mkdir(parents=True, exist_ok=True)
+        kept = [Path(shutil.copy2(apk, out / apk.name)) for apk in apks]
+        slow = slowest_tests([RESULTS_DIR[m] for m in plan.modules if RESULTS_DIR[m].is_dir()]) if not plan.empty() else []
+        if slow:
+            print("slowest impacted tests:")
+            for seconds, name in slow:
+                print(f"  {seconds:8.2f}s {name}")
+        dupes = duplicate_test_names(tests)
+        if dupes:
+            print("duplicate test class names: " + ", ".join(dupes))
+
+        x86 = next((a for a in kept if a.name.endswith("_x86.apk")), None)
+        arm = next((a for a in kept if a.name.endswith("_arm64-v8a.apk")), None)
+        if x86 is None or arm is None:
+            print("missing x86 or arm64 APK", file=sys.stderr)
+            return _finish(timings, args, sha, version, stages, started, results, plan, 1)
+
+        if args.skip_happy:
+            results["happy_path"] = "skipped"
+        else:
+            rc = run([str(worktree / "scripts/happy_path.sh"), str(x86)], cwd=worktree)
+            mark("happy_path")
+            results["happy_path"] = "pass" if rc == 0 else "fail"
+            if rc != 0:
+                print("happy path failed, nothing installed", file=sys.stderr)
+                return _finish(timings, args, sha, version, stages, started, results, plan, 1)
+        if args.no_install:
+            return _finish(timings, args, sha, version, stages, started, results, plan, 0)
+        if args.skip_happy:
+            print("install refused: the happy path did not run (drop --skip-happy)", file=sys.stderr)
+            return _finish(timings, args, sha, version, stages, started, results, plan, 1)
+
+        installed: list[str] = []
+        ok = True
+        for device in devices:
+            if dev_install.install_on_device(args.adb, device, arm):
+                installed.append(device)
+            else:
+                ok = False
+        mark("install")
+        results["install"] = "pass" if ok and installed else "fail"
+        return _finish(timings, args, sha, version, stages, started, results, plan, 0 if ok else 1, installed)
+    finally:
+        subprocess.run(["git", "worktree", "remove", "--force", str(worktree)], cwd=REPO, capture_output=True)
+
+
+def _finish(
+    timings: Path, args: argparse.Namespace, sha: str, version: str, stages: dict[str, float], started: float,
+    results: dict[str, str], plan: Impact, rc: int, installed: list[str] | None = None,
+) -> int:
+    total = round(time.time() - started, 1)
+    record = {
+        "branch": args.branch, "sha": sha, "version": version, "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "total_s": total, "stages_s": stages, "results": results, "tests": {
+            m: ("full" if c == Impact.ALL else sorted(c)) for m, c in plan.modules.items()
+        },
+        "installed": installed or [],
+    }
+    timings.parent.mkdir(parents=True, exist_ok=True)
+    with timings.open("a") as log:
+        log.write(json.dumps(record) + "\n")
+    print(f"total {total}s, stages {stages}, results {results}")
+    print(f"timings: {timings}")
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
