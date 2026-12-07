@@ -722,6 +722,12 @@ class ResearchConfig(BaseModel):
     # transcript lines this far either side of the position go into the context
     transcript_window_s: int = Field(90, ge=1)
     transcript_max_chars: int = Field(3000, ge=100)
+    # research tools (the agent's captions, search, page and screen reads): the most one tool result carries to the
+    # model, in characters; captions over `tool_captions_max_chars` are condensed to notes with [mm:ss] first
+    tool_result_max_chars: int = Field(4000, ge=200)
+    tool_captions_max_chars: int = Field(24000, ge=200)
+    # a page the model asks for with a query string longer than this is refused (no text leaves in a URL)
+    tool_url_query_max_chars: int = Field(200, ge=0)
     # the picture of a question is a strip of frames at these offsets (seconds) from the paused position; 0 is the moment
     vision_offsets_s: list[float] = Field(
         default_factory=lambda: [-3.0, -1.5, 0.0, 1.0], max_length=8

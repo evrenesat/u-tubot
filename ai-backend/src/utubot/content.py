@@ -142,17 +142,28 @@ class ContentService:
             transcript.meta.setdefault(key, value)
         return transcript
 
-    async def condensed(self, transcript: Transcript, priority: int = INTERACTIVE) -> str:
+    async def condensed(
+        self,
+        transcript: Transcript,
+        priority: int = INTERACTIVE,
+        *,
+        budget_chars: int | None = None,
+        span: str = "",
+    ) -> str:
+        """The transcript's text, condensed to notes when it is over the budget. A `budget_chars` (with the
+        `span` of the text it condenses) keeps its own cache rows, apart from the whole video's."""
         s = self.cfg.summary
-        budget_chars = s.token_budget * s.chars_per_token
+        budget = budget_chars or s.token_budget * s.chars_per_token
         text = transcript.text
-        if len(text) <= budget_chars:
+        if len(text) <= budget:
             return text
         if s.strategy == "truncate":
-            return truncate_smart(text, budget_chars)
+            return truncate_smart(text, budget)
+        key = f"{transcript.video_id}@{span}" if span else transcript.video_id
+        stored_budget = budget_chars or s.token_budget
         row = self.db.one(
             "SELECT text FROM condensed WHERE video_id=? AND budget=?",
-            [transcript.video_id, s.token_budget],
+            [key, stored_budget],
         )
         if row:
             return row["text"]
@@ -177,12 +188,12 @@ class ContentService:
             )
         )
         merged = truncate_smart(
-            "\n\n".join(n.text + CUT_MARK if n.truncated else n.text for n in notes), budget_chars
+            "\n\n".join(n.text + CUT_MARK if n.truncated else n.text for n in notes), budget
         )
         if not any(n.truncated for n in notes):
             self.db.execute(
                 "INSERT OR REPLACE INTO condensed(video_id,budget,text,created_at) VALUES(?,?,?,?)",
-                [transcript.video_id, s.token_budget, merged, time.time()],
+                [key, stored_budget, merged, time.time()],
             )
         return merged
 
