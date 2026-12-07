@@ -6,6 +6,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettingsPresenter;
 import android.content.Context;
 import com.liskovsoft.sharedutils.helpers.Helpers;
+import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.AboutSettingsPresenter;
@@ -32,6 +33,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class AppDataSourceManager {
+    private static final String TAG = AppDataSourceManager.class.getSimpleName();
     private static AppDataSourceManager sInstance;
     private static volatile SettingsIndex sSettingsIndex;
     private static boolean sSettingsIndexStarted;
@@ -108,7 +110,13 @@ public class AppDataSourceManager {
 
         sSettingsIndexStarted = true;
         Context appContext = context.getApplicationContext();
-        new Thread(() -> sSettingsIndex = SettingsIndexBuilder.build(appContext), "utubot-settings-index").start();
+        new Thread(() -> {
+            try {
+                sSettingsIndex = SettingsIndexBuilder.build(appContext);
+            } catch (Throwable e) {
+                Log.e(TAG, "Settings index failed: %s", e.getMessage());
+            }
+        }, "utubot-settings-index").start();
     }
 
     public VideoPreset[] getVideoPresets() {

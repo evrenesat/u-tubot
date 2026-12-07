@@ -77,8 +77,6 @@ public class MainApplication extends MultiDexApplication implements Configuratio
     public void onCreate() {
         super.onCreate();
 
-        AppDataSourceManager.startSettingsIndex(this);
-
         // ByeByeDPI fix
         // https://android-review.googlesource.com/c/platform/external/conscrypt/+/89408/
         // NOTE: Android 10+ (API 29+) uses system Conscrypt TLS; custom Security providers are unnecessary
@@ -111,6 +109,9 @@ public class MainApplication extends MultiDexApplication implements Configuratio
 
         // The channels can be updated with nothing else of the app running
         HomeScreenPlaylistsData.registerChannelsSource(this);
+
+        // Last: the walk reads the settings, so it starts after the Conscrypt provider and the setup above
+        AppDataSourceManager.startSettingsIndex(this);
     }
 
     /**
