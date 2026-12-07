@@ -150,6 +150,23 @@ h1, h2, h3, h4, p { margin: 0; }
 .idle-view h1 { font-size: 22px; line-height: 1.2; }
 .idle-view p { max-width: 30ch; }
 
+.taste-view { display: flex; flex-direction: column; gap: 12px; padding: 12px 0 24px; }
+.taste-view .page-title { font-size: 22px; margin: 0; }
+.taste-card { display: grid; gap: 10px; padding: 14px; border-radius: 16px; background: var(--surface, rgba(127,127,127,0.08)); }
+.taste-card h2 { font-size: 16px; margin: 0; }
+.taste-card h3 { font-size: 14px; margin: 4px 0 0; }
+.taste-card p { margin: 0; }
+.taste-card .stat { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px dashed var(--border); }
+.taste-card .stat strong { text-align: right; overflow-wrap: anywhere; }
+.taste-card textarea { width: 100%; box-sizing: border-box; min-height: 44px; border-radius: 12px; border: 1px solid var(--border); padding: 10px 12px; font: inherit; background: transparent; color: inherit; }
+.taste-card .stack { display: grid; gap: 8px; }
+.taste-card .btn.sec { background: transparent; color: inherit; border: 1px solid var(--border); justify-self: start; }
+.taste-card .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; cursor: pointer; }
+.taste-card .switch-text { display: grid; gap: 2px; }
+.taste-card .switch-text small { font-size: 12px; }
+.taste-flash { color: var(--accent); }
+.taste-view .bad { color: var(--bad, #c0392b); }
+
 .history { width: 100%; text-align: left; margin-top: 22px; }
 .history ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .hist { width: 100%; display: flex; gap: 12px; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 10px; cursor: pointer; transition: transform 0.15s var(--ease), border-color 0.15s; }

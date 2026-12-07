@@ -236,6 +236,7 @@ export const THEME_COLOR = { dark: "#090b10", light: "#f4f6fb" };
 // `#/r/<id>` is a research document, `#/s/<id>` a session (the thread of one video); anything else is home.
 export function parseRoute(hash) {
   if (/^#\/w\/?$/.test(String(hash || ""))) return { view: "watch", id: null };
+  if (/^#\/t\/?$/.test(String(hash || ""))) return { view: "taste", id: null };
   const m = /^#\/([rs])\/(\d{1,12})\/?$/.exec(String(hash || ""));
   if (!m) return { view: "home", id: null };
   return { view: m[1] === "r" ? "doc" : "session", id: m[2] };

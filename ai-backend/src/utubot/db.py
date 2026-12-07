@@ -384,7 +384,16 @@ CREATE TABLE IF NOT EXISTS taste_prefs(user TEXT PRIMARY KEY, enabled INTEGER NO
 CREATE TABLE IF NOT EXISTS taste_title_meta(
   title_id TEXT PRIMARY KEY, genres TEXT NOT NULL DEFAULT '[]', year INTEGER, runtime_min INTEGER,
   updated_ms INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS taste_meta_state(
+  title_id TEXT PRIMARY KEY, fetched_ms INTEGER NOT NULL DEFAULT 0, ok_ms INTEGER,
+  attempts INTEGER NOT NULL DEFAULT 0, next_ms INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '');
 """
+
+TASTE_META_COLUMNS = {
+    "languages": "TEXT NOT NULL DEFAULT '[]'",
+    "cast_names": "TEXT NOT NULL DEFAULT '[]'",
+    "type": "TEXT NOT NULL DEFAULT 'movie'",
+}
 
 JOB_COLUMNS = {
     "kind": "TEXT NOT NULL DEFAULT 'captions'",
@@ -514,6 +523,7 @@ class Database:
         self._add_missing_columns("transcript_requests", TRANSCRIPT_REQUEST_COLUMNS)
         self._add_missing_columns("transcript_parts", PART_COLUMNS)
         self._add_missing_columns("film_prefs", FILM_PREFS_COLUMNS)
+        self._add_missing_columns("taste_title_meta", TASTE_META_COLUMNS)
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
         self._add_missing_columns("personas", PERSONA_COLUMNS)
         self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)

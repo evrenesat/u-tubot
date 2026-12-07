@@ -695,6 +695,11 @@ class TasteConfig(BaseModel):
     share_min: int = Field(default=2, ge=1)
     # A series or film stopped between this share of its length and the watched share, and not resumed, is abandoned.
     abandon_min_frac: float = Field(default=0.05, ge=0.0, lt=1.0)
+    # The title facts (genres, languages, cast) are fetched in the background: at most `meta_per_run` titles per pass,
+    # a failed fetch waits `meta_retry_s`, doubling up to `meta_retry_max_s`.
+    meta_per_run: int = Field(default=20, ge=1)
+    meta_retry_s: float = Field(default=3600.0, gt=0.0)
+    meta_retry_max_s: float = Field(default=7 * 24 * 3600.0, gt=0.0)
     max_exclude: int = Field(default=500, ge=1)
     max_key_chars: int = Field(default=200, ge=1)
     # The viewer's clock offset from UTC in minutes, for the time of day ("usually in the evening").

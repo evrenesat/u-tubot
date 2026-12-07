@@ -143,6 +143,7 @@ from .status import StatusService, UpdatesStatus
 from .stremio_library import FilmsLibrary
 from .stremio_routes import install_stremio_routes
 from .studioroutes import install_studio_routes
+from .taste_meta import TasteMeta
 from .taste_profile import TasteService
 from .taste_routes import install_taste_routes
 from .transcribe import TranscribeRefused, Transcription
@@ -514,6 +515,7 @@ def create_app(
         frame_prune = asyncio.create_task(svc.research.prune_frames_loop())
         voice_prune = asyncio.create_task(svc.voice.prune_loop())
         library_task = asyncio.create_task(FilmsLibrary(svc).run())
+        svc.taste.bind(asyncio.get_running_loop())
         if cfg.models.refresh_interval_s > 0:
             create_periodic_catalog_refresh(svc, cfg.models.refresh_interval_s)
         yield
@@ -530,6 +532,7 @@ def create_app(
         await svc.cuts.stop()
         await svc.jobs.stop()
         await svc.assessor.drain()
+        await svc.taste.drain()
         await svc.speech.aclose()
         await svc.llm.aclose()
         svc.db.close()
@@ -2180,7 +2183,14 @@ def create_app(
         svc.screen_frames,
         svc.transcripts,
     )
-    svc.research.taste = svc.taste = TasteService(cfg, svc.db, svc.llm)
+    svc.research.taste = svc.taste = TasteService(
+        cfg,
+        svc.db,
+        svc.llm,
+        meta=TasteMeta(
+            svc.db, cfg.films, cfg.taste, svc.film_episodes.transport, svc.film_episodes.resolver
+        ),
+    )
     svc.watchalong = WatchAlongService(
         cfg,
         svc.db,

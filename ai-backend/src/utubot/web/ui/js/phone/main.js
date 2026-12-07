@@ -10,6 +10,7 @@ import { linksOf, renderBlocks } from "./blocks.js";
 import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
+import { renderTasteView } from "./taste.js";
 import { WATCH_HASH } from "./watchlogic.js";
 import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
 import { heldCards } from "./held.js";
@@ -815,6 +816,12 @@ function renderFollowUp(cur) {
   return h("section", { class: "followup" }, h("h2", { text: "Ask a follow-up" }), h("div", { class: "compose" }, field, mic ? mic.mic : null, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
 }
 
+const tasteRoot = h("div", { class: "taste-view" });
+
+async function renderTaste() {
+  await renderTasteView(tasteRoot, { onExpired: () => app.route.view === "taste" && renderStage() });
+}
+
 function renderStage() {
   drawStage();
   refreshVoice();
@@ -828,6 +835,11 @@ function drawStage() {
   }
   if (app.route.view === "session" && !app.signedOut) {
     mount(stage, renderSession(app.session));
+    return;
+  }
+  if (app.route.view === "taste" && !app.signedOut) {
+    mount(stage, tasteRoot);
+    renderTaste();
     return;
   }
   if (app.route.view === "doc" && app.current && !app.signedOut) {

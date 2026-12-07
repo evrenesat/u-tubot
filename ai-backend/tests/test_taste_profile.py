@@ -33,6 +33,7 @@ MOVIE_C = "tt1000003"
 SHOW_A = "tt2000001"
 SHOW_B = "tt2000002"
 STREMIO_ONLY = "tt3000001"
+STREMIO_STATED = "tt3000002"
 
 
 def progress(
@@ -144,6 +145,13 @@ def fixture_inputs() -> Inputs:
         )
     states = [
         {
+            "title_id": STREMIO_STATED,
+            "video_id": "",
+            "state": LIKED,
+            "value": 0,
+            "changed_ms": NOW - 2 * DAY_MS,
+        },
+        {
             "title_id": MOVIE_A,
             "video_id": "",
             "state": LIKED,
@@ -156,13 +164,6 @@ def fixture_inputs() -> Inputs:
             "state": LIKED,
             "value": 1,
             "changed_ms": NOW - 4 * DAY_MS,
-        },
-        {
-            "title_id": STREMIO_ONLY,
-            "video_id": "",
-            "state": DISLIKED,
-            "value": 1,
-            "changed_ms": NOW - 9 * DAY_MS,
         },
     ]
     stremio = [
@@ -182,6 +183,14 @@ def fixture_inputs() -> Inputs:
             "watched": True,
             "last_watched_ms": NOW - 1 * DAY_MS,
         },
+        {
+            "id": STREMIO_STATED,
+            "title_id": STREMIO_STATED,
+            "type": "movie",
+            "name": "Stated Film",
+            "watched": True,
+            "last_watched_ms": NOW - 2 * DAY_MS,
+        },
     ]
     genres = {
         MOVIE_A: ["Action"],
@@ -190,6 +199,7 @@ def fixture_inputs() -> Inputs:
         SHOW_A: ["Sci-Fi"],
         SHOW_B: ["Comedy"],
         STREMIO_ONLY: ["Thriller"],
+        STREMIO_STATED: ["Drama"],
     }
     return Inputs(progress=rows, states=states, titles={}, genres=genres, stremio=stremio)
 
@@ -237,6 +247,7 @@ class TestCompute:
         assert profile["source_counts"]["stremio"] == 1
         finished_ids = [row["title_id"] for row in profile["finished_recent"]]
         assert STREMIO_ONLY in finished_ids
+        assert STREMIO_STATED not in finished_ids
 
     def test_series_in_progress_shows_how_far(self, fixture):
         profile = compute(fixture, CFG, NOW)
@@ -267,10 +278,47 @@ class TestCompute:
 
     def test_trends_show_what_rose_and_fell(self, fixture):
         profile = compute(fixture, CFG, NOW)
-        rose = [row["name"] for row in profile["trends"]["rose"]]
-        fell = [row["name"] for row in profile["trends"]["fell"]]
-        assert SHOW_A in [r for r in rose] or "movie" in rose or "series" in rose
-        assert isinstance(fell, list)
+        assert profile["trends"]["rose"] == [
+            {"name": "Action", "change": 2},
+            {"name": "Thriller", "change": 2},
+            {"name": "movie", "change": 2},
+        ]
+        assert profile["trends"]["fell"] == [{"name": "Drama", "change": -1}]
+
+    def test_a_series_is_in_one_list_only(self, fixture):
+        profile = compute(fixture, CFG, NOW)
+        listed = {row["title_id"] for row in profile["series_in_progress"]}
+        abandoned = {row["title_id"] for row in profile["abandoned"]}
+        assert listed == {SHOW_A, SHOW_B}
+        assert not listed & abandoned
+
+    def test_compute_does_not_mutate_the_inputs(self, fixture):
+        import copy
+
+        before = copy.deepcopy(fixture)
+        compute(fixture, CFG, NOW)
+        assert fixture.titles == before.titles
+        assert fixture.genres == before.genres
+        assert fixture.stremio == before.stremio
+
+    def test_disliked_titles_share_their_traits(self):
+        inputs = fixture_inputs()
+        inputs.states = [
+            {"title_id": MOVIE_A, "video_id": "", "state": DISLIKED, "value": 1, "changed_ms": NOW},
+            {"title_id": MOVIE_B, "video_id": "", "state": DISLIKED, "value": 1, "changed_ms": NOW},
+        ]
+        inputs.genres = {MOVIE_A: ["Horror"], MOVIE_B: ["Horror", "Thriller"]}
+        profile = compute(inputs, CFG, NOW)
+        assert profile["disliked_shares"]["genre"] == ["Horror"]
+        assert profile["disliked_shares"]["kind"] == ["movie"]
+
+    def test_languages_come_from_the_title_facts(self, fixture):
+        fixture.languages = {MOVIE_A: ["Turkish"], MOVIE_B: ["Turkish"], SHOW_A: ["English"]}
+        profile = compute(fixture, CFG, NOW)
+        assert profile["languages"][0]["name"] == "Turkish"
+        assert profile["languages"][0]["share"] > profile["languages"][1]["share"]
+        assert profile["liked_shares"]["language"] == ["Turkish"]
+        assert "languages Turkish" in brief(profile, CFG)
 
     def test_a_removed_row_does_not_count(self, fixture):
         before = compute(fixture, CFG, NOW)["source_counts"]["progress"]
@@ -359,6 +407,19 @@ class TestRelevanceGate:
     def test_factual_questions_never_use_it(self, question):
         assert not wants_taste(question, CFG, question_class="scene")
         assert not wants_taste(question, CFG, question_class="factual")
+
+    def test_a_cue_matches_whole_words_only(self):
+        assert not wants_taste(
+            "wanna know what is up", TasteConfig(cue_words=["wann"], factual_cues=[])
+        )
+        assert wants_taste("wann kommt das", TasteConfig(cue_words=["wann"], factual_cues=[]))
+
+    def test_a_recommendation_wins_over_a_factual_cue(self):
+        assert wants_taste("recommend me a film, who is the lead?", CFG)
+        assert wants_taste("what should I watch, who plays the lead?", CFG)
+
+    def test_a_factual_cue_alone_is_not_taste(self):
+        assert not wants_taste("who is the lead in this film?", CFG)
 
     def test_a_preset_question_counts(self):
         assert wants_taste("a preset", CFG, preset=True)
@@ -535,12 +596,70 @@ class TestService:
         self.seed(db)
 
         async def scenario():
+            service.bind(asyncio.get_running_loop())
             assert service.mark("alice") is True
-            assert service.mark("alice") is False
+            assert service.mark("alice") is True
             await service.drain()
 
         asyncio.run(scenario())
         assert service.stored("alice") is not None
+
+    def test_mark_is_safe_from_a_worker_thread(self, db):
+        import threading
+
+        service, _ = self.service(db)
+        service.tcfg.debounce_s = 0.0
+        self.seed(db)
+        scheduled = []
+
+        async def scenario():
+            service.bind(asyncio.get_running_loop())
+            worker = threading.Thread(target=lambda: scheduled.append(service.mark("alice")))
+            worker.start()
+            await asyncio.to_thread(worker.join)
+            await asyncio.sleep(0.05)
+            await service.drain()
+
+        asyncio.run(scenario())
+        assert scheduled == [True]
+        assert service.stored("alice") is not None
+
+    def test_mark_before_the_loop_is_bound_says_so(self, db):
+        service, _ = self.service(db)
+        assert service.mark("alice") is False
+
+    def test_an_event_during_a_run_reschedules_it(self, db):
+        service, _ = self.service(db)
+        service.tcfg.debounce_s = 0.0
+        self.seed(db)
+        runs = []
+        original = service.recompute
+
+        def counting(user):
+            runs.append(user)
+            return original(user)
+
+        started = []
+
+        def slow(user):
+            started.append(user)
+            if len(started) == 1:
+                import time as clock_time
+
+                clock_time.sleep(0.2)
+            return counting(user)
+
+        service.recompute = slow
+
+        async def scenario():
+            service.bind(asyncio.get_running_loop())
+            assert service.mark("alice") is True
+            await asyncio.sleep(0.05)
+            assert service.mark("alice") is True
+            await service.drain()
+
+        asyncio.run(scenario())
+        assert len(runs) == 2
 
     def test_no_schedule_when_the_feature_is_off(self, db):
         cfg = Config()

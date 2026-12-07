@@ -1816,31 +1816,31 @@ class ResearchService:
             if rc.read_pages:
                 await self._read(task_id, found)
         scene_part = SCENE_HEAD + scene if scene else ""
-        taste_part = self._taste_part(user, question, quick)
-        context = "\n\n".join(
-            part for part in (screen_text, scene_part, earlier, taste_part) if part
-        )
+        context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
         answer = await self._write(
-            task_id, user, question, context, description, found, quick, row["answer_lang"]
+            task_id,
+            user,
+            question,
+            context,
+            description,
+            found,
+            quick,
+            row["answer_lang"],
+            taste_question=question,
         )
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
         return answer
 
-    def _taste_part(self, user: UserConfig, question: str, quick: bool) -> str:
-        """The user's stored taste brief for the writer, when the question is about taste and every model the writer
-        may run on is local (the same chain `_write` routes through)."""
+    def _taste_part(
+        self, user: UserConfig, question: str, chain: list[tuple[str, str]], preset: bool
+    ) -> str:
+        """The user's stored taste brief for the writer, when the question is about taste and every model in the
+        writer's own routed chain is local. `chain` is what `_write` calls, so the gate and the call cannot differ."""
         taste = getattr(self, "taste", None)
         if taste is None:
             return ""
-        rc = self.cfg.research
-        task = self.cfg.llm.summary if quick else self.cfg.llm.answer
-        model = (rc.quick_model if quick else rc.accurate_model) or None
-        brief = taste.brief_for(
-            user.name,
-            question,
-            targets=self.llm.chain(task, model, task.feature),
-        )
+        brief = taste.brief_for(user.name, question, targets=chain, preset=preset)
         return (
             f"The user's taste (their own watching, for this answer only):\n{brief}"
             if brief
@@ -2363,6 +2363,9 @@ class ResearchService:
         found: Found,
         quick: bool,
         lang: str | None = None,
+        *,
+        taste_question: str | None = None,
+        preset: bool = False,
     ):
         rc = self.cfg.research
         lang = lang or rc.answer_default_lang
@@ -2371,6 +2374,10 @@ class ResearchService:
             update={"max_tokens": rc.write_max_tokens}
         )
         model = (rc.quick_model if quick else rc.accurate_model) or None
+        chain = self.llm.chain(task, model, task.feature)
+        taste_part = self._taste_part(user, taste_question, chain, preset) if taste_question else ""
+        if taste_part:
+            context = "\n\n".join(part for part in (context, taste_part) if part)
         self.step(task_id, STEP_WRITE, "Writing the answer")
         system = (
             WRITE_SYSTEM.replace("{style}", QUICK_STYLE if quick else ACCURATE_STYLE)

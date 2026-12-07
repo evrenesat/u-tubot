@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
+import threading
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -28,6 +30,7 @@ from .db import Database
 from .film_progress import STREMIO_DEVICE, WATCHED_SHARE
 from .film_states import DISLIKED, LIKED, WATCHED
 from .llm import LLMError
+from .taste_meta import TasteMeta
 from .userproviders import USER_PROVIDER
 
 log = logging.getLogger(__name__)
@@ -60,6 +63,7 @@ class Inputs:
     states: list[dict[str, Any]] = field(default_factory=list)
     titles: dict[str, dict[str, Any]] = field(default_factory=dict)
     genres: dict[str, list[str]] = field(default_factory=dict)
+    languages: dict[str, list[str]] = field(default_factory=dict)
     stremio: list[dict[str, Any]] = field(default_factory=list)
     excluded_titles: set[str] = field(default_factory=set)
 
@@ -98,7 +102,7 @@ def _top(counter: Counter, limit: int) -> list[dict[str, Any]]:
 
 
 def _events(
-    inputs: Inputs, cfg: TasteConfig, now_ms: int
+    inputs: Inputs, cfg: TasteConfig, now_ms: int, titles: dict[str, dict[str, Any]]
 ) -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
     """One record per title: the last time it was touched, whether it was finished, and the episodes finished."""
     per: dict[str, dict[str, Any]] = {}
@@ -125,6 +129,7 @@ def _events(
         return entry
 
     progress_ids: set[str] = set()
+    state_ids: set[str] = {row["title_id"] for row in inputs.states}
     watched_states: set[str] = set()
     for row in inputs.progress:
         if row.get("removed"):
@@ -156,7 +161,7 @@ def _events(
                 "done": done,
             }
         if row.get("name"):
-            inputs.titles.setdefault(title_id, {"name": row["name"], "type": kind})
+            titles.setdefault(title_id, {"name": row["name"], "type": kind})
 
     for row in inputs.states:
         title_id = row["title_id"]
@@ -177,14 +182,14 @@ def _events(
                 entry["finished_ms"] = max(entry.get("finished_ms", 0), changed)
         elif state in (LIKED, DISLIKED) and on:
             counts["states"] += 1
-            kind = SERIES if (inputs.titles.get(title_id) or {}).get("type") == SERIES else MOVIE
+            kind = SERIES if (titles.get(title_id) or {}).get("type") == SERIES else MOVIE
             entry = slot(title_id, kind)
             entry[state] = changed
             entry["last_ms"] = max(entry["last_ms"], changed)
 
     for item in inputs.stremio:
         title_id = item.get("title_id") or item.get("id")
-        if not title_id or title_id in progress_ids:
+        if not title_id or title_id in progress_ids or title_id in state_ids:
             continue
         counts["stremio"] += 1
         kind = SERIES if item.get("type") == SERIES else MOVIE
@@ -196,13 +201,14 @@ def _events(
             entry["finished"] = True
             entry["finished_ms"] = at
         if item.get("name"):
-            inputs.titles.setdefault(title_id, {"name": item["name"], "type": kind})
+            titles.setdefault(title_id, {"name": item["name"], "type": kind})
     return per, counts
 
 
 def compute(inputs: Inputs, cfg: TasteConfig, now_ms: int, offset_min: int = 0) -> dict[str, Any]:
     """The profile document. Pure: the same inputs and clock give the same answer."""
-    per, counts = _events(inputs, cfg, now_ms)
+    titles = dict(inputs.titles)
+    per, counts = _events(inputs, cfg, now_ms, titles)
     window_ms = int(cfg.window_days * DAY_MS)
     trend_ms = int(cfg.trend_days * DAY_MS)
     abandon_ms = int(cfg.abandon_days * DAY_MS)
@@ -215,11 +221,14 @@ def compute(inputs: Inputs, cfg: TasteConfig, now_ms: int, offset_min: int = 0) 
 
     genres: Counter = Counter()
     kinds: Counter = Counter()
+    languages: Counter = Counter()
     for tid, entry in live.items():
         weight = weight_of(now_ms - entry["last_ms"], cfg.half_life_days)
         kinds[entry["kind"]] += weight
         for genre in inputs.genres.get(tid, []):
             genres[genre] += weight
+        for lang in inputs.languages.get(tid, []):
+            languages[lang] += weight
 
     in_progress = []
     abandoned = []
@@ -234,18 +243,17 @@ def compute(inputs: Inputs, cfg: TasteConfig, now_ms: int, offset_min: int = 0) 
             in_progress.append(
                 {
                     "title_id": tid,
-                    "name": _name(inputs.titles, tid),
+                    "name": _name(titles, tid),
                     "season": progress["season"],
                     "episode": progress["episode"],
                     "share": round(min(pct, 1.0), 2),
                     "updated_ms": progress["updated_ms"],
                 }
             )
-        stopped = _stopped_early(entry, now_ms, abandon_ms, cfg)
+        listed = entry["kind"] == SERIES and progress and not progress["done"]
+        stopped = not listed and _stopped_early(entry, now_ms, abandon_ms, cfg)
         if stopped:
-            abandoned.append(
-                {"title_id": tid, "name": _name(inputs.titles, tid), "kind": entry["kind"]}
-            )
+            abandoned.append({"title_id": tid, "name": _name(titles, tid), "kind": entry["kind"]})
     in_progress.sort(key=lambda row: -row["updated_ms"])
 
     finished = [
@@ -255,12 +263,15 @@ def compute(inputs: Inputs, cfg: TasteConfig, now_ms: int, offset_min: int = 0) 
         and entry.get("finished")
         and entry.get("finished_ms", 0) >= now_ms - trend_ms
     ]
-    finished_names = [{"title_id": tid, "name": _name(inputs.titles, tid)} for tid in finished]
+    finished_names = [{"title_id": tid, "name": _name(titles, tid)} for tid in finished]
 
     liked = [tid for tid, e in per.items() if tid not in excluded and e.get("liked")]
     disliked = [tid for tid, e in per.items() if tid not in excluded and e.get("disliked")]
     shared = Counter(per[tid]["kind"] for tid in liked)
     shared_genres = Counter(g for tid in liked for g in inputs.genres.get(tid, []))
+    shared_languages = Counter(lang for tid in liked for lang in inputs.languages.get(tid, []))
+    disliked_kinds = Counter(per[tid]["kind"] for tid in disliked)
+    disliked_genres = Counter(g for tid in disliked for g in inputs.genres.get(tid, []))
     hours: Counter = Counter()
     devices: Counter = Counter()
     for entry in live.values():
@@ -276,16 +287,22 @@ def compute(inputs: Inputs, cfg: TasteConfig, now_ms: int, offset_min: int = 0) 
         "half_life_days": cfg.half_life_days,
         "kinds": _top(kinds, 2),
         "genres": _top(genres, cfg.top_n),
+        "languages": _top(languages, cfg.top_n),
         "series_in_progress": in_progress[: cfg.list_n * 2],
         "finished_recent": finished_names[: cfg.list_n * 2],
         "finished_recent_count": len(finished_names),
         "abandoned": abandoned[: cfg.list_n * 2],
         "abandoned_count": len(abandoned),
-        "liked": [_title_ref(inputs, tid) for tid in liked][: cfg.list_n * 2],
-        "disliked": [_title_ref(inputs, tid) for tid in disliked][: cfg.list_n * 2],
+        "liked": [_title_ref(titles, tid) for tid in liked][: cfg.list_n * 2],
+        "disliked": [_title_ref(titles, tid) for tid in disliked][: cfg.list_n * 2],
         "liked_shares": {
             "kind": [k for k, n in shared.most_common(1) if n >= cfg.share_min],
             "genre": [g for g, n in shared_genres.most_common(1) if n >= cfg.share_min],
+            "language": [g for g, n in shared_languages.most_common(1) if n >= cfg.share_min],
+        },
+        "disliked_shares": {
+            "kind": [k for k, n in disliked_kinds.most_common(1) if n >= cfg.share_min],
+            "genre": [g for g, n in disliked_genres.most_common(1) if n >= cfg.share_min],
         },
         "viewing": {
             "part": _top(hours, 1)[0]["name"] if hours else None,
@@ -303,8 +320,8 @@ def compute(inputs: Inputs, cfg: TasteConfig, now_ms: int, offset_min: int = 0) 
     return profile
 
 
-def _title_ref(inputs: Inputs, title_id: str) -> dict[str, str]:
-    return {"title_id": title_id, "name": _name(inputs.titles, title_id)}
+def _title_ref(titles: dict[str, dict[str, Any]], title_id: str) -> dict[str, str]:
+    return {"title_id": title_id, "name": _name(titles, title_id)}
 
 
 def _stopped_early(entry: dict[str, Any], now_ms: int, abandon_ms: int, cfg: TasteConfig) -> bool:
@@ -364,10 +381,13 @@ def brief(profile: dict[str, Any], cfg: TasteConfig) -> str:
     sentences: list[str] = []
     kinds = [row["name"] for row in profile.get("kinds") or []]
     genres = [row["name"] for row in profile.get("genres") or []][:3]
+    languages = [row["name"] for row in profile.get("languages") or []][:3]
     if kinds or genres:
         head = "Mostly " + " and ".join(kinds) if kinds else "Watches"
         if genres:
             head += ", genres " + ", ".join(genres)
+        if languages:
+            head += ", languages " + ", ".join(languages)
         sentences.append(head + ".")
     viewing = profile.get("viewing") or {}
     if viewing.get("part") or viewing.get("device"):
@@ -415,35 +435,50 @@ def brief(profile: dict[str, Any], cfg: TasteConfig) -> str:
     return text
 
 
+def _has_cue(text: str, cues: list[str]) -> bool:
+    """A cue as whole words: `wann` does not match inside `wanna`."""
+    return any(
+        re.search(r"(?<!\w)" + re.escape(cue.casefold()) + r"(?!\w)", text)
+        for cue in cues
+        if cue.strip()
+    )
+
+
 def wants_taste(
     question: str, cfg: TasteConfig, question_class: str | None = None, preset: bool = False
 ) -> bool:
     """True when the answer should use the user's taste: a recommendation, a 'will I like it', a choice between titles.
 
-    A factual or scene question never does, whatever its words. Otherwise the cue words in any language decide first,
-    then the planner's class and the preset flag.
+    A scene or factual class never gets it. Recommendation cues (any language, whole words) win over factual cues,
+    so "recommend me a film, who is the lead?" is taste; with no cue the planner's class and the preset flag decide.
     """
     if not cfg.enabled:
         return False
     if question_class in SCENE_CLASSES:
         return False
     text = " ".join((question or "").casefold().split())
-    if any(cue.casefold() in text for cue in cfg.factual_cues if cue):
-        return False
-    if any(cue.casefold() in text for cue in cfg.cue_words if cue):
+    if _has_cue(text, cfg.cue_words):
         return True
+    if _has_cue(text, cfg.factual_cues):
+        return False
     return preset or question_class in TASTE_CLASSES
 
 
 class TasteService:
     """Stores the profiles, schedules their recompute (daily and debounced) and answers the brief to the writer."""
 
-    def __init__(self, cfg: Config, db: Database, llm: Any, clock=time.time) -> None:
+    def __init__(
+        self, cfg: Config, db: Database, llm: Any, clock=time.time, meta: TasteMeta | None = None
+    ) -> None:
         self.cfg = cfg
         self.db = db
         self.llm = llm
         self.clock = clock
+        self.meta = meta
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._pending: dict[str, asyncio.Task] = {}
+        self._dirty: set[str] = set()
+        self._lock = threading.Lock()
         self._classes: dict[str, dict[str, str]] = {}
 
     @property
@@ -481,17 +516,18 @@ class TasteService:
         stremio: list[dict[str, Any]] = []
         if library is not None:
             stremio = list(json.loads(library["json"]).get("items") or [])
-        genres = {
-            row["title_id"]: json.loads(row["genres"])
-            for row in self.db.all("SELECT title_id, genres FROM taste_title_meta")
-        }
+        genres: dict[str, list[str]] = {}
+        languages: dict[str, list[str]] = {}
+        for row in self.db.all("SELECT title_id, genres, languages FROM taste_title_meta"):
+            genres[row["title_id"]] = json.loads(row["genres"])
+            languages[row["title_id"]] = json.loads(row["languages"])
         excluded = {
             row["key"]
             for row in self.db.all(
                 "SELECT key FROM taste_exclusions WHERE user=? AND kind=?", [user, EXCLUDE_TITLE]
             )
         }
-        return Inputs(progress, states, titles, genres, stremio, excluded)
+        return Inputs(progress, states, titles, genres, languages, stremio, excluded)
 
     def stored(self, user: str) -> dict[str, Any] | None:
         row = self.db.one(
@@ -604,7 +640,8 @@ class TasteService:
 
     def users(self) -> list[str]:
         rows = self.db.all(
-            "SELECT user FROM film_progress UNION SELECT user FROM film_states UNION SELECT user FROM films_library"
+            "SELECT user FROM film_progress UNION SELECT user FROM film_states"
+            " UNION SELECT user FROM films_library UNION SELECT user FROM film_titles"
         )
         return sorted(row["user"] for row in rows)
 
@@ -614,9 +651,24 @@ class TasteService:
         return row is None or now - row["computed_at"] >= self.tcfg.max_age_s
 
     async def daily(self, now: float | None = None) -> int:
-        """The daily pass: refresh the engine classes, then recompute every due profile. Returns how many were recomputed."""
+        """The daily pass: refresh the engine classes, fill the title facts, then recompute every due profile.
+
+        Returns how many profiles were recomputed. The facts fill is a background step; a failed one keeps the old facts.
+        """
         await self.refresh_classes()
+        for user in self.users():
+            await self.fill_meta(user)
         return await asyncio.to_thread(self.recompute_due, now)
+
+    async def fill_meta(self, user: str) -> int:
+        """Fetch the title facts of this user's touched titles (capped per run). Returns how many were stored."""
+        if self.meta is None:
+            return 0
+        try:
+            return await self.meta.fill(user)
+        except Exception:  # noqa: BLE001 - a failed facts pass must not stop the taste pass
+            log.exception("taste title facts pass failed")
+            return 0
 
     def recompute_due(self, now: float | None = None) -> int:
         """Recompute every user whose profile is missing or older than ``max_age_s``. Returns how many."""
@@ -627,39 +679,61 @@ class TasteService:
                 done += 1
         return done
 
+    def bind(self, loop: asyncio.AbstractEventLoop) -> None:
+        """The server's event loop, where the debounced recomputes run. Called once the loop is running."""
+        self._loop = loop
+
     def mark(self, user: str) -> bool:
-        """A significant event: recompute this user's profile after the debounce, off the request path."""
+        """A significant event: recompute this user's profile after the debounce, off the request path.
+
+        Safe from any thread. An event while a recompute is already waiting or running marks the user dirty, so the
+        recompute runs again after it (the events are never lost). True when a recompute was scheduled or is already due.
+        """
         if not self.tcfg.enabled:
             return False
-        running = self._pending.get(user)
-        if running is not None and not running.done():
+        loop = self._loop
+        if loop is None or loop.is_closed():
             return False
+        with self._lock:
+            running = self._pending.get(user)
+            if running is not None and not running.done():
+                self._dirty.add(user)
+                return True
+            self._pending[user] = None
         try:
-            loop = asyncio.get_running_loop()
+            loop.call_soon_threadsafe(self._start, user)
         except RuntimeError:
+            with self._lock:
+                self._pending.pop(user, None)
             return False
-        self._pending[user] = loop.create_task(self._after_debounce(user))
         return True
 
+    def _start(self, user: str) -> None:
+        with self._lock:
+            self._pending[user] = asyncio.get_running_loop().create_task(self._after_debounce(user))
+
     async def _after_debounce(self, user: str) -> None:
-        loop = asyncio.get_running_loop()
-        waiter = loop.create_future()
-        handle = loop.call_later(self.tcfg.debounce_s, _resolve, waiter)
-        try:
-            await waiter
-        finally:
-            handle.cancel()
-        try:
-            await asyncio.to_thread(self.recompute, user)
-        except Exception:  # noqa: BLE001 - a failed compute must not stop the server; the next pass retries
-            log.exception("taste profile recompute failed")
+        while True:
+            with self._lock:
+                self._dirty.discard(user)
+            await asyncio.sleep(self.tcfg.debounce_s)
+            try:
+                await self.fill_meta(user)
+                await asyncio.to_thread(self.recompute, user)
+            except Exception:  # noqa: BLE001 - a failed compute must not stop the server; the next pass retries
+                log.exception("taste profile recompute failed")
+            with self._lock:
+                if user not in self._dirty:
+                    self._pending.pop(user, None)
+                    return
 
     async def drain(self) -> None:
-        pending = [task for task in self._pending.values() if not task.done()]
-        if pending:
+        await asyncio.sleep(0)
+        while True:
+            with self._lock:
+                pending = [
+                    task for task in self._pending.values() if task is not None and not task.done()
+                ]
+            if not pending:
+                return
             await asyncio.gather(*pending, return_exceptions=True)
-
-
-def _resolve(waiter: asyncio.Future) -> None:
-    if not waiter.done():
-        waiter.set_result(None)
