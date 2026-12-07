@@ -105,6 +105,15 @@ async def test_quiet_drops_what_was_waiting_and_schedules_nothing_new(env, stage
     assert env.svc.db.one("SELECT COUNT(*) AS n FROM research_tasks")["n"] == 0
 
 
+async def test_a_cancelled_research_task_ends_the_persona_wait_at_once(env, stage):
+    await running(env, stage)
+    sess = stage.session()
+    task = env.svc.research.submit("owner", "who", "quick", None, no_future=True, background=True)
+    env.svc.db.execute("UPDATE research_tasks SET status='cancelled' WHERE id=?", [int(task["id"])])
+    await asyncio.wait_for(sess._await_research(int(task["id"]), "who", 5.0, None), timeout=2)
+    assert env.svc.db.one("SELECT COUNT(*) AS n FROM utterances WHERE kind='research'")["n"] == 0
+
+
 async def test_an_answer_still_comes_while_quiet(env, stage):
     await running(env, stage)
     await env.client.put("/v1/me/watch", json={"state": "quiet"})

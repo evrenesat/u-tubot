@@ -1,0 +1,4 @@
+# Repo-root ruff entry: CI lints the backend with its own config (ai-backend/pyproject.toml).
+# This lets `ruff check` / `ruff format --check` from the repo root lint that same tree and skip
+# the helper scripts and per-subproject files, which no CI job lints with ruff.
+exclude = ["scripts", "assets", "extension", "phone"]
