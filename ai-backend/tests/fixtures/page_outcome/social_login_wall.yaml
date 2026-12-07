@@ -1,0 +1,18 @@
+- banner:
+  - link "Social":
+    - /url: /
+  - textbox "Search"
+- main:
+  - heading "Connect with friends and the world around you" [level=1]
+  - paragraph: Log in to see posts from your friends and pages you follow.
+  - textbox "Email or phone number"
+  - textbox "Password"
+  - button "Log in"
+  - link "Forgotten password?":
+    - /url: /recover/
+  - button "Create new account"
+- contentinfo:
+  - link "About":
+    - /url: /about/
+  - link "Help":
+    - /url: /help/

@@ -1,0 +1,6 @@
+- main:
+  - heading "Our systems have detected unusual traffic from your network" [level=1]
+  - paragraph: To continue, please complete the captcha below to confirm you are not a robot.
+  - img "captcha challenge"
+  - textbox "Enter the characters you see"
+  - button "Submit"

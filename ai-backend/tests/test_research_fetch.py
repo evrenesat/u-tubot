@@ -242,6 +242,25 @@ async def test_a_redirect_to_a_login_path_is_refused():
     assert outcome.final_url == "https://news.example/login?next=/story"
 
 
+@NEEDS_RESEARCH_EXTRA
+async def test_a_requested_login_path_that_stays_on_a_login_path_is_read():
+    world = World()
+    world.add_page("news.example/account/signin", article_html(title="Sign in"))
+    _cfg, _store, _clock, _search, fetcher = services(world)
+    outcome = await fetcher.fetch("https://news.example/account/signin")
+    assert outcome.state == "read"
+
+
+@NEEDS_RESEARCH_EXTRA
+async def test_a_story_redirected_to_an_account_path_is_refused():
+    world = World()
+    world.add_redirect("news.example/story", "https://news.example/account/signin?next=/story")
+    world.add_page("news.example/account/signin", article_html(title="Sign in"))
+    _cfg, _store, _clock, _search, fetcher = services(world)
+    outcome = await fetcher.fetch(STORY)
+    assert outcome.state == "refused" and outcome.reason == "login redirect"
+
+
 async def test_an_error_status_fails():
     world = World()
     world.add_page("news.example/story", b"", status=404)
@@ -262,6 +281,7 @@ def test_the_deny_list_comes_before_the_allow_list():
 
 def test_the_login_path_rule():
     assert is_login_path("https://x.example/login")
+    assert is_login_path("https://x.example/account/signin")
     assert is_login_path("https://x.example/sign-in/step")
     assert is_login_path("https://x.example/loginpage")
     assert not is_login_path("https://x.example/author/jane")  # "author" is no login
