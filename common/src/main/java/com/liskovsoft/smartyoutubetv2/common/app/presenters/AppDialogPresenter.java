@@ -18,7 +18,7 @@ import java.util.Set;
 
 public class AppDialogPresenter extends BasePresenter<AppDialogView> {
     /**
-     * Gets the dialogs a settings walk would show, instead of showing them (see SettingsIndexBuilder)
+     * Gets the dialogs a settings index build would show, instead of showing them (test-only, see the settings index asset test)
      */
     public interface Recorder {
         void onDialog(CharSequence title, List<OptionCategory> categories, boolean isNestedTitlesEnabled, CharSequence titlePrefix);

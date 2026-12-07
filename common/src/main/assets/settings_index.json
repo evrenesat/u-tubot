@@ -20262,7 +20262,7 @@
       ]
     },
     {
-      "title": "Up to date (null)",
+      "title": "Up to date",
       "help": "",
       "path": "Updates",
       "dialog": "Updates",
@@ -20361,7 +20361,7 @@
       "title": "Server",
       "help": "Not set up",
       "path": "About",
-      "dialog": "LeanbackAssistant null",
+      "dialog": "LeanbackAssistant",
       "steps": [
         [
           11,
@@ -20373,7 +20373,7 @@
       "title": "Feedback",
       "help": "",
       "path": "About",
-      "dialog": "LeanbackAssistant null",
+      "dialog": "LeanbackAssistant",
       "steps": [
         [
           11,
@@ -20385,7 +20385,7 @@
       "title": "Releases",
       "help": "",
       "path": "About",
-      "dialog": "LeanbackAssistant null",
+      "dialog": "LeanbackAssistant",
       "steps": [
         [
           11,
@@ -20397,7 +20397,7 @@
       "title": "Git repository",
       "help": "",
       "path": "About",
-      "dialog": "LeanbackAssistant null",
+      "dialog": "LeanbackAssistant",
       "steps": [
         [
           11,
@@ -20409,7 +20409,7 @@
       "title": "Electric Eel",
       "help": "",
       "path": "About",
-      "dialog": "LeanbackAssistant null",
+      "dialog": "LeanbackAssistant",
       "steps": [
         [
           11,
@@ -20421,7 +20421,7 @@
       "title": "SmartTube",
       "help": "",
       "path": "About",
-      "dialog": "LeanbackAssistant null",
+      "dialog": "LeanbackAssistant",
       "steps": [
         [
           11,

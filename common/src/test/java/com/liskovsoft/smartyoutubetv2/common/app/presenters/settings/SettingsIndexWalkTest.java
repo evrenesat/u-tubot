@@ -10,6 +10,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarServi
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SearchData;
 
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -30,6 +31,11 @@ import static org.junit.Assert.assertTrue;
 @Config(sdk = 28)
 public class SettingsIndexWalkTest {
     private final Context mContext = RuntimeEnvironment.getApplication();
+
+    @Before
+    public void setUp() {
+        SettingsIndexWalker.resetState(RuntimeEnvironment.getApplication());
+    }
 
     @Test
     public void indexHasTheHomeRefreshPeriod() {
@@ -124,6 +130,8 @@ public class SettingsIndexWalkTest {
     public void nameOfKeepsOnlyTheNameBeforeTheValue() {
         assertEquals("Restore app data", SettingsIndexWalker.nameOf("Restore app data:\n/data/user/0/app/cache"));
         assertEquals("Browse refresh", SettingsIndexWalker.nameOf("Browse refresh"));
+        assertEquals("Up to date", SettingsIndexWalker.nameOf("Up to date (" + SettingsIndexWalker.VERSION_NAME + ")"));
+        assertEquals("LeanbackAssistant", SettingsIndexWalker.nameOf("LeanbackAssistant " + SettingsIndexWalker.VERSION_NAME));
     }
 
     private static int countUnder(SettingsIndex index, String section) {

@@ -9,7 +9,14 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SettingsCardsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
+import android.content.pm.PackageInfo;
+
+import org.robolectric.Shadows;
+import org.robolectric.util.ReflectionHelpers;
+
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -19,6 +26,7 @@ import java.util.List;
  * at build time, never in the app.
  */
 final class SettingsIndexWalker {
+    static final String VERSION_NAME = "0.0.0";
     private final Context mContext;
     private final List<SettingsIndex.Entry> mEntries = new ArrayList<>();
     private final List<String> mTitles = new ArrayList<>();
@@ -30,6 +38,30 @@ final class SettingsIndexWalker {
 
     static SettingsIndex walk(Context context) {
         return new SettingsIndexWalker(context).run();
+    }
+
+    /**
+     * Puts the app back to a clean install before a walk: every preference file is emptied and the package has a version name,
+     * so the index doesn't take in what another test stored (a server address, a sync status) or a null version
+     */
+    static void resetState(Context context) {
+        Context app = context.getApplicationContext();
+        ReflectionHelpers.setStaticField(UtubotSettings.class, "sInstance", null);
+        File[] files = new File(app.getApplicationInfo().dataDir, "shared_prefs").listFiles();
+        if (files != null) {
+            for (File file : files) {
+                String name = file.getName();
+                if (name.endsWith(".xml")) {
+                    app.getSharedPreferences(name.substring(0, name.length() - ".xml".length()), Context.MODE_PRIVATE)
+                            .edit().clear().commit();
+                }
+            }
+        }
+
+        PackageInfo info = new PackageInfo();
+        info.packageName = app.getPackageName();
+        info.versionName = VERSION_NAME;
+        Shadows.shadowOf(app.getPackageManager()).installPackage(info);
     }
 
     private SettingsIndex run() {
@@ -79,12 +111,15 @@ final class SettingsIndexWalker {
     }
 
     /**
-     * A row can show a value after its name, e.g. "Restore app data:\n<the folder of this device>". The name is what the index
-     * keys on: the value is machine-specific and is not part of it.
+     * A row can show a value after its name, e.g. "Restore app data:\n<the folder of this device>", and a title can carry the
+     * app version (the walk's test version, "Up to date (0.0.0)" or "u·tubot 0.0.0"). The name is what the index keys on: the
+     * values are machine-specific and are not part of it.
      */
     static String nameOf(String title) {
         int cut = title.indexOf(":\n");
-        return cut >= 0 ? title.substring(0, cut) : title;
+        String name = cut >= 0 ? title.substring(0, cut) : title;
+        name = name.replace(" (" + VERSION_NAME + ")", "");
+        return name.endsWith(" " + VERSION_NAME) ? name.substring(0, name.length() - VERSION_NAME.length() - 1) : name;
     }
 
     private void recordDialog(CharSequence dialogTitle, List<OptionCategory> categories, boolean isNestedTitlesEnabled,

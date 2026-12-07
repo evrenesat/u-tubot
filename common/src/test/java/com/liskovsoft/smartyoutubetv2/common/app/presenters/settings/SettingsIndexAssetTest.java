@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.app.presenters.settings;
 
 import android.content.Context;
 
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -11,6 +12,7 @@ import org.robolectric.annotation.Config;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -20,6 +22,11 @@ import static org.junit.Assert.assertTrue;
 @Config(sdk = 28)
 public class SettingsIndexAssetTest {
     private static final String ASSET_PATH = "src/main/assets/" + SettingsIndex.ASSET;
+
+    @Before
+    public void setUp() {
+        SettingsIndexWalker.resetState(RuntimeEnvironment.getApplication());
+    }
 
     /**
      * The index shipped in the app is the walk of the settings as they are. Run with UTUBOT_WRITE_SETTINGS_INDEX=1 to write it
@@ -37,6 +44,21 @@ public class SettingsIndexAssetTest {
 
         String committed = new String(Files.readAllBytes(asset.toPath()), StandardCharsets.UTF_8);
         assertEquals("settings_index.json is out of date: run the test with UTUBOT_WRITE_SETTINGS_INDEX=1", committed, built);
+    }
+
+    @Test
+    public void shippedIndexFindsTheHomeRefreshPeriod() throws Exception {
+        SettingsIndex index = SettingsIndex.fromJson(new String(Files.readAllBytes(new File(ASSET_PATH).toPath()), StandardCharsets.UTF_8));
+
+        List<SettingsIndex.Entry> ranked = SettingsSearch.rank("refresh", index.getEntries());
+        List<SettingsIndex.Entry> top = ranked.subList(0, Math.min(ranked.size(), 10));
+
+        boolean found = false;
+        for (SettingsIndex.Entry entry : top) {
+            found |= entry.dialogTitle.equals("Browse refresh") && entry.path.equals("System > General");
+        }
+
+        assertTrue("No 'Browse refresh' entry in the first results: " + top, found);
     }
 
     @Test

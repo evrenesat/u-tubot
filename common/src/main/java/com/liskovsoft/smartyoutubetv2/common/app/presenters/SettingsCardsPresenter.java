@@ -38,7 +38,7 @@ public class SettingsCardsPresenter extends BasePresenter<SettingsCardsView> {
     }
 
     /**
-     * Gets the sections a settings walk would open, instead of opening them (see SettingsIndexBuilder)
+     * Gets the sections a settings index build would open, instead of opening them (test-only, see the settings index asset test)
      */
     public interface Recorder {
         void onCards(Cards cards);

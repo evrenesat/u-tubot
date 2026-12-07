@@ -18,8 +18,8 @@ import java.util.List;
 
 /**
  * The index of every setting: its title, the help text under it, the section path that leads to it and the rows to open
- * it. It's made at build time (a unit test walks the presenters and writes assets/settings_index.json, see
- * SettingsIndexWalker), so the app reads a file and never walks the settings itself.
+ * it. It's made at build time (a unit test reads the presenters and writes assets/settings_index.json), so the app reads a file
+ * and never walks the settings itself.
  */
 public final class SettingsIndex {
     private static final String TAG = SettingsIndex.class.getSimpleName();

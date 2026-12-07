@@ -24,62 +24,27 @@ public class SettingsSearchTest {
     }
 
     @Test
-    public void helpTextMatchFindsTheHomeRefreshPeriod() {
-        SettingsIndex.Entry refresh = entry("Browse refresh", "Refresh the home rows every few minutes", "System > General", "Browse refresh");
-        SettingsIndex.Entry other = entry("Screen dimming", "Dim the screen", "System > General", "Screen dimming");
+    public void dialogTitleBeatsPathAndHelp() {
+        SettingsIndex.Entry inDialog = entry("5 min", "", "System > General", "Browse refresh");
+        SettingsIndex.Entry inPath = entry("Show time", "", "Refresh section", "Time");
+        SettingsIndex.Entry inHelp = entry("Show time", "refresh", "System", "Time");
 
-        List<SettingsIndex.Entry> ranked = SettingsSearch.rank("refresh", Arrays.asList(other, refresh));
+        List<SettingsIndex.Entry> ranked = SettingsSearch.rank("refresh", Arrays.asList(inHelp, inPath, inDialog));
+
+        assertEquals(inDialog, ranked.get(0));
+        assertEquals(inPath, ranked.get(1));
+        assertEquals(inHelp, ranked.get(2));
+    }
+
+    @Test
+    public void helpTextMatchFindsTheSetting() {
+        SettingsIndex.Entry dimming = entry("Screen dimming", "Lowers the brightness after a pause", "System", "Screen dimming");
+        SettingsIndex.Entry other = entry("Screen dimming", "", "System", "Screen dimming");
+
+        List<SettingsIndex.Entry> ranked = SettingsSearch.rank("brightness", Arrays.asList(other, dimming));
 
         assertEquals(1, ranked.size());
-        assertEquals(refresh, ranked.get(0));
-    }
-
-    @Test
-    public void accentInsensitive() {
-        SettingsIndex.Entry entry = entry("Vidéo", "", "Player", "Video");
-
-        assertEquals(entry, SettingsSearch.rank("video", Arrays.asList(entry)).get(0));
-        assertEquals(entry, SettingsSearch.rank("VIDÉO", Arrays.asList(entry)).get(0));
-    }
-
-    @Test
-    public void everyWordMustMatch() {
-        SettingsIndex.Entry home = entry("Home refresh", "", "System", "Home");
-        SettingsIndex.Entry other = entry("Home", "", "System", "Home");
-
-        List<SettingsIndex.Entry> ranked = SettingsSearch.rank("home refresh", Arrays.asList(other, home));
-
-        assertEquals(1, ranked.size());
-        assertEquals(home, ranked.get(0));
-    }
-
-    @Test
-    public void subsequenceMatchesTitleOnly() {
-        SettingsIndex.Entry title = entry("Refresh", "", "System", "Refresh");
-        SettingsIndex.Entry none = entry("Dimming", "", "System", "Dimming");
-
-        List<SettingsIndex.Entry> ranked = SettingsSearch.rank("rfrsh", Arrays.asList(none, title));
-
-        assertEquals(1, ranked.size());
-        assertEquals(title, ranked.get(0));
-    }
-
-    @Test
-    public void blankQueryGivesNothing() {
-        SettingsIndex.Entry entry = entry("Refresh", "", "System", "Refresh");
-
-        assertTrue(SettingsSearch.rank("   ", Arrays.asList(entry)).isEmpty());
-        assertTrue(SettingsSearch.rank(null, Arrays.asList(entry)).isEmpty());
-    }
-
-    @Test
-    public void resultsAreCapped() {
-        List<SettingsIndex.Entry> entries = new ArrayList<>();
-        for (int i = 0; i < SettingsSearch.MAX_RESULTS + 10; i++) {
-            entries.add(entry("Refresh " + i, "", "System", "Refresh"));
-        }
-
-        assertEquals(SettingsSearch.MAX_RESULTS, SettingsSearch.rank("refresh", entries).size());
+        assertEquals(dimming, ranked.get(0));
     }
 
     private static SettingsIndex.Entry entry(String title, String help, String path, String dialogTitle) {

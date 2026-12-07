@@ -12,11 +12,12 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.SettingsCardsPresent
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
 import com.liskovsoft.smartyoutubetv2.common.utils.SimpleEditDialog;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * "Search settings": the query is typed (Leanback keyboard or voice) and the results are the settings that match it, with
- * their section path and help text. OK on a result opens that setting's dialog.
+ * the dialog they open in, their section path and help text. OK on a result opens that setting's dialog.
  */
 public class SettingsSearchPresenter {
     private final Context mContext;
@@ -66,7 +67,19 @@ public class SettingsSearchPresenter {
     }
 
     private static String resultDescription(SettingsIndex.Entry entry) {
-        return entry.help.isEmpty() ? entry.path : entry.path + "\n" + entry.help;
+        String line = joinNonEmpty(" \u00b7 ", entry.dialogTitle, entry.path);
+        return entry.help.isEmpty() ? line : line + "\n" + entry.help;
+    }
+
+    private static String joinNonEmpty(String separator, String... parts) {
+        List<String> kept = new ArrayList<>();
+        for (String part : parts) {
+            if (!part.isEmpty()) {
+                kept.add(part);
+            }
+        }
+
+        return String.join(separator, kept);
     }
 
     /**

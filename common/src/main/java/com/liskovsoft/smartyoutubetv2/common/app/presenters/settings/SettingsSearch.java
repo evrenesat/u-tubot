@@ -9,11 +9,12 @@ import java.util.Locale;
 
 /**
  * Ranks the entries of the settings index for a query. Every word of the query must match one of the fields: the title
- * counts most, then the section path, then the help text. Case and accents don't count (any language), and a word of
+ * counts most, then the dialog title, then the section path, then the help text. Case and accents don't count (any language), and a word of
  * the title may match in order with letters skipped (e.g. "rfrsh" for "Refresh").
  */
 public final class SettingsSearch {
     static final int TITLE_CONTAINS = 300;
+    static final int DIALOG_CONTAINS = 250;
     static final int PATH_CONTAINS = 200;
     static final int HELP_CONTAINS = 100;
     static final int TITLE_FUZZY = 50;
@@ -95,6 +96,10 @@ public final class SettingsSearch {
     private static int score(String word, SettingsIndex.Entry entry) {
         if (normalize(entry.title).contains(word)) {
             return TITLE_CONTAINS;
+        }
+
+        if (normalize(entry.dialogTitle).contains(word)) {
+            return DIALOG_CONTAINS;
         }
 
         if (normalize(entry.path).contains(word)) {

@@ -6,6 +6,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SettingsCardsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
 
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -21,6 +22,11 @@ import static org.junit.Assert.assertTrue;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class SettingsIndexReplayTest {
+    @Before
+    public void setUp() {
+        SettingsIndexWalker.resetState(RuntimeEnvironment.getApplication());
+    }
+
     /**
      * Every stored chain resolves to a list of the size it was made with, at each level: the rule the search applies before
      * it runs a row. A chain that doesn't resolve means the index and the settings have drifted apart.
