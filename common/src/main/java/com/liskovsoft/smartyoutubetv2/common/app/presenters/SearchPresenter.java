@@ -26,6 +26,7 @@ import com.liskovsoft.smartyoutubetv2.common.utils.AppDialogUtil;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotGlobalSearch;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotYouTubeSearch;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
@@ -135,6 +136,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         mVoicePending = false;
         mChip = UtubotGlobalSearch.Chip.ALL;
         mBoard = null;
+        UtubotScreenShare.setFilter(null);
     }
 
     @Override
@@ -517,6 +519,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
 
         mChip = chip;
         mBoard.setChip(chip);
+        UtubotScreenShare.setFilter(chip.label);
 
         // The rows the chip drops go first, so the others find their place
         for (UtubotGlobalSearch.Kind kind : UtubotGlobalSearch.Kind.values()) {
@@ -719,6 +722,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         mFilmsMode = filmsMode;
         mVoicePending = false;
         mChip = UtubotGlobalSearch.Chip.ALL;
+        UtubotScreenShare.setFilter(mChip.label);
 
         getViewManager().startView(SearchView.class);
         startSearchInt();
