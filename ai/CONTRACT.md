@@ -1897,6 +1897,31 @@ All routes take a user token or browser session (a state-changing call from a se
   "Dismiss". Nothing is spoken, no sound, no navigation; the card lasts 24 h and at most the last 5 are kept in page state.
 - Config: `[intent]` in `config.example.toml`, `docs/server.md` ("Intent gate"). Off with `enabled = false`.
 
+### Phone research: browse context, quick recommendations (addendum, 2026-12-07, UTB-1086)
+
+- The TV's browse state (`POST /v1/device/screen`) may add `"section"` (text, at most 300 characters) and `"rows":[{"title"?,"cards":[card]}]`
+  (at most 12 rows, at most 30 cards per row and 150 in all; extra rows and cards are cut, not refused). A card is
+  `{"kind"?,"title"?,"year"?,"id"?,"subtitle"?,"rating"?,"progress"?,"focused"?}`: `kind` and `id` are text (kind at most 20, id at most 200),
+  `title`/`subtitle` at most 300, `year` a whole year 1800 to 2200, `rating` 0 to 100 and `progress` 0 to 1 (an out-of-range number is dropped).
+  A wrong type (a non-object row or card, a list that is not a list, a boolean year, a non-boolean `focused`) is `400`. `visible` keeps its meaning.
+- The writer context of every research mode lists the browse state as text (`browse_text`): `Section: <section>`, one line per row
+  (`Row <title>: <card (year, kind)> ...`, `[focused]` marks the focused card) and `Focused: <title>`. The screen key includes a digest of it, so
+  another list is another cache entry.
+- Recommendation, opinion and judgement questions about titles on screen (`what should I watch`, `recommend`, `best`, `worth watching`,
+  `is X good/boring`, `reviews`, `what is this about`; `is_judgement`) never take the "No web search is needed" decision. In quick mode the
+  planner's queries are replaced by ONE search when it proposes none: `best <titles>` for a recommendation, else `<question> <titles>` (titles
+  are the focused card, then the row and visible cards, at most 5, the first 3 used). Accurate keeps its planner queries.
+- Quick skips the frame of a non-visual question, the whole transcript and the subtitle window (`_context(quick=True)` keeps only the screen
+  state and the browse text) and any page read beyond the search snippet. Accurate reads pages for the picked titles as before.
+- The preset question `What should I watch?` (case and punctuation ignored) is expanded at submit into
+  `Recommend what to watch from what is on screen: <browse text>` (`preset_question`); the stored `question` shows the expansion.
+  Other presets are unchanged.
+- A refusal ("I can't answer this one", "cannot tell", "No sources were found", "from the material I have") in the writer's reply is repaired
+  once ("do not refuse ..."). When it persists and any context exists (screen text, browse text or a source), the answer is a best-effort one-text
+  block naming the first titles on screen (`best_effort_answer`); with no context at all a refusal is kept.
+- Client: unchanged (phone page and TV send the same screen state). Old clients that send only `visible` keep working. Tests: `tests/test_research_browse.py`.
+  Extension parity: not applicable, the browser extension has no phone research.
+
 ### Acknowledged input and blank questions (addendum, 2026-12-04, UTB-786)
 
 - Blank questions: `POST /v1/me/research` with a blank or whitespace `question` answers `400 {"error":"no question"}` (no task, no gate, no
