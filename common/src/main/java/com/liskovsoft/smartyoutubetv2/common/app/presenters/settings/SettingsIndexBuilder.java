@@ -134,8 +134,12 @@ public final class SettingsIndexBuilder {
                 }
             }
         }
-        // The last row walked opened this dialog: it names the dialog, so the path is the sections above it
+        // The last row walked opened this dialog: it names the dialog, so the path is the sections above it. A top-level row
+        // that opens the dialog directly is the only section above it: its own title.
         String path = String.join(" > ", mPath.subList(0, Math.max(0, mPath.size() - 1)));
+        if (path.isEmpty() && !mPath.isEmpty()) {
+            path = mPath.get(0);
+        }
 
         for (OptionCategory category : categories) {
             for (OptionItem option : category.options) {

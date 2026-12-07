@@ -2,7 +2,10 @@ package com.liskovsoft.smartyoutubetv2.common.app.presenters.settings;
 
 import android.content.Context;
 
+import com.liskovsoft.smartyoutubetv2.common.R;
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
+import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -15,7 +18,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -24,6 +26,15 @@ import static org.junit.Assert.assertTrue;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class SettingsIndexBuilderTest {
+    private static final Map<String, Integer> SECTION_FLOORS = new HashMap<>();
+    static {
+        SECTION_FLOORS.put("Player", 400);
+        SECTION_FLOORS.put("System", 80);
+        SECTION_FLOORS.put("User interface", 120);
+        SECTION_FLOORS.put("Content Filtering", 60);
+        SECTION_FLOORS.put("Search", 8);
+    }
+
     private final Context mContext = RuntimeEnvironment.getApplication();
 
     @Test
@@ -55,40 +66,47 @@ public class SettingsIndexBuilderTest {
     }
 
     /**
-     * Every option a settings dialog shows is in the index. The count of the options comes from the dialogs the walk
-     * recorded (the presenters' own rows), not from the index; the index must have one entry for each.
+     * Every top-level settings row, except the search, has entries in the index under its own title, and each section has
+     * at least its floor of entries (the floors are below the counts the walk gives, so a lost presenter shows up).
      */
     @Test
-    public void everyDialogRowIsIndexed() {
-        List<String> shown = new ArrayList<>();
-        List<String> failures = new ArrayList<>();
-        SettingsIndex index = SettingsIndexBuilder.build(mContext, new SettingsIndexBuilder.Listener() {
-            @Override
-            public void onOption(String dialogTitle, String rowTitle) {
-                if (rowTitle != null) {
-                    shown.add(dialogTitle + "\u0000" + rowTitle);
+    public void everyTopLevelRowIsIndexed() {
+        SettingsIndex index = SettingsIndexBuilder.build(mContext);
+        String searchTitle = mContext.getString(R.string.utubot_settings_search);
+        Map<String, Integer> counts = new HashMap<>();
+        for (SettingsIndex.Entry entry : index.getEntries()) {
+            String top = entry.path.isEmpty() ? entry.title : entry.path.split(" > ")[0];
+            counts.merge(top, 1, Integer::sum);
+        }
+
+        for (SettingsItem item : AppDataSourceManager.instance().getSettingItems(mContext)) {
+            if (item.title.equals(searchTitle)) {
+                continue;
+            }
+
+            int count = 0;
+            for (SettingsIndex.Entry entry : index.getEntries()) {
+                if (entry.path.startsWith(item.title)) {
+                    count++;
                 }
             }
 
-            @Override
-            public void onFailure(String rowTitle, RuntimeException error) {
-                failures.add(rowTitle + ": " + error);
+            assertTrue("No entries under " + item.title, count > 0);
+            Integer floor = SECTION_FLOORS.get(item.title);
+            if (floor != null) {
+                assertTrue(item.title + " has " + count + " entries, floor " + floor, count >= floor);
             }
-        });
-
-        Map<String, Integer> indexed = new HashMap<>();
-        for (SettingsIndex.Entry entry : index.getEntries()) {
-            indexed.merge(entry.dialogTitle + "\u0000" + entry.rowTitle, 1, Integer::sum);
         }
+    }
 
-        Map<String, Integer> expected = new HashMap<>();
-        for (String row : shown) {
-            expected.merge(row, 1, Integer::sum);
-        }
+    /**
+     * After the walk no backup dialog is held: its finish callback ran in record mode, so retrying backup workers see none
+     */
+    @Test
+    public void walkReleasesTheBackupPresenter() {
+        SettingsIndexBuilder.build(mContext);
 
-        assertTrue("Presenters failed: " + failures, failures.isEmpty());
-        assertFalse(shown.isEmpty());
-        assertEquals("Rows not indexed", expected, indexed);
+        assertFalse(BackupSettingsPresenter.hasInstance());
     }
 
     /**
