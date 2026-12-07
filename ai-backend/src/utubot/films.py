@@ -922,7 +922,7 @@ class FilmSubtitles:
         if not cues:
             raise FilmRefused("That subtitle file has no readable lines.", reason="service")
         texts = normalize_all([text for _, _, text in cues], str(item.get("lang") or ""))
-        cues = [(start, end, text) for (start, end, _), text in zip(cues, texts)]
+        cues = [(start, end, text) for (start, end, _), text in zip(cues, texts, strict=True)]
         return webvtt(cues)
 
     async def fetch(

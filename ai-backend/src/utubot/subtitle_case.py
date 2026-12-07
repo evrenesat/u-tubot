@@ -183,7 +183,9 @@ def _convert(text: str, lang: str, english: bool, names: dict[str, str]) -> str:
     return "\n".join(_convert_line(line, lang, english, names) for line in text.split("\n"))
 
 
-def normalize_all(texts: list[str], lang: str | None, title_names: dict[str, str] | None = None) -> list[str]:
+def normalize_all(
+    texts: list[str], lang: str | None, title_names: dict[str, str] | None = None
+) -> list[str]:
     """The cues of one whole track: all caps by majority over the cues with enough letters, else unchanged."""
     eligible = [t for t in texts if _letters(t) >= MIN_LETTERS]
     caps = sum(1 for t in eligible if is_all_caps(t))
