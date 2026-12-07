@@ -333,7 +333,11 @@ public class MainUISettingsPresenter extends BasePresenter<Void> {
 
         settingsPresenter.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.home_rows_order), option -> showHomeRowsOrder()));
 
-        settingsPresenter.showDialog(getContext().getString(R.string.header_home), () -> BrowsePresenter.instance(getContext()).updateHomeRows());
+        settingsPresenter.showDialog(getContext().getString(R.string.header_home), () -> {
+            if (!settingsPresenter.isRecording()) {
+                BrowsePresenter.instance(getContext()).updateHomeRows();
+            }
+        });
     }
 
     private void showHomeRows() {

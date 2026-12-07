@@ -53,7 +53,20 @@ public class AccountSettingsPresenter extends BasePresenter<Void> {
     }
 
     public void show() {
-        mMediaServiceManager.loadAccounts(this::fetchImagesAndShowDialog);
+        mMediaServiceManager.loadAccounts(accounts -> {
+            if (AppDialogPresenter.instance(getContext()).isRecording()) {
+                // The walk can't wait for the avatars: the rows are built without them
+                List<Drawable> noIcons = new ArrayList<>();
+                if (accounts != null) {
+                    for (int i = 0; i < accounts.size(); i++) {
+                        noIcons.add(null);
+                    }
+                }
+                createAndShowDialog(accounts, noIcons);
+            } else {
+                fetchImagesAndShowDialog(accounts);
+            }
+        });
     }
 
     private void fetchImagesAndShowDialog(List<Account> accounts) {
