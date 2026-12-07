@@ -1,3 +1,13 @@
+## 2026-12-07 (UTB-1090: server settings review fixes, PR 640)
+
+- Restart baseline is taken after `apply()` from the effective config, so a restart key already stored does not stay flagged after a restart.
+- `change()` builds the candidate config, writes the transaction, then swaps `cfg.research`; a failing write leaves config and overlay unchanged.
+- A stored row that no longer fits is skipped back to the file value and named in `document()` (`from: config`, `note`); boot continues. When two stored rows conflict, the later key in sort order is the one skipped.
+- `min_len` is enforced for string and model settings.
+- Schema covers the seven `[research]` fields UTB-1082 added (`frames_max_count`, `quick_budget_s`, `followup_window_min`, `followup_position_s`, `scene_model`, `scene_max_tokens`, `scene_max_chars`), all live.
+- Test through a real service: a live `frame_keep_days` change reaches `ResearchService.prune_frames()`.
+- Module docstring now says `[research]` only; the admin surface is not the per-user settings search.
+
 ## 2026-12-07 (UTB-1082: quick mode and scene brief review fixes)
 
 - Quick mode: scene, plan and search run as one lane and vision in parallel, each under the quick budget; a test now fails if they run one after another.
@@ -13,6 +23,17 @@
 - Config: `followup_window_min`, `scene_model`, `scene_max_tokens`, `scene_max_chars`; column `research_tasks.scene` (additive).
 - Tests: `tests/test_research_scene.py` (actor in title, failed brief, vague link, window and title limits, explicit question); existing research tests updated for the new step and for the cache test's question.
 - Assumption: a scene brief is made only for questions about the screen (deictic or visual), so chatter and plain questions cost no extra call.
+
+## 2026-12-07 (UTB-1081: server settings route for [research], admin only, audited)
+
+- Survey (library first): the UTB-680 registry (`ai/MCP_CONFIG_PLAN.md`) is a plan on its own branch, not in `main`; nothing to reuse as code. Reused its model only: an admin overlay over `config.toml`, an audit row per change, restart flags. No new dependency.
+- New `ai/settings/server_schema.json` (68 keys, one per `[research]` field except `tts_key_file` and `browser_token_env`), with defaults checked against `ResearchConfig` by a test. Kept out of `ai/settings/schema.json` so the user and TV schema (Java and web) does not change.
+- New `src/utubot/server_settings.py`: the loader and validator, the overlay (`server_settings` table), the audit (`server_settings_audit`, token id only), `apply()` at start before services are built, and `change()`: all changes validated as one configuration, then one transaction; `null` removes the overlay.
+- Routes in `app.py`: `GET`/`PUT /v1/admin/server-settings`, `GET /v1/admin/server-settings/history`; all `admin_user` (non-admin `403`).
+- Restart keys: `workers` and `image_cache_mb` are read at construction; `browser_mcp_url` and `browser_gateway_url` are not read by the running server (only the CLI reader), so they are marked restart. Every other key is read per use and applies at once.
+- Packaging: `pyproject.toml` ships the server schema in the wheel.
+- Tests: `tests/test_server_settings.py` (39): schema completeness, defaults match code, type checks, precedence over the file, restart flag, batch validity, audit, admin refusal.
+- Full suite: 18 failures in `tests/test_research_language.py`, the same on the clean base (not caused by this change; not fixed here).
 
 ## 2026-12-06 (UTB-1046: research browser reader on the official MCP SDK, fail closed, safety merged)
 
