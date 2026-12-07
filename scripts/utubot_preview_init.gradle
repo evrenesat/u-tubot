@@ -1,0 +1,7 @@
+// Used only by scripts/utubot-preview: parallel test forks for the Android unit tests. Merges and CI run without it.
+allprojects {
+    tasks.withType(Test).configureEach {
+        maxParallelForks = Math.max(1, (Runtime.runtime.availableProcessors() / 2) as int)
+        forkEvery = 0
+    }
+}

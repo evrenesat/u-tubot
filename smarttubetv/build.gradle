@@ -49,6 +49,7 @@ def utubotVersionCodeOf = { String name ->
     }
     return parts.group(1).toInteger() * utubotVersionMajorStep + parts.group(2).toInteger() * utubotVersionMinorStep + parts.group(3).toInteger()
 }
+def utubotAppIdSuffix = System.getenv("UTUBOT_APP_ID_SUFFIX")
 def utubotVersionCode = utubotInput("UTUBOT_VERSION_CODE", "utubotVersionCode")?.toString()?.toInteger() ?: utubotVersionCodeOf(utubotVersionName)
 
 def utubotSigning = { String envName, String propName -> System.getenv(envName) ?: keystoreProperties[propName] }
@@ -214,6 +215,9 @@ android {
             versionCode utubotVersionCode
             versionName utubotVersionName
             matchingFallbacks = ['ststable']
+            if (utubotAppIdSuffix) {
+                applicationIdSuffix utubotAppIdSuffix
+            }
         }
     }
 }

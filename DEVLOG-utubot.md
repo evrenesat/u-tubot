@@ -1,3 +1,10 @@
+## 2026-12-07 (UTB-1092: preview pipeline final review)
+
+- Cause (review of `scripts/utubot-preview`, PR 641): `slowest_tests` read the main checkout's results, not the preview worktree; the version of a preview was not guaranteed above the installed build; `--impact` read the local branch and not the fetched head; the preview worktree name collided for `feat/a-b` and `feat-a/b`; a device that did not answer `dumpsys` stalled the run; the install went through `dev_install` with the release-signed build and no happy-path record for that APK.
+- Now: the test reports come from the worktree. A preview version is above the release and the installed patch, and a build with no APK of that name fails. `--impact` fetches the branch like the build does and reads `ls-tree` at that commit. The worktree directory carries a short hash of the branch name. A device query times out after 30 s and the run goes on. The happy-path pass counts only for the APK it tested (its SHA-256). The devices get the arm64 build with the `.preview` application id suffix (`UTUBOT_APP_ID_SUFFIX` in `smarttubetv/build.gradle`), which installs next to the release app without a signature clash or a data wipe. Gradle runs with `--build-cache`.
+- Not done here: `tv-install` and `phone-install` live in the owner's `~/.local/bin`, outside this repository. A `--preview APK` mode there (and the rule that the TCL is never launched) is for the owner's tooling; this script does not call them.
+- Tests: `ai-backend/tests/test_utubot_preview.py` (impact, duplicate names, slowest tests, release patch, version, slug, pass record) load the script by path. Existing `test_dev_install.py` still passes.
+
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
 - Cause: the answer's language was only asked for in the writer's prompt ("in the language of the question"). An English question on a Turkish video with an English screen got a half-Turkish answer, and the spoken answer used the one English voice, so Turkish was read as gibberish.
