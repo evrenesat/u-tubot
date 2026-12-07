@@ -2,43 +2,32 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import androidx.annotation.Nullable;
 
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamChoice.Signature;
-
 import java.util.Locale;
 
 /**
- * Keeps the stream of a series once it has played for {@link UtubotStreamChoice#STICKY_AFTER_S} without an error: the player reports the
- * playing time and the errors, this decides when the stream's signature is stored for the series ({@link UtubotStreamPrefs}).
+ * Tracks the playing time of a series episode: after {@link UtubotStreamChoice#STICKY_AFTER_S} without an error the play counts as started.
+ * Only a stream a viewer picked by hand is kept for the series ({@link UtubotStreamPrefs}); an automatic pick is never stored.
  *
  * <p>The addon id is the host of the addon address only: the address can carry a Real-Debrid key in its path, which is never stored.
  */
 public final class UtubotStreamKeeper {
-    private final UtubotSettings mSettings;
-    private final String mSeriesId;
-    private final Signature mSignature;
     private final String mReleaseKey;
     private long mPlayedMs;
     private boolean mErrored;
     private boolean mKept;
 
-    private UtubotStreamKeeper(UtubotSettings settings, String seriesId, Signature signature, String releaseKey) {
-        mSettings = settings;
-        mSeriesId = seriesId;
-        mSignature = signature;
+    private UtubotStreamKeeper(String releaseKey) {
         mReleaseKey = releaseKey;
     }
 
     /** A keeper for the series episode played from this release; null for a film (films have no series to keep for) */
     @Nullable
-    public static UtubotStreamKeeper forFilm(UtubotSettings settings, @Nullable UtubotFilmPlay film) {
+    public static UtubotStreamKeeper forFilm(@Nullable UtubotFilmPlay film) {
         if (film == null || !film.isSeries()) {
             return null;
         }
 
-        Stream stream = new Stream(film.streamName, film.streamUrl, UtubotRealDebridClient.resolutionPixels(film.streamName), film.sizeBytes);
-
-        return new UtubotStreamKeeper(settings, film.titleId, Signature.of(stream, addonId(settings.getFilmsAddonUrl())), film.releaseKey());
+        return new UtubotStreamKeeper(film.releaseKey());
     }
 
     /** Whether this keeper belongs to the release the film plays */
@@ -56,7 +45,6 @@ public final class UtubotStreamKeeper {
 
         if (UtubotStreamPrefs.keepAfterPlay(mPlayedMs / 1000, mErrored)) {
             mKept = true;
-            UtubotStreamPrefs.put(mSettings, mSeriesId, mSignature);
         }
     }
 
