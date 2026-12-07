@@ -57,6 +57,12 @@ ABOUT_TEXT_MAX = 120
 ONSET_KEY = "_onset"
 FILM_EXACT_BUCKET_S = 0.5
 VISIBLE_MAX = 30
+BROWSE_ROWS_MAX = 12
+BROWSE_CARDS_MAX = 30
+BROWSE_CARDS_TOTAL_MAX = 150
+CARD_KIND_MAX_CHARS = 20
+CARD_YEAR_MIN, CARD_YEAR_MAX = 1800, 2200
+CARD_RATING_MAX = 100.0
 TEXT_MAX_CHARS = 300
 URL_MAX_CHARS = 4000
 ID_MAX_CHARS = 200
@@ -137,6 +143,84 @@ def _text(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
     if not isinstance(value, str) or len(value) > limit:
         raise ScreenRefused(400, "a text field is not a short string")
     return value
+
+
+def _clip(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ScreenRefused(400, "a text field is not a string")
+    return value[:limit]
+
+
+def _number(value: Any, name: str, low: float, high: float) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise ScreenRefused(400, f"{name} must be a number")
+    if not (low <= value <= high):
+        return None
+    return float(value)
+
+
+def _card_number(value: Any, low: float, high: float) -> float | None:
+    if isinstance(value, str):
+        try:
+            value = float(value.strip())
+        except ValueError:
+            return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return None
+    if not (low <= value <= high):
+        return None
+    return float(value)
+
+
+def _card_year(value: Any) -> int | None:
+    number = _card_number(value, CARD_YEAR_MIN, CARD_YEAR_MAX)
+    if number is None or number != int(number):
+        return None
+    return int(number)
+
+
+def _card_text(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
+    return value[:limit] if isinstance(value, str) else None
+
+
+def _card(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    focused = value.get("focused")
+    card = {
+        "kind": _card_text(value.get("kind"), CARD_KIND_MAX_CHARS),
+        "title": _card_text(value.get("title")),
+        "year": _card_year(value.get("year")),
+        "id": _card_text(value.get("id"), ID_MAX_CHARS),
+        "subtitle": _card_text(value.get("subtitle")),
+        "rating": _card_number(value.get("rating"), 0.0, CARD_RATING_MAX),
+        "progress": _card_number(value.get("progress"), 0.0, 1.0),
+        "focused": focused if isinstance(focused, bool) else None,
+    }
+    return {k: v for k, v in card.items() if v is not None}
+
+
+def _browse_rows(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise ScreenRefused(400, "rows is a list")
+    rows: list[dict[str, Any]] = []
+    cards_left = BROWSE_CARDS_TOTAL_MAX
+    for row in value[:BROWSE_ROWS_MAX]:
+        if not isinstance(row, dict):
+            raise ScreenRefused(400, "a browse row is an object")
+        cards = row.get("cards")
+        if cards is None:
+            cards = []
+        if not isinstance(cards, list):
+            raise ScreenRefused(400, "the cards of a row are a list")
+        kept = [c for c in (_card(c) for c in cards[: min(BROWSE_CARDS_MAX, cards_left)]) if c]
+        cards_left -= len(kept)
+        rows.append({"title": _clip(row.get("title")), "cards": kept})
+    return [{k: v for k, v in row.items() if v is not None} for row in rows]
 
 
 def _video_id(value: Any) -> str | None:
@@ -292,6 +376,11 @@ def validate_state(doc: Any) -> dict[str, Any]:
             out["visible"].append(
                 {"video_id": _video_id(card.get("video_id")), "title": _text(card.get("title"))}
             )
+    section = doc.get("section")
+    if section is not None:
+        out["section"] = _clip(section)
+    if doc.get("rows") is not None:
+        out["rows"] = _browse_rows(doc.get("rows"))
     return {k: v for k, v in out.items() if v is not None}
 
 
