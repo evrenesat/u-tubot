@@ -125,7 +125,7 @@ def go_to_films():
 # ---------------------------------------------------------------- steps
 
 def step_1_start():
-    """The app starts and shows the main screen: top bar, clock and the rail with the Films entry."""
+    """The app starts and shows the main screen: top bar, clock and the rail with the Films and Results entries."""
     install_and_start()
     nodes, took = wait_for("the main screen", lambda n: text_of(n, "modern_top_bar_search") and text_of(n, "modern_top_bar_clock"), timeout=60)
     log("main screen after %.1f s" % took)
@@ -133,7 +133,7 @@ def step_1_start():
         raise StepFailed("the main screen is not the activity on top: %s" % droid.top_activity())
     sidebar_open()
     nodes = dump()
-    missing = [n for n in ("YouTube home", "Shorts", "Music") if not has_text(nodes, n, exact=True)]
+    missing = [n for n in ("YouTube home", "Shorts", "Music", "Results") if not has_text(nodes, n, exact=True)]
     if missing:
         raise StepFailed("the rail lacks %s" % missing)
     key("right", pause=0.5)

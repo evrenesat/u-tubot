@@ -24,7 +24,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.FocusDebouncer;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotAnswerModel;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCutFocus;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxNavigation;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxOpen;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotResultsOpen;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotKeys;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMenu;
@@ -503,7 +503,7 @@ public class UtubotPanelController implements UtubotUiHost.Host {
             openAnswer(landed, mOverlayTiles);
         } else {
             closeOverlay(false);
-            UtubotInboxOpen.open(mActivity, landed);
+            UtubotResultsOpen.open(mActivity, landed);
         }
     }
 
