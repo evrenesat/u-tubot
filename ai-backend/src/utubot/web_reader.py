@@ -34,12 +34,15 @@ from .urlguard import Resolver, UrlRejected, system_resolver, validate_url
 
 logger = logging.getLogger(__name__)
 
-Outcome = Literal["ok", "busy", "timeout", "unavailable", "unsafe", "login_required", "failed"]
+Outcome = Literal[
+    "ok", "busy", "timeout", "unavailable", "unsafe", "login_required", "failed", "not_allowed"
+]
 NAVIGATE = "browser_navigate"
 SNAPSHOT = "browser_snapshot"
 PAGE_URL = re.compile(r"Page URL:\s*(\S+)")
 ENVELOPE_BYTES = 64 * 1024
 FOREIGN_RETRIES = 1
+GATEWAY_TIMEOUT_S = 30.0
 
 _gate: dict[str, Any] = {"loop": None, "lock": None}
 
@@ -132,14 +135,16 @@ class WebReader:
     @classmethod
     def from_config(
         cls, config: Config, *, transport: httpx2.AsyncBaseTransport | None = None
-    ) -> WebReader:
+    ) -> WebReader | GatewayReader:
         cfg = config.research
+        token = os.environ.get(cfg.browser_token_env) if cfg.browser_token_env else None
+        if token and cfg.browser_mcp_url:
+            return cls(cfg, cfg.browser_mcp_url, token, transport=transport)
+        if cfg.browser_gateway_url:
+            return GatewayReader(cfg, cfg.browser_gateway_url, transport=transport)
         if not cfg.browser_mcp_url:
             raise ReaderError("unavailable", "no research browser is configured")
-        token = os.environ.get(cfg.browser_token_env) if cfg.browser_token_env else None
-        if not token:
-            raise ReaderError("unavailable", "the research browser token is not set")
-        return cls(cfg, cfg.browser_mcp_url, token, transport=transport)
+        raise ReaderError("unavailable", "the research browser token is not set")
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -215,6 +220,63 @@ class WebReader:
         if any(isinstance(leaf, (httpx2.HTTPError, OSError)) for leaf in _leaves(exc)):
             return ReaderError("unavailable", "the research browser did not answer")
         return ReaderError("failed", "the research browser returned an error")
+
+
+class GatewayReader:
+    """The read-only research gateway: `GET {browser_gateway_url}/page?url=...` returns the page text with a
+    `Page URL:` line. It checks only the requested host, so the caller checks the final address and the site."""
+
+    def __init__(
+        self,
+        cfg: ResearchConfig,
+        base_url: str,
+        *,
+        transport: httpx2.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._limit = cfg.browser_snapshot_max_bytes + ENVELOPE_BYTES
+        self._page_url = base_url.rstrip("/") + "/page"
+        self._http = httpx2.AsyncClient(transport=transport, timeout=GATEWAY_TIMEOUT_S)
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    async def open_page(self, url: str) -> tuple[str, str]:
+        try:
+            async with self._http.stream("GET", self._page_url, params={"url": url}) as response:
+                status = response.status_code
+                body = await _capped_body(response, self._limit)
+        except _TooLarge:
+            raise ReaderError("failed", "the page snapshot is too large") from None
+        except httpx2.TimeoutException:
+            raise ReaderError(
+                "timeout", "the research browser gateway did not answer in time"
+            ) from None
+        except (httpx2.HTTPError, OSError):
+            raise ReaderError(
+                "unavailable", "the research browser gateway did not answer"
+            ) from None
+        text = body.decode("utf-8", errors="replace")
+        if status == 403 and "host not allowed" in text.lower():
+            raise ReaderError(
+                "not_allowed", "the research browser gateway does not allow this host"
+            )
+        if status >= 500:
+            raise ReaderError("unavailable", "the research browser gateway failed")
+        if status >= 400:
+            raise ReaderError("failed", "the research browser gateway refused the read")
+        found = PAGE_URL.search(text)
+        if found is None:
+            raise ReaderError("failed", "the research browser gateway gave no page address")
+        return found.group(1), text
+
+
+async def _capped_body(response: httpx2.Response, limit: int) -> bytes:
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body.extend(chunk)
+        if len(body) > limit:
+            raise _TooLarge()
+    return bytes(body)
 
 
 class BrowserDriver(Protocol):

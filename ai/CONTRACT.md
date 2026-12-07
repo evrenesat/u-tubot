@@ -2476,6 +2476,10 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - Outcome names: `unsafe` is a URL refused by the safety check, so it does not collide with the research pipeline's `blocked` page outcome.
 - Not in this checkpoint: use from the research pipeline (B4).
 - CLI: `utubot reader-check <url>` prints `final url: ...`, `outcome: ok` and the first 300 characters of the snapshot; on error prints `outcome: <name>` and exits 1.
+- Second driver, `GatewayReader` (UTB-1061): the read-only research gateway on VM104 (evreniops PR 289). `GET {[research] browser_gateway_url}/page?url=<URL>` returns the page text with a `Page URL:` line; no token is sent; the request has a 30 s client timeout. `browser_gateway_url` has no default host in code.
+- `WebReader.from_config` picks the MCP driver when `RESEARCH_MCP_TOKEN` (`browser_token_env`) is set and `browser_mcp_url` is set, else the gateway when `browser_gateway_url` is set, else `unavailable`.
+- Gateway outcomes: a `403` whose body says `host not allowed` is `not_allowed` (the caller falls back to a plain fetch); `5xx` and no answer are `unavailable`; a timeout is `timeout`; other `4xx`, an oversized answer or no `Page URL:` line is `failed`. `read_page` runs the same final-URL and same-site checks on the gateway's answer (the gateway checks only the requested host, not redirects).
+- Clients: backend-only (the research browser reader); the phone and the extension see nothing new: not applicable.
 
 ## Gateway tool calls (addendum, UTB-1029, research agent checkpoint A2)
 
