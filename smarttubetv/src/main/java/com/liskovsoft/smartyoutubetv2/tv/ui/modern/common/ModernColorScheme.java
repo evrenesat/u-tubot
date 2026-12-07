@@ -112,6 +112,13 @@ public final class ModernColorScheme {
     }
 
     /**
+     * The dark color the player's controls gradient ends in: the scheme's (black in the OLED ones).
+     */
+    public static int playerScrim(Context context) {
+        return color(context, R.attr.modernPlayerScrimControls, R.color.modern_player_scrim_end);
+    }
+
+    /**
      * The text area of a card (hybrid skin): the info field of the classic cards in the scheme.
      */
     public static int cardBackground(Context context, boolean focused) {

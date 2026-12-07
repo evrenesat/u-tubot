@@ -1,3 +1,10 @@
+## 2026-12-06 (UTB-1043: the player's controls scrim is dark and band-free, darker under HDR and Dolby Vision)
+
+- Cause (owner's TCL, 4K Dolby Vision episode, Android 14): the bottom gradient of the controls was a 3-stop `GradientDrawable` (transparent, 44% at 33%, opaque grey `#131313` at the bottom). Its steps show as bands, and the TV's HDR blending lifts the dark end to light grey. The buttons were fine.
+- Now: `ModernPlayerScrim` draws the same layout (base dim `modern_player_scrim_base`, gradient from 243 dp) as 17 dithered stops along a smoothstep ramp. HDR, HLG and Dolby Vision (ColorInfo transfer, MIME type, codecs) use a more opaque middle (`#B3`) that ends in black. SDR keeps the middle at `#70` and the scheme's dark end; OLED ends in black as before. The scheme's gradient colors are theme color attributes now (`modernPlayerScrimControls` is a color). `modern_player_scrim_controls*.xml` are removed.
+- Survey (library first, from the platform APIs in this tree, not a web check): `GradientDrawable` in XML has no dithering and few stops, so the scrim uses `LinearGradient` (many stops) and `Paint.setDither(true)`; the ease is computed here. No Media3 guidance on UI over HDR was checked; the darker opaque layer is the owner's requested fix, confirmed on the TCL only after release.
+- Tests: `ModernPlayerScrimTest` (7): the ease, rendered 1920x1080 columns without a step above 2 levels and monotonic, the HDR gradient darker than SDR at the bottom and over a mid-grey frame, HDR detection by transfer, MIME and codec.
+- Not confirmed: the real DV look on the TCL. The coordinator checks it after release.
 ## 2026-12-06 (UTB-1024: wake captures with speech are always sent; PR 585 review)
 
 - Cause of the stray "The recording hit its limit. Tap to send.": a wake capture that reached its cap was kept as a `Draft` the page showed until a tap, even when the user never meant to record. Across a restart the same capture could reappear.
@@ -68,6 +75,12 @@
 - Code: `UtubotScreenState.subtitlesNear` (pure rule), `UtubotFilmCaptions.subtitleLines`, `UtubotScreenShare.refreshPlayback`. Contract: "Film subtitle lines".
 - Tests: `UtubotScreenStateTest` (window, order, cap, trimming, omitted case; 24 pass), `UtubotFilmCaptionsTest` (8 pass). Gradle `:common:testStutubotDebugUnitTest` filtered to these classes.
 - Parity: n/a (the extension plays no films).
+## 2026-12-06 (UTB-1017: TV film stall a few seconds into playback, subtitle re-prepare)
+
+- Cause (TV log): the late subtitle checks (5 s, 20 s) re-run the film subtitle default. Each re-attaches the same subtitle and calls `prepare` at the playing position, which flushes the decoder and audio and drops the buffer (BUFFERING at 2058 ms, `onPositionReset`).
+- Fix: `ExoPlayerController.setFilmSubtitle` skips the re-prepare when the same subtitle file and track are already attached and selected (`isFilmSubtitleAttached`). A change of file, track, or off still re-prepares.
+- Tests: `FilmSubtitleReattachTest` (6), `ExoPlayerControllerCaptionsTest` (4) pass.
+- Open: `UtubotFilmStart` instrumentation and the server-side hypotheses (a), (b), (c), (e) are not done; they need a device log from the next build.
 
 ## 2026-12-06 (UTB-1007 checkpoint 5: watch progress removal identity and clock correction)
 

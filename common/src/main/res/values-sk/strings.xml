@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="header_home">Domov</string>
+    <string name="header_home">Domov na YouTube</string>
+    <string name="search_films_series_youtube_hint">Filmy, seriály a YouTube</string>
     <string name="title_search">Vyhľadávanie</string>
     <string name="header_subscriptions">Odbery</string>
     <string name="header_history">História</string>
