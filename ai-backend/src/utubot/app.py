@@ -1163,6 +1163,15 @@ def create_app(
             "intent": svc.intent.counts(),
         }
 
+    @app.get("/v1/admin/wake")
+    async def admin_wake(
+        days: int = Query(7, ge=1, le=90),
+        limit: int = Query(100, ge=1, le=500),
+        admin: UserConfig = Depends(admin_user),
+    ):
+        """The newest wake triggers the phones reported, with outcome counts and the sent share."""
+        return svc.device_reports.wake_events(days, limit)
+
     @app.get("/v1/admin/archive")
     async def admin_archive(
         video_id: str | None = None,

@@ -146,6 +146,49 @@ class DeviceReports:
             "anrs": int(row["anrs"]),
         }
 
+    def wake_events(self, days: int = 7, limit: int = 100) -> dict[str, Any]:
+        """The newest wake triggers the phones reported (`wake.events`), the outcome counts and the false-accept share.
+
+        A trigger is `sent` when the question reached the server, `no_speech` when the capture heard no words and
+        `cancelled` when the user ended it without speech. Only counters and times are stored, never audio or text.
+        """
+        since = self.clock() - days * SECONDS_PER_DAY
+        rows = self.db.all(
+            "SELECT id,user,device_id,device_name,received_at,body FROM device_reports WHERE received_at>=? ORDER BY id DESC",
+            [since],
+        )
+        events: list[dict[str, Any]] = []
+        outcomes: dict[str, int] = {}
+        for row in rows:
+            report = json.loads(gzip.decompress(row["body"]))
+            wake = report.get("wake") if isinstance(report, dict) else None
+            for event in (wake or {}).get("events") or []:
+                if not isinstance(event, dict):
+                    continue
+                outcome = _text(event.get("outcome"))
+                outcomes[outcome] = outcomes.get(outcome, 0) + 1
+                if len(events) < limit:
+                    events.append(
+                        {
+                            "report_id": row["id"],
+                            "device_name": row["device_name"],
+                            "at_ms": event.get("at_ms"),
+                            "score": event.get("score"),
+                            "voiced_ms": event.get("voiced_ms"),
+                            "rec_s": event.get("rec_s"),
+                            "outcome": outcome,
+                        }
+                    )
+        total = sum(outcomes.values())
+        sent = outcomes.get("sent", 0)
+        return {
+            "days": days,
+            "triggers": total,
+            "outcomes": outcomes,
+            "sent_share": round(sent / total, 3) if total else None,
+            "events": events,
+        }
+
 
 NO_DEVICE = "this route is for a paired TV; a browser session or config token has no device"
 

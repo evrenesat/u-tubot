@@ -40,6 +40,7 @@ R_JUDGE_CLEAR = "judge-clear"
 R_JUDGE_UNCLEAR = "judge-unclear"
 R_JUDGE_TIMEOUT = "judge-timeout"
 R_JUDGE_ERROR = "judge-error"
+R_TV_AUDIO = "tv-audio"
 
 WAKE_PHRASES = (("hey", "jarvis"), ("ok", "jarvis"), ("okay", "jarvis"), ("jarvis",))
 FILLER = frozenset(
@@ -172,6 +173,47 @@ def has_cue(words: list[str], cfg: IntentConfig) -> bool:
     return any(w in cfg.question_words or w in cfg.command_verbs for w in words)
 
 
+def tv_reference(state: dict[str, Any], cfg: IntentConfig) -> list[str]:
+    """The words the TV's own audio gave near the position: reported subtitle lines, else the stored transcript's segments."""
+    position = state.get("position_s")
+    if not isinstance(position, int | float) or state.get("screen") != "player":
+        return []
+    low, high = position - cfg.tv_audio_window_s, position + cfg.tv_audio_window_s
+    film = state.get("film") or {}
+    lines = [
+        line["text"]
+        for line in film.get("subtitles_near") or []
+        if isinstance(line, dict)
+        and isinstance(line.get("t_s"), int | float)
+        and isinstance(line.get("text"), str)
+        and low <= line["t_s"] <= high
+    ]
+    return words_of(" ".join(lines))
+
+
+def tv_audio_overlap(text: str, reference: list[str]) -> float:
+    """The share of the question's words that appear in order in the TV's audio (a subsequence match)."""
+    words = body_words(text)
+    if not words or not reference:
+        return 0.0
+    matched = 0
+    pos = 0
+    for word in words:
+        try:
+            pos = reference.index(word, pos) + 1
+        except ValueError:
+            continue
+        matched += 1
+    return matched / len(words)
+
+
+def heard_from_tv(text: str, state: dict[str, Any], cfg: IntentConfig) -> bool:
+    """True when the text is mostly the TV's own audio near the position (a voice question picked up from the room)."""
+    if len(body_words(text)) < cfg.min_words:
+        return False
+    return tv_audio_overlap(text, tv_reference(state, cfg)) >= cfg.tv_audio_overlap
+
+
 async def held_by_gate(
     svc: Any, user: str, body: dict[str, Any], text: str, device: str | None
 ) -> dict[str, Any] | None:
@@ -181,7 +223,10 @@ async def held_by_gate(
     latest = svc.screens.latest(user, device)
     state = (latest or {}).get("state") or {}
     verdict = await svc.intent.judge(
-        text, {"screen": state.get("screen"), "title": state.get("title")}, body.get("source")
+        text,
+        {"screen": state.get("screen"), "title": state.get("title")},
+        body.get("source"),
+        state=state,
     )
     if verdict.clear:
         return None
@@ -199,12 +244,20 @@ class IntentGate:
         return self.cfg.intent
 
     async def judge(
-        self, text: str, screen_context: dict[str, Any] | None = None, source: str | None = None
+        self,
+        text: str,
+        screen_context: dict[str, Any] | None = None,
+        source: str | None = None,
+        *,
+        state: dict[str, Any] | None = None,
     ) -> Verdict:
         """The verdict for a voice text. Counted and logged by reason code; the text is never logged."""
         conf = self.conf
         if not conf.enabled:
             return Verdict(CLEAR, R_JUDGE_CLEAR)
+        if state is not None and heard_from_tv(text, state, conf):
+            self.record(Verdict(ACCIDENTAL, R_TV_AUDIO), text, source)
+            return Verdict(ACCIDENTAL, R_TV_AUDIO)
         verdict = rules(text, conf)
         if verdict is None:
             verdict = await self._model(text, screen_context or {})

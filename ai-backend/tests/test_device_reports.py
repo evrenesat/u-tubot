@@ -113,3 +113,42 @@ def test_cli_list_and_show(env, tmp_path, capsys):
     assert main(["--config", str(config), "reports", "show", str(first)]) == 0
     assert json.loads(capsys.readouterr().out)["report"]["events"] == REPORT["events"]
     assert main(["--config", str(config), "reports", "show", "9999"]) == 1
+
+
+WAKE_REPORT = {
+    "app": {"version": "0.3.80"},
+    "wake": {
+        "events": [
+            {"at_ms": 1000, "score": 0.91, "voiced_ms": 1800, "rec_s": 3, "outcome": "sent"},
+            {"at_ms": 2000, "score": 0.62, "voiced_ms": 0, "rec_s": 30, "outcome": "no_speech"},
+            {"at_ms": 3000, "score": 0.7, "voiced_ms": 400, "rec_s": 5, "outcome": "cancelled"},
+        ]
+    },
+}
+
+
+async def test_wake_events_are_stored_with_the_report_and_summarised(env):
+    _, client = await tv(env)
+    assert (await client.post("/v1/device/reports", json=WAKE_REPORT)).status_code == 200
+    doc = (await env.client.get("/v1/admin/wake")).json()
+    assert doc["triggers"] == 3
+    assert doc["outcomes"] == {"sent": 1, "no_speech": 1, "cancelled": 1}
+    assert doc["sent_share"] == 0.333
+    assert [e["outcome"] for e in doc["events"]] == ["sent", "no_speech", "cancelled"]
+    assert doc["events"][0]["voiced_ms"] == 1800 and doc["events"][0]["rec_s"] == 3
+    assert doc["events"][0]["device_name"] == "Den TV"
+
+
+async def test_a_report_without_wake_events_adds_nothing(env):
+    _, client = await tv(env)
+    assert (await client.post("/v1/device/reports", json=REPORT)).status_code == 200
+    doc = (await env.client.get("/v1/admin/wake")).json()
+    assert doc == {"days": 7, "triggers": 0, "outcomes": {}, "sent_share": None, "events": []}
+
+
+async def test_the_wake_list_is_capped_but_the_counts_are_not(env):
+    _, client = await tv(env)
+    many = {"wake": {"events": [{"at_ms": i, "outcome": "sent"} for i in range(30)]}}
+    assert (await client.post("/v1/device/reports", json=many)).status_code == 200
+    doc = (await env.client.get("/v1/admin/wake?limit=10")).json()
+    assert doc["triggers"] == 30 and len(doc["events"]) == 10

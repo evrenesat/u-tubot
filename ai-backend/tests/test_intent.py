@@ -426,3 +426,59 @@ async def test_a_held_question_start_context_is_logged_as_question(
     caplog.set_level(logging.INFO, logger="utubot.intent")
     await env.client.post("/v1/me/research", json={"question": "hey jarvis", "source": "voice"})
     assert any("words=0 source=voice start=other" in r.getMessage() for r in caplog.records)
+
+
+PLAYING = {
+    "screen": "player",
+    "position_s": 600.0,
+    "film": {
+        "subtitles_near": [
+            {"t_s": 598.0, "text": "we should leave before the storm"},
+            {"t_s": 602.0, "text": "where is the boat"},
+            {"t_s": 900.0, "text": "far away line about the harbour"},
+        ]
+    },
+}
+
+
+def test_a_question_the_tv_is_saying_is_held_as_tv_audio():
+    assert intentgate.heard_from_tv("where is the boat", PLAYING, IntentConfig())
+
+
+def test_a_question_the_tv_is_not_saying_is_not_held_for_tv_audio():
+    assert not intentgate.heard_from_tv("who is the captain today", PLAYING, IntentConfig())
+
+
+def test_tv_audio_far_from_the_position_does_not_count():
+    state = {**PLAYING, "position_s": 5000.0}
+    assert not intentgate.heard_from_tv("where is the boat", state, IntentConfig())
+
+
+def test_no_reference_outside_a_player_screen():
+    state = {**PLAYING, "screen": "home"}
+    assert intentgate.tv_reference(state, IntentConfig()) == []
+    assert not intentgate.heard_from_tv("where is the boat", state, IntentConfig())
+
+
+def test_overlap_needs_the_words_in_order():
+    reference = ["we", "should", "leave", "before", "the", "storm"]
+    assert intentgate.tv_audio_overlap("the storm before we leave", reference) < 0.6
+    assert intentgate.tv_audio_overlap("we should leave before the", reference) == 1.0
+
+
+def test_a_short_question_is_never_tv_audio():
+    assert not intentgate.heard_from_tv("the boat", PLAYING, IntentConfig())
+
+
+async def test_judge_holds_tv_audio_and_counts_it(env):
+    svc = env.svc
+    verdict = await svc.intent.judge("where is the boat", {}, "voice", state=PLAYING)
+    assert verdict == Verdict(ACCIDENTAL, intentgate.R_TV_AUDIO)
+    row = svc.db.one("SELECT n FROM intent_verdicts WHERE reason=?", [intentgate.R_TV_AUDIO])
+    assert row["n"] == 1
+
+
+async def test_judge_with_the_gate_off_does_not_hold_tv_audio(env):
+    env.svc.intent.cfg.intent.enabled = False
+    verdict = await env.svc.intent.judge("where is the boat", {}, "voice", state=PLAYING)
+    assert verdict.clear

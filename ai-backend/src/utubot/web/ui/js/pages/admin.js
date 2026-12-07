@@ -3,6 +3,7 @@ import { h, mount } from "../dom.js";
 import { fmtBytes } from "../jobtext.js";
 import { bigCode, button, card, empty, errorText, field, fmtAgo, fmtDuration, fmtNumber, note, pill, select, statRow, switchRow, textInput, toast } from "../components.js";
 import * as ledger from "./ledger.js";
+import * as wake from "./wake.js";
 import { filteringForm } from "./filtering.js";
 import { modelsForm } from "./models.js";
 import { transcriptPolicyForm } from "./transcripts.js";
@@ -132,6 +133,11 @@ async function usersPage(view) {
         "Feature models",
         h("div", { class: "row" }, h("a", { class: "btn sec", href: "#/admin/features", text: "Choose the model each feature runs on" })),
         note("Point each feature at a modelgate alias, with the last 7 days of calls, tokens, cost and time."),
+      ),
+      card(
+        "Wake word",
+        h("div", { class: "row" }, h("a", { class: "btn sec", href: "#/admin/wake", text: "See the wake triggers the TVs and phones reported" })),
+        note("Each wake trigger reported by the phones, with its score, the voice heard and whether it was sent, with no speech or cancelled."),
       ),
       card(
         "Error ledger",
@@ -368,6 +374,7 @@ export async function render(view, { rest }) {
   if (rest[0] === "archive") return archivePage(view);
   if (rest[0] === "features") return featuresPage(view);
   if (rest[0] === "ledger") return ledger.render(view, { rest });
+  if (rest[0] === "wake") return wake.render(view, { rest });
   if (rest[0] === "user" && rest[1]) return userSettingsPage(view, rest[1]);
   return usersPage(view);
 }

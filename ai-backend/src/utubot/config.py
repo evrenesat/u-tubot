@@ -549,6 +549,8 @@ class IntentConfig(BaseModel):
     judge_hold_max_words: int = Field(5, ge=1)
     judge_timeout_s: float = Field(3.0, gt=0)
     judge_tier: str = "fast"
+    tv_audio_window_s: float = Field(60.0, gt=0)
+    tv_audio_overlap: float = Field(0.6, gt=0, le=1)
     question_words: list[str] = Field(
         default_factory=lambda: [
             "who",
