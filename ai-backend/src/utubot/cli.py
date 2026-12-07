@@ -542,6 +542,33 @@ def cmd_media_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_reader_check(args: argparse.Namespace) -> int:
+    """Open one URL in the research browser and print what came back (no login or safety check here)."""
+    import asyncio
+
+    from .web_reader import ReaderError, WebReader
+
+    cfg = load_config(args.config)
+
+    async def run() -> tuple[str, str]:
+        reader = WebReader.from_config(cfg)
+        try:
+            return await reader.open_page(args.url)
+        finally:
+            await reader.aclose()
+
+    try:
+        final_url, snapshot = asyncio.run(run())
+    except ReaderError as exc:
+        print(f"outcome: {exc.outcome}")
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"final url: {final_url}")
+    print("outcome: ok")
+    print(snapshot[:300])
+    return 0
+
+
 def cmd_prompts_validate(args: argparse.Namespace) -> int:
     try:
         with open(args.file, encoding="utf-8") as fh:
@@ -868,6 +895,11 @@ def main(argv: list[str] | None = None) -> int:
         help="the pipeline class this file serves (default: video)",
     )
     imp.set_defaults(func=cmd_media_import)
+    reader = sub.add_parser(
+        "reader-check", help="open one URL in the research browser and print the result"
+    )
+    reader.add_argument("url")
+    reader.set_defaults(func=cmd_reader_check)
     args = parser.parse_args(argv)
     return args.func(args)
 
