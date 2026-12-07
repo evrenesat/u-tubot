@@ -19,7 +19,8 @@ const WAIT_MS = 10000;
 const BUDGET_MS = Number(process.env.BROWSER_BUDGET_MS) || 120000;
 const problems = [];
 
-const iso = () => new Date().toISOString();
+// The page renders created_at as Unix seconds (new Date(createdAt * 1000)); the stub answers with the same shape.
+const nowS = () => Math.floor(Date.now() / 1000);
 
 function session() {
   return { user: { id: "owner", name: "owner" }, admin: false, class: "normal", csrf: "csrf-demo", via: "cookie", has_password: true };
@@ -37,7 +38,7 @@ function stubApi(state) {
     if (path === "/v1/me/research" && method === "POST") {
       state.posted.push(body);
       const id = String(state.nextId++);
-      state.tasks[id] = { id, question: body.question, mode: "quick", status: "working", steps: [], answer: null, seconds: 0, speech: "none", about: null, created_at: iso(), session_id: null, parent_id: null };
+      state.tasks[id] = { id, question: body.question, mode: "quick", status: "working", steps: [], answer: null, seconds: 0, speech: "none", about: null, created_at: nowS(), session_id: null, parent_id: null };
       return { id, mode: "quick", status: "queued", held: false };
     }
     const cancel = /^\/v1\/me\/research\/([^/]+)\/cancel$/.exec(path);
