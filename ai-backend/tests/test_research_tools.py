@@ -8,11 +8,21 @@ from __future__ import annotations
 import pytest
 
 from tests.researchmode_world import World, article_html, make_cfg, make_store, services
+from utubot.artifacts import ArtifactCache
 from utubot.config import UserConfig
 from utubot.content import ContentService
 from utubot.db import Database
 from utubot.llm import ChatResult
-from utubot.research_tools import TaskReach, captions, read_page, screen, search_web
+from utubot.research_tools import (
+    TOOLS,
+    TaskReach,
+    ToolSession,
+    captions,
+    film_captions,
+    read_page,
+    screen,
+    search_web,
+)
 from utubot.researchmode import extract
 from utubot.researchmode.search import SearchService
 from utubot.screens import ScreenStore
@@ -351,3 +361,180 @@ def test_screen_without_a_tv_is_a_refusal_and_over_the_cap_keeps_the_core():
     assert result["truncated"] is True
     assert result["state"]["position_s"] == 5.0 and "notes" not in result["state"]
     assert len(str(result)) < cfg.research.tool_result_max_chars + 500
+
+
+async def test_a_film_is_read_from_the_subtitle_lines_the_tv_reported_near_the_pause():
+    cfg, _db, _llm, content, _fake = tools()
+    state = {
+        "screen": "film",
+        "position_s": 40.0,
+        "duration_s": 7200,
+        "film": {
+            "id": "imdb:tt1",
+            "stream_url": "https://films.example/a.mp4",
+            "subtitles_near": [
+                {"t_s": 31.0, "text": "Where were you"},
+                {"t_s": 33.5, "text": "  at the   harbour "},
+                {"t_s": 38.0, "text": "Nowhere"},
+            ],
+        },
+    }
+    result = await film_captions(cfg, content, state, 30.0, 50.0, position_s=50.0, no_future=True)
+    assert result["ok"] and result["timed"] and result["lines"] == 3
+    assert result["text"].splitlines() == [
+        "[00:31] Where were you",
+        "[00:33] at the harbour",
+        "[00:38] Nowhere",
+    ]
+    assert result["video_id"] == "imdb:tt1"
+
+
+async def test_a_film_range_before_its_subtitles_and_a_film_without_any_are_refusals():
+    cfg, _db, _llm, content, _fake = tools()
+    state = {
+        "screen": "film",
+        "position_s": 40.0,
+        "film": {"subtitles_near": [{"t_s": 31.0, "text": "a"}]},
+    }
+    early = await film_captions(cfg, content, state, 0.0, 10.0, position_s=40.0, no_future=True)
+    assert early["ok"] and early["lines"] == 0 and early["text"] == ""
+    bare = await film_captions(cfg, content, {"screen": "film", "film": {}}, 0.0, 10.0)
+    assert bare == {"ok": False, "reason": "no_captions"}
+
+
+async def test_a_film_with_a_bad_subtitle_list_is_a_refusal_not_a_crash():
+    cfg, _db, _llm, content, _fake = tools()
+    for film in ({"subtitles_near": "not a list"}, {"subtitles_near": [None, {"t_s": "x"}]}):
+        result = await film_captions(cfg, content, {"screen": "film", "film": film}, 0.0, 10.0)
+        assert result == {"ok": False, "reason": "no_captions"}
+
+
+async def test_a_film_long_enough_to_condense_is_not_stored_in_the_cache():
+    cfg, db, llm, content, _fake = tools()
+    cfg.research.tool_captions_max_chars = 200
+    cfg.summary.token_budget = 50
+    lines = [{"t_s": float(i), "text": "a long remark about the harbour " * 3} for i in range(30)]
+    state = {
+        "screen": "film",
+        "position_s": 100.0,
+        "film": {"id": "imdb:tt9", "subtitles_near": lines},
+    }
+    result = await film_captions(cfg, content, state, 0.0, 30.0, position_s=100.0, no_future=True)
+    assert result["ok"] and result["condensed"]
+    assert db.one("SELECT COUNT(*) AS n FROM condensed")["n"] == 0
+
+
+async def test_ranges_under_a_second_apart_get_their_own_condensed_rows():
+    cfg, db, _llm, content, _fake = tools()
+    cfg.research.tool_captions_max_chars = 300
+    cfg.summary.token_budget = 60
+    segments = [
+        (i * 0.4, i * 0.4 + 0.4, f"line {i} the bridge and the harbour remark") for i in range(600)
+    ]
+    fake = FakeTranscripts(timed(segments, 240))
+    first = await captions(cfg, fake, content, VID, 0.0, 120.0)
+    second = await captions(cfg, fake, content, VID, 0.0, 120.4)
+    assert first["condensed"] and second["condensed"]
+    keys = sorted(row["video_id"] for row in db.all("SELECT video_id FROM condensed"))
+    assert len(keys) == 2
+    assert keys[0].startswith(VID + "@") and keys[1].startswith(VID + "@") and keys[0] != keys[1]
+
+
+async def test_the_condensed_rows_of_a_span_are_listed_and_purged_with_the_video():
+    cfg, _db, _llm, content, _fake = tools()
+    content.db.execute(
+        "INSERT INTO condensed(video_id,budget,unit,text,created_at) VALUES(?,?,?,?,?)",
+        [VID + "@0.000-60.000", 1000, "chars", "notes", 1.0],
+    )
+    content.db.execute(
+        "INSERT INTO condensed(video_id,budget,unit,text,created_at) VALUES(?,?,?,?,?)",
+        [VID, 700, "tokens", "whole", 1.0],
+    )
+    content.db.execute(
+        "INSERT INTO condensed(video_id,budget,unit,text,created_at) VALUES(?,?,?,?,?)",
+        [VID + "X@0.000-60.000", 1000, "chars", "other", 1.0],
+    )
+    cache = ArtifactCache(content.db, None, content, None, None)
+    rows = {a["kind"]: a["rows"] for a in cache.inventory(VID)["artifacts"]}
+    assert rows["condensed"] == 2
+    assert cache.purge(VID, ["condensed"]) == {"condensed": 2}
+    assert (
+        content.db.one(
+            "SELECT COUNT(*) AS n FROM condensed WHERE video_id=?", [VID + "X@0.000-60.000"]
+        )["n"]
+        == 1
+    )
+
+
+async def test_a_whole_video_row_and_a_char_budget_row_do_not_collide():
+    cfg, db, _llm, content, _fake = tools()
+    cfg.summary.token_budget = 100
+    db.execute(
+        "INSERT INTO condensed(video_id,budget,unit,text,created_at) VALUES(?,?,?,?,?)",
+        [VID, 100, "tokens", "whole video notes", 1.0],
+    )
+    long_text = "word " * 2000
+    span = await content.condensed(
+        Transcript(VID, long_text, "en", "x"), budget_chars=400, span="0-1"
+    )
+    assert span != "whole video notes"
+    assert (
+        db.one("SELECT unit FROM condensed WHERE video_id=? AND budget=400", [VID + "@0-1"])["unit"]
+        == "chars"
+    )
+
+
+async def test_a_link_found_in_a_read_page_becomes_openable():
+    world = World()
+    world.add_page(
+        "news-daily.com/story",
+        article_html().replace(
+            "<article>", "<article>Read more at https://other-site.net/linked. "
+        ),
+    )
+    world.add_page("other-site.net/linked", article_html("Linked page"))
+    cfg, _store, _clock, _search, fetcher = services(world)
+    reach = TaskReach()
+    reach.allow([STORY])
+    assert (await read_page(cfg, fetcher, reach, "https://other-site.net/linked", user=None))[
+        "reason"
+    ] == "url_not_seen"
+    assert (await read_page(cfg, fetcher, reach, STORY, user=None))["ok"]
+    opened = await read_page(cfg, fetcher, reach, "https://other-site.net/linked", user=None)
+    assert opened["ok"] and opened["via"] == "plain" and "harbour" in opened["text"]
+
+
+def test_the_tool_registry_lists_every_tool_with_a_json_schema():
+    names = [spec["name"] for spec in TOOLS]
+    assert names == ["captions", "search_web", "read_page", "screen", "transcribe", "frames"]
+    for spec in TOOLS:
+        assert isinstance(spec["description"], str) and spec["description"]
+        params = spec["parameters"]
+        assert params["type"] == "object"
+        assert set(params.get("required", [])) <= set(params["properties"])
+
+
+async def test_a_tool_session_refuses_an_unknown_tool_and_bad_arguments():
+    from utubot.research_transcribe import TranscribeDeps
+
+    cfg, _db, _llm, content, fake = tools(timed(long_segments(120), 600))
+    session = ToolSession(
+        cfg=cfg,
+        state={"screen": "player", "video_id": VID, "position_s": 60.0},
+        user="owner",
+        user_cfg=None,
+        transcripts=fake,
+        content=content,
+        search=None,
+        fetcher=None,
+        store=None,
+        transcribe_deps=TranscribeDeps(cfg, None),
+        frames_service=None,
+        vision=None,
+    )
+    assert await session.call("shell", {}) == {"ok": False, "reason": "unknown_tool"}
+    assert await session.call("captions", "not a dict") == {"ok": False, "reason": "bad_arguments"}
+    assert await session.call("transcribe", {"start_s": 1}) == {
+        "ok": False,
+        "reason": "bad_arguments",
+    }

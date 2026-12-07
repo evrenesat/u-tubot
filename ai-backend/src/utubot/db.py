@@ -393,6 +393,7 @@ TRANSCRIPT_COLUMNS = {
     "origin": "TEXT",
 }
 CAPTION_COLUMNS = {"job_id": "TEXT", "timing_version": "INTEGER", "timing": "TEXT"}
+CONDENSED_COLUMNS = {"unit": "TEXT NOT NULL DEFAULT 'tokens'"}
 ARCHIVE_COLUMNS = {"last_used_at": "REAL"}
 PART_COLUMNS = {"speechless": "INTEGER NOT NULL DEFAULT 0"}
 TRANSCRIPT_REQUEST_COLUMNS = {"attempts": "INTEGER NOT NULL DEFAULT 0"}
@@ -492,6 +493,7 @@ class Database:
         self._add_missing_columns("policy_overrides", POLICY_COLUMNS)
         self._add_missing_columns("transcripts", TRANSCRIPT_COLUMNS)
         self._add_missing_columns("captions", CAPTION_COLUMNS)
+        self._add_missing_columns("condensed", CONDENSED_COLUMNS)
         self._add_missing_columns("media_archive", ARCHIVE_COLUMNS)
         self._add_missing_columns("transcript_requests", TRANSCRIPT_REQUEST_COLUMNS)
         self._add_missing_columns("transcript_parts", PART_COLUMNS)

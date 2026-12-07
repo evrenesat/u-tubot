@@ -7,6 +7,7 @@ No YouTube and no real service is contacted.
 from __future__ import annotations
 
 import array
+import asyncio
 import shutil
 import subprocess
 import threading
@@ -21,18 +22,21 @@ from utubot.captions.types import Segment
 from utubot.config import Config
 from utubot.research_transcribe import (
     ASR_FAILED,
+    ASR_TIMEOUT,
     BAD_RANGE,
     BUDGET_SPENT,
+    NO_AUDIO,
     NOTHING_PLAYING,
     PLAYLIST_REFUSED,
     RANGE_NOT_PLAYED,
     SLICE_FAILED,
+    TRACKS_UNREADABLE,
     AudioTrack,
     TranscribeBudget,
     TranscribeDeps,
     pick_track,
-    transcribe,
 )
+from utubot.research_transcribe import transcribe as _transcribe_once
 from utubot.screens import StreamSource
 
 pytestmark = pytest.mark.skipif(
@@ -234,6 +238,14 @@ def make_cfg(**research) -> Config:
     for key, value in research.items():
         setattr(cfg.research, key, value)
     return cfg
+
+
+async def transcribe(deps, state, start_s, end_s, *, budget=None, **kwargs):
+    """One question's call: a fresh budget of the configured total unless one is given."""
+    total = deps.cfg.research.transcribe_total_s
+    return await _transcribe_once(
+        deps, state, start_s, end_s, budget=budget or TranscribeBudget(total), **kwargs
+    )
 
 
 def film_state(url: str, position: float, **extra) -> dict:
@@ -505,3 +517,307 @@ async def test_a_youtube_video_with_no_downloader_is_unavailable_not_a_crash():
         20.0,
     )
     assert result == {"ok": False, "error": "YouTube could not be reached just now"}
+
+
+@pytest.fixture(scope="module")
+def six_channel_film(tmp_path_factory):
+    """A short MKV whose Turkish track is 6-channel (5.1) with the beeps on the centre channel; the English track is stereo."""
+    path = tmp_path_factory.mktemp("surround") / "surround.mkv"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"anullsrc=r=16000:cl=stereo:d={DURATION_S}",
+            "-f",
+            "lavfi",
+            "-i",
+            f"aevalsrc=0|0|0|0|0|{BEEP}:s=16000:d={DURATION_S}:c=5.1",
+            "-map",
+            "0:a",
+            "-map",
+            "1:a",
+            "-c:a",
+            "pcm_s16le",
+            "-metadata:s:a:0",
+            "language=eng",
+            "-metadata:s:a:1",
+            "language=tur",
+            str(path),
+        ],
+        check=True,
+        timeout=180,
+        capture_output=True,
+    )
+    return path
+
+
+class RecordingASR(FakeASR):
+    """FakeASR that also records the channel count of each WAV it is given."""
+
+    async def transcribe(self, wav, language, progress, **kwargs):
+        with wave.open(str(wav), "rb") as fh:
+            self.channels = fh.getnchannels()
+            self.rate = fh.getframerate()
+        return await super().transcribe(wav, language, progress, **kwargs)
+
+
+async def test_a_film_slice_from_a_six_channel_track_is_16khz_mono_for_the_engine(six_channel_film):
+    cfg = make_cfg()
+    asr = RecordingASR()
+    with ServedFile(six_channel_film) as origin:
+        result = await transcribe(
+            TranscribeDeps(cfg, asr), film_state(origin.url, 400.0), 300.0, 310.0, language="tr"
+        )
+    assert result["ok"] is True, result
+    assert (asr.channels, asr.rate) == (1, 16000)
+    assert asr.calls[0]["peak"] > 1000, (
+        "the centre channel carries the beeps and survives the downmix"
+    )
+
+
+async def test_three_calls_in_one_question_stop_at_the_total_budget(film):
+    cfg = make_cfg(transcribe_total_s=25.0)
+    asr = FakeASR()
+    budget = TranscribeBudget(cfg.research.transcribe_total_s)
+    results = []
+    with ServedFile(film) as origin:
+        state = film_state(origin.url, 500.0)
+        for start in (100.0, 200.0, 300.0):
+            results.append(
+                await transcribe(
+                    TranscribeDeps(cfg, asr),
+                    state,
+                    start,
+                    start + 10.0,
+                    no_future=False,
+                    language="tr",
+                    budget=budget,
+                )
+            )
+    assert [r["ok"] for r in results] == [True, True, True]
+    assert results[1]["clamped"] is None and results[1]["end_s"] == 210.0
+    assert results[2]["clamped"] == "budget" and results[2]["end_s"] == pytest.approx(
+        305.0, abs=0.01
+    )
+    assert sum(c["seconds"] for c in asr.calls) == pytest.approx(25.0, abs=0.2)
+    fourth = await transcribe(
+        TranscribeDeps(cfg, asr),
+        state,
+        400.0,
+        410.0,
+        no_future=False,
+        language="tr",
+        budget=budget,
+    )
+    assert fourth == {"ok": False, "error": BUDGET_SPENT}
+
+
+async def test_a_question_that_spends_its_budget_is_refused_for_the_next_slice(film):
+    cfg = make_cfg(transcribe_total_s=10.0)
+    asr = FakeASR()
+    budget = TranscribeBudget(cfg.research.transcribe_total_s)
+    with ServedFile(film) as origin:
+        state = film_state(origin.url, 500.0)
+        await transcribe(
+            TranscribeDeps(cfg, asr), state, 100.0, 110.0, no_future=False, budget=budget
+        )
+        spent = await transcribe(
+            TranscribeDeps(cfg, asr), state, 200.0, 210.0, no_future=False, budget=budget
+        )
+    assert spent == {"ok": False, "error": BUDGET_SPENT}
+    assert len(asr.calls) == 1
+
+
+async def test_a_refused_source_gives_its_seconds_back_to_the_budget():
+    budget = TranscribeBudget(100.0)
+    result = await transcribe(
+        TranscribeDeps(make_cfg(), FakeASR()),
+        {"screen": "player", "video_id": "../../etc", "position_s": 40.0},
+        10.0,
+        20.0,
+        budget=budget,
+    )
+    assert result == {"ok": False, "error": NOTHING_PLAYING}
+    assert budget.remaining == 100.0
+
+
+async def test_a_playlist_is_refused_before_the_budget_is_taken(film):
+    budget = TranscribeBudget(100.0)
+    with ServedFile(film) as origin:
+        url = origin.url.replace("film.mkv", "master.m3u8")
+        result = await transcribe(
+            TranscribeDeps(make_cfg(), FakeASR()),
+            film_state(url, 400.0),
+            300.0,
+            310.0,
+            budget=budget,
+        )
+    assert result == {"ok": False, "error": PLAYLIST_REFUSED}
+    assert budget.remaining == 100.0
+
+
+async def test_a_window_the_byte_cap_cut_short_keeps_what_arrived_and_says_so(film, monkeypatch):
+    from utubot.subsync_audio import AudioWindowTruncated
+
+    def truncated(url, window, *, channels, target, audio_index, timeout_s, proxy):
+        target.write_bytes(_wav_bytes(3.0))
+        raise AudioWindowTruncated("budget", 3.0)
+
+    monkeypatch.setattr(rt, "extract_window", truncated)
+    cfg = make_cfg()
+    asr = FakeASR()
+    with ServedFile(film) as origin:
+        result = await transcribe(
+            TranscribeDeps(cfg, asr),
+            film_state(origin.url, 400.0),
+            300.0,
+            320.0,
+            language="tr",
+            budget=TranscribeBudget(cfg.research.transcribe_total_s),
+        )
+    assert result["ok"] is True, result
+    assert result["clamped"] == "short"
+    assert result["end_s"] == pytest.approx(303.0, abs=0.01)
+    assert asr.calls[0]["seconds"] == pytest.approx(3.0, abs=0.1)
+
+
+async def test_a_window_truncated_to_nothing_is_a_slice_failure(film, monkeypatch):
+    from utubot.subsync_audio import AudioWindowTruncated
+
+    def empty(url, window, *, channels, target, audio_index, timeout_s, proxy):
+        raise AudioWindowTruncated("budget", 0.0)
+
+    monkeypatch.setattr(rt, "extract_window", empty)
+    with ServedFile(film) as origin:
+        result = await transcribe(
+            TranscribeDeps(make_cfg(), FakeASR()),
+            film_state(origin.url, 400.0),
+            300.0,
+            320.0,
+            budget=TranscribeBudget(900.0),
+        )
+    assert result == {"ok": False, "error": SLICE_FAILED}
+
+
+def _wav_bytes(seconds: float) -> bytes:
+    import io
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        out.writeframes(b"\x00\x00" * int(16000 * seconds))
+    return buf.getvalue()
+
+
+async def test_a_speech_engine_that_takes_too_long_is_a_timeout_phrase(film):
+    class Slow(FakeASR):
+        async def transcribe(self, wav, language, progress, **kwargs):
+            await asyncio.sleep(5)
+            return ASRResult(words=[], language="en", segments=[])
+
+    cfg = make_cfg(transcribe_timeout_s=0.2)
+    with ServedFile(film) as origin:
+        result = await transcribe(
+            TranscribeDeps(cfg, Slow()),
+            film_state(origin.url, 400.0),
+            300.0,
+            310.0,
+            language="tr",
+            budget=TranscribeBudget(900.0),
+        )
+    assert result == {"ok": False, "error": ASR_TIMEOUT}
+
+
+async def test_a_title_shorter_than_the_range_ends_at_its_end_and_says_so(film):
+    cfg = make_cfg()
+    asr = FakeASR()
+    with ServedFile(film) as origin:
+        result = await transcribe(
+            TranscribeDeps(cfg, asr),
+            film_state(origin.url, 1000.0) | {"duration_s": 305.0},
+            300.0,
+            320.0,
+            no_future=False,
+            language="tr",
+            budget=TranscribeBudget(900.0),
+        )
+    assert result["ok"] is True, result
+    assert result["end_s"] == 305.0
+    assert result["clamped"] == "end_of_title"
+    assert asr.calls[0]["seconds"] == pytest.approx(5.0, abs=0.1)
+
+
+async def test_a_film_whose_tracks_cannot_be_read_is_a_fixed_phrase(film, monkeypatch):
+    async def unreadable(url, timeout_s):
+        raise rt.SliceUnavailable(rt.TRACKS_UNREADABLE)
+
+    monkeypatch.setattr(rt, "probe_film_tracks", unreadable)
+    with ServedFile(film) as origin:
+        result = await transcribe(
+            TranscribeDeps(make_cfg(), FakeASR()),
+            film_state(origin.url, 400.0),
+            300.0,
+            310.0,
+            budget=TranscribeBudget(900.0),
+        )
+    assert result == {"ok": False, "error": TRACKS_UNREADABLE}
+
+
+async def test_a_film_with_no_audio_track_says_so(film, monkeypatch):
+    monkeypatch.setattr(rt, "probe_film_tracks", _no_tracks)
+    with ServedFile(film) as origin:
+        result = await transcribe(
+            TranscribeDeps(make_cfg(), FakeASR()),
+            film_state(origin.url, 400.0),
+            300.0,
+            310.0,
+            budget=TranscribeBudget(900.0),
+        )
+    assert result == {"ok": False, "error": NO_AUDIO}
+
+
+async def _no_tracks(url, timeout_s):
+    raise rt.SliceUnavailable(NO_AUDIO)
+
+
+def test_a_probe_that_prints_garbage_is_tracks_unreadable():
+    with pytest.raises(rt.SliceUnavailable) as exc:
+        rt._parse_tracks("not json")
+    assert str(exc.value) == TRACKS_UNREADABLE
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"screen": "player", "video_id": "abcdefghijk", "position_s": "soon"},
+        {"screen": "film", "film": "a string", "position_s": 400.0},
+        {"screen": "film", "film": {"stream_url": 7}, "position_s": 400.0, "duration_s": "long"},
+        {"screen": "player", "video_id": 12, "position_s": 400.0},
+        ["not", "a", "dict"],
+    ],
+)
+async def test_bad_state_types_never_raise(state):
+    result = await transcribe(
+        TranscribeDeps(make_cfg(), FakeASR()), state, 10.0, 20.0, budget=TranscribeBudget(900.0)
+    )
+    assert result["ok"] is False and isinstance(result["error"], str)
+
+
+@pytest.mark.parametrize("start,end", [(True, 10.0), (10.0, None), (float("nan"), 10.0)])
+async def test_bad_range_types_never_raise(start, end):
+    result = await transcribe(
+        TranscribeDeps(make_cfg(), FakeASR()),
+        {"screen": "player", "video_id": "abcdefghijk", "position_s": 500.0},
+        start,
+        end,
+        budget=TranscribeBudget(900.0),
+    )
+    assert result == {"ok": False, "error": BAD_RANGE}

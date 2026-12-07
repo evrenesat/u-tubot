@@ -34,6 +34,7 @@ from .screens import (
     REMOTE_PROTOCOLS,
     FilmSeekProxy,
     StreamSource,
+    _header_block,
     youtube_stream,
 )
 from .subsync_audio import AudioWindowError, AudioWindowTruncated, Window, extract_window
@@ -67,7 +68,6 @@ SLICE_FAILED = "the audio slice could not be read"
 YOUTUBE_DOWN = "YouTube could not be reached just now"
 ASR_FAILED = "speech to text failed for this slice"
 ASR_TIMEOUT = "speech to text took too long for this slice"
-PROBE_TIMEOUT_S = 30.0
 
 
 class SliceUnavailable(RuntimeError):
@@ -81,6 +81,15 @@ class AudioTrack:
     language: str | None
 
 
+@dataclass(frozen=True)
+class Cut:
+    """A slice on disk: the track's language (None when untagged) and the seconds that arrived when the window came
+    back short (None when it is whole)."""
+
+    language: str | None
+    seconds: float | None = None
+
+
 class TranscribeBudget:
     """The seconds one question may transcribe in all; `take` grants what is left."""
 
@@ -91,6 +100,9 @@ class TranscribeBudget:
         granted = min(max(seconds, 0.0), self.remaining)
         self.remaining -= granted
         return granted
+
+    def refund(self, seconds: float) -> None:
+        self.remaining += max(seconds, 0.0)
 
 
 @dataclass
@@ -149,7 +161,7 @@ def _parse_tracks(doc: str) -> list[AudioTrack]:
     return tracks
 
 
-async def probe_film_tracks(url: str) -> list[AudioTrack]:
+async def probe_film_tracks(url: str, timeout_s: float) -> list[AudioTrack]:
     """The audio tracks of a film through its proxy address: ffprobe reads only the container header."""
     args = [
         "ffprobe",
@@ -171,7 +183,7 @@ async def probe_film_tracks(url: str) -> list[AudioTrack]:
         proc = await asyncio.create_subprocess_exec(
             *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
         )
-        out, _ = await asyncio.wait_for(proc.communicate(), PROBE_TIMEOUT_S)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout_s)
     except (OSError, TimeoutError):
         raise SliceUnavailable(TRACKS_UNREADABLE) from None
     if proc.returncode != 0:
@@ -183,7 +195,7 @@ async def probe_film_tracks(url: str) -> list[AudioTrack]:
 
 
 def _cut_remote_args(source: StreamSource, start: float, length: float, target: Path) -> list[str]:
-    headers = "".join(f"{name}: {value}\r\n" for name, value in source.headers.items())
+    headers = _header_block(source.headers)
     return [
         "-hide_banner",
         "-loglevel",
@@ -226,8 +238,8 @@ def _cut_remote(source: StreamSource, start: float, length: float, target: Path,
         raise SliceUnavailable(SLICE_FAILED)
 
 
-async def _youtube_source(deps: TranscribeDeps, video_id: str) -> StreamSource:
-    if not VIDEO_ID_RE.match(video_id):
+async def _youtube_source(deps: TranscribeDeps, video_id: Any) -> StreamSource:
+    if not isinstance(video_id, str) or not VIDEO_ID_RE.match(video_id):
         raise SliceUnavailable(NOTHING_PLAYING)
     if deps.youtube_source is not None:
         return await deps.youtube_source(video_id)
@@ -245,16 +257,16 @@ async def _youtube_source(deps: TranscribeDeps, video_id: str) -> StreamSource:
 
 async def _cut_film(
     deps: TranscribeDeps, url: str, start: float, length: float, language: str | None, target: Path
-) -> str | None:
-    """The film's slice to `target`; returns the track's language (None when untagged)."""
-    if urlsplit(url).path.lower().endswith(PLAYLIST_SUFFIXES):
-        raise SliceUnavailable(PLAYLIST_REFUSED)
+) -> Cut:
+    """The film's slice to `target`, from the viewer's track. A window the byte cap cut short keeps what arrived."""
     cfg = deps.cfg.research
     watched = deps.cfg.cuts.watched
     async with FilmSeekProxy(
         url, watched, deps.resolver, max_bytes=cfg.transcribe_probe_bytes
     ) as probe:
-        track = pick_track(await probe_film_tracks(probe.url), language)
+        track = pick_track(
+            await probe_film_tracks(probe.url, cfg.transcribe_probe_timeout_s), language
+        )
     window = Window(percent=0, start_s=start, length_s=length)
     async with FilmSeekProxy(
         url, watched, deps.resolver, max_bytes=cfg.transcribe_max_bytes
@@ -264,7 +276,7 @@ async def _cut_film(
                 extract_window,
                 proxy.url,
                 window,
-                channels=track.channels,
+                channels=1,
                 target=target,
                 audio_index=track.index,
                 timeout_s=cfg.transcribe_timeout_s,
@@ -273,35 +285,52 @@ async def _cut_film(
         except AudioWindowTruncated as exc:
             if exc.seconds <= 0:
                 raise SliceUnavailable(SLICE_FAILED) from None
+            return Cut(_alpha2(track.language), exc.seconds)
         except AudioWindowError:
             raise SliceUnavailable(SLICE_FAILED) from None
-    return _alpha2(track.language)
+    return Cut(_alpha2(track.language))
 
 
 def _range(
     state: dict[str, Any], start_s: Any, end_s: Any, no_future: bool
 ) -> tuple[float, float, str | None]:
     """The slice to read, clamped to the playback position (`no_future`) and the title's length; with the note of a clamp."""
-    try:
-        start, end = float(start_s), float(end_s)
-    except (TypeError, ValueError):
-        raise SliceUnavailable(BAD_RANGE) from None
-    if not (math.isfinite(start) and math.isfinite(end)) or end <= start:
+    start, end = _number(start_s), _number(end_s)
+    if start is None or end is None or end <= start:
         raise SliceUnavailable(BAD_RANGE)
     start = max(start, 0.0)
     note = None
     if no_future:
-        position = float(state.get("position_s") or 0.0)
+        position = _number(state.get("position_s")) or 0.0
         if start >= position:
             raise SliceUnavailable(RANGE_NOT_PLAYED)
         if end > position:
             end, note = position, "no_future"
-    duration = state.get("duration_s")
-    if isinstance(duration, int | float) and duration > 0 and end > duration:
-        end, note = float(duration), note or "end_of_title"
+    duration = _number(state.get("duration_s"))
+    if duration is not None and duration > 0 and end > duration:
+        end, note = duration, note or "end_of_title"
     if end <= start:
         raise SliceUnavailable(BAD_RANGE)
     return start, end, note
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def _film_url(state: dict[str, Any]) -> str | None:
+    film = state.get("film")
+    if not isinstance(film, dict):
+        return None
+    url = film.get("stream_url")
+    return url if isinstance(url, str) and url else None
+
+
+def _speech_language(language: Any, default: str | None) -> str | None:
+    wanted = language if isinstance(language, str) and language else default
+    return normalize_language(wanted)
 
 
 async def transcribe(
@@ -310,52 +339,60 @@ async def transcribe(
     start_s: Any,
     end_s: Any,
     *,
+    budget: TranscribeBudget,
     no_future: bool = True,
     language: str | None = None,
-    budget: TranscribeBudget | None = None,
 ) -> dict[str, Any]:
     """Timed speech of `[start_s, end_s]` of the title playing in `state`, in the title's own seconds.
+
+    `budget` is the question's own transcription budget (one `TranscribeBudget` per question). The source is resolved
+    and checked before any of it is taken; a refused source gives its seconds back.
 
     Returns `{"ok": True, "start_s", "end_s", "lines": [{"start", "end", "text"}], "language", "clamped"}` or
     `{"ok": False, "error": <fixed phrase>}`. Never raises for a slice that cannot be read.
     """
     cfg = deps.cfg.research
+    taken = 0.0
     try:
-        if state.get("screen") not in PLAYING_SCREENS:
+        if not isinstance(state, dict) or state.get("screen") not in PLAYING_SCREENS:
             raise SliceUnavailable(NOTHING_PLAYING)
         start, end, clamped = _range(state, start_s, end_s, no_future)
         if end - start > cfg.transcribe_slice_s:
             end, clamped = start + cfg.transcribe_slice_s, clamped or "slice"
-        granted = (budget or TranscribeBudget(cfg.transcribe_total_s)).take(end - start)
-        if granted <= 0:
-            raise SliceUnavailable(BUDGET_SPENT)
-        if granted < end - start:
-            end, clamped = start + granted, clamped or "budget"
-        language = normalize_language(language or cfg.answer_default_lang)
-        film = state.get("film") or {}
-        if state.get("screen") == "film" and film.get("stream_url"):
-            url = film["stream_url"]
-            cut = functools.partial(_cut_film, deps, url, start, end - start, language)
-        elif state.get("video_id"):
+        language = _speech_language(language, cfg.answer_default_lang)
+        url = _film_url(state) if state.get("screen") == "film" else None
+        source: StreamSource | None = None
+        if url is not None:
+            if urlsplit(url).path.lower().endswith(PLAYLIST_SUFFIXES):
+                raise SliceUnavailable(PLAYLIST_REFUSED)
+        elif isinstance(state.get("video_id"), str):
             source = await _youtube_source(deps, state["video_id"])
-            cut = functools.partial(_cut_youtube, source, start, end - start, cfg)
         else:
             raise SliceUnavailable(NOTHING_PLAYING)
+        wanted = end - start
+        taken = budget.take(wanted)
+        if taken <= 0:
+            raise SliceUnavailable(BUDGET_SPENT)
+        if taken < wanted:
+            end, clamped = start + taken, clamped or "budget"
+        if url is not None:
+            cut = functools.partial(_cut_film, deps, url, start, taken, language)
+        else:
+            cut = functools.partial(_cut_youtube, source, start, taken, cfg)
         return await _speech(deps, cut, start, end, language, clamped)
     except SliceUnavailable as exc:
+        budget.refund(taken)
         return {"ok": False, "error": str(exc)}
 
 
-async def _cut_youtube(
-    source: StreamSource, start: float, length: float, cfg, target: Path
-) -> str | None:
+async def _cut_youtube(source: StreamSource, start: float, length: float, cfg, target: Path) -> Cut:
     await asyncio.to_thread(_cut_remote, source, start, length, target, cfg.transcribe_timeout_s)
-    return None
+    return Cut(None)
 
 
 async def _speech(
     deps: TranscribeDeps,
-    cut: Callable[[Path], Awaitable[str | None]],
+    cut: Callable[[Path], Awaitable[Cut]],
     start: float,
     end: float,
     language: str | None,
@@ -366,10 +403,13 @@ async def _speech(
         wav = Path(scratch) / "slice.wav"
         try:
             async with asyncio.timeout(timeout_s):
-                track_language = await cut(wav)
+                slice_cut = await cut(wav)
+                if slice_cut.seconds is not None:
+                    end = min(end, start + slice_cut.seconds)
+                    clamped = "short"
                 result = await deps.asr.transcribe(
                     wav,
-                    track_language or language,
+                    slice_cut.language or language,
                     _ignore_progress,
                     priority=INTERACTIVE,
                     want_words=False,
@@ -379,14 +419,12 @@ async def _speech(
             return {"ok": False, "error": ASR_TIMEOUT}
         except (ASRError, OSError):
             return {"ok": False, "error": ASR_FAILED}
-        except SliceUnavailable as exc:
-            return {"ok": False, "error": str(exc)}
     return {
         "ok": True,
         "start_s": round(start, 3),
         "end_s": round(end, 3),
         "lines": _lines(result.segments, start, end),
-        "language": result.language or track_language or language,
+        "language": result.language or slice_cut.language or language,
         "clamped": clamped,
     }
 
