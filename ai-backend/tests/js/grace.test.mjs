@@ -1,4 +1,3 @@
-// The grace period before a question is sent: the countdown, Cancel, a spoken "cancel" or "stop", a new question replacing the held one, and "Send after" 0 sending at once.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

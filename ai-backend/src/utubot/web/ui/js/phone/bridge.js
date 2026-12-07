@@ -200,13 +200,10 @@ export function install(handlers) {
       api.spokenDetail = spokenDetailOf(level);
       if (live && live.spokenDetail) live.spokenDetail(api.spokenDetail);
     },
-    // The shell sets the "Send after" grace in seconds (0 sends at once); the page's default is SEND_AFTER_DEFAULT_S.
     setSendAfter(seconds) {
       api.sendAfter = sendAfterOf(seconds);
       if (live && live.sendAfter) live.sendAfter(api.sendAfter);
     },
-    // Cancels the question in its grace period or the running answer, its voice and its request on the server.
-    // Before the page is ready it is kept, like an ask, and delivered by `ready()`.
     cancel() {
       if (live) {
         if (live.cancel) live.cancel();

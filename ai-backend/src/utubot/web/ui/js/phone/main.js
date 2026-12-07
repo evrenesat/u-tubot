@@ -215,22 +215,20 @@ function dismissHeldCard(card) {
   renderStage();
 }
 
-// A spoken or typed question waits the "Send after" time with a Cancel; a new one replaces it. Nothing is sent while it waits.
-// One turn check decides both: a question it ignores or blanks is handed to `ask`, which holds or drops it the same way.
 function queueAsk(text, mode, fromVoice, parentId, meta, opts = {}) {
   const value = String(text || "").trim();
   if (fromVoice && isCancelWord(value)) {
     cancelAnswer();
     return;
   }
-  grace.cancel();
-  renderGrace();
   const check = turnCheck(value, { fromVoice, defaultQuestion: opts.defaultQuestion, force: opts.force, spoken: app.spoken, now: Date.now() });
   const waits = (fromVoice || opts.fromField) && !opts.defaultQuestion && !opts.force && !opts.snapshotOf && sendAfterOf(app.sendAfter) > 0;
   if (!waits || check.action !== "send") {
     ask(value, mode, fromVoice, parentId, meta, { ...opts, checked: check });
     return;
   }
+  grace.cancel();
+  renderGrace();
   const presetOnset = onsets.take({ fromVoice, meta }) || opts.typedOnset || {};
   grace.begin({ text: value, mode, parentId, fromVoice, meta, opts: { ...opts, presetOnset, checked: check } }, sendAfterOf(app.sendAfter));
   renderGrace();
@@ -260,7 +258,6 @@ function renderGrace() {
   if (graceTick === null) graceTick = setInterval(renderGrace, GRACE_TICK_MS);
 }
 
-// Stops what the viewer has asked for: a question still waiting and the running answer, its voice and its request on the server.
 function cancelAnswer() {
   const held = grace.cancel();
   renderGrace();
@@ -386,7 +383,7 @@ async function showDocument(id) {
         renderStage();
       }
     }
-    if (view.status !== "done" && view.status !== "failed") watch(id, false, false, Math.max(0, ...view.steps.map((s) => s.seq)));
+    if (!isFinished(view.status)) watch(id, false, false, Math.max(0, ...view.steps.map((s) => s.seq)));
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
     const gone = err instanceof ApiError && err.status === 404;
@@ -696,20 +693,23 @@ function noteSpoiler(cur) {
 
 function renderAnswer(cur) {
   const failed = cur.status === "failed";
+  const cancelled = cur.status === "cancelled";
   const done = cur.status === "done";
   const ctx = { links: linksOf(cur.answer && cur.answer.blocks) };
   noteSpoiler(cur);
   const meta = [modePill(cur.mode)];
   if (done) meta.push(h("span", { class: "muted", text: (cur.cached ? "From cache" : Math.round(cur.seconds || 0) + " s") }));
-  if (!done && !failed) meta.push(h("span", { class: "muted busy", text: "Working" }));
+  if (cancelled) meta.push(h("span", { class: "muted", text: "Cancelled" }));
+  else if (!done && !failed) meta.push(h("span", { class: "muted busy", text: "Working" }));
   return h(
     "article",
     { class: "answer" },
     h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: dismissAnswer }, icon("back")), h("div", { class: "answer-title" }, h("h1", { class: "q", text: answerTitle(cur.question, cur.answer) }), asked(cur.question) !== answerTitle(cur.question, cur.answer) ? h("p", { class: "doc-q", text: asked(cur.question) }) : null, aboutNode(cur.about), h("div", { class: "meta" }, meta))),
     heldSection(),
     failed ? h("div", { class: "fail rise" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")) : null,
-    !done && !failed ? renderSteps(cur) : null,
-    !done && !failed ? h("button", { class: "btn cancel-run", type: "button", onclick: cancelAnswer }, icon("back"), "Cancel") : null,
+    cancelled ? h("p", { class: "muted rise", text: "Cancelled" }) : null,
+    !isFinished(cur.status) ? renderSteps(cur) : null,
+    !isFinished(cur.status) ? h("button", { class: "btn cancel-run", type: "button", onclick: cancelAnswer }, icon("back"), "Cancel") : null,
     done ? h("div", { class: "blocks" }, renderBlocks(cur.answer && cur.answer.blocks, ctx)) : null,
   );
 }
@@ -808,6 +808,8 @@ function renderDocument(cur) {
   noteSpoiler(cur);
   if (cur.status === "failed") {
     body.push(h("div", { class: "fail" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")));
+  } else if (cur.status === "cancelled") {
+    body.push(h("p", { class: "muted", text: "Cancelled" }));
   } else if (cur.status !== "done") {
     body.push(renderSteps(cur));
   } else if (doc) {
@@ -827,8 +829,8 @@ function renderDocument(cur) {
 function renderNode(node, depth) {
   const kids = node.children || [];
   const folded = app.collapsed.has(node.id);
-  const final = node.status === "done" || node.status === "failed";
-  const line = node.status === "failed" ? node.error || "Failed" : final ? node.spoken || "" : "Working";
+  const final = isFinished(node.status);
+  const line = node.status === "failed" ? node.error || "Failed" : node.status === "cancelled" ? "Cancelled" : final ? node.spoken || "" : "Working";
   const row = h(
     "div",
     { class: "node-row" },
@@ -957,7 +959,7 @@ function setToggle(mode) {
 
 function currentView() {
   const run = app.current;
-  const thinking = !!(run && run.speak && run.status !== "done" && run.status !== "failed");
+  const thinking = !!(run && run.speak && !isFinished(run.status));
   return turnView({ native: app.voice, playing: playback.active(), thinking, playbackAware: hasPlaybackBridge() });
 }
 

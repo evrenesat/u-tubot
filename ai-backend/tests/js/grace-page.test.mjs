@@ -1,6 +1,3 @@
-// The real phone page (main.js) with fake timers: a spoken question waits "Send after" before it is posted, Cancel posts
-// nothing, a spoken follow-up waits with its parent, one Cancel stops a held question and a running answer together, and
-// a cancel that arrives before the page is ready is kept.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

@@ -59,7 +59,6 @@ const val MIN_INPUT_GAIN = 0.5f
 const val MAX_INPUT_GAIN = 4f
 const val DEFAULT_INPUT_GAIN = 1f
 
-/** The grace before a spoken or typed question is sent ("Send after"), in whole seconds; 0 sends at once. */
 const val DEFAULT_SEND_AFTER_S = 3
 const val MIN_SEND_AFTER_S = 0
 const val MAX_SEND_AFTER_S = 10
@@ -108,7 +107,6 @@ fun clampTimeout(seconds: Int): Int = seconds.coerceIn(MIN_PROMPT_TIMEOUT_S, MAX
 /** The Settings label of the prompt timeout: "Off" at 0, else the seconds. */
 fun promptTimeoutLabel(seconds: Int): String = if (seconds == 0) "Off" else "$seconds s"
 
-/** The Settings label of "Send after": "Off" at 0 (send at once), else the seconds. */
 fun sendAfterLabel(seconds: Int): String = if (seconds == 0) "Off" else "$seconds s"
 
 fun clampInputGain(gain: Float): Float = gain.coerceIn(MIN_INPUT_GAIN, MAX_INPUT_GAIN)

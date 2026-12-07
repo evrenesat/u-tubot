@@ -1442,8 +1442,6 @@ class ResearchService:
         self._notify()
 
     def cancel(self, user: str, task_id: int) -> dict[str, Any] | None:
-        """Stops a queued or running task: its pipeline and model calls stop, and nothing of it is stored as an answer.
-        A finished task is returned as it is. None when the task is not this user's."""
         row = self.one(user, task_id)
         if row is None:
             return None

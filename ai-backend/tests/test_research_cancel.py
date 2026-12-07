@@ -1,7 +1,3 @@
-"""Phone research: cancelling a running answer. `POST /v1/me/research/{id}/cancel` marks the task cancelled, stops its
-pipeline and model calls, stops its speech, is idempotent, and answers only for the owner's task. No network: the
-model and the speech are fakes (see `tests/test_research.py`)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -43,11 +39,19 @@ async def test_cancelling_a_running_task_stops_it_and_stores_no_answer(env, worl
 async def test_cancelling_a_queued_task_means_it_never_runs(env, world, monkeypatch):  # noqa: F811
     await with_tv(env)
     env.svc.research._queue = None
+    ran = []
+
+    async def recording_pipeline(*args, **kwargs):
+        ran.append(args)
+        return await world.chat(*args, **kwargs)
+
+    monkeypatch.setattr(env.svc.research, "_pipeline", recording_pipeline)
     task_id = int((await ask(env, "quick: q"))["id"])
     assert _status(env, task_id)["status"] == QUEUED
     res = await env.client.post(f"/v1/me/research/{task_id}/cancel")
     assert res.status_code == 200 and res.json()["status"] == CANCELLED
     await env.svc.research.run_one(task_id)
+    assert ran == []
     assert _status(env, task_id)["status"] == CANCELLED
 
 

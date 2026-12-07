@@ -42,7 +42,6 @@ fun askScript(text: String, mode: String = "auto"): String =
 fun spokenDetailScript(level: SpokenDetail): String =
     "window.utubotPhone && window.utubotPhone.setSpokenDetail && window.utubotPhone.setSpokenDetail(${jsString(level.param)})"
 
-/** Tells the page the "Send after" grace in seconds (0 sends at once); a page without the call keeps its own default. */
 fun sendAfterScript(seconds: Int): String =
     "window.utubotPhone && window.utubotPhone.setSendAfter && window.utubotPhone.setSendAfter($seconds)"
 
