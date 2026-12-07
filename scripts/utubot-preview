@@ -12,7 +12,8 @@ Full suites run only at merge (CI); a preview runs the test classes its diff tou
 own. Every run appends one line of stage timings to the timings log so the owner can compare cycles.
 
 Environment: JAVA_HOME (default /opt/jdk-25), ANDROID_HOME (default /opt/android-sdk), UTUBOT_PREVIEW_HOME (default temp/preview,
-gitignored: worktrees, apks, timings.jsonl), UTUBOT_PREVIEW_LOG (the timings file). The devices are the gitignored `adb-devices` list (one host:port per line), as for dev_install.py.
+gitignored: apks, timings.jsonl), UTUBOT_PREVIEW_WORKTREES (the directory the preview worktree is made in, default the repo's
+parent: the Gradle settings read the sibling SharedModules and MediaServiceCore from there), UTUBOT_PREVIEW_LOG (the timings file). The devices are the gitignored `adb-devices` list (one host:port per line), as for dev_install.py.
 """
 
 from __future__ import annotations
@@ -232,12 +233,20 @@ def slug(branch: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-")
 
 
+def fetch_branch(branch: str) -> str:
+    """The commit at the head of the branch on the first remote that has it (UTUBOT_PREVIEW_REMOTE, origin, github), else the local
+    branch."""
+    for remote in dict.fromkeys([os.environ.get("UTUBOT_PREVIEW_REMOTE", "origin"), "origin", "github"]):
+        try:
+            git("fetch", "-q", remote, f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}")
+            return git("rev-parse", f"refs/remotes/{remote}/{branch}^{{commit}}")
+        except RuntimeError:
+            continue
+    return git("rev-parse", f"{branch}^{{commit}}")
+
+
 def checkout(branch: str, worktree: Path) -> str:
-    try:
-        git("fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
-        sha = git("rev-parse", f"origin/{branch}^{{commit}}")
-    except RuntimeError:
-        sha = git("rev-parse", f"{branch}^{{commit}}")
+    sha = fetch_branch(branch)
     if worktree.exists():
         subprocess.run(["git", "worktree", "remove", "--force", str(worktree)], cwd=REPO, capture_output=True)
         shutil.rmtree(worktree, ignore_errors=True)
@@ -261,7 +270,7 @@ def gradle_cmd(worktree: Path, tasks: list[str]) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Preview build of a branch: APKs, impacted tests, happy path, install")
     parser.add_argument("branch")
-    parser.add_argument("--base", default="origin/main", help="the branch the diff is taken against (default origin/main)")
+    parser.add_argument("--base", default="main", help="the branch the diff is taken against (default main)")
     parser.add_argument("--impact", action="store_true", help="print the impacted test classes and exit")
     parser.add_argument("--no-install", action="store_true", help="stop after the happy path, install nothing")
     parser.add_argument("--skip-happy", action="store_true", help="no happy-path run; the install is then refused")
@@ -279,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
         clock = time.time()
 
     home = Path(os.environ.get("UTUBOT_PREVIEW_HOME", REPO / "temp" / "preview"))
-    worktrees = home / "worktrees"
+    worktrees = Path(os.environ.get("UTUBOT_PREVIEW_WORKTREES", REPO.parent))
     out_root = home / "apks"
     timings = Path(os.environ.get("UTUBOT_PREVIEW_LOG", home / "timings.jsonl"))
     java_home = os.environ.get("JAVA_HOME", "/opt/jdk-25")
@@ -351,7 +360,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.skip_happy:
             results["happy_path"] = "skipped"
         else:
-            rc = run([str(worktree / "scripts/happy_path.sh"), str(x86)], cwd=worktree)
+            happy_env = dict(os.environ, HP_WORK=str(home / "happy-work"), HP_RESULTS=str(home / "happy-path"))
+            rc = run([str(worktree / "scripts/happy_path.sh"), str(x86)], cwd=worktree, env=happy_env)
             mark("happy_path")
             results["happy_path"] = "pass" if rc == 0 else "fail"
             if rc != 0:
@@ -364,7 +374,9 @@ def main(argv: list[str] | None = None) -> int:
             return _finish(timings, args, sha, version, stages, started, results, plan, 1)
 
         installed: list[str] = []
-        ok = True
+        ok = bool(devices)
+        if not devices:
+            print(f"no devices in {args.devices}: nothing installed", file=sys.stderr)
         for device in devices:
             if dev_install.install_on_device(args.adb, device, arm):
                 installed.append(device)
