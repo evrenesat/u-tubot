@@ -139,6 +139,7 @@ NO_SEARCH_TEXT = (
 )
 RESTARTED_TEXT = "Restarted after a server restart"
 NO_SEARCH_NEEDED_TEXT = "No web search is needed for this question"
+QUICK_BUDGET_TEXT = "Quick answer time is up, answering from what is ready"
 FALLBACK_NOTE = "The answer could not be structured, so this is the plain text of it."
 
 # Cues of several words count anywhere. A bare word ("quick", "fast", ...) counts only at the start or end of the
@@ -1729,27 +1730,67 @@ class ResearchService:
         earlier = self.conversation(row)
         about_screen = refers_to_screen(question) or is_visual(question)
         context = "\n\n".join(part for part in (screen if about_screen else "", earlier) if part)
-        description = None
-        if _has_picture(state) and about_screen and (not quick or is_visual(question)):
-            description = await self._vision(
-                task_id, state, question, local_only=bool(row["no_future"])
+        looks = _has_picture(state) and about_screen and (not quick or is_visual(question))
+        if quick:
+            description, found = await asyncio.gather(
+                self._within_budget(
+                    task_id,
+                    STEP_VISION,
+                    self._vision(task_id, state, question, local_only=bool(row["no_future"])),
+                    None,
+                )
+                if looks
+                else _nothing(),
+                self._within_budget(
+                    task_id,
+                    STEP_SEARCH,
+                    self._plan_and_search(
+                        task_id, user, question, context if about_screen else "", None, True
+                    ),
+                    Found(),
+                ),
             )
-        queries = (
-            await self._plan(
-                task_id, user, question, context if about_screen else "", description, quick
+        else:
+            description = None
+            if looks:
+                description = await self._vision(
+                    task_id, state, question, local_only=bool(row["no_future"])
+                )
+            found = await self._plan_and_search(
+                task_id, user, question, context if about_screen else "", description, False
             )
-            if rc.search_url
-            else []
-        )
-        found = await self._search(task_id, queries) if queries or not rc.search_url else Found()
-        if not quick and rc.read_pages:
-            await self._read(task_id, found)
+            if rc.read_pages:
+                await self._read(task_id, found)
         answer = await self._write(
             task_id, user, question, context, description, found, quick, row["answer_lang"]
         )
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
         return answer
+
+    async def _plan_and_search(
+        self,
+        task_id: int,
+        user: UserConfig,
+        question: str,
+        context: str,
+        description: str | None,
+        quick: bool,
+    ) -> Found:
+        rc = self.cfg.research
+        queries = (
+            await self._plan(task_id, user, question, context, description, quick)
+            if rc.search_url
+            else []
+        )
+        return await self._search(task_id, queries) if queries or not rc.search_url else Found()
+
+    async def _within_budget(self, task_id: int, kind: str, work, fallback):
+        try:
+            return await asyncio.wait_for(work, timeout=self.cfg.research.quick_budget_s)
+        except TimeoutError:
+            self.step(task_id, kind, QUICK_BUDGET_TEXT)
+            return fallback
 
     def _context(
         self,
@@ -2400,6 +2441,10 @@ def _categories(rc: ResearchConfig) -> tuple[str, ...]:
 
 def _data_url(jpeg: bytes) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
+
+
+async def _nothing() -> None:
+    return None
 
 
 def _has_picture(state: dict[str, Any]) -> bool:

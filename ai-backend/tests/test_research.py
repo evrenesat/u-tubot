@@ -16,6 +16,7 @@ from utubot import research
 from utubot.browser_headers import BROWSER_USER_AGENT
 from utubot.config import ResearchConfig
 from utubot.research import (
+    QUICK_BUDGET_TEXT,
     Found,
     Source,
     detect_mode,
@@ -304,6 +305,39 @@ async def test_an_accurate_question_looks_at_the_frame_reads_pages_and_cites_sou
     }
     assert view["frame_url"] == f"/v1/me/research/{view['id']}/frame"
     assert (await env.client.get(view["frame_url"])).content == JPEG
+
+
+async def test_a_quick_answer_runs_its_steps_at_once_and_stops_at_the_budget(
+    env, world, monkeypatch
+):
+    await with_tv(env)
+    env.cfg.research.quick_budget_s = 0.2
+    started: list[str] = []
+    overlap = []
+
+    async def slow_vision(task_id, state, question, *, local_only=False):
+        started.append("vision")
+        overlap.append(len(started))
+        await asyncio.sleep(5)
+        return "never"
+
+    async def slow_plan(task_id, user, question, context, description, quick):
+        started.append("plan")
+        overlap.append(len(started))
+        await asyncio.sleep(5)
+        return ["q"]
+
+    monkeypatch.setattr(env.svc.research, "_vision", slow_vision)
+    monkeypatch.setattr(env.svc.research, "_plan", slow_plan)
+    began = time.monotonic()
+    view = await finished(env, (await ask(env, "be quick, who is this?"))["id"])
+    assert time.monotonic() - began < 4
+    assert started == ["vision", "plan"] and overlap == [1, 2]
+    assert view["status"] == "done"
+    budget = [s["kind"] for s in view["steps"] if QUICK_BUDGET_TEXT in s["text"]]
+    assert budget == ["vision", "search"]
+    assert view["steps"][-1]["kind"] == "write"
+    assert "plan" not in world.kinds() and "vision" not in world.kinds()
 
 
 async def test_a_visual_quick_question_still_looks_at_the_picture(env, world):
