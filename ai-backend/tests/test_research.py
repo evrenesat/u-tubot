@@ -325,7 +325,9 @@ async def test_a_quick_answer_runs_its_steps_at_once_and_stops_at_the_budget(
         await asyncio.wait_for(plan_started.wait(), timeout=5)
         return "seen"
 
-    async def slow_plan(task_id, user, question, context, description, quick, names=None):
+    async def slow_plan(
+        task_id, user, question, context, description, quick, names=None, titles=None
+    ):
         started.append("plan")
         plan_started.set()
         await asyncio.sleep(5)
@@ -382,10 +384,8 @@ async def test_a_search_outage_still_gives_an_answer_from_the_context(env, world
         )
     ]
     view = await finished(env, (await ask(env, "quick: what is on?"))["id"])
-    assert (
-        view["status"] == "done"
-        and view["answer"]["blocks"][0]["markdown"] == "The screen shows a video."
-    )
+    assert view["status"] == "done"
+    assert "A video" in view["answer"]["blocks"][0]["markdown"]
 
 
 async def test_a_failed_model_call_is_a_safe_failure(env, world, monkeypatch):

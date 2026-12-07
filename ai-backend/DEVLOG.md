@@ -1,3 +1,13 @@
+## 2026-12-07 (UTB-1089: server recommendations, PR 643 final-review fixes)
+
+- UTB-1086 (browse text for the writer, recommendation search, preset expansion, refusal repair) is merged with UTB-1082's quick and scene pipeline; both sides kept.
+- Best-effort answer: a pick list from the screen cards (focused first, kind, year, rating), never "I could not give a full answer". The write loop's best-effort path now runs the language and epilogue steps instead of returning early.
+- Quick keeps the bounded near-position transcript and subtitle window; only the whole transcript text is skipped.
+- Screen key hashes the full browse rows and section; a preset on a film screen uses the film title.
+- Card fields: bad fields are dropped (numeric strings and integral floats accepted for year and rating), the state is kept.
+- Tests: quick keeps near dialogue and drops the far line in the writer prompt; browse text reaches the writer in accurate mode; a bad card field drops only itself; the screen key changes with rows past the clip.
+- Assumption: "The TV has reported nothing." is not screen context, so a refusal with only that text is kept as the writer wrote it.
+
 ## 2026-12-07 (UTB-1082: quick mode and scene brief review fixes)
 
 - Quick mode: scene, plan and search run as one lane and vision in parallel, each under the quick budget; a test now fails if they run one after another.
