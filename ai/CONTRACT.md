@@ -2504,3 +2504,12 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - `GET /v1/admin/server-settings/history?limit=` -> `{"entries":[{id,key,old,new,by,token,at}]}` (token is the token id, never the token).
 - Overlay table `server_settings(key, json, changed_at, changed_by)`; audit `server_settings_audit(id, key, old_json, new_json, by_user, token_id, at)`; both additive.
 - Merge: `build_services` merges the overlay over `config.toml` before any service is built. A `live` change replaces `cfg.research` (read per use). A `restart` key (`workers`, `image_cache_mb`, `browser_mcp_url`, `browser_gateway_url`) is saved and reported `restart_needed` until the server restarts.
+
+## Profiles (design, not yet shipped; addendum, UTB-1107 B0)
+
+Design in `docs/PROFILES_PLAN.md`; nothing here is live. A profile is a sub-key inside the paired user (shared TV settings, stream keys,
+cuts, budgets and consent stay on the user). Profile-scoped tables are keyed by `data_key`: the bare user name for the default profile
+(no row moves), `<user>#<profile id>` for the others. The TV's YouTube account is a link key, `HMAC(server key, lower(email))`, present
+only when the account has an email; it never selects a server user. The three additive tables planned for B1 are `profiles`,
+`profile_links` and `device_profile`. A phone is set to one profile; a device's profile never comes from a parameter.
+Not yet defined: the `X-Utubot-Profile` header and the `GET /v1/me` `profile` field (B1).
