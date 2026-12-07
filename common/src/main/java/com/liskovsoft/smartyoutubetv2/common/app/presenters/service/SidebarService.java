@@ -503,18 +503,12 @@ public class SidebarService implements ProfileChangeListener {
                 continue;
             }
 
-            switch (item.sectionId) {
-                case inboxId:
-                    hadInbox = true;
-                    break;
-                case processedId:
-                    hadProcessed = true;
-                    break;
-                case laterId:
-                    hadLater = true;
-                    break;
-                default:
-                    break;
+            if (item.sectionId == inboxId) {
+                hadInbox = true;
+            } else if (item.sectionId == processedId) {
+                hadProcessed = true;
+            } else if (item.sectionId == laterId) {
+                hadLater = true;
             }
         }
 

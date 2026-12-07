@@ -15,6 +15,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedCaptio
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedCut;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ResultsFeed;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfGroup;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfState;
@@ -60,12 +61,11 @@ public class UtubotResultsSectionTest {
         VideoGroup group = UtubotInboxSection.toGroup(mContext, inboxSection(), inbox);
 
         assertEquals(3, group.getVideos().size());
-        assertEquals("de".length(), 2); // the caption's result id is its language
         assertEquals(InboxKind.CAPTIONS, group.getVideos().get(0).inboxKind);
         assertEquals("HQ captions · German", group.getVideos().get(0).secondTitle.toString());
-        assertEquals(3L, group.getVideos().get(0).inboxId);
+        assertEquals(4L, group.getVideos().get(0).inboxId);
         assertEquals("Director's cut · Only the demo", group.getVideos().get(1).secondTitle.toString());
-        assertEquals(2L, group.getVideos().get(1).inboxId);
+        assertEquals(3L, group.getVideos().get(1).inboxId);
         assertEquals("Summary · kw-keep", group.getVideos().get(2).secondTitle.toString());
     }
 
@@ -121,14 +121,17 @@ public class UtubotResultsSectionTest {
 
         VideoGroup group = UtubotResultsSection.toGroup(mContext, section(), feed, UtubotResultsSection.FILTER_ALL);
 
-        assertEquals(4, group.getVideos().size());
+        assertEquals(5, group.getVideos().size());
         assertEquals("shared", group.getVideos().get(0).videoId);
-        assertEquals("Ready · Director's cut, HQ captions · Summary · kw-keep", group.getVideos().get(0).secondTitle.toString());
-        assertEquals("waiting-1", group.getVideos().get(1).videoId);
-        assertEquals("Waiting", group.getVideos().get(1).secondTitle.toString());
-        assertEquals("other", group.getVideos().get(2).videoId);
-        assertEquals("Summary · kw-keep", group.getVideos().get(2).secondTitle.toString());
-        assertEquals("processed-1", group.getVideos().get(3).videoId);
+        assertEquals("HQ captions · German • Director's cut · Only the demo • 2 unread",
+                group.getVideos().get(0).secondTitle.toString());
+        assertEquals("other", group.getVideos().get(1).videoId);
+        assertEquals("Summary · kw-keep", group.getVideos().get(1).secondTitle.toString());
+        assertEquals("waiting-1", group.getVideos().get(2).videoId);
+        assertEquals("Waiting", group.getVideos().get(2).secondTitle.toString());
+        assertEquals("ready-1", group.getVideos().get(3).videoId);
+        assertEquals("Ready", group.getVideos().get(3).secondTitle.toString());
+        assertEquals("processed-1", group.getVideos().get(4).videoId);
     }
 
     /** A video in two sources is one tile: its inbox results first, then the shelf's state, then the processed line */
@@ -147,7 +150,7 @@ public class UtubotResultsSectionTest {
         assertEquals(1, group.getVideos().size());
         Video tile = group.getVideos().get(0);
         assertEquals("shared", tile.videoId);
-        assertEquals("Director's cut · Only the demo • HQ captions: ready", tile.secondTitle.toString());
+        assertEquals("Director's cut · Only the demo • HQ captions: ready • 1 unread", tile.secondTitle.toString());
     }
 
     /** An unread result marks its tile: the count is the tile's, under the title */
@@ -162,7 +165,7 @@ public class UtubotResultsSectionTest {
 
         Video tile = group.getVideos().get(0);
         assertTrue(UtubotResultsSection.isUnread(tile));
-        assertEquals("HQ captions · German · 1 unread", tile.secondTitle.toString());
+        assertEquals("HQ captions · German • 1 unread", tile.secondTitle.toString());
 
         // Read: no mark
         ResultsFeed read = feed(
@@ -185,7 +188,7 @@ public class UtubotResultsSectionTest {
                 shelfList(),
                 processedList());
 
-        assertEquals(3, feed.unreadCount());
+        assertEquals(2, feed.unreadCount());
     }
 
     // ------------------------------------------------- the filters
