@@ -8,6 +8,18 @@
 - Test through a real service: a live `frame_keep_days` change reaches `ResearchService.prune_frames()`.
 - Module docstring now says `[research]` only; the admin surface is not the per-user settings search.
 
+## 2026-12-07 (UTB-1100: PR 645 round 2 review fixes)
+
+- Strict assertion restored: `quick: what is on?` with no search answers "The screen shows a video." exactly.
+- Refusal is decided by its wording: a reply counts as a refusal when refusal phrases make up at least 60% of its text, so a good answer that mentions "no sources were found" in passing is kept. A reply that fails validation is checked on its own spoken and block texts (`_reply_texts`), since the JSON keys dilute the share.
+- The planner's fallback search (titles with the question) runs only for judgement questions in both modes; other questions get "No web search is needed".
+- Card validation: invalid cards are dropped before the per-row and total caps.
+- Best-effort picks sort on (focused, line) pairs; `_number` in screens.py removed; `has_screen` = not nothing-reported and (about_screen or listed or titles).
+- Quick transcript test: a near line stays, a far line is absent. Screen key test: two shelves that differ only after the 1500-character clip now get different keys.
+- Contract addendum matches the code: bad card fields dropped (not 400), at most 6 titles, judgement-only fallback search, the 60% refusal rule.
+- Assumption: a reply that does not validate is still judged a refusal from its texts; the repair round is attempt 0, the best-effort answer attempt 1.
+- Known failure, not from this branch: `tests/test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` fails on origin/main too (new `[research]` fields from UTB-1082 have no settings schema entry yet).
+
 ## 2026-12-07 (UTB-1089: server recommendations, PR 643 final-review fixes)
 
 - UTB-1086 (browse text for the writer, recommendation search, preset expansion, refusal repair) is merged with UTB-1082's quick and scene pipeline; both sides kept.

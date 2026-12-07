@@ -201,10 +201,12 @@ JUDGE_RE = re.compile(
     re.IGNORECASE,
 )
 REFUSAL_RE = re.compile(
-    r"(?<!\w)(?:can(?:'|\u2019)?not\s+answer|can(?:'|\u2019)?t\s+answer|cannot\s+tell|can(?:'|\u2019)?t\s+tell"
+    r"(?<!\w)(?:can(?:'|\u2019)?not\s+answer(?:\s+(?:this|that)(?:\s+one)?)?"
+    r"|can(?:'|\u2019)?t\s+answer(?:\s+(?:this|that)(?:\s+one)?)?|cannot\s+tell|can(?:'|\u2019)?t\s+tell"
     r"|no\s+sources?\s+(?:were\s+|was\s+)?found|from\s+the\s+material\s+i\s+have)(?!\w)",
     re.IGNORECASE,
 )
+REFUSAL_SHARE = 0.6
 FILLER_RE = re.compile(r"^(?:(?:um+|uh+|erm?|okay\s+so)(?:[\s,.!?-]+|$))+", re.IGNORECASE)
 TRAILING_ELLIPSIS_RE = re.compile(r"(?:\.{2,}|…)\s*$")
 LOOP_MIN_WORDS, LOOP_MAX_WORDS, LOOP_MIN_COPIES = 2, 8, 3
@@ -566,11 +568,33 @@ def is_judgement(question: str) -> bool:
 
 
 def refused(answer: dict[str, Any]) -> bool:
-    texts = [str(answer.get("spoken") or "")]
+    """A refusal is an answer whose wording is mostly refusal ("can't answer", "no sources found"); a good answer
+    that mentions one of them in passing is kept."""
+    texts = [str(answer.get("spoken") or "").strip()]
     texts += [
-        str(b.get("markdown") or "") for b in answer.get("blocks") or [] if isinstance(b, dict)
+        str(b.get("markdown") or "").strip()
+        for b in answer.get("blocks") or []
+        if isinstance(b, dict)
     ]
-    return any(REFUSAL_RE.search(t) for t in texts)
+    total = sum(len(t) for t in texts)
+    matched = sum(len(m.group(0)) for t in texts for m in REFUSAL_RE.finditer(t))
+    return matched > 0 and matched >= REFUSAL_SHARE * total
+
+
+def _reply_texts(raw: str | None) -> dict[str, Any]:
+    """The words of a reply that did not validate: its spoken and block texts when it is JSON, else the plain text."""
+    text = (raw or "").strip()
+    try:
+        doc = extract_json(text)
+    except ValueError:
+        return {"spoken": text}
+    if not isinstance(doc, dict):
+        return {"spoken": text}
+    blocks = doc.get("blocks") if isinstance(doc.get("blocks"), list) else []
+    return {
+        "spoken": doc.get("spoken") if isinstance(doc.get("spoken"), str) else "",
+        "blocks": [b for b in blocks if isinstance(b, dict)],
+    }
 
 
 def _card_text(card: dict[str, Any]) -> str:
@@ -1273,12 +1297,12 @@ def fallback_answer(
     return answer
 
 
-def _pick_line(card: dict[str, Any]) -> str:
+def _pick_line(card: dict[str, Any], focused: bool) -> str:
     facts = [str(card[k]) for k in ("kind", "year") if card.get(k)]
     if card.get("rating") is not None:
         facts.append(f"rated {card['rating']:g}")
     head = f"{card['title']} ({', '.join(facts)})" if facts else str(card["title"])
-    if card.get("_focused"):
+    if focused:
         return f"- {head}: the one the cursor is on"
     return f"- {head}: on the screen list"
 
@@ -1294,14 +1318,12 @@ def best_effort_answer(
     ]:
         if isinstance(card, dict) and card.get("title"):
             rich.setdefault(card["title"], card)
-    picks: list[str] = []
+    picks: list[tuple[bool, str]] = []
     for title in titles[:BEST_PICKS]:
-        card = dict(rich.get(title, {"title": title}))
-        if title == focus:
-            card["_focused"] = True
-        picks.append(_pick_line(card))
-    picks.sort(key=lambda line: "the cursor" not in line)
-    text = "Here are picks from what is on screen:\n" + "\n".join(picks)
+        is_focus = title == focus
+        picks.append((is_focus, _pick_line(dict(rich.get(title, {"title": title})), is_focus)))
+    picks.sort(key=lambda pick: not pick[0])
+    text = "Here are picks from what is on screen:\n" + "\n".join(line for _, line in picks)
     return fallback_answer(text, found, cfg, question)
 
 
@@ -1933,7 +1955,7 @@ class ResearchService:
         titles = screen_titles(state)
         listed = browse_text(state)
         screen_text = "\n\n".join(part for part in (screen if about_screen else "", listed) if part)
-        has_screen = bool(screen_text) and screen != NOTHING_REPORTED
+        has_screen = screen != NOTHING_REPORTED and bool(about_screen or listed or titles)
         names = screen_names(state) if about_screen else None
         looks = _has_picture(state) and about_screen and (not quick or is_visual(question))
         if quick:
@@ -2329,7 +2351,7 @@ class ResearchService:
         except (LLMError, ValueError):
             queries = [question]
         queries = queries[:count]
-        if not queries and titles:
+        if not queries and titles and is_judgement(question):
             queries = [fallback_query(question, titles)]
         if names is not None:
             queries = [with_screen_names(q, *names) for q in queries]
@@ -2563,7 +2585,7 @@ class ResearchService:
             if answer is not None and description == FILM_NO_PICTURE:
                 if NO_PICTURE_SAID not in str(answer.get("spoken", "")).casefold():
                     answer, problems = None, ["say: I could not get the picture from the film"]
-            if refusal_ok and refused(answer if answer is not None else {"spoken": raw or ""}):
+            if refusal_ok and refused(answer if answer is not None else _reply_texts(raw)):
                 if attempt == 1:
                     answer = best_effort_answer(question, titles or [], found, rc, state or {})
                     break

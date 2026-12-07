@@ -1905,14 +1905,17 @@ All routes take a user token or browser session (a state-changing call from a se
   (at most 12 rows, at most 30 cards per row and 150 in all; extra rows and cards are cut, not refused). A card is
   `{"kind"?,"title"?,"year"?,"id"?,"subtitle"?,"rating"?,"progress"?,"focused"?}`: `kind` and `id` are text (kind at most 20, id at most 200),
   `title`/`subtitle` at most 300, `year` a whole year 1800 to 2200, `rating` 0 to 100 and `progress` 0 to 1 (an out-of-range number is dropped).
-  A wrong type (a non-object row or card, a list that is not a list, a boolean year, a non-boolean `focused`) is `400`. `visible` keeps its meaning.
+  A wrong type of the rows or cards list, a non-object row, or a non-object card is `400` (`rows`, `section` and `visible` keep their shapes). A
+  bad field inside a card (a boolean year, a non-boolean `focused`, a non-string title) is dropped and the rest of the state kept; invalid cards
+  are dropped before the per-row and total caps apply. `visible` keeps its meaning.
 - The writer context of every research mode lists the browse state as text (`browse_text`): `Section: <section>`, one line per row
   (`Row <title>: <card (year, kind)> ...`, `[focused]` marks the focused card) and `Focused: <title>`. The screen key includes a digest of it, so
   another list is another cache entry.
 - Recommendation, opinion and judgement questions about titles on screen (`what should I watch`, `recommend`, `best`, `worth watching`,
   `is X good/boring`, `reviews`, `what is this about`; `is_judgement`) never take the "No web search is needed" decision. In quick mode the
-  planner's queries are replaced by ONE search when it proposes none: `best <titles>` for a recommendation, else `<question> <titles>` (titles
-  are the focused card, then the row and visible cards, at most 5, the first 3 used). Accurate keeps its planner queries.
+  planner's queries are replaced by ONE search when it proposes none, and only for a judgement question (`is_judgement`): `best <titles>`
+  for a recommendation, else `<question> <titles>` (titles are the focused card, then the row and visible cards, at most 6, the first 3
+  used). Any other question with no planner query gets "No web search is needed". Both modes. Accurate keeps its planner queries.
 - Quick skips the frame of a non-visual question, the whole transcript (`_context(quick=True)` drops the full transcript text only; the bounded
   near-position transcript window and the subtitle window stay, UTB-1082) and any page read beyond the search snippet. Accurate reads pages for
   the picked titles as before.
@@ -1923,7 +1926,8 @@ All routes take a user token or browser session (a state-changing call from a se
   once ("do not refuse ..."). When it persists and any context exists (screen titles, browse text, a screen with a picture or real screen state
   or a source; "The TV has reported nothing." alone is no context), the answer is a best-effort one-text block (`best_effort_answer`): a line
   `Here are picks from what is on screen:` and one line per title, at most 4, focused card first, each with its kind, year and rating when
-  known. It never says it could not answer. With no context at all a refusal is kept.
+  known. It never says it could not answer. With no context at all a refusal is kept. A refusal is an answer whose text is mostly refusal
+  wording (at least 60% of its characters match the refusal phrases); a good answer that mentions one in passing is kept.
 - Card fields: a bad card field is dropped, never a refusal of the whole state. Numeric strings and integral floats are accepted for `year` and
   `rating` (`screens._card`). The screen key hashes the whole serialized rows and section, not the clipped browse text.
 - Preset on a non-browse screen: the film name, else the screen title, is the subject of the expanded question.

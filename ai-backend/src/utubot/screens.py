@@ -153,16 +153,6 @@ def _clip(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
     return value[:limit]
 
 
-def _number(value: Any, name: str, low: float, high: float) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
-        raise ScreenRefused(400, f"{name} must be a number")
-    if not (low <= value <= high):
-        return None
-    return float(value)
-
-
 def _card_number(value: Any, low: float, high: float) -> float | None:
     if isinstance(value, str):
         try:
@@ -217,7 +207,8 @@ def _browse_rows(value: Any) -> list[dict[str, Any]]:
             cards = []
         if not isinstance(cards, list):
             raise ScreenRefused(400, "the cards of a row are a list")
-        kept = [c for c in (_card(c) for c in cards[: min(BROWSE_CARDS_MAX, cards_left)]) if c]
+        valid = [c for c in (_card(c) for c in cards) if c]
+        kept = valid[: min(BROWSE_CARDS_MAX, cards_left)]
         cards_left -= len(kept)
         rows.append({"title": _clip(row.get("title")), "cards": kept})
     return [{k: v for k, v in row.items() if v is not None} for row in rows]

@@ -197,6 +197,37 @@ def test_refusals_are_recognised_only_as_refusals():
         {"spoken": "x", "blocks": [{"type": "text", "markdown": "No sources were found."}]}
     )
     assert not refused({"spoken": "Dune is a strong pick.", "blocks": []})
+    good = {
+        "spoken": "No sources were found for reviews; from the screen list Dune is the pick.",
+        "blocks": [
+            {
+                "type": "text",
+                "markdown": "Dune (2021) is the pick from the screen list, with its ratings and cast.",
+            }
+        ],
+    }
+    assert not refused(good)
+
+
+def test_a_bad_card_is_dropped_before_the_cards_are_capped():
+    bad = [{"title": 1, "year": True} for _ in range(40)]
+    good = [_card(f"Film {i}") for i in range(3)]
+    state = validate_state({"screen": "browse", "rows": [{"title": "r", "cards": [*bad, *good]}]})
+    assert [c["title"] for c in state["rows"][0]["cards"]] == ["Film 0", "Film 1", "Film 2"]
+
+
+def test_a_best_effort_answer_never_says_it_could_not_answer():
+    answer = research.best_effort_answer(
+        "What should I watch?",
+        ["Arrival", "Dune"],
+        research.Found(),
+        research.ResearchConfig(),
+        validate_state(FILMS),
+    )
+    text = answer["spoken"] + " " + answer["blocks"][0]["markdown"]
+    assert text.index("Dune") < text.index("Arrival")
+    assert "could not" not in text.lower()
+    assert not refused(answer)
 
 
 # ---- the pipeline ----------------------------------------------------------------------------
@@ -237,27 +268,39 @@ async def test_a_quick_recommendation_makes_one_search_and_never_skips_it(env, w
     assert world.kinds().count("plan") == 1
 
 
-async def test_quick_skips_the_whole_transcript_but_keeps_the_near_dialogue(env, world):
+async def test_a_plain_question_with_no_planner_queries_is_not_searched_with_the_titles(env, world):
+    await browse_tv(env)
+    world.queries = []
+    view = await finished(env, (await ask(env, "how long is it?", mode="quick"))["id"])
+    assert not [r for r in world.requests if "/search" in r and "Dune" in r]
+    assert research.NO_SEARCH_NEEDED_TEXT in [s["text"] for s in view["steps"]]
+
+
+async def test_quick_keeps_the_near_transcript_and_drops_the_far_line(env, world):
+    video = "abcdefghijk"
+    env.svc.transcripts.store_client_captions(
+        video,
+        "We leave at dawn. A far away line about the harbour.",
+        "en",
+        "auto",
+        segments=[
+            (71.0, 73.0, "We leave at dawn."),
+            (500.0, 505.0, "A far away line about the harbour."),
+        ],
+    )
     state = {
-        "screen": "film",
-        "film": {
-            "id": "imdb:tt1",
-            "name": "A film",
-            "stream_url": "https://films.example/a.mp4",
-            "subtitles_near": [
-                {"t_s": 71.0, "text": "We leave at dawn."},
-                {"t_s": 500.0, "text": "A far away line about the harbour."},
-            ],
-        },
+        "screen": "player",
+        "video_id": video,
+        "title": "A video",
         "position_s": 73.4,
         "duration_s": 6000,
         "paused": True,
     }
     await with_tv(env, state)
-    world.queries = ["a film review"]
+    world.queries = ["a video review"]
     await finished(env, (await ask(env, "what is this scene about?", mode="quick"))["id"])
     prompt = world.messages_of["write"][1]["content"]
-    assert "Subtitles near the position:\n[1:11] We leave at dawn." in prompt
+    assert "Transcript near the position:\n[1:11] We leave at dawn." in prompt
     assert "A far away line about the harbour." not in prompt
 
 
@@ -331,12 +374,24 @@ async def test_an_old_client_without_rows_gets_the_same_answer_shape(env, world)
 
 
 def test_the_screen_key_hashes_the_whole_rows_not_the_clipped_text():
-    base = validate_state(FILMS)
-    tail = {"title": "Late", "cards": [_card(f"Film {i}") for i in range(12)]}
-    longer = {**base, "rows": [*base["rows"], tail]}
-    assert research.browse_text(longer)[-1] != "x"
-    assert research.screen_key(base, 30) != research.screen_key(longer, 30)
-    assert research.screen_key(longer, 30) == research.screen_key(validate_state(longer), 30)
+    shelves = [
+        {
+            "title": f"Shelf {n}",
+            "cards": [_card(f"Long title {n}-{i} " + "x" * 80) for i in range(12)],
+        }
+        for n in range(3)
+    ]
+    first = validate_state(
+        {"screen": "browse", "rows": [*shelves, {"title": "T", "cards": [_card("Alpha")]}]}
+    )
+    second = validate_state(
+        {"screen": "browse", "rows": [*shelves, {"title": "T", "cards": [_card("Beta")]}]}
+    )
+    assert len(research.browse_text(first)) == research.BROWSE_LIST_MAX_CHARS
+    assert "Alpha" not in research.browse_text(first)
+    assert research.browse_text(first) == research.browse_text(second)
+    assert research.screen_key(first, 30) != research.screen_key(second, 30)
+    assert research.screen_key(first, 30) == research.screen_key(validate_state(first), 30)
 
 
 def test_a_preset_on_a_film_uses_the_film_title_not_the_nothing_text():
