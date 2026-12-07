@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <resources>
-    <string name="header_home">Почетна</string>
+    <string name="header_home">YouTube почетна</string>
+    <string name="search_films_series_youtube_hint">Филмови, серије и YouTube</string>
     <string name="title_search">Тражи</string>
     <string name="header_subscriptions">Претплате</string>
     <string name="header_history">Историја</string>

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="header_home">Ana Sayfa</string>
+    <string name="header_home">YouTube Ana Sayfa</string>
+    <string name="search_films_series_youtube_hint">Filmler, diziler ve YouTube</string>
     <string name="title_search">Arama</string>
     <string name="header_subscriptions">Abonelikler</string>
     <string name="header_history">Geçmiş</string>

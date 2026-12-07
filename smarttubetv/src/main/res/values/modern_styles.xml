@@ -13,7 +13,7 @@
         <item name="modernBrand">@color/modern_bg</item>
         <item name="modernAccent">@color/modern_progress</item>
         <item name="modernLogo">@mipmap/app_logo_semi_red</item>
-        <item name="modernPlayerScrimControls">@drawable/modern_player_scrim_controls</item>
+        <item name="modernPlayerScrimControls">@color/modern_player_scrim_end</item>
         <item name="modernPlayerScrimSuggestions">@drawable/modern_player_scrim_suggestions</item>
         <item name="modernChannelScrim">@drawable/modern_channel_scrim</item>
         <item name="android:windowBackground">?attr/modernBackground</item>
@@ -31,7 +31,7 @@
         <item name="android:defaultFocusHighlightEnabled" tools:targetApi="26">false</item>
         <item name="modernBackground">@color/modern_bg</item>
         <item name="modernAccent">@color/modern_progress</item>
-        <item name="modernPlayerScrimControls">@drawable/modern_player_scrim_controls</item>
+        <item name="modernPlayerScrimControls">@color/modern_player_scrim_end</item>
         <item name="modernPlayerScrimSuggestions">@drawable/modern_player_scrim_suggestions</item>
         <item name="android:windowBackground">@android:color/black</item>
         <item name="shelfBackground">?attr/modernBackground</item>

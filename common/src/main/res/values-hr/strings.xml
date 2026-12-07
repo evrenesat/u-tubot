@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="header_home">Početna</string>
+    <string name="header_home">YouTube početna</string>
+    <string name="search_films_series_youtube_hint">Filmovi, serije i YouTube</string>
     <string name="title_search">Pretraga</string>
     <string name="header_subscriptions">Pretplata</string>
     <string name="header_history">Povijest</string>
