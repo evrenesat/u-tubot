@@ -20070,6 +20070,18 @@
       ]
     },
     {
+      "title": "Normalise ALL-CAPS subtitles",
+      "help": "Subtitles written in capitals are shown, and sent to the assistant, in normal case",
+      "path": "AI features",
+      "dialog": "AI features",
+      "steps": [
+        [
+          7,
+          12
+        ]
+      ]
+    },
+    {
       "title": "Cuts for new videos of a channel",
       "help": "The cuts new videos of a channel get on their own, set in the web settings",
       "path": "AI features",
