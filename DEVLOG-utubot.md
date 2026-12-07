@@ -623,3 +623,8 @@
 ## 2026-11-27 (UTB-295, follow-up to #247)
 
 - Backend: per-user `user_budget_usd` / `user_requests_per_min` overrides in `users.toml`; a user's own provider key is encrypted at rest in the secret store (`security.secrets_key_env`, default `UTUBOT_SECRETS_KEY`, AES-256-GCM, stored plain when the master key is unset); the admin page shows per-user usage over the `[usage] window_days` window; a non-admin's own-provider base url must not point at a private/internal address (SSRF, admins exempt); claimed background jobs run with their owner bound so their model calls are charged to that user's budget and upstream. Details in `ai-backend/DEVLOG.md`.
+
+## UTB-1070 (settings search review fixes)
+
+- Search matches the dialog title (between title and path) and shows it in the result line; `Browse refresh` is found by `refresh` in the shipped asset (test `SettingsIndexAssetTest.shippedIndexFindsTheHomeRefreshPeriod`).
+- Follow-up, not in this change: the index is English only. Indexing the strings of every shipped locale multiplies the asset (about 306 KB for English alone, 48 values folders), so it needs its own size decision. Until then a Turkish or Dutch UI user searches with the English titles.

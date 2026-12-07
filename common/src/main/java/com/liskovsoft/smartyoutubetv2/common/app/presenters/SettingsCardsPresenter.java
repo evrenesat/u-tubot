@@ -37,8 +37,26 @@ public class SettingsCardsPresenter extends BasePresenter<SettingsCardsView> {
         List<SettingsItem> getItems(Context context);
     }
 
+    /**
+     * Gets the sections a settings index build would open, instead of opening them (test-only, see the settings index asset test)
+     */
+    public interface Recorder {
+        void onCards(Cards cards);
+    }
+
+    private Recorder mRecorder;
+    private Thread mRecorderThread;
+
     private SettingsCardsPresenter(Context context) {
         super(context);
+    }
+
+    /**
+     * Until null: the sections go to the recorder and no screen is shown. Only the calls from the thread that sets it are recorded.
+     */
+    public void setRecorder(Recorder recorder) {
+        mRecorder = recorder;
+        mRecorderThread = recorder != null ? Thread.currentThread() : null;
     }
 
     public static SettingsCardsPresenter instance(Context context) {
@@ -55,6 +73,11 @@ public class SettingsCardsPresenter extends BasePresenter<SettingsCardsView> {
      * From the screen itself: on top of the section shown. From elsewhere (e.g. the Settings section): a new screen.
      */
     public void show(Cards cards) {
+        if (mRecorder != null && Thread.currentThread() == mRecorderThread) {
+            mRecorder.onCards(cards);
+            return;
+        }
+
         if (getView() != null) {
             mSelectedCards.add(getShownCard(getView().getSelectedPosition()));
             mStack.add(cards);
@@ -68,6 +91,18 @@ public class SettingsCardsPresenter extends BasePresenter<SettingsCardsView> {
         mStack.add(cards);
 
         getViewManager().startView(SettingsCardsView.class);
+    }
+
+    /**
+     * The cards of the section on top, in the order of their getItems (the order the search indexes them in), null when no
+     * section is open. Read only: nothing is shown or run.
+     */
+    public List<SettingsItem> getTopItems(Context context) {
+        if (mStack.isEmpty()) {
+            return null;
+        }
+
+        return mStack.get(mStack.size() - 1).getItems(context);
     }
 
     /**
