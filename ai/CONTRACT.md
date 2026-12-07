@@ -1655,6 +1655,16 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
   `screen` one of `browse|search|channel|player|film|settings|other|away` (required), `title`, `video_id`, `film` `{id,name,stream_url}` (optional release facts as in "Screen state" above),
   `position_s`, `duration_s`, `paused`, `focused` `{video_id,title,thumbnail}`, `query`, `visible` (at most 30 `{video_id,title}`),
   `at`. Unknown keys are dropped; a bad value is 400. Above `[screens] max_state_bytes` (32 KiB) it is 413. Answers 204.
+- Browse context (UTB-1085, TV sends it; the backend keeps the known keys above and drops the rest until its schema task lands):
+  `section` `{id,label}` (the sidebar section the viewer is in, e.g. Films); `row` (the title of the row that holds the focus);
+  `rows` (at most 8 rows, the focused row always among them; each `{title,cards}`, `focused: true` on the focused row; at most 12
+  cards a row, the focused card always among them). A card of `visible`, `focused` and `rows[].cards` is
+  `{kind,id,title,subtitle,progress,focused}`: `kind` one of `video|movie|series|channel|playlist`; `id` the YouTube video id, the IMDb
+  id of a film or series, or the channel or playlist id; `subtitle` the channel, `Film` or `Series`; `progress` the percent watched
+  when known; `focused` true on the focused card. A `video` card also has `video_id` (the old field, kept). Film and series cards are
+  no longer dropped. `filter` is the search box's result filter (the chip label, e.g. `Films`) and `query` the box text on a search
+  screen. `detail` `{title,year,season,episode}` on a film or series details screen (season and episode only for a series).
+  The TV trims the rows evenly until the document fits `max_state_bytes` and never drops the focused row.
   The latest state per device is one row (overwritten). The history keeps full rows per device, bounded by age (`history_keep_s`, 2 h)
   and bytes (`history_keep_bytes`, 8 MiB), never by count (F1a, below).
 - `/v1/me/screen*` accept a user token, a browser session or the user's own paired device token (same user only: a device sees

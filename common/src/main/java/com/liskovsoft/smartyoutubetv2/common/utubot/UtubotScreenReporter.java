@@ -57,6 +57,8 @@ public final class UtubotScreenReporter {
         public final UtubotScreenState.Playback playback;
         /** When the playback was read, on the monotonic clock of the reporter; negative when unknown */
         public final long sampledAtMs;
+        /** The browse context: the section, the rows, the search filter and a details screen */
+        public final UtubotScreenState.Extras extras;
 
         public Snapshot(String screen, @Nullable String query, @Nullable UtubotScreenState.Card focused,
                         List<UtubotScreenState.Card> visible, @Nullable UtubotScreenState.Playback playback) {
@@ -65,12 +67,19 @@ public final class UtubotScreenReporter {
 
         public Snapshot(String screen, @Nullable String query, @Nullable UtubotScreenState.Card focused,
                         List<UtubotScreenState.Card> visible, @Nullable UtubotScreenState.Playback playback, long sampledAtMs) {
+            this(screen, query, focused, visible, playback, sampledAtMs, UtubotScreenState.Extras.NONE);
+        }
+
+        public Snapshot(String screen, @Nullable String query, @Nullable UtubotScreenState.Card focused,
+                        List<UtubotScreenState.Card> visible, @Nullable UtubotScreenState.Playback playback, long sampledAtMs,
+                        UtubotScreenState.Extras extras) {
             this.sampledAtMs = sampledAtMs;
             this.screen = screen;
             this.query = query;
             this.focused = focused;
             this.visible = visible;
             this.playback = playback;
+            this.extras = extras;
         }
     }
 
@@ -236,7 +245,7 @@ public final class UtubotScreenReporter {
         long changedAgo = changedAt == NONE ? UtubotScreenState.NO_AGO : Math.min(AGO_MAX_MS, Math.max(0, now - changedAt));
         long sampledAgo = snapshot.sampledAtMs == NONE ? UtubotScreenState.NO_AGO : Math.min(AGO_MAX_MS, Math.max(0, now - snapshot.sampledAtMs));
         JSONObject doc = UtubotScreenState.build(snapshot.screen, snapshot.query, snapshot.focused, snapshot.visible,
-                snapshot.playback, System.currentTimeMillis() / (double) MS_PER_S, changedAgo, sampledAgo);
+                snapshot.playback, System.currentTimeMillis() / (double) MS_PER_S, changedAgo, sampledAgo, snapshot.extras);
         return doc.toString();
     }
 
@@ -244,11 +253,50 @@ public final class UtubotScreenReporter {
      * The card a video is shown as: id, title and its thumbnail
      */
     @Nullable
-    static UtubotScreenState.Card cardOf(@Nullable Video video) {
-        if (video == null || video.videoId == null || video.videoId.isEmpty()) {
+    public static UtubotScreenState.Card cardOf(@Nullable Video video) {
+        if (video == null) {
             return null;
         }
 
-        return new UtubotScreenState.Card(video.videoId, video.getTitle(), video.cardImageUrl);
+        if (video.filmCard != null) {
+            return filmCardOf(video);
+        }
+
+        if (video.videoId == null || video.videoId.isEmpty()) {
+            return channelCardOf(video);
+        }
+
+        return new UtubotScreenState.Card(UtubotScreenState.KIND_VIDEO, video.videoId, video.getTitle(), video.cardImageUrl,
+                video.getAuthor(), Math.round(video.percentWatched));
+    }
+
+    /** A film or series poster: its IMDb id, its name and year (the second title holds the kind), its poster */
+    @Nullable
+    private static UtubotScreenState.Card filmCardOf(Video video) {
+        UtubotFilmCard film = video.filmCard;
+
+        if (film.id == null || film.id.isEmpty() || film.type == null || film.type.isEmpty()) {
+            return null;
+        }
+
+        String kind = UtubotStremioClient.TYPE_SERIES.equals(film.type) ? UtubotScreenState.KIND_SERIES : UtubotScreenState.KIND_MOVIE;
+        return new UtubotScreenState.Card(kind, film.id, video.getTitle(), video.cardImageUrl,
+                video.secondTitle == null ? null : video.secondTitle.toString(), Math.round(video.percentWatched));
+    }
+
+    /** A channel or a playlist tile: its id and title, with no video */
+    @Nullable
+    private static UtubotScreenState.Card channelCardOf(Video video) {
+        if (video.isChannel() && video.channelId != null && !video.channelId.isEmpty()) {
+            return new UtubotScreenState.Card(UtubotScreenState.KIND_CHANNEL, video.channelId, video.getTitle(), video.cardImageUrl,
+                    null, -1);
+        }
+
+        if (video.playlistId != null && !video.playlistId.isEmpty()) {
+            return new UtubotScreenState.Card(UtubotScreenState.KIND_PLAYLIST, video.playlistId, video.getTitle(), video.cardImageUrl,
+                    video.getAuthor(), -1);
+        }
+
+        return null;
     }
 }
