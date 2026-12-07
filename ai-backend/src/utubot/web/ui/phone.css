@@ -346,7 +346,7 @@ tr:last-child td { border-bottom: 0; }
 .gallery-strip::-webkit-scrollbar { display: none; }
 .gallery-strip figure { margin: 0; flex: 0 0 72%; max-width: 340px; scroll-snap-align: center; }
 .gallery-strip img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius); background: var(--surface); display: block; }
-.toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 24px); transform: translate(-50%, 20px); max-width: 88vw; padding: 10px 16px; border-radius: 999px; background: var(--toast-bg); color: var(--toast-text); font-size: 14px; opacity: 0; pointer-events: none; transition: opacity 0.25s, transform 0.25s; z-index: 10; overflow-wrap: anywhere; }
+.toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 24px); transform: translate(-50%, 20px); max-width: 88vw; padding: 10px 16px; border-radius: 16px; text-align: center; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; background: var(--toast-bg); color: var(--toast-text); font-size: 14px; opacity: 0; pointer-events: none; transition: opacity 0.25s, transform 0.25s; z-index: 10; overflow-wrap: anywhere; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .reason { font-weight: 500; }
 
