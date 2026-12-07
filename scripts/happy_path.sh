@@ -98,14 +98,15 @@ sed -e "s#@@W@@#$W#g" -e "s#@@TOKEN_SHA@@#$(printf %s happy-path-token | sha256s
     "$REPO/scripts/happy_path/config.toml.in" > "$W/config.toml"
 export UTUBOT_SECRETS_KEY=$(python3 -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())")
 export UTUBOT_CONFIG=$W/config.toml
-(cd "$REPO/ai-backend" && uv sync --quiet --offline >/dev/null 2>&1 || true)
+. "$REPO/scripts/happy_path/backend_up.sh"
+hp_sync_backend "$REPO/ai-backend" "$RUN/uv-sync.log" || { hp_fail_backend "$RUN/uv-sync.log" "the dependency sync failed"; exit 1; }
 python3 "$REPO/scripts/emulator_mock_films.py" --port $FILMS_PORT --media "$W/media/film.mp4" --duration-s 300 >"$RUN/films.log" 2>&1 & PIDS+=($!)
 (cd "$REPO/ai-backend" && exec uv run --offline python ../scripts/happy_path/backend.py model $MODEL_PORT 3) >"$RUN/model.log" 2>&1 & PIDS+=($!)
-(cd "$REPO/ai-backend" && exec uv run --offline python ../scripts/happy_path/backend.py serve "$W/config.toml" $BACKEND_PORT) >"$RUN/backend.log" 2>&1 & PIDS+=($!)
-for _ in $(seq 60); do curl -sf -H "Authorization: Bearer happy-path-token" localhost:$BACKEND_PORT/v1/me >/dev/null && break; sleep 0.5; done
+(cd "$REPO/ai-backend" && exec uv run --offline python ../scripts/happy_path/backend.py serve "$W/config.toml" $BACKEND_PORT) >"$RUN/backend.log" 2>&1 & BACKEND_PID=$!; PIDS+=($BACKEND_PID)
+hp_wait_backend $BACKEND_PORT $BACKEND_PID $HP_BACKEND_START_TIMEOUT_S || { hp_fail_backend "$RUN/backend.log" "no answer on $HP_BACKEND_HEALTH_PATH within ${HP_BACKEND_START_TIMEOUT_S} s"; exit 1; }
 curl -sf -X POST -H "Authorization: Bearer happy-path-token" -H 'content-type: application/json' \
   -d '{"email":"viewer@example.com","password":"fixture"}' localhost:$BACKEND_PORT/v1/films/stremio/login >/dev/null \
-  || { echo "backend did not come up or the Stremio fixture login failed"; exit 1; }
+  || { echo "the Stremio fixture login failed"; exit 1; }
 echo "stubs up after $(( $(ts) - START )) s"
 
 # --- the emulator, as uid nobody
