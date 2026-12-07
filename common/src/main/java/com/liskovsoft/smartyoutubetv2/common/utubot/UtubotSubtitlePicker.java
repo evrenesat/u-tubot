@@ -17,6 +17,8 @@ import java.util.Map;
  * in use is marked, and the first of the internet ones is named the best match.
  */
 public final class UtubotSubtitlePicker {
+    /** The mark of an image track (PGS, VobSub, DVB): listed so it is not hidden, but the player cannot draw it */
+    static final String IMAGE_NOTE = ": image subtitles (not supported)";
     private static final Map<String, String> LANGUAGES = new HashMap<>();
 
     static {
@@ -40,12 +42,18 @@ public final class UtubotSubtitlePicker {
         public final String language;
         public final String title;
         public final Object handle;
+        public final boolean image;
 
         public Embedded(String id, @Nullable String language, @Nullable String title, @Nullable Object handle) {
+            this(id, language, title, handle, false);
+        }
+
+        public Embedded(String id, @Nullable String language, @Nullable String title, @Nullable Object handle, boolean image) {
             this.id = id;
             this.language = language == null ? "" : language;
             this.title = title == null ? "" : title;
             this.handle = handle;
+            this.image = image;
         }
     }
 
@@ -82,7 +90,8 @@ public final class UtubotSubtitlePicker {
 
         for (Embedded track : sortEmbedded(embedded, viewerLanguage)) {
             boolean selected = current != null && Choice.EMBEDDED.equals(current.kind) && track.id.equals(current.id);
-            entries.add(new Entry(Choice.EMBEDDED, track.id, track.language, embeddedPrefix + describe(track), selected, false, track.handle));
+            entries.add(new Entry(Choice.EMBEDDED, track.id, track.language, embeddedPrefix + describe(track) + (track.image ? IMAGE_NOTE : ""),
+                    selected, false, track.handle));
         }
 
         for (int i = 0; i < external.size(); i++) {
