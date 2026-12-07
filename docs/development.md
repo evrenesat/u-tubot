@@ -486,6 +486,28 @@ Everything in `main` that CI accepts is shipped, so protect `main` (pull request
 The workflows check out `SharedModules` and `MediaServiceCore` at the commits pinned in `.github/actions/android-env/action.yml`;
 update them when you merge the base app.
 
+### Preview builds of a branch (`scripts/utubot-preview`)
+
+The fast fix cycle for a branch, without waiting for a GitHub release:
+
+```sh
+scripts/utubot-preview feat/my-branch                 # build, impacted tests, happy path, install on the devices
+scripts/utubot-preview feat/my-branch --no-install    # stop after the happy path
+scripts/utubot-preview feat/my-branch --skip-happy    # build and tests only; nothing is installed
+scripts/utubot-preview --impact feat/my-branch        # print the test classes the diff touches, no build
+```
+
+What it does, in order:
+
+1. Fetches the branch (the first of `UTUBOT_PREVIEW_REMOTE`, `origin`, `github` that has it) and checks its head out in a detached worktree next to the repository (the Gradle settings read the sibling `SharedModules` and `MediaServiceCore` from there).
+2. Picks the Android unit test classes the diff touches (`--impact` prints them). A changed test runs itself; a changed main source runs the test classes that name it, else its own `<Name>Test`, else the module in full. A build input, a resource or a changed test helper selects the module in full; a change in `common` also selects the whole `smarttubetv` suite. Full suites run at merge (CI).
+3. Builds the x86 and arm64 debug APKs under the version `<series>.<patch>-<suffix>`. The patch is one above the newest release tag of the series and above the builds installed on the devices (the release and the `.preview` app), so the version name and `versionCode` never go below either. The suffix is `pr<N>` for the branch's pull request, else `sha<8 hex>`. The slug of the branch name in the worktree directory carries a short hash, so `feat/a-b` and `feat-a/b` do not share one.
+4. Runs `scripts/happy_path.sh` on the x86 APK. The install goes ahead only when the suite wrote `pass-<version>.json` with the SHA-256 of that exact APK. `--skip-happy` never installs.
+5. Installs on the devices in `adb-devices` the arm64 APK built with the application id suffix `.preview` (`dev.utubot.tv.preview`). It installs next to the release-signed app, so Android accepts it (no signature clash) and the owner's data is kept. The script prints this when it installs.
+6. Appends one line of stage timings to `temp/preview/timings.jsonl` (`UTUBOT_PREVIEW_LOG` to move it).
+
+Environment: `JAVA_HOME` (default `/opt/jdk-25`), `ANDROID_HOME` (default `/opt/android-sdk`), `UTUBOT_PREVIEW_HOME` (default `temp/preview`: APKs, happy-path output, timings), `UTUBOT_PREVIEW_WORKTREES`, `UTUBOT_PREVIEW_REMOTE`. An unreachable device is skipped when the version is read (30 s limit) and fails its own install; the other devices still get it. Gradle runs with `--build-cache`, under the Android lock shared with the happy path.
+
 ### Fast dev install for the owner's devices
 
 The app already updates itself after a release (development mode), but right after a release the fastest way to get the new APK on your own

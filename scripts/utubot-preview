@@ -19,6 +19,7 @@ parent: the Gradle settings read the sibling SharedModules and MediaServiceCore 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -36,10 +37,13 @@ sys.path.insert(0, str(SCRIPTS))
 import dev_install  # noqa: E402  (device list and adb install, shared with the owner's tool)
 
 APP_ID = "dev.utubot.tv"
+PREVIEW_SUFFIX = ".preview"
+PREVIEW_APP_ID = APP_ID + PREVIEW_SUFFIX
 MODULES = ("common", "smarttubetv")
 SERIES_FILE = REPO / "utubot.version"
 INIT_SCRIPT = SCRIPTS / "utubot_preview_init.gradle"
 LOCK = "/tmp/utubot-android.lock"
+DEVICE_QUERY_TIMEOUT_S = 30
 TEST_DIRS = re.compile(r"^(common|smarttubetv)/src/(test[^/]*)/")
 MAIN_DIRS = re.compile(r"^(common|smarttubetv)/src/[^/]+/")
 SOURCE = re.compile(r"\.(java|kt)$")
@@ -50,7 +54,7 @@ GLOBAL_INPUTS = re.compile(
     r"slidableactivity/|leanbackassistant/)"
 )
 TEST_TASK = {"common": ":common:testStutubotDebugUnitTest", "smarttubetv": ":smarttubetv:testStutubotDebugUnitTest"}
-RESULTS_DIR = {m: REPO / m / "build" / "test-results" / "testStutubotDebugUnitTest" for m in MODULES}
+RESULTS_SUBDIR = Path("build", "test-results", "testStutubotDebugUnitTest")
 
 
 @dataclass
@@ -164,6 +168,11 @@ def duplicate_test_names(tests: dict[str, set[str]]) -> list[str]:
     return sorted(name for name, count in seen.items() if count > 1)
 
 
+def preview_version(series_name: str, base_patch: int, suffix: str) -> str:
+    """<series>.<patch+1>-<suffix>: the patch is above the newest release and the installed build, so versionCode grows."""
+    return f"{series_name}.{base_patch + 1}-{suffix}"
+
+
 def slowest_tests(results_dirs: list[Path], top: int = 20) -> list[tuple[float, str]]:
     """The slowest test cases in the Gradle JUnit XML reports of the given directories."""
     cases: list[tuple[float, str]] = []
@@ -207,16 +216,22 @@ def release_patch(series_name: str) -> int:
 
 
 def installed_patch(series_name: str, adb: str, devices: list[str]) -> int:
-    """The highest patch of the app installed on a reachable device in the series (0 when none)."""
+    """The highest patch of the app installed on a reachable device in the series (0 when none). An unreachable device counts
+    as nothing installed; it does not stop the build."""
     best = 0
     for device in devices:
-        out = subprocess.run(
-            [adb, "-s", device, "shell", "dumpsys", "package", APP_ID],
-            capture_output=True, text=True, timeout=30,
-        ).stdout
-        m = re.search(r"versionName=(\d+)\.(\d+)\.(\d+)", out)
-        if m and f"{m.group(1)}.{m.group(2)}" == series_name:
-            best = max(best, int(m.group(3)))
+        for package in (APP_ID, PREVIEW_APP_ID):
+            try:
+                out = subprocess.run(
+                    [adb, "-s", device, "shell", "dumpsys", "package", package],
+                    capture_output=True, text=True, timeout=DEVICE_QUERY_TIMEOUT_S,
+                ).stdout
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                print(f"{device}: {package} not queried ({exc.__class__.__name__}), skipped", file=sys.stderr)
+                break
+            m = re.search(r"versionName=(\d+)\.(\d+)\.(\d+)", out)
+            if m and f"{m.group(1)}.{m.group(2)}" == series_name:
+                best = max(best, int(m.group(3)))
     return best
 
 
@@ -230,7 +245,9 @@ def pull_request_number(branch: str) -> str | None:
 
 
 def slug(branch: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-")
+    """A directory name for the branch; a short hash of the full name keeps two branches from sharing one (feat/a-b, feat-a/b)."""
+    readable = re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-")
+    return f"{readable}-{hashlib.sha256(branch.encode()).hexdigest()[:8]}"
 
 
 def fetch_branch(branch: str) -> str:
@@ -260,9 +277,22 @@ def changed_files(base: str, sha: str) -> list[str]:
     return [f for f in git("diff", "--name-only", f"{merge_base}...{sha}").splitlines() if f]
 
 
+def happy_path_pass(results: Path, version: str, apk_sha256: str) -> bool:
+    """True when the suite wrote pass-<version>.json for this exact APK (its apk_sha256)."""
+    try:
+        record = json.loads((results / f"pass-{version}.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return record.get("result") == "pass" and record.get("version") == version and record.get("apk_sha256") == apk_sha256
+
+
+def sha256_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def gradle_cmd(worktree: Path, tasks: list[str]) -> list[str]:
     return [
-        str(worktree / "gradlew"), "--console=plain", "--configuration-cache", "-Dorg.gradle.caching=true",
+        str(worktree / "gradlew"), "--console=plain", "--configuration-cache", "--build-cache", "-Dorg.gradle.caching=true",
         "--init-script", str(worktree / "scripts" / "utubot_preview_init.gradle"), *tasks,
     ]
 
@@ -296,8 +326,8 @@ def main(argv: list[str] | None = None) -> int:
 
     worktree = worktrees / f"preview-{slug(args.branch)}"
     if args.impact:
-        sha = git("rev-parse", f"{args.branch}^{{commit}}")
-        plan = impact(changed_files(args.base, sha), test_class_names(git("ls-files").splitlines()),
+        sha = fetch_branch(args.branch)
+        plan = impact(changed_files(args.base, sha), test_class_names(git("ls-tree", "-r", "--name-only", sha).splitlines()),
                       lambda name: referencing_tests(sha, name))
         for reason in plan.reasons:
             print(f"  {reason}")
@@ -324,7 +354,7 @@ def main(argv: list[str] | None = None) -> int:
         suffix = f"pr{pr}" if pr else f"sha{sha[:8]}"
         devices = dev_install.parse_devices(Path(args.devices).read_text()) if Path(args.devices).is_file() else []
         base_patch = max(release_patch(series()), installed_patch(series(), args.adb, devices) if devices else 0)
-        version = f"{series()}.{base_patch + 1}-{suffix}"
+        version = preview_version(series(), base_patch, suffix)
         print(f"version {version}")
         mark("plan")
 
@@ -339,10 +369,14 @@ def main(argv: list[str] | None = None) -> int:
         if rc != 0:
             print("build or tests failed", file=sys.stderr)
             return _finish(timings, args, sha, version, stages, started, results, plan, 1)
+        if not apks:
+            print(f"no APK named u-tubot_{version}_*.apk: the build did not take UTUBOT_VERSION_NAME", file=sys.stderr)
+            return _finish(timings, args, sha, version, stages, started, results, plan, 1)
         out = out_root / version
         out.mkdir(parents=True, exist_ok=True)
         kept = [Path(shutil.copy2(apk, out / apk.name)) for apk in apks]
-        slow = slowest_tests([RESULTS_DIR[m] for m in plan.modules if RESULTS_DIR[m].is_dir()]) if not plan.empty() else []
+        result_dirs = [worktree / m / RESULTS_SUBDIR for m in plan.modules if (worktree / m / RESULTS_SUBDIR).is_dir()]
+        slow = slowest_tests(result_dirs)
         if slow:
             print("slowest impacted tests:")
             for seconds, name in slow:
@@ -352,19 +386,19 @@ def main(argv: list[str] | None = None) -> int:
             print("duplicate test class names: " + ", ".join(dupes))
 
         x86 = next((a for a in kept if a.name.endswith("_x86.apk")), None)
-        arm = next((a for a in kept if a.name.endswith("_arm64-v8a.apk")), None)
-        if x86 is None or arm is None:
-            print("missing x86 or arm64 APK", file=sys.stderr)
+        if x86 is None:
+            print("missing x86 APK for the happy path", file=sys.stderr)
             return _finish(timings, args, sha, version, stages, started, results, plan, 1)
 
         if args.skip_happy:
             results["happy_path"] = "skipped"
         else:
-            happy_env = dict(os.environ, HP_WORK=str(home / "happy-work"), HP_RESULTS=str(home / "happy-path"))
+            happy_results = home / "happy-path"
+            happy_env = dict(os.environ, HP_WORK=str(home / "happy-work"), HP_RESULTS=str(happy_results))
             rc = run([str(worktree / "scripts/happy_path.sh"), str(x86)], cwd=worktree, env=happy_env)
             mark("happy_path")
-            results["happy_path"] = "pass" if rc == 0 else "fail"
-            if rc != 0:
+            results["happy_path"] = "pass" if rc == 0 and happy_path_pass(happy_results, version, sha256_of(x86)) else "fail"
+            if results["happy_path"] != "pass":
                 print("happy path failed, nothing installed", file=sys.stderr)
                 return _finish(timings, args, sha, version, stages, started, results, plan, 1)
         if args.no_install:
@@ -373,12 +407,17 @@ def main(argv: list[str] | None = None) -> int:
             print("install refused: the happy path did not run (drop --skip-happy)", file=sys.stderr)
             return _finish(timings, args, sha, version, stages, started, results, plan, 1)
 
+        preview = _preview_install_apk(worktree, out, version, java_home, android_home)
+        if preview is None:
+            print("no preview install APK was built: nothing installed", file=sys.stderr)
+            return _finish(timings, args, sha, version, stages, started, results, plan, 1)
+        print(f"install APK {preview.name}: the {APP_ID}.preview variant of the same commit, installed next to the release app")
         installed: list[str] = []
         ok = bool(devices)
         if not devices:
             print(f"no devices in {args.devices}: nothing installed", file=sys.stderr)
         for device in devices:
-            if dev_install.install_on_device(args.adb, device, arm):
+            if dev_install.install_on_device(args.adb, device, preview):
                 installed.append(device)
             else:
                 ok = False
@@ -387,6 +426,21 @@ def main(argv: list[str] | None = None) -> int:
         return _finish(timings, args, sha, version, stages, started, results, plan, 0 if ok else 1, installed)
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", str(worktree)], cwd=REPO, capture_output=True)
+
+
+def _preview_install_apk(worktree: Path, out: Path, version: str, java_home: str, android_home: str) -> Path | None:
+    """The arm64 APK for the devices: built with the applicationId suffix .preview, so Android keeps it apart from the
+    release-signed app (no signature clash, no data wipe). The happy path ran on the unsuffixed build, which it drives."""
+    env = dict(os.environ, JAVA_HOME=java_home, ANDROID_HOME=android_home, UTUBOT_VERSION_NAME=version,
+               UTUBOT_APP_ID_SUFFIX=PREVIEW_SUFFIX)
+    if run(["flock", LOCK, *gradle_cmd(worktree, [":smarttubetv:assembleStutubotDebug"])], cwd=worktree, env=env) != 0:
+        return None
+    apks = sorted((worktree / "smarttubetv/build/outputs/apk/stutubot/debug").glob(f"u-tubot_{version}_arm64-v8a.apk"))
+    if not apks:
+        return None
+    target = out / "preview"
+    target.mkdir(parents=True, exist_ok=True)
+    return Path(shutil.copy2(apks[0], target / apks[0].name))
 
 
 def _finish(
