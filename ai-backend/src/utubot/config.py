@@ -700,6 +700,8 @@ class ResearchConfig(BaseModel):
     search_results: int = Field(6, ge=1)
     search_images: int = Field(6, ge=0)
     quick_queries: int = Field(1, ge=1)
+    # a quick answer waits this long for its picture and its search; what is not ready by then is left out
+    quick_budget_s: float = Field(12.0, gt=0)
     accurate_queries: int = Field(4, ge=1)
     # accurate mode reads this many of the top pages, at most `read_concurrency` at once
     read_pages: int = Field(3, ge=0)
