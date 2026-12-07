@@ -886,6 +886,8 @@ follow-ups form a tree), and the spoken answer is made on the server: `[research
 at each use), `tts_timeout_s`, `tts_retry_wait_s`, `tts_sentence_max_chars`, `tts_max_chars`, `tts_enabled`. The MP3 is kept in `<data_dir>/research-speech/`
 and goes with the task after `keep_days`. A question's picture (`frame`) is cleared after `frame_keep_days` (7) by a daily job; the answer stays. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
 
+Research browser reads (`ai/CONTRACT.md`, UTB-1030 and UTB-1061): a user with `research_browser = true` may have pages read through one of two drivers, chosen in this order. With `RESEARCH_MCP_TOKEN` set and `[research] browser_mcp_url` set, the Playwright MCP server; otherwise, with `[research] browser_gateway_url` set (your own read-only gateway, e.g. the VM104 gateway at `http://gateway.example:8933`, placeholder), `GET <url>/page?url=<page>` with no token and a 30 s timeout. Neither set: browser reads are `unavailable` and the answer falls back to a plain fetch. A gateway `403` "host not allowed" is reported as `not_allowed`, so the caller falls back to the plain fetch. Check a setup with `utubot reader-check <url>`.
+
 ## Watch along
 
 Plan: `ai/CONTRACT.md` ("Watch along"). A persona watches the video or film the TV plays with the viewer on the phone page (`/phone/#/w`). Off by default:
