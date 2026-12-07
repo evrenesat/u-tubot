@@ -154,7 +154,8 @@ class World:
                     {"url": OTHER_URL, "title": "Wiki", "content": "More"},
                 ]
                 named = self.screen_name()
-                if named:
+                query = request.url.params.get("q") or ""
+                if named and named.casefold() in query.casefold():
                     results = [{**r, "title": f"{named} - {r['title']}"} for r in results]
             return httpx.Response(200, json={"results": results})
         if host == "news.example" and request.url.path == "/story":
