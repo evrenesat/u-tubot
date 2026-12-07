@@ -85,7 +85,8 @@ def test_release_gate_fetches_tag_from_github_remote(monkeypatch):
     assert len(commands) == 1
     unit, cmd = commands[0]
     assert unit == "utubot-gate-0-3-150"
-    assert "git fetch -q github tag utubot-v0.3.150 && " in cmd
+    assert "{ git fetch -q github tag utubot-v0.3.150 || { sha=$(git ls-remote origin 'refs/tags/utubot-v0.3.150^{}' | cut -f1) && " in cmd
+    assert "[[ $sha =~ ^[0-9a-f]{40}$ ]] && git fetch -q github \"$sha\" && git tag -f utubot-v0.3.150 \"$sha\"; }; } && " in cmd
     assert "origin tag" not in cmd
     assert "git show utubot-v0.3.150:scripts/happy_path_release.sh > /tmp/happy_path_release.0.3.150.sh" in cmd
     assert f"bash /tmp/happy_path_release.0.3.150.sh 0.3.150 && {watchdog.TV_INSTALL} --require-pass 0.3.150" in cmd

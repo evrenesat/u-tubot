@@ -244,7 +244,9 @@ def act(a, facts, found, state):
             return f"refused: gate for {ver} already tried {attempts[ver]} times"
         attempts[ver] = attempts.get(ver, 0) + 1
         cmd = (f"set -o pipefail; cd {UTUBOT_REPO_DIR} && {{ echo \"$(date -Is) watchdog gate {ver}\"; "
-               f"git fetch -q github tag {tag} && git show {tag}:scripts/happy_path_release.sh > {script} && "
+               f"{{ git fetch -q github tag {tag} || {{ sha=$(git ls-remote origin 'refs/tags/{tag}^{{}}' | cut -f1) && "
+               f"[[ $sha =~ ^[0-9a-f]{{40}}$ ]] && git fetch -q github \"$sha\" && git tag -f {tag} \"$sha\"; }}; }} && "
+               f"git show {tag}:scripts/happy_path_release.sh > {script} && "
                f"bash {script} {ver} && {TV_INSTALL} --require-pass {ver}; }} >> {GATE_LOG} 2>&1")
         systemd_run(f"utubot-gate-{ver.replace('.', '-')}", cmd)
         automation_candidate(state, "run_release_gate",
