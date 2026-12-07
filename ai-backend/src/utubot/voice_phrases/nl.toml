@@ -1,0 +1,152 @@
+language = "nl"
+
+wake = ["hey jarvis", "ok jarvis", "okay jarvis", "jarvis"]
+
+fillers = [
+    "alstublieft",
+    "please",
+    "um",
+    "uh",
+    "hé",
+    "ok",
+    "okay",
+    "nu",
+    "could you",
+    "would you",
+    "can you",
+]
+
+question_words = [
+    "wat",
+    "wie",
+    "waar",
+    "wanneer",
+    "waarom",
+    "hoe",
+    "welke",
+    "wiens",
+    "is",
+    "zijn",
+    "was",
+    "waren",
+    "zullen",
+    "zou",
+    "zouden",
+    "kan",
+    "kunnen",
+    "moet",
+    "moeten",
+    "heeft",
+    "hebben",
+    "had",
+    "mogen",
+    "mag",
+]
+
+[play]
+phrases = ["spelen", "afspelen", "beginnen", "start", "begin"]
+
+[pause]
+phrases = ["pauzeren", "pauze", "onderbreken", "stoppen voor nu"]
+
+[resume]
+phrases = ["hervatten", "verder gaan", "doorgaan", "blijven gaan"]
+
+[stop]
+phrases = ["stoppen", "einde", "beëindigen", "afspelen stoppen"]
+
+[restart]
+phrases = ["herstarten", "opnieuw beginnen", "vanaf het begin", "opnieuw afspelen"]
+
+[back]
+phrases = ["terug", "ga terug", "vorige scherm", "teruggaan"]
+
+[home]
+phrases = ["home", "naar home", "hoofdscherm", "hoofdmenu"]
+
+[next_episode]
+phrases = [
+    "volgende aflevering",
+    "ga naar volgende aflevering",
+    "speel volgende aflevering",
+    "spring naar volgende aflevering",
+]
+
+[previous_episode]
+phrases = [
+    "vorige aflevering",
+    "ga naar vorige aflevering",
+    "speel vorige aflevering",
+    "terug naar vorige aflevering",
+]
+
+[next_video]
+phrases = [
+    "volgende video",
+    "ga naar volgende video",
+    "speel volgende video",
+]
+
+[previous_video]
+phrases = [
+    "vorige video",
+    "ga naar vorige video",
+    "speel vorige video",
+]
+
+[whats_playing]
+phrases = [
+    "wat speelt er",
+    "wat is er",
+    "wat speelt",
+    "huidige video",
+]
+
+[seek]
+phrases = ["spoelen", "spring", "ga naar", "verplaats naar"]
+numbers = { "nul" = 0, "een" = 1, "twee" = 2, "drie" = 3, "vier" = 4, "vijf" = 5, "zes" = 6, "zeven" = 7, "acht" = 8, "negen" = 9, "tien" = 10, "vijftien" = 15, "twintig" = 20, "dertig" = 30, "veertig" = 40, "vijftig" = 50, "zestig" = 60 }
+units = { "seconde" = "second", "seconden" = "second", "minuut" = "minute", "minuten" = "minute", "uur" = "hour", "uren" = "hour" }
+directions = { "achterwaarts" = "backward", "achteruit" = "backward", "terug" = "backward", "voorwaarts" = "forward", "vooruit" = "forward" }
+
+[search]
+phrases = ["zoeken", "zoek", "vinden", "opzoeken"]
+
+[open_title]
+phrases = ["openen", "kijken naar", "laten zien", "beginnen met"]
+
+[subtitles]
+phrases = ["ondertitels", "ondertiteling", "cc", "gesloten ondertitels"]
+
+[volume]
+phrases = ["volume"]
+
+[seek_examples]
+"30 seconden vooruit" = { action = "seek", args = { seconds = 30, direction = "forward" } }
+"30 seconden achteruit" = { action = "seek", args = { seconds = 30, direction = "backward" } }
+"5 minuten vooruit" = { action = "seek", args = { seconds = 300, direction = "forward" } }
+"2 minuten achteruit" = { action = "seek", args = { seconds = 120, direction = "backward" } }
+
+[search_examples]
+"zoek stargate" = { action = "search", args = { query = "stargate", scope = "all" } }
+"zoek naar stargate" = { action = "search", args = { query = "stargate", scope = "all" } }
+"zoek dune" = { action = "search", args = { query = "dune", scope = "all" } }
+
+[open_title_examples]
+"open stargate" = { action = "open_title", args = { name = "stargate" } }
+"kijk naar stargate" = { action = "open_title", args = { name = "stargate" } }
+
+[subtitles_examples]
+"ondertitels aan" = { action = "subtitles", args = { state = "on" } }
+"ondertitels uit" = { action = "subtitles", args = { state = "off" } }
+"zet ondertitels aan" = { action = "subtitles", args = { state = "on" } }
+"zet ondertitels uit" = { action = "subtitles", args = { state = "off" } }
+"ondertiteling aan" = { action = "subtitles", args = { state = "on" } }
+"ondertiteling uit" = { action = "subtitles", args = { state = "off" } }
+
+[volume_examples]
+"volume omhoog" = { action = "volume", args = { state = "up" } }
+"volume omlaag" = { action = "volume", args = { state = "down" } }
+"zet het geluid harder" = { action = "volume", args = { state = "up" } }
+"zet het geluid zachter" = { action = "volume", args = { state = "down" } }
+"dempen" = { action = "volume", args = { state = "mute" } }
+"demping uit" = { action = "volume", args = { state = "unmute" } }

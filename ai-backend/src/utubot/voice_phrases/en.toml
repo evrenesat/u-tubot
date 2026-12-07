@@ -1,0 +1,179 @@
+language = "en"
+
+wake = ["hey jarvis", "ok jarvis", "okay jarvis", "jarvis"]
+
+fillers = [
+    "please",
+    "kindly",
+    "um",
+    "uh",
+    "hey",
+    "ok",
+    "okay",
+    "now",
+    "could you",
+    "would you",
+    "can you",
+]
+
+question_words = [
+    "what",
+    "who",
+    "where",
+    "when",
+    "why",
+    "how",
+    "which",
+    "whose",
+    "whom",
+    "is",
+    "are",
+    "was",
+    "were",
+    "will",
+    "would",
+    "could",
+    "should",
+    "can",
+    "did",
+    "does",
+    "do",
+    "has",
+    "have",
+    "had",
+    "may",
+    "might",
+    "shall",
+]
+
+# Exact phrase lists per action
+# Each list is sorted; the parser matches greedily from the top.
+# A match returns the action and its args.
+
+[play]
+phrases = ["play", "play it", "start playing", "start it", "begin playback"]
+
+[pause]
+phrases = ["pause", "pause it", "hold on", "hold it", "stop for now"]
+
+[resume]
+phrases = ["resume", "continue", "keep going", "go on", "carry on"]
+
+[stop]
+phrases = ["stop", "stop playback", "halt", "end playback", "shut down"]
+
+[restart]
+phrases = ["restart", "start over", "begin again", "from the beginning", "replay"]
+
+[back]
+phrases = ["back", "go back", "go to the previous screen", "previous screen", "return"]
+
+[home]
+phrases = ["home", "go home", "go to home", "main screen", "main menu"]
+
+[next_episode]
+phrases = [
+    "next episode",
+    "next episode please",
+    "skip to next episode",
+    "play next episode",
+    "forward to next episode",
+]
+
+[previous_episode]
+phrases = [
+    "previous episode",
+    "last episode",
+    "go to previous episode",
+    "play previous episode",
+    "back to previous episode",
+]
+
+[next_video]
+phrases = [
+    "next video",
+    "skip to next video",
+    "play next video",
+    "forward to next video",
+]
+
+[previous_video]
+phrases = [
+    "previous video",
+    "last video",
+    "go to previous video",
+    "play previous video",
+    "back to previous video",
+]
+
+[whats_playing]
+phrases = [
+    "what is playing",
+    "what is on",
+    "whats playing",
+    "whats on",
+    "current video",
+]
+
+[seek]
+phrases = ["seek", "skip", "go to", "jump to", "move to"]
+numbers = { zero = 0, one = 1, two = 2, three = 3, four = 4, five = 5, six = 6, seven = 7, eight = 8, nine = 9, ten = 10, fifteen = 15, twenty = 20, thirty = 30, forty = 40, fifty = 50, sixty = 60 }
+units = { second = "second", seconds = "second", minute = "minute", minutes = "minute", hour = "hour", hours = "hour" }
+directions = { backward = "backward", backwards = "backward", back = "backward", forward = "forward", forwards = "forward", ahead = "forward" }
+
+[search]
+phrases = ["search", "search for", "look up", "look for", "find"]
+
+[open_title]
+phrases = ["open", "watch", "show me", "play title", "start title"]
+
+[subtitles]
+phrases = ["subtitles", "captions", "cc", "closed captions"]
+
+[volume]
+phrases = ["volume"]
+
+[seek_examples]
+"seek 30 seconds forward" = { action = "seek", args = { seconds = 30, direction = "forward" } }
+"seek 30 seconds backward" = { action = "seek", args = { seconds = 30, direction = "backward" } }
+"seek forward 30 seconds" = { action = "seek", args = { seconds = 30, direction = "forward" } }
+"seek backward 30 seconds" = { action = "seek", args = { seconds = 30, direction = "backward" } }
+"skip 30 seconds" = { action = "seek", args = { seconds = 30, direction = "forward" } }
+"go back 30 seconds" = { action = "seek", args = { seconds = 30, direction = "backward" } }
+"seek 5 minutes forward" = { action = "seek", args = { seconds = 300, direction = "forward" } }
+"seek 2 minutes backward" = { action = "seek", args = { seconds = 120, direction = "backward" } }
+
+[search_examples]
+"search for stargate" = { action = "search", args = { query = "stargate", scope = "all" } }
+"search stargate" = { action = "search", args = { query = "stargate", scope = "all" } }
+"search for dune on youtube" = { action = "search", args = { query = "dune", scope = "youtube" } }
+"search films for dune" = { action = "search", args = { query = "dune", scope = "films" } }
+"search series for expanse" = { action = "search", args = { query = "expanse", scope = "series" } }
+
+[open_title_examples]
+"open stargate" = { action = "open_title", args = { name = "stargate" } }
+"watch stargate" = { action = "open_title", args = { name = "stargate" } }
+"show me the expanse" = { action = "open_title", args = { name = "the expanse" } }
+
+[subtitles_examples]
+"subtitles on" = { action = "subtitles", args = { state = "on" } }
+"subtitles off" = { action = "subtitles", args = { state = "off" } }
+"subtitles toggle" = { action = "subtitles", args = { state = "toggle" } }
+"turn on subtitles" = { action = "subtitles", args = { state = "on" } }
+"turn off subtitles" = { action = "subtitles", args = { state = "off" } }
+"turn on captions" = { action = "subtitles", args = { state = "on" } }
+"turn off captions" = { action = "subtitles", args = { state = "off" } }
+"enable subtitles" = { action = "subtitles", args = { state = "on" } }
+"disable subtitles" = { action = "subtitles", args = { state = "off" } }
+"subtitles please" = { action = "subtitles", args = { state = "toggle" } }
+
+[volume_examples]
+"volume up" = { action = "volume", args = { state = "up" } }
+"volume down" = { action = "volume", args = { state = "down" } }
+"volume up please" = { action = "volume", args = { state = "up" } }
+"turn up the volume" = { action = "volume", args = { state = "up" } }
+"turn down the volume" = { action = "volume", args = { state = "down" } }
+"louder" = { action = "volume", args = { state = "up" } }
+"quieter" = { action = "volume", args = { state = "down" } }
+"mute" = { action = "volume", args = { state = "mute" } }
+"unmute" = { action = "volume", args = { state = "unmute" } }

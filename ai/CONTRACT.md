@@ -1207,6 +1207,30 @@ on asks for consent again), and for the whole server (`[voice] enabled = false`:
 `/setup.json` has no `realtime_url`). The live server closes a switched-off device's sockets, ends its open utterance at
 once (the user's other devices are told `heard failed`, so no indicator stays on) and refuses its next `hello`.
 
+## Voice command grammar (addendum, 2026-12-07, UTB-1105)
+
+Checkpoint A1 of the voice remote plan (`ai/VOICE_CONTROL_PLAN.md` section 4). The grammar module (`voice_commands.py`) parses a text transcript into `{action, args}` or `None` when it is a question. It runs before the intent gate, on the server side, with no model call.
+
+**Actions:** `play`, `pause`, `resume`, `stop`, `restart`, `back`, `home`, `next_episode`, `previous_episode`, `next_video`, `previous_video`, `whats_playing`, `seek`, `search`, `open_title`, `subtitles`, `volume`. Action names reuse the tool names from `realtime/internal/intent/tools.go` where they exist.
+
+**Parsing rules:**
+- Normalised text: lowercase, punctuation stripped, whitespace collapsed.
+- Wake word residue removed (`hey jarvis`, `ok jarvis`, `jarvis`).
+- Filler words stripped from both ends (`please`, `now`, `um`).
+- Exact phrase match first (highest confidence, 1.0).
+- Question detection: a text starting with a question word (`what`, `why`, `how`, `where`, `when`, `who`, etc.) is a question, not a command.
+- Seek: "seek 30 seconds forward" -> `{action: "seek", args: {seconds: 30, direction: "forward"}}`. Numbers in words or digits; units in seconds, minutes, hours; directions forward/backward.
+- Search: "search for stargate on youtube" -> `{action: "search", args: {query: "stargate", scope: "youtube"}}`. Scope is `youtube`, `films`, `series`, or `all` (default).
+- Open title: "open stargate" -> `{action: "open_title", args: {name: "stargate"}}`. Always needs confirmation.
+- Subtitles: "subtitles on" -> `{action: "subtitles", args: {state: "on"}}`. State is `on`, `off`, or `toggle`.
+- Volume: "volume up" -> `{action: "volume", args: {state: "up"}}`. State is `up`, `down`, `mute`, `unmute`.
+
+**Languages:** English (`en`), Turkish (`tr`), Dutch (`nl`). Phrase files live in `src/utubot/voice_phrases/{lang}.toml`. Each file lists the wake words, fillers, question words, exact phrases, and examples for parameterized actions.
+
+**Confidence and confirmation:** The parser returns a confidence (0.0 to 1.0) and a `needs_confirmation` flag. `open_title` always needs confirmation; exact phrases have confidence 1.0; parameterized matches have confidence 0.8 to 0.9.
+
+**Tests:** `tests/test_voice_commands.py` (180-phrase table: 60 per language, positives and near-miss questions that must NOT be commands, e.g. "what is the next episode about", "why did he pause").
+
 ## Playback control (addendum, 2026-12-03, UTB-765)
 
 Plan: `ai/PLAYBACK_CONTROL_PLAN.md` (checkpoint 3: the dry run and the boundaries). Everything here is behind `[voice] enabled`
