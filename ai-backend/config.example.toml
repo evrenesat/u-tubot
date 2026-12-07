@@ -361,6 +361,12 @@ max_tokens = 2000
 # vision_transcript_before_s = 20 # YouTube transcript lines this far before the position go into the vision prompt
 # vision_transcript_after_s = 5
 # context_max_chars = 6000
+# context_share = 0.6             # the context budget: the answering alias's window times this share (accurate mode)
+# quick_context_share = 0.3       # the same share for a quick answer, so quick stays fast
+# answer_reserve_tokens = 8000    # tokens kept for the answer out of the budget
+# context_window_default = 100000 # the window of an alias that has no entry in context_windows
+# max_other_episodes = 8          # other episodes of the same series, with stored captions, added after the title
+# context_windows = { "utubot" = 100000 }  # alias -> context window in tokens (modelgate's contract, to confirm)
 # cache_ttl_s = 3600              # same question + screen position bucket + mode is answered from the cache for this long
 # position_bucket_s = 30
 # timeout_s = 240.0               # one question fails past this; every one left working is queued again at start

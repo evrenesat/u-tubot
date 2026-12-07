@@ -736,6 +736,16 @@ class ResearchConfig(BaseModel):
     vision_transcript_before_s: int = Field(20, ge=0)
     vision_transcript_after_s: int = Field(5, ge=0)
     context_max_chars: int = Field(6000, ge=500)
+    # the context budget of an answer: the answering alias's window (`context_windows`, else `context_window_default`)
+    # times this share, minus `answer_reserve_tokens` for the answer; quick answers use `quick_context_share` instead
+    context_share: float = Field(0.6, gt=0, le=1)
+    quick_context_share: float = Field(0.3, gt=0, le=1)
+    answer_reserve_tokens: int = Field(8000, ge=0)
+    context_window_default: int = Field(100000, ge=1000)
+    # the context window of an alias in tokens, by the alias name the model call uses (modelgate's contract)
+    context_windows: dict[str, int] = Field(default_factory=dict)
+    # other episodes of the same series, whose captions the server holds, added after the title (newest first)
+    max_other_episodes: int = Field(8, ge=0)
     # answers are reused for this long when the question, the screen position bucket and the mode match
     cache_ttl_s: int = Field(3600, ge=0)
     position_bucket_s: int = Field(30, ge=1)
