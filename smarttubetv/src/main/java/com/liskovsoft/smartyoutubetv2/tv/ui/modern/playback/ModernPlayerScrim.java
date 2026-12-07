@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.modern.playback;
 
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
@@ -31,11 +32,15 @@ public class ModernPlayerScrim extends Drawable {
     static final int HDR_END_RGB = 0x000000;
     static final int GRADIENT_STOPS = 17;
 
+    private static final int FULL_ALPHA = 255;
+
     private final Paint mBasePaint = new Paint();
     private final Paint mGradientPaint = new Paint();
     private final int mEndRgb;
     private final int mMidAlpha;
     private final int mTopPx;
+    private final int mBaseAlpha;
+    private int mAlpha = FULL_ALPHA;
 
     /**
      * @param baseColor the dim over the whole picture (ARGB)
@@ -45,6 +50,7 @@ public class ModernPlayerScrim extends Drawable {
      */
     public ModernPlayerScrim(int baseColor, int rgb, int topPx, boolean hdr) {
         mBasePaint.setColor(baseColor);
+        mBaseAlpha = Color.alpha(baseColor);
         mEndRgb = hdr ? HDR_END_RGB : rgb & 0xFFFFFF;
         mMidAlpha = hdr ? HDR_MID_ALPHA : SDR_MID_ALPHA;
         mTopPx = topPx;
@@ -118,8 +124,21 @@ public class ModernPlayerScrim extends Drawable {
 
     @Override
     public void setAlpha(int alpha) {
-        mBasePaint.setAlpha(alpha);
+        // Leanback fades the controls by this alpha (PlaybackFragment.setBgAlpha): scale the base dim's own alpha instead of replacing
+        // it, and redraw, or the view keeps the last frame and the scrim stays on screen after the controls are gone
+        if (alpha == mAlpha) {
+            return;
+        }
+
+        mAlpha = alpha;
+        mBasePaint.setAlpha(mBaseAlpha * alpha / FULL_ALPHA);
         mGradientPaint.setAlpha(alpha);
+        invalidateSelf();
+    }
+
+    @Override
+    public int getAlpha() {
+        return mAlpha;
     }
 
     @Override
