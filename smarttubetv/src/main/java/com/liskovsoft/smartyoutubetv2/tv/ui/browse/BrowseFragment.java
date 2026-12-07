@@ -156,13 +156,7 @@ public class BrowseFragment extends BrowseSupportFragment implements BrowseView 
                 }
         );
 
-        setOnSearchClickedListener(view -> {
-            if (getMainFragment() instanceof SettingsGridFragment) {
-                mBrowsePresenter.onSettingsSearch();
-            } else {
-                mBrowsePresenter.onTopBarSearch(SearchData.instance(getContext()).isInstantVoiceSearchEnabled());
-            }
-        });
+        setOnSearchClickedListener(view -> mBrowsePresenter.onTopBarSearch(SearchData.instance(getContext()).isInstantVoiceSearchEnabled()));
     }
 
     private void setupFragmentFactory() {

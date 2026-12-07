@@ -37,26 +37,8 @@ public class SettingsCardsPresenter extends BasePresenter<SettingsCardsView> {
         List<SettingsItem> getItems(Context context);
     }
 
-    /**
-     * Gets the sections a settings walk would open, instead of opening them (see SettingsIndexBuilder)
-     */
-    public interface Recorder {
-        void onCards(Cards cards);
-    }
-
-    private Recorder mRecorder;
-    private Thread mRecorderThread;
-
     private SettingsCardsPresenter(Context context) {
         super(context);
-    }
-
-    /**
-     * Until null: the sections go to the recorder and no screen is shown. Only the calls from the thread that sets it are recorded.
-     */
-    public void setRecorder(Recorder recorder) {
-        mRecorder = recorder;
-        mRecorderThread = recorder != null ? Thread.currentThread() : null;
     }
 
     public static SettingsCardsPresenter instance(Context context) {
@@ -73,11 +55,6 @@ public class SettingsCardsPresenter extends BasePresenter<SettingsCardsView> {
      * From the screen itself: on top of the section shown. From elsewhere (e.g. the Settings section): a new screen.
      */
     public void show(Cards cards) {
-        if (mRecorder != null && Thread.currentThread() == mRecorderThread) {
-            mRecorder.onCards(cards);
-            return;
-        }
-
         if (getView() != null) {
             mSelectedCards.add(getShownCard(getView().getSelectedPosition()));
             mStack.add(cards);
