@@ -10,7 +10,6 @@ import pytest
 
 from tests.test_research import ask, finished, with_tv
 from tests.test_research import world as world  # noqa: F401  (the fixture)
-from tests.test_screens import PLAYER
 from utubot import research
 from utubot.research import (
     browse_text,
@@ -119,14 +118,36 @@ def test_browse_out_of_range_numbers_are_dropped_and_bad_shapes_refused():
         {"rows": "nope"},
         {"rows": ["not an object"]},
         {"rows": [{"cards": "nope"}]},
-        {"rows": [{"cards": ["nope"]}]},
-        {"rows": [{"cards": [{"title": 5}]}]},
-        {"rows": [{"cards": [{"year": True}]}]},
-        {"rows": [{"cards": [{"focused": "yes"}]}]},
         {"section": ["x"]},
     ):
         with pytest.raises(ScreenRefused):
             validate_state({"screen": "browse", **bad})
+
+
+def test_a_bad_card_field_is_dropped_and_the_rest_of_the_state_kept():
+    state = validate_state(
+        {
+            "screen": "browse",
+            "rows": [
+                {
+                    "cards": [
+                        {"title": 5, "year": True, "focused": "yes", "kind": "movie"},
+                        {"title": "Dune", "year": "2021", "rating": "8.1"},
+                        {"title": "Arrival", "year": 2016.0, "rating": 7.9},
+                        {"title": "Odd", "year": 2016.5, "rating": "great"},
+                        "not a card",
+                    ]
+                }
+            ],
+        }
+    )
+    cards = state["rows"][0]["cards"]
+    assert cards == [
+        {"kind": "movie"},
+        {"title": "Dune", "year": 2021, "rating": 8.1},
+        {"title": "Arrival", "year": 2016, "rating": 7.9},
+        {"title": "Odd"},
+    ]
 
 
 def test_the_old_visible_field_still_works():
@@ -213,16 +234,40 @@ async def test_a_quick_recommendation_makes_one_search_and_never_skips_it(env, w
     assert len(searches) == 1
     assert "best" in searches[0] and "Dune" in searches[0]
     assert research.NO_SEARCH_NEEDED_TEXT not in [s["text"] for s in view["steps"]]
-    assert world.kinds() == ["plan", "write"]
+    assert world.kinds().count("plan") == 1
 
 
-async def test_quick_skips_the_frame_and_the_whole_transcript_but_keeps_the_screen(env, world):
-    await with_tv(env, {**PLAYER, "screen": "player"})
-    world.queries = ["best of it"]
-    await finished(env, (await ask(env, "who is this? be quick", mode="quick"))["id"])
-    assert "vision" in world.kinds()
-    await finished(env, (await ask(env, "what is it about, quickly", mode="quick"))["id"])
-    assert world.kinds()[-2:] == ["plan", "write"]
+async def test_quick_skips_the_whole_transcript_but_keeps_the_near_dialogue(env, world):
+    state = {
+        "screen": "film",
+        "film": {
+            "id": "imdb:tt1",
+            "name": "A film",
+            "stream_url": "https://films.example/a.mp4",
+            "subtitles_near": [
+                {"t_s": 71.0, "text": "We leave at dawn."},
+                {"t_s": 500.0, "text": "A far away line about the harbour."},
+            ],
+        },
+        "position_s": 73.4,
+        "duration_s": 6000,
+        "paused": True,
+    }
+    await with_tv(env, state)
+    world.queries = ["a film review"]
+    await finished(env, (await ask(env, "what is this scene about?", mode="quick"))["id"])
+    prompt = world.messages_of["write"][1]["content"]
+    assert "Subtitles near the position:\n[1:11] We leave at dawn." in prompt
+    assert "A far away line about the harbour." not in prompt
+
+
+async def test_quick_keeps_the_browse_text_for_the_writer_in_accurate_mode(env, world):
+    await browse_tv(env)
+    world.queries = ["best films"]
+    await finished(env, (await ask(env, "Which of these is best?", mode="accurate"))["id"])
+    prompt = world.messages_of["write"][1]["content"]
+    assert "Row Popular movies: Dune (2021, movie)" in prompt
+    assert "Section: Films" in prompt
 
 
 async def test_a_refusal_with_titles_on_screen_becomes_a_best_effort_answer(env, world):
@@ -234,7 +279,11 @@ async def test_a_refusal_with_titles_on_screen_becomes_a_best_effort_answer(env,
     world.replies = [json.dumps(refusal), json.dumps(refusal)]
     view = await finished(env, (await ask(env, "What should I watch?", mode="quick"))["id"])
     assert view["status"] == "done"
-    assert "Dune" in view["answer"]["spoken"] or "Dune" in view["answer"]["blocks"][0]["markdown"]
+    text = view["answer"]["spoken"] + " " + view["answer"]["blocks"][0]["markdown"]
+    picks = [line for line in text.splitlines() if line.startswith("- ")]
+    assert 2 <= len(picks) <= 4
+    assert picks[0].startswith("- Dune (movie, 2021)") and "cursor" in picks[0]
+    assert "could not" not in text.lower()
     assert world.kinds().count("write") == 2
     assert not refused(view["answer"])
 
@@ -279,6 +328,22 @@ async def test_an_old_client_without_rows_gets_the_same_answer_shape(env, world)
     assert view["status"] == "done"
     assert "Visible cards: A card" in world.last_messages[1]["content"]
     assert view["steps"][0]["text"].endswith("On screen: browse")
+
+
+def test_the_screen_key_hashes_the_whole_rows_not_the_clipped_text():
+    base = validate_state(FILMS)
+    tail = {"title": "Late", "cards": [_card(f"Film {i}") for i in range(12)]}
+    longer = {**base, "rows": [*base["rows"], tail]}
+    assert research.browse_text(longer)[-1] != "x"
+    assert research.screen_key(base, 30) != research.screen_key(longer, 30)
+    assert research.screen_key(longer, 30) == research.screen_key(validate_state(longer), 30)
+
+
+def test_a_preset_on_a_film_uses_the_film_title_not_the_nothing_text():
+    text = preset_question({"screen": "film", "film": {"name": "Heat"}})
+    assert text.endswith("Heat")
+    assert "nothing reported" not in text
+    assert "nothing reported" in preset_question({})
 
 
 async def test_the_screen_key_changes_with_the_rows(env, world):

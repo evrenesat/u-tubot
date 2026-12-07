@@ -163,26 +163,43 @@ def _number(value: Any, name: str, low: float, high: float) -> float | None:
     return float(value)
 
 
-def _card(value: Any) -> dict[str, Any]:
+def _card_number(value: Any, low: float, high: float) -> float | None:
+    if isinstance(value, str):
+        try:
+            value = float(value.strip())
+        except ValueError:
+            return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return None
+    if not (low <= value <= high):
+        return None
+    return float(value)
+
+
+def _card_year(value: Any) -> int | None:
+    number = _card_number(value, CARD_YEAR_MIN, CARD_YEAR_MAX)
+    if number is None or number != int(number):
+        return None
+    return int(number)
+
+
+def _card_text(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
+    return value[:limit] if isinstance(value, str) else None
+
+
+def _card(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, dict):
-        raise ScreenRefused(400, "a browse card is an object")
-    year = value.get("year")
-    if year is not None and (isinstance(year, bool) or not isinstance(year, int)):
-        raise ScreenRefused(400, "a card year is a whole year")
-    if year is not None and not (CARD_YEAR_MIN <= year <= CARD_YEAR_MAX):
-        year = None
+        return None
     focused = value.get("focused")
-    if focused is not None and not isinstance(focused, bool):
-        raise ScreenRefused(400, "a card focused flag is true or false")
     card = {
-        "kind": _clip(value.get("kind"), CARD_KIND_MAX_CHARS),
-        "title": _clip(value.get("title")),
-        "year": year,
-        "id": _clip(value.get("id"), ID_MAX_CHARS),
-        "subtitle": _clip(value.get("subtitle")),
-        "rating": _number(value.get("rating"), "rating", 0.0, CARD_RATING_MAX),
-        "progress": _number(value.get("progress"), "progress", 0.0, 1.0),
-        "focused": focused,
+        "kind": _card_text(value.get("kind"), CARD_KIND_MAX_CHARS),
+        "title": _card_text(value.get("title")),
+        "year": _card_year(value.get("year")),
+        "id": _card_text(value.get("id"), ID_MAX_CHARS),
+        "subtitle": _card_text(value.get("subtitle")),
+        "rating": _card_number(value.get("rating"), 0.0, CARD_RATING_MAX),
+        "progress": _card_number(value.get("progress"), 0.0, 1.0),
+        "focused": focused if isinstance(focused, bool) else None,
     }
     return {k: v for k, v in card.items() if v is not None}
 
@@ -200,7 +217,7 @@ def _browse_rows(value: Any) -> list[dict[str, Any]]:
             cards = []
         if not isinstance(cards, list):
             raise ScreenRefused(400, "the cards of a row are a list")
-        kept = [_card(c) for c in cards[: min(BROWSE_CARDS_MAX, cards_left)]]
+        kept = [c for c in (_card(c) for c in cards[: min(BROWSE_CARDS_MAX, cards_left)]) if c]
         cards_left -= len(kept)
         rows.append({"title": _clip(row.get("title")), "cards": kept})
     return [{k: v for k, v in row.items() if v is not None} for row in rows]

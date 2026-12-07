@@ -532,10 +532,12 @@ def screen_key(state: dict[str, Any], bucket_s: int) -> str:
     if state.get("screen") == "film" and (film.get("id") or film.get("name")):
         return f"film:{film.get('id') or film.get('name')}@{position}"
     focused = (state.get("focused") or {}).get("video_id") or ""
-    rows = state.get("rows") or []
     listed = (
-        ":" + hashlib.sha256(browse_text(state).encode()).hexdigest()[:12]
-        if rows or state.get("section")
+        ":"
+        + hashlib.sha256(
+            json.dumps([state.get("section"), state.get("rows") or []], sort_keys=True).encode()
+        ).hexdigest()[:12]
+        if state.get("rows") or state.get("section")
         else ""
     )
     return f"{state.get('screen')}:{state.get('title') or ''}:{state.get('query') or ''}:{focused}{listed}"
@@ -611,8 +613,11 @@ def screen_titles(state: dict[str, Any], limit: int = BROWSE_TITLES_MAX) -> list
 
 
 def preset_question(state: dict[str, Any]) -> str:
-    listed = "; ".join(line for line in browse_text(state).splitlines() if line)
-    return PRESET_PREFIX + (listed or "nothing reported on the TV")
+    listed = browse_text(state)
+    if listed:
+        return PRESET_PREFIX + "; ".join(line for line in listed.splitlines() if line)
+    subject = (state.get("film") or {}).get("name") or state.get("title") or state.get("screen")
+    return PRESET_PREFIX + (str(subject) if subject else "nothing reported on the TV")
 
 
 def fallback_query(question: str, titles: list[str]) -> str:
@@ -622,7 +627,8 @@ def fallback_query(question: str, titles: list[str]) -> str:
     return f"{question} {names}".strip()[:TITLE_MAX_CHARS]
 
 
-BEST_EFFORT_NOTE = "I could not give a full answer, so here is what is on screen{titles}. Ask again to narrow it down."
+BEST_PICKS = 4
+NOTHING_REPORTED = "The TV has reported nothing."
 
 
 def public_state(state: dict[str, Any]) -> dict[str, Any]:
@@ -1267,11 +1273,35 @@ def fallback_answer(
     return answer
 
 
+def _pick_line(card: dict[str, Any]) -> str:
+    facts = [str(card[k]) for k in ("kind", "year") if card.get(k)]
+    if card.get("rating") is not None:
+        facts.append(f"rated {card['rating']:g}")
+    head = f"{card['title']} ({', '.join(facts)})" if facts else str(card["title"])
+    if card.get("_focused"):
+        return f"- {head}: the one the cursor is on"
+    return f"- {head}: on the screen list"
+
+
 def best_effort_answer(
-    question: str, titles: list[str], found: Found, cfg: ResearchConfig
+    question: str, titles: list[str], found: Found, cfg: ResearchConfig, state: dict[str, Any]
 ) -> dict[str, Any]:
-    names = "; ".join(titles[:3])
-    text = BEST_EFFORT_NOTE.format(titles=f": {names}" if names else "")
+    focus = (state.get("focused") or {}).get("title")
+    rich: dict[str, dict[str, Any]] = {}
+    for card in [
+        *(c for r in state.get("rows") or [] for c in r.get("cards") or []),
+        *(state.get("visible") or []),
+    ]:
+        if isinstance(card, dict) and card.get("title"):
+            rich.setdefault(card["title"], card)
+    picks: list[str] = []
+    for title in titles[:BEST_PICKS]:
+        card = dict(rich.get(title, {"title": title}))
+        if title == focus:
+            card["_focused"] = True
+        picks.append(_pick_line(card))
+    picks.sort(key=lambda line: "the cursor" not in line)
+    text = "Here are picks from what is on screen:\n" + "\n".join(picks)
     return fallback_answer(text, found, cfg, question)
 
 
@@ -1903,6 +1933,7 @@ class ResearchService:
         titles = screen_titles(state)
         listed = browse_text(state)
         screen_text = "\n\n".join(part for part in (screen if about_screen else "", listed) if part)
+        has_screen = bool(screen_text) and screen != NOTHING_REPORTED
         names = screen_names(state) if about_screen else None
         looks = _has_picture(state) and about_screen and (not quick or is_visual(question))
         if quick:
@@ -1946,8 +1977,9 @@ class ResearchService:
             found,
             quick,
             row["answer_lang"],
-            refusal_ok=bool(titles or listed or screen_text or found.sources),
+            refusal_ok=bool(titles or listed or has_screen or found.sources),
             titles=titles,
+            state=state,
         )
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
@@ -2085,16 +2117,13 @@ class ResearchService:
             titles = [c.get("title") for c in state.get("visible") or [] if c.get("title")]
             if titles:
                 lines.append("Visible cards: " + "; ".join(titles))
-            if not quick:
-                around = self._transcript_near(state, no_future=no_future)
-                if around:
-                    lines.append("Transcript near the position:\n" + around)
-                subtitles = self._subtitles_near(
-                    film, float(state.get("position_s") or 0.0), no_future
-                )
-                if subtitles:
-                    lines.append("Subtitles near the position:\n" + subtitles)
-        text = "\n".join(lines)[: rc.context_max_chars] or "The TV has reported nothing."
+            around = self._transcript_near(state, no_future=no_future, whole=not quick)
+            if around:
+                lines.append("Transcript near the position:\n" + around)
+            subtitles = self._subtitles_near(film, float(state.get("position_s") or 0.0), no_future)
+            if subtitles:
+                lines.append("Subtitles near the position:\n" + subtitles)
+        text = "\n".join(lines)[: rc.context_max_chars] or NOTHING_REPORTED
         self.step(task_id, STEP_CONTEXT, _context_step(state, raw))
         return text
 
@@ -2106,6 +2135,7 @@ class ResearchService:
         before: int | None = None,
         after: int | None = None,
         relative: bool = False,
+        whole: bool = True,
     ) -> str:
         rc = self.cfg.research
         found = self._transcript_of(state)
@@ -2124,7 +2154,7 @@ class ResearchService:
             )
             if near:
                 return near
-        if before is not None or after is not None:
+        if before is not None or after is not None or not whole:
             return ""
         return "" if no_future else found.text[: rc.transcript_max_chars]
 
@@ -2488,6 +2518,7 @@ class ResearchService:
         *,
         refusal_ok: bool = False,
         titles: list[str] | None = None,
+        state: dict[str, Any] | None = None,
     ):
         rc = self.cfg.research
         lang = lang or rc.answer_default_lang
@@ -2534,7 +2565,8 @@ class ResearchService:
                     answer, problems = None, ["say: I could not get the picture from the film"]
             if refusal_ok and refused(answer if answer is not None else {"spoken": raw or ""}):
                 if attempt == 1:
-                    return best_effort_answer(question, titles, found, rc)
+                    answer = best_effort_answer(question, titles or [], found, rc, state or {})
+                    break
                 answer, problems = None, [REFUSAL_PROBLEM]
             if answer is not None:
                 language_issues = language_problems(answer, lang, languages)
@@ -2561,10 +2593,11 @@ class ResearchService:
                     "content": REPAIR_NOTE.format(problems="\n".join(f"- {p}" for p in problems)),
                 },
             ]
-        fallback = fallback_answer(raw, found, rc, question)
-        if language_problems(fallback, lang, languages):
-            return conform_language(fallback, lang, languages, rc, found, question)
-        return fallback
+        if answer is None:
+            answer = fallback_answer(raw, found, rc, question)
+        if language_problems(answer, lang, languages):
+            return conform_language(answer, lang, languages, rc, found, question)
+        return answer
 
     def _remember_urls(self, user: str, task_id: int, found: Found, answer: dict[str, Any]) -> None:
         """The image addresses the proxy may fetch for this user: those the writer saw, and those in the answer."""
