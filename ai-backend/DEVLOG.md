@@ -4,6 +4,7 @@
 - Phone: a cancelled answer shows "Cancelled" once (the meta pill; the duplicated paragraph is gone).
 - Tests: `tests/js/phone.test.mjs` — `cancel()` and `setSendAfter()` before the page is ready are kept and delivered by `ready()`, like `ask`.
 - Repo: a root `ruff.toml` so `ruff check` / `ruff format --check` from the repo root lint the backend tree (the tree CI lints, with `ai-backend/pyproject.toml`) and skip the helper scripts; CI itself is unchanged (it lints inside `ai-backend/`).
+- Merged `origin/main` (#646 agent tools, #647 server settings): main arrived red — #646 added ten `[research]` fields (`tool_*`, `transcribe_*`) after #647's schema, so `test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` failed on main itself. The ten fields are now in `ai/settings/server_schema.json` (new group "Research: agent tools", live, defaults checked by the existing tests).
 
 ## 2026-12-07 (UTB-1091: cancel and send-after grace, final review fixes)
 
