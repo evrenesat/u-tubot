@@ -94,6 +94,18 @@ public class SettingsCardsPresenter extends BasePresenter<SettingsCardsView> {
     }
 
     /**
+     * The cards of the section on top, in the order of their getItems (the order the search indexes them in), null when no
+     * section is open. Read only: nothing is shown or run.
+     */
+    public List<SettingsItem> getTopItems(Context context) {
+        if (mStack.isEmpty()) {
+            return null;
+        }
+
+        return mStack.get(mStack.size() - 1).getItems(context);
+    }
+
+    /**
      * @return went back to the section before, the screen stays
      */
     public boolean goBack() {

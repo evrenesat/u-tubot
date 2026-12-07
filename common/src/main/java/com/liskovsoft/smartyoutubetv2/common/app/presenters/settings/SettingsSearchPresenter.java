@@ -4,9 +4,12 @@ import android.content.Context;
 
 import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.smartyoutubetv2.common.R;
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.SettingsCardsPresenter;
+import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
 import com.liskovsoft.smartyoutubetv2.common.utils.SimpleEditDialog;
 
 import java.util.List;
@@ -25,10 +28,10 @@ public class SettingsSearchPresenter {
     }
 
     /**
-     * @param index the index built by {@link SettingsIndexBuilder}
+     * @param index the index shipped in the app (see SettingsIndex), null when it can't be read
      */
     public static void show(Context context, SettingsIndex index) {
-        if (index == null) {
+        if (index == null || index.isEmpty()) {
             MessageHelpers.showMessage(context, R.string.utubot_settings_search_not_ready);
             return;
         }
@@ -67,13 +70,22 @@ public class SettingsSearchPresenter {
     }
 
     /**
-     * Opens the setting the way its row does: the same walk of the sections, then its dialog
+     * Opens the setting the way its row does: the rows the index lists, run in turn. The first is in the settings list, each
+     * next one in the section the row before opened. A row is run only when its list has the size the index was made with;
+     * another size means another build, and nothing is run.
      */
     private void open(SettingsIndex.Entry entry) {
         AppDialogPresenter.instance(mContext).closeDialog();
 
-        for (Runnable step : entry.openSteps) {
-            step.run();
+        List<SettingsItem> rows = AppDataSourceManager.instance().getSettingItems(mContext);
+        for (SettingsIndex.Step step : entry.steps) {
+            if (rows == null || rows.size() != step.size || step.index < 0 || step.index >= rows.size()) {
+                MessageHelpers.showMessage(mContext, R.string.utubot_settings_search_not_ready);
+                return;
+            }
+
+            rows.get(step.index).onClick.run();
+            rows = SettingsCardsPresenter.instance(mContext).getTopItems(mContext);
         }
     }
 }

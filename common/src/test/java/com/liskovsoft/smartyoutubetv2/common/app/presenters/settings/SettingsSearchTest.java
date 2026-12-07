@@ -83,6 +83,6 @@ public class SettingsSearchTest {
     }
 
     private static SettingsIndex.Entry entry(String title, String help, String path, String dialogTitle) {
-        return new SettingsIndex.Entry(title, help, path, dialogTitle, title, new ArrayList<>());
+        return new SettingsIndex.Entry(title, help, path, dialogTitle, new ArrayList<>());
     }
 }

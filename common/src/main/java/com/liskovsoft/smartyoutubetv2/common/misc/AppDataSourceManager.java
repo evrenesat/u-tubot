@@ -6,7 +6,6 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettingsPresenter;
 import android.content.Context;
 import com.liskovsoft.sharedutils.helpers.Helpers;
-import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.AboutSettingsPresenter;
@@ -18,7 +17,6 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.MainUISecti
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.PlayerSectionSettingsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.SearchSectionSettingsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.SettingsIndex;
-import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.SettingsIndexBuilder;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.SettingsSearchPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.SystemSectionSettingsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.UpdatesSettingsPresenter;
@@ -33,10 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class AppDataSourceManager {
-    private static final String TAG = AppDataSourceManager.class.getSimpleName();
     private static AppDataSourceManager sInstance;
-    private static volatile SettingsIndex sSettingsIndex;
-    private static boolean sSettingsIndexStarted;
 
     private AppDataSourceManager() {
     }
@@ -96,27 +91,10 @@ public class AppDataSourceManager {
     }
 
     /**
-     * The index of the settings: made once per app start by walking them on a background thread (see SettingsIndexBuilder).
-     * The search reports it isn't ready while the walk runs.
+     * The search reads the index shipped in the app (see SettingsIndex); nothing is walked here.
      */
     public void showSettingsSearch(Context context) {
-        SettingsSearchPresenter.show(context, sSettingsIndex);
-    }
-
-    public static synchronized void startSettingsIndex(Context context) {
-        if (sSettingsIndexStarted) {
-            return;
-        }
-
-        sSettingsIndexStarted = true;
-        Context appContext = context.getApplicationContext();
-        new Thread(() -> {
-            try {
-                sSettingsIndex = SettingsIndexBuilder.build(appContext);
-            } catch (Throwable e) {
-                Log.e(TAG, "Settings index failed: %s", e.getMessage());
-            }
-        }, "utubot-settings-index").start();
+        SettingsSearchPresenter.show(context, SettingsIndex.loadFromAssets(context));
     }
 
     public VideoPreset[] getVideoPresets() {
