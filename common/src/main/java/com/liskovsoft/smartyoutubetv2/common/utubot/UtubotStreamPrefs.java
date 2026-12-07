@@ -3,6 +3,7 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 import androidx.annotation.Nullable;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamChoice.Limits;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamChoice.Signature;
 
 import org.json.JSONException;
@@ -57,18 +58,29 @@ public final class UtubotStreamPrefs {
         return colon < 0 ? text : text.substring(0, colon);
     }
 
-    /**
-     * The order of the candidates for the next episode of a series: the stored signature's match first (when there is one), then the rest in
-     * {@link UtubotStreamChoice#ranked} order.
-     */
-    public static java.util.List<Stream> candidates(java.util.List<Stream> ranked, @Nullable Signature stored, String addon) {
-        java.util.List<Stream> order = new java.util.ArrayList<>(ranked);
+    /** The stored signature that still applies: a manual one always, an automatic one unless a taller playable stream exists; else null */
+    @Nullable
+    public static Signature applicable(java.util.List<Stream> ranked, @Nullable Signature stored, Limits limits) {
+        if (stored == null || UtubotStreamChoice.outranks(ranked, stored, limits)) {
+            return null;
+        }
 
-        if (stored == null) {
+        return stored;
+    }
+
+    /**
+     * The order of the candidates for the next episode of a series: the applicable signature's match first (when there is one), then the rest
+     * in {@link UtubotStreamChoice#ranked} order.
+     */
+    public static java.util.List<Stream> candidates(java.util.List<Stream> ranked, @Nullable Signature stored, String addon, Limits limits) {
+        java.util.List<Stream> order = new java.util.ArrayList<>(ranked);
+        Signature applies = applicable(ranked, stored, limits);
+
+        if (applies == null) {
             return order;
         }
 
-        Stream match = UtubotStreamChoice.matchSignature(ranked, stored, addon);
+        Stream match = UtubotStreamChoice.matchSignature(ranked, applies, addon);
 
         if (match != null) {
             order.remove(match);
@@ -78,16 +90,18 @@ public final class UtubotStreamPrefs {
         return order;
     }
 
-    /** The cached stream of {@code streams} that matches the stored signature, or null when none is stored or none is available */
+    /** The cached stream of {@code streams} that matches the applicable stored signature, or null when none applies or none is available */
     @Nullable
-    public static Stream remembered(java.util.List<Stream> streams, @Nullable Signature stored) {
-        return stored == null ? null : UtubotStreamChoice.matchSignature(streams, stored, stored.addon);
+    public static Stream remembered(java.util.List<Stream> streams, @Nullable Signature stored, Limits limits) {
+        Signature applies = applicable(streams, stored, limits);
+
+        return applies == null ? null : UtubotStreamChoice.matchSignature(streams, applies, applies.addon);
     }
 
     /** The stream the details path plays: the remembered one when it is available, else the first cached of {@code ranked}, else null */
     @Nullable
-    public static Stream preferred(java.util.List<Stream> ranked, @Nullable Signature stored) {
-        Stream remembered = remembered(ranked, stored);
+    public static Stream preferred(java.util.List<Stream> ranked, @Nullable Signature stored, Limits limits) {
+        Stream remembered = remembered(ranked, stored, limits);
 
         if (remembered != null) {
             return remembered;
@@ -103,8 +117,8 @@ public final class UtubotStreamPrefs {
     }
 
     /**
-     * Whether a stream that played for {@code playedS} seconds without an error is kept as the series' stream: only after
-     * {@link UtubotStreamChoice#STICKY_AFTER_S}, so a stream that failed at once is never kept.
+     * Whether a play of {@code playedS} seconds without an error counts as started: only after {@link UtubotStreamChoice#STICKY_AFTER_S}, so a
+     * stream that failed at once never counts.
      */
     public static boolean keepAfterPlay(long playedS, boolean errored) {
         return !errored && playedS >= UtubotStreamChoice.STICKY_AFTER_S;
