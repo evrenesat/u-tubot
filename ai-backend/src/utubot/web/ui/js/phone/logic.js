@@ -43,6 +43,38 @@ export function modeToSend(toggle, text) {
   return toggle === QUICK ? QUICK : AUTO;
 }
 
+// The mode a voice turn sends: the shell's named mode (quick or accurate) when it gives one, else the chosen default; a typed cue still wins.
+export function voiceMode(requested, toggle, text) {
+  return modeToSend(requested === QUICK || requested === ACCURATE ? requested : toggle, text);
+}
+
+export const ANSWER_MODE_KEY = "utubot_answer_mode";
+
+// The chosen default answer mode (Quick or Accurate), kept per device in the page's storage; anything else is Accurate.
+export function answerModeOf(value) {
+  return value === QUICK ? QUICK : ACCURATE;
+}
+
+// Reads and writes the default answer mode. A storage that refuses (private mode, full) keeps the choice for this page only.
+export function createAnswerModeStore(storage) {
+  return {
+    load() {
+      try {
+        return answerModeOf(storage && storage.getItem(ANSWER_MODE_KEY));
+      } catch {
+        return ACCURATE;
+      }
+    },
+    save(mode) {
+      try {
+        if (storage) storage.setItem(ANSWER_MODE_KEY, answerModeOf(mode));
+      } catch {
+        /* the choice lasts until reload */
+      }
+    },
+  };
+}
+
 // The level the shell or the stored setting names; anything else is the default.
 export function spokenDetailOf(value) {
   return SPOKEN_DETAILS.includes(value) ? value : DEFAULT_SPOKEN_DETAIL;
