@@ -263,3 +263,13 @@ test("one Cancel stops a held question and the running answer together and shows
   assert.equal(posts().length, 0, "the held question is never sent");
   assert.equal(cancels().length, 1, "the running answer is cancelled on the server");
 });
+
+test("a cancelled answer shows exactly one Cancelled indicator and no Working", async () => {
+  replies.set("77", { id: "77", question: "who was it", mode: "quick", status: "cancelled", steps: [], answer: null, error: "the research was cancelled", seconds: 0, speech: "none", about: null, created_at: new Date().toISOString(), session_id: null, parent_id: null });
+  location.hash = "#/r/77";
+  listeners.hashchange();
+  await settle();
+  const shown = texts(stage());
+  assert.equal(shown.filter((t) => t === "Cancelled").length, 1, "one Cancelled indicator, not two");
+  assert.ok(!shown.includes("Working"), "a cancelled answer shows no Working");
+});
