@@ -51,9 +51,7 @@ async def test_cancelling_a_queued_task_means_it_never_runs(env, world, monkeypa
     assert _status(env, task_id)["status"] == CANCELLED
 
 
-async def test_a_task_cancelled_just_before_it_starts_runs_no_pipeline_and_no_model_call(
-    env, world, monkeypatch
-):  # noqa: F811
+async def test_cancelled_as_it_starts_runs_no_pipeline_or_model_call(env, world, monkeypatch):  # noqa: F811
     await with_tv(env)
     calls = []
 
