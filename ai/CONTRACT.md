@@ -1911,14 +1911,20 @@ All routes take a user token or browser session (a state-changing call from a se
   `is X good/boring`, `reviews`, `what is this about`; `is_judgement`) never take the "No web search is needed" decision. In quick mode the
   planner's queries are replaced by ONE search when it proposes none: `best <titles>` for a recommendation, else `<question> <titles>` (titles
   are the focused card, then the row and visible cards, at most 5, the first 3 used). Accurate keeps its planner queries.
-- Quick skips the frame of a non-visual question, the whole transcript and the subtitle window (`_context(quick=True)` keeps only the screen
-  state and the browse text) and any page read beyond the search snippet. Accurate reads pages for the picked titles as before.
+- Quick skips the frame of a non-visual question, the whole transcript (`_context(quick=True)` drops the full transcript text only; the bounded
+  near-position transcript window and the subtitle window stay, UTB-1082) and any page read beyond the search snippet. Accurate reads pages for
+  the picked titles as before.
 - The preset question `What should I watch?` (case and punctuation ignored) is expanded at submit into
   `Recommend what to watch from what is on screen: <browse text>` (`preset_question`); the stored `question` shows the expansion.
   Other presets are unchanged.
 - A refusal ("I can't answer this one", "cannot tell", "No sources were found", "from the material I have") in the writer's reply is repaired
-  once ("do not refuse ..."). When it persists and any context exists (screen text, browse text or a source), the answer is a best-effort one-text
-  block naming the first titles on screen (`best_effort_answer`); with no context at all a refusal is kept.
+  once ("do not refuse ..."). When it persists and any context exists (screen titles, browse text, a screen with a picture or real screen state
+  or a source; "The TV has reported nothing." alone is no context), the answer is a best-effort one-text block (`best_effort_answer`): a line
+  `Here are picks from what is on screen:` and one line per title, at most 4, focused card first, each with its kind, year and rating when
+  known. It never says it could not answer. With no context at all a refusal is kept.
+- Card fields: a bad card field is dropped, never a refusal of the whole state. Numeric strings and integral floats are accepted for `year` and
+  `rating` (`screens._card`). The screen key hashes the whole serialized rows and section, not the clipped browse text.
+- Preset on a non-browse screen: the film name, else the screen title, is the subject of the expanded question.
 - Client: unchanged (phone page and TV send the same screen state). Old clients that send only `visible` keep working. Tests: `tests/test_research_browse.py`.
   Extension parity: not applicable, the browser extension has no phone research.
 
