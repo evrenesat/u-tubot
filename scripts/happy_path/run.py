@@ -133,10 +133,11 @@ def step_1_start():
         raise StepFailed("the main screen is not the activity on top: %s" % droid.top_activity())
     sidebar_open()
     nodes = dump()
-    missing = [n for n in ("YouTube home", "Shorts", "Music", "Results") if not has_text(nodes, n, exact=True)]
+    missing = [n for n in ("YouTube home", "Shorts", "Music") if not has_text(nodes, n, exact=True)]
     if missing:
         raise StepFailed("the rail lacks %s" % missing)
-    key("right", pause=0.5)
+    # The Results entry (UTB-1083) sits below the rail's fold: walking the focus down to it is the check that its label is there
+    rail_focus("Results")
 
 
 def step_2_film_details():
