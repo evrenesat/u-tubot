@@ -12,6 +12,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -40,6 +41,10 @@ public final class UtubotScreenState {
     public static final int STATE_BYTES_MAX = 32 * 1024;
     /** The longest id of a film, series, channel or playlist card (the backend's id limit) */
     public static final int ID_MAX_CHARS = 200;
+    /** The year and rating range the backend takes for a card (ai/CONTRACT.md, "Phone research: browse context") */
+    public static final int CARD_YEAR_MIN = 1800;
+    public static final int CARD_YEAR_MAX = 2200;
+    public static final double CARD_RATING_MAX = 100;
 
     /** The longest a query, a title or a film name may be: the backend refuses the whole state over a longer text field */
     public static final int TEXT_MAX = 300;
@@ -53,6 +58,7 @@ public final class UtubotScreenState {
     public static final int NEAR_MAX = 30;
     public static final int NEAR_TEXT_MAX = 200;
 
+    private static final Pattern YEAR_START = Pattern.compile("^(\\d{4})");
     private static final Pattern VOICE = Pattern.compile("<v(?:\\.[^\\s>]*)?\\s+([^>]*)>");
     private static final Pattern MARKUP = Pattern.compile("<[^>]*>|\\{[^}]*\\}");
     private static final Pattern SPACES = Pattern.compile("\\s+");
@@ -74,18 +80,29 @@ public final class UtubotScreenState {
         public final String subtitle;
         /** The percent watched, -1 when it is not known */
         public final int progress;
+        /** The release year as the catalogue gives it (a series may read "2011-2019"); empty when unknown */
+        public final String year;
+        /** The rating as the backend takes it (0 to 100; a film's IMDb score, 0 to 10, is sent as it is), -1 when it is not known */
+        public final double rating;
 
         public Card(String videoId, @Nullable String title, @Nullable String thumbnail) {
             this(KIND_VIDEO, videoId, title, thumbnail, null, -1);
         }
 
         public Card(String kind, String videoId, @Nullable String title, @Nullable String thumbnail, @Nullable String subtitle, int progress) {
+            this(kind, videoId, title, thumbnail, subtitle, progress, "", -1);
+        }
+
+        public Card(String kind, String videoId, @Nullable String title, @Nullable String thumbnail, @Nullable String subtitle, int progress,
+                    @Nullable String year, double rating) {
             this.kind = kind;
             this.videoId = videoId == null ? "" : videoId;
             this.title = title == null ? "" : title;
             this.thumbnail = thumbnail;
             this.subtitle = subtitle;
             this.progress = progress;
+            this.year = year == null ? "" : year;
+            this.rating = rating;
         }
 
         boolean sameAs(@Nullable Card other) {
@@ -288,7 +305,7 @@ public final class UtubotScreenState {
                     break;
                 }
 
-                if (isValid(card)) {
+                if (KIND_VIDEO.equals(card.kind) && isValid(card)) {
                     cards.put(card(card, false, card.sameAs(focusedCard)));
                 }
             }
@@ -329,7 +346,7 @@ public final class UtubotScreenState {
 
         int cards = ROW_CARDS_MAX;
         int rowsKept = ROWS_MAX;
-        doc.put("rows", rows(extras.rows, focusedCard, cards, rowsKept));
+        putRows(doc, extras.rows, focusedCard, cards, rowsKept);
 
         while (doc.toString().getBytes(StandardCharsets.UTF_8).length > STATE_BYTES_MAX && (cards > 1 || rowsKept > 1)) {
             if (cards > rowsKept) {
@@ -338,7 +355,17 @@ public final class UtubotScreenState {
                 rowsKept--;
             }
 
-            doc.put("rows", rows(extras.rows, focusedCard, cards, rowsKept));
+            putRows(doc, extras.rows, focusedCard, cards, rowsKept);
+        }
+    }
+
+    /** The rows are put only when there is one: a player or away state carries no `rows` key */
+    private static void putRows(JSONObject doc, List<Row> rows, @Nullable Card focusedCard, int cardsMax, int rowsMax) throws JSONException {
+        doc.remove("rows");
+        JSONArray out = rows(rows, focusedCard, cardsMax, rowsMax);
+
+        if (out.length() > 0) {
+            doc.put("rows", out);
         }
     }
 
@@ -364,7 +391,7 @@ public final class UtubotScreenState {
 
             JSONArray cards = new JSONArray();
 
-            for (Card card : window(row.cards, focusedCard, cardsMax)) {
+            for (Card card : window(valid(row.cards), focusedCard, cardsMax)) {
                 cards.put(card(card, false, card.sameAs(focusedCard)));
             }
 
@@ -394,6 +421,19 @@ public final class UtubotScreenState {
         }
 
         return kept;
+    }
+
+    /** The cards that have an id the backend takes; the others are left off the row */
+    private static List<Card> valid(List<Card> cards) {
+        List<Card> out = new ArrayList<>();
+
+        for (Card card : cards) {
+            if (isValid(card)) {
+                out.add(card);
+            }
+        }
+
+        return out;
     }
 
     /** The cards of a row kept under the cap: the first ones, or a run around the focused card so that it stays in */
@@ -467,6 +507,11 @@ public final class UtubotScreenState {
         out.put("id", card.videoId);
         putLimitedText(out, "title", card.title);
         putLimitedText(out, "subtitle", card.subtitle);
+        putYear(out, card.year);
+
+        if (card.rating >= 0 && card.rating <= CARD_RATING_MAX) {
+            out.put("rating", card.rating);
+        }
 
         if (card.progress >= 0) {
             out.put("progress", card.progress);
@@ -481,6 +526,19 @@ public final class UtubotScreenState {
         }
 
         return out;
+    }
+
+    /** The whole year the backend takes (1800 to 2200); the first four digits of the text, and nothing is sent when there are none */
+    private static void putYear(JSONObject out, String year) throws JSONException {
+        Matcher digits = YEAR_START.matcher(year);
+
+        if (digits.find()) {
+            int whole = Integer.parseInt(digits.group(1));
+
+            if (whole >= CARD_YEAR_MIN && whole <= CARD_YEAR_MAX) {
+                out.put("year", whole);
+            }
+        }
     }
 
     private static void putText(JSONObject doc, String key, @Nullable String value) throws JSONException {

@@ -194,6 +194,38 @@ public class UtubotPanelControllerTest {
     }
 
     @Test
+    public void aFocusedFilmPosterIsReportedAsTheFocusedCardAndInItsRow() {
+        Video film = com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse.card("movie", "tt0111161", "Shawshank", "", "Film", 0f,
+                "1994", "9.3");
+        film.videoId = null;
+        VideoGroup films = new VideoGroup();
+        films.setTitle("Popular - Movies");
+        film.setGroup(films);
+        View poster = focusable(mActivity, film);
+        mCards.addView(poster, new FrameLayout.LayoutParams(300, 200));
+        resume();
+        poster.requestFocus();
+        idle(0);
+
+        UtubotScreenReporter.Snapshot snapshot = UtubotScreenShare.snapshot();
+
+        assertEquals(UtubotScreenState.KIND_MOVIE, snapshot.focused.kind);
+        assertEquals("tt0111161", snapshot.focused.videoId);
+        assertEquals("1994", snapshot.focused.year);
+        UtubotScreenState.Row row = null;
+
+        for (UtubotScreenState.Row candidate : snapshot.extras.rows) {
+            if ("Popular - Movies".equals(candidate.title)) {
+                row = candidate;
+            }
+        }
+
+        assertNotNull(row);
+        assertTrue(row.focused);
+        assertEquals("tt0111161", row.cards.get(0).videoId);
+    }
+
+    @Test
     public void theRowsOnScreenKeepTheirCardsTitlesAndTheFocusedRow() {
         VideoGroup films = new VideoGroup();
         films.setTitle("Popular - Movies");

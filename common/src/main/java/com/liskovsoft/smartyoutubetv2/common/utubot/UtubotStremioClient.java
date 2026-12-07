@@ -96,8 +96,11 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
 
             for (int i = 0; items != null && i < items.length(); i++) {
                 JSONObject item = items.getJSONObject(i);
-                posters.add(new ImportedItem(item.getString("id"), item.optString("type", TYPE_MOVIE), item.getString("id"),
-                        item.optString("name", ""), item.optString("poster", ""), 0, 0, 0, false, 0));
+                ImportedItem poster = new ImportedItem(item.getString("id"), item.optString("type", TYPE_MOVIE), item.getString("id"),
+                        item.optString("name", ""), item.optString("poster", ""), 0, 0, 0, false, 0);
+                poster.year = item.optString("year", "");
+                poster.rating = item.optString("rating", "");
+                posters.add(poster);
             }
 
             return new CatalogPage(posters, root.optBoolean("has_more", false));
@@ -423,6 +426,9 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
         public final long durationMs;
         /** When Stremio last changed the item (epoch ms), the order of Continue watching */
         public final long mtimeMs;
+        /** The release year and the IMDb rating a catalogue page gives; empty when the page does not say */
+        public String year = "";
+        public String rating = "";
 
         public ImportedItem(String id, String type, String titleId, String name, String poster, int season,
                             int episode, long positionMs, boolean watched, long lastWatched) {

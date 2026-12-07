@@ -25,6 +25,7 @@ import java.util.function.LongSupplier;
  * sends again.
  */
 public final class UtubotScreenReporter {
+    private static final double IMDB_SCORE_MAX = 10;
     public static final long DEBOUNCE_MS = 1_000;
     public static final long MAX_DEBOUNCE_MS = 3_000;
     public static final long HEARTBEAT_MS = 30_000;
@@ -279,9 +280,20 @@ public final class UtubotScreenReporter {
             return null;
         }
 
-        String kind = UtubotStremioClient.TYPE_SERIES.equals(film.type) ? UtubotScreenState.KIND_SERIES : UtubotScreenState.KIND_MOVIE;
-        return new UtubotScreenState.Card(kind, film.id, video.getTitle(), video.cardImageUrl,
-                video.secondTitle == null ? null : video.secondTitle.toString(), Math.round(video.percentWatched));
+        boolean series = UtubotStremioClient.TYPE_SERIES.equals(film.type);
+        String kind = series ? UtubotScreenState.KIND_SERIES : UtubotScreenState.KIND_MOVIE;
+        return new UtubotScreenState.Card(kind, film.id, video.getTitle(), video.cardImageUrl, series ? "Series" : "Film",
+                Math.round(video.percentWatched), film.year, parseRating(film.rating));
+    }
+
+    /** The IMDb score on its own 0 to 10 scale; -1 when the catalogue gave none or it is not a number */
+    private static double parseRating(String rating) {
+        try {
+            double score = Double.parseDouble(rating);
+            return score >= 0 && score <= IMDB_SCORE_MAX ? score : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
     /** A channel or a playlist tile: its id and title, with no video */

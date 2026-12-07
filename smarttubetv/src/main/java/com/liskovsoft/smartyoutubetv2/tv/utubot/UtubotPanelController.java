@@ -619,7 +619,7 @@ public class UtubotPanelController implements UtubotUiHost.Host {
     private void reportScreen(@Nullable View newFocus) {
         Video focused = newFocus != null ? findScreenVideo(newFocus) : null;
         List<Video> visible = visibleVideos();
-        UtubotScreenShare.setFocus(focused != null && focused.videoId != null ? focused : null, visible);
+        UtubotScreenShare.setFocus(focused, visible);
         UtubotScreenShare.setSection(sectionOf(visible));
         UtubotScreenShare.setRows(rowsOf(visible, focused));
     }

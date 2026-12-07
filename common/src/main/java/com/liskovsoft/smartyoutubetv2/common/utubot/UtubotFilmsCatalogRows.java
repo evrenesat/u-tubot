@@ -130,7 +130,7 @@ public final class UtubotFilmsCatalogRows {
 
         for (ImportedItem item : items) {
             cards.add(UtubotFilmsBrowse.card(item.type, item.titleId, item.name, item.poster,
-                    UtubotStremioClient.TYPE_SERIES.equals(item.type) ? "Series" : "Film", 0f));
+                    UtubotStremioClient.TYPE_SERIES.equals(item.type) ? "Series" : "Film", 0f, item.year, item.rating));
         }
 
         return cards;
