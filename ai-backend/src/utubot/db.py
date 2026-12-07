@@ -417,6 +417,7 @@ RESEARCH_COLUMNS = {
     "answer_lang": "TEXT",
     "speech_reason": "TEXT",
     "lang_source": "TEXT",
+    "scene": "TEXT",
 }
 CUT_REQUEST_COLUMNS = {
     "mode": "TEXT NOT NULL DEFAULT 'quick'",

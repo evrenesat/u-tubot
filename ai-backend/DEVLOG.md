@@ -1,3 +1,18 @@
+## 2026-12-07 (UTB-1082: quick mode and scene brief review fixes)
+
+- Quick mode: scene, plan and search run as one lane and vision in parallel, each under the quick budget; a test now fails if they run one after another.
+- Vague auto-link skips watch-along and background questions on both sides, and needs the playback position within `followup_position_s` (120) of the last question.
+- Phone: the answer-mode store reads `localStorage` through a guard, so blocked storage cannot break the module.
+- Not done: a phone Settings entry for the default answer mode; it is only the page toggle for now (follow-up).
+
+## 2026-12-07 (UTB-1073: research scene brief and vague follow-ups)
+
+- Scene brief step (`research.py`, `_scene`): from the screen title and episode, the captions near the position and the picture description, one model call writes a short brief (who is on screen, who is meant, what happens). It goes to the planner and the writer; a failure only drops it.
+- Queries about the screen carry the title and episode (`with_screen_names`, `screen_names`): `Blade Runner 2099 Shea Whigham S01E03`. The writer is told a recognised person gets his role in the title on screen.
+- Vague follow-ups: a question with no subject of its own (pronoun, why, at most 3 words) on the same title within `followup_window_min` (10) minutes links to the last question automatically (`_followed_task`). An explicit question never links. Follow-ups do not use the cache of the same words.
+- Config: `followup_window_min`, `scene_model`, `scene_max_tokens`, `scene_max_chars`; column `research_tasks.scene` (additive).
+- Tests: `tests/test_research_scene.py` (actor in title, failed brief, vague link, window and title limits, explicit question); existing research tests updated for the new step and for the cache test's question.
+- Assumption: a scene brief is made only for questions about the screen (deictic or visual), so chatter and plain questions cost no extra call.
 ## 2026-12-07 (UTB-1088: agent tools C1 and C3 final-review fixes, films first-class, tool registry)
 
 - `research_tools.py` holds one `TOOLS` registry (name, description, JSON schema) for the agent loop (C4): `captions`, `search_web`, `read_page`, `screen`, `transcribe` and `frames`. `ToolSession` is one research question: its `TaskReach` and its own `TranscribeBudget`, so the question's transcription total is never shared with another question. Unknown tools and malformed arguments are refusals, never raises.

@@ -16,6 +16,7 @@ from utubot import research
 from utubot.browser_headers import BROWSER_USER_AGENT
 from utubot.config import ResearchConfig
 from utubot.research import (
+    QUICK_BUDGET_TEXT,
     Found,
     Source,
     detect_mode,
@@ -37,6 +38,8 @@ PAGE_HTML = (
     "<nav>Menu junk</nav><article><p>The bridge opened in 1932.</p><p>It spans 503 m.</p></article>"
     "<script>alert(1)</script></body></html>"
 )
+
+SCENE_REPLY = "Title: Blade Runner 2099 S01E03. Shea Whigham plays a detective in this series."
 
 DOC = {
     "title": "The harbour bridge",
@@ -81,6 +84,9 @@ class World:
         self.no_image_search = False
         self.speech: list[dict] = []
         self.speech_codes: list[int] = []
+        self.vision_reply = "A suspension bridge at dusk."
+        self.scene_reply = SCENE_REPLY
+        self.messages_of: dict[str, list] = {}
         env.svc.research.speech_transport = httpx.MockTransport(self.handle_speech)
         env.svc.cfg.research.tts_enabled = True
         env.svc.cfg.research.tts_url = "http://tts.example:8789/v1"
@@ -158,11 +164,15 @@ class World:
             reply = json.dumps({"queries": self.queries})
         elif system.startswith("You look at one frame"):
             kind = "vision"
-            reply = "A suspension bridge at dusk."
+            reply = self.vision_reply
+        elif system.startswith("You write a short scene brief"):
+            kind = "scene"
+            reply = self.scene_reply
         else:
             kind = "write"
             reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
         self.calls.append((kind, json.dumps(kwargs.get("model"))))
+        self.messages_of[kind] = messages
         self.last_messages = messages
         return reply
 
@@ -261,9 +271,9 @@ async def test_a_quick_question_searches_without_reading_pages_and_skips_vision(
     assert accepted["mode"] == "quick"
     view = await finished(env, accepted["id"])
     assert view["status"] == "done" and view["question"] == "how long is it?"
-    assert world.kinds() == ["plan", "write"]
+    assert world.kinds() == ["scene", "plan", "write"]
     assert not any(r.startswith(PAGE_URL) for r in world.requests)
-    assert [s["kind"] for s in view["steps"]] == ["context", "search", "search", "write"]
+    assert [s["kind"] for s in view["steps"]] == ["context", "context", "search", "search", "write"]
     assert (
         view["steps"][0]["text"] == 'Asked: "be quick, how long is it?". On screen: A video'
         and view["screen"]["video_id"] == "abcdefghijk"
@@ -276,11 +286,7 @@ async def test_an_accurate_question_looks_at_the_frame_reads_pages_and_cites_sou
     await with_tv(env)
     world.queries = ["q1", "q2", "q3", "q4", "q5"]
     view = await finished(env, (await ask(env))["id"])
-    assert world.kinds() == ["plan", "vision", "write"] or world.kinds() == [
-        "vision",
-        "plan",
-        "write",
-    ]
+    assert world.kinds() == ["vision", "scene", "plan", "write"]
     searches = [r for r in world.requests if "/search" in r and "categories=general" in r]
     assert len(searches) == env.cfg.research.accurate_queries
     assert any(r == PAGE_URL for r in world.requests)
@@ -304,6 +310,36 @@ async def test_an_accurate_question_looks_at_the_frame_reads_pages_and_cites_sou
     }
     assert view["frame_url"] == f"/v1/me/research/{view['id']}/frame"
     assert (await env.client.get(view["frame_url"])).content == JPEG
+
+
+async def test_a_quick_answer_runs_its_steps_at_once_and_stops_at_the_budget(
+    env, world, monkeypatch
+):
+    await with_tv(env)
+    env.cfg.research.quick_budget_s = 1
+    plan_started = asyncio.Event()
+    started: list[str] = []
+
+    async def slow_vision(task_id, state, question, *, local_only=False):
+        started.append("vision")
+        await asyncio.wait_for(plan_started.wait(), timeout=5)
+        return "seen"
+
+    async def slow_plan(task_id, user, question, context, description, quick, names=None):
+        started.append("plan")
+        plan_started.set()
+        await asyncio.sleep(5)
+        return ["q"]
+
+    monkeypatch.setattr(env.svc.research, "_vision", slow_vision)
+    monkeypatch.setattr(env.svc.research, "_plan", slow_plan)
+    view = await finished(env, (await ask(env, "be quick, who is this?"))["id"])
+    assert started == ["vision", "plan"]
+    assert view["status"] == "done"
+    budget = [s["kind"] for s in view["steps"] if QUICK_BUDGET_TEXT in s["text"]]
+    assert budget == ["search"]
+    assert view["steps"][-1]["kind"] == "write"
+    assert "plan" not in world.kinds() and "vision" not in world.kinds()
 
 
 async def test_a_visual_quick_question_still_looks_at_the_picture(env, world):
@@ -566,13 +602,13 @@ async def test_the_long_poll_wakes_on_a_new_step_and_on_the_answer(env, world, m
 
 async def test_an_identical_question_in_the_same_bucket_is_answered_from_the_cache(env, world):
     await with_tv(env)
-    first = await finished(env, (await ask(env, "Quick: Who is THIS?"))["id"])
+    first = await finished(env, (await ask(env, "Quick: Who built the harbour bridge?"))["id"])
     calls = len(world.calls)
-    second = await finished(env, (await ask(env, "who is this?  be quick"))["id"])
+    second = await finished(env, (await ask(env, "who built the harbour bridge?  be quick"))["id"])
     assert len(world.calls) == calls and second["cached"] is True and first["cached"] is False
     assert second["answer"] == first["answer"]
     env.cfg.research.cache_ttl_s = 0
-    third = await finished(env, (await ask(env, "who is this? be quick"))["id"])
+    third = await finished(env, (await ask(env, "who built the harbour bridge? be quick"))["id"])
     assert len(world.calls) > calls and third["cached"] is False
 
 
