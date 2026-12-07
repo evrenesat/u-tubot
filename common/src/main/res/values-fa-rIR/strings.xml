@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="header_home">خانه</string>
+  <string name="header_home">خانه یوتیوب</string>
+  <string name="search_films_series_youtube_hint">فیلم، سریال و یوتیوب</string>
   <string name="title_search">جستجو</string>
   <string name="header_subscriptions">اشتراک‌ها</string>
   <string name="header_history">تاریخچه</string>

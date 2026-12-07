@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="header_home">Főoldal</string>
+  <string name="header_home">YouTube főoldal</string>
+  <string name="search_films_series_youtube_hint">Filmek, sorozatok és YouTube</string>
   <string name="title_search">Keresés</string>
   <string name="header_subscriptions">Feliratkozások</string>
   <string name="header_history">Előzmények</string>
