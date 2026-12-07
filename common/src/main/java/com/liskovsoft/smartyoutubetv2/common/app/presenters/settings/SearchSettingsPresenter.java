@@ -76,10 +76,14 @@ public class SearchSettingsPresenter extends BasePresenter<Void> {
         options.add(globalSearch);
 
         showCheckedList(R.string.settings_general, options, () -> {
-            if (mSearchData.isSearchHistoryDisabled()) {
+            if (shouldClearSearchHistory(AppDialogPresenter.instance(getContext()).isRecording(), mSearchData.isSearchHistoryDisabled())) {
                 MediaServiceManager.instance().clearSearchHistory();
             }
         });
+    }
+
+    static boolean shouldClearSearchHistory(boolean recording, boolean historyDisabled) {
+        return !recording && historyDisabled;
     }
 
     private void startBridgePresenter() {
