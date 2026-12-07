@@ -38,6 +38,8 @@ class LLMTask(BaseModel):
     # The feature this task serves (assess, summaries, ...), so per-feature alias overrides and
     # cost/time telemetry can be attributed. Left null for ad-hoc tasks a caller builds on the fly.
     feature: str | None = None
+    # The `[llm.tasks.<name>]` route this call belongs to (null: the legacy task table, unchanged).
+    route: str | None = None
 
 
 class GlanceTask(LLMTask):
@@ -54,6 +56,26 @@ class ProviderConfig(BaseModel):
     reserved_interactive: int = 1
     reserved_prime: int = 1
     json_mode: bool = False
+
+
+ROUTE_PRIORITIES = ("interactive", "background")
+
+
+class LLMRoute(BaseModel):
+    """`[llm.tasks.<name>]`: one call site's named route. `alias` and `fallback` are `provider:model` (or a bare
+    model on the default provider). `cloud_ok` lets the route use an alias listed in `[llm] cloud_aliases`;
+    `personal` (the user's own data: taste profile, signed-in page text, topic lists) never does, whatever
+    `cloud_ok` says. `priority` is the queue class of every call on it: `interactive` calls get their own slots
+    on the alias, so they never queue behind `background` work on the same alias. `timeout_s` is the call
+    deadline and `max_prompt_tokens` refuses a prompt larger than the route allows (chars / 4)."""
+
+    alias: str
+    fallback: list[str] = Field(default_factory=list)
+    priority: Literal["interactive", "background"] = "background"
+    cloud_ok: bool = False
+    personal: bool = False
+    timeout_s: float = Field(120.0, gt=0)
+    max_prompt_tokens: int | None = Field(None, ge=1)
 
 
 class LLMConfig(BaseModel):
@@ -83,6 +105,37 @@ class LLMConfig(BaseModel):
     changelog: LLMTask | None = (
         None  # optional plain-words rewrite of the deploy notes (2 s budget)
     )
+    # Aliases served by a cloud endpoint (e.g. the fast `utubot` alias on Lithos). Matched on the alias part
+    # (`provider:model` or a bare model). A route reaches one only when it is `cloud_ok` and not `personal`.
+    cloud_aliases: list[str] = Field(default_factory=list)
+    tasks: dict[str, LLMRoute] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _routes_privacy(self) -> LLMConfig:
+        """Every route alias must be a known provider; a cloud alias needs `cloud_ok` and never a `personal` route.
+        Checked at load, so a config that breaks the rule does not start."""
+        for name, route in self.tasks.items():
+            for target in [route.alias, *route.fallback]:
+                provider, model = self.split_alias(target)
+                if provider not in self.providers:
+                    raise ValueError(f"llm.tasks.{name} names unknown provider {provider!r}")
+                if self.is_cloud(provider, model) and (route.personal or not route.cloud_ok):
+                    raise ValueError(
+                        f"llm.tasks.{name} may not use cloud alias {target!r}: personal tasks never "
+                        "leave the server, and other tasks need cloud_ok = true"
+                    )
+        return self
+
+    def split_alias(self, target: str) -> tuple[str, str]:
+        prefix, sep, rest = target.partition(":")
+        if sep and prefix in self.providers:
+            return prefix, rest
+        return self.default_provider, target
+
+    def is_cloud(self, provider: str, model: str) -> bool:
+        return any(
+            self.split_alias(alias) == (provider, model) for alias in self.cloud_aliases
+        )
 
     @model_validator(mode="after")
     def _vision_fallback_same_provider(self) -> LLMConfig:
@@ -121,6 +174,16 @@ class LLMConfig(BaseModel):
                 update={"feature": "playback_boundary"}
             )
         return self
+
+    def route_task(self, name: str, base: LLMTask) -> LLMTask:
+        """The call's task under its named route: the route's alias, fallback chain and name. Without a
+        `[llm.tasks.<name>]` table the base task is returned untouched, so an unrouted install behaves as before."""
+        route = self.tasks.get(name)
+        if route is None:
+            return base
+        return base.model_copy(
+            update={"model": route.alias, "fallback": list(route.fallback), "route": name}
+        )
 
     def glance_task(self) -> LLMTask:
         """`[llm.glance]` when configured, else `[llm.summary]` with reasoning off."""

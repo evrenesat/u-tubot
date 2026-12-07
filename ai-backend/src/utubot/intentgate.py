@@ -224,7 +224,9 @@ class IntentGate:
                 ),
             },
         ]
-        task = LLMTask(model=conf.judge_tier, reasoning_effort="none", max_tokens=200)
+        task = self.cfg.llm.route_task(
+            "intent", LLMTask(model=conf.judge_tier, reasoning_effort="none", max_tokens=200)
+        )
         try:
             data = await asyncio.wait_for(
                 self.llm.chat_json(

@@ -123,8 +123,11 @@ class Engine:
                 raise EngineBusy("the engine is busy")
             if not self.budget.allows(user, resolved.role):
                 raise BudgetExceeded(resolved.role)
-        task = self.cfg.llm.summary.model_copy(
-            update={"model": resolved.alias, "fallback": [], "feature": resolved.feature}
+        task = self.cfg.llm.route_task(
+            "watchalong",
+            self.cfg.llm.summary.model_copy(
+                update={"model": resolved.alias, "fallback": [], "feature": resolved.feature}
+            ),
         )
         tokens = bind_call(user, None)
         began = self.clock()

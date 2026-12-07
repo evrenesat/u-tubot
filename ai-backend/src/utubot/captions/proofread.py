@@ -157,7 +157,7 @@ class Proofreader:
         self, texts: list[str], lang: str, context: dict[str, str]
     ) -> list[str] | None:
         data = await self.llm.chat_json(
-            self.task,
+            self.llm.cfg.llm.route_task("proofread", self.task),
             [
                 {"role": "system", "content": PROOFREAD_SYSTEM.format(lang=lang)},
                 {

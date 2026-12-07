@@ -1295,6 +1295,33 @@ def create_app(
             raise HTTPException(404, "no override to reset")
         return result
 
+    @app.get("/v1/admin/llm-routes")
+    async def admin_llm_routes(admin: UserConfig = Depends(admin_user)):
+        """The configured `[llm.tasks.<name>]` routes with their alias, fallbacks, queue class, privacy flags and
+        the last 24 hours of calls (count, p50/p90 latency, time to first token, tokens, the alias that answered,
+        fallbacks used and errors)."""
+        cfg = svc.llm.cfg.llm
+        names = sorted(cfg.tasks)
+        table = svc.llm.routes.table(names)
+        by_name = {row["route"]: row for row in table["routes"]}
+        routes = []
+        for name in names:
+            route = cfg.tasks[name]
+            routes.append(
+                {
+                    "route": name,
+                    "alias": route.alias,
+                    "fallback": list(route.fallback),
+                    "priority": route.priority,
+                    "cloud_ok": route.cloud_ok,
+                    "personal": route.personal,
+                    "timeout_s": route.timeout_s,
+                    "max_prompt_tokens": route.max_prompt_tokens,
+                    **{k: v for k, v in by_name[name].items() if k != "route"},
+                }
+            )
+        return {"window_hours": table["window_hours"], "routes": routes}
+
     @app.get("/v1/admin/ledger")
     async def admin_ledger(
         period_days: int = Query(14, ge=1, le=365),

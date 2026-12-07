@@ -86,6 +86,7 @@ default_summary_model = ""        # the summary task's model when none is named 
 # ---- LLM providers (all OpenAI-compatible chat completions) -----------------------------
 [llm]
 default_provider = "local"
+cloud_aliases = ["utubot"]        # aliases served by the cloud gateway (the fast interactive one); see [llm.tasks]
 timeout_s = 120.0
 retries_on_bad_json = 1           # one retry when the model returns unparsable JSON
 json_retry_max_tokens = 6000      # max_tokens for the one JSON retry (reasoning models)
@@ -176,6 +177,158 @@ model = "llama3.1:8b"
 # fallback = ["openrouter:openai/gpt-4o-mini"]
 reasoning_effort = "none"   # proofreading and translation are JSON over many short strings
 max_tokens = 2000
+
+# ---- Per-task routes (`[llm.tasks.<name>]`) -------------------------------------------------
+# Each call site has a name. A route picks its alias, its fallback chain, its queue class, its deadline and
+# whether a cloud alias may serve it. Without a route the call uses its `[llm.<task>]` table above, unchanged.
+#
+# Two kinds of alias: a local one on your own hardware (`heavy`, a Mac Studio: token-heavy, slow-tolerant work)
+# and a fast cloud one (`utubot`, Lithos: interactive calls with a small prompt). A cloud alias must be listed
+# in `cloud_aliases`; a route reaches it only with `cloud_ok = true`, and never when `personal = true`.
+# `personal` routes carry the user's own data (taste profile, signed-in page text, topic lists): they run on
+# local aliases only, whatever the fallback says. The config is refused at start otherwise.
+# `priority = "interactive"` calls get their own slots on the alias, so they never queue behind batch work.
+# Routes are read by name from the code; no alias string is hard-coded there.
+# Interactive and short: the answer is on screen while the viewer waits.
+[llm.tasks.intent]                  # intent gate: is this a command? short JSON
+alias = "utubot"
+cloud_ok = true
+priority = "interactive"
+timeout_s = 3.0
+max_prompt_tokens = 800
+
+[llm.tasks.preset]                  # preset expansion and the "skip this scene" pick (short JSON)
+alias = "utubot"
+cloud_ok = true
+priority = "interactive"
+timeout_s = 10.0
+max_prompt_tokens = 2000
+fallback = ["heavy"]
+
+[llm.tasks.question]                # a quick question about the video (the transcript is trimmed to the answer budget)
+alias = "utubot"
+cloud_ok = true
+priority = "interactive"
+timeout_s = 30.0
+max_prompt_tokens = 8000
+fallback = ["heavy"]
+
+[llm.tasks.quick_write]             # quick research answer: a short write; signed-in page text can reach it, so local
+alias = "heavy"
+priority = "interactive"
+timeout_s = 30.0
+max_prompt_tokens = 8000
+personal = true
+
+[llm.tasks.plan]                    # research plan: the search queries from the viewer's question (short, public text)
+alias = "utubot"
+cloud_ok = true
+priority = "interactive"
+timeout_s = 20.0
+max_prompt_tokens = 4000
+fallback = ["heavy"]
+
+[llm.tasks.scene]                   # scene brief from a short screen text: short, local (the screen text is the viewer's own)
+alias = "heavy"
+priority = "interactive"
+timeout_s = 20.0
+max_prompt_tokens = 4000
+personal = true
+
+[llm.tasks.screen_question]         # a question about the screen the TV shows (the screen state is personal)
+alias = "heavy"
+priority = "interactive"
+timeout_s = 60.0
+max_prompt_tokens = 8000
+personal = true
+
+# Heavy: token-heavy and slow-tolerant. Local (Mac Studio); the cloud alias is never their fallback unless marked cloud_ok.
+[llm.tasks.accurate_write]          # accurate research answer over the whole captions and pages
+alias = "heavy"
+priority = "background"
+timeout_s = 600.0
+max_prompt_tokens = 60000
+personal = true                     # signed-in page text can reach the writer
+
+[llm.tasks.vision]                  # research frame descriptions and the watched frames: pictures never leave the server
+alias = "heavy"
+priority = "background"
+timeout_s = 240.0
+max_prompt_tokens = 16000
+personal = true                     # the viewer's own screen and film frames
+
+[llm.tasks.frames]                  # watched cuts: one grid per scene, pictures stay local
+alias = "heavy"
+priority = "background"
+timeout_s = 240.0
+max_prompt_tokens = 16000
+personal = true
+
+[llm.tasks.watched_cut]             # the picture-aware cut's model call over the whole transcript
+alias = "heavy"
+priority = "background"
+timeout_s = 900.0
+max_prompt_tokens = 60000
+personal = true                     # the viewer's own transcript and watch state
+
+[llm.tasks.cuts]                    # quick director's cut over the transcript (map and reduce included)
+alias = "heavy"
+priority = "background"
+timeout_s = 900.0
+max_prompt_tokens = 80000
+
+[llm.tasks.deep_check]              # tier-2 inflation check over the transcript (background triage)
+alias = "heavy"
+priority = "background"
+timeout_s = 300.0
+max_prompt_tokens = 24000
+fallback = ["utubot"]
+cloud_ok = true                     # public transcript only; the user's topic list is not sent here
+
+[llm.tasks.condense]                # map-reduce notes over a long transcript (public captions)
+alias = "heavy"
+priority = "background"
+timeout_s = 300.0
+max_prompt_tokens = 24000
+fallback = ["utubot"]
+cloud_ok = true
+
+[llm.tasks.insight]                 # insight: the transcript plus the viewer's topics, so personal
+alias = "heavy"
+priority = "background"
+timeout_s = 300.0
+max_prompt_tokens = 24000
+personal = true
+
+[llm.tasks.triage]                  # title triage scores the user's own topic list against each title
+alias = "heavy"
+priority = "background"
+timeout_s = 120.0
+max_prompt_tokens = 8000
+personal = true
+
+[llm.tasks.proofread]               # caption proofreading: public caption text only, batch
+alias = "heavy"
+priority = "background"
+timeout_s = 300.0
+max_prompt_tokens = 12000
+fallback = ["utubot"]
+cloud_ok = true
+
+[llm.tasks.translate]               # caption translation: public caption text only, batch
+alias = "heavy"
+priority = "background"
+timeout_s = 300.0
+max_prompt_tokens = 12000
+fallback = ["utubot"]
+cloud_ok = true
+
+[llm.tasks.watchalong]              # watch along: streamed persona lines, the viewer's own conversation (local)
+alias = "heavy"
+priority = "interactive"
+timeout_s = 60.0
+max_prompt_tokens = 8000
+personal = true
 
 # Director's cuts (skip timelines picked by a model) need an explicit alias here — there is no
 # default, and without this table every cuts route reports "not configured". Quality matters:

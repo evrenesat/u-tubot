@@ -1878,7 +1878,7 @@ class ResearchService:
         description: str | None,
     ) -> str | None:
         rc = self.cfg.research
-        task = self.cfg.llm.summary
+        task = self.cfg.llm.route_task("scene", self.cfg.llm.summary)
         parts = [f"Question: {question}"]
         if screen_text:
             parts.append(f"Screen:\n{screen_text}")
@@ -2057,7 +2057,7 @@ class ResearchService:
                 raise result
         self.db.execute("UPDATE research_tasks SET frame=? WHERE id=?", [moment, task_id])
         self.step(task_id, STEP_VISION, "Looking at the picture")
-        task = self.cfg.llm.cuts_vision or self.cfg.llm.summary
+        task = self.cfg.llm.route_task("vision", self.cfg.llm.cuts_vision or self.cfg.llm.summary)
         words = f"Question: {question}\n{STRIP_NOTE}"
         position = float(state.get("position_s") or 0.0)
         around = self._transcript_near(
@@ -2143,7 +2143,7 @@ class ResearchService:
         queries: list[str] = []
         try:
             raw = await self.llm.chat(
-                self.cfg.llm.summary,
+                self.cfg.llm.route_task("plan", self.cfg.llm.summary),
                 messages,
                 model=rc.plan_model or None,
                 max_tokens=rc.plan_max_tokens,
@@ -2347,6 +2347,7 @@ class ResearchService:
         task = (self.cfg.llm.summary if quick else self.cfg.llm.answer).model_copy(
             update={"max_tokens": rc.write_max_tokens}
         )
+        task = self.cfg.llm.route_task("quick_write" if quick else "accurate_write", task)
         model = (rc.quick_model if quick else rc.accurate_model) or None
         self.step(task_id, STEP_WRITE, "Writing the answer")
         system = (

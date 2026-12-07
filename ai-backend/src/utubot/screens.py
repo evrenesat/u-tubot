@@ -1168,7 +1168,7 @@ class ScreenAsks:
             text = await self._video_answer(user, row["question"], state)
         else:
             text = await self.llm.chat(
-                self.cfg.llm.summary,
+                self.cfg.llm.route_task("screen_question", self.cfg.llm.summary),
                 [
                     {"role": "system", "content": ASK_SCREEN_SYSTEM},
                     {

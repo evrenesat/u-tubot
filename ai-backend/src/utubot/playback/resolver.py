@@ -276,7 +276,7 @@ async def _ask(
         text_max_chars=cfg.text_max_chars,
     )
     raw = await deps.llm.chat(
-        task,
+        deps.cfg.llm.route_task("preset", task),
         messages,
         priority=INTERACTIVE,
         deadline_s=cfg.model_deadline_s,

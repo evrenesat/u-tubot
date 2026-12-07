@@ -4488,7 +4488,7 @@ class CutEngine:
             try:
                 with step(label):
                     return await self.llm.chat_json(
-                        task,
+                        self.llm.cfg.llm.route_task("cuts", task),
                         messages,
                         model=CUT_MODEL.get(),
                         session_id=CUT_SESSION_ID.get(),

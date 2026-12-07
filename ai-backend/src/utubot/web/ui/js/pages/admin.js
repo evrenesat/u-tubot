@@ -7,6 +7,7 @@ import { filteringForm } from "./filtering.js";
 import { modelsForm } from "./models.js";
 import { transcriptPolicyForm } from "./transcripts.js";
 import { tvSettingsForm } from "./devices.js";
+import { llmRoutesPage } from "./llmroutes.js";
 
 function userRow(user, reload) {
   const panel = h("div", {});
@@ -132,6 +133,11 @@ async function usersPage(view) {
         "Feature models",
         h("div", { class: "row" }, h("a", { class: "btn sec", href: "#/admin/features", text: "Choose the model each feature runs on" })),
         note("Point each feature at a modelgate alias, with the last 7 days of calls, tokens, cost and time."),
+      ),
+      card(
+        "LLM routing",
+        h("div", { class: "row" }, h("a", { class: "btn sec", href: "#/admin/llm-routes", text: "See which model answers each task" })),
+        note("Every named task, its alias and fallbacks, and the last 24 hours of calls, latency and tokens."),
       ),
       card(
         "Error ledger",
@@ -367,6 +373,7 @@ async function featuresPage(view) {
 export async function render(view, { rest }) {
   if (rest[0] === "archive") return archivePage(view);
   if (rest[0] === "features") return featuresPage(view);
+  if (rest[0] === "llm-routes") return llmRoutesPage(view);
   if (rest[0] === "ledger") return ledger.render(view, { rest });
   if (rest[0] === "user" && rest[1]) return userSettingsPage(view, rest[1]);
   return usersPage(view);

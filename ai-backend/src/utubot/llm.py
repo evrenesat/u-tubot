@@ -18,6 +18,7 @@ from .classes import NORMAL, RANK, current_class, normalize_class
 from .config import DEFAULT_PROVIDER, Config, LLMTask
 from .db import Database
 from .feature import FeatureStore, cost_for, run_accumulate
+from .llm_routes import RouteUsage
 from .studio import RECORDER as STUDIO_RECORDER
 from .usage import (
     METRIC_LLM_CALLS,
@@ -271,31 +272,48 @@ class LLMClient:
         self.usage = Usage(db)
         self.features = FeatureStore(cfg, db)
         self.user_usage = PerUserUsage(db)
+        self.routes = RouteUsage(db)
         self._limiters: dict[str, PriorityLimiter] = {}
         self._http = httpx.AsyncClient(timeout=cfg.llm.timeout_s, transport=transport)
 
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    def limiter(self, provider: str) -> PriorityLimiter:
+    def route_priority(self, task: LLMTask, priority: int) -> int:
+        """A routed call runs at its route's priority; `interactive` routes go first on the alias's slots."""
+        route = self.cfg.llm.tasks.get(task.route) if task.route else None
+        if route is None:
+            return priority
+        return INTERACTIVE if route.priority == "interactive" else BACKGROUND
+
+    def limiter(self, provider: str, pool: str | None = None) -> PriorityLimiter:
         if provider == USER_PROVIDER:
             # one slot pool per user: one person's own upstream never queues behind another's
             provider = f"{USER_PROVIDER}:{current_user()}"
-        lim = self._limiters.get(provider)
+        key = provider if pool is None else f"{provider}|{pool}"
+        lim = self._limiters.get(key)
         if lim is None:
             pc = self.cfg.llm.providers.get(provider)
             if pc is not None:
                 # A slot kept for prime only makes sense with the class system; without `[classes]`
                 # the route model is used exactly as before, so no slot is reserved.
                 reserved_prime = pc.reserved_prime if self.cfg.classes_configured else 0
-                lim = self._limiters[provider] = PriorityLimiter(
+                lim = self._limiters[key] = PriorityLimiter(
                     pc.max_concurrent, pc.reserved_interactive, reserved_prime
                 )
             else:
                 # A user's own upstream is not in `[llm.providers]` (or the active identity is the
                 # synthetic USER_PROVIDER key): a modest shared slot limit, no prime reservation.
-                lim = self._limiters[provider] = PriorityLimiter(2, 1, 0)
+                lim = self._limiters[key] = PriorityLimiter(2, 1, 0)
         return lim
+
+    def pool_for(self, task: LLMTask, provider: str, name: str) -> str | None:
+        """A routed call on a cloud or named alias keeps its own slot pool per alias: a long heavy job on one
+        alias cannot hold the slots an interactive call on another alias needs. Unrouted calls share the provider
+        pool exactly as before."""
+        if task.route is None:
+            return None
+        return self.alias_value(provider, name)
 
     def resolve(self, task: LLMTask, model: str | None) -> tuple[str, str]:
         up = current_user_provider()
@@ -340,7 +358,16 @@ class LLMClient:
             target = self.resolve(task, name)
             if target not in out:
                 out.append(target)
-        return out
+        return self._private(task, out)
+
+    def _private(self, task: LLMTask, chain: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """A routed task keeps only the aliases it may use: a `personal` route or one without `cloud_ok` never
+        reaches a cloud alias, even as a fallback. The route's own check (config load) already refuses such a
+        config; this is the runtime guard for calls that name a model per request."""
+        route = self.cfg.llm.tasks.get(task.route) if task.route else None
+        if route is None or (not route.personal and route.cloud_ok):
+            return chain
+        return [t for t in chain if not self.cfg.llm.is_cloud(*t)]
 
     @staticmethod
     def alias_value(provider: str, name: str) -> str:
@@ -391,12 +418,13 @@ class LLMClient:
         klass: str | None = None,
         session_id: str | None = None,
         read_timeout_s: float | None = None,
+        pool: str | None = None,
     ) -> httpx.Response:
         klass = normalize_class(klass if klass is not None else current_class())
         loop = asyncio.get_running_loop()
         llm = self.cfg.llm
         url = self._endpoint(provider)[0].rstrip("/") + "/chat/completions"
-        limiter = self.limiter(provider)
+        limiter = self.limiter(provider, pool)
         attempt = 0
         while True:
             try:
@@ -461,8 +489,9 @@ class LLMClient:
         klass = normalize_class(klass if klass is not None else current_class())
         loop = asyncio.get_running_loop()
         started = loop.time()
+        priority = self.route_priority(task, priority)
         if deadline_at is None:
-            deadline_at = loop.time() + self.deadline_for(priority, deadline_s)
+            deadline_at = loop.time() + self.deadline_for(priority, self._route_deadline(task, deadline_s))
         chain = self.chain(task, model, feature)
         last: LLMError | None = None
         caller = current_user()
@@ -489,14 +518,19 @@ class LLMClient:
             if json_mode and pc is not None and pc.json_mode:
                 body["response_format"] = {"type": "json_object"}
             share = (deadline_at - loop.time()) / (len(chain) - idx)
+            pool = self.pool_for(task, provider, name)
             try:
                 extra = {"read_timeout_s": read_timeout_s} if read_timeout_s else {}
+                if pool is not None:
+                    extra["pool"] = pool
                 resp = await self._call(
                     provider, body, priority, loop.time() + share, klass, session_id, **extra
                 )
             except LLMError as exc:
                 self.usage.add(METRIC_LLM_ERRORS)
                 last = exc
+                self._record_route(task, self.alias_value(provider, name), idx, priority, ok=False,
+                                   elapsed_ms=max(0, int((loop.time() - started) * 1000)))
                 recorder = STUDIO_RECORDER.get()
                 if recorder is not None:
                     recorder.call(
@@ -526,6 +560,10 @@ class LLMClient:
             if caller is not None:
                 self.user_usage.add(caller, cost)
             done = self._parse(resp)
+            self._record_route(
+                task, alias, idx, priority, ok=True, elapsed_ms=elapsed_ms,
+                prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+            )
             self._record_call(
                 alias, name, task, messages, done, prompt_tokens, completion_tokens, elapsed_ms
             )
@@ -569,6 +607,42 @@ class LLMClient:
         self.usage.add(METRIC_LLM_PROMPT_TOKENS, prompt)
         self.usage.add(METRIC_LLM_COMPLETION_TOKENS, completion)
         return prompt, completion
+
+    def _route_deadline(self, task: LLMTask, deadline_s: float | None) -> float | None:
+        """A routed call's own `timeout_s` when the caller gave no deadline of its own."""
+        route = self.cfg.llm.tasks.get(task.route) if task.route else None
+        if deadline_s is not None or route is None:
+            return deadline_s
+        return route.timeout_s
+
+    def _record_route(
+        self,
+        task: LLMTask,
+        alias: str,
+        idx: int,
+        priority: int,
+        *,
+        ok: bool,
+        elapsed_ms: int,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        ttft_ms: int | None = None,
+        queue_ms: int = 0,
+    ) -> None:
+        if task.route is None or self.routes is None:
+            return
+        self.routes.record(
+            task.route,
+            alias,
+            fallback_used=idx > 0,
+            ok=ok,
+            priority="interactive" if priority == INTERACTIVE else "background",
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            ttft_ms=ttft_ms,
+            total_ms=elapsed_ms,
+            queue_ms=queue_ms,
+        )
 
     async def list_models(self, provider: str, timeout_s: float) -> list[str]:
         """Model ids a provider's `GET <base_url>/models` lists; errors carry no URL or key."""
@@ -645,7 +719,8 @@ class LLMClient:
         klass = normalize_class(klass if klass is not None else current_class())
         loop = asyncio.get_running_loop()
         started = loop.time()
-        deadline_at = started + self.deadline_for(priority, deadline_s)
+        priority = self.route_priority(task, priority)
+        deadline_at = started + self.deadline_for(priority, self._route_deadline(task, deadline_s))
         provider, name = self.chain(task, model, feature)[0]
         caller = current_user()
         budget = self.cfg.per_user_budget(caller)
@@ -666,12 +741,14 @@ class LLMClient:
         pc = self.cfg.llm.providers.get(provider)
         if json_mode and pc is not None and pc.json_mode:
             body["response_format"] = {"type": "json_object"}
-        limiter = self.limiter(provider)
+        limiter = self.limiter(provider, self.pool_for(task, provider, name))
         try:
             await asyncio.wait_for(
                 limiter.acquire(priority, klass), timeout=max(0.0, deadline_at - loop.time())
             )
         except TimeoutError as exc:
+            self._record_route(task, self.alias_value(provider, name), 0, priority, ok=False,
+                               elapsed_ms=max(0, int((loop.time() - started) * 1000)))
             raise LLMBusyError("llm slot wait exceeded deadline") from exc
         queue_ms = max(0, int((loop.time() - started) * 1000))
         sent = loop.time()
@@ -739,6 +816,11 @@ class LLMClient:
         run_accumulate(cost)
         if caller is not None:
             self.user_usage.add(caller, cost)
+        self._record_route(
+            task, alias, 0, priority, ok=True, elapsed_ms=total_ms,
+            prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+            ttft_ms=ttft_ms, queue_ms=queue_ms,
+        )
         return Measured(
             strip_thinking("".join(parts)),
             alias,

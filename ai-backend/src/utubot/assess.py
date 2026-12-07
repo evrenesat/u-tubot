@@ -416,7 +416,7 @@ class Assessor:
             f"Videos: {json.dumps(payload, ensure_ascii=False)}"
         )
         data = await self.llm.chat_json(
-            self.cfg.llm.triage,
+            self.cfg.llm.route_task("triage", self.cfg.llm.triage),
             [{"role": "system", "content": TRIAGE_SYSTEM}, {"role": "user", "content": user_msg}],
             model=model,
             feature=self.cfg.llm.triage.feature,
@@ -542,7 +542,7 @@ class Assessor:
                 f"Transcript:\n{text}"
             )
             data = await self.llm.chat_json(
-                self.cfg.llm.analysis,
+                self.cfg.llm.route_task("deep_check", self.cfg.llm.analysis),
                 [{"role": "system", "content": DEEP_SYSTEM}, {"role": "user", "content": user_msg}],
                 model=model,
                 feature=self.cfg.llm.analysis.feature,

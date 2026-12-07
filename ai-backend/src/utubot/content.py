@@ -180,7 +180,7 @@ class ContentService:
         notes = await asyncio.gather(
             *(
                 self.llm.chat_result(
-                    self.cfg.llm.analysis,
+                    self.cfg.llm.route_task("condense", self.cfg.llm.analysis),
                     [
                         {"role": "system", "content": MAP_SYSTEM},
                         {
@@ -248,6 +248,8 @@ class ContentService:
         user = render(prompt.template, values)
         llm = self.cfg.llm
         task = llm.glance_task() if prompt.task == TASK_GLANCE else llm.summary
+        if prompt.task == TASK_GLANCE:
+            task = llm.route_task("preset", task)
         result = await self.llm.chat_result(
             task,
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -471,7 +473,7 @@ class ContentService:
                 f"Description: {values['description']}\n\nTranscript:\n{values['transcript']}"
             )
             data = await self.llm.chat_json(
-                self.cfg.llm.analysis,
+                self.cfg.llm.route_task("insight", self.cfg.llm.analysis),
                 [
                     {"role": "system", "content": render(INSIGHT_SYSTEM, values)},
                     {"role": "user", "content": user},
@@ -559,7 +561,7 @@ class ContentService:
             if len(results) >= ASK_CACHE_MAX:
                 results.clear()
             answer = await self.llm.chat_result(
-                self.cfg.llm.answer,
+                self.cfg.llm.route_task("question", self.cfg.llm.answer),
                 [
                     {"role": "system", "content": render(ASK_SYSTEM, values)},
                     {"role": "user", "content": ask_user},

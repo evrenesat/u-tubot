@@ -1349,7 +1349,7 @@ class CaptionPipeline:
             user = TRANSLATE_STRICT.format(n=len(texts)) + "\n" + user
         try:
             data = await self.llm.chat_json(
-                self.cfg.llm.captions,
+                self.cfg.llm.route_task("translate", self.cfg.llm.captions),
                 [{"role": "system", "content": system}, {"role": "user", "content": user}],
                 feature=self.cfg.llm.captions.feature,
             )

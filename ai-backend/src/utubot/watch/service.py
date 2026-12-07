@@ -666,7 +666,7 @@ class WatchedBuilder:
         async def ask(problem: str | None) -> tuple[Any, list[Any]]:
             with step("Choose the parts (watched)" + (" (retry)" if problem else "")):
                 data = await self.llm.chat_json(
-                    task,
+                    self.cfg.llm.route_task("watched_cut", task),
                     messages_for(problem),
                     model=CUT_MODEL.get(),
                     priority=INTERACTIVE,

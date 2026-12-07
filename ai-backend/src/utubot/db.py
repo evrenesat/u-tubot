@@ -250,6 +250,12 @@ CREATE TABLE IF NOT EXISTS feature_calls(
   elapsed_ms INTEGER NOT NULL DEFAULT 0, prompt_tokens INTEGER NOT NULL DEFAULT 0,
   completion_tokens INTEGER NOT NULL DEFAULT 0, cost REAL);
 CREATE INDEX IF NOT EXISTS feature_calls_feature ON feature_calls(feature, ts);
+CREATE TABLE IF NOT EXISTS llm_route_calls(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, route TEXT NOT NULL, ts REAL NOT NULL, alias TEXT NOT NULL,
+  fallback_used INTEGER NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 1, priority TEXT NOT NULL,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0,
+  ttft_ms INTEGER, total_ms INTEGER NOT NULL DEFAULT 0, queue_ms INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS llm_route_calls_route ON llm_route_calls(route, ts);
 CREATE TABLE IF NOT EXISTS feature_audit(
   id INTEGER PRIMARY KEY AUTOINCREMENT, feature TEXT NOT NULL, from_alias TEXT, to_alias TEXT,
   changed_by TEXT NOT NULL, at REAL NOT NULL);
