@@ -157,7 +157,7 @@ public class UtubotStreamRankingTest {
             many.add(s("2160p HEVC 10-bit HDR10 Blu-ray " + i, 2160, 5 + i * 0.5));
         }
 
-        List<Stream> ranked = UtubotRealDebridClient.sortedFor(many, tv(false, true), PREFERRED);
+        List<Stream> ranked = UtubotRealDebridClient.sortedFor(many, tv(false, true), EPISODE_S);
         List<UtubotFilmStreamPick.Group> all = UtubotFilmStreamPick.groups(ranked, UtubotFilmStreamPick.best(ranked));
 
         assertEquals(24, all.size());
