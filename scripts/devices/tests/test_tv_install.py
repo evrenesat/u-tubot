@@ -65,7 +65,9 @@ def _pass(passes: Path, digest: str, result: str = "pass", version: str = VERSIO
 
 
 def _run(env, *args):
-    return subprocess.run([str(TV_INSTALL), *args], env=env["base"], capture_output=True, text=True, timeout=60)
+    return subprocess.run(
+        [str(TV_INSTALL), *args], env=env["base"], capture_output=True, text=True, timeout=60
+    )
 
 
 def test_preview_installs_when_the_pass_names_the_tested_apk(env):

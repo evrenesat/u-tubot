@@ -53,7 +53,11 @@ def test_main_source_without_any_test_runs_the_whole_module():
 
 
 def test_common_source_selects_the_whole_smarttubetv_suite():
-    plan = preview.impact(["common/src/main/java/com/x/Foo.java"], {"common": {"FooTest"}, "smarttubetv": set()}, no_references)
+    plan = preview.impact(
+        ["common/src/main/java/com/x/Foo.java"],
+        {"common": {"FooTest"}, "smarttubetv": set()},
+        no_references,
+    )
     assert plan.modules["common"] == {"FooTest"}
     assert plan.modules["smarttubetv"] == preview.Impact.ALL
 
@@ -150,13 +154,17 @@ def test_happy_path_pass_needs_this_exact_apk(tmp_path):
     record = {"result": "pass", "version": "0.3.13-pr641", "apk_sha256": digest}
     (tmp_path / "pass-0.3.13-pr641.json").write_text(json.dumps(record))
     assert preview.happy_path_pass(tmp_path, "0.3.13-pr641", digest)
-    assert not preview.happy_path_pass(tmp_path, "0.3.13-pr641", hashlib.sha256(b"other").hexdigest())
+    assert not preview.happy_path_pass(
+        tmp_path, "0.3.13-pr641", hashlib.sha256(b"other").hexdigest()
+    )
     assert not preview.happy_path_pass(tmp_path, "0.3.14-pr641", digest)
 
 
 def test_happy_path_pass_refuses_a_failed_or_missing_record(tmp_path):
     digest = "abc"
-    (tmp_path / "pass-0.3.13-pr641.json").write_text(json.dumps({"result": "fail", "version": "0.3.13-pr641", "apk_sha256": digest}))
+    (tmp_path / "pass-0.3.13-pr641.json").write_text(
+        json.dumps({"result": "fail", "version": "0.3.13-pr641", "apk_sha256": digest})
+    )
     assert not preview.happy_path_pass(tmp_path, "0.3.13-pr641", digest)
     assert not preview.happy_path_pass(tmp_path, "0.3.99-pr1", digest)
 
