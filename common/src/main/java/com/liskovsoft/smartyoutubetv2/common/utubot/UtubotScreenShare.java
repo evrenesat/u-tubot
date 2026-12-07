@@ -88,13 +88,13 @@ public final class UtubotScreenShare {
 
         if (!UtubotScreenState.SEARCH.equals(screen)) {
             sQuery = null;
+            sFilter = null;
         }
 
         sFocused = null;
         sVisible = Collections.emptyList();
         sSection = null;
         sRows = Collections.emptyList();
-        sFilter = null;
         sDetail = null;
 
         // Leaving a player or a film: its facts and the heartbeat belong to it, not to the screen that replaces it

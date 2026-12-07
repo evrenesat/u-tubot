@@ -1662,8 +1662,10 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
   A card of `rows[].cards` and `focused` is
   `{kind,id,title,subtitle,year,rating,progress,focused}`: `kind` one of `video|movie|series|channel|playlist`; `id` the YouTube video id, the IMDb
   id of a film or series, or the channel or playlist id; `subtitle` the channel, `Film` or `Series`; `year` a whole year (1800 to 2200), left
-  out when the catalogue does not give one. Decision (UTB-1103): the year is omitted unless it is a whole number 1800 to 2200, because the
-  server (UTB-1086, `_card`) takes exactly that and drops anything else; an empty or odd year is never sent as a string; `rating` 0 to 100 (a film's IMDb score, 0 to 10, times ten), left out when unknown; `progress` the percent watched
+  out when the catalogue does not give one. Decision (UTB-1103): the TV sends the leading four digits of the catalogue year as a whole
+  number, and only when that number is 1800 to 2200 (`2011-2019` is sent as 2011, `""` and `n/a` are left out). The server's
+  `validate_state` on main has no `year` key yet and drops it; the 1800 to 2200 rule is the one in UTB-1086's open server branch (`_card`),
+  so the TV sends nothing that branch would refuse; `rating` 0 to 100 (a film's IMDb score, 0 to 10, times ten), left out when unknown; `progress` the percent watched
   when known; `focused` true on the focused card. A `video` card also has `video_id` (the old field, kept). A `visible` entry is a video card
   `{kind,id,video_id,title,subtitle,progress,focused}`. `filter` is the search box's result filter (the chip label, e.g. `Films`) and `query` the box text on a search
   screen. `detail` `{title,year,season,episode}` on a film or series details screen (season and episode only for a series).
@@ -1671,7 +1673,8 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
   is sent inside `rows` only, never in `visible`, so an older server that refuses an entry without a video id is not hit. `focused` may be
   a film or series card (it has the `kind` and `id` above) but never a channel or playlist card. The top-level `focused` key is the
   older `{video_id,title,thumbnail}` shape: the TV sends a film or series card there with no `video_id`, and the server accepts it
-  (`test_a_film_card_sent_as_focused_without_a_video_id_is_accepted`). Inside `rows`, the focused card is marked by its own `focused: true`.
+  (`test_a_film_card_sent_as_focused_without_a_video_id_is_accepted`), and on main keeps only its title and thumbnail (the IMDb id is
+  stored once the server schema lands). Inside `rows`, the focused card is marked by its own `focused: true`.
   The TV trims the rows evenly until the document fits `max_state_bytes` and never drops the focused row.
   The latest state per device is one row (overwritten). The history keeps full rows per device, bounded by age (`history_keep_s`, 2 h)
   and bytes (`history_keep_bytes`, 8 MiB), never by count (F1a, below).

@@ -182,6 +182,26 @@ public class UtubotScreenShareTest {
     }
 
     @Test
+    public void theSearchFilterSurvivesAPlayerRoundTripOnTheSearchScreen() {
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+        UtubotScreenShare.setFilter("Films");
+
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+
+        assertEquals("Films", UtubotScreenShare.snapshot().extras.filter);
+    }
+
+    @Test
+    public void theSearchFilterIsClearedWhenAnotherScreenComes() {
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+        UtubotScreenShare.setFilter("Films");
+
+        UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
+
+        assertNull(UtubotScreenShare.snapshot().extras.filter);
+    }
+
+    @Test
     public void theSectionIsClearedWhenTheAppGoesAway() {
         UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
         UtubotScreenShare.setSection(new UtubotScreenState.Section(28, "Films"));
