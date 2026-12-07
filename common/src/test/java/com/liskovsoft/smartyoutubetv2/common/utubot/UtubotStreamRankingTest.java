@@ -29,6 +29,11 @@ public class UtubotStreamRankingTest {
             }
 
             @Override
+            public int maxHeight() {
+                return 2160;
+            }
+
+            @Override
             public boolean decodesDolbyVision() {
                 return dv;
             }
@@ -59,20 +64,21 @@ public class UtubotStreamRankingTest {
     }
 
     @Test
-    public void aRemuxIsNeverTheDefaultWhileSomethingPlayableExists() {
+    public void aRemuxIsNotTheDefaultWhileAFourKFileThatFitsTheLinkExists() {
         List<Stream> ranked = rank(tv(false, true), dvRemux, dvRemuxDts, aac, dvBluray, bluray, hd);
 
-        assertSame(hd, ranked.get(0)); // 4K is above the 1080 line of the TV; the 1080p x264 cached release is playable first
+        assertSame(dvBluray, ranked.get(0));
+        assertTrue(ranked.indexOf(dvRemux) > ranked.indexOf(hd));
         assertTrue(ranked.indexOf(dvRemux) > ranked.indexOf(aac));
         assertTrue(ranked.contains(dvRemux) && ranked.contains(dvRemuxDts)); // still on offer
     }
 
     @Test
-    public void sizeIsTheLastTieBreakerSmallestFirstAmongTheAllowed() {
+    public void withinAResolutionTheLargerFileIsTheTieBreakerAmongTheAllowed() {
         Stream bigHd1080 = s("1080p x264 Blu-ray", 1080, 40.0);
-        List<Stream> ranked = rank(tv(false, true), bigHd1080, hd);
+        List<Stream> ranked = rank(tv(false, true), hd, bigHd1080);
 
-        assertEquals(Arrays.asList(hd, bigHd1080), ranked);
+        assertEquals(Arrays.asList(bigHd1080, hd), ranked);
     }
 
     @Test
@@ -83,22 +89,22 @@ public class UtubotStreamRankingTest {
     }
 
     @Test
-    public void fourKStreamsAboveTheLineTieOnTheScoreAndTheSizeDecides() {
+    public void fourKStreamsOfOneHeightTieOnTheScoreAndTheLargerFileWins() {
         List<Stream> ranked = rank(tv(false, true), dvUnknown, dvBluray, aac);
 
-        assertEquals(Arrays.asList(aac, dvUnknown, dvBluray), ranked);
+        assertEquals(Arrays.asList(dvBluray, dvUnknown, aac), ranked);
     }
 
     @Test
-    public void hdrOnATvThatIsNotHdrIsBelowSdr() {
-        assertEquals(Arrays.asList(hd, bluray), rank(tv(false, false), bluray, hd));
+    public void onANonHdrTvTheHdrFileRanksByResolutionAndSizeLikeAnySdr() {
+        assertEquals(Arrays.asList(bluray, hd), rank(tv(false, false), bluray, hd));
     }
 
     @Test
     public void thePreferredSizeNoLongerDecidesTheOrder() {
         List<Stream> tight = UtubotRealDebridClient.sortedFor(Arrays.asList(bluray, hd), tv(false, true), 10 * GB);
 
-        assertEquals(Arrays.asList(hd, bluray), tight);
+        assertEquals(Arrays.asList(bluray, hd), tight);
     }
 
     @Test

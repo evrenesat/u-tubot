@@ -689,6 +689,8 @@ class ResearchConfig(BaseModel):
     # token is read from the environment variable named here, never from this file
     browser_mcp_url: str = ""
     browser_token_env: str = "RESEARCH_MCP_TOKEN"
+    # the read-only research gateway (VM104): page reads by GET {url}/page?url=; empty: no gateway (no default host)
+    browser_gateway_url: str = ""
     # one browser read waits this long for the shared browser, then gives up; a read may take `reader_timeout_s`
     reader_wait_s: float = Field(20.0, gt=0)
     reader_timeout_s: float = Field(30.0, gt=0)

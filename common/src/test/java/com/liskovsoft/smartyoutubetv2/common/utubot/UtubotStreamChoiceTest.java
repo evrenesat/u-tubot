@@ -25,9 +25,9 @@ public class UtubotStreamChoiceTest {
     private static final long GB = 1024L * 1024 * 1024;
     private static final long EPISODE_S = 45 * 60;
     private static final String ADDON = "torrentio";
-    private static final Limits TV = new Limits(UtubotStreamChoice.MAX_HEIGHT_DEFAULT, UtubotStreamChoice.ASSUMED_BITS_PER_S,
-            Codec.H264, Codec.HEVC);
-    private static final Limits NO_HEVC = new Limits(UtubotStreamChoice.MAX_HEIGHT_DEFAULT, UtubotStreamChoice.ASSUMED_BITS_PER_S, Codec.H264);
+    private static final Limits TV = new Limits(2160, UtubotStreamChoice.ASSUMED_BITS_PER_S, Codec.H264, Codec.HEVC);
+    private static final Limits TV_1080 = new Limits(1080, UtubotStreamChoice.ASSUMED_BITS_PER_S, Codec.H264, Codec.HEVC);
+    private static final Limits NO_HEVC = new Limits(2160, UtubotStreamChoice.ASSUMED_BITS_PER_S, Codec.H264);
 
     /** The three releases the owner tried for Stargate SG-1 S01E22, long names shortened, their tags kept */
     private static final String AI_X264 = "[RD+] Stargate.SG-1.S01E22.1080p.AI.Upscale.WEB.x264-NTb";
@@ -43,39 +43,81 @@ public class UtubotStreamChoiceTest {
     }
 
     @Test
-    public void aRemuxLosesToACachedOneOneNineSeventyEightHundredP() {
-        Stream remux4k = s("[RD+] Movie.2160p.BluRay.REMUX.HEVC.10bit-GROUP", 2160, 60);
-        Stream hd = s("[RD+] Movie.1080p.WEB.x264-NTb", 1080, 4);
+    public void owner_4kTvFastLink_prefers2160Cached() {
+        Stream uhd = s("[RD+] Movie.2160p.WEB.x265.HEVC-GRP", 2160, 20);
+        Stream fhd = s("[RD+] Movie.1080p.WEB.x264-NTb", 1080, 8);
+        Stream hd = s("[RD+] Movie.720p.WEB.x264-NTb", 720, 2);
 
-        List<Stream> ranked = UtubotStreamChoice.ranked(Arrays.asList(remux4k, hd), TV, EPISODE_S);
-
-        assertSame(hd, ranked.get(0));
-        assertEquals(Arrays.asList(hd, remux4k), ranked);
+        assertSame(uhd, UtubotStreamChoice.ranked(Arrays.asList(hd, fhd, uhd), TV, EPISODE_S).get(0));
     }
 
     @Test
-    public void aStreamAboveTheMaxHeightIsNotPlayableFirst() {
+    public void aOneEightyDisplayPlaysOneEightyNotTheFourK() {
+        Stream uhd = s("[RD+] Movie.2160p.WEB.x265.HEVC-GRP", 2160, 20);
+        Stream fhd = s("[RD+] Movie.1080p.WEB.x264-NTb", 1080, 8);
+
+        assertEquals(Arrays.asList(fhd, uhd), UtubotStreamChoice.ranked(Arrays.asList(uhd, fhd), TV_1080, EPISODE_S));
+    }
+
+    @Test
+    public void limitsTakeTheHeightFromTheDisplay() {
+        UtubotFilmFormat.Device fourK = new UtubotFilmFormat.Device() {
+            @Override
+            public boolean decodes(Codec codec) {
+                return true;
+            }
+
+            @Override
+            public int maxHeight() {
+                return 2160;
+            }
+
+            @Override
+            public boolean decodesDolbyVision() {
+                return false;
+            }
+
+            @Override
+            public boolean displaysHdr10() {
+                return true;
+            }
+        };
+
+        assertEquals(2160, UtubotStreamChoice.limitsFor(fourK).maxHeight);
+        assertEquals(200_000_000L, UtubotStreamChoice.limitsFor(fourK).bitsPerS);
+    }
+
+    @Test
+    public void aStreamAboveTheDisplayHeightIsNotPlayableFirst() {
         Stream fourK = s("[RD+] Movie.2160p.WEB.x264-GRP", 2160, 6);
         Stream hd = s("[RD+] Movie.1080p.WEB.x264-GRP", 1080, 6);
 
-        assertEquals(Arrays.asList(hd, fourK), UtubotStreamChoice.ranked(Arrays.asList(fourK, hd), TV, EPISODE_S));
+        assertEquals(Arrays.asList(hd, fourK), UtubotStreamChoice.ranked(Arrays.asList(fourK, hd), TV_1080, EPISODE_S));
     }
 
     @Test
-    public void anUncachedStreamLosesToACachedOneEvenWhenBigger() {
-        Stream cached = s("[RD+] Show.S01E22.720p.WEB.x264-NTb", 720, 1);
-        Stream uncachedBig = uncached("Show.S01E22.1080p.BluRay.x264-GRP", 1080, 9);
+    public void aCachedFourKStreamTooBigForTheLinkLosesToACachedOneEightyP() {
+        Stream remux4k = s("[RD+] Movie.2160p.BluRay.REMUX.HEVC.10bit-GROUP", 2160, 60);
+        Stream hd = s("[RD+] Movie.1080p.WEB.x264-NTb", 1080, 4);
+
+        assertEquals(Arrays.asList(hd, remux4k), UtubotStreamChoice.ranked(Arrays.asList(remux4k, hd), TV, EPISODE_S));
+    }
+
+    @Test
+    public void anUncachedFourKStreamLosesToACachedOneEightyPEvenWhenBigger() {
+        Stream cached = s("[RD+] Show.S01E22.1080p.WEB.x264-NTb", 1080, 1);
+        Stream uncachedBig = uncached("Show.S01E22.2160p.BluRay.x265-GRP", 2160, 20);
 
         assertEquals(Arrays.asList(cached, uncachedBig), UtubotStreamChoice.ranked(Arrays.asList(uncachedBig, cached), TV, EPISODE_S));
     }
 
     @Test
-    public void hevcTenBitIsLastWhenTheTvHasNoHevcDecoderAndTheSmallerWinsWhenItHasOne() {
-        Stream hevc = s("[RD+] Show.S01E22.1080p.BluRay.x265.10bit-FGT", 1080, 2);
+    public void undecodableCodecLosesToADecodableOneOfAnyResolution() {
+        Stream hevc4k = s("[RD+] Show.S01E22.2160p.WEB.x265.10bit-FGT", 2160, 8);
         Stream h264 = s("[RD+] Show.S01E22.1080p.WEB.x264-NTb", 1080, 3);
 
-        assertEquals(Arrays.asList(h264, hevc), UtubotStreamChoice.ranked(Arrays.asList(hevc, h264), NO_HEVC, EPISODE_S));
-        assertEquals(Arrays.asList(hevc, h264), UtubotStreamChoice.ranked(Arrays.asList(h264, hevc), TV, EPISODE_S));
+        assertEquals(Arrays.asList(h264, hevc4k), UtubotStreamChoice.ranked(Arrays.asList(hevc4k, h264), NO_HEVC, EPISODE_S));
+        assertEquals(Arrays.asList(hevc4k, h264), UtubotStreamChoice.ranked(Arrays.asList(h264, hevc4k), TV, EPISODE_S));
     }
 
     @Test
@@ -90,11 +132,11 @@ public class UtubotStreamChoiceTest {
     }
 
     @Test
-    public void sizeIsTheLastTieBreakerSmallestFirst() {
+    public void withinAResolutionTheLargerFileWins() {
         Stream big = s("[RD+] Show.S01E22.1080p.WEB.x264-AAA", 1080, 4);
         Stream small = s("[RD+] Show.S01E22.1080p.WEB.x264-BBB", 1080, 2);
 
-        assertEquals(Arrays.asList(small, big), UtubotStreamChoice.ranked(Arrays.asList(big, small), TV, EPISODE_S));
+        assertEquals(Arrays.asList(big, small), UtubotStreamChoice.ranked(Arrays.asList(small, big), TV, EPISODE_S));
     }
 
     @Test
@@ -142,7 +184,7 @@ public class UtubotStreamChoiceTest {
 
     @Test
     public void withoutAnExactGroupTheResolutionCodecAndProviderMatch() {
-        Signature wanted = new Signature(ADDON, "RD+", 1080, "H.264", "", "", false);
+        Signature wanted = new Signature(ADDON, "RD+", 1080, "H.264", "", "", false, false);
         Stream other = s("[RD+] Show.S01E22.1080p.WEB.x264-OTHER", 1080, 2);
 
         assertSame(other, UtubotStreamChoice.matchSignature(Arrays.asList(other), wanted, ADDON));
@@ -159,11 +201,11 @@ public class UtubotStreamChoiceTest {
     }
 
     @Test
-    public void theScoreStartsWithCachedThenHeightThenCodecThenBitrate() {
+    public void theScoreStartsWithCachedThenCodecThenHeightThenBitrateThenResolution() {
         Stream cachedGood = s("[RD+] Show.S01E22.1080p.WEB.x264-A", 1080, 2);
         List<Integer> score = UtubotStreamChoice.playableScore(cachedGood, TV, EPISODE_S);
 
-        assertEquals(Arrays.asList(1, 1, 1, 1), score);
-        assertEquals(Arrays.asList(0, 1, 1, 1), UtubotStreamChoice.playableScore(uncached("Show.1080p.x264", 1080, 2), TV, EPISODE_S));
+        assertEquals(Arrays.asList(1, 1, 1, 1, 1080), score);
+        assertEquals(Arrays.asList(0, 1, 1, 1, 1080), UtubotStreamChoice.playableScore(uncached("Show.1080p.x264", 1080, 2), TV, EPISODE_S));
     }
 }

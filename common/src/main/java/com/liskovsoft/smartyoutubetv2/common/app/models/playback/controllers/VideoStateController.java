@@ -627,7 +627,7 @@ public class VideoStateController extends BasePlayerController {
     /** The stream of a series episode is kept once it has played long enough with no error (see UtubotStreamKeeper) */
     private void keepStream(UtubotFilmPlay film) {
         if (mStreamKeeper == null || !mStreamKeeper.isFor(film)) {
-            mStreamKeeper = UtubotStreamKeeper.forFilm(UtubotSettings.instance(getContext()), film);
+            mStreamKeeper = UtubotStreamKeeper.forFilm(film);
             mKeptPositionMs = getPlayer().getPositionMs();
         }
 
