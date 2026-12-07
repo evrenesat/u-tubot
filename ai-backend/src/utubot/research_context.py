@@ -74,7 +74,7 @@ def before_block(lines: list[CaptionLine], budget: int) -> str:
 
 def after_block(lines: list[CaptionLine], budget: int) -> str:
     """The lines after the position, in the spoiler fence, earliest kept (the fence is part of the budget)."""
-    used = len(AFTER_HEAD) + 1 + 2 * (len(FENCE) + 1)
+    used = len(AFTER_HEAD) + 1 + len(FENCE) + 1 + len(FENCE) + 1
     kept: list[str] = []
     for line in lines:
         text = row(line)

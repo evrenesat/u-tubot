@@ -189,3 +189,10 @@ async def test_a_twist_after_the_position_reaches_the_writer_only_inside_the_spo
     before_zone = prompt[: prompt.index(AFTER_HEAD)]
     assert TWIST not in before_zone
     assert prompt.count(TWIST) == 1
+
+
+def test_the_spoiler_zone_never_pushes_the_context_past_the_budget():
+    after = [CaptionLine(90 + i, "reveal " * 20) for i in range(400)]
+    for budget in (500, 2000, 9000):
+        text = stable_context([], after, [], budget, 0)
+        assert len(text) <= budget
