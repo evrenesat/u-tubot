@@ -1,3 +1,13 @@
+## 2026-12-07 (UTB-1091: cancel and send-after grace, final review fixes)
+
+- Phone: "Send after" (native `send_after_s`, default 3 s, 0 sends at once, max 10) is set in the phone Settings and reaches the page on every load through `bridge.setSendAfter`. A spoken follow-up now waits the grace too, with its parent id (the `!parentId` exclusion is gone).
+- One Cancel stops a held question and a running answer together and shows "Cancelled"; the grace bar's countdown updates in place. `bridge.cancel()` and `setSendAfter()` before the page is ready are kept, like `ask`.
+- One turn check (`turnCheck`) decides a question in `queueAsk` and `ask` (passed down as `checked`).
+- Research: `run_one` re-reads the row after it marks `working`, so a task cancelled just before it starts runs no pipeline and no model call. Status `cancelled` has no DB constraint, so no migration.
+- Tests: `tests/test_research_cancel.py` (a task cancelled as it starts makes no call), `tests/js/grace-page.test.mjs` (page through `main.js` with fake timers: no POST during the wait or after Cancel, the follow-up keeps its parent, one Cancel stops both), Kotlin `PromptTimeoutTest` (default, save, clamp) and `ShellTest` (send-after script).
+- Assumption: "Send after" is a phone-native setting; the web page has no settings screen, so it is not in `ai/settings/schema.json`.
+- Not done: screenshots of the grace bar and Cancel control (412x915 before and after) are left for the device pass.
+
 ## 2026-12-07 (UTB-1082: quick mode and scene brief review fixes)
 
 - Quick mode: scene, plan and search run as one lane and vision in parallel, each under the quick budget; a test now fails if they run one after another.
