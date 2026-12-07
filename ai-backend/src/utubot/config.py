@@ -734,6 +734,8 @@ class ResearchConfig(BaseModel):
     )
     # several images in one request (true), or one contact sheet of the strip (false, for a vision model that takes one image)
     vision_multi_image: bool = True
+    # the research tool `frames` (`research_tools.py`): most pictures one call takes; a request for more is capped here
+    frames_max_count: int = Field(6, ge=1, le=8)
     # transcript lines this far before and after the position go into the vision prompt
     vision_transcript_before_s: int = Field(20, ge=0)
     vision_transcript_after_s: int = Field(5, ge=0)
