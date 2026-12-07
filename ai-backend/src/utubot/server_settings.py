@@ -1,4 +1,4 @@
-"""Server settings: `[research]` (and any other section a schema entry names) read and changed without editing the file.
+"""Server settings: the `[research]` section read and changed without editing the file.
 
 The file `config.toml` stays the base. An admin's changes are an overlay in the database (`server_settings`), merged over
 the file at startup and when a change is made. Every change writes one `server_settings_audit` row. Keys without a
@@ -98,6 +98,8 @@ def check(setting: dict[str, Any], value: Any) -> Any:
     if kind in ("string", "model"):
         if not isinstance(value, str):
             raise ServerSettingsError("must be text")
+        if len(value) < setting.get("min_len", 0):
+            raise ServerSettingsError("too short")
         if len(value) > setting.get("max_len", 200):
             raise ServerSettingsError("too long")
         return value
@@ -141,28 +143,49 @@ class ServerSettings:
         self.schema = schema or default_schema()
         self.by_key = {s["key"]: s for s in self.schema["settings"]}
         self.file = cfg.research.model_copy(deep=True)
-        self.boot = {k: getattr(cfg.research, s["field"]) for k, s in self.by_key.items()}
+        self.active: dict[str, Any] = {}
+        self.skipped: dict[str, str] = {}
+        self.boot = self._current()
+
+    def _current(self) -> dict[str, Any]:
+        return {k: getattr(self.cfg.research, s["field"]) for k, s in self.by_key.items()}
 
     def overlay(self) -> dict[str, Any]:
         rows = self.db.all("SELECT key, json FROM server_settings")
         return {r["key"]: json.loads(r["json"]) for r in rows if r["key"] in self.by_key}
 
     def apply(self) -> None:
-        """Merge the stored overlay over the file's values. Called once at start, before any service reads them."""
-        self._install(self.overlay())
+        """Merge the stored overlay over the file's values. Called once at start, before any service reads them.
+        A stored row that no longer fits is skipped and named in `document()`; the others still apply."""
+        rows = self.db.all("SELECT key, json FROM server_settings")
+        active: dict[str, Any] = {}
+        skipped: dict[str, str] = {}
+        for row in sorted(rows, key=lambda r: r["key"]):
+            key = row["key"]
+            if key not in self.by_key:
+                continue
+            try:
+                value = check(self.by_key[key], json.loads(row["json"]))
+                self._candidate({**active, key: value})
+            except ValueError as exc:
+                skipped[key] = str(exc)
+                continue
+            active[key] = value
+        self.cfg.research = self._candidate(active)
+        self.active, self.skipped = active, skipped
+        self.boot = self._current()
 
-    def _install(self, values: dict[str, Any]) -> None:
-        """Build the research config from the file plus `values` (key to value), validate it whole, then swap it in."""
+    def _candidate(self, values: dict[str, Any]) -> ResearchConfig:
+        """The research config the file plus `values` (key to value) makes, validated whole. Changes nothing."""
         merged = self.file.model_dump()
         for key, value in values.items():
             merged[self.by_key[key]["field"]] = value
         try:
-            self.cfg.research = ResearchConfig.model_validate(merged)
+            return ResearchConfig.model_validate(merged)
         except ValidationError as exc:
             raise ServerSettingsError("the research settings are not valid together") from exc
 
     def document(self) -> dict[str, Any]:
-        stored = self.overlay()
         items = []
         for key, s in self.by_key.items():
             value = getattr(self.cfg.research, s["field"])
@@ -177,7 +200,8 @@ class ServerSettings:
                     "max": s.get("max"),
                     "default": s["default"],
                     "value": value,
-                    "from": "overlay" if key in stored else "config",
+                    "from": "overlay" if key in self.active else "config",
+                    "note": self.skipped.get(key),
                     "apply": s["apply"],
                     "restart_needed": s["apply"] == "restart" and value != self.boot[key],
                 }
@@ -206,14 +230,14 @@ class ServerSettings:
                 checked[key] = check(setting, value)
             except ServerSettingsError as exc:
                 raise ServerSettingsError(f"{key}: {exc}") from exc
-        target = {k: v for k, v in self.overlay().items()}
+        target = dict(self.active)
         for key, value in checked.items():
             if value is None:
                 target.pop(key, None)
             else:
                 target[key] = value
+        candidate = self._candidate(target)
         before = {k: getattr(self.cfg.research, self.by_key[k]["field"]) for k in checked}
-        self._install(target)
         now = self.clock()
         with self.db.transaction() as conn:
             for key, value in checked.items():
@@ -231,6 +255,9 @@ class ServerSettings:
                     " VALUES(?,?,?,?,?,?)",
                     (key, json.dumps(before[key]), json.dumps(value), by, token_id, now),
                 )
+        self.cfg.research = candidate
+        self.active = target
+        self.skipped = {k: v for k, v in self.skipped.items() if k not in checked}
         return self.document()
 
     def history(self, limit: int = 50) -> list[dict[str, Any]]:

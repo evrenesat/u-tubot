@@ -201,16 +201,35 @@ def test_history_is_newest_first(cfg, overlay):
     assert [h["new"] for h in history] == [4, 2]
 
 
-def test_a_stored_value_that_no_longer_fits_is_ignored_not_applied(cfg, tmp_path):
+def test_a_stored_value_that_no_longer_fits_is_skipped_and_named_not_applied(cfg, tmp_path):
     db = Database(str(tmp_path / "ss.sqlite"))
     db.execute(
         "INSERT INTO server_settings(key,json,changed_at,changed_by) VALUES(?,?,?,?)",
         ("research.read_pages", json.dumps(-7), 1.0, "owner"),
     )
+    db.execute(
+        "INSERT INTO server_settings(key,json,changed_at,changed_by) VALUES(?,?,?,?)",
+        ("research.search_results", json.dumps(9), 1.0, "owner"),
+    )
     svc = ServerSettings(cfg, db)
-    with pytest.raises(ServerSettingsError):
-        svc.apply()
+    svc.apply()
     assert cfg.research.read_pages == 3
+    assert cfg.research.search_results == 9
+    by = {i["key"]: i for i in svc.document()["settings"]}
+    assert by["research.read_pages"]["from"] == "config"
+    assert by["research.read_pages"]["note"]
+    assert by["research.search_results"]["note"] is None
+    db.close()
+
+
+def test_a_bad_stored_row_does_not_stop_the_backend_booting(cfg, tmp_path):
+    db = Database(str(tmp_path / "boot.sqlite"))
+    db.execute(
+        "INSERT INTO server_settings(key,json,changed_at,changed_by) VALUES(?,?,?,?)",
+        ("research.read_concurrency", json.dumps("many"), 1.0, "owner"),
+    )
+    ServerSettings(cfg, db).apply()
+    assert cfg.research.read_concurrency == 3
     db.close()
 
 
@@ -319,3 +338,38 @@ def test_a_restart_key_reset_clears_the_restart_flag(cfg, overlay):
     overlay.change({"research.workers": 5}, by="owner", token_id="t")
     doc = overlay.change({"research.workers": None}, by="owner", token_id="t")
     assert doc["restart_needed"] is False
+
+
+def test_a_restart_key_stored_before_boot_is_not_flagged_after_a_restart(cfg, tmp_path):
+    db = Database(str(tmp_path / "restart.sqlite"))
+    ServerSettings(cfg, db).change({"research.workers": 5}, by="owner", token_id="t")
+    fresh = Config()
+    svc = ServerSettings(fresh, db)
+    svc.apply()
+    assert fresh.research.workers == 5
+    assert svc.document()["restart_needed"] is False
+    db.close()
+
+
+def test_a_failing_transaction_leaves_the_config_and_the_overlay_unchanged(
+    cfg, overlay, monkeypatch
+):
+    from contextlib import contextmanager
+
+    @contextmanager
+    def failing():
+        raise RuntimeError("disk full")
+        yield
+
+    monkeypatch.setattr(overlay.db, "transaction", failing)
+    with pytest.raises(RuntimeError, match="disk full"):
+        overlay.change({"research.read_pages": 1}, by="owner", token_id="t")
+    assert cfg.research.read_pages == 3
+    assert overlay.active == {}
+    assert overlay.overlay() == {}
+
+
+def test_min_len_is_enforced_for_strings(cfg, overlay):
+    with pytest.raises(ServerSettingsError, match="too short"):
+        overlay.change({"research.answer_default_lang": "e"}, by="owner", token_id="t")
+    assert cfg.research.answer_default_lang == "en"

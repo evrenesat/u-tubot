@@ -1,3 +1,13 @@
+## 2026-12-07 (UTB-1090: server settings review fixes, PR 640)
+
+- Restart baseline is taken after `apply()` from the effective config, so a restart key already stored does not stay flagged after a restart.
+- `change()` builds the candidate config, writes the transaction, then swaps `cfg.research`; a failing write leaves config and overlay unchanged.
+- A stored row that no longer fits is skipped back to the file value and named in `document()` (`from: config`, `note`); boot continues. When two stored rows conflict, the later key in sort order is the one skipped.
+- `min_len` is enforced for string and model settings.
+- Schema covers the seven `[research]` fields UTB-1082 added (`frames_max_count`, `quick_budget_s`, `followup_window_min`, `followup_position_s`, `scene_model`, `scene_max_tokens`, `scene_max_chars`), all live.
+- Test through a real service: a live `frame_keep_days` change reaches `ResearchService.prune_frames()`.
+- Module docstring now says `[research]` only; the admin surface is not the per-user settings search.
+
 ## 2026-12-07 (UTB-1082: quick mode and scene brief review fixes)
 
 - Quick mode: scene, plan and search run as one lane and vision in parallel, each under the quick budget; a test now fails if they run one after another.
