@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="header_home">الصفحة الرئيسية</string>
+  <string name="header_home">الصفحة الرئيسية في YouTube</string>
+  <string name="search_films_series_youtube_hint">أفلام ومسلسلات ويوتيوب</string>
   <string name="title_search">بحث</string>
   <string name="header_subscriptions">الاشتراكات</string>
   <string name="header_history">السجلّ</string>
