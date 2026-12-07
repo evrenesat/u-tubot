@@ -107,7 +107,7 @@ fun clampTimeout(seconds: Int): Int = seconds.coerceIn(MIN_PROMPT_TIMEOUT_S, MAX
 /** The Settings label of the prompt timeout: "Off" at 0, else the seconds. */
 fun promptTimeoutLabel(seconds: Int): String = if (seconds == 0) "Off" else "$seconds s"
 
-fun sendAfterLabel(seconds: Int): String = if (seconds == 0) "Off" else "$seconds s"
+fun sendAfterLabel(seconds: Int): String = if (seconds == 0) "At once" else "$seconds s"
 
 fun clampInputGain(gain: Float): Float = gain.coerceIn(MIN_INPUT_GAIN, MAX_INPUT_GAIN)
 

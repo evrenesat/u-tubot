@@ -220,6 +220,27 @@ test("a spoken follow-up waits the grace period and carries its parent id", asyn
   assert.equal(posts()[0].body.parent_id, "1", "the follow-up keeps its parent");
 });
 
+test("a typed follow-up waits the grace period too and keeps its parent id", async () => {
+  phone.setSendAfter(2);
+  replies.set("1", { id: "1", question: "first question", mode: "quick", status: "done", steps: [], answer: { spoken: "An answer.", blocks: [] }, seconds: 1, speech: "none", about: null, created_at: new Date().toISOString(), session_id: null, parent_id: null });
+  location.hash = "#/r/1";
+  listeners.hashchange();
+  await settle();
+  requests.length = 0;
+  const follow = allIn(stage()).find((n) => n.tagName === "SECTION" && n.className === "followup");
+  assert.ok(follow, "the follow-up box is drawn on the answer");
+  const field = allIn(follow).find((n) => n.tagName === "TEXTAREA");
+  field.value = "and where was it shot";
+  const send = allIn(follow).find((n) => n.tagName === "BUTTON" && n.attributes["aria-label"] === "Send follow-up");
+  send.dispatch("click");
+  await settle();
+  assert.equal(posts().length, 0, "a typed follow-up waits");
+  advance(2000);
+  await settle();
+  assert.equal(posts().length, 1);
+  assert.equal(posts()[0].body.parent_id, "1");
+});
+
 test("one Cancel stops a held question and the running answer together and shows Cancelled", async () => {
   phone.setSendAfter(0);
   location.hash = "";

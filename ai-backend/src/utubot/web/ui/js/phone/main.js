@@ -874,7 +874,7 @@ function renderFollowUp(cur) {
   const field = h("textarea", { class: "field", rows: 1, placeholder: "Ask about this", "aria-label": "Ask a follow-up" });
   const send = () => {
     const value = field.value.trim();
-    if (value) ask(value, modeToSend(app.toggle, value), false, cur.id);
+    if (value) queueAsk(value, modeToSend(app.toggle, value), false, cur.id, null, { fromField: true });
   };
   field.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) {
