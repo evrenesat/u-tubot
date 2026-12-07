@@ -722,6 +722,14 @@ class ResearchConfig(BaseModel):
     # transcript lines this far either side of the position go into the context
     transcript_window_s: int = Field(90, ge=1)
     transcript_max_chars: int = Field(3000, ge=100)
+    # the agent's transcribe(start, end): one slice is at most `transcribe_slice_s` long, one question may transcribe
+    # `transcribe_total_s` in all, and one slice's ffmpeg cut and speech to text may take `transcribe_timeout_s`
+    transcribe_slice_s: float = Field(300.0, gt=0)
+    transcribe_total_s: float = Field(900.0, gt=0)
+    transcribe_timeout_s: float = Field(180.0, gt=0)
+    # the bytes one film slice may read from the film (its cut), and the bytes its container header may read (the track probe)
+    transcribe_max_bytes: int = Field(256 * 1024 * 1024, ge=1024)
+    transcribe_probe_bytes: int = Field(16 * 1024 * 1024, ge=1024)
     # the picture of a question is a strip of frames at these offsets (seconds) from the paused position; 0 is the moment
     vision_offsets_s: list[float] = Field(
         default_factory=lambda: [-3.0, -1.5, 0.0, 1.0], max_length=8
