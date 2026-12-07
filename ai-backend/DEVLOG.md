@@ -1,3 +1,18 @@
+## 2026-12-07 (UTB-1098: cancel + grace round 3 — speech cleared on cancel, screenshots, full JS suite)
+
+- `cancel()` clears the speech of a cancelled task in state `pending` and `ready` (the audio file is deleted and `GET .../speech` answers 404), so the audio of a cancelled task is not fetchable; a finished task keeps its ready speech. `ai/CONTRACT.md` wording updated. Tests: `tests/test_research_cancel.py` (a pending and a ready speech are both cleared; the CSRF header is required for the cancel route).
+- `run_one` re-reads the row after it marks `working` and stops on a missing row or a non-working status, so a task cancelled just before it starts runs no pipeline.
+- Merged `conduktor/UTB-1091` (the PR 650 branch) and `origin/main` (#653 toast): the self-review fixes (watch along ends on `cancelled`, root `ruff.toml`, the ten agent-tool `[research]` fields in `ai/settings/server_schema.json`, the ready-queue tests) join this branch. The single "Cancelled" indicator on the answer page is the paragraph under the head; the meta pill stays removed (the UTB-1091 branch had removed the paragraph instead — the merge keeps one indicator, the paragraph, as the screenshots show).
+- Screenshots of the grace bar, the running Cancel control, the Cancelled state and the cancel-run button (412x915, before and after) under `docs/screenshots/grace/`, captured with Playwright (`capture.cjs`) against a synthetic stub API; the before set is a baseline (the pre-grace page has no Cancel controls).
+- Tests: `tests/js/bridge-ready.test.mjs` — `cancel()` and `setSendAfter()` before the page is ready are replayed on `ready()`; `tests/js/grace-page.test.mjs` freezes the clock (`Date.now = () => 1_000_000 + clock`).
+
+## 2026-12-07 (UTB-1091: self-review fixes of the cancel and grace pass)
+
+- Watch along: `_await_research` now ends on `cancelled` like on `done` and `failed`, so a background research task cancelled through `POST /v1/me/research/{id}/cancel` no longer leaves the persona polling until the research timeout. Test: `tests/test_wa_review.py` (fails without the change: the wait only ends at the deadline).
+- Phone: a cancelled answer shows "Cancelled" once (the duplicated indicator is gone; the merge keeps the paragraph — see the UTB-1098 entry).
+- Tests: `tests/js/phone.test.mjs` — `cancel()` and `setSendAfter()` before the page is ready are kept and delivered by `ready()`, like `ask`.
+- Repo: a root `ruff.toml` so `ruff check` / `ruff format --check` from the repo root lint the backend tree (the tree CI lints, with `ai-backend/pyproject.toml`) and skip the helper scripts; CI itself is unchanged (it lints inside `ai-backend/`).
+- Merged `origin/main` (#646 agent tools, #647 server settings): main arrived red — #646 added ten `[research]` fields (`tool_*`, `transcribe_*`) after #647's schema, so `test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` failed on main itself. The ten fields are now in `ai/settings/server_schema.json` (new group "Research: agent tools", live, defaults checked by the existing tests).
 ## 2026-12-07 (UTB-1091: cancel and send-after grace, final review fixes)
 
 - Phone: "Send after" (native `send_after_s`, default 3 s, 0 sends at once, max 10) is set in the phone Settings and reaches the page on every load through `bridge.setSendAfter`. A spoken follow-up now waits the grace too, with its parent id (the `!parentId` exclusion is gone).
@@ -6,7 +21,7 @@
 - Research: `run_one` re-reads the row after it marks `working`, so a task cancelled just before it starts runs no pipeline and no model call. Status `cancelled` has no DB constraint, so no migration.
 - Tests: `tests/test_research_cancel.py` (a task cancelled as it starts makes no call), `tests/js/grace-page.test.mjs` (page through `main.js` with fake timers: no POST during the wait or after Cancel, the follow-up keeps its parent, one Cancel stops both), Kotlin `PromptTimeoutTest` (default, save, clamp) and `ShellTest` (send-after script).
 - Assumption: "Send after" is a phone-native setting; the web page has no settings screen, so it is not in `ai/settings/schema.json`.
-- Not done: screenshots of the grace bar and Cancel control (412x915 before and after) are left for the device pass.
+- Not done: screenshots of the grace bar and Cancel control (412x915 before and after) are left for the device pass (added in the UTB-1098 entry above).
 
 ## 2026-12-07 (UTB-1090: server settings review fixes, PR 640)
 

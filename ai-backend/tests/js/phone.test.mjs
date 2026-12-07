@@ -128,6 +128,18 @@ test("the bridge is optional and queues asks until the page is ready", () => {
   delete globalThis.window.UtubotNative;
 });
 
+test("cancel and send-after queue until the page is ready, like asks", () => {
+  const seen = [];
+  const api = install({ ask: (q) => seen.push(["ask", q]), cancel: () => seen.push(["cancel"]), sendAfter: (s) => seen.push(["sendAfter", s]) });
+  globalThis.window.utubotPhone.cancel();
+  globalThis.window.utubotPhone.setSendAfter(2);
+  assert.deepEqual(seen, []);
+  api.ready();
+  assert.deepEqual(seen, [["sendAfter", 2], ["cancel"]]);
+  globalThis.window.utubotPhone.cancel();
+  assert.deepEqual(seen.at(-1), ["cancel"]);
+});
+
 test("a 401 reloads the page at most once a minute", () => {
   const store = new Map();
   const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
