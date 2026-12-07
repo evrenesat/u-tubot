@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="header_home">Home</string>
+    <string name="header_home">YouTube Acasă</string>
+    <string name="search_films_series_youtube_hint">Filme, seriale și YouTube</string>
     <string name="title_search">Search</string>
     <string name="header_subscriptions">Subscriptions</string>
     <string name="header_history">History</string>
