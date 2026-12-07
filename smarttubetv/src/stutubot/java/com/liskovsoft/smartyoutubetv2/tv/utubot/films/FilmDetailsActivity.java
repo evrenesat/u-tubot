@@ -679,7 +679,8 @@ public class FilmDetailsActivity extends Activity {
             return;
         }
 
-        UtubotStreamPrefs.put(mSettings, mItem.id, UtubotStreamChoice.Signature.of(stream, UtubotStreamKeeper.addonId(mSettings.getFilmsAddonUrl())));
+        UtubotStreamPrefs.put(mSettings, mItem.id,
+                UtubotStreamChoice.Signature.of(stream, UtubotStreamKeeper.addonId(mSettings.getFilmsAddonUrl()), true));
         showUsualStream();
     }
 
@@ -691,7 +692,7 @@ public class FilmDetailsActivity extends Activity {
     /** "Using your usual stream for this series", with Choose another and Forget; hidden when no signature matches the list */
     private void showUsualStream() {
         mUsualRow.removeAllViews();
-        Stream match = UtubotStreamPrefs.remembered(mStreams, usualSignature());
+        Stream match = UtubotStreamPrefs.remembered(mStreams, usualSignature(), UtubotStreamChoice.limitsFor(mDevice));
 
         if (match == null || mChosen != null) {
             mUsualRow.setVisibility(View.GONE);
@@ -712,7 +713,7 @@ public class FilmDetailsActivity extends Activity {
     }
 
     private void playBest() {
-        Stream best = mChosen != null ? mChosen : UtubotStreamPrefs.preferred(mStreams, usualSignature());
+        Stream best = mChosen != null ? mChosen : UtubotStreamPrefs.preferred(mStreams, usualSignature(), UtubotStreamChoice.limitsFor(mDevice));
 
         if (best != null) {
             play(best);

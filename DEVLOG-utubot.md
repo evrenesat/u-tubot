@@ -9,6 +9,13 @@
 - Assumption: the KittenTTS service in the repo docs is English-only, so the default map has only `en`; other voices are for the owner to add when the service supports them.
 - Parity: the phone page is the extension's side of `phone-research` (plan parity matrix, row 429). The `/v1/speech` `language` key is additive; the TV (`UtubotClient`) and phone (`UtubotApi.kt`) read `text` by name and ignore it.
 - Tests: `tests/test_research_language.py` (25): the owner's case with a Turkish transcript and English screen, the repair, mixed reply never published, the voice choice, a Turkish question, the decision order, the detector. Full backend suite 3236 passed, node 160 passed, ruff clean.
+## 2026-12-07 (UTB-1058: 4K redo, the best stream the TV can play)
+
+- Cause (owner's 4K TV on 1 Gbit played 720p): the height limit was a constant 1080, the bitrate link 50 Mbit/s, and `sortedFor` ranked a Remux or a file over 25 GB below every 1080p file before `UtubotStreamChoice` ran, so a 2160 cached stream never won. A stored automatic 720 signature also stuck to the series.
+- Now: the rule is the best stream the TV can play, never "play safe". `UtubotFilmFormat.Device.maxHeight()` reads the display's largest physical mode (2160 on a 4K TV) in `UtubotFilmDevice`. The score is cached, decodable codec, height the display shows, bitrate under 0.8 of 200 Mbit/s, then higher resolution, then larger file, then list order. The heavy-file demotion is gone from `sortedFor`; colour tiers stay.
+- Stickiness: only a hand pick is stored (`Signature.manual`). An automatic signature is ignored when a cached, decodable stream is taller than its resolution (`UtubotStreamChoice.outranks`); a manual pick always applies.
+- Tests: `owner_4kTvFastLink_prefers2160Cached`, the 1080 display case, larger wins within a resolution, uncached 2160 loses to cached 1080, undecodable codec, remux and over 25 GB not demoted, automatic 720 ignored with 2160 present, manual 720 still sticks. The old "4K remux loses to a 1080p cached release" test is replaced.
+- Verified: `:common:testStutubotDebugUnitTest` green; `:smarttubetv:compileStutubotDebugJavaWithJavac` green. Not run on a device.
 
 ## 2026-12-06 (UTB-1043: the player's controls scrim is dark and band-free, darker under HDR and Dolby Vision)
 

@@ -192,6 +192,11 @@ public class UtubotRealDebridClientTest {
         }
 
         @Override
+        public int maxHeight() {
+            return 2160;
+        }
+
+        @Override
         public boolean decodesDolbyVision() {
             return false;
         }
@@ -201,6 +206,19 @@ public class UtubotRealDebridClientTest {
             return true;
         }
     };
+
+    @Test
+    public void aRemuxAndAFileOverTwentyFiveGigabytesAreNotDemotedInSortedFor() {
+        Stream remux = new Stream("[RD+] Movie.2160p.BluRay.REMUX.HEVC-GRP", "https://t.example/r", 2160, 20_000_000_000L);
+        Stream heavy = new Stream("[RD+] Movie.2160p.WEB.x265-GRP", "https://t.example/h", 2160, 30_000_000_000L);
+        Stream hd = new Stream("[RD+] Movie.1080p.WEB.x264-GRP", "https://t.example/c", 1080, 4_000_000_000L);
+
+        List<Stream> sorted = UtubotRealDebridClient.sortedFor(java.util.Arrays.asList(hd, remux, heavy), ANY_TV);
+
+        assertEquals("https://t.example/h", sorted.get(0).url);
+        assertEquals("https://t.example/r", sorted.get(1).url);
+        assertEquals("https://t.example/c", sorted.get(2).url);
+    }
 
     @Test
     public void anUncachedEntryIsNeverRankedBestAndGoesLast() {

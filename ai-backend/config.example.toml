@@ -326,6 +326,11 @@ max_tokens = 2000
 # [research]                      # phone research: questions about what the TV shows, answered with sources and rich blocks
 # search_url = "http://searxng.example:8080/search"   # SearXNG JSON endpoint (placeholder); empty: no web search, answers use the screen context; this host is allowed at a private address
 # search_timeout_s = 15.0
+# browser_mcp_url = ""            # research browser: Playwright MCP over Streamable HTTP, e.g. "http://browser.example:8931/mcp" (placeholder); empty: no browser reads
+# browser_token_env = "RESEARCH_MCP_TOKEN"   # environment variable holding the browser's bearer token (never in this file)
+# reader_wait_s = 20.0            # a browser read waits this long for the shared browser, then answers without that page
+# reader_timeout_s = 30.0         # one browser read is cut after this long
+# browser_snapshot_max_bytes = 262144  # research browser: a page snapshot larger than this is refused while it is read
 # search_max_bytes = 1048576
 # search_results = 6              # web results kept per query
 # search_images = 6               # image results kept per query (0 turns images off)
