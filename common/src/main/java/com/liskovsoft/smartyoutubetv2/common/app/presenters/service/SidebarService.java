@@ -414,8 +414,12 @@ public class SidebarService implements ProfileChangeListener {
         mPinnedItems = Helpers.parseList(split, 0, Video::fromString);
         mBootSectionId = Helpers.parseInt(split, 1, MediaGroup.TYPE_HOME);
 
+        // The merged sections' ids (UTB-1083) are still valid boot sections until the merge runs below
+        boolean bootIsMerged = mBootSectionId == UtubotProcessedSection.ID || mBootSectionId == UtubotLaterSection.ID
+                || mBootSectionId == UtubotInboxSection.ID;
+
         // A section that isn't there anymore (e.g. Trending). Pinned items have ids past RESERVED_ID (see cleanupPinnedItems).
-        if (mBootSectionId >= 0 && mBootSectionId < RESERVED_ID && mBootSectionId != BOOT_SECTION_FIRST
+        if (!bootIsMerged && mBootSectionId >= 0 && mBootSectionId < RESERVED_ID && mBootSectionId != BOOT_SECTION_FIRST
                 && !mDefaultSections.containsValue(mBootSectionId)) {
             mBootSectionId = MediaGroup.TYPE_HOME;
         }
@@ -440,9 +444,11 @@ public class SidebarService implements ProfileChangeListener {
         // Backward compatibility
         enableSection(MediaGroup.TYPE_SETTINGS, true);
 
-        migrateMissingDefaultSections(hasKnownIds);
-
+        // The merge runs first: it rewrites the three saved entries into the one Results entry, so the migration below sees
+        // the saved sidebar as knowing Results (or not, when the Inbox was turned off) like any other section
         mergeIntoResultsSection();
+
+        migrateMissingDefaultSections(hasKnownIds);
 
         cleanupPinnedItems();
 

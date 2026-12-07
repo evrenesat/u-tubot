@@ -15,13 +15,13 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBrowseCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptionStore;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCutNotices;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotDiskCache;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLaterSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ResultsFeed;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfGroup;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfVideo;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotResultsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
 import org.junit.After;
@@ -48,11 +48,11 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 /**
- * The Later section's wiring in the browse presenter: the rail's default section and its grid from the shelf answer.
+ * The merged Results section's shelf part (UTB-1083): the rail's default section and the shelf's videos as tiles in the grid.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
-public class BrowsePresenterLaterTest {
+public class BrowsePresenterResultsLaterTest {
     private FakeBrowseView mView;
     private BrowsePresenter mPresenter;
 
@@ -83,22 +83,22 @@ public class BrowsePresenterLaterTest {
     }
 
     @Test
-    public void theRailHasTheLaterSectionByDefault() throws Exception {
-        assertNotNull(sectionOf(UtubotLaterSection.ID));
+    public void theRailHasTheResultsSectionByDefault() throws Exception {
+        assertNotNull(sectionOf(UtubotResultsSection.ID));
     }
 
     @Test
-    public void focusingTheLaterSectionShowsTheWaitingAndProcessingGroupsAsTiles() throws Exception {
-        PublishSubject later = PublishSubject.create();
-        putLaterMapping(later);
+    public void focusingTheResultsSectionShowsTheShelvesVideosAsTiles() throws Exception {
+        PublishSubject feed = PublishSubject.create();
+        putResultsMapping(feed);
 
-        mPresenter.onSectionFocused(UtubotLaterSection.ID);
-        later.onNext(list());
+        mPresenter.onSectionFocused(UtubotResultsSection.ID);
+        feed.onNext(feed(list()));
         ShadowLooper.idleMainLooper();
 
-        VideoGroup group = mView.lastGroupOf(UtubotLaterSection.ID);
+        VideoGroup group = mView.lastGroupOf(UtubotResultsSection.ID);
         assertNotNull(group);
-        assertEquals(mView.getString(R.string.utubot_later_title), group.getTitle());
+        assertEquals(mView.getString(R.string.utubot_results_title), group.getTitle());
         assertEquals(2, group.getVideos().size());
         assertEquals("waiting-1", group.getVideos().get(0).videoId);
         assertEquals(ShelfState.WAITING, group.getVideos().get(0).shelfState);
@@ -110,8 +110,7 @@ public class BrowsePresenterLaterTest {
         AppPrefs.instance(mView).setSidebarData("");
         SidebarService sidebar = SidebarService.instance(mView);
         sidebar.onProfileChanged();
-        sidebar.enableSection(UtubotProcessedSection.ID, true);
-        sidebar.enableSection(UtubotLaterSection.ID, true);
+        sidebar.enableSection(UtubotResultsSection.ID, true);
     }
 
     private BrowseSection sectionOf(int sectionId) throws Exception {
@@ -128,11 +127,11 @@ public class BrowsePresenterLaterTest {
         return null;
     }
 
-    private void putLaterMapping(Observable<?> observable) throws Exception {
-        Field field = BrowsePresenter.class.getDeclaredField("mLaterMapping");
+    private void putResultsMapping(Observable<?> observable) throws Exception {
+        Field field = BrowsePresenter.class.getDeclaredField("mResultsMapping");
         field.setAccessible(true);
         Map<Integer, Observable<?>> map = (Map<Integer, Observable<?>>) field.get(mPresenter);
-        map.put(UtubotLaterSection.ID, observable);
+        map.put(UtubotResultsSection.ID, observable);
     }
 
     private static void resetUtubotSingletons() throws Exception {
@@ -148,6 +147,12 @@ public class BrowsePresenterLaterTest {
         Field field = type.getDeclaredField(name);
         field.setAccessible(true);
         field.set(null, value);
+    }
+
+    private static ResultsFeed feed(ShelfList shelf) {
+        ResultsFeed feed = new ResultsFeed();
+        feed.shelf = shelf;
+        return feed;
     }
 
     private static ShelfList list() {

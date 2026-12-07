@@ -6,8 +6,8 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLaterSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotResultsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 
@@ -60,7 +60,7 @@ public class SidebarServiceTest {
                 MediaGroup.TYPE_MY_VIDEOS));
 
         if (UtubotSettings.isBuiltIn()) {
-            expected.addAll(Arrays.asList(UtubotProcessedSection.ID, UtubotInboxSection.ID, UtubotLaterSection.ID, UtubotFilmsSection.ID));
+            expected.addAll(Arrays.asList(UtubotResultsSection.ID, UtubotFilmsSection.ID));
         }
 
         expected.add(MediaGroup.TYPE_SETTINGS);
@@ -131,39 +131,81 @@ public class SidebarServiceTest {
     }
 
     /**
-     * A sidebar saved before the section existed gains Processed once; the defaults it knew stay as the user left them, so a
+     * A sidebar saved before the section existed gains Results once; the defaults it knew stay as the user left them, so a
      * hidden or turned-off one isn't added back
      */
     @Test
-    public void anOldSavedSidebarGainsTheProcessedSection() {
+    public void anOldSavedSidebarGainsTheResultsSection() {
         Assume.assumeTrue(UtubotSettings.isBuiltIn());
 
         saveSidebar(Arrays.asList(section(MediaGroup.TYPE_HOME), section(MediaGroup.TYPE_SUBSCRIPTIONS)), false);
         getService().onProfileChanged();
 
         List<Integer> ids = getSectionIds();
-        assertTrue(ids.contains(UtubotProcessedSection.ID));
+        assertTrue(ids.contains(UtubotResultsSection.ID));
         assertFalse(ids.contains(MediaGroup.TYPE_HISTORY));
         assertFalse(ids.contains(MediaGroup.TYPE_PLAYBACK_QUEUE));
 
         getService().onProfileChanged(); // read again, the known ids are saved now
 
-        assertEquals(1, Collections.frequency(getSectionIds(), UtubotProcessedSection.ID));
+        assertEquals(1, Collections.frequency(getSectionIds(), UtubotResultsSection.ID));
         assertFalse(getSectionIds().contains(MediaGroup.TYPE_HISTORY));
     }
 
     /**
-     * A sidebar saved with Processed turned off keeps it off (the known ids include it, so the migration leaves it)
+     * A sidebar saved with Results turned off keeps it off (the known ids include it, so the migration leaves it)
      */
     @Test
-    public void aSavedSidebarWithProcessedDisabledKeepsItDisabled() {
+    public void aSavedSidebarWithResultsDisabledKeepsItDisabled() {
         Assume.assumeTrue(UtubotSettings.isBuiltIn());
 
-        assertTrue(getSectionIds().contains(UtubotProcessedSection.ID));
-        getService().enableSection(UtubotProcessedSection.ID, false);
+        assertTrue(getSectionIds().contains(UtubotResultsSection.ID));
+        getService().enableSection(UtubotResultsSection.ID, false);
         getService().onProfileChanged(); // read again
 
-        assertFalse(getSectionIds().contains(UtubotProcessedSection.ID));
+        assertFalse(getSectionIds().contains(UtubotResultsSection.ID));
+    }
+
+    /**
+     * The merge of the three sections (UTB-1083): a sidebar saved with Inbox, Later and Processed keeps the Inbox's place as the
+     * one Results entry, and the two gone sections' entries are dropped; the boot section follows when it was one of them
+     */
+    @Test
+    public void aSavedSidebarWithTheThreeSectionsMergesIntoResults() {
+        Assume.assumeTrue(UtubotSettings.isBuiltIn());
+
+        // Saved as the versions before the merge did: the boot section is one of the three, written with the items
+        saveSidebarWithBoot(Arrays.asList(section(MediaGroup.TYPE_HOME), section(UtubotProcessedSection.ID),
+                section(UtubotInboxSection.ID), section(MediaGroup.TYPE_SETTINGS)), UtubotProcessedSection.ID);
+        getService().onProfileChanged();
+
+        List<Integer> ids = getSectionIds();
+        // The merged section is the Inbox's id (27): one entry, in the Inbox's place; the Processed entry is gone
+        assertTrue(ids.contains(UtubotResultsSection.ID));
+        assertFalse(ids.contains(UtubotProcessedSection.ID));
+        assertEquals(1, Collections.frequency(ids, UtubotResultsSection.ID));
+        assertEquals(UtubotResultsSection.ID, getService().getBootSectionId());
+
+        getService().onProfileChanged(); // read again: the merge is saved, not repeated
+
+        assertEquals(1, Collections.frequency(getSectionIds(), UtubotResultsSection.ID));
+    }
+
+    /**
+     * A sidebar saved with the Inbox turned off keeps Results off through the merge (UTB-1083)
+     */
+    @Test
+    public void aSavedSidebarWithTheInboxOffKeepsResultsOff() {
+        Assume.assumeTrue(UtubotSettings.isBuiltIn());
+
+        // The Inbox off: its entry is absent, the Processed entry is there (the migration adds the defaults it never knew, so
+        // the saved sidebar must know the ids: written as the versions after the known-id part did)
+        List<Video> items = new ArrayList<>(Arrays.asList(section(MediaGroup.TYPE_HOME),
+                section(UtubotProcessedSection.ID), section(MediaGroup.TYPE_SETTINGS)));
+        saveSidebarWithKnownIds(items);
+        getService().onProfileChanged();
+
+        assertFalse(getSectionIds().contains(UtubotResultsSection.ID));
     }
 
     /**
@@ -172,6 +214,24 @@ public class SidebarServiceTest {
     private static void saveSidebar(List<Video> items, boolean settingsEnabled) {
         AppPrefs.instance(RuntimeEnvironment.getApplication()).setSidebarData(
                 Helpers.mergeData(Helpers.mergeList(items), MediaGroup.TYPE_HOME, settingsEnabled));
+    }
+
+    /**
+     * Written as the versions before the merge did: the boot section is one of the three merged sections
+     */
+    private static void saveSidebarWithBoot(List<Video> items, int bootSectionId) {
+        AppPrefs.instance(RuntimeEnvironment.getApplication()).setSidebarData(
+                Helpers.mergeData(Helpers.mergeList(items), bootSectionId, false));
+    }
+
+    /**
+     * Written as the versions after the known-id part did: the saved sidebar knows the section ids, so a section it lacks was
+     * turned off, not added since
+     */
+    private static void saveSidebarWithKnownIds(List<Video> items) {
+        AppPrefs.instance(RuntimeEnvironment.getApplication()).setSidebarData(
+                Helpers.mergeData(Helpers.mergeList(items), MediaGroup.TYPE_HOME, false,
+                        Helpers.mergeList(Arrays.asList(MediaGroup.TYPE_HOME, UtubotProcessedSection.ID, MediaGroup.TYPE_SETTINGS))));
     }
 
     private static Video section(int sectionId) {

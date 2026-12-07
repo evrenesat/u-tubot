@@ -3,6 +3,7 @@ package com.liskovsoft.smartyoutubetv2.common.app.presenters;
 import android.app.Activity;
 
 import com.liskovsoft.smartyoutubetv2.common.R;
+import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.BrowseSection;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
@@ -17,10 +18,11 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptionStore;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCutNotices;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotDiskCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxItem;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxKind;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ResultsFeed;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotResultsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.TinyHttpServer;
 
@@ -50,13 +52,14 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * The Inbox's unread badge (u-tubot #160): the rail shows new results without opening the section. The badge is set while the Inbox is
- * not open (a result ready while watching), cleared while it is open, and refreshed when the browse UI returns. A presenter-level test,
- * with a fake view and no backend: the glue that owns the badge had none, which is why the "while open" guard left it unreachable.
+ * The Results section's unread badge (u-tubot #160, UTB-1083): the rail shows new results without opening the section. The badge is
+ * set while the section is not open (a result ready while watching), cleared while it is open, and refreshed when the browse UI
+ * returns. A presenter-level test, with a fake view and no backend: the glue that owns the badge had none, which is why the "while
+ * open" guard left it unreachable.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
-public class BrowsePresenterInboxBadgeTest {
+public class BrowsePresenterResultsBadgeTest {
     private FakeBrowseView mView;
     private BrowsePresenter mPresenter;
     private UtubotBrowseCache mCache;
@@ -98,54 +101,51 @@ public class BrowsePresenterInboxBadgeTest {
 
     @Test
     public void aResultReadyWhileWatchingShowsTheBadgeOnTheRail() throws Exception {
-        PublishSubject inbox = subject();
-        putInboxMapping(inbox);
-        putProcessedMapping(Observable.just(new ProcessedList()));
+        PublishSubject feed = subject();
+        putResultsMapping(feed);
 
-        // The viewer is on another section (a cut just finished): the Inbox is not open, so a ready result shows on the rail
-        mPresenter.onSectionFocused(UtubotProcessedSection.ID);
-        inbox.onNext(list(2));
+        // The viewer is on another section (a cut just finished): the Results section is not open, so a ready result shows on the rail
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HOME);
+        feed.onNext(feed(list(2)));
         ShadowLooper.idleMainLooper();
 
-        assertEquals(mView.getString(R.string.utubot_inbox_badge, 2), mView.lastSectionTitle(UtubotInboxSection.ID));
+        assertEquals(mView.getString(R.string.utubot_results_badge, 2), mView.lastSectionTitle(UtubotResultsSection.ID));
     }
 
     @Test
-    public void theBadgeClearsWhenTheInboxIsOpen() throws Exception {
-        PublishSubject inbox = subject();
-        putInboxMapping(inbox);
-        putProcessedMapping(Observable.just(new ProcessedList()));
+    public void theBadgeClearsWhenTheResultsSectionIsOpen() throws Exception {
+        PublishSubject feed = subject();
+        putResultsMapping(feed);
 
-        mPresenter.onSectionFocused(UtubotProcessedSection.ID);
-        inbox.onNext(list(2));
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HOME);
+        feed.onNext(feed(list(2)));
         ShadowLooper.idleMainLooper();
-        assertEquals(mView.getString(R.string.utubot_inbox_badge, 2), mView.lastSectionTitle(UtubotInboxSection.ID));
+        assertEquals(mView.getString(R.string.utubot_results_badge, 2), mView.lastSectionTitle(UtubotResultsSection.ID));
 
-        // Open the Inbox: the results are on the screen, so the badge clears (the count is shared per user, so it clears on the phone
-        // and the extension too)
-        setField("mCurrentSection", sectionOf(UtubotInboxSection.ID));
-        inbox.onNext(list(2));
+        // Open the section: the results are on the screen, so the badge clears (the count is shared per user, so it clears on the
+        // phone and the extension too)
+        setField("mCurrentSection", sectionOf(UtubotResultsSection.ID));
+        feed.onNext(feed(list(2)));
         ShadowLooper.idleMainLooper();
 
-        assertEquals(mView.getString(R.string.utubot_inbox_title), mView.lastSectionTitle(UtubotInboxSection.ID));
+        assertEquals(mView.getString(R.string.utubot_results_title), mView.lastSectionTitle(UtubotResultsSection.ID));
     }
 
     @Test
     public void anUnreadThatClearedClearsTheBadgeToo() throws Exception {
-        PublishSubject inbox = subject();
-        putInboxMapping(inbox);
-        putProcessedMapping(Observable.just(new ProcessedList()));
+        PublishSubject feed = subject();
+        putResultsMapping(feed);
 
-        mPresenter.onSectionFocused(UtubotProcessedSection.ID);
-        inbox.onNext(list(1));
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HOME);
+        feed.onNext(feed(list(1)));
         ShadowLooper.idleMainLooper();
-        assertEquals(mView.getString(R.string.utubot_inbox_badge, 1), mView.lastSectionTitle(UtubotInboxSection.ID));
+        assertEquals(mView.getString(R.string.utubot_results_badge, 1), mView.lastSectionTitle(UtubotResultsSection.ID));
 
         // The viewer read it on the phone: the next refresh sees no unread and the badge is gone
-        inbox.onNext(list(0));
+        feed.onNext(feed(list(0)));
         ShadowLooper.idleMainLooper();
 
-        assertEquals(mView.getString(R.string.utubot_inbox_title), mView.lastSectionTitle(UtubotInboxSection.ID));
+        assertEquals(mView.getString(R.string.utubot_results_title), mView.lastSectionTitle(UtubotResultsSection.ID));
     }
 
     /**
@@ -153,7 +153,7 @@ public class BrowsePresenterInboxBadgeTest {
      * which disposes the presenter's section actions (u-tubot #272).
      */
     @Test
-    public void openingTheInboxMarksEveryResultRead() throws Exception {
+    public void openingTheResultsSectionMarksEveryResultRead() throws Exception {
         mServer = new TinyHttpServer();
         CountDownLatch readAll = new CountDownLatch(1);
         AtomicReference<String> method = new AtomicReference<>();
@@ -164,7 +164,7 @@ public class BrowsePresenterInboxBadgeTest {
         });
         UtubotSettings.instance(mView).setUrl("http://127.0.0.1:" + mServer.getPort() + "/");
 
-        mPresenter.onSectionFocused(UtubotInboxSection.ID);
+        mPresenter.onSectionFocused(UtubotResultsSection.ID);
 
         assertTrue("POST /v1/inbox/read-all", readAll.await(5, TimeUnit.SECONDS));
         assertEquals("POST", method.get());
@@ -178,8 +178,7 @@ public class BrowsePresenterInboxBadgeTest {
         AppPrefs.instance(mView).setSidebarData("");
         SidebarService sidebar = getSidebar();
         sidebar.onProfileChanged();
-        sidebar.enableSection(UtubotProcessedSection.ID, true);
-        sidebar.enableSection(UtubotInboxSection.ID, true);
+        sidebar.enableSection(UtubotResultsSection.ID, true);
     }
 
     private SidebarService getSidebar() {
@@ -221,24 +220,32 @@ public class BrowsePresenterInboxBadgeTest {
         field.set(mPresenter, value);
     }
 
-    private void putInboxMapping(Observable<?> observable) throws Exception {
-        Field field = BrowsePresenter.class.getDeclaredField("mInboxMapping");
+    private void putResultsMapping(Observable<?> observable) throws Exception {
+        Field field = BrowsePresenter.class.getDeclaredField("mResultsMapping");
         field.setAccessible(true);
         Map<Integer, Observable<?>> map = (Map<Integer, Observable<?>>) field.get(mPresenter);
-        map.put(UtubotInboxSection.ID, observable);
+        map.put(UtubotResultsSection.ID, observable);
     }
 
-    private void putProcessedMapping(Observable<?> observable) throws Exception {
-        Field field = BrowsePresenter.class.getDeclaredField("mProcessedMapping");
-        field.setAccessible(true);
-        Map<Integer, Observable<?>> map = (Map<Integer, Observable<?>>) field.get(mPresenter);
-        map.put(UtubotProcessedSection.ID, observable);
+    private static ResultsFeed feed(InboxList inbox) {
+        ResultsFeed feed = new ResultsFeed();
+        feed.inbox = inbox;
+        return feed;
     }
 
     private static InboxList list(int unread) {
         InboxList list = new InboxList();
         list.unread = unread;
         list.items = new ArrayList<>();
+
+        for (int i = 0; i < unread; i++) {
+            InboxItem item = new InboxItem();
+            item.id = i;
+            item.kind = InboxKind.CUT;
+            item.videoId = "video-" + i;
+            list.items.add(item);
+        }
+
         return list;
     }
 

@@ -18,7 +18,8 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedCaptio
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedCut;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ResultsFeed;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotResultsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
 import org.junit.After;
@@ -49,12 +50,12 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
- * The presenter's side of the Processed section, with a fake view and no backend: its registration, the tiles loaded from an
- * injected answer, the empty and failed states. Follows BrowsePresenterCacheTest's style.
+ * The presenter's side of the merged Results section (UTB-1083), with a fake view and no backend: its registration, the tiles
+ * loaded from an injected feed, the empty and failed states. Follows BrowsePresenterCacheTest's style.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
-public class BrowsePresenterProcessedTest {
+public class BrowsePresenterResultsTest {
     private FakeBrowseView mView;
     private BrowsePresenter mPresenter;
     private UtubotBrowseCache mCache;
@@ -89,27 +90,27 @@ public class BrowsePresenterProcessedTest {
 
     @Test
     public void theSidebarRegistersTheSectionOnlyInTheBuiltInFlavor() throws Exception {
-        BrowseSection section = sectionOf(UtubotProcessedSection.ID);
+        BrowseSection section = sectionOf(UtubotResultsSection.ID);
 
-        assertEquals(UtubotProcessedSection.ID, section.getId());
-        assertEquals("Processed", section.getTitle());
+        assertEquals(UtubotResultsSection.ID, section.getId());
+        assertEquals("Results", section.getTitle());
         assertEquals(BrowseSection.TYPE_GRID, section.getType());
         assertNotNull(section.getMessage());
-        assertTrue(getSidebar().getDefaultSections().containsValue(UtubotProcessedSection.ID));
+        assertTrue(getSidebar().getDefaultSections().containsValue(UtubotResultsSection.ID));
     }
 
     @Test
     public void theSectionLoadsTheBackendsTilesNewestFirst() throws Exception {
-        ProcessedList list = list(item("newest", "Newest video", JobState.READY, CutState.READY, "Only the demo", true),
-                item("older", "Older video", JobState.PROCESSING, CutState.BUILDING, "Keep the demo", false));
-        putMapping(UtubotProcessedSection.ID, Observable.just(list));
+        ResultsFeed feed = feed(processedList(item("newest", "Newest video", JobState.READY, CutState.READY, "Only the demo", true),
+                item("older", "Older video", JobState.PROCESSING, CutState.BUILDING, "Keep the demo", false)));
+        putMapping(UtubotResultsSection.ID, Observable.just(feed));
 
-        mPresenter.onSectionFocused(UtubotProcessedSection.ID);
-        awaitTitle("Processed", 2);
+        mPresenter.onSectionFocused(UtubotResultsSection.ID);
+        awaitTitle("Results", 2);
 
-        VideoGroup group = mView.lastTitle("Processed", 2);
+        VideoGroup group = mView.lastTitle("Results", 2);
         assertNotNull(group);
-        assertEquals(UtubotProcessedSection.ID, group.getSection().getId());
+        assertEquals(UtubotResultsSection.ID, group.getSection().getId());
 
         List<Video> videos = group.getVideos();
         assertEquals(Arrays.asList("newest", "older"), videoIds(group));
@@ -122,31 +123,31 @@ public class BrowsePresenterProcessedTest {
 
     @Test
     public void anEmptyAnswerShowsTheSectionsEmptyState() throws Exception {
-        putMapping(UtubotProcessedSection.ID, Observable.just(new ProcessedList()));
+        putMapping(UtubotResultsSection.ID, Observable.just(new ResultsFeed()));
 
-        mPresenter.onSectionFocused(UtubotProcessedSection.ID);
+        mPresenter.onSectionFocused(UtubotResultsSection.ID);
         awaitErrors(1);
 
-        assertEquals("No processed videos yet", mView.lastError.getMessage());
+        assertEquals("No results yet", mView.lastError.getMessage());
         assertFalse(mView.lastProgress);
     }
 
     @Test
     public void aFailedAnswerShowsTheSectionsFailureState() throws Exception {
-        putMapping(UtubotProcessedSection.ID, Observable.error(new RuntimeException("the backend is down")));
+        putMapping(UtubotResultsSection.ID, Observable.error(new RuntimeException("the backend is down")));
 
-        mPresenter.onSectionFocused(UtubotProcessedSection.ID);
+        mPresenter.onSectionFocused(UtubotResultsSection.ID);
         awaitErrors(1);
 
-        assertEquals("Can't load the processed videos: the backend is down", mView.lastError.getMessage());
+        assertEquals("Can't load the results: the backend is down", mView.lastError.getMessage());
         assertFalse(mView.lastProgress);
     }
 
     @Test
     public void aFailedAnswerWithTheViewGoneDoesNotRaiseAnError() throws Exception {
-        putMapping(UtubotProcessedSection.ID, Observable.error(new RuntimeException("the backend is down")));
+        putMapping(UtubotResultsSection.ID, Observable.error(new RuntimeException("the backend is down")));
 
-        mPresenter.onSectionFocused(UtubotProcessedSection.ID);
+        mPresenter.onSectionFocused(UtubotResultsSection.ID);
         setViewGone();
         ShadowLooper.idleMainLooper();
 
@@ -155,11 +156,11 @@ public class BrowsePresenterProcessedTest {
 
     @Test
     public void aChangedConnectionDoesNotReplayTheOldUsersCachedTiles() throws Exception {
-        putMapping(UtubotProcessedSection.ID, Observable.just(list(
-                item("only-a", "A's video", JobState.READY, CutState.READY, "Only the demo", true))));
-        mPresenter.onSectionFocused(UtubotProcessedSection.ID);
-        awaitTitle("Processed", 1);
-        assertNotNull(mCache.groups(sectionOf(UtubotProcessedSection.ID), browseCacheIdentity()));
+        putMapping(UtubotResultsSection.ID, Observable.just(feed(processedList(
+                item("only-a", "A's video", JobState.READY, CutState.READY, "Only the demo", true)))));
+        mPresenter.onSectionFocused(UtubotResultsSection.ID);
+        awaitTitle("Results", 1);
+        assertNotNull(mCache.groups(sectionOf(UtubotResultsSection.ID), browseCacheIdentity()));
 
         int updatesBefore = mView.updateCount();
         UtubotSettings settings = UtubotSettings.instance(mView);
@@ -167,15 +168,15 @@ public class BrowsePresenterProcessedTest {
         settings.setToken("user-b-token");
 
         assertEquals(updatesBefore, mView.updateCount());
-        assertNull(mCache.groups(sectionOf(UtubotProcessedSection.ID), browseCacheIdentity()));
+        assertNull(mCache.groups(sectionOf(UtubotResultsSection.ID), browseCacheIdentity()));
 
-        putMapping(UtubotProcessedSection.ID, Observable.just(list(
-                item("only-b", "B's video", JobState.PROCESSING, CutState.BUILDING, "Keep the demo", false))));
-        mPresenter.onSectionFocused(UtubotProcessedSection.ID);
+        putMapping(UtubotResultsSection.ID, Observable.just(feed(processedList(
+                item("only-b", "B's video", JobState.PROCESSING, CutState.BUILDING, "Keep the demo", false)))));
+        mPresenter.onSectionFocused(UtubotResultsSection.ID);
         awaitVideo("only-b");
 
         for (VideoGroup group : mView.updatesSince(updatesBefore)) {
-            if ("Processed".equals(group.getTitle()) && !group.isEmpty()) {
+            if ("Results".equals(group.getTitle()) && !group.isEmpty()) {
                 assertEquals("only-b", group.getVideos().get(0).videoId);
             }
         }
@@ -186,9 +187,9 @@ public class BrowsePresenterProcessedTest {
         UtubotSettings settings = UtubotSettings.instance(mView);
         settings.setUrl("");
         settings.setToken("");
-        putMapping(UtubotProcessedSection.ID, Observable.error(new RuntimeException("Bad backend address: ")));
+        putMapping(UtubotResultsSection.ID, Observable.error(new RuntimeException("Bad backend address: ")));
 
-        mPresenter.onSectionFocused(UtubotProcessedSection.ID);
+        mPresenter.onSectionFocused(UtubotResultsSection.ID);
         awaitErrors(1);
 
         assertEquals("Set the u·tubot backend address in the settings first", mView.lastError.getMessage());
@@ -205,7 +206,7 @@ public class BrowsePresenterProcessedTest {
         AppPrefs.instance(mView).setSidebarData("");
         SidebarService sidebar = getSidebar();
         sidebar.onProfileChanged();
-        sidebar.enableSection(UtubotProcessedSection.ID, true);
+        sidebar.enableSection(UtubotResultsSection.ID, true);
     }
 
     private SidebarService getSidebar() {
@@ -234,7 +235,7 @@ public class BrowsePresenterProcessedTest {
     }
 
     private void putMapping(int sectionId, Observable<?> observable) throws Exception {
-        Field field = BrowsePresenter.class.getDeclaredField("mProcessedMapping");
+        Field field = BrowsePresenter.class.getDeclaredField("mResultsMapping");
         field.setAccessible(true);
         Map<Integer, Observable<?>> map = (Map<Integer, Observable<?>>) field.get(mPresenter);
         map.put(sectionId, observable);
@@ -296,7 +297,13 @@ public class BrowsePresenterProcessedTest {
         }
     }
 
-    private static ProcessedList list(ProcessedItem... items) {
+    private static ResultsFeed feed(ProcessedList processed) {
+        ResultsFeed feed = new ResultsFeed();
+        feed.processed = processed;
+        return feed;
+    }
+
+    private static ProcessedList processedList(ProcessedItem... items) {
         ProcessedList list = new ProcessedList();
         list.videos = new ArrayList<>(Arrays.asList(items));
         return list;

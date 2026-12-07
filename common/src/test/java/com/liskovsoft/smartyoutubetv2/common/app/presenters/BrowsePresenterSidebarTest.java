@@ -19,10 +19,8 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBrowseCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptionStore;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCutNotices;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotDiskCache;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLaterSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotResultsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsage;
@@ -60,7 +58,7 @@ public class BrowsePresenterSidebarTest {
     private static final long NOW = System.currentTimeMillis();
     private static final List<String> OFF_TITLES = Arrays.asList(
             "Home", "Shorts", "Kids", "Sports", "LIVE", "Gaming", "News", "Music", "Channels", "Subscriptions", "History",
-            "Watch later", "Notifications", "Playlists", "My videos", "Processed", "Inbox", "Later", "Films", "Settings");
+            "Watch later", "Notifications", "Playlists", "My videos", "Results", "Films", "Settings");
 
     private FakeBrowseView mView;
     private BrowsePresenter mPresenter;
@@ -78,8 +76,7 @@ public class BrowsePresenterSidebarTest {
         AppPrefs.instance(mView).setSidebarData("");
         SidebarService sidebar = SidebarService.instance(mView);
         sidebar.onProfileChanged();
-        sidebar.enableSection(UtubotProcessedSection.ID, true);
-        sidebar.enableSection(UtubotLaterSection.ID, true);
+        sidebar.enableSection(UtubotResultsSection.ID, true);
         UtubotSidebarUsageStore.instance(mView).reset();
         MainUIData.instance(mView).setSidebarHideAfterDays(UtubotSidebarUsage.DEFAULT_HIDE_AFTER_DAYS);
         mPresenter = BrowsePresenter.instance(mView);
@@ -106,10 +103,10 @@ public class BrowsePresenterSidebarTest {
     @Test
     public void theOpenSectionStaysSelectedWhileOthersAreHidden() throws Exception {
         useAllSectionsSince(NOW - 30 * DAY);
-        mPresenter.onSectionFocused(UtubotLaterSection.ID);
+        mPresenter.onSectionFocused(UtubotResultsSection.ID);
         mPresenter.updateSections();
 
-        assertEquals(UtubotLaterSection.ID, railEntry(mView.selected));
+        assertEquals(UtubotResultsSection.ID, railEntry(mView.selected));
     }
 
     @Test
@@ -154,7 +151,7 @@ public class BrowsePresenterSidebarTest {
     @Test
     public void leavingTheExpandedRailThroughTheRailPathCollapsesIt() throws Exception {
         useAllSectionsSince(NOW - 30 * DAY);
-        mPresenter.onSectionFocused(UtubotLaterSection.ID);
+        mPresenter.onSectionFocused(UtubotResultsSection.ID);
         mPresenter.updateSections();
         mPresenter.toggleSidebarExpansion();
         assertTrue(mView.rail.contains(UtubotFilmsSection.ID));
@@ -163,7 +160,7 @@ public class BrowsePresenterSidebarTest {
         mPresenter.collapseSidebar();
 
         assertFalse(mView.rail.contains(UtubotFilmsSection.ID));
-        assertTrue(mView.rail.contains(UtubotLaterSection.ID));
+        assertTrue(mView.rail.contains(UtubotResultsSection.ID));
         assertTrue(mView.rail.contains(UtubotSidebarUsage.MORE_ID));
     }
 
@@ -363,7 +360,7 @@ public class BrowsePresenterSidebarTest {
         mClockMs = NOW + 60_000;
 
         assertEquals(before, store.getUsage(UtubotFilmsSection.ID).lastUsedMs);
-        assertEquals(NOW - 30 * DAY, store.getUsage(UtubotLaterSection.ID).lastUsedMs);
+        assertEquals(NOW - 30 * DAY, store.getUsage(UtubotResultsSection.ID).lastUsedMs);
     }
 
     /** The periods offered: 1, 2, 3, 7, 14, 30 and 60 days, and Off; a stored choice of an earlier version stays valid */
@@ -388,7 +385,7 @@ public class BrowsePresenterSidebarTest {
         mPresenter.updateSections();
 
         assertTrue(mView.rail.contains(UtubotFilmsSection.ID));
-        assertTrue(mView.rail.contains(UtubotLaterSection.ID));
+        assertTrue(mView.rail.contains(UtubotResultsSection.ID));
         assertFalse(mView.rail.contains(UtubotSidebarUsage.MORE_ID));
     }
 
@@ -405,7 +402,7 @@ public class BrowsePresenterSidebarTest {
     @Test
     public void moreAndLessUpdateTheRailWithoutReloadingTheOpenSection() throws Exception {
         useAllSectionsSince(NOW - 30 * DAY);
-        mPresenter.onSectionFocused(UtubotLaterSection.ID);
+        mPresenter.onSectionFocused(UtubotResultsSection.ID);
         mPresenter.updateSections();
         mView.clearCalls = 0;
         mView.selectCalls = 0;
@@ -417,7 +414,7 @@ public class BrowsePresenterSidebarTest {
         mPresenter.collapseSidebar();
         assertEquals(0, mView.clearCalls);
         assertEquals(0, mView.selectCalls);
-        assertTrue(mView.rail.contains(UtubotLaterSection.ID));
+        assertTrue(mView.rail.contains(UtubotResultsSection.ID));
     }
 
     private void setPresenterView(BrowseView view) throws Exception {
