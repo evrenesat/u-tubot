@@ -1,0 +1,397 @@
+{
+ "about": "Subtitle case vectors read by ai-backend/tests/test_subtitle_case.py and UtubotSubtitleCaseTest.java: one cue in (lang, text), the sentence-case text out. A track is converted as a whole when it is all caps (see the track vectors).",
+ "vectors": [
+  {
+   "name": "en plain sentence",
+   "lang": "en",
+   "in": "HELLO THERE, HOW ARE YOU?",
+   "out": "Hello there, how are you?"
+  },
+  {
+   "name": "en pronoun I",
+   "lang": "en",
+   "in": "I THINK I KNOW WHERE I AM",
+   "out": "I think I know where I am"
+  },
+  {
+   "name": "en I'm I'll I've I'd",
+   "lang": "en",
+   "in": "I'M SURE I'LL GO. I'VE SEEN IT. I'D SAY NO.",
+   "out": "I'm sure I'll go. I've seen it. I'd say no."
+  },
+  {
+   "name": "en sentence start after period",
+   "lang": "en",
+   "in": "STOP. GO NOW. WAIT!",
+   "out": "Stop. Go now. Wait!"
+  },
+  {
+   "name": "en ellipsis continues sentence",
+   "lang": "en",
+   "in": "WELL... I DON'T KNOW...",
+   "out": "Well... I don't know..."
+  },
+  {
+   "name": "en question and exclamation",
+   "lang": "en",
+   "in": "WHO IS THAT? RUN!",
+   "out": "Who is that? Run!"
+  },
+  {
+   "name": "en dash line start",
+   "lang": "en",
+   "in": "- WHERE ARE YOU?\n- HERE, IN THE KITCHEN.",
+   "out": "- Where are you?\n- Here, in the kitchen."
+  },
+  {
+   "name": "en double quotes start a sentence",
+   "lang": "en",
+   "in": "\"GET OUT OF HERE,\" HE SAID.",
+   "out": "\"Get out of here,\" he said."
+  },
+  {
+   "name": "en curly quotes",
+   "lang": "en",
+   "in": "“NOT NOW”, SHE SAID.",
+   "out": "“Not now”, she said."
+  },
+  {
+   "name": "en sound tag kept",
+   "lang": "en",
+   "in": "[MUSIC PLAYING] WE SHOULD LEAVE",
+   "out": "[MUSIC PLAYING] We should leave"
+  },
+  {
+   "name": "en sound tag alone kept",
+   "lang": "en",
+   "in": "[SIGHS]",
+   "out": "[SIGHS]"
+  },
+  {
+   "name": "en interjection line kept",
+   "lang": "en",
+   "in": "AH! OH! HEY!",
+   "out": "AH! OH! HEY!"
+  },
+  {
+   "name": "en proper name learned from title",
+   "lang": "en",
+   "in": "SARAH IS LATE",
+   "out": "Sarah is late",
+   "names": {
+    "sarah": "Sarah"
+   }
+  },
+  {
+   "name": "en built-in day month country",
+   "lang": "en",
+   "in": "ON MONDAY IN JANUARY WE FLEW TO FRANCE.",
+   "out": "On Monday in January we flew to France."
+  },
+  {
+   "name": "en built-in acronyms",
+   "lang": "en",
+   "in": "THE FBI AND THE CIA, NASA TOO, TV AND DVD.",
+   "out": "The FBI and the CIA, NASA too, TV and DVD."
+  },
+  {
+   "name": "en built-in titles",
+   "lang": "en",
+   "in": "MR SMITH, MRS JONES, DR LEE.",
+   "out": "Mr smith, Mrs jones, Dr lee."
+  },
+  {
+   "name": "en acronym with periods kept",
+   "lang": "en",
+   "in": "THE U.S. ARMY IS HERE.",
+   "out": "The U.S. army is here."
+  },
+  {
+   "name": "en ok stays",
+   "lang": "en",
+   "in": "OK, LET'S GO.",
+   "out": "OK, let's go."
+  },
+  {
+   "name": "en apostrophe words lower",
+   "lang": "en",
+   "in": "DON'T WORRY, IT'S FINE.",
+   "out": "Don't worry, it's fine."
+  },
+  {
+   "name": "en newline restarts sentence",
+   "lang": "en",
+   "in": "WHAT IS THIS\nIT IS A BOX",
+   "out": "What is this\nIt is a box"
+  },
+  {
+   "name": "en mixed word kept",
+   "lang": "en",
+   "in": "THE iPHONE IS HERE",
+   "out": "The iPHONE is here"
+  },
+  {
+   "name": "en number kept",
+   "lang": "en",
+   "in": "IT COST 500 DOLLARS, NOT 5.",
+   "out": "It cost 500 dollars, not 5."
+  },
+  {
+   "name": "en comma keeps start",
+   "lang": "en",
+   "in": "WELL, THEN, WHAT NOW?",
+   "out": "Well, then, what now?"
+  },
+  {
+   "name": "en ellipsis before name",
+   "lang": "en",
+   "in": "NO... ROBERT, NOT NOW.",
+   "out": "No... Robert, not now.",
+   "names": {
+    "robert": "Robert"
+   }
+  },
+  {
+   "name": "en london built in",
+   "lang": "en",
+   "in": "WE LEFT LONDON AT NIGHT.",
+   "out": "We left London at night."
+  },
+  {
+   "name": "en english name from title",
+   "lang": "en",
+   "in": "BILL SAYS HI",
+   "out": "Bill says hi",
+   "names": {
+    "bill": "Bill"
+   }
+  },
+  {
+   "name": "en one word sentence",
+   "lang": "en",
+   "in": "ABSOLUTELY!",
+   "out": "Absolutely!"
+  },
+  {
+   "name": "tr dotted I lower to i",
+   "lang": "tr",
+   "in": "İYİ GÜNLER",
+   "out": "İyi günler"
+  },
+  {
+   "name": "tr dotless I lower to i-without-dot",
+   "lang": "tr",
+   "in": "BİR GÜN BİR YERDE",
+   "out": "Bir gün bir yerde"
+  },
+  {
+   "name": "tr istanbul built in",
+   "lang": "tr",
+   "in": "ISTANBUL SAHILI",
+   "out": "İstanbul sahılı"
+  },
+  {
+   "name": "tr sentence start i with dot",
+   "lang": "tr",
+   "in": "İŞTE BU",
+   "out": "İşte bu"
+  },
+  {
+   "name": "tr sentence case after period",
+   "lang": "tr",
+   "in": "GEL. BEN BURADAYIM.",
+   "out": "Gel. Ben buradayım."
+  },
+  {
+   "name": "tr root cue with turkish I",
+   "lang": "tr",
+   "in": "KAPI KIRIK",
+   "out": "Kapı kırık"
+  },
+  {
+   "name": "tr sound tag kept",
+   "lang": "tr",
+   "in": "[MÜZİK] ÇOK GÜZEL",
+   "out": "[MÜZİK] Çok güzel"
+  },
+  {
+   "name": "nl IJ digraph",
+   "lang": "nl",
+   "in": "IJSBEREN ZIJN MOOI, HOOR",
+   "out": "IJsberen zijn mooi, hoor"
+  },
+  {
+   "name": "nl sentence start",
+   "lang": "nl",
+   "in": "DAT IS HET. WAAR GAAT HET NAARTOE?",
+   "out": "Dat is het. Waar gaat het naartoe?"
+  },
+  {
+   "name": "nl proper name learned",
+   "lang": "nl",
+   "in": "JAN KOMT MORGEN",
+   "out": "Jan komt morgen",
+   "names": {
+    "jan": "Jan"
+   }
+  },
+  {
+   "name": "nl dutch no pronoun I rule",
+   "lang": "nl",
+   "in": "IK BEN HIER, IK WEET HET",
+   "out": "Ik ben hier, ik weet het"
+  },
+  {
+   "name": "nl ellipsis",
+   "lang": "nl",
+   "in": "NEE... IK WEET HET NIET...",
+   "out": "Nee... Ik weet het niet..."
+  },
+  {
+   "name": "nl built-in amsterdam",
+   "lang": "nl",
+   "in": "WE GAAN NAAR AMSTERDAM.",
+   "out": "We gaan naar Amsterdam."
+  },
+  {
+   "name": "nl quoted start",
+   "lang": "nl",
+   "in": "\"WAT DOE JE?\" VROEG HIJ.",
+   "out": "\"Wat doe je?\" Vroeg hij."
+  },
+  {
+   "name": "nl no caps word keeps case",
+   "lang": "nl",
+   "in": "LET OP WAT ik ZEG",
+   "out": "Let op wat ik zeg"
+  },
+  {
+   "name": "en short interjection stays",
+   "lang": "en",
+   "in": "OK",
+   "out": "OK"
+  },
+  {
+   "name": "en too few letters stays",
+   "lang": "en",
+   "in": "HELLO",
+   "out": "HELLO"
+  },
+  {
+   "name": "en mixed case untouched",
+   "lang": "en",
+   "in": "Hello There, Sir",
+   "out": "Hello There, Sir"
+  }
+ ],
+ "tracks": [
+  {
+   "name": "mixed-case track untouched",
+   "lang": "en",
+   "in": [
+    "Hello there.",
+    "How are you?",
+    "I AM FINE"
+   ],
+   "out": [
+    "Hello there.",
+    "How are you?",
+    "I AM FINE"
+   ]
+  },
+  {
+   "name": "all-caps track converted",
+   "lang": "en",
+   "in": [
+    "HELLO THERE.",
+    "HOW ARE YOU?",
+    "SARAH IS HERE."
+   ],
+   "out": [
+    "Hello there.",
+    "How are you?",
+    "Sarah is here."
+   ]
+  },
+  {
+   "name": "majority wins over one mixed cue",
+   "lang": "en",
+   "in": [
+    "HELLO THERE.",
+    "HOW ARE YOU?",
+    "Fine."
+   ],
+   "out": [
+    "Hello there.",
+    "How are you?",
+    "Fine."
+   ]
+  },
+  {
+   "name": "short cues do not count for the verdict",
+   "lang": "en",
+   "in": [
+    "OK.",
+    "NO.",
+    "Yes."
+   ],
+   "out": [
+    "OK.",
+    "NO.",
+    "Yes."
+   ]
+  }
+ ],
+ "detection": [
+  {
+   "name": "five letters are never caps",
+   "text": "HELLO",
+   "caps": false
+  },
+  {
+   "name": "six letters all caps",
+   "text": "HELLOW",
+   "caps": true
+  },
+  {
+   "name": "exactly eighty percent caps",
+   "text": "ABCDEFGHIJkl",
+   "caps": true
+  },
+  {
+   "name": "under eighty percent is not caps",
+   "text": "ABCDEFGHIjklm",
+   "caps": false
+  },
+  {
+   "name": "mixed case is not caps",
+   "text": "Hello There",
+   "caps": false
+  },
+  {
+   "name": "five letters are never caps",
+   "text": "HELLO",
+   "caps": false
+  },
+  {
+   "name": "six letters all caps",
+   "text": "HELLOW",
+   "caps": true
+  },
+  {
+   "name": "exactly eighty percent caps",
+   "text": "ABCDEFGHIJkl",
+   "caps": true
+  },
+  {
+   "name": "under eighty percent is not caps",
+   "text": "ABCDEFGHIjklm",
+   "caps": false
+  },
+  {
+   "name": "mixed case is not caps",
+   "text": "Hello There",
+   "caps": false
+  }
+ ]
+}
