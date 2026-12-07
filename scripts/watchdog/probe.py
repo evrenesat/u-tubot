@@ -112,13 +112,15 @@ def forge_facts():
     repo = forgejo_get(f"/repos/{REPO}")
     if repo is not None and not repo.get("mirror"):
         # releases and their APKs stay on GitHub after the flip (EVR-91: not imported, 11 GB); the gate and tv-install read them there
-        releases = [{"tag_name": r["tag_name"], "published_at": r["published_at"]}
+        releases = [{"tag_name": r["tag_name"], "target_commitish": r.get("target_commitish"),
+                     "published_at": r["published_at"]}
                     for r in gh_json(["api", f"repos/{REPO}/releases?per_page={RELEASES_SHOWN}"])]
         prs = forgejo_get(f"/repos/{REPO}/pulls?state=open&limit={OPEN_PRS_SHOWN}") or []
         tasks = (forgejo_get(f"/repos/{REPO}/actions/tasks?limit={CI_RUNS_SHOWN}") or {}).get("workflow_runs", [])
         return {
             "source": "forgejo",
-            "releases": [{"tag": r["tag_name"], "published_at": r.get("published_at") or r.get("created_at")} for r in releases],
+            "releases": [{"tag": r["tag_name"], "commit": r.get("target_commitish"),
+                           "published_at": r.get("published_at") or r.get("created_at")} for r in releases],
             "open_prs": [{"number": p["number"], "title": p["title"], "draft": p["title"].startswith("WIP:"),
                           "updated_at": p["updated_at"]} for p in prs],
             "main_ci": [{"name": t.get("name"), "status": t.get("status"), "branch": t.get("head_branch"),
@@ -131,7 +133,8 @@ def forge_facts():
                     "--json", "workflowName,status,conclusion,createdAt,headSha"])
     return {
         "source": "github-readonly-fallback (u-tubot is not on Forgejo yet: EVR-7)",
-        "releases": [{"tag": r["tag_name"], "published_at": r["published_at"]} for r in releases],
+        "releases": [{"tag": r["tag_name"], "commit": r.get("target_commitish"),
+                      "published_at": r["published_at"]} for r in releases],
         "open_prs": [{"number": p["number"], "title": p["title"], "draft": p["isDraft"],
                       "updated_at": p["updatedAt"]} for p in prs],
         "main_ci": [{"name": r["workflowName"], "status": r["status"], "conclusion": r["conclusion"],
