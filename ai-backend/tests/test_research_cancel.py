@@ -1,0 +1,130 @@
+"""Phone research: cancelling a running answer. `POST /v1/me/research/{id}/cancel` marks the task cancelled, stops its
+pipeline and model calls, stops its speech, is idempotent, and answers only for the owner's task. No network: the
+model and the speech are fakes (see `tests/test_research.py`)."""
+
+from __future__ import annotations
+
+import asyncio
+
+from tests.conftest import OTHER_TOKEN, anon_client
+from tests.test_research import ask, finished, with_tv, world  # noqa: F401
+from utubot.research import CANCELLED, DONE, QUEUED, WORKING
+
+
+async def _held_forever(*_args, **_kwargs):
+    await asyncio.Event().wait()
+
+
+def _status(env, task_id):
+    return env.svc.db.one(
+        "SELECT status, answer, speech_state FROM research_tasks WHERE id=?", [task_id]
+    )
+
+
+async def test_cancelling_a_running_task_stops_it_and_stores_no_answer(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env)
+    monkeypatch.setattr(env.svc.research, "_pipeline", _held_forever)
+    task_id = int((await ask(env, "quick: q"))["id"])
+    for _ in range(100):
+        if _status(env, task_id)["status"] == WORKING:
+            break
+        await asyncio.sleep(0.01)
+    res = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == CANCELLED
+    row = _status(env, task_id)
+    assert row["status"] == CANCELLED and row["answer"] is None
+    await asyncio.sleep(0.05)
+    assert _status(env, task_id)["status"] == CANCELLED
+    view = (await env.client.get(f"/v1/me/research/{task_id}", params={"wait_ms": 0})).json()
+    assert view["status"] == CANCELLED
+
+
+async def test_cancelling_a_queued_task_means_it_never_runs(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env)
+    env.svc.research._queue = None
+    task_id = int((await ask(env, "quick: q"))["id"])
+    assert _status(env, task_id)["status"] == QUEUED
+    res = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    assert res.status_code == 200 and res.json()["status"] == CANCELLED
+    await env.svc.research.run_one(task_id)
+    assert _status(env, task_id)["status"] == CANCELLED
+
+
+async def test_cancel_is_idempotent_and_keeps_a_finished_answer(env, world):  # noqa: F811
+    await with_tv(env)
+    task_id = int((await ask(env, "quick: q"))["id"])
+    done = await finished(env, task_id)
+    assert done["status"] == DONE
+    first = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    second = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    assert first.status_code == 200 and second.status_code == 200
+    assert first.json()["status"] == DONE and second.json()["status"] == DONE
+    assert _status(env, task_id)["status"] == DONE
+
+
+async def test_cancel_twice_while_running_is_a_no_op_the_second_time(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env)
+    monkeypatch.setattr(env.svc.research, "_pipeline", _held_forever)
+    task_id = int((await ask(env, "quick: q"))["id"])
+    await asyncio.sleep(0.02)
+    one = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    two = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    assert one.json()["status"] == CANCELLED and two.json()["status"] == CANCELLED
+    assert _status(env, task_id)["status"] == CANCELLED
+
+
+async def test_cancel_stops_the_speech_of_the_answer(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env)
+    gate = asyncio.Event()
+
+    async def slow_synthesize(self, spoken, voice):
+        await gate.wait()
+        return b"mp3"
+
+    monkeypatch.setattr(type(env.svc.research), "_synthesize", slow_synthesize)
+    task_id = int((await ask(env, "quick: q"))["id"])
+    await finished(env, task_id)
+    for _ in range(100):
+        if _status(env, task_id)["speech_state"] == "pending":
+            break
+        await asyncio.sleep(0.01)
+    res = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    assert res.status_code == 200
+    assert _status(env, task_id)["speech_state"] == "none"
+    assert env.svc.research._speaking == {}
+    assert (await env.client.get(f"/v1/me/research/{task_id}/speech")).status_code == 404
+
+
+async def test_only_the_owner_can_cancel_and_another_user_gets_404(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env)
+    monkeypatch.setattr(env.svc.research, "_pipeline", _held_forever)
+    task_id = int((await ask(env, "quick: q"))["id"])
+    await asyncio.sleep(0.02)
+    other = anon_client(env)
+    other.headers["Authorization"] = f"Bearer {OTHER_TOKEN}"
+    assert (await other.post(f"/v1/me/research/{task_id}/cancel")).status_code == 404
+    assert _status(env, task_id)["status"] in (QUEUED, WORKING)
+    assert (await anon_client(env).post(f"/v1/me/research/{task_id}/cancel")).status_code == 401
+    assert (await env.client.post("/v1/me/research/999999/cancel")).status_code == 404
+    res = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    assert res.status_code == 200
+
+
+async def test_a_cancelled_task_is_not_answered_from_the_cache_or_listed_as_done(
+    env,
+    world,  # noqa: F811
+    monkeypatch,
+):
+    await with_tv(env)
+    monkeypatch.setattr(env.svc.research, "_pipeline", _held_forever)
+    task_id = int((await ask(env, "quick: q"))["id"])
+    await asyncio.sleep(0.02)
+    await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    history = (await env.client.get("/v1/me/research")).json()["items"]
+    assert [x["status"] for x in history if x["id"] == str(task_id)] == [CANCELLED]
+    monkeypatch.undo()
+    monkeypatch.setattr(env.svc.research.llm, "chat", world.chat)
+    again = await ask(env, "quick: q")
+    assert again["id"] != str(task_id)
+    assert (await finished(env, again["id"]))["status"] == DONE

@@ -61,6 +61,7 @@ log = logging.getLogger("utubot.research")
 QUICK, ACCURATE, AUTO = "quick", "accurate", "auto"
 MODES = (AUTO, QUICK, ACCURATE)
 QUEUED, WORKING, DONE, FAILED = "queued", "working", "done", "failed"
+CANCELLED = "cancelled"
 STEP_CONTEXT, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
     "context",
     "vision",
@@ -114,6 +115,7 @@ IMAGE_MAGIC = (
 )
 MAX_ACTIVE_ERROR = "too many research questions are running; wait for one to finish"
 FAILED_TEXT = "the research could not be completed"
+CANCELLED_TEXT = "the research was cancelled"
 TOO_LONG_TEXT = "the research took too long"
 MODEL_DOWN_TEXT = "the answer model did not respond"
 FALLBACK_KEY = "fallback"
@@ -1230,6 +1232,8 @@ class ResearchService:
         self._tasks: list[asyncio.Task] = []
         self._speech_jobs: set[asyncio.Task] = set()
         self._tts_gate = asyncio.Semaphore(1)
+        self._running: dict[int, asyncio.Task] = {}
+        self._speaking: dict[int, asyncio.Task] = {}
         self._queue: asyncio.Queue[int] | None = None
         self._changed = asyncio.Event()
 
@@ -1380,8 +1384,32 @@ class ResearchService:
     def _set(self, task_id: int, status: str, **fields: Any) -> None:
         cols = {"status": status, "updated_at": self.clock(), **fields}
         assign = ", ".join(f"{k}=?" for k in cols)
-        self.db.execute(f"UPDATE research_tasks SET {assign} WHERE id=?", [*cols.values(), task_id])
+        guard = "" if status == CANCELLED else " AND status<>?"
+        params = [*cols.values(), task_id] + ([] if status == CANCELLED else [CANCELLED])
+        self.db.execute(f"UPDATE research_tasks SET {assign} WHERE id=?{guard}", params)
         self._notify()
+
+    def cancel(self, user: str, task_id: int) -> dict[str, Any] | None:
+        """Stops a queued or running task: its pipeline and model calls stop, and nothing of it is stored as an answer.
+        A finished task is returned as it is. None when the task is not this user's."""
+        row = self.one(user, task_id)
+        if row is None:
+            return None
+        if row["status"] in (QUEUED, WORKING):
+            self._set(task_id, CANCELLED, error=CANCELLED_TEXT, finished_at=self.clock())
+            running = self._running.get(task_id)
+            if running is not None:
+                running.cancel()
+            row = self.one(user, task_id)
+        speaking = self._speaking.pop(task_id, None)
+        if speaking is not None:
+            speaking.cancel()
+            self.db.execute(
+                "UPDATE research_tasks SET speech_state=?, speech_reason=NULL WHERE id=? AND speech_state=?",
+                [SPEECH_NONE, task_id, SPEECH_PENDING],
+            )
+            row = self.one(user, task_id)
+        return self.view(row)
 
     def step(self, task_id: int, kind: str, text: str) -> None:
         self.db.execute(
@@ -1404,8 +1432,8 @@ class ResearchService:
         old = [
             int(r["id"])
             for r in self.db.all(
-                "SELECT id FROM research_tasks WHERE updated_at<? AND status IN (?,?)",
-                [cutoff, DONE, FAILED],
+                "SELECT id FROM research_tasks WHERE updated_at<? AND status IN (?,?,?)",
+                [cutoff, DONE, FAILED, CANCELLED],
             )
         ]
         for task_id in old:
@@ -1513,21 +1541,30 @@ class ResearchService:
             self._set(task_id, FAILED, error=FAILED_TEXT, finished_at=self.clock())
             return
         tokens = self._bind(user)
+        pipe = asyncio.create_task(self._pipeline(user, task_id, row))
+        self._running[task_id] = pipe
         try:
-            answer = await asyncio.wait_for(
-                self._pipeline(user, task_id, row), timeout=self.cfg.research.timeout_s
-            )
+            await asyncio.wait({pipe}, timeout=self.cfg.research.timeout_s)
+            if not pipe.done():
+                pipe.cancel()
+                await asyncio.gather(pipe, return_exceptions=True)
+                self._set(task_id, FAILED, error=TOO_LONG_TEXT, finished_at=self.clock())
+                return
+            if pipe.cancelled():
+                return
+            answer = pipe.result()
+            if self.one(row["user"], task_id)["status"] == CANCELLED:
+                return
         except asyncio.CancelledError:
+            pipe.cancel()
             raise
-        except TimeoutError:
-            self._set(task_id, FAILED, error=TOO_LONG_TEXT, finished_at=self.clock())
-            return
         except Exception as exc:
             log.warning("a research task failed: %s", type(exc).__name__)
             public = str(exc) if isinstance(exc, ResearchFailed) else FAILED_TEXT
             self._set(task_id, FAILED, error=public, finished_at=self.clock())
             return
         finally:
+            self._running.pop(task_id, None)
             unbind_call(tokens)
         self._set(
             task_id,
@@ -1624,7 +1661,13 @@ class ResearchService:
         self._set(task_id, DONE, speech_state=SPEECH_PENDING, speech_reason=None)
         job = asyncio.create_task(self._speak(task_id, spoken[: rc.tts_max_chars], lang, voice))
         self._speech_jobs.add(job)
+        self._speaking[task_id] = job
         job.add_done_callback(self._speech_jobs.discard)
+        job.add_done_callback(
+            lambda done, tid=task_id: (
+                self._speaking.pop(tid, None) if self._speaking.get(tid) is done else None
+            )
+        )
 
     async def _speak(self, task_id: int, spoken: str, lang: str, voice: str) -> None:
         rc = self.cfg.research
@@ -2346,7 +2389,12 @@ class ResearchService:
                 [task_id, after],
             )
             remaining = deadline - time.monotonic()
-            if fresh or row["status"] in (DONE, FAILED) or remaining <= 0 or await disconnected():
+            if (
+                fresh
+                or row["status"] in (DONE, FAILED, CANCELLED)
+                or remaining <= 0
+                or await disconnected()
+            ):
                 return self.view(row, after)
             try:
                 await asyncio.wait_for(event.wait(), timeout=remaining)

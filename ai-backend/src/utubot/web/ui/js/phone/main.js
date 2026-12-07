@@ -11,7 +11,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SEND_AFTER_DEFAULT_S, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, createGrace, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isCancelWord, isFinished, isHeld, micAction, sendAfterOf, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -19,6 +19,7 @@ const RETRY_MS = 3_000;
 const FRAME_STEP_S = 5;
 const HISTORY_LIMIT = 20;
 const HOLD_POLL_MS = 300;
+const GRACE_TICK_MS = 500;
 
 const strip = document.getElementById("strip");
 const stage = document.getElementById("stage");
@@ -49,6 +50,7 @@ const app = {
   features: {},
   held: [],
   spoken: null,
+  sendAfter: SEND_AFTER_DEFAULT_S,
 };
 
 const SPEECH_POLL_MS = 1_000;
@@ -63,6 +65,9 @@ let duck = 1;
 const along = createWatchAlong({ spoken: recordSpoken, voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, toast: (message) => toast(message), notice: (message) => showNotice(message), back: () => home(), changed: () => renderStrip() });
 const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const grace = createGrace({ send: (item) => sendGraced(item) });
+let graceSlot = null;
+let graceTick = null;
 
 // ---- session -------------------------------------------------------------------------------------
 
@@ -201,7 +206,62 @@ function dismissHeldCard(card) {
   renderStage();
 }
 
-async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null, force = false, defaultQuestion = false } = {}) {
+// A spoken or typed question waits the "Send after" time with a Cancel; a new one replaces it. Nothing is sent while it waits.
+function queueAsk(text, mode, fromVoice, parentId, meta, opts = {}) {
+  const value = String(text || "").trim();
+  const waits = (fromVoice || opts.fromField) && !opts.defaultQuestion && !opts.force && !opts.snapshotOf && !parentId && sendAfterOf(app.sendAfter) > 0;
+  if (fromVoice && isCancelWord(value)) {
+    cancelAnswer();
+    return;
+  }
+  grace.cancel();
+  renderGrace();
+  if (!waits || turnCheck(value, { fromVoice, spoken: app.spoken, now: Date.now() }).action !== "send") {
+    ask(value, mode, fromVoice, parentId, meta, opts);
+    return;
+  }
+  const presetOnset = onsets.take({ fromVoice, meta }) || opts.typedOnset || {};
+  grace.begin({ text: value, mode, fromVoice, meta, opts: { ...opts, presetOnset } }, sendAfterOf(app.sendAfter));
+  renderGrace();
+}
+
+function sendGraced(item) {
+  renderGrace();
+  ask(item.text, item.mode, item.fromVoice, null, item.meta, item.opts);
+}
+
+function renderGrace() {
+  if (!graceSlot) return;
+  const item = grace.current();
+  if (!item) {
+    mount(graceSlot);
+    clearInterval(graceTick);
+    graceTick = null;
+    return;
+  }
+  mount(graceSlot, h("div", { class: "grace-bar rise", role: "status" }, h("span", { class: "grace-text", text: heardNotice(item.text) }), h("span", { class: "muted small", text: "Sending in " + grace.left() + " s" }), h("button", { class: "linklike", type: "button", onclick: cancelAnswer }, "Cancel")));
+  if (graceTick === null) graceTick = setInterval(renderGrace, GRACE_TICK_MS);
+}
+
+// Stops what the viewer has asked for: a question still waiting, else the running answer, its voice and its request on the server.
+function cancelAnswer() {
+  if (grace.cancel()) {
+    renderGrace();
+    return;
+  }
+  const cur = app.current;
+  if (!cur || isFinished(cur.status)) return;
+  app.token += 1;
+  silenceAll();
+  app.current = null;
+  if (cur.id) api("/v1/me/research/" + encodeURIComponent(cur.id) + "/cancel", { method: "POST" }).catch(() => {});
+  if (app.route.view === "doc") home();
+  else renderStage();
+  renderGrace();
+  showNotice("Cancelled");
+}
+
+async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null, force = false, defaultQuestion = false, presetOnset = null } = {}) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
   const check = turnCheck(text, { fromVoice, defaultQuestion, force, spoken: app.spoken, now: Date.now() });
@@ -212,8 +272,8 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     else holdQuestion(text, check.reason);
     return;
   }
-  if (fromVoice) showNotice(heardNotice(text));
-  const onset = snapshotOf ? {} : fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {};
+  if (fromVoice && !presetOnset) showNotice(heardNotice(text));
+  const onset = snapshotOf ? {} : presetOnset || (fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {});
   if (app.route.view === "watch" && along.active()) {
     along.ask(text, onset);
     return;
@@ -272,7 +332,7 @@ async function watch(id, speakWhenDone, openWhenDone = false, startAfter = 0) {
     }
     Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, about: view.about, created_at: view.created_at, speech: view.speech, speech_reason: view.speech_reason, session_id: view.session_id, parent_id: view.parent_id });
     renderStage();
-    if (view.status === "done" || view.status === "failed") {
+    if (isFinished(view.status)) {
       if (view.status === "done" && speakWhenDone && view.answer) {
         speakAnswer(id, view.answer.spoken, view.speech, view.speech_reason);
       }
@@ -632,6 +692,7 @@ function renderAnswer(cur) {
     heldSection(),
     failed ? h("div", { class: "fail rise" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")) : null,
     !done && !failed ? renderSteps(cur) : null,
+    !done && !failed ? h("button", { class: "btn cancel-run", type: "button", onclick: cancelAnswer }, icon("back"), "Cancel") : null,
     done ? h("div", { class: "blocks" }, renderBlocks(cur.answer && cur.answer.blocks, ctx)) : null,
   );
 }
@@ -850,7 +911,7 @@ function submit(text, fromVoice = false, fromField = false, defaultQuestion = fa
     input.value = "";
     autosize();
   }
-  ask(value, modeToSend(app.toggle, value), fromVoice, null, null, { typedOnset, defaultQuestion });
+  queueAsk(value, modeToSend(app.toggle, value), fromVoice, null, null, { typedOnset, defaultQuestion, fromField });
 }
 
 function autosize() {
@@ -959,6 +1020,7 @@ function buildAskbar() {
       submit(input.value, false, true);
     }
   });
+  graceSlot = h("div", { class: "grace" });
   chipRow = h("div", { class: "chips-row", role: "group", "aria-label": "Suggestions" });
   modeButtons = [
     [QUICK, h("button", { type: "button", class: "seg", onclick: () => setToggle(QUICK) }, "Quick")],
@@ -972,7 +1034,7 @@ function buildAskbar() {
     watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText, wakeStop });
   }
   const send = h("button", { type: "button", class: "send", "aria-label": "Send", onclick: () => submit(input.value, false, true) }, icon("chevron"));
-  mount(askbar, chipRow, h("div", { class: "row" }, toggle), askControls ? askControls.row : null, h("div", { class: "compose" }, input, askControls ? askControls.mic : null, send));
+  mount(askbar, graceSlot, chipRow, h("div", { class: "row" }, toggle), askControls ? askControls.row : null, h("div", { class: "compose" }, input, askControls ? askControls.mic : null, send));
   setToggle(ACCURATE);
   renderChips();
   refreshVoice();
@@ -986,7 +1048,7 @@ async function start() {
   buildAskbar();
   renderStrip();
   renderStage();
-  const bridge = install({ ask: (text, mode, meta) => ask(text, mode, true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: (level) => { app.spokenDetail = level; } });
+  const bridge = install({ ask: (text, mode, meta) => queueAsk(text, mode, true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: (level) => { app.spokenDetail = level; }, sendAfter: (seconds) => { app.sendAfter = sendAfterOf(seconds); }, cancel: cancelAnswer });
   if (hasVoice()) setVoice(currentVoiceState());
   let signedIn = false;
   try {

@@ -128,6 +128,7 @@ const heldTexts = () => allIn(stage()).filter((n) => n.tagName === "P" && n.clas
 await import("../../src/utubot/web/ui/js/phone/main.js");
 await flush();
 const phone = globalThis.window.utubotPhone;
+phone.setSendAfter(0);
 
 function hashTo(hash) {
   globalThis.location.hash = hash;
