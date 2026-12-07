@@ -576,6 +576,13 @@ max_tokens = 2000
 # history_page_max = 200
 # commands_per_min = 120         # filed records per user
 # prune_interval_s = 86400       # how often the retention job drops each user's expired command rows
+# command_ttl_s = 10             # a voice command for a TV expires this long after it was made (never replayed)
+# command_poll_max_ms = 25000    # a TV's long poll of GET /v1/device/commands is held at most this long
+# command_ack_wait_s = 3         # the phone's POST /v1/me/command waits this long for the TV's ack
+# command_keep_s = 600           # a command's record is kept this long to accept its ack
+# command_arg_chars = 200        # a text argument of a command (a search query) is at most this long
+# command_reason_chars = 200     # the reason a TV sends with an ack is cut to this
+# remote_commands_per_min = 20   # POST /v1/me/command per user
 
 # Web settings (ai/WEB_SETTINGS_PLAN.md): the Settings page, the schema route and the TV's settings sync.
 # Off: the routes answer 404 and clients see nothing new.

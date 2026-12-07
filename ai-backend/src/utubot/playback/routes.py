@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 from ..config import Config, PlaybackConfig, UserConfig
 from ..cuts import build_units, parse_chapters, transcript_hash
+from ..device_commands import DeviceCommandError
 from ..llm import BACKGROUND
 from ..screens import onset_ago_ms, onset_source
 from ..transcribe import TranscribeRefused
@@ -53,12 +54,10 @@ MAX_POSITION_S = 1e7
 REASON_NO_VIDEO = "no_video"
 REASON_TIMEOUT = "timeout"
 CODE_BUSY = "busy"
-CODE_NO_PUSH = "no_push_channel"
+CODE_NOT_CONNECTED = "not_connected"
+NOT_CONNECTED_TEXT = "The TV is not connected, so nothing was skipped."
 NO_VIDEO_TEXT = "No video is playing on your TV, so I did not skip."
 GAVE_UP_TEXT = "I ran out of time, so nothing was skipped."
-NO_PUSH_TEXT = (
-    "No push channel to the TV exists yet, so only the dry run works. Nothing was skipped."
-)
 BUSY_TEXT = "A skip is already being worked out for you. Try again in a moment."
 BOUNDARY_VERSION = "1"
 ALL_CANDIDATES = 100_000
@@ -330,16 +329,21 @@ def install_playback_routes(app: FastAPI, d: Any) -> None:
         def elapsed() -> int:
             return round((time.monotonic() - started) * 1000)
 
+        target = None
         if ask.mode == MODE_EXECUTE:
-            file_history(
-                user.name,
-                device,
-                ask.text,
-                {**args, "reason": CODE_NO_PUSH},
-                OUTCOME_REFUSED,
-                elapsed(),
-            )
-            return JSONResponse({"error": NO_PUSH_TEXT, "code": CODE_NO_PUSH}, status_code=409)
+            target = svc.remote.target_of(user.name, ask.device)
+            if target is None:
+                file_history(
+                    user.name,
+                    device,
+                    ask.text,
+                    {**args, "reason": CODE_NOT_CONNECTED},
+                    OUTCOME_REFUSED,
+                    elapsed(),
+                )
+                return JSONResponse(
+                    {"error": NOT_CONNECTED_TEXT, "code": CODE_NOT_CONNECTED}, status_code=409
+                )
         if user.name in limits.busy:
             file_history(
                 user.name,
@@ -359,9 +363,22 @@ def install_playback_routes(app: FastAPI, d: Any) -> None:
                 res = await resolve_for(ask, user, video, position, duration)
         finally:
             limits.busy.discard(user.name)
+        executed = None
+        if target is not None and res.actions:
+            first = res.actions[0]
+            try:
+                executed = svc.remote.enqueue(
+                    user.name, target, first["tool"], first.get("args") or {}
+                )
+            except DeviceCommandError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            await svc.remote.wait_ack(executed)
         ms = elapsed()
         args = {**args, "reason": res.reason_code, "video_id": video or ""}
-        file_history(user.name, device, ask.text, args, outcome_of(res), ms)
+        if executed is not None:
+            svc.remote.file_history(user.name, device, ask.text, executed, ms)
+        else:
+            file_history(user.name, device, ask.text, args, outcome_of(res), ms)
         payload: dict[str, Any] = {
             "mode": ask.mode,
             "heard": ask.text,
@@ -370,6 +387,13 @@ def install_playback_routes(app: FastAPI, d: Any) -> None:
             **res.to_dict(),
             "latency_ms": ms,
         }
+        if executed is not None:
+            payload["executed"] = {
+                "id": executed.id,
+                "action": executed.action,
+                "ack": executed.ack,
+                "target": target,
+            }
         if ask.idempotency_key is not None:
             payload["idempotency_key"] = ask.idempotency_key
         return JSONResponse(payload, headers={"Cache-Control": "no-store"})

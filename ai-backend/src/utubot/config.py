@@ -1196,6 +1196,15 @@ class VoiceConfig(BaseModel):
     commands_per_min: int = Field(120, ge=1)
     # how often the retention job walks every user's command history and drops the expired rows
     prune_interval_s: float = Field(VOICE_PRUNE_INTERVAL_S, gt=0)
+    # the command channel (device_commands.py): a command lives this long, a TV's poll is held at most
+    # poll_max_ms, the phone waits at most ack_wait_s for the TV's answer, and records are kept keep_s
+    command_ttl_s: float = Field(10.0, gt=0)
+    command_poll_max_ms: int = Field(25_000, ge=0)
+    command_ack_wait_s: float = Field(3.0, gt=0)
+    command_keep_s: float = Field(600.0, gt=0)
+    command_arg_chars: int = Field(200, ge=1)
+    command_reason_chars: int = Field(200, ge=0)
+    remote_commands_per_min: int = Field(20, ge=1)
 
 
 WORDS_REAL_MIN_SHARE = 0.9

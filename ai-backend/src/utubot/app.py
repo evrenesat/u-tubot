@@ -50,6 +50,7 @@ from .config import (
 from .content import ContentService
 from .cuts import CUT_JSON_RULES, CUT_SYSTEM, CutRefused, CutService
 from .db import MAX_CHANNEL_ID_CHARS, Database
+from .device_commands import DeviceCommands, install_device_command_routes
 from .devicereports import DeviceReports, install_report_routes
 from .devicesettings import DeviceSettings, install_settings_routes
 from .episode_titles import EpisodeTitles
@@ -267,6 +268,7 @@ class Services:
     shelf: ShelfService
     inbox: InboxService
     voice: VoiceService
+    remote: Any
     speech: SpeechService
     gate: YoutubeGate
     transcription: Transcription
@@ -354,6 +356,7 @@ def build_services(
     assessor = Assessor(cfg, db, llm, transcripts)
     content = ContentService(cfg, db, llm, transcripts, prompts, transcription)
     batch = BatchQueue(cfg, db, content, assessor, prompts)
+    voice = VoiceService(cfg.voice, db, auth)
     return Services(
         cfg=cfg,
         db=db,
@@ -387,7 +390,8 @@ def build_services(
         processed=ProcessedService(db, transcripts, prompts),
         shelf=ShelfService(db, transcripts),
         inbox=inbox,
-        voice=VoiceService(cfg.voice, db, auth),
+        voice=voice,
+        remote=DeviceCommands(cfg.voice, db, auth, voice),
         speech=SpeechService(cfg, transport=llm_transport),
         gate=gate,
         transcription=transcription,
@@ -2204,6 +2208,7 @@ def create_app(
     )
     install_web_routes(app, deps)
     install_voice_routes(app, deps)
+    install_device_command_routes(app, deps)
     install_playback_routes(app, deps)
     install_settings_routes(app, deps)
     install_report_routes(app, deps)

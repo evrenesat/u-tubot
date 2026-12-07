@@ -1,3 +1,13 @@
+## 2026-12-07 (UTB-1106: voice remote A0, server command channel)
+
+- `device_commands.py`: a TV long-polls `GET /v1/device/commands`, acks with `POST /v1/device/commands/{id}/ack`; the phone's
+  `POST /v1/me/command` picks the TV with the latest screen report among its user's TVs with voice on, queues, waits 3 s for the ack.
+- In memory and single-process on purpose: a command lives 10 s; a restart dropping it is correct. Commands are delivered once and
+  acks only count for a delivered command.
+- The parser is a hook (`DeviceCommands.parser`), question-only until the grammar (A1) lands.
+- `playback/routes.py` `mode=execute` now sends the first action to the TV and reports `executed`; without a TV it answers 409 `not_connected`.
+- Config: `[voice]` command_* keys and `remote_commands_per_min`; tests in `tests/test_device_commands.py` (fake TV).
+
 ## 2026-12-07 (UTB-1090: server settings review fixes, PR 640)
 
 - Restart baseline is taken after `apply()` from the effective config, so a restart key already stored does not stay flagged after a restart.

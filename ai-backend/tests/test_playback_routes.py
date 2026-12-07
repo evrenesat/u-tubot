@@ -262,14 +262,13 @@ async def test_a_known_video_id_without_a_screen_still_resolves(pb, monkeypatch)
 # ---- execute, busy, timeout -----------------------------------------------------------------
 
 
-async def test_execute_is_refused_with_409_no_push_channel(pb, monkeypatch):
+async def test_execute_without_a_connected_tv_is_409_not_connected(pb, monkeypatch):
     fake_resolve(monkeypatch)
     res = await pb.client.post(
         "/v1/me/playback/resolve", json={"text": "skip", "video_id": VID, "mode": "execute"}
     )
     assert res.status_code == 409
-    assert res.json()["code"] == "no_push_channel"
-    assert "dry run" in res.json()["error"]
+    assert res.json()["code"] == "not_connected"
 
 
 async def test_a_second_resolve_while_one_runs_is_409_busy(pb, monkeypatch):
