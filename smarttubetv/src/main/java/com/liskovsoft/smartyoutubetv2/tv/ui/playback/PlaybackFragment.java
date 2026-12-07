@@ -7,6 +7,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMeta;
 import android.media.session.PlaybackState;
 import android.os.Build.VERSION;
 import android.content.Context;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.support.v4.media.MediaMetadataCompat;
 import android.support.v4.media.session.MediaSessionCompat;
@@ -41,6 +42,7 @@ import com.github.vkay94.dtpv.DoubleTapPlayerView;
 import com.github.vkay94.dtpv.youtube.YouTubeOverlay;
 import com.github.vkay94.dtpv.youtube.YouTubeOverlay.PerformListener;
 import com.google.android.exoplayer2.ControlDispatcher;
+import com.google.android.exoplayer2.Format;
 import com.google.android.exoplayer2.DefaultControlDispatcher;
 import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.Player;
@@ -210,8 +212,28 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
      */
     private void updatePlayerBackground() {
         if (isOverlayShown()) {
-            setBackgroundResource(isSuggestionsShown() ? getSuggestionsBackgroundResId() : getControlsBackgroundResId());
+            Drawable controlsBackground = isSuggestionsShown() ? null : getControlsBackgroundDrawable();
+
+            if (controlsBackground != null) {
+                setBackgroundDrawable(controlsBackground);
+            } else {
+                setBackgroundResource(isSuggestionsShown() ? getSuggestionsBackgroundResId() : getControlsBackgroundResId());
+            }
         }
+    }
+
+    /**
+     * The controls background built at run time, or null to use {@link #getControlsBackgroundResId()}
+     */
+    protected Drawable getControlsBackgroundDrawable() {
+        return null;
+    }
+
+    /**
+     * The format of the picture on the screen now, or null
+     */
+    protected Format getPlayingVideoFormat() {
+        return mPlayer != null ? mPlayer.getVideoFormat() : null;
     }
 
     protected int getControlsBackgroundResId() {
