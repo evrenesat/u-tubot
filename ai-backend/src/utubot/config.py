@@ -700,6 +700,8 @@ class ResearchConfig(BaseModel):
     search_results: int = Field(6, ge=1)
     search_images: int = Field(6, ge=0)
     quick_queries: int = Field(1, ge=1)
+    # a quick answer waits this long for its picture and its search; what is not ready by then is left out
+    quick_budget_s: float = Field(12.0, gt=0)
     accurate_queries: int = Field(4, ge=1)
     # accurate mode reads this many of the top pages, at most `read_concurrency` at once
     read_pages: int = Field(3, ge=0)
@@ -758,6 +760,14 @@ class ResearchConfig(BaseModel):
     # earlier questions of a follow-up's thread given to the writer: how many answers back, and the characters
     followup_depth: int = Field(4, ge=1)
     followup_context_chars: int = Field(3000, ge=200)
+    # a question on the same title asked within this many minutes, with no subject of its own, follows the last one
+    followup_window_min: int = Field(10, ge=1)
+    # ... and only when the screen is within this many seconds of the last question's position (a scene change ends it)
+    followup_position_s: float = Field(120.0, ge=1)
+    # the scene brief (who is on screen and what is happening) written before the search: its model, tokens and length
+    scene_model: str = ""
+    scene_max_tokens: int = Field(300, ge=50)
+    scene_max_chars: int = Field(800, ge=100)
     # the language of an answer: the languages the server writes in and detects (`research_lang.py`), the default when
     # the question is too short to tell, and the voice of each language (a language without one gets no spoken answer)
     answer_languages: list[str] = Field(

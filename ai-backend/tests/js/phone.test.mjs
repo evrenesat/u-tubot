@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import "./dom-stub.mjs";
 import { renderBlocks, linksOf } from "../../src/utubot/web/ui/js/phone/blocks.js";
 import { install, speak, hasVoice, currentVoiceState } from "../../src/utubot/web/ui/js/phone/bridge.js";
-import { answerTitle, clock, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, stripContent, suggestions, themeFromSearch, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { answerTitle, askBody, clock, createAnswerModeStore, docHash, effectiveTheme, externalHref, hasSpeedCue, initials, mayReload, modeReasonText, modeToSend, parseRoute, plural, progress, sessionHash, stateLine, stripContent, suggestions, themeFromSearch, voiceMode, youtubeUrl } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { galleryImages, inlineImages, renderArticle, renderSources } from "../../src/utubot/web/ui/js/phone/article.js";
 import { renderMarkdown } from "../../src/utubot/web/ui/js/phone/markdown.js";
 
@@ -280,4 +280,30 @@ test("a voice turn says what it heard, and a blank one says it caught no words",
   const { heardNotice, NO_WORDS_NOTICE } = await import("../../src/utubot/web/ui/js/phone/logic.js");
   assert.equal(heardNotice("  what is the capital of France "), "Heard: what is the capital of France");
   assert.equal(NO_WORDS_NOTICE, "I didn't catch any words");
+});
+
+test("the chosen default answer mode goes with typed, spoken and follow-up questions", () => {
+  assert.equal(voiceMode("auto", "quick", "who is this"), "quick");
+  assert.equal(voiceMode("auto", "accurate", "who is this"), "auto");
+  assert.equal(voiceMode("auto", "quick", "be quick, who is this"), "auto");
+  assert.equal(voiceMode("accurate", "quick", "who is this"), "auto");
+  assert.equal(voiceMode("quick", "accurate", "who is this"), "quick");
+  assert.equal(modeToSend("quick", "who is this"), "quick");
+  assert.equal(modeToSend("quick", "who is this, briefly"), "auto");
+  assert.equal(modeToSend("accurate", "who is this"), "auto");
+  assert.deepEqual(askBody("who?", modeToSend("quick", "who?"), "medium").mode, "quick");
+});
+
+test("the default answer mode is remembered per device and falls back to accurate", () => {
+  const data = new Map();
+  const storage = { getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, String(v)) };
+  assert.equal(createAnswerModeStore(storage).load(), "accurate");
+  createAnswerModeStore(storage).save("quick");
+  assert.equal(createAnswerModeStore(storage).load(), "quick");
+  createAnswerModeStore(storage).save("bogus");
+  assert.equal(createAnswerModeStore(storage).load(), "accurate");
+  assert.equal(createAnswerModeStore(undefined).load(), "accurate");
+  const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("full"); } };
+  assert.equal(createAnswerModeStore(broken).load(), "accurate");
+  assert.doesNotThrow(() => createAnswerModeStore(broken).save("quick"));
 });
