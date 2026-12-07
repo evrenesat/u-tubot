@@ -768,6 +768,16 @@ class ResearchConfig(BaseModel):
     scene_model: str = ""
     scene_max_tokens: int = Field(300, ge=50)
     scene_max_chars: int = Field(800, ge=100)
+    # the question repair (`interpret`): a fast model call that reads the raw question with the scene and returns the
+    # question the viewer most likely meant, the changed words and a confidence; it runs before the search and the writer
+    interpret_model: str = ""
+    interpret_max_tokens: int = Field(200, ge=50)
+    interpret_timeout_s: float = Field(8.0, gt=0)
+    # below this confidence the answer says what was understood and asks, instead of answering the guess
+    interpret_min_confidence: float = Field(0.6, ge=0, le=1)
+    # the cast and the episode synopsis put in the scene brief: the cast names and the synopsis length
+    scene_cast_max: int = Field(20, ge=0)
+    scene_synopsis_max_chars: int = Field(600, ge=100)
     # the language of an answer: the languages the server writes in and detects (`research_lang.py`), the default when
     # the question is too short to tell, and the voice of each language (a language without one gets no spoken answer)
     answer_languages: list[str] = Field(

@@ -98,6 +98,7 @@ HTTP_OK = 200
 READ_CHUNK_BYTES = 64 * 1024
 SNIPPET_MAX_CHARS = 300
 TITLE_MAX_CHARS = 200
+MIN_TITLE_MATCH_CHARS = 6
 SHORT_MAX_CHARS = 120
 CAPTION_MAX_CHARS = 240
 FACT_MAX_CHARS = 200
@@ -224,6 +225,37 @@ SCENE_SYSTEM = (
     " he plays in THIS title (never a role from another show or film); who the question most likely means; what is"
     " happening. Say unknown for what the context does not show."
 )
+SCENE_CAST_RULE = (
+    " The cast list names the actors and the characters they play in this title: use those names for who is who, and"
+    " never name a character from another title. The episode synopsis may reveal what happens after the position: use it"
+    " to know who is who and what the episode is about, and write nothing from it that happens after the position"
+    " unless the question asks about the future."
+)
+INTERPRET_SYSTEM = (
+    "You repair a viewer's spoken question before it is searched. The speech recogniser may have misheard one word or"
+    " name. You get the raw question, the screen (title, episode, position), the cast and characters of this title, the"
+    " subtitle lines near the position and the earlier questions. A word is suspicious when it is not in that context"
+    " but sounds like something that is (for example Kit for Kid or Kitt, Daniel for Danielle, Teal'c for teal), or when it"
+    " is a generic noun or pronoun that the context resolves ('the kid', 'that guy', 'she'): then resolve it to the named"
+    " person or thing it most likely means. Keep a real name that is in the context or is clearly a name of someone else"
+    " the viewer means. Reply with JSON only: "
+    '{"question":"the question the viewer most likely meant, in the same language",'
+    '"changed":[["heard word","meant word"]],"confidence":0.0 to 1.0}. Confidence is how sure you are of the meaning;'
+    " use changed as an empty list when nothing changed."
+)
+INTERPRET_STEP = "Understood as: {question}"
+INTERPRET_HEARD_STEP = "Heard: {raw}"
+INTERPRET_FAILED_STEP = "The question could not be checked; using it as heard"
+INTERPRET_LOW_NOTE = (
+    "The question was heard as \"{heard}\" and is understood as \"{meant}\", which is not certain. Say in one short"
+    " line what you understood and what you need to be sure, instead of answering from a guess; a scene brief in the"
+    " context still answers what it can."
+)
+IRRELEVANT_SEARCH_STEP = "Set aside {count} results that do not mention the title"
+SPOILER_BLOCK_NOTE = (
+    "The episode synopsis below may describe events after the viewer's position. Anything after the position goes only"
+    " into a spoiler block with a neutral warning, never in text."
+)
 SCENE_HEAD = "Scene brief (from the screen title, the captions and the picture):\n"
 SCENE_FAILED_STEP = "The scene could not be described"
 SCENE_STEP = "Scene: {brief}"
@@ -242,6 +274,11 @@ FILM_HOST_REFUSED_STEP = " (the film host refused the request)"
 FILM_NO_PICTURE = (
     "The picture of the film at the moment the viewer spoke could not be taken. Do not describe, name or guess who is"
     " shown. The spoken answer must say in one plain sentence: I could not get the picture from the film."
+)
+SCENE_ANSWER_RULE = (
+    " When the context has a scene brief, answer from it: never say the material does not say when the brief names the"
+    " people and the episode. When the sources are not about the title on screen, ignore them and answer from the scene"
+    " brief with a short hedge, or say what you understood and what you need."
 )
 WRITE_SYSTEM = (
     "You answer a viewer's question about what is on their TV, for a phone screen. Use only the context, the frame"
@@ -276,6 +313,7 @@ WRITE_SYSTEM = (
     + SCREEN_BACKGROUND_RULE
     + " "
     + SPOILER_RULE
+    + SCENE_ANSWER_RULE
     + " The document title and subtitle come from the question or its answer, never from the screen context unless the"
     " question asks about the screen. " + CHATTER_RULE + " {style}"
 )
@@ -1242,10 +1280,12 @@ class ResearchService:
         clock=time.time,
         transport: httpx.AsyncBaseTransport | None = None,
         resolver=system_resolver,
+        episodes=None,
     ):
         self.cfg, self.db, self.auth = cfg, db, auth
         self.user_providers, self.llm = user_providers, llm
         self.screens, self.frames, self.transcripts = screens, frames, transcripts
+        self.episodes = episodes
         self.clock, self.transport, self.resolver = clock, transport, resolver
         self.speech_transport: httpx.AsyncBaseTransport | None = None
         self.images = FrameCache(cfg.research.image_cache_mb * 1024 * 1024)
@@ -1768,23 +1808,24 @@ class ResearchService:
     async def _pipeline(self, user: UserConfig, task_id: int, row) -> dict[str, Any]:
         rc = self.cfg.research
         state = json.loads(row["screen"])
-        question, quick = row["question"], row["mode"] == QUICK
+        raw_question, quick = row["raw_question"] or row["question"], row["mode"] == QUICK
         CALL_PRIORITY.set(BACKGROUND if row["background"] else INTERACTIVE)
-        if is_chatter(question, rc.chatter_phrases):
+        if is_chatter(row["question"], rc.chatter_phrases):
             self.step(
                 task_id,
                 STEP_CONTEXT,
-                f'Asked: "{row["raw_question"] or question}". Only a remark, no search',
+                f'Asked: "{raw_question}". Only a remark, no search',
             )
             return chatter_answer(row["answer_lang"] or self.cfg.research.answer_default_lang)
-        screen = self._context(
-            task_id, state, row["raw_question"], no_future=bool(row["no_future"])
-        )
         earlier = self.conversation(row)
+        question, changed, confidence = await self._interpret(task_id, state, raw_question, earlier)
+        screen = self._context(task_id, state, raw_question, no_future=bool(row["no_future"]))
         about_screen = refers_to_screen(question) or is_visual(question)
         screen_text = screen if about_screen else ""
         names = screen_names(state) if about_screen else None
         looks = _has_picture(state) and about_screen and (not quick or is_visual(question))
+        if changed:
+            self.step(task_id, STEP_CONTEXT, INTERPRET_STEP.format(question=question))
         if quick:
             description, (scene, found) = await asyncio.gather(
                 self._within_budget(
@@ -1799,7 +1840,7 @@ class ResearchService:
                     task_id,
                     STEP_SEARCH,
                     self._scene_plan_search(
-                        task_id, user, question, screen_text, earlier, None, True, names
+                        task_id, user, question, screen_text, earlier, None, True, names, state
                     ),
                     (None, Found()),
                 ),
@@ -1811,12 +1852,14 @@ class ResearchService:
                     task_id, state, question, local_only=bool(row["no_future"])
                 )
             scene, found = await self._scene_plan_search(
-                task_id, user, question, screen_text, earlier, description, False, names
+                task_id, user, question, screen_text, earlier, description, False, names, state
             )
             if rc.read_pages:
                 await self._read(task_id, found)
         scene_part = SCENE_HEAD + scene if scene else ""
         context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
+        if names is not None and confidence < rc.interpret_min_confidence:
+            context += "\n\n" + INTERPRET_LOW_NOTE.format(heard=raw_question, meant=question)
         answer = await self._write(
             task_id, user, question, context, description, found, quick, row["answer_lang"]
         )
@@ -1834,10 +1877,11 @@ class ResearchService:
         description: str | None,
         quick: bool,
         names: tuple[str, str] | None,
+        state: dict[str, Any] | None = None,
     ) -> tuple[str | None, Found]:
         scene = None
         if names is not None and (screen_text or description):
-            scene = await self._scene(task_id, question, screen_text, description)
+            scene = await self._scene(task_id, question, screen_text, description, state or {})
         scene_part = SCENE_HEAD + scene if scene else ""
         context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
         found = await self._plan_and_search(
@@ -1861,7 +1905,11 @@ class ResearchService:
             if rc.search_url
             else []
         )
-        return await self._search(task_id, queries) if queries or not rc.search_url else Found()
+        return (
+            await self._search(task_id, queries, names)
+            if queries or not rc.search_url
+            else Found()
+        )
 
     async def _within_budget(self, task_id: int, kind: str, work, fallback):
         try:
@@ -1876,16 +1924,33 @@ class ResearchService:
         question: str,
         screen_text: str,
         description: str | None,
+        state: dict[str, Any] | None = None,
     ) -> str | None:
         rc = self.cfg.research
         task = self.cfg.llm.summary
+        state = state or {}
         parts = [f"Question: {question}"]
         if screen_text:
             parts.append(f"Screen:\n{screen_text}")
         if description:
             parts.append(f"What the picture shows:\n{description}")
+        cast = self._cast_of(state)
+        if cast:
+            parts.append("Cast and characters of this title: " + cast_line(cast, rc.scene_cast_max))
+        listed = self._catalogue_of(state)
+        if listed:
+            synopsis = synopsis_of(
+                listed.get("episodes") or [],
+                (state.get("film") or {}).get("season"),
+                (state.get("film") or {}).get("episode"),
+                rc.scene_synopsis_max_chars,
+            )
+            if synopsis:
+                parts.append(
+                    "Episode synopsis (may reveal later events; " + SPOILER_BLOCK_NOTE + "):\n" + synopsis
+                )
         messages = [
-            {"role": "system", "content": SCENE_SYSTEM},
+            {"role": "system", "content": SCENE_SYSTEM + SCENE_CAST_RULE},
             {"role": "user", "content": "\n\n".join(parts)},
         ]
         try:
@@ -1907,6 +1972,70 @@ class ResearchService:
         self.db.execute("UPDATE research_tasks SET scene=? WHERE id=?", [brief, task_id])
         self.step(task_id, STEP_CONTEXT, SCENE_STEP.format(brief=brief[:SHORT_MAX_CHARS]))
         return brief
+
+    def _catalogue_of(self, state: dict[str, Any]) -> dict[str, Any] | None:
+        """The cached episode list (cast, synopsis) of the series on screen; None when it is not cached."""
+        film = state.get("film") or {}
+        found = re.match(r"^imdb:(tt\d{5,10})", str(film.get("id") or ""))
+        if state.get("screen") != "film" or found is None or self.episodes is None:
+            return None
+        return self.episodes.list_of(found.group(1))
+
+    def _cast_of(self, state: dict[str, Any]) -> list[str]:
+        listed = self._catalogue_of(state)
+        return list(listed.get("cast") or []) if listed else []
+
+    async def _interpret(
+        self,
+        task_id: int,
+        state: dict[str, Any],
+        raw_question: str,
+        earlier: str,
+    ) -> tuple[str, list[list[str]], float]:
+        """The question the viewer most likely meant, with the words changed and a confidence (`INTERPRET_SYSTEM`).
+
+        One fast call. A failure, a timeout or an unusable reply keeps the question as heard."""
+        rc = self.cfg.research
+        if not raw_question.strip() or not state:
+            return raw_question, [], 1.0
+        task = self.cfg.llm.summary
+        film = state.get("film") or {}
+        parts = [f"Raw question (as heard): {raw_question}"]
+        parts.append(f"Screen: {state.get('screen')}; title: {screen_names(state)[0] or state.get('title') or ''}")
+        tag = screen_names(state)[1]
+        if tag:
+            parts.append(f"Episode: {tag}")
+        position = float(state.get("position_s") or 0.0)
+        parts.append(f"Position: {clock_text(position)}")
+        cast = self._cast_of(state)
+        if cast:
+            parts.append("Cast and characters of this title: " + cast_line(cast, rc.scene_cast_max))
+        subtitles = self._subtitles_near(film, position, False)
+        if subtitles:
+            parts.append("Subtitle lines near the position:\n" + subtitles)
+        if earlier:
+            parts.append("Earlier questions:\n" + earlier)
+        messages = [
+            {"role": "system", "content": INTERPRET_SYSTEM},
+            {"role": "user", "content": "\n\n".join(parts)},
+        ]
+        try:
+            raw = await asyncio.wait_for(
+                self.llm.chat(
+                    task,
+                    messages,
+                    model=rc.interpret_model or None,
+                    max_tokens=rc.interpret_max_tokens,
+                    priority=CALL_PRIORITY.get(),
+                    feature=task.feature,
+                ),
+                timeout=rc.interpret_timeout_s,
+            )
+        except (LLMError, TimeoutError):
+            self.step(task_id, STEP_CONTEXT, INTERPRET_FAILED_STEP)
+            return raw_question, [], 1.0
+        question, changed, confidence = parse_interpretation(raw, raw_question)
+        return question, changed, confidence
 
     def _context(
         self,
@@ -2164,7 +2293,9 @@ class ResearchService:
         self.step(task_id, STEP_SEARCH, "Searching: " + "; ".join(queries))
         return queries
 
-    async def _search(self, task_id: int, queries: list[str]) -> Found:
+    async def _search(
+        self, task_id: int, queries: list[str], names: tuple[str, str] | None = None
+    ) -> Found:
         rc = self.cfg.research
         found = Found()
         if not rc.search_url:
@@ -2203,6 +2334,15 @@ class ResearchService:
         found.sources = found.sources[
             : rc.search_results * (len(queries) if len(queries) < 3 else 3)
         ]
+        if names is not None and names[0]:
+            kept = [source for source in found.sources if mentions_title(source, names)]
+            if len(kept) < len(found.sources):
+                self.step(
+                    task_id,
+                    STEP_SEARCH,
+                    IRRELEVANT_SEARCH_STEP.format(count=len(found.sources) - len(kept)),
+                )
+            found.sources = kept
         self.step(
             task_id,
             STEP_SEARCH,
@@ -2594,6 +2734,53 @@ def with_screen_names(query: str, name: str, tag: str) -> str:
     if tag and tag.casefold() not in text.casefold():
         text = f"{text} {tag}"
     return text
+
+
+def parse_interpretation(raw: Any, raw_question: str) -> tuple[str, list[list[str]], float]:
+    """The repaired question, the changed words and the confidence of an interpret reply; the raw question at
+    full confidence when the reply is not usable (a failed repair never changes what was asked)."""
+    doc = raw if isinstance(raw, dict) else None
+    if doc is None:
+        try:
+            doc = extract_json(raw) if isinstance(raw, str) else None
+        except ValueError:
+            doc = None
+    if not isinstance(doc, dict):
+        return raw_question, [], 1.0
+    question = doc.get("question")
+    question = " ".join(question.split())[:TITLE_MAX_CHARS] if isinstance(question, str) else ""
+    if not question:
+        return raw_question, [], 1.0
+    changed: list[list[str]] = []
+    for pair in doc.get("changed") if isinstance(doc.get("changed"), list) else []:
+        if isinstance(pair, list | tuple) and len(pair) == 2 and all(isinstance(w, str) for w in pair):
+            changed.append([w[:SHORT_MAX_CHARS] for w in pair])
+    confidence = doc.get("confidence")
+    if isinstance(confidence, bool) or not isinstance(confidence, int | float):
+        confidence = 0.0
+    return question, changed, min(max(float(confidence), 0.0), 1.0)
+
+
+def cast_line(cast: list[str], limit: int) -> str:
+    return ", ".join(cast[:limit])
+
+
+def synopsis_of(episodes: list[dict[str, Any]], season: Any, episode: Any, limit: int) -> str:
+    """The overview of the episode on screen (`S<season>E<episode>`), cut to `limit` characters."""
+    for item in episodes:
+        if item.get("season") == season and item.get("episode") == episode:
+            return str(item.get("overview") or "")[:limit]
+    return ""
+
+
+def mentions_title(source: Source, names: tuple[str, str]) -> bool:
+    """True when a result's title or snippet names the show or film on screen (case-insensitive).
+
+    A title too short to match a web result (a generic label such as "A video") counts as named: it says nothing."""
+    name = names[0].strip().casefold()
+    if len(name) < MIN_TITLE_MATCH_CHARS:
+        return True
+    return name in f"{source.title} {source.snippet} {source.text}".casefold()
 
 
 def is_vague(question: str) -> bool:

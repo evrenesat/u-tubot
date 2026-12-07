@@ -25,6 +25,8 @@ from .urlguard import Resolver, UrlRejected, guarded_get, system_resolver
 
 MS_PER_S = 1000
 SERIES = "series"
+MAX_CAST = 30
+MAX_OVERVIEW_CHARS = 1200
 
 
 def _released_ms(value: Any) -> int | None:
@@ -37,8 +39,32 @@ def _released_ms(value: Any) -> int | None:
     return int(parsed.timestamp() * MS_PER_S)
 
 
-def _episode_rows(videos: Any) -> list[tuple[int, int, str, int | None]]:
-    rows: dict[tuple[int, int], tuple[int, int, str, int | None]] = {}
+def clean_overview(text: Any) -> str:
+    if not isinstance(text, str):
+        return ""
+    return " ".join(text.split())[:MAX_OVERVIEW_CHARS]
+
+
+def _cast_names(raw: str | None) -> list[str]:
+    try:
+        names = json.loads(raw or "[]")
+    except ValueError:
+        return []
+    return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
+
+
+def _cast_json(meta: Any) -> str:
+    """The series' cast as names (Cinemeta `meta.cast`, text only), capped; '' when there is none."""
+    names: list[str] = []
+    for item in meta.get("cast") if isinstance(meta, dict) and isinstance(meta.get("cast"), list) else []:
+        name = clean_name(item.get("name") if isinstance(item, dict) else item)
+        if name and name not in names:
+            names.append(name)
+    return json.dumps(names[:MAX_CAST], ensure_ascii=False) if names else ""
+
+
+def _episode_rows(videos: Any) -> list[tuple[int, int, str, int | None, str]]:
+    rows: dict[tuple[int, int], tuple[int, int, str, int | None, str]] = {}
     for video in videos if isinstance(videos, list) else []:
         if not isinstance(video, dict):
             continue
@@ -57,6 +83,7 @@ def _episode_rows(videos: Any) -> list[tuple[int, int, str, int | None]]:
             number,
             name[:MAX_NAME_CHARS],
             _released_ms(video.get("released")),
+            clean_overview(video.get("overview") or video.get("description")),
         )
     return [rows[key] for key in sorted(rows)]
 
@@ -87,7 +114,7 @@ class FilmEpisodes:
         if head is None:
             return None
         episodes = self.db.all(
-            "SELECT season, episode, name, released_ms FROM film_episodes WHERE title_id=? ORDER BY season, episode",
+            "SELECT season, episode, name, released_ms, overview FROM film_episodes WHERE title_id=? ORDER BY season, episode",
             [title_id],
         )
         return {
@@ -102,9 +129,11 @@ class FilmEpisodes:
                     "episode": row["episode"],
                     "name": row["name"],
                     "released_ms": row["released_ms"],
+                    "overview": row["overview"],
                 }
                 for row in episodes
             ],
+            "cast": _cast_names(head["cast_json"]),
         }
 
     def due(self, title_id: str) -> bool:
@@ -155,28 +184,29 @@ class FilmEpisodes:
         """Fetch the series from the catalogue and store its list. A failure keeps the old list. True when stored."""
         now = self._now_ms()
         try:
-            videos = await self._fetch(title_id)
+            meta = await self._fetch(title_id)
         except FilmRefused as exc:
             self._note_failure(title_id, now, exc.message)
             return False
-        rows = _episode_rows(videos)
+        rows = _episode_rows(meta.get("videos") if isinstance(meta, dict) else [])
         if not rows:
             self._note_failure(title_id, now, "The meta service names no episode.")
             return False
+        cast = _cast_json(meta)
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM film_episodes WHERE title_id=?", [title_id])
             conn.executemany(
-                "INSERT INTO film_episodes(title_id,season,episode,name,released_ms) VALUES(?,?,?,?,?)",
+                "INSERT INTO film_episodes(title_id,season,episode,name,released_ms,overview) VALUES(?,?,?,?,?,?)",
                 [
-                    (title_id, season, number, name, released)
-                    for season, number, name, released in rows
+                    (title_id, season, number, name, released, overview)
+                    for season, number, name, released, overview in rows
                 ],
             )
             conn.execute(
-                "INSERT INTO film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error) VALUES(?,?,?,?,'')"
+                "INSERT INTO film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error,cast_json) VALUES(?,?,?,?,'',?)"
                 " ON CONFLICT(title_id) DO UPDATE SET fetched_ms=excluded.fetched_ms, ok_ms=excluded.ok_ms,"
-                " episode_count=excluded.episode_count, error=''",
-                [title_id, now, now, len(rows)],
+                " episode_count=excluded.episode_count, error='', cast_json=excluded.cast_json",
+                [title_id, now, now, len(rows), cast],
             )
         return True
 
@@ -187,7 +217,7 @@ class FilmEpisodes:
             [title_id, now, message],
         )
 
-    async def _fetch(self, title_id: str) -> list[Any]:
+    async def _fetch(self, title_id: str) -> dict[str, Any]:
         url = meta_series_url(self.cfg.meta_url, title_id)
         host = urlsplit(self.cfg.meta_url).hostname or ""
         raw = await self._get(url, host)
@@ -196,7 +226,7 @@ class FilmEpisodes:
         except ValueError as exc:
             raise FilmRefused("The meta service answered nonsense.", reason="service") from exc
         meta = data.get("meta") if isinstance(data, dict) else None
-        return meta.get("videos") if isinstance(meta, dict) else []
+        return meta if isinstance(meta, dict) else {}
 
     async def _get(self, url: str, host: str) -> bytes:
         body = bytearray()

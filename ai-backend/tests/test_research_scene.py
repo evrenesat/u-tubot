@@ -42,7 +42,7 @@ async def test_the_scene_brief_names_the_title_and_the_actor_is_searched_in_this
     world.scene_reply = "Title: Blade Runner 2099 S01E03. Shea Whigham plays the detective Ray Lambert in this series."
     view = await finished(env, (await ask(env, "Who is this guy?"))["id"])
     assert view["status"] == "done"
-    assert world.kinds() == ["vision", "scene", "plan", "write"]
+    assert world.kinds() == ["interpret", "vision", "scene", "plan", "write"]
     plan_prompt = world.messages_of["plan"][1]["content"]
     assert "Scene brief" in plan_prompt and "Ray Lambert in this series" in plan_prompt
     assert "Blade Runner 2099" in plan_prompt

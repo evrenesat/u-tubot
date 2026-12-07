@@ -400,6 +400,8 @@ FILM_PREFS_COLUMNS = {
     "subtitle_json": "TEXT NOT NULL DEFAULT ''",
     "progress_conflict": "TEXT NOT NULL DEFAULT 'ask'",
 }
+FILM_EPISODE_COLUMNS = {"overview": "TEXT NOT NULL DEFAULT ''"}
+FILM_EPISODE_LIST_COLUMNS = {"cast_json": "TEXT NOT NULL DEFAULT ''"}
 PERSONA_COLUMNS = {"no_gap_mode": "TEXT NOT NULL DEFAULT 'speak'"}
 SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
 RESEARCH_COLUMNS = {
@@ -497,6 +499,8 @@ class Database:
         self._add_missing_columns("transcript_requests", TRANSCRIPT_REQUEST_COLUMNS)
         self._add_missing_columns("transcript_parts", PART_COLUMNS)
         self._add_missing_columns("film_prefs", FILM_PREFS_COLUMNS)
+        self._add_missing_columns("film_episodes", FILM_EPISODE_COLUMNS)
+        self._add_missing_columns("film_episode_lists", FILM_EPISODE_LIST_COLUMNS)
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
         self._add_missing_columns("personas", PERSONA_COLUMNS)
         self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)

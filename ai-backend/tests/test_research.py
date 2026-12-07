@@ -86,6 +86,8 @@ class World:
         self.speech_codes: list[int] = []
         self.vision_reply = "A suspension bridge at dusk."
         self.scene_reply = SCENE_REPLY
+        self.interpret_reply = json.dumps({"question": "", "changed": [], "confidence": 1.0})
+        self.env = env
         self.messages_of: dict[str, list] = {}
         env.svc.research.speech_transport = httpx.MockTransport(self.handle_speech)
         env.svc.cfg.research.tts_enabled = True
@@ -102,6 +104,13 @@ class World:
             return JPEG
 
         monkeypatch.setattr(env.svc.research.frames, "frame", frame)
+
+    def screen_name(self) -> str:
+        """The show or film on the TV's latest screen: a search result that names it is about the title on screen."""
+        latest = self.env.svc.screens.latest("owner") or {}
+        state = latest.get("state") or {}
+        film = state.get("film") or {}
+        return str(film.get("name") or state.get("title") or "")
 
     def handle_speech(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
@@ -144,6 +153,9 @@ class World:
                     {"url": PAGE_URL, "title": "Story", "content": "About the bridge"},
                     {"url": OTHER_URL, "title": "Wiki", "content": "More"},
                 ]
+                named = self.screen_name()
+                if named:
+                    results = [{**r, "title": f"{named} - {r['title']}"} for r in results]
             return httpx.Response(200, json={"results": results})
         if host == "news.example" and request.url.path == "/story":
             return httpx.Response(
@@ -168,6 +180,9 @@ class World:
         elif system.startswith("You write a short scene brief"):
             kind = "scene"
             reply = self.scene_reply
+        elif system.startswith("You repair a viewer's spoken question"):
+            kind = "interpret"
+            reply = self.interpret_reply
         else:
             kind = "write"
             reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
@@ -271,7 +286,7 @@ async def test_a_quick_question_searches_without_reading_pages_and_skips_vision(
     assert accepted["mode"] == "quick"
     view = await finished(env, accepted["id"])
     assert view["status"] == "done" and view["question"] == "how long is it?"
-    assert world.kinds() == ["scene", "plan", "write"]
+    assert world.kinds() == ["interpret", "scene", "plan", "write"]
     assert not any(r.startswith(PAGE_URL) for r in world.requests)
     assert [s["kind"] for s in view["steps"]] == ["context", "context", "search", "search", "write"]
     assert (
@@ -286,7 +301,7 @@ async def test_an_accurate_question_looks_at_the_frame_reads_pages_and_cites_sou
     await with_tv(env)
     world.queries = ["q1", "q2", "q3", "q4", "q5"]
     view = await finished(env, (await ask(env))["id"])
-    assert world.kinds() == ["vision", "scene", "plan", "write"]
+    assert world.kinds() == ["interpret", "vision", "scene", "plan", "write"]
     searches = [r for r in world.requests if "/search" in r and "categories=general" in r]
     assert len(searches) == env.cfg.research.accurate_queries
     assert any(r == PAGE_URL for r in world.requests)
