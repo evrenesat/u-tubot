@@ -46,8 +46,11 @@ const val WAKE_PHRASE_TRIM_MS = 1_500L
 /** Shown when a recording had too little voice in it to be sent; never spoken. */
 fun nothingHeard(rms: Int, threshold: Int): String = "I didn't hear words. Level $rms (needs $threshold). Speak closer or raise Input gain."
 
-/** A wake or barge-in capture with less voiced time than this is no speech: it is discarded without an upload or a message. */
-const val WAKE_SPEECH_MIN_MS = 1_500L
+/**
+ * A wake or barge-in capture with less voiced time than this is no speech: it is discarded without an upload or a message.
+ * About the shortest real word (e.g. "stop") above the noise floor; anything longer is sent and the server drops noise it cannot read.
+ */
+const val WAKE_SPEECH_MIN_MS = 350L
 
 /** Shown when a recording is too long for the speech route (HTTP 413); the question is not kept. */
 const val TOO_LONG_TEXT = "That recording was too long; please ask a shorter question"
