@@ -8,6 +8,18 @@
 - Test through a real service: a live `frame_keep_days` change reaches `ResearchService.prune_frames()`.
 - Module docstring now says `[research]` only; the admin surface is not the per-user settings search.
 
+## 2026-12-07 (UTB-1093: taste profile, precomputed for the agents)
+
+- Step 0 inventory: per user the server stores `film_progress` (position, duration, device, removals), `film_states` (watched, liked, disliked, want to watch), the Stremio library (`films_library`, source `stremio`), research questions (`research_tasks`), cuts and processed videos. No YouTube watch or search history exists on the server; YouTube channels/topics are not in the profile (count 0, follow-up). Per-title genres are not stored (Cinemeta's meta fetch keeps only episode lists); `taste_title_meta` is the table the genre pass will fill (follow-up).
+- `taste_profile.py`: pure `compute` (recency-weighted genres and kinds with a half-life of `[taste] half_life_days`, default 30; series in progress with how far; finished in the window; abandoned = stopped between 5% and 90% and not resumed for `abandon_days`; liked and disliked titles and what they share; time of day and device; trends against the previous window) and `brief` (plain sentences, at most `brief_max_chars`, cut on a sentence).
+- `TasteService`: stores the profile in `taste_profiles` (computed_at, version, source_counts, profile, brief); daily pass in `FilmsLibrary.run` (`recompute_due`, off the loop); debounced `mark` after a progress write, a state change and a Stremio library refresh (`[taste] debounce_s`). The request path reads only the stored brief.
+- Relevance gate `wants_taste`: cue words in several languages (`[taste] cue_words`), then the preset flag. Factual or scene classes never get it. The planner has no question-class output, so only the cue rule and the preset flag decide; the class check is ready for when the planner returns one.
+- Local only: `brief_for` gives a brief only when the gateway lists the writer alias as `local`; a cloud, unknown or unreachable alias gets none.
+- Routes: `GET`/`PUT /v1/me/taste` (profile, brief, exclusions per title or channel, enable switch, clear, refresh).
+- Tables additive: `taste_profiles`, `taste_exclusions`, `taste_prefs`, `taste_title_meta`.
+- Tests: `tests/test_taste_profile.py` (40-row fixture over 90 days, likes, a Stremio import, trends, abandoned, brief length, gate cases, scheduling, local-only routing, exclusions, no full profile in logs).
+- Not done (follow-ups): the phone and web pages and the TV/extension parity rows, the YouTube channel and topic counts, the per-title genre fetch, and a planner question class.
+
 ## 2026-12-07 (UTB-1082: quick mode and scene brief review fixes)
 
 - Quick mode: scene, plan and search run as one lane and vision in parallel, each under the quick budget; a test now fails if they run one after another.

@@ -143,6 +143,8 @@ from .status import StatusService, UpdatesStatus
 from .stremio_library import FilmsLibrary
 from .stremio_routes import install_stremio_routes
 from .studioroutes import install_studio_routes
+from .taste_profile import TasteService
+from .taste_routes import install_taste_routes
 from .transcribe import TranscribeRefused, Transcription
 from .transcripts import Fetcher, TranscriptService
 from .urlguard import Resolver, UrlRejected, assert_not_private, system_resolver
@@ -281,6 +283,7 @@ class Services:
     ledger: LedgerService
     user_providers: UserProviders
     device_reports: Any = None
+    taste: Any = None
     device_settings: Any = None
     server_settings: Any = None
     screens: Any = None
@@ -2177,6 +2180,7 @@ def create_app(
         svc.screen_frames,
         svc.transcripts,
     )
+    svc.research.taste = svc.taste = TasteService(cfg, svc.db, svc.llm)
     svc.watchalong = WatchAlongService(
         cfg,
         svc.db,
@@ -2215,6 +2219,7 @@ def create_app(
     install_film_state_routes(app, deps)
     install_film_progress_routes(app, deps)
     install_film_continue_routes(app, deps)
+    install_taste_routes(app, deps)
     install_studio_routes(app, deps)
     return app
 

@@ -2504,3 +2504,13 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - `GET /v1/admin/server-settings/history?limit=` -> `{"entries":[{id,key,old,new,by,token,at}]}` (token is the token id, never the token).
 - Overlay table `server_settings(key, json, changed_at, changed_by)`; audit `server_settings_audit(id, key, old_json, new_json, by_user, token_id, at)`; both additive.
 - Merge: `build_services` merges the overlay over `config.toml` before any service is built. A `live` change replaces `cfg.research` (read per use). A `restart` key (`workers`, `image_cache_mb`, `browser_mcp_url`, `browser_gateway_url`) is saved and reported `restart_needed` until the server restarts.
+
+## Taste profile (addendum, UTB-1093)
+
+- `GET /v1/me/taste` returns `{enabled, profile, brief, computed_at, version, source_counts, exclude: {title: [...], channel: [...]}}` for the signed-in user only. `profile` is the structured document (genres, kinds, `series_in_progress`, `finished_recent`, `abandoned`, `liked`, `disliked`, `liked_shares`, `viewing`, `trends`, `source_counts`); `brief` is at most `[taste] brief_max_chars` characters.
+- `PUT /v1/me/taste` takes `{"enabled"?: bool, "exclude"?: {"title"?: [ids], "channel"?: [keys]}, "clear"?: bool, "refresh"?: bool}`. Exclusions replace the list they name; `clear` deletes the stored profile; `refresh` schedules a debounced recompute. Returns the view. 400 on a bad body.
+- The profile is recomputed off the request path: daily (`FilmsLibrary.run`) and debounced after a progress write, a state change or a Stremio library refresh.
+- The writer gets the brief only for a question about taste (cue words, then the preset flag; never a factual or scene class) and only when the writer alias is listed by the gateway as `local`. A cloud, unknown or unreachable alias gets no brief. A user who switches it off, or who excludes a title, gets no brief that uses it.
+- Stremio import is one input (source `stremio`): a title the server has progress for is not counted from Stremio.
+- Clients: the TV app and the browser extension show and control this page in a follow-up (the phone page and the web admin are not built yet); the plan's parity row is added with it.
+- Not in this version: YouTube watch or search history (none on the server), per-title genres (`taste_title_meta` is empty until a genre pass fills it), a planner question class.

@@ -673,6 +673,102 @@ class ScreensConfig(BaseModel):
     ask_max_question_chars: int = Field(1000, ge=1)
 
 
+class TasteConfig(BaseModel):
+    """The taste profile (`taste_profile.py`): a compact summary of the user's watching, precomputed on the server.
+
+    The profile is personal data. It goes only to local model aliases and is never logged in full. `enabled` is
+    the switch the owner or the user turns off; `half_life_days` weights recent watching more than old watching.
+    """
+
+    enabled: bool = True
+    half_life_days: float = Field(default=30.0, gt=0.0)
+    window_days: float = Field(default=90.0, gt=0.0)
+    trend_days: float = Field(default=30.0, gt=0.0)
+    brief_max_chars: int = Field(default=600, ge=100)
+    abandon_days: float = Field(default=14.0, gt=0.0)
+    # The daily pass recomputes a profile older than this; a debounced recompute follows a finished film, a like or a Stremio import.
+    max_age_s: float = Field(default=24 * 3600.0, gt=0.0)
+    debounce_s: float = Field(default=60.0, ge=0.0)
+    top_n: int = Field(default=5, ge=1)
+    # Titles named per list in the profile and the brief; a share is named only when this many titles share it.
+    list_n: int = Field(default=3, ge=1)
+    share_min: int = Field(default=2, ge=1)
+    # A series or film stopped between this share of its length and the watched share, and not resumed, is abandoned.
+    abandon_min_frac: float = Field(default=0.05, ge=0.0, lt=1.0)
+    max_exclude: int = Field(default=500, ge=1)
+    max_key_chars: int = Field(default=200, ge=1)
+    # The viewer's clock offset from UTC in minutes, for the time of day ("usually in the evening").
+    utc_offset_min: int = Field(default=0, ge=-840, le=840)
+    # Phrases (any language) that make a question one where taste matters, checked before the planner's class.
+    cue_words: list[str] = Field(
+        default_factory=lambda: [
+            "recommend",
+            "suggest",
+            "what should i watch",
+            "what to watch",
+            "something like",
+            "for me",
+            "will i like",
+            "would i like",
+            "good for me",
+            "what's new",
+            "whats new",
+            "new for me",
+            "which one should",
+            "aanbevel",
+            "wat zal ik kijken",
+            "iets zoals",
+            "voor mij",
+            "vind ik",
+            "empfehl",
+            "empfiehl",
+            "was soll ich",
+            "für mich",
+            "ähnlich",
+            "recomiend",
+            "qué ver",
+            "para mí",
+            "recommande",
+            "que regarder",
+            "pour moi",
+            "consiglia",
+            "cosa guardare",
+            "per me",
+        ]
+    )
+    # Phrases (any language) that make a question factual, so taste is never added to it, even with a taste cue.
+    factual_cues: list[str] = Field(
+        default_factory=lambda: [
+            "who plays",
+            "who is the",
+            "who was",
+            "what year",
+            "which year",
+            "when was",
+            "where was",
+            "what does the sign",
+            "what is the name",
+            "what's the name",
+            "explain the ending",
+            "what happened",
+            "wie spielt",
+            "wer ist",
+            "wann",
+            "welches jahr",
+            "wie speelt",
+            "wie is ",
+            "wanneer",
+            "welk jaar",
+            "qui joue",
+            "qui est",
+            "quand",
+            "quién",
+            "cuándo",
+            "qual é",
+        ]
+    )
+
+
 class ResearchConfig(BaseModel):
     """Phone research (`POST /v1/me/research`): a question about what the TV shows, answered with sources and rich blocks.
 
@@ -1876,6 +1972,7 @@ class Config(BaseModel):
     reports: ReportsConfig = Field(default_factory=ReportsConfig)
     screens: ScreensConfig = Field(default_factory=ScreensConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
+    taste: TasteConfig = Field(default_factory=TasteConfig)
     researchmode: ResearchModeConfig = Field(default_factory=ResearchModeConfig)
     intent: IntentConfig = Field(default_factory=IntentConfig)
     watchalong: WatchAlongConfig = Field(default_factory=WatchAlongConfig)
