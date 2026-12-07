@@ -35,8 +35,18 @@ SHOW_B = "tt2000002"
 STREMIO_ONLY = "tt3000001"
 
 
-def progress(title, *, age_days, position, duration, kind="movie", name=None, device="tv-living",
-             season=None, episode=None):
+def progress(
+    title,
+    *,
+    age_days,
+    position,
+    duration,
+    kind="movie",
+    name=None,
+    device="tv-living",
+    season=None,
+    episode=None,
+):
     return {
         "id": title if kind == "movie" else f"{title}:{season}:{episode}",
         "title_id": title,
@@ -58,34 +68,129 @@ def fixture_inputs() -> Inputs:
     for index in range(31):
         age = 2 + index * (88 / 31)
         title = MOVIE_A if index % 2 == 0 else MOVIE_B
-        rows.append(progress(title, age_days=age, position=100 * 60_000, duration=100 * 60_000,
-                             name="Action One" if title == MOVIE_A else "Action Two",
-                             device="tv-living" if index % 4 else "phone-web"))
-    rows.append(progress(MOVIE_C, age_days=40, position=12 * 60_000, duration=110 * 60_000, name="Stalled Drama"))
+        rows.append(
+            progress(
+                title,
+                age_days=age,
+                position=100 * 60_000,
+                duration=100 * 60_000,
+                name="Action One" if title == MOVIE_A else "Action Two",
+                device="tv-living" if index % 4 else "phone-web",
+            )
+        )
+    rows.append(
+        progress(
+            MOVIE_C, age_days=40, position=12 * 60_000, duration=110 * 60_000, name="Stalled Drama"
+        )
+    )
     for episode in range(1, 6):
-        rows.append(progress(SHOW_A, age_days=5 - episode * 0.5, position=45 * 60_000, duration=45 * 60_000,
-                             kind="series", season=1, episode=episode, name="Series One"))
-    rows.append(progress(SHOW_A, age_days=0.2, position=20 * 60_000, duration=45 * 60_000,
-                         kind="series", season=1, episode=6, name="Series One"))
-    rows.append(progress(SHOW_B, age_days=60, position=5 * 60_000, duration=45 * 60_000,
-                         kind="series", season=2, episode=1, name="Series Two"))
-    rows.append(progress(SHOW_B, age_days=3, position=2 * 60_000, duration=45 * 60_000,
-                         kind="series", season=2, episode=2, name="Series Two"))
+        rows.append(
+            progress(
+                SHOW_A,
+                age_days=5 - episode * 0.5,
+                position=45 * 60_000,
+                duration=45 * 60_000,
+                kind="series",
+                season=1,
+                episode=episode,
+                name="Series One",
+            )
+        )
+    rows.append(
+        progress(
+            SHOW_A,
+            age_days=0.2,
+            position=20 * 60_000,
+            duration=45 * 60_000,
+            kind="series",
+            season=1,
+            episode=6,
+            name="Series One",
+        )
+    )
+    rows.append(
+        progress(
+            SHOW_B,
+            age_days=60,
+            position=5 * 60_000,
+            duration=45 * 60_000,
+            kind="series",
+            season=2,
+            episode=1,
+            name="Series Two",
+        )
+    )
+    rows.append(
+        progress(
+            SHOW_B,
+            age_days=3,
+            position=2 * 60_000,
+            duration=45 * 60_000,
+            kind="series",
+            season=2,
+            episode=2,
+            name="Series Two",
+        )
+    )
     while len(rows) < 40:
-        rows.append(progress(MOVIE_A, age_days=80, position=100 * 60_000, duration=100 * 60_000, name="Action One"))
+        rows.append(
+            progress(
+                MOVIE_A,
+                age_days=80,
+                position=100 * 60_000,
+                duration=100 * 60_000,
+                name="Action One",
+            )
+        )
     states = [
-        {"title_id": MOVIE_A, "video_id": "", "state": LIKED, "value": 1, "changed_ms": NOW - 3 * DAY_MS},
-        {"title_id": MOVIE_B, "video_id": "", "state": LIKED, "value": 1, "changed_ms": NOW - 4 * DAY_MS},
-        {"title_id": STREMIO_ONLY, "video_id": "", "state": DISLIKED, "value": 1, "changed_ms": NOW - 9 * DAY_MS},
+        {
+            "title_id": MOVIE_A,
+            "video_id": "",
+            "state": LIKED,
+            "value": 1,
+            "changed_ms": NOW - 3 * DAY_MS,
+        },
+        {
+            "title_id": MOVIE_B,
+            "video_id": "",
+            "state": LIKED,
+            "value": 1,
+            "changed_ms": NOW - 4 * DAY_MS,
+        },
+        {
+            "title_id": STREMIO_ONLY,
+            "video_id": "",
+            "state": DISLIKED,
+            "value": 1,
+            "changed_ms": NOW - 9 * DAY_MS,
+        },
     ]
     stremio = [
-        {"id": STREMIO_ONLY, "title_id": STREMIO_ONLY, "type": "movie", "name": "Imported Film",
-         "watched": True, "last_watched_ms": NOW - 6 * DAY_MS},
-        {"id": MOVIE_A, "title_id": MOVIE_A, "type": "movie", "name": "Action One",
-         "watched": True, "last_watched_ms": NOW - 1 * DAY_MS},
+        {
+            "id": STREMIO_ONLY,
+            "title_id": STREMIO_ONLY,
+            "type": "movie",
+            "name": "Imported Film",
+            "watched": True,
+            "last_watched_ms": NOW - 6 * DAY_MS,
+        },
+        {
+            "id": MOVIE_A,
+            "title_id": MOVIE_A,
+            "type": "movie",
+            "name": "Action One",
+            "watched": True,
+            "last_watched_ms": NOW - 1 * DAY_MS,
+        },
     ]
-    genres = {MOVIE_A: ["Action"], MOVIE_B: ["Action", "Thriller"], MOVIE_C: ["Drama"],
-              SHOW_A: ["Sci-Fi"], SHOW_B: ["Comedy"], STREMIO_ONLY: ["Thriller"]}
+    genres = {
+        MOVIE_A: ["Action"],
+        MOVIE_B: ["Action", "Thriller"],
+        MOVIE_C: ["Drama"],
+        SHOW_A: ["Sci-Fi"],
+        SHOW_B: ["Comedy"],
+        STREMIO_ONLY: ["Thriller"],
+    }
     return Inputs(progress=rows, states=states, titles={}, genres=genres, stremio=stremio)
 
 
@@ -203,7 +308,12 @@ class TestBrief:
 class TestHelpers:
     @pytest.mark.parametrize(
         ("device", "expected"),
-        [("tv-living", DEVICE_TV), ("phone-web", DEVICE_PHONE), ("Stremio", DEVICE_STREMIO), ("", DEVICE_TV)],
+        [
+            ("tv-living", DEVICE_TV),
+            ("phone-web", DEVICE_PHONE),
+            ("Stremio", DEVICE_STREMIO),
+            ("", DEVICE_TV),
+        ],
     )
     def test_device_classes(self, device, expected):
         assert device_of(device) == expected
@@ -275,8 +385,14 @@ class TestService:
 
         states = FilmStates(db)
         for entry in fixture_inputs().states:
-            states.set(user, entry["title_id"], entry["state"], bool(entry["value"]),
-                       at_ms=entry["changed_ms"], now_ms=NOW + 1000)
+            states.set(
+                user,
+                entry["title_id"],
+                entry["state"],
+                bool(entry["value"]),
+                at_ms=entry["changed_ms"],
+                now_ms=NOW + 1000,
+            )
 
     def test_recompute_stores_profile_and_brief(self, db):
         service, _ = self.service(db)
@@ -292,8 +408,11 @@ class TestService:
         self.seed(db)
         service.recompute("alice")
         calls = llm.calls
-        text = asyncio.run(service.brief_for("alice", "what should I watch?", quick=True,
-                                             writer="utubot-haiku", provider=None))
+        text = asyncio.run(
+            service.brief_for(
+                "alice", "what should I watch?", quick=True, writer="utubot-haiku", provider=None
+            )
+        )
         assert text
         assert llm.calls >= calls
 
@@ -301,24 +420,38 @@ class TestService:
         service, _ = self.service(db)
         self.seed(db)
         service.recompute("alice")
-        text = asyncio.run(service.brief_for("alice", "what should I watch?", quick=True,
-                                             writer="utubot-cloud", provider=None))
+        text = asyncio.run(
+            service.brief_for(
+                "alice", "what should I watch?", quick=True, writer="utubot-cloud", provider=None
+            )
+        )
         assert text == ""
 
     def test_an_unknown_writer_gets_no_brief(self, db):
         service, _ = self.service(db)
         self.seed(db)
         service.recompute("alice")
-        text = asyncio.run(service.brief_for("alice", "what should I watch?", quick=True,
-                                             writer="utubot-unlisted", provider=None))
+        text = asyncio.run(
+            service.brief_for(
+                "alice", "what should I watch?", quick=True, writer="utubot-unlisted", provider=None
+            )
+        )
         assert text == ""
 
     def test_a_question_that_is_factual_gets_no_brief(self, db):
         service, _ = self.service(db)
         self.seed(db)
         service.recompute("alice")
-        text = asyncio.run(service.brief_for("alice", "who plays the sheriff?", quick=True,
-                                             writer="utubot-haiku", provider=None, question_class="scene"))
+        text = asyncio.run(
+            service.brief_for(
+                "alice",
+                "who plays the sheriff?",
+                quick=True,
+                writer="utubot-haiku",
+                provider=None,
+                question_class="scene",
+            )
+        )
         assert text == ""
 
     def test_the_switch_off_gives_no_brief(self, db):
@@ -326,8 +459,11 @@ class TestService:
         self.seed(db)
         service.recompute("alice")
         service.set_enabled("alice", False)
-        text = asyncio.run(service.brief_for("alice", "what should I watch?", quick=True,
-                                             writer="utubot-haiku", provider=None))
+        text = asyncio.run(
+            service.brief_for(
+                "alice", "what should I watch?", quick=True, writer="utubot-haiku", provider=None
+            )
+        )
         assert text == ""
 
     def test_exclusions_are_kept_per_user(self, db):

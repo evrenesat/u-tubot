@@ -557,10 +557,10 @@ class TasteService:
 
     # -- writing
 
-    def recompute(self, user: str, offset_min: int = 0) -> dict[str, Any]:
+    def recompute(self, user: str) -> dict[str, Any]:
         now = self._now_ms()
         inputs = self.inputs(user)
-        profile = compute(inputs, self.tcfg, now, offset_min)
+        profile = compute(inputs, self.tcfg, now, self.tcfg.utc_offset_min)
         text = brief(profile, self.tcfg)
         counts = json.dumps(profile["source_counts"], sort_keys=True)
         with self.db.transaction() as conn:
@@ -633,7 +633,13 @@ class TasteService:
         return True
 
     async def _after_debounce(self, user: str) -> None:
-        await asyncio.sleep(self.tcfg.debounce_s)
+        loop = asyncio.get_running_loop()
+        waiter = loop.create_future()
+        handle = loop.call_later(self.tcfg.debounce_s, _resolve, waiter)
+        try:
+            await waiter
+        finally:
+            handle.cancel()
         try:
             self.recompute(user)
         except Exception:  # noqa: BLE001 - a failed compute must not stop the server; the next pass retries
@@ -643,3 +649,8 @@ class TasteService:
         pending = [task for task in self._pending.values() if not task.done()]
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
+
+
+def _resolve(waiter: asyncio.Future) -> None:
+    if not waiter.done():
+        waiter.set_result(None)

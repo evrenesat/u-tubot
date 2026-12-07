@@ -690,6 +690,8 @@ class TasteConfig(BaseModel):
     max_age_s: float = Field(default=24 * 3600.0, gt=0.0)
     debounce_s: float = Field(default=60.0, ge=0.0)
     top_n: int = Field(default=5, ge=1)
+    # The viewer's clock offset from UTC in minutes, for the time of day ("usually in the evening").
+    utc_offset_min: int = Field(default=0, ge=-840, le=840)
     # Phrases (any language) that make a question one where taste matters, checked before the planner's class.
     cue_words: list[str] = Field(
         default_factory=lambda: [

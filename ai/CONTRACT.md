@@ -2492,3 +2492,13 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - A reply's `choices[0].message.tool_calls` is parsed into `Completion.tool_calls` and `ChatResult.tool_calls`: a list of `ToolCall(id, name, arguments, raw_arguments, error)`, in the order the model sent them. `arguments` is the parsed JSON object; when it is not valid JSON or not an object, `arguments` is None, `raw_arguments` keeps the string and `error` says why. The call is kept, not dropped, so the caller can answer it with the error. An entry without a function name is ignored. A `tool_calls` value that is not a list is a malformed reply (`LLMError`), as before.
 - A reply with `tool_calls` and no text is no longer an error in `chat_result()` ("model returned no answer" is raised only when there is neither text nor tool calls). Callers that never pass `tools` see no change.
 - Clients: backend-only plumbing for the research agent (checkpoint A2 of the research agent plan); the phone and the extension see nothing new in this checkpoint: not applicable.
+
+## Taste profile (addendum, UTB-1093)
+
+- `GET /v1/me/taste` returns `{enabled, profile, brief, computed_at, version, source_counts, exclude: {title: [...], channel: [...]}}` for the signed-in user only. `profile` is the structured document (genres, kinds, `series_in_progress`, `finished_recent`, `abandoned`, `liked`, `disliked`, `liked_shares`, `viewing`, `trends`, `source_counts`); `brief` is at most `[taste] brief_max_chars` characters.
+- `PUT /v1/me/taste` takes `{"enabled"?: bool, "exclude"?: {"title"?: [ids], "channel"?: [keys]}, "clear"?: bool, "refresh"?: bool}`. Exclusions replace the list they name; `clear` deletes the stored profile; `refresh` schedules a debounced recompute. Returns the view. 400 on a bad body.
+- The profile is recomputed off the request path: daily (`FilmsLibrary.run`) and debounced after a progress write, a state change or a Stremio library refresh.
+- The writer gets the brief only for a question about taste (cue words, then the preset flag; never a factual or scene class) and only when the writer alias is listed by the gateway as `local`. A cloud, unknown or unreachable alias gets no brief. A user who switches it off, or who excludes a title, gets no brief that uses it.
+- Stremio import is one input (source `stremio`): a title the server has progress for is not counted from Stremio.
+- Clients: the TV app and the browser extension show and control this page in a follow-up (the phone page and the web admin are not built yet); the plan's parity row is added with it.
+- Not in this version: YouTube watch or search history (none on the server), per-title genres (`taste_title_meta` is empty until a genre pass fills it), a planner question class.
