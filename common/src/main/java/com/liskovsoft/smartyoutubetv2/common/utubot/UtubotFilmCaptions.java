@@ -228,7 +228,7 @@ public final class UtubotFilmCaptions {
                     }
 
                     long start = position == C.TIME_UNSET ? 0 : position;
-                    if (hasStart(start)) {
+                    if (hasEntry(start, text)) {
                         continue;
                     }
 
@@ -252,9 +252,10 @@ public final class UtubotFilmCaptions {
             return lines;
         }
 
-        private boolean hasStart(long start) {
+        /** A cue is kept once per batch position: several cues of one batch share the position, so the text tells them apart */
+        private boolean hasEntry(long start, String text) {
             for (CueEntry entry : entries) {
-                if (entry.startMs == start) {
+                if (entry.startMs == start && text.equals(entry.cue.text == null ? "" : entry.cue.text.toString().trim())) {
                     return true;
                 }
             }
