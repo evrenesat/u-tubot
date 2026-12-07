@@ -2045,6 +2045,15 @@ All routes take a user token or browser session (a state-changing call from a se
   `ok_ms` and the episodes.
 - Clients: the server half only (the TV and the web read it in later checkpoints). Parity: not applicable to the browser extension (no Continue watching).
 
+### Continue watching on the server (UTB-1055, checkpoint 3 of the watch-progress design)
+
+- `GET /v1/films/continue` (signed in; another user's rows never appear) -> `{"seq","generated_ms","more","items","hidden"}`. The answer is `derive_continue` (`film_continue.py`) over the user's `film_progress` rows, `film_states` watched rows and the stored episode lists, at the server clock.
+- `seq` is the top progress seq the list was computed from. `ETag` is a strong hash of the answer without `generated_ms`; `If-None-Match` with the same ETag (or `*`) answers `304` with the ETag and no body.
+- `items` (at most 100, newest first; `more` is true when cards were left out): `{"title_id","type","name","poster","kind":"resume"|"next"|"finished_unknown","id","season","episode","episode_title","position_ms","duration_ms","updated_ms","device","reason"}`. `reason` is `episodes_unknown` on a `finished_unknown` card and `null` otherwise.
+- `hidden`: every other title with a live row, `{"title_id","name","reason"}` with a reason from `dismissed`, `film_finished`, `series_complete`, `waiting_for_air_date`, `below_floor`, `unsupported_id`.
+- A series whose list is missing or a day old starts one background fetch per call (at most `[films] episodes_kick_max`); the answer never waits for it. Until the list exists a finished anchor is `finished_unknown`.
+- Clients: the server half only. The TV and the web render it in checkpoint 7 and later (the TV keeps its local rule as the offline fallback). Parity: not applicable to the browser extension (no Continue watching).
+
 ### Stremio library import (addendum, 2026-11-28, issue 308)
 
 The owner's Stremio watch state is copied into the per-user films store (the **My list** and **Continue watching** rows the TV reads). Import
