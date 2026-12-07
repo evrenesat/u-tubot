@@ -277,7 +277,8 @@ public final class UtubotFilmCutOpen {
             try {
                 UtubotRealDebridClient client = new UtubotRealDebridClient(settings.getFilmsAddonUrl(), settings.getFilmsRealDebridToken());
                 List<Stream> streams = UtubotRealDebridClient.sortedFor(client.streamsWithUncachedFallback(facts.type, facts.progressId,
-                        settings.getFilmsFewStreams()), device, settings.getFilmsPreferredSizeBytes());
+                        settings.getFilmsFewStreams()), device,
+                        UtubotStreamChoice.runningSecondsFor(0, UtubotRealDebridClient.TYPE_SERIES.equals(facts.type)));
                 Stream pick = UtubotFilmStreamPick.resolve(streams, null, client::resolvesToPlaceholder, null);
 
                 if (pick == null) {
