@@ -1,3 +1,13 @@
+## 2026-12-07 (UTB-1096: wake false accepts from TV audio, capped untapped captures, wake telemetry)
+
+- Cause (UTB-1095 evidence): 4 of 5 wake triggers were the TV's own audio; two untapped recordings ran to the 240 s cap; the intent gate let 3000-character monologues through.
+- Phone: an untapped (wake or barge-in) capture has its own limit, `wake_max_record_s` (default 30 s, 5 to 240). It ends on 2.5 s of silence after speech (`EndReason.SILENCE`, log `capture end reason=... ms=... voicedMs=...`). The tap cap `max_record_s` stays 240 s.
+- Phone telemetry: each trigger's time, score, voiced ms, recording seconds and outcome (`sent`, `no_speech`, `cancelled`) rides in the device report as `wake.events`.
+- Server: the intent gate holds a voice question whose words are mostly the TV's own subtitles (or stored transcript) within 60 s of the position, reason `tv-audio` (kind `accidental`), before the judge runs. Config `[intent] tv_audio_window_s` (60) and `tv_audio_overlap` (0.6). Off with `[intent] enabled = false`.
+- Admin: `GET /v1/admin/wake` summarises the stored `wake.events` (no new table, the report body already holds them). The "Wake word" page at `#/admin/wake` shows the trigger total, the sent share and the newest triggers.
+- Not wired: the `tv-audio` hold is not reported back to the phone, so the phone counts it as `sent`. Assumption: the admin page reads the server's hold counts from `intent_verdicts` and the phone's outcomes separately.
+- Tests: `tests/test_intent.py` (tv-audio), `tests/test_device_reports.py` (wake events), `tests/js/wake.test.mjs`; phone `WakeCaptureTest` and the voice suite (420 tests). Backend full suite 3525 passed; the language tests need `--extra research --extra asr`.
+
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
 - Cause: the answer's language was only asked for in the writer's prompt ("in the language of the question"). An English question on a Turkish video with an English screen got a half-Turkish answer, and the spoken answer used the one English voice, so Turkish was read as gibberish.

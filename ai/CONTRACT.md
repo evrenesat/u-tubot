@@ -1897,6 +1897,17 @@ All routes take a user token or browser session (a state-changing call from a se
   "Dismiss". Nothing is spoken, no sound, no navigation; the card lasts 24 h and at most the last 5 are kept in page state.
 - Config: `[intent]` in `config.example.toml`, `docs/server.md` ("Intent gate"). Off with `enabled = false`.
 
+### Wake false accepts: TV audio, capped captures, telemetry (addendum, 2026-12-07, UTB-1096)
+
+- Intent gate, TV audio: a voice question (`source` voice or listen, no `force`) whose words are at least `[intent] min_words` and at least
+  `tv_audio_overlap` (0.6) of them appear in order in the TV's own audio within `tv_audio_window_s` (60) of the position is held with reason `tv-audio`
+  (kind `accidental`), before the judge runs. The audio is `film.subtitles_near` on a player screen, else nothing. Counted and logged like other holds.
+- Phone wake captures: an untapped capture (wake or barge-in) is capped at `wake_max_record_s` (default 30 s) and ends after 2.5 s of silence following its
+  speech. A tap capture keeps `max_record_s` (240 s).
+- Device report `wake.events`: an array of `{at_ms, score, voiced_ms, rec_s, outcome}`, `outcome` one of `sent`, `no_speech`, `cancelled`. Stored with the report.
+- Admin: `GET /v1/admin/wake?days=&limit=` returns `{days, triggers, outcomes, sent_share, events}` from the stored reports. Page `#/admin/wake`.
+- Not reported to the phone: a `tv-audio` hold. The phone counts that trigger as `sent`.
+
 ### Acknowledged input and blank questions (addendum, 2026-12-04, UTB-786)
 
 - Blank questions: `POST /v1/me/research` with a blank or whitespace `question` answers `400 {"error":"no question"}` (no task, no gate, no
