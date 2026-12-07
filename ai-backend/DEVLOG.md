@@ -20,6 +20,14 @@
 - Tests: `tests/test_web_reader.py` (14) against a fake MCP HTTP server: JSON and SSE, session header, token header, only the two tools, lost session re-initialized once, lost twice is `failed`, refused token, lock wait gives `busy`, one read at a time, read timeout releases the lock, unreachable server, config needs URL and token, `reader-check` output.
 - Contract: "Phone research: research browser reader" addendum (outbound only, phone wire unchanged).
 - Live proof on svc (`utubot reader-check`) is pending the I0 infrastructure gate (firewall and token on svc); not run here.
+## 2026-12-06 (UTB-1047: review fixes on the page outcome, no false login walls)
+
+- `page_outcome.py`: the login rules (password, login button on a form, login phrase) apply to a page under 150 words in total (`small`), not to prose under 80 words. A header button "Log in" or "Sign in" on a list, a table or a short brief no longer makes the page login_required.
+- `FORM_ROLES` drops `searchbox`: a search box alone is not a login form.
+- A login button sets `login_button` only; the phrase flag is for headings, paragraphs and text. `LOGIN_PHRASE` has word boundaries on the Latin phrases ("catalog in" is not "log in").
+- `researchmode/fetch.py`: a final login path is refused only when the requested URL was not a login path too, as `classify` does. Test: a requested `/account/signin` that stays there is read.
+- Fixtures (synthetic): short news brief with a header "Log in" and a searchbox, front page of 40 listitems with a header "Sign in", stats table with a header "Log in"; the short help page about signing in stays login_required.
+- Tests: `tests/test_page_outcome.py` (+9), `tests/test_research_fetch.py` (+2, run with `--extra research`).
 
 ## 2026-12-06 (UTB-1021: review fixes on the spoilers, short spoilers and the fallback)
 
@@ -116,6 +124,16 @@
   `SearchService.configured`. Tests: 8 more (the two redirect-list cases and `list_skip`, both
   switches, the cached count, the engine URL, the pacing table); `uv run pytest -q` → 3185 passed,
   `ruff check` and `ruff format --check` clean.
+
+## 2026-12-06 (UTB-1031 checkpoint B2: page outcome classifier, research browser reads)
+
+- New `page_outcome.py`: `classify(requested_url, final_url, status, text)` returns `Outcome(kind, reason, confidence)`, kind `ok|login_required|blocked|failed`. Pure: input is the Playwright accessibility snapshot text (YAML-like tree), no HTML, no network, no site list.
+- Rules, in order: redirect to a login path or login host (not when the request was already one); status 403/429 blocked; captcha / unusual traffic / access denied phrases on a page under 150 words; password field or login button in a form on a page with under 80 words of prose; login phrases in several languages on such a page; status 401 login; other 4xx/5xx failed; under 15 words failed; else ok.
+- A login link in the header of a normal article stays ok (the prose-length guard).
+- Fixtures `tests/fixtures/page_outcome/`: synthetic social login wall, photo login wall, news article with a header "Sign in" link, captcha page, empty page. Hosts are example placeholders.
+- Tests: `tests/test_page_outcome.py` (22): the fixtures, redirects, statuses, multilingual phrases, long-article false-positive guards.
+- No wire change (internal module; B4 wires it into the reader). `ai/CONTRACT.md` unchanged.
+- Full suite: 3233 passed. Ruff check and format clean.
 
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, the server episode list cache)
 

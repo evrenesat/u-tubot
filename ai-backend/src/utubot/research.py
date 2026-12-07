@@ -236,8 +236,9 @@ WRITE_SYSTEM = (
     'document: {"title":"...","subtitle":"one line","hero_image":"<one of the listed image urls, or the word frame>",'
     '"markdown":"..."} is the long-form article the viewer reads on a page. {document_style} Markdown only: a short lead'
     " paragraph, then sections with ## headings (for example What you're seeing, Background, Key facts as a table or"
-    " list, People or places involved, Why it matters, Related to watch next; use the ones that fit), [n] citations,"
-    " pictures only as ![caption](<listed image url>), never HTML.\n"
+    " list, People or places involved, Why it matters; use the ones that fit), [n] citations,"
+    " pictures only as ![caption](<listed image url>), never HTML. Answer only what was asked: no suggestions of what"
+    " to watch, read or do next, and no recommendation sections, unless the question asks for them.\n"
     "Rules: every fact from outside the screen context cites its source in the text as [n], where n is the position of"
     " the source in your links block, and there is one links block with the sources you cited. Use only urls from the"
     " list below, copied exactly. Never put HTML in any field. Answer in the language of the question. "
