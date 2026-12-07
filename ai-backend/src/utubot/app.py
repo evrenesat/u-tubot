@@ -54,6 +54,7 @@ from .devicereports import DeviceReports, install_report_routes
 from .devicesettings import DeviceSettings, install_settings_routes
 from .episode_titles import EpisodeTitles
 from .feature import feature_run
+from .film_continue_routes import install_film_continue_routes
 from .film_episodes import FilmEpisodes
 from .film_progress_routes import install_film_progress_routes
 from .film_state_routes import install_film_state_routes
@@ -2185,6 +2186,7 @@ def create_app(
     install_stremio_routes(app, deps)
     install_film_state_routes(app, deps)
     install_film_progress_routes(app, deps)
+    install_film_continue_routes(app, deps)
     install_studio_routes(app, deps)
     return app
 

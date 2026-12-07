@@ -2045,6 +2045,15 @@ All routes take a user token or browser session (a state-changing call from a se
   `ok_ms` and the episodes.
 - Clients: the server half only (the TV and the web read it in later checkpoints). Parity: not applicable to the browser extension (no Continue watching).
 
+### Continue watching on the server (UTB-1055, checkpoint 3 of the watch-progress design)
+
+- `GET /v1/films/continue` (signed in; another user's rows never appear) -> `{"seq","generated_ms","more","items","hidden"}`. The answer is `derive_continue` (`film_continue.py`) over the user's `film_progress` rows, `film_states` watched rows and the stored episode lists, at the server clock.
+- `seq` is the top progress seq the list was computed from. `ETag` is a strong hash of the answer without `generated_ms`; `If-None-Match` with the same ETag (or `*`) answers `304` with the ETag and no body.
+- `items` (at most 100, newest first; `more` is true when cards were left out): `{"title_id","type","name","poster","kind":"resume"|"next"|"finished_unknown","id","season","episode","episode_title","position_ms","duration_ms","updated_ms","device","reason"}`. `reason` is `episodes_unknown` on a `finished_unknown` card and `null` otherwise.
+- `hidden`: every other title with a live row, `{"title_id","name","reason"}` with a reason from `dismissed`, `film_finished`, `series_complete`, `waiting_for_air_date`, `below_floor`, `unsupported_id`.
+- A series whose list is missing or a day old starts one background fetch per call (at most `[films] episodes_kick_max`); the answer never waits for it. Until the list exists a finished anchor is `finished_unknown`.
+- Clients: the server half only. The TV and the web render it in checkpoint 7 and later (the TV keeps its local rule as the offline fallback). Parity: not applicable to the browser extension (no Continue watching).
+
 ### Stremio library import (addendum, 2026-11-28, issue 308)
 
 The owner's Stremio watch state is copied into the per-user films store (the **My list** and **Continue watching** rows the TV reads). Import
@@ -2454,6 +2463,19 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - Wake case: the wake phrase starts a recording (`capture#<n> start`, then the page shows "Listening. Tap to send."); a tap ends it (`recording end reason=user ... -> sending`) and the page shows `Heard: <text>`. It needs a synthetic wake fixture (`wake-capital.wav` in `$FIXTURES`); with none the case prints `SKIP` with the reason and the run lists it under `SKIPPED:`, never PASS.
 - Notices and log lines are the ones on main (UTB-783): `Heard: <text>`, "I didn't hear words. ...", `recording end reason=<user|cap|timeout|cancel> ... -> sending|dropped:<why>`.
 - Clients: the phone app only (the extension has no microphone): not applicable.
+
+### Phone research: research browser reader (addendum, UTB-1030, checkpoints B1 to B3)
+
+- Outbound only; the phone wire does not change. `ai-backend/src/utubot/web_reader.py` uses the official MCP Python SDK (`mcp`) over Streamable HTTP at `[research] browser_mcp_url` (no default host), with `Authorization: Bearer <token>` read from the environment variable `[research] browser_token_env` (default `RESEARCH_MCP_TOKEN`).
+- One MCP session per read: `initialize` (protocol `2025-06-18`), `notifications/initialized`, then the calls; the session ends when the read finishes (the SDK sends `DELETE`). A 404 mid-read reopens the session once; a second loss is `failed`.
+- Only two tools are sent: `browser_navigate` with `{"url"}` and `browser_snapshot` with `{}` (no filename). A tool result with `isError` is `failed`.
+- The page URL is the `Page URL:` line of the snapshot; if the snapshot has none the read is `failed` (never the requested URL).
+- One process-wide lock: a caller waits `reader_wait_s` (20) for it, then gets `busy`; a read is cut at `reader_timeout_s` (30) with `timeout`. An answer larger than `browser_snapshot_max_bytes` (256 KiB) is refused while it is read (`failed`).
+- Outcomes of the client: `ok`, `busy`, `timeout`, `unavailable` (no URL or token, refused token, no answer), `failed`.
+- `read_page(url, user=...)` (B3) wraps the client: the browser is used only for a user with `research_browser = true` in `users.toml` (default off; others and no user get `unavailable`); the URL is checked before the browser navigates (http(s) only, public addresses only) and the final page URL is checked the same way (`unsafe`); a snapshot whose host is neither the requested host nor its registrable domain (public suffix list, `publicsuffix2`, offline) is discarded and retried once; a cross-domain redirect that persists is `login_required`.
+- Outcome names: `unsafe` is a URL refused by the safety check, so it does not collide with the research pipeline's `blocked` page outcome.
+- Not in this checkpoint: use from the research pipeline (B4).
+- CLI: `utubot reader-check <url>` prints `final url: ...`, `outcome: ok` and the first 300 characters of the snapshot; on error prints `outcome: <name>` and exits 1.
 
 ## Gateway tool calls (addendum, UTB-1029, research agent checkpoint A2)
 
