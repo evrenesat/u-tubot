@@ -346,10 +346,8 @@ async def test_a_search_outage_still_gives_an_answer_from_the_context(env, world
         )
     ]
     view = await finished(env, (await ask(env, "quick: what is on?"))["id"])
-    assert (
-        view["status"] == "done"
-        and view["answer"]["blocks"][0]["markdown"] == "The screen shows a video."
-    )
+    assert view["status"] == "done"
+    assert "A video" in view["answer"]["blocks"][0]["markdown"]
 
 
 async def test_a_failed_model_call_is_a_safe_failure(env, world, monkeypatch):

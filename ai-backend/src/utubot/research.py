@@ -139,6 +139,13 @@ NO_SEARCH_TEXT = (
 )
 RESTARTED_TEXT = "Restarted after a server restart"
 NO_SEARCH_NEEDED_TEXT = "No web search is needed for this question"
+PRESET_QUESTION = "what should i watch"
+PRESET_PREFIX = "Recommend what to watch from what is on screen: "
+BROWSE_LIST_MAX_CHARS = 1500
+BROWSE_TITLES_MAX = 6
+BROWSE_CARD_ROW_MAX = 12
+NO_WEB_SOURCES = "Sources: no web results. Answer from the screen context; when it lists titles and the question asks for a pick, recommend from that list."
+REFUSAL_PROBLEM = "do not refuse: answer best-effort from the screen context and the sources, naming the titles you based it on"
 FALLBACK_NOTE = "The answer could not be structured, so this is the plain text of it."
 
 # Cues of several words count anywhere. A bare word ("quick", "fast", ...) counts only at the start or end of the
@@ -172,6 +179,21 @@ DEICTIC_RE = re.compile(
     r"(?<!\w)(?:this|that|these|those|he|she|they|them|him|her|it|its|here|now|scene|episode|film|movie|show|video"
     r"|character|actor|actress|song|ending|watching|seeing|screen|bu|şu|bunu|bunun|bunlar|şunu|onu|onun|dizi|bölüm"
     r"|sahne|karakter|oyuncu|şarkı|izliyorum|izlediğim)(?!\w)",
+    re.IGNORECASE,
+)
+RECOMMEND_RE = re.compile(
+    r"(?<!\w)(?:what\s+(?:should|shall|can|could)\s+i\s+(?:watch|see)|what\s+to\s+(?:watch|see)|should\s+i\s+(?:watch|see)"
+    r"|recommend\w*|suggest\w*|worth\s+(?:watching|seeing)|best|ne\s+izlesem|ne\s+izleyeyim|[öo]ner\w*|tavsiye\w*)(?!\w)",
+    re.IGNORECASE,
+)
+JUDGE_RE = re.compile(
+    r"(?<!\w)(?:is\s+.+?\s+(?:good|bad|boring|worth|great|overrated|scary|funny|slow|fun)|worth\s+(?:it|a\s+watch)"
+    r"|reviews?|what\s+is\s+(?:this|it|that)\s+about|s[ıi]k[ıi]c[ıi]\s+m[ıi]|iyi\s+mi)(?!\w)",
+    re.IGNORECASE,
+)
+REFUSAL_RE = re.compile(
+    r"(?<!\w)(?:can(?:'|\u2019)?not\s+answer|can(?:'|\u2019)?t\s+answer|cannot\s+tell|can(?:'|\u2019)?t\s+tell"
+    r"|no\s+sources?\s+(?:were\s+|was\s+)?found|from\s+the\s+material\s+i\s+have)(?!\w)",
     re.IGNORECASE,
 )
 FILLER_RE = re.compile(r"^(?:(?:um+|uh+|erm?|okay\s+so)(?:[\s,.!?-]+|$))+", re.IGNORECASE)
@@ -221,6 +243,11 @@ FILM_NO_PICTURE = (
     "The picture of the film at the moment the viewer spoke could not be taken. Do not describe, name or guess who is"
     " shown. The spoken answer must say in one plain sentence: I could not get the picture from the film."
 )
+RECOMMEND_RULE = (
+    "When the context lists titles on the screen and the question asks for a recommendation, an opinion or how good a title"
+    " is, never say you cannot answer. Recommend 2 to 4 titles from the list, one line each, and say what you based the"
+    " picks on (the screen list and the sources, when there are some)."
+)
 WRITE_SYSTEM = (
     "You answer a viewer's question about what is on their TV, for a phone screen. Use only the context, the frame"
     " description and the numbered sources; say so when they do not tell. Reply with JSON only, no prose:\n"
@@ -254,7 +281,7 @@ WRITE_SYSTEM = (
     + " "
     + SPOILER_RULE
     + " The document title and subtitle come from the question or its answer, never from the screen context unless the"
-    " question asks about the screen. " + CHATTER_RULE + " {style}"
+    " question asks about the screen. " + RECOMMEND_RULE + " " + CHATTER_RULE + " {style}"
 )
 QUICK_STYLE = "Be brief: one short text block, at most one card or image."
 ACCURATE_STYLE = "Be thorough but compact: lead with the answer, then the useful detail."
@@ -482,7 +509,13 @@ def screen_key(state: dict[str, Any], bucket_s: int) -> str:
     if state.get("screen") == "film" and (film.get("id") or film.get("name")):
         return f"film:{film.get('id') or film.get('name')}@{position}"
     focused = (state.get("focused") or {}).get("video_id") or ""
-    return f"{state.get('screen')}:{state.get('title') or ''}:{state.get('query') or ''}:{focused}"
+    rows = state.get("rows") or []
+    listed = (
+        ":" + hashlib.sha256(browse_text(state).encode()).hexdigest()[:12]
+        if rows or state.get("section")
+        else ""
+    )
+    return f"{state.get('screen')}:{state.get('title') or ''}:{state.get('query') or ''}:{focused}{listed}"
 
 
 def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int) -> str:
@@ -492,6 +525,83 @@ def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int) ->
 
 STALE_NOTE = "The TV had not reported for a while at that moment, so this may be out of date."
 LATEST_NOTE = "The TV had reported nothing before that moment, so this is its latest state."
+
+
+def is_preset(question: str) -> bool:
+    return normal_question(question) == PRESET_QUESTION
+
+
+def is_recommendation(question: str) -> bool:
+    return bool(RECOMMEND_RE.search(question))
+
+
+def is_judgement(question: str) -> bool:
+    """A recommendation, an opinion or a question about how good or what a title is: it needs the screen titles."""
+    return is_recommendation(question) or bool(JUDGE_RE.search(question))
+
+
+def refused(answer: dict[str, Any]) -> bool:
+    texts = [str(answer.get("spoken") or "")]
+    texts += [
+        str(b.get("markdown") or "") for b in answer.get("blocks") or [] if isinstance(b, dict)
+    ]
+    return any(REFUSAL_RE.search(t) for t in texts)
+
+
+def _card_text(card: dict[str, Any]) -> str:
+    title = card.get("title") or card.get("id") or "untitled"
+    facts = ", ".join(str(v) for v in (card.get("year"), card.get("kind")) if v)
+    mark = " [focused]" if card.get("focused") else ""
+    return f"{title} ({facts}){mark}" if facts else f"{title}{mark}"
+
+
+def browse_text(state: dict[str, Any]) -> str:
+    """The browse screen as text: its section, each row with its cards (title, year, kind) and the focused card."""
+    lines: list[str] = []
+    if state.get("section"):
+        lines.append(f"Section: {state['section']}")
+    for row in state.get("rows") or []:
+        cards = [_card_text(c) for c in row.get("cards") or [] if isinstance(c, dict)][
+            :BROWSE_CARD_ROW_MAX
+        ]
+        if cards:
+            lines.append(f"Row {row.get('title') or 'untitled'}: " + "; ".join(cards))
+    focused = (state.get("focused") or {}).get("title")
+    if focused and (lines or state.get("screen") == "browse"):
+        lines.append(f"Focused: {focused}")
+    return "\n".join(lines)[:BROWSE_LIST_MAX_CHARS]
+
+
+def screen_titles(state: dict[str, Any], limit: int = BROWSE_TITLES_MAX) -> list[str]:
+    """The titles on screen, in order: the focused card, then the row cards, then the visible cards; no repeats."""
+    names: list[str] = []
+    for card in [
+        (state.get("focused") or {}),
+        *(c for r in state.get("rows") or [] for c in r.get("cards") or []),
+    ]:
+        if isinstance(card, dict) and card.get("title") and card["title"] not in names:
+            names.append(card["title"])
+    for card in state.get("visible") or []:
+        if isinstance(card, dict) and card.get("title") and card["title"] not in names:
+            names.append(card["title"])
+    return names[:limit]
+
+
+def preset_question(state: dict[str, Any]) -> str:
+    listed = "; ".join(line for line in browse_text(state).splitlines() if line)
+    return PRESET_PREFIX + (listed or "nothing reported on the TV")
+
+
+def fallback_query(question: str, titles: list[str]) -> str:
+    names = "; ".join(titles[:3])
+    if is_recommendation(question):
+        return (f"best {names}" if names else question)[:TITLE_MAX_CHARS]
+    return f"{question} {names}".strip()[:TITLE_MAX_CHARS]
+
+
+BEST_EFFORT_NOTE = (
+    "I could not give a full answer, so here is what is on screen{titles}. Ask again to narrow it down."
+)
 
 
 def public_state(state: dict[str, Any]) -> dict[str, Any]:
@@ -1136,6 +1246,14 @@ def fallback_answer(
     return answer
 
 
+def best_effort_answer(
+    question: str, titles: list[str], found: Found, cfg: ResearchConfig
+) -> dict[str, Any]:
+    names = "; ".join(titles[:3])
+    text = BEST_EFFORT_NOTE.format(titles=f": {names}" if names else "")
+    return fallback_answer(text, found, cfg, question)
+
+
 def first_image(answer: dict[str, Any] | None) -> str | None:
     for block in (answer or {}).get("blocks", []):
         if block["type"] == "image":
@@ -1300,6 +1418,8 @@ class ResearchService:
                 raise ResearchRefused(404, "no such research to copy the screen from")
             state, task_device = json.loads(old["screen"]), old["device_id"]
             onset_at, onset_source = old["onset_at"], old["onset_source"]
+        if is_preset(text):
+            text = preset_question(state)
         now = self.clock()
         session = (
             int(parent["session_id"])
@@ -1724,11 +1844,15 @@ class ResearchService:
             )
             return chatter_answer(row["answer_lang"] or self.cfg.research.answer_default_lang)
         screen = self._context(
-            task_id, state, row["raw_question"], no_future=bool(row["no_future"])
+            task_id, state, row["raw_question"], no_future=bool(row["no_future"]), quick=quick
         )
         earlier = self.conversation(row)
-        about_screen = refers_to_screen(question) or is_visual(question)
-        context = "\n\n".join(part for part in (screen if about_screen else "", earlier) if part)
+        about_screen = refers_to_screen(question) or is_visual(question) or is_judgement(question)
+        titles = screen_titles(state)
+        listed = browse_text(state)
+        context = "\n\n".join(
+            part for part in (screen if about_screen else "", listed, earlier) if part
+        )
         description = None
         if _has_picture(state) and about_screen and (not quick or is_visual(question)):
             description = await self._vision(
@@ -1736,7 +1860,13 @@ class ResearchService:
             )
         queries = (
             await self._plan(
-                task_id, user, question, context if about_screen else "", description, quick
+                task_id,
+                user,
+                question,
+                context if about_screen else "",
+                description,
+                quick,
+                titles if is_judgement(question) else [],
             )
             if rc.search_url
             else []
@@ -1745,7 +1875,16 @@ class ResearchService:
         if not quick and rc.read_pages:
             await self._read(task_id, found)
         answer = await self._write(
-            task_id, user, question, context, description, found, quick, row["answer_lang"]
+            task_id,
+            user,
+            question,
+            context,
+            description,
+            found,
+            quick,
+            row["answer_lang"],
+            refusal_ok=bool(titles or listed or found.sources),
+            titles=titles,
         )
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
@@ -1758,6 +1897,7 @@ class ResearchService:
         raw: str | None = None,
         *,
         no_future: bool = False,
+        quick: bool = False,
     ) -> str:
         rc = self.cfg.research
         lines: list[str] = []
@@ -1789,12 +1929,15 @@ class ResearchService:
             titles = [c.get("title") for c in state.get("visible") or [] if c.get("title")]
             if titles:
                 lines.append("Visible cards: " + "; ".join(titles))
-            around = self._transcript_near(state, no_future=no_future)
-            if around:
-                lines.append("Transcript near the position:\n" + around)
-            subtitles = self._subtitles_near(film, float(state.get("position_s") or 0.0), no_future)
-            if subtitles:
-                lines.append("Subtitles near the position:\n" + subtitles)
+            if not quick:
+                around = self._transcript_near(state, no_future=no_future)
+                if around:
+                    lines.append("Transcript near the position:\n" + around)
+                subtitles = self._subtitles_near(
+                    film, float(state.get("position_s") or 0.0), no_future
+                )
+                if subtitles:
+                    lines.append("Subtitles near the position:\n" + subtitles)
         text = "\n".join(lines)[: rc.context_max_chars] or "The TV has reported nothing."
         self.step(task_id, STEP_CONTEXT, _context_step(state, raw))
         return text
@@ -1962,7 +2105,9 @@ class ResearchService:
         self.step(task_id, STEP_VISION, "No picture of the screen is available")
         return None
 
-    async def _plan(self, task_id, user, question, context, description, quick) -> list[str]:
+    async def _plan(
+        self, task_id, user, question, context, description, quick, titles: list[str] | None = None
+    ) -> list[str]:
         rc = self.cfg.research
         count = rc.quick_queries if quick else rc.accurate_queries
         parts = [f"Question: {question}"]
@@ -1990,6 +2135,8 @@ class ResearchService:
         except (LLMError, ValueError):
             queries = [question]
         queries = queries[:count]
+        if not queries and titles:
+            queries = [fallback_query(question, titles)]
         if not queries:
             self.step(task_id, STEP_SEARCH, NO_SEARCH_NEEDED_TEXT)
             return queries
@@ -2172,6 +2319,9 @@ class ResearchService:
         found: Found,
         quick: bool,
         lang: str | None = None,
+        *,
+        refusal_ok: bool = False,
+        titles: list[str] | None = None,
     ):
         rc = self.cfg.research
         lang = lang or rc.answer_default_lang
@@ -2216,6 +2366,10 @@ class ResearchService:
             if answer is not None and description == FILM_NO_PICTURE:
                 if NO_PICTURE_SAID not in str(answer.get("spoken", "")).casefold():
                     answer, problems = None, ["say: I could not get the picture from the film"]
+            if refusal_ok and refused(answer if answer is not None else {"spoken": raw or ""}):
+                if attempt == 1:
+                    return best_effort_answer(question, titles, found, rc)
+                answer, problems = None, [REFUSAL_PROBLEM]
             if answer is not None:
                 language_issues = language_problems(answer, lang, languages)
                 if not language_issues:
@@ -2415,6 +2569,8 @@ def _context_step(state: dict[str, Any], raw: str | None = None) -> str:
     if not state:
         return asked + "The TV has reported nothing; answering from the question alone"
     title = state.get("title") or (state.get("film") or {}).get("name") or state.get("screen")
+    if state.get("rows"):
+        title = f"{state.get('section') or 'browse'}, {len(state['rows'])} rows"
     return f"{asked}On screen: {title}"
 
 
@@ -2492,7 +2648,7 @@ def _write_prompt(question: str, context: str, description: str | None, found: F
                 lines.append("Page text: " + source.text)
         parts.append("Sources (numbered; copy urls exactly):\n" + "\n".join(lines))
     else:
-        parts.append("Sources: none were found; answer from the context only and say so.")
+        parts.append(NO_WEB_SOURCES)
     if found.images:
         parts.append(
             "Images you may use (copy urls exactly):\n"
