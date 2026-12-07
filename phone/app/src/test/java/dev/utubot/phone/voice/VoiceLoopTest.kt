@@ -336,7 +336,7 @@ class VoiceLoopTest {
         val api = FakeApi()
         val transcripts = mutableListOf<String>()
         val wake = FakeWake()
-        val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 4 }, "en", { transcripts += it }, { error(it) })
+        val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 240 }, "en", { transcripts += it }, { error(it) }, wakeMaxRecordS = { 4 })
         loop.start()
         wake.fire = true
         speechWithPauses(loop, 5)
@@ -352,7 +352,7 @@ class VoiceLoopTest {
         val wake = FakeWake()
         val errors = mutableListOf<String>()
         val logs = mutableListOf<String>()
-        val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 2 }, "en", {}, { errors += it }, log = { logs += it })
+        val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 240 }, "en", {}, { errors += it }, log = { logs += it }, wakeMaxRecordS = { 2 })
         loop.start()
         wake.fire = true
         repeat(20) { loop.onFrame(ROOM) }
@@ -1033,7 +1033,7 @@ class VoiceLoopTest {
         }
         val wake = FakeWake()
         val errors = mutableListOf<String>()
-        val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 5 }, "en", {}, { errors += it })
+        val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 240 }, "en", {}, { errors += it }, wakeMaxRecordS = { 5 })
         loop.start()
         wake.fire = true
         speechWithPauses(loop, 3)

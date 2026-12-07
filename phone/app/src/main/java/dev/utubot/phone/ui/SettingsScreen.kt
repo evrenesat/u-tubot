@@ -41,8 +41,11 @@ import dev.utubot.phone.voice.DEFAULT_INPUT_GAIN
 import dev.utubot.phone.voice.applySliders
 import dev.utubot.phone.voice.MAX_INPUT_GAIN
 import dev.utubot.phone.voice.MAX_MAX_RECORD_S
+import dev.utubot.phone.voice.MAX_WAKE_MAX_RECORD_S
 import dev.utubot.phone.voice.MIN_INPUT_GAIN
 import dev.utubot.phone.voice.MIN_MAX_RECORD_S
+import dev.utubot.phone.voice.MIN_WAKE_MAX_RECORD_S
+import dev.utubot.phone.voice.clampWakeMaxRecord
 import dev.utubot.phone.voice.MicSource
 import dev.utubot.phone.voice.MicStatus
 import dev.utubot.phone.voice.VoiceService
@@ -82,6 +85,7 @@ fun SettingsScreen(
     var sensitivity by remember { mutableStateOf(settings.sensitivity) }
     var wake by remember { mutableStateOf(settings.wakeWordEnabled) }
     var maxRecord by remember { mutableStateOf(settings.maxRecordS.toString()) }
+    var wakeMaxRecord by remember { mutableStateOf(settings.wakeMaxRecordS.toString()) }
     var timeout by remember { mutableStateOf(settings.promptTimeoutS) }
     var spoken by remember { mutableStateOf(settings.spokenDetail) }
     var themeMode by remember { mutableStateOf(settings.themeMode) }
@@ -113,6 +117,7 @@ fun SettingsScreen(
             wakeWordEnabled = wake,
             sensitivity = sensitivity,
             maxRecordS = clampMaxRecord(maxRecord.toIntOrNull() ?: settings.maxRecordS),
+            wakeMaxRecordS = clampWakeMaxRecord(wakeMaxRecord.toIntOrNull() ?: settings.wakeMaxRecordS),
             promptTimeoutS = clampTimeout(timeout),
             spokenDetail = spoken,
             themeMode = themeMode,
@@ -206,6 +211,18 @@ fun SettingsScreen(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = wakeMaxRecord,
+            onValueChange = { wakeMaxRecord = it.filter(Char::isDigit).take(3) },
+            label = { Text("Wake recording limit (seconds, $MIN_WAKE_MAX_RECORD_S to $MAX_WAKE_MAX_RECORD_S)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            "A question started by the wake word ends after 2.5 s of silence or at this limit, whichever comes first.",
+            style = MaterialTheme.typography.bodySmall,
         )
         Text("Spoken answers: ${spoken.label}", style = MaterialTheme.typography.titleMedium)
         SpokenDetail.entries.forEach { option ->

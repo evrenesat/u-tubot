@@ -26,6 +26,9 @@ data class WakeCounts(
     val isEmpty: Boolean get() = this == WakeCounts()
 }
 
+/** One wake trigger's end: when it fired, its score, the voiced and recorded time, and the outcome ([WAKE_SENT], [WAKE_NO_SPEECH] or [WAKE_CANCELLED]). */
+data class WakeEvent(val atMs: Long, val score: Float, val voicedMs: Long, val recS: Int, val outcome: String)
+
 /**
  * Counters kept by the voice loop; [drain] hands out what was counted since the last call. A trigger is false when its
  * prompt is cancelled or its transcript is empty (the loop decides). Counts only; no audio.
@@ -37,6 +40,16 @@ class WakeStats {
     private var seenOverruns = 0
     private var bargeInTriggers = 0
     private var bargeInFalseTriggers = 0
+    private val events = ArrayList<WakeEvent>()
+
+    @Synchronized
+    fun event(event: WakeEvent) {
+        events += event
+    }
+
+    /** The wake trigger events since the last call; the store keeps them until the report is sent. */
+    @Synchronized
+    fun drainEvents(): List<WakeEvent> = events.toList().also { events.clear() }
 
     @Synchronized
     fun listened(samples: Int) {

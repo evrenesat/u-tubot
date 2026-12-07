@@ -205,8 +205,8 @@ class QuietMicrophoneTest {
         repeat(40) { loop.onFrame(LOUD) }
         loop.tap()
         advanceUntilIdle()
-        val end = lines.single { it.startsWith("recording end ") }
-        assertTrue(end, Regex("recording end reason=user ms=\\d+ voicedMs=\\d+ rms=\\d+ floor=\\d+ threshold=\\d+ peak=\\d+ -> sending").matches(end))
+        val end = lines.single { it.startsWith("capture end ") }
+        assertTrue(end, Regex("capture end reason=user ms=\\d+ voicedMs=\\d+ rms=\\d+ floor=\\d+ threshold=\\d+ peak=\\d+ -> sending").matches(end))
         assertTrue(lines.any { Regex("speech: \\d+ chars in \\d+ ms").matches(it) })
     }
 
@@ -220,7 +220,7 @@ class QuietMicrophoneTest {
         loop.tap()
         advanceUntilIdle()
         assertEquals(0, api.speechCalls)
-        assertTrue(lines.single { it.startsWith("recording end") }.endsWith("-> dropped:no-voice"))
+        assertTrue(lines.single { it.startsWith("capture end") }.endsWith("-> dropped:no-voice"))
     }
 
     @Test

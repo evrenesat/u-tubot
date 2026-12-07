@@ -248,6 +248,7 @@ class VoiceService : Service() {
             speaker = speaker,
             cue = cue,
             maxRecordS = { settings.maxRecordS },
+            wakeMaxRecordS = { settings.wakeMaxRecordS },
             promptTimeoutS = { settings.promptTimeoutS },
             language = Locale.getDefault().language,
             onTranscript = VoiceHub::transcribed,
@@ -419,6 +420,7 @@ class VoiceService : Service() {
             delay(COUNT_INTERVAL_MS)
             val d = detector
             store.add(voice.stats.drain(d?.overruns ?: 0))
+            store.addEvents(voice.stats.drainEvents())
             if (d != null) Log.i(LOG_TAG, "wake: ${d.chunks} chunks, slowest ${d.slowestChunkMs} ms, ${d.overruns} over ${CHUNK_BUDGET_MS} ms")
         }
     }
@@ -501,7 +503,7 @@ class VoiceService : Service() {
         sessionJobs.clear()
         val old = loop
         loop = null
-        old?.let { voice -> counts?.add(voice.stats.drain(detector?.overruns ?: 0)) }
+        old?.let { voice -> counts?.add(voice.stats.drain(detector?.overruns ?: 0)); counts?.addEvents(voice.stats.drainEvents()) }
         counts = null
         old?.stop()
         VoiceHub.loop = null

@@ -61,7 +61,7 @@ class WakeReportTest {
         assertEquals("barge-ins are reported apart", 4, wake["barge_in_triggers"]!!.jsonPrimitive.int)
         assertEquals(3, wake["barge_in_false_triggers"]!!.jsonPrimitive.int)
         assertEquals("hey jarvis", wake["phrase"]!!.jsonPrimitive.content)
-        assertEquals(setOf("phrase", "model_version", "sensitivity", "listening_s", "triggers", "false_triggers", "overruns", "barge_in_triggers", "barge_in_false_triggers", "period_start_ms", "period_end_ms"), wake.keys)
+        assertEquals(setOf("phrase", "model_version", "sensitivity", "listening_s", "triggers", "false_triggers", "overruns", "barge_in_triggers", "barge_in_false_triggers", "period_start_ms", "period_end_ms", "events"), wake.keys)
     }
 
     @Test

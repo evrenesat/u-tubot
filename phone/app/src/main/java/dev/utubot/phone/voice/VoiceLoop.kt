@@ -43,6 +43,9 @@ const val WAKE_STOP_HOLD_MS = 3_000L
 /** A wake word that ends a recording cuts this much audio from its end, so the phrase is not sent. */
 const val WAKE_PHRASE_TRIM_MS = 1_500L
 
+/** An untapped capture (wake or barge-in) ends this long after its speech stopped, once speech started. */
+const val WAKE_SILENCE_END_MS = 2_500L
+
 /** Shown when a recording had too little voice in it to be sent; never spoken. */
 fun nothingHeard(rms: Int, threshold: Int): String = "I didn't hear words. Level $rms (needs $threshold). Speak closer or raise Input gain."
 
@@ -51,6 +54,10 @@ fun nothingHeard(rms: Int, threshold: Int): String = "I didn't hear words. Level
  * About the shortest real word (e.g. "stop") above the noise floor; anything longer is sent and the server drops noise it cannot read.
  */
 const val WAKE_SPEECH_MIN_MS = 350L
+
+const val WAKE_SENT = "sent"
+const val WAKE_NO_SPEECH = "no_speech"
+const val WAKE_CANCELLED = "cancelled"
 
 /** Shown when a recording is too long for the speech route (HTTP 413); the question is not kept. */
 const val TOO_LONG_TEXT = "That recording was too long; please ask a shorter question"
@@ -76,6 +83,9 @@ interface WakeDetector {
 
     /** Chunks that took longer than the audio they cover (the detector fell behind). */
     val overruns: Int get() = 0
+
+    /** The score of the wake keyword on the latest chunk, for the trigger's telemetry. */
+    fun score(): Float = 0f
 }
 
 interface Speaker {
@@ -138,6 +148,7 @@ class VoiceLoop(
     private val pausedText: () -> String = { DEFAULT_PAUSED_TEXT },
     private val onRefused: () -> Unit = {},
     private val wakeSpeechMs: Long = WAKE_SPEECH_MIN_MS,
+    private val wakeMaxRecordS: () -> Int = { DEFAULT_WAKE_MAX_RECORD_S },
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -150,6 +161,8 @@ class VoiceLoop(
     private val preTrigger = PreTriggerBuffer()
     private var wakePrompt: Trigger? = null
     private var pendingWake: Trigger? = null
+    private var wakeAtMs = 0L
+    private var wakeScore = 0f
     private var ducked = false
     private var holdOff: Job? = null
     val state: StateFlow<VoiceStatus> = status.asStateFlow()
@@ -408,9 +421,17 @@ class VoiceLoop(
         wakePrompt = pendingWake
         val trigger = pendingWake
         pendingWake = null
+        if (trigger == Trigger.Wake) {
+            wakeAtMs = System.currentTimeMillis()
+            wakeScore = wake?.score() ?: 0f
+        }
         speaker.stop()
         cue.heard()
-        val rec = PromptRecorder(maxRecordS(), promptTimeoutS())
+        val rec = if (trigger == null) {
+            PromptRecorder(maxRecordS(), promptTimeoutS())
+        } else {
+            PromptRecorder(wakeMaxRecordS(), promptTimeoutS(), WAKE_SILENCE_END_MS)
+        }
         log("capture start trigger=${triggerName(trigger)} app=${if (appPlaying) "playing" else "quiet"} state=${status.value.state}")
         if (wakePrompt != null) rec.preroll(preTrigger.snapshot(dropTailMs = WAKE_PHRASE_TRIM_MS))
         preTrigger.clear()
@@ -431,11 +452,18 @@ class VoiceLoop(
         wakePrompt = null
         if (result.reason == EndReason.USER_CANCEL) {
             logEnd(result, "dropped:cancelled")
+            wakeEvent(fromWake, result, WAKE_CANCELLED)
             fromWake?.let(::falseTrigger)
             rest()
             return
         }
         send(result, fromWake)
+    }
+
+    /** A wake capture's end, for the device report: its time, score, voiced and recorded length, and outcome. */
+    private fun wakeEvent(fromWake: Trigger?, result: PromptResult, outcome: String) {
+        if (fromWake != Trigger.Wake) return
+        stats.event(WakeEvent(wakeAtMs, wakeScore, result.voicedMs, (result.durationMs / MS_PER_SECOND).toInt(), outcome))
     }
 
     private fun logEnd(result: PromptResult, outcome: String) {
@@ -444,9 +472,10 @@ class VoiceLoop(
             EndReason.USER_CANCEL -> "cancel"
             EndReason.CAP -> "cap"
             EndReason.TIMEOUT -> "timeout"
+            EndReason.SILENCE -> "silence"
         }
         log(
-            "recording end reason=$reason ms=${result.durationMs} voicedMs=${result.voicedMs} rms=${result.rms} " +
+            "capture end reason=$reason ms=${result.durationMs} voicedMs=${result.voicedMs} rms=${result.rms} " +
                 "floor=${result.floor} threshold=${result.threshold} peak=${result.peak} -> $outcome",
         )
     }
@@ -459,18 +488,21 @@ class VoiceLoop(
         if (fromWake != null && result.voicedMs < wakeSpeechMs) {
             logEnd(result, "dropped:no-speech")
             log("capture discarded: no speech, trigger=${triggerName(fromWake)}, voicedMs=${result.voicedMs}")
+            wakeEvent(fromWake, result, WAKE_NO_SPEECH)
             falseTrigger(fromWake)
             rest()
             return
         }
         if (result.voicedMs < MIN_VOICED_MS) {
             logEnd(result, "dropped:no-voice")
+            wakeEvent(fromWake, result, WAKE_NO_SPEECH)
             fromWake?.let(::falseTrigger)
             onError(nothingHeard(result.rms, result.threshold))
             rest()
             return
         }
         logEnd(result, "sending")
+        wakeEvent(fromWake, result, WAKE_SENT)
         set(VoiceState.Transcribing)
         job = scope.launch {
             val started = System.currentTimeMillis()

@@ -20,6 +20,11 @@ const val DEFAULT_MAX_RECORD_S = 240
 const val MIN_MAX_RECORD_S = 5
 const val MAX_MAX_RECORD_S = 240
 
+/** The longest an untapped (wake or barge-in) capture runs; separate from the tap cap, so a TV's dialogue cannot fill 240 s. */
+const val DEFAULT_WAKE_MAX_RECORD_S = 30
+const val MIN_WAKE_MAX_RECORD_S = 5
+const val MAX_WAKE_MAX_RECORD_S = 240
+
 /** The prompt timeout in seconds; 0 is off (the recording ends only by a tap, a wake phrase or the cap). */
 const val DEFAULT_PROMPT_TIMEOUT_S = 0
 const val MIN_PROMPT_TIMEOUT_S = 0
@@ -80,6 +85,7 @@ data class VoiceSettings(
     val wakeWordEnabled: Boolean = true,
     val sensitivity: Sensitivity = Sensitivity.Medium,
     val maxRecordS: Int = DEFAULT_MAX_RECORD_S,
+    val wakeMaxRecordS: Int = DEFAULT_WAKE_MAX_RECORD_S,
     val promptTimeoutS: Int = DEFAULT_PROMPT_TIMEOUT_S,
     val spokenDetail: SpokenDetail = SpokenDetail.DEFAULT,
     val themeMode: ThemeMode = ThemeMode.Auto,
@@ -93,6 +99,8 @@ data class VoiceSettings(
 }
 
 fun clampMaxRecord(seconds: Int): Int = seconds.coerceIn(MIN_MAX_RECORD_S, MAX_MAX_RECORD_S)
+
+fun clampWakeMaxRecord(seconds: Int): Int = seconds.coerceIn(MIN_WAKE_MAX_RECORD_S, MAX_WAKE_MAX_RECORD_S)
 
 /** 0 is off; anything else is kept within the range. */
 fun clampTimeout(seconds: Int): Int = seconds.coerceIn(MIN_PROMPT_TIMEOUT_S, MAX_PROMPT_TIMEOUT_S)
@@ -118,6 +126,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
     private val sensitivity = stringPreferencesKey("wake_sensitivity")
     private val wake = booleanPreferencesKey("wake_word_enabled")
     private val maxRecord = intPreferencesKey("max_record_s")
+    private val wakeMaxRecord = intPreferencesKey("wake_max_record_s")
     private val aloud = booleanPreferencesKey("read_aloud")
     private val spoken = stringPreferencesKey("spoken_detail")
     private val timeout = intPreferencesKey("prompt_timeout_s")
@@ -136,6 +145,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             wakeWordEnabled = prefs[wake] ?: defaults.wakeWordEnabled,
             sensitivity = Sensitivity.fromParam(prefs[sensitivity]),
             maxRecordS = clampMaxRecord(prefs[maxRecord] ?: defaults.maxRecordS),
+            wakeMaxRecordS = clampWakeMaxRecord(prefs[wakeMaxRecord] ?: defaults.wakeMaxRecordS),
             promptTimeoutS = clampTimeout(promptTimeout(prefs[timeout], prefs[timeoutSet] == true) ?: defaults.promptTimeoutS),
             spokenDetail = prefs[spoken]?.let { SpokenDetail.fromParam(it) }
                 ?: prefs[aloud]?.let { SpokenDetail.fromReadAloud(it) }
@@ -168,6 +178,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             it[wake] = value.wakeWordEnabled
             it[sensitivity] = value.sensitivity.name
             it[maxRecord] = clampMaxRecord(value.maxRecordS)
+            it[wakeMaxRecord] = clampWakeMaxRecord(value.wakeMaxRecordS)
             it[timeout] = clampTimeout(value.promptTimeoutS)
             it[timeoutSet] = true
             it[spoken] = value.spokenDetail.param

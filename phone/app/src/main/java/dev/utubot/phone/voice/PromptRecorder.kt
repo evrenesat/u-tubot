@@ -20,7 +20,7 @@ private const val PREROLL_FRAME_SAMPLES = 1280
 /** Fewer voiced milliseconds than this and the recording is taken as empty: nothing is sent to the speech route. */
 const val MIN_VOICED_MS = 300L
 
-enum class EndReason { USER_DONE, USER_CANCEL, WAKE_STOP, CAP, TIMEOUT }
+enum class EndReason { USER_DONE, USER_CANCEL, WAKE_STOP, CAP, TIMEOUT, SILENCE }
 
 /**
  * A finished recording. [wav] is the audio to send, already scaled when it had voice in it. [rms] is the loudest second of the
@@ -49,21 +49,26 @@ fun noiseFloor(energies: List<Int>): Int {
 fun voiceThreshold(floor: Int): Int = maxOf(VOICE_RATIO * floor, VOICE_MIN)
 
 /**
- * Explicit prompt capture: a recording runs until the user ends it (a tap, or the wake phrase again), cancels it, or it reaches
- * the cap. Nothing ends it on silence: a pause while thinking never cuts a sentence. Voice is found by level, not by a fixed
- * number: a frame is voiced when it is well above the recording's own noise floor, so a quiet microphone still counts. Time is
- * counted in samples, so it needs no clock.
+ * Prompt capture. A tap-started recording runs until the user ends it (a tap, or the wake phrase again), cancels it, or it
+ * reaches the cap. Nothing ends it on silence: a pause while thinking never cuts a sentence. Voice is found by level, not by a
+ * fixed number: a frame is voiced when it is well above the recording's own noise floor, so a quiet microphone still counts.
+ * Time is counted in samples, so it needs no clock.
  *
  * A [timeoutS] above 0 ends it at that many seconds ([EndReason.TIMEOUT]) unless the cap is smaller, which then wins
  * ([EndReason.CAP]). 0 is off.
+ *
+ * A [silenceEndMs] above 0 (an untapped capture) ends it once speech started and the voice fell silent for that long
+ * ([EndReason.SILENCE]). The speech threshold is frozen when the speech starts, so a long loud passage does not drift the floor.
  */
-class PromptRecorder(private val capS: Int, private val timeoutS: Int = 0) {
+class PromptRecorder(private val capS: Int, private val timeoutS: Int = 0, private val silenceEndMs: Long = 0L) {
     private val pcm = ByteArrayOutputStream()
     private val energies = ArrayList<Int>()
     private val lengths = ArrayList<Int>()
     private var samples = 0L
     private var pcmSamples = 0L
     private var finished = false
+    private var speechThreshold: Int? = null
+    private var silentSamples = 0L
 
     val elapsedMs: Long get() = samples * MS_PER_SECOND / SAMPLE_RATE
 
@@ -88,8 +93,16 @@ class PromptRecorder(private val capS: Int, private val timeoutS: Int = 0) {
     fun processFrame(frame: ShortArray, count: Int = frame.size): PromptResult? {
         if (finished) return null
         val energy = write(frame, count)
-        level = (energy.toFloat() / (voiceThreshold(noiseFloor(energies)) * LEVEL_FULL_SCALE)).coerceIn(0f, 1f)
+        val threshold = voiceThreshold(noiseFloor(energies))
+        level = (energy.toFloat() / (threshold * LEVEL_FULL_SCALE)).coerceIn(0f, 1f)
         samples += count
+        if (silenceEndMs > 0) {
+            val frozen = speechThreshold ?: threshold.takeIf { energy >= it }?.also { speechThreshold = it }
+            if (frozen != null) {
+                silentSamples = if (energy >= frozen) 0 else silentSamples + count
+                if (silentSamples * MS_PER_SECOND >= silenceEndMs * SAMPLE_RATE) return finish(EndReason.SILENCE)
+            }
+        }
         if (elapsedMs >= limitS * MS_PER_SECOND) return finish(if (limitS == capS) EndReason.CAP else EndReason.TIMEOUT)
         return null
     }
