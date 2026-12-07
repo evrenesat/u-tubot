@@ -43,6 +43,10 @@ ADB_PORT=5199
 FILMS_PORT=18851; BACKEND_PORT=18852; MODEL_PORT=18853
 SDK=/opt/android-sdk
 NOBODY=65534
+# The suite is written for the root host: the emulator drops to uid nobody under that uid's firewall rule. On a worker
+# without root it stays on the calling uid (no setpriv, no chown, no rule); the warning below says which mode a run used.
+AS_NOBODY=0
+[ "$(id -u)" = 0 ] && AS_NOBODY=1
 FW_RULE=(! -o lo -m owner --uid-owner $NOBODY -j REJECT --reject-with icmp-port-unreachable)
 RUN=$W/run-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$W" "$RUN/shots" "$RESULTS"
@@ -75,8 +79,12 @@ ts() { date +%s; }
 START=$(ts)
 
 # --- firewall: the emulator's uid has no route out
-if iptables -C OUTPUT "${FW_RULE[@]}" 2>/dev/null; then echo "firewall: rule for uid $NOBODY already in place"
-else iptables -A OUTPUT "${FW_RULE[@]}" && FW_ADDED=1 && echo "firewall: rule for uid $NOBODY added"; fi
+if [ "$AS_NOBODY" = 1 ]; then
+  if iptables -C OUTPUT "${FW_RULE[@]}" 2>/dev/null; then echo "firewall: rule for uid $NOBODY already in place"
+  else iptables -A OUTPUT "${FW_RULE[@]}" && FW_ADDED=1 && echo "firewall: rule for uid $NOBODY added"; fi
+else
+  echo "warning: not root, the emulator stays on uid $(id -u) (no setpriv, no chown, no firewall rule)"
+fi
 
 # --- the film file (a 5 minute test pattern, kept between runs)
 mkdir -p "$W/media"
@@ -90,7 +98,7 @@ if [ ! -d "$W/avdhome/tv.avd" ]; then
     -n tv -k "system-images;android-34;android-tv;x86" -d tv_1080p --force >/dev/null 2>&1 || { echo "cannot create the AVD"; exit 1; }
 fi
 adb kill-server >/dev/null 2>&1; adb start-server >/dev/null 2>&1
-chown -R $NOBODY:nogroup "$W/uhome" "$W/avdhome"
+[ "$AS_NOBODY" = 1 ] && chown -R $NOBODY:nogroup "$W/uhome" "$W/avdhome"
 
 # --- backend, model, film stubs (all on loopback)
 rm -rf "$W/data"; mkdir -p "$W/data"
@@ -109,9 +117,10 @@ curl -sf -X POST -H "Authorization: Bearer happy-path-token" -H 'content-type: a
   || { echo "the Stremio fixture login failed"; exit 1; }
 echo "stubs up after $(( $(ts) - START )) s"
 
-# --- the emulator, as uid nobody
-env "${EMU_ENV[@]}" setpriv --reuid=$NOBODY --regid=$NOBODY --groups="$(getent group kvm | cut -d: -f3)" \
-  $SDK/emulator/emulator -avd tv -port "$EMU_PORT" -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim \
+# --- the emulator, as uid nobody (or the calling uid without root)
+EMU_DROP=()
+[ "$AS_NOBODY" = 1 ] && EMU_DROP=(setpriv --reuid=$NOBODY --regid=$NOBODY --groups="$(getent group kvm | cut -d: -f3)")
+env "${EMU_ENV[@]}" ${EMU_DROP[@]+"${EMU_DROP[@]}"} $SDK/emulator/emulator -avd tv -port "$EMU_PORT" -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim \
   -memory 2048 -cores 2 -dns-server 127.0.0.1 -gpu swiftshader_indirect >"$RUN/emulator.log" 2>&1 & PIDS+=($!)
 SERIAL=emulator-$EMU_PORT
 for _ in $(seq 240); do
