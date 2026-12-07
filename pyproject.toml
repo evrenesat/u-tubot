@@ -1,0 +1,14 @@
+# Repo-root project: the lint entry only. `uv run ruff check` / `uv run ruff format --check` from
+# the repo root lint the tree with the root ruff.toml (the backend keeps its own config in
+# ai-backend/pyproject.toml for CI, which lints inside ai-backend/). No package is built here.
+[project]
+name = "utubot-repo"
+version = "0"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = ["ruff"]
+
+[tool.uv]
+package = false
