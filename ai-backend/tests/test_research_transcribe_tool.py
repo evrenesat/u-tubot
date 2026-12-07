@@ -821,3 +821,49 @@ async def test_bad_range_types_never_raise(start, end):
         budget=TranscribeBudget(900.0),
     )
     assert result == {"ok": False, "error": BAD_RANGE}
+
+
+async def test_the_track_probe_takes_its_timeout_from_the_config(monkeypatch):
+    seen = {}
+
+    async def fake_probe(url, timeout_s):
+        seen["timeout_s"] = timeout_s
+        raise rt.SliceUnavailable(TRACKS_UNREADABLE)
+
+    monkeypatch.setattr(rt, "probe_film_tracks", fake_probe)
+    cfg = make_cfg(transcribe_probe_timeout_s=7.5)
+    with_film = {
+        "screen": "film",
+        "position_s": 400.0,
+        "film": {"stream_url": "http://127.0.0.1:9/a.mkv"},
+    }
+    result = await transcribe(
+        TranscribeDeps(cfg, FakeASR()), with_film, 300.0, 310.0, budget=TranscribeBudget(900.0)
+    )
+    assert result == {"ok": False, "error": TRACKS_UNREADABLE}
+    assert seen["timeout_s"] == 7.5
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        '{"streams": [{"channels": "x"}]}',
+        '{"streams": "ab"}',
+    ],
+)
+async def test_a_malformed_probe_is_refused_and_gives_the_budget_back(monkeypatch, doc):
+    async def garbled(url, timeout_s):
+        return rt._parse_tracks(doc)
+
+    monkeypatch.setattr(rt, "probe_film_tracks", garbled)
+    budget = TranscribeBudget(900.0)
+    with_film = {
+        "screen": "film",
+        "position_s": 400.0,
+        "film": {"stream_url": "http://127.0.0.1:9/a.mkv"},
+    }
+    result = await transcribe(
+        TranscribeDeps(make_cfg(), FakeASR()), with_film, 300.0, 310.0, budget=budget
+    )
+    assert result == {"ok": False, "error": TRACKS_UNREADABLE}
+    assert budget.remaining == 900.0

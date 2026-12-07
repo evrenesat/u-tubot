@@ -1,17 +1,13 @@
-"""Research tools without a loop (plans `research-agent-tools-plan.md`, checkpoints C1 and C2): plain functions the
-answering agent calls one step at a time. `captions` reads the whole video or a range of its transcript (condensed to
-`[mm:ss]` notes when it is over the token budget, fetched when it is missing, clamped to the viewer's position when
-`no_future`); `search_web` is the search layer of `researchmode`; `read_page` is the read chain (plain fetch, then the
-research browser for a site that refused the plain one) behind the URL rule; `screen` is the TV's latest state;
-`frames` takes pictures at exact positions and describes them in one vision call. Each tool takes its sources as
-arguments so it is pure and tested without the server. `TOOLS` lists every tool with its JSON schema for the agent loop
-(C4). Every result is a small JSON-able dict under a size cap.
+"""Research tools a research answer can call: `captions` (a YouTube transcript or a film's subtitle lines near the
+pause), `search_web`, `read_page`, `screen`, `transcribe` (`research_transcribe.py`) and `frames`. Each tool takes its
+sources as arguments so it is pure and tested without the server. `TOOLS` lists every tool with its JSON schema for the
+agent loop, and `ToolSession` runs them for one question (its own reach and transcription budget). Every result is a
+small JSON-able dict under a size cap.
 
 The URL rule: `read_page` opens only a URL the task has seen in a search result, in the question, or in the text of a
 page it already read (`TaskReach`). A browser read goes only to a site the task has not read through the browser
 yet (a signed-in read is never followed by another site), and its text is marked `local_only` (the owner's rule: text
-of signed-in pages goes to local models only).
-"""
+of signed-in pages goes to local models only)."""
 
 from __future__ import annotations
 
@@ -335,8 +331,6 @@ def screen(store: ScreenStore, cfg: Config, user: str, device: str | None = None
         out["truncated"] = True
     return out
 
-
-# ---- frames (C2) ----
 
 FRAMES_SYSTEM = (
     "You look at pictures of what a viewer sees on a TV. Each picture is labelled with its time in the video. Describe"

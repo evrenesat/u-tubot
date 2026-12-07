@@ -145,19 +145,21 @@ def pick_track(tracks: list[AudioTrack], language: str | None) -> AudioTrack:
 def _parse_tracks(doc: str) -> list[AudioTrack]:
     try:
         streams = json.loads(doc).get("streams") or []
-    except (ValueError, AttributeError):
-        raise SliceUnavailable(TRACKS_UNREADABLE) from None
-    tracks = []
-    for position, stream in enumerate(streams):
-        tags = stream.get("tags") or {}
-        language = tags.get("language") if isinstance(tags, dict) else None
-        tracks.append(
-            AudioTrack(
-                index=position,
-                channels=int(stream.get("channels") or 0),
-                language=language.lower() if isinstance(language, str) else None,
+        if not isinstance(streams, list):
+            raise TypeError("streams is not a list")
+        tracks = []
+        for position, stream in enumerate(streams):
+            tags = stream.get("tags") or {}
+            language = tags.get("language") if isinstance(tags, dict) else None
+            tracks.append(
+                AudioTrack(
+                    index=position,
+                    channels=int(stream.get("channels") or 0),
+                    language=language.lower() if isinstance(language, str) else None,
+                )
             )
-        )
+    except (ValueError, AttributeError, TypeError):
+        raise SliceUnavailable(TRACKS_UNREADABLE) from None
     return tracks
 
 
@@ -383,6 +385,9 @@ async def transcribe(
     except SliceUnavailable as exc:
         budget.refund(taken)
         return {"ok": False, "error": str(exc)}
+    except Exception:
+        budget.refund(taken)
+        return {"ok": False, "error": SLICE_FAILED}
 
 
 async def _cut_youtube(source: StreamSource, start: float, length: float, cfg, target: Path) -> Cut:
