@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Preview build of a branch: the fast fix cycle that does not wait for a GitHub release.
 
-    scripts/utubot-preview <branch>                 build, impacted tests, happy path (x86), install (arm64) on the devices
+    scripts/utubot-preview <branch>                 build, impacted tests, happy path (x86), install (armeabi-v7a) on the devices
     scripts/utubot-preview <branch> --no-install    stop after the suite
     scripts/utubot-preview <branch> --skip-happy    no happy-path run; nothing is installed then
     scripts/utubot-preview --impact <branch>        print which Android test classes the diff touches and exit (no build)
@@ -50,6 +50,7 @@ SOURCE = re.compile(r"\.(java|kt)$")
 GLOBAL_INPUTS_FILE = SCRIPTS / "utubot_preview_global_inputs.txt"
 TV_INSTALL = "tv-install"
 TV_INSTALL_TIMEOUT_S = 11000
+TV_ABI = "armeabi-v7a"
 PREVIEW_TAG = "_preview"
 APP_ID_PROPERTY = "appIdSuffix"
 VERSION_MAJOR_STEP = 1000000
@@ -580,7 +581,7 @@ def main(argv: list[str] | None = None) -> int:
 def _preview_install_apk(
     worktree: Path, out: Path, version: str, code: int, java_home: str, android_home: str
 ) -> Path | None:
-    """The arm64 APK for the devices, built with -PappIdSuffix=.preview (a Gradle property, so the configuration cache keys on it):
+    """The TV_ABI APK for the devices, built with -PappIdSuffix=.preview (a Gradle property, so the configuration cache keys on it):
     Android keeps it apart from the release-signed app (no signature clash, no data wipe). Its name carries _preview, so it never
     overwrites the unsuffixed APK. The happy path ran on the unsuffixed build, which it drives."""
     env = dict(
@@ -599,7 +600,7 @@ def _preview_install_apk(
         return None
     apks = sorted(
         (worktree / "smarttubetv/build/outputs/apk/stutubot/debug").glob(
-            apk_names(version, "arm64-v8a")[1]
+            apk_names(version, TV_ABI)[1]
         )
     )
     if not apks:
