@@ -38,6 +38,7 @@ from .screens import (
 )
 from .subsync_audio import AudioWindowError, AudioWindowTruncated, Window, extract_window
 from .urlguard import Resolver, system_resolver
+from .videoref import VIDEO_ID_RE
 from .watch import ffmpeg
 from .youtube import CLASS_MEDIA, YoutubeError, YoutubeGate
 
@@ -67,7 +68,6 @@ YOUTUBE_DOWN = "YouTube could not be reached just now"
 ASR_FAILED = "speech to text failed for this slice"
 ASR_TIMEOUT = "speech to text took too long for this slice"
 PROBE_TIMEOUT_S = 30.0
-LINE_SPEECH_MIN_CHARS = 1
 
 
 class SliceUnavailable(RuntimeError):
@@ -227,6 +227,8 @@ def _cut_remote(source: StreamSource, start: float, length: float, target: Path,
 
 
 async def _youtube_source(deps: TranscribeDeps, video_id: str) -> StreamSource:
+    if not VIDEO_ID_RE.match(video_id):
+        raise SliceUnavailable(NOTHING_PLAYING)
     if deps.youtube_source is not None:
         return await deps.youtube_source(video_id)
     if deps.gate is None:
@@ -379,12 +381,11 @@ async def _speech(
             return {"ok": False, "error": ASR_FAILED}
         except SliceUnavailable as exc:
             return {"ok": False, "error": str(exc)}
-    lines = _lines(result.segments, start, end)
     return {
         "ok": True,
         "start_s": round(start, 3),
         "end_s": round(end, 3),
-        "lines": lines,
+        "lines": _lines(result.segments, start, end),
         "language": result.language or track_language or language,
         "clamped": clamped,
     }
@@ -398,7 +399,7 @@ def _lines(segments: list[Segment], start: float, end: float) -> list[dict[str, 
     out = []
     for seg in segments:
         text = (seg.text or "").strip()
-        if len(text) < LINE_SPEECH_MIN_CHARS:
+        if not text:
             continue
         line_start = min(max(start + seg.start, start), end)
         line_end = min(max(start + seg.end, line_start), end)

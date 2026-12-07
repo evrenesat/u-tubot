@@ -480,6 +480,23 @@ async def test_a_youtube_slice_is_cut_from_the_audio_stream_by_a_fake_downloader
     assert asr.calls[0]["priority"] == 0
 
 
+async def test_a_video_id_that_is_not_an_id_never_reaches_the_downloader():
+    asked: list[str] = []
+
+    async def downloader(video_id: str) -> StreamSource:
+        asked.append(video_id)
+        return StreamSource(url="http://127.0.0.1/x.m4a", headers={})
+
+    result = await transcribe(
+        TranscribeDeps(make_cfg(), FakeASR(), youtube_source=downloader),
+        {"screen": "player", "video_id": "../../etc", "position_s": 40.0},
+        10.0,
+        20.0,
+    )
+    assert result == {"ok": False, "error": NOTHING_PLAYING}
+    assert asked == []
+
+
 async def test_a_youtube_video_with_no_downloader_is_unavailable_not_a_crash():
     result = await transcribe(
         TranscribeDeps(make_cfg(), FakeASR()),
