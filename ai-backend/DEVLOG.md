@@ -23,6 +23,17 @@
 - Config: `followup_window_min`, `scene_model`, `scene_max_tokens`, `scene_max_chars`; column `research_tasks.scene` (additive).
 - Tests: `tests/test_research_scene.py` (actor in title, failed brief, vague link, window and title limits, explicit question); existing research tests updated for the new step and for the cache test's question.
 - Assumption: a scene brief is made only for questions about the screen (deictic or visual), so chatter and plain questions cost no extra call.
+## 2026-12-07 (UTB-1088: agent tools C1 and C3 final-review fixes, films first-class, tool registry)
+
+- `research_tools.py` holds one `TOOLS` registry (name, description, JSON schema) for the agent loop (C4): `captions`, `search_web`, `read_page`, `screen`, `transcribe` and `frames`. `ToolSession` is one research question: its `TaskReach` and its own `TranscribeBudget`, so the question's transcription total is never shared with another question. Unknown tools and malformed arguments are refusals, never raises.
+- Films: `captions` refuses a non-YouTube id as before; a film is read by `film_captions` from `film.subtitles_near` (the TV's subtitle lines near the pause, each running to the next line or `tool_film_cue_s`). Nothing from a film is stored (the lines change with every pause).
+- `captions` counts lines from the filtered list. The condensed cache key uses the picked segments' bounds (`span`, three decimals), so ranges under a second apart get their own rows.
+- Condensed rows gain `unit` (`tokens` for a whole video, `chars` for a span; the column defaults to `tokens`, so old rows keep their meaning). Every reader filters on it. `artifacts.py` lists and purges span rows as `<video_id>@<span>`, matched by prefix length (no LIKE wildcards).
+- `transcribe(...)` takes `budget` as a required keyword. The source is validated (playlist, video id, playing screen) before any budget is taken; a refused slice gives its seconds back. A film cut is always mono 16 kHz (`channels=1`, the 6-channel downmix is ffmpeg's `pan`). A window the byte cap cut short keeps what arrived: `clamped` is `short` and `end_s` is lowered. The track probe timeout is `[research] transcribe_probe_timeout_s`. Type guards: a bad `film`, `position_s`, `duration_s` or `video_id` is a fixed refusal, never an exception.
+- Pages: `reach.learn_page` makes a link found in a read page openable (tested).
+- `screen()` stays synchronous: it reads one row from the store and does no I/O.
+- Tests: `tests/test_research_tools.py` (films, span cache, purge, registry, session), `tests/test_research_transcribe_tool.py` (six-channel film is mono 16 kHz, three calls stop at the total, refund, truncation, ASR timeout, end of title, no audio and unreadable tracks, bad types).
+- Config: `tool_film_cue_s`, `transcribe_probe_timeout_s`; `config.example.toml` updated.
 
 ## 2026-12-07 (UTB-1081: server settings route for [research], admin only, audited)
 
