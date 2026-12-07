@@ -65,6 +65,7 @@ public final class Video {
     public boolean shelfCaptions; // a ready Later tile has HQ captions (see UtubotLaterSection)
     public boolean shelfCuts; // a ready Later tile has a cut (see UtubotLaterSection)
     public boolean shelfResearch; // a ready Later tile has a research answer (see UtubotLaterSection)
+    public int resultsUnread; // a merged Results tile's unread results (see UtubotResultsSection), 0 for a normal card
     public boolean isInWatchLater; // marked as in Watch later (see WatchLaterManager)
     public boolean isShowMarked; // marked as a show (see ShowsData)
     public boolean isStreamedMarked; // marked as a live stream that ended (see StreamedData)
@@ -989,6 +990,7 @@ public final class Video {
         video.shelfCaptions = shelfCaptions;
         video.shelfCuts = shelfCuts;
         video.shelfResearch = shelfResearch;
+        video.resultsUnread = resultsUnread;
 
         if (getGroup() != null) {
             video.setGroup(getGroup().copy()); // Needed for proper multi row fragments sync (row id == group id)

@@ -16,6 +16,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLaterSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotResultsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
 import java.util.ArrayList;
@@ -47,8 +48,9 @@ public class SidebarService implements ProfileChangeListener {
     /**
      * The default sections added since the saved state started keeping the known ids: a sidebar saved before them has no
      * record, so they are the only ones its restore can't tell from a section turned off. Append a new default section here.
+     * The Results section (UTB-1083) kept the Inbox's id (27), so a saved sidebar already knows it.
      */
-    private static final int[] SECTIONS_ADDED_SINCE_KNOWN = {UtubotProcessedSection.ID, UtubotInboxSection.ID, UtubotLaterSection.ID, UtubotFilmsSection.ID};
+    private static final int[] SECTIONS_ADDED_SINCE_KNOWN = {UtubotResultsSection.ID, UtubotFilmsSection.ID};
     /**
      * Boot to the section at the top of the sidebar, whichever it is. Below RESERVED_ID, so no pinned item has it (see
      * cleanupPinnedItems), and past the ids of the sections (MediaGroup.TYPE_...).
@@ -354,9 +356,8 @@ public class SidebarService implements ProfileChangeListener {
 
         // Past the other entries: the built-in flavor only (u-tubot #66 and #160), next to Settings, which it keeps last
         if (UtubotSettings.isBuiltIn()) {
-            mDefaultSections.put(R.string.utubot_processed_title, UtubotProcessedSection.ID);
-            mDefaultSections.put(R.string.utubot_inbox_title, UtubotInboxSection.ID);
-            mDefaultSections.put(R.string.utubot_later_title, UtubotLaterSection.ID);
+            // The merged Results section (UTB-1083): the Inbox, Later and Processed sections became one, on the Inbox's id (27)
+            mDefaultSections.put(R.string.utubot_results_title, UtubotResultsSection.ID);
             mDefaultSections.put(R.string.utubot_films_title, UtubotFilmsSection.ID);
         }
 
@@ -441,6 +442,8 @@ public class SidebarService implements ProfileChangeListener {
 
         migrateMissingDefaultSections(hasKnownIds);
 
+        mergeIntoResultsSection();
+
         cleanupPinnedItems();
 
         keepSettingsLast();
@@ -470,6 +473,81 @@ public class SidebarService implements ProfileChangeListener {
             if (isEnabledByDefault(sectionId)) {
                 enableSection(sectionId, true);
             }
+        }
+
+        persistState();
+    }
+
+    /**
+     * The merged Results section (UTB-1083): the Inbox, Later and Processed sections became one. A sidebar saved before the merge
+     * still has their entries: the Processed (26) and Later (29) entries are dropped, and the Inbox entry (27) is the Results
+     * section now, so the viewer's position, the start-section setting and the hide-by-use state all follow. A sidebar saved with
+     * one of them turned off (its entry absent) keeps that off: the Results section stays off unless the Inbox entry was there.
+     */
+    private void mergeIntoResultsSection() {
+        if (!UtubotSettings.isBuiltIn()) {
+            return;
+        }
+
+        int resultsId = UtubotResultsSection.ID;
+        int inboxId = UtubotInboxSection.ID;
+        int processedId = UtubotProcessedSection.ID;
+        int laterId = UtubotLaterSection.ID;
+
+        boolean hadInbox = false;
+        boolean hadProcessed = false;
+        boolean hadLater = false;
+
+        for (Video item : mPinnedItems) {
+            if (item == null || item.sectionId == -1) {
+                continue;
+            }
+
+            switch (item.sectionId) {
+                case inboxId:
+                    hadInbox = true;
+                    break;
+                case processedId:
+                    hadProcessed = true;
+                    break;
+                case laterId:
+                    hadLater = true;
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        if (!hadInbox && !hadProcessed && !hadLater) {
+            return; // nothing to merge: a new sidebar or one already merged
+        }
+
+        // The Processed and Later entries go; the Inbox entry becomes the Results section, in the Inbox's place
+        List<Video> merged = new ArrayList<>();
+
+        for (Video item : mPinnedItems) {
+            if (item != null && Helpers.equalsAny(item.sectionId, new int[] {processedId, laterId})) {
+                continue;
+            }
+
+            if (item != null && item.sectionId == inboxId) {
+                item.sectionId = resultsId;
+            }
+
+            merged.add(item);
+        }
+
+        mPinnedItems = merged;
+
+        // The Results section is on when the Inbox entry was there; without it (the viewer turned the Inbox off) it stays off
+        if (!hadInbox) {
+            Helpers.removeIf(mPinnedItems, item -> item == null || item.sectionId != resultsId);
+        }
+
+        mKnownSectionIds.add(resultsId);
+
+        if (mBootSectionId == processedId || mBootSectionId == laterId) {
+            mBootSectionId = resultsId;
         }
 
         persistState();

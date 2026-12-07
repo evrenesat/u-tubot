@@ -862,4 +862,24 @@ public final class UtubotModels {
     }
 
     //endregion
+
+    //region Results (the merged Inbox, Later and Processed section, UTB-1083)
+
+    /**
+     * The Results section's feed: the three backend lists merged client-side by video. The inbox and the shelf lists are in the
+     * order the backend lists them (newest first); the processed list is newest last change first. A video may be in more than
+     * one list; the merge groups them into one tile per video (see UtubotResultsSection).
+     */
+    public static final class ResultsFeed {
+        public InboxList inbox = new InboxList();
+        public ShelfList shelf = new ShelfList();
+        public ProcessedList processed = new ProcessedList();
+
+        /** The caller's unread results, the inbox list's own count */
+        public int unreadCount() {
+            return inbox != null ? inbox.unreadCount() : 0;
+        }
+    }
+
+    //endregion
 }
