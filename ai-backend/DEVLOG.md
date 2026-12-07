@@ -20,6 +20,14 @@
 - Tests: `tests/test_web_reader.py` (14) against a fake MCP HTTP server: JSON and SSE, session header, token header, only the two tools, lost session re-initialized once, lost twice is `failed`, refused token, lock wait gives `busy`, one read at a time, read timeout releases the lock, unreachable server, config needs URL and token, `reader-check` output.
 - Contract: "Phone research: research browser reader" addendum (outbound only, phone wire unchanged).
 - Live proof on svc (`utubot reader-check`) is pending the I0 infrastructure gate (firewall and token on svc); not run here.
+## 2026-12-06 (UTB-1055: GET /v1/films/continue, checkpoint 3 of the watch-progress design)
+
+- `film_continue_routes.py`: the signed-in route runs `derive_continue` over the user's `film_progress` rows, `film_states` watched rows and the stored episode lists, at the server clock. Answer `{"seq","generated_ms","more","items","hidden"}`; the newest 100 cards, `more` true when cut.
+- `seq` is the top progress seq; the strong ETag hashes the answer without `generated_ms`, so `If-None-Match` answers `304` when nothing changed.
+- A series with a missing or stale list starts a background fetch (`FilmEpisodes.kick`, at most `episodes_kick_max` per call); the answer never waits for it.
+- Dismissals are not read yet (the per-user dismissal store comes with the TV checkpoint); `dismissed` is driven by title-level removal rows only.
+- Tests: `tests/test_film_continue_routes.py` (shape, auth, seq and ETag, per-user isolation, missing list starts one fetch and answers `finished_unknown`, stored list answers `next`, removed title hidden with its reason, 100 cards and `more`).
+- Contract: `ai/CONTRACT.md`, "Continue watching on the server"; `docs/server.md`, "Continue watching".
 ## 2026-12-06 (UTB-1047: review fixes on the page outcome, no false login walls)
 
 - `page_outcome.py`: the login rules (password, login button on a form, login phrase) apply to a page under 150 words in total (`small`), not to prose under 80 words. A header button "Log in" or "Sign in" on a list, a table or a short brief no longer makes the page login_required.

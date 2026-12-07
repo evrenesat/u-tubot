@@ -752,6 +752,10 @@ old, and by the daily pass that also refreshes the library. A failed fetch keeps
 `[films] episodes_max_age_s` (a day), `episodes_retry_s` (an hour) and `episodes_kick_max` (5 background fetches per progress write). The tables are in the one database file, so the backups
 above cover them. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode lists on the server".
 
+## Continue watching
+
+`GET /v1/films/continue` is the Continue watching list of the signed-in user, computed on the server by `derive_continue` (`ai-backend/src/utubot/film_continue.py`) from the progress rows, the watched states and the stored episode lists. It returns the newest 100 cards (`more` is true when others are left out) and the titles it hides, each with its reason. `seq` and a strong `ETag` let a client skip an unchanged list with `If-None-Match`. A series whose list is missing starts a background fetch and is shown as `finished_unknown` until the list exists. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Continue watching on the server".
+
 ## Web settings
 
 `[settings_sync] enabled = true` switches on the Settings page of the web UI and the TV's settings sync (plan
