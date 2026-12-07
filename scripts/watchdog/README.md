@@ -1,0 +1,112 @@
+# u·tubot watchdog
+
+Keeps u·tubot development moving between coordinator turns. Every 30 minutes it collects the
+state of the pipeline, lets Claude Haiku decide on a small set of safe actions, logs every action
+that props up the workflow as an automation candidate in Conduktor, and wakes the Utubot chat for
+anything it cannot fix. Owner request: 1 Dec 2026, Conduktor record UTB-572.
+
+## How one run works
+
+1. `probe.py` collects facts (read only), each source on its own:
+   - Conduktor (CT 310, actor `utubot-watchdog`): open UTB records, u-tubot flows with their last
+     events, open owner questions on UTB records.
+   - Forge: releases, open PRs, latest main CI runs. Forgejo first (vault item `forgejo-ci-read`);
+     while u-tubot is not on Forgejo yet (EVR-7), GitHub read-only through `gh` is the fallback.
+   - Release gate: happy-path pass files (`/root/code/temp/happy-path`), the tv-install log tail,
+     running gate or install processes.
+   - TV (adb): installed u-tubot version. Backend: `https://svc.tail0fad23.ts.net/v1/health`.
+   - p100: free disk, load, heavy processes (emulator, Gradle).
+2. `watchdog.py` turns the facts into findings with fixed rules (gate missing for the newest
+   release, TV behind a vetted release, flow idle for 120 min or waiting on a question, main CI
+   red, backend down twice, disk under 25 GiB, a source failing twice).
+3. Haiku is called only when there are findings and they changed, or 2 h after the last call with
+   findings, or every 6 h as a heartbeat. It gets `prompt.md`, the findings, its recent actions,
+   what is already escalated and the snapshot, and answers with JSON.
+4. The executor checks each proposed action again and runs only these:
+
+   | action | what it does | guard |
+   |---|---|---|
+   | `run_release_gate` | happy-path suite for the newest release, then `tv-install --require-pass` (same steps as the merge helper) | newest release, no pass, nothing running, disk above reserve |
+   | `tv_install` | `tv-install --require-pass VERSION` | version passed, newer than the TV, nothing running |
+   | `storage_cleanup` | `storage-apt-autoclean` + `storage-docker-cache` services | disk under 25 GiB |
+   | `comment` | a short note on an open UTB record | open UTB record, max once per 6 h per record |
+
+   Long actions start as transient systemd units (`utubot-gate-*`, `utubot-tv-install-*`), so a
+   run never blocks. After it starts one, the next run calls the model again, so a failed action
+   is seen within 30 minutes. The gate runs at most twice per release; after that the finding
+   becomes `gate_failing:VERSION` and is escalated.
+5. Every executed action other than `comment` adds a comment to the held record
+   "Automation candidate (watchdog): ACTION" (created on first use). These records list what the
+   pipeline should do by itself; fix the pipeline, then close the record.
+6. Escalation: a held UTB record "Watchdog escalation: TITLE" with why and evidence, plus one line
+   in `escalations.jsonl`. The same key is not escalated again within 6 h. If the model fails two
+   runs in a row, the deterministic findings are escalated directly. If the run itself crashes
+   twice, a `watchdog_crash` line is written.
+
+## Waking the Utubot chat
+
+The Utubot chat runs `utubot-watchdog-wait` (`wait.sh`) as a background command. It exits as soon
+as a new line appears in `escalations.jsonl`, which wakes the chat with the escalation. The chat
+handles it and starts the waiter again. If the chat is not running, nothing is lost: the
+escalation stays as an open UTB record (shown in the chat's record brief on the next turn), and
+the waiter replays unseen lines from its offset file on the next start.
+
+## Cost and model
+
+- Model: modelgate alias `utubot-watchdog` (Claude Haiku), client `utubot-dev`, token in vault
+  item `modelgate-client-utubot-dev`. This client shares the owner's 100 USD Anthropic credit,
+  which is reserved for u·tubot development (UTB-573).
+- One call is about 5,000 input and 1,000 output tokens, about 1 US cent. With the call rules
+  above that is a few cents a day.
+- Until the modelgate alias exists, `/root/.config/utubot-watchdog/env` points the watchdog at the
+  existing `watchdog` client and alias, which today answers from its local fallback (no Anthropic
+  key is set). The alias `conductor-local` was tried first and often spent all its tokens on
+  reasoning without an answer. Switch to `utubot-watchdog` as soon as it exists (UTB-573).
+
+## Files and state
+
+| path | what |
+|---|---|
+| `scripts/watchdog/` in the u-tubot repo | source (this directory) |
+| `/root/.local/lib/utubot-watchdog/` | installed copy (`install.sh`) |
+| `/etc/systemd/system/utubot-watchdog.{service,timer}` | runs at :07 and :37 every hour |
+| `/root/.local/bin/utubot-watchdog-wait` | the waiter |
+| `/root/code/temp/utubot-watchdog/state.json` | counters, cooldowns, candidate record keys |
+| `/root/code/temp/utubot-watchdog/runs.jsonl` | one line per run (findings, assessment, results, token use); last 2,000 kept |
+| `/root/code/temp/utubot-watchdog/escalations.jsonl` | escalations, read by the waiter |
+| CT 310 `/var/lib/conduktor/tokens/utubot-watchdog` | Conduktor actor token (also vault item `conduktor-actor-utubot-watchdog`) |
+
+## Configuration
+
+`/root/.config/utubot-watchdog/env` (no secrets; sourced by `run.sh`):
+
+```sh
+MG_ITEM=modelgate-client-utubot-dev   # vault item with the modelgate client token
+MG_FIELD=MG_TOKEN                     # field in that item
+WATCHDOG_MODEL=utubot-watchdog        # modelgate alias
+```
+
+## Operation
+
+```sh
+scripts/watchdog/install.sh                       # install or update from a checkout
+systemctl list-timers utubot-watchdog.timer       # next run
+systemctl start utubot-watchdog.service           # run now
+journalctl -u utubot-watchdog.service -n 50       # last runs
+tail -n 5 /root/code/temp/utubot-watchdog/runs.jsonl
+systemctl disable --now utubot-watchdog.timer     # stop it
+```
+
+Dry run (no actions, no escalations, no state change), for example after changing the prompt:
+
+```sh
+vault-run forgejo-ci-read -- vault-run modelgate-client-utubot-dev -- \
+  bash -c 'MG_TOKEN=$MG_TOKEN python3 -I scripts/watchdog/watchdog.py --dry-run'
+```
+
+## Why it runs on p100
+
+The house rule is that timers and agent runtimes live on hosting VMs, not on p100. This one is an
+exception on purpose: it watches p100's own development state (happy-path results, the release
+gate, the adb key for the TV, emulator load), which no other host can read. If p100 is down, no
+u·tubot work moves anyway. Move it if those inputs move off p100.

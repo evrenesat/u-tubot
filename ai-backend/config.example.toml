@@ -328,6 +328,7 @@ max_tokens = 2000
 # search_timeout_s = 15.0
 # browser_mcp_url = ""            # research browser: Playwright MCP over Streamable HTTP, e.g. "http://browser.example:8931/mcp" (placeholder); empty: no browser reads
 # browser_token_env = "RESEARCH_MCP_TOKEN"   # environment variable holding the browser's bearer token (never in this file)
+# browser_gateway_url = ""        # read-only research gateway, e.g. "http://gateway.example:8933" (placeholder); used when no MCP token is set; empty: none
 # reader_wait_s = 20.0            # a browser read waits this long for the shared browser, then answers without that page
 # reader_timeout_s = 30.0         # one browser read is cut after this long
 # browser_snapshot_max_bytes = 262144  # research browser: a page snapshot larger than this is refused while it is read
@@ -383,7 +384,10 @@ max_tokens = 2000
 # tts_enabled = false             # set true with tts_url; until then the page uses the phone's own voice. The spoken answer is made on the server (GET /v1/me/research/{id}/speech)
 # tts_url = "http://tts.example:8789/v1"   # OpenAI-compatible POST /audio/speech; English only; 429 = busy
 # tts_model = "kitten-tts-nano-0.8-int8"
-# tts_voice = "Jasper"            # Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo
+# tts_voice = "Jasper"            # the fallback voice when a language has none in tts_voices
+# tts_voices = { en = "Jasper" }  # voice per answer language (Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo); a language without one gets no spoken answer
+# answer_languages = ["en", "tr", "de", "fr", "es", "it", "pt", "nl"]   # the languages an answer is written in and detected in
+# answer_default_lang = "en"      # the answer language of a short question with no history
 # tts_key_file = "/etc/utubot/tts.key"   # bearer key, read at each use
 # tts_speed = 1.0
 # tts_timeout_s = 30.0

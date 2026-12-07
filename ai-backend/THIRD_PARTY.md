@@ -35,3 +35,8 @@ header from a copied file.
 (`pyproject.toml`, `uv.lock`): research mode (`src/utubot/researchmode/extract.py`) calls it as a
 library and copies none of its code. Without the extra installed, research mode reports
 "not installed" and reads no pages.
+
+`lingua-language-detector` (Apache-2.0) is pinned in the optional extra `research`
+(`pyproject.toml`, `uv.lock`): research mode detects the language of a typed question with it
+(`src/utubot/research_lang.py`) and copies none of its code. Its models ship in the package, so
+no network is used at runtime.
