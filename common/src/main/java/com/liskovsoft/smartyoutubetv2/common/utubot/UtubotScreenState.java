@@ -6,11 +6,13 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -29,6 +31,20 @@ public final class UtubotScreenState {
     public static final String AWAY = "away";
     public static final double DEFAULT_SPEED = 1.0;
     public static final int VISIBLE_MAX = 30;
+    /** The browse rows sent with the state: at most this many rows, the focused one always among them */
+    public static final int ROWS_MAX = 8;
+    /** The cards of one browse row sent with the state; the focused card always among them */
+    public static final int ROW_CARDS_MAX = 12;
+    /** The cards of the screen read for the rows and the focus (a superset of what is sent) */
+    public static final int SCAN_MAX = 200;
+    /** The whole state the backend takes (`[screens] max_state_bytes`): the rows are trimmed to fit under it */
+    public static final int STATE_BYTES_MAX = 32 * 1024;
+    /** The longest id of a film, series, channel or playlist card (the backend's id limit) */
+    public static final int ID_MAX_CHARS = 200;
+    /** The year and rating range the backend takes for a card (ai/CONTRACT.md, "Screen state, frame and asks", browse context) */
+    public static final int CARD_YEAR_MIN = 1800;
+    public static final int CARD_YEAR_MAX = 2200;
+    public static final double CARD_RATING_MAX = 100;
 
     /** The longest a query, a title or a film name may be: the backend refuses the whole state over a longer text field */
     public static final int TEXT_MAX = 300;
@@ -42,21 +58,113 @@ public final class UtubotScreenState {
     public static final int NEAR_MAX = 30;
     public static final int NEAR_TEXT_MAX = 200;
 
+    private static final Pattern YEAR_START = Pattern.compile("^(\\d{4})");
     private static final Pattern VOICE = Pattern.compile("<v(?:\\.[^\\s>]*)?\\s+([^>]*)>");
     private static final Pattern MARKUP = Pattern.compile("<[^>]*>|\\{[^}]*\\}");
     private static final Pattern SPACES = Pattern.compile("\\s+");
 
-    /** A card on screen: its video id and title, the thumbnail when it is known */
+    public static final String KIND_VIDEO = "video";
+    public static final String KIND_MOVIE = "movie";
+    public static final String KIND_SERIES = "series";
+    public static final String KIND_CHANNEL = "channel";
+    public static final String KIND_PLAYLIST = "playlist";
+
+    /** A card on screen: its kind, its id (a YouTube video id, an IMDb id, a channel or playlist id), its title and what is known of it */
     public static final class Card {
+        public final String kind;
         public final String videoId;
         public final String title;
         @Nullable
         public final String thumbnail;
+        @Nullable
+        public final String subtitle;
+        /** The percent watched, -1 when it is not known */
+        public final int progress;
+        /** The release year as the catalogue gives it (a series may read "2011-2019"); empty when unknown */
+        public final String year;
+        /** The rating on the backend's 0 to 100 scale, -1 when it is not known */
+        public final double rating;
 
         public Card(String videoId, @Nullable String title, @Nullable String thumbnail) {
+            this(KIND_VIDEO, videoId, title, thumbnail, null, -1);
+        }
+
+        public Card(String kind, String videoId, @Nullable String title, @Nullable String thumbnail, @Nullable String subtitle, int progress) {
+            this(kind, videoId, title, thumbnail, subtitle, progress, "", -1);
+        }
+
+        public Card(String kind, String videoId, @Nullable String title, @Nullable String thumbnail, @Nullable String subtitle, int progress,
+                    @Nullable String year, double rating) {
+            this.kind = kind;
             this.videoId = videoId == null ? "" : videoId;
             this.title = title == null ? "" : title;
             this.thumbnail = thumbnail;
+            this.subtitle = subtitle;
+            this.progress = progress;
+            this.year = year == null ? "" : year;
+            this.rating = rating;
+        }
+
+        boolean sameAs(@Nullable Card other) {
+            return other != null && kind.equals(other.kind) && videoId.equals(other.videoId);
+        }
+    }
+
+    /** A browse row on screen: its title, its cards, and whether it holds the focus */
+    public static final class Row {
+        public final String title;
+        public final List<Card> cards;
+        public final boolean focused;
+
+        public Row(@Nullable String title, List<Card> cards, boolean focused) {
+            this.title = title == null ? "" : title;
+            this.cards = cards;
+            this.focused = focused;
+        }
+    }
+
+    /** The sidebar section the viewer is in */
+    public static final class Section {
+        public final int id;
+        public final String label;
+
+        public Section(int id, @Nullable String label) {
+            this.id = id;
+            this.label = label == null ? "" : label;
+        }
+    }
+
+    /** A film or series details screen: its title, year, and the season and episode of a series (0 when none) */
+    public static final class Detail {
+        public final String title;
+        public final String year;
+        public final int season;
+        public final int episode;
+
+        public Detail(@Nullable String title, @Nullable String year, int season, int episode) {
+            this.title = title == null ? "" : title;
+            this.year = year == null ? "" : year;
+            this.season = season;
+            this.episode = episode;
+        }
+    }
+
+    /** What a browse or search screen adds to its cards: the section, the rows, the search filter and a details screen */
+    public static final class Extras {
+        public static final Extras NONE = new Extras(null, Collections.<Row>emptyList(), null, null);
+        @Nullable
+        public final Section section;
+        public final List<Row> rows;
+        @Nullable
+        public final String filter;
+        @Nullable
+        public final Detail detail;
+
+        public Extras(@Nullable Section section, List<Row> rows, @Nullable String filter, @Nullable Detail detail) {
+            this.section = section;
+            this.rows = rows;
+            this.filter = filter;
+            this.detail = detail;
         }
     }
 
@@ -160,6 +268,15 @@ public final class UtubotScreenState {
      */
     public static JSONObject build(String screen, @Nullable String query, @Nullable Card focused, List<Card> visible,
                                    @Nullable Playback playback, double atS, long changedAgoMs, long sampledAgoMs) {
+        return build(screen, query, focused, visible, playback, atS, changedAgoMs, sampledAgoMs, Extras.NONE);
+    }
+
+    /**
+     * The same, with the browse context: the section, the rows and their cards, the search filter and a details screen. The rows are
+     * trimmed (evenly, the focused row kept) until the document fits {@link #STATE_BYTES_MAX}.
+     */
+    public static JSONObject build(String screen, @Nullable String query, @Nullable Card focused, List<Card> visible,
+                                   @Nullable Playback playback, double atS, long changedAgoMs, long sampledAgoMs, Extras extras) {
         JSONObject doc = new JSONObject();
 
         try {
@@ -175,8 +292,10 @@ public final class UtubotScreenState {
                 doc.put("sampled_ago_ms", sampledAgoMs);
             }
 
-            if (focused != null && isYouTubeId(focused.videoId)) {
-                doc.put("focused", card(focused, true));
+            Card focusedCard = isValid(focused) ? focused : null;
+
+            if (focusedCard != null && !isRowOnly(focusedCard)) {
+                doc.put("focused", card(focusedCard, true, true));
             }
 
             JSONArray cards = new JSONArray();
@@ -186,8 +305,8 @@ public final class UtubotScreenState {
                     break;
                 }
 
-                if (isYouTubeId(card.videoId)) {
-                    cards.put(card(card, false));
+                if (KIND_VIDEO.equals(card.kind) && isValid(card)) {
+                    cards.put(card(card, false, card.sameAs(focusedCard)));
                 }
             }
 
@@ -196,11 +315,168 @@ public final class UtubotScreenState {
             if (playback != null) {
                 putPlayback(doc, playback);
             }
+
+            putExtras(doc, extras, focusedCard);
         } catch (JSONException e) {
             // Only finite numbers and strings are put: nothing here can fail
         }
 
         return doc;
+    }
+
+    private static void putExtras(JSONObject doc, Extras extras, @Nullable Card focusedCard) throws JSONException {
+        if (extras.section != null) {
+            JSONObject section = new JSONObject();
+            section.put("id", extras.section.id);
+            putLimitedText(section, "label", extras.section.label);
+            doc.put("section", section);
+        }
+
+        putLimitedText(doc, "filter", extras.filter);
+
+        if (extras.detail != null) {
+            doc.put("detail", detail(extras.detail));
+        }
+
+        for (Row row : extras.rows) {
+            if (row.focused && !valid(row.cards).isEmpty()) {
+                putLimitedText(doc, "row", row.title);
+            }
+        }
+
+        int cards = ROW_CARDS_MAX;
+        int rowsKept = ROWS_MAX;
+        putRows(doc, extras.rows, focusedCard, cards, rowsKept);
+
+        while (doc.toString().getBytes(StandardCharsets.UTF_8).length > STATE_BYTES_MAX && (cards > 1 || rowsKept > 1)) {
+            if (cards > rowsKept) {
+                cards--;
+            } else {
+                rowsKept--;
+            }
+
+            putRows(doc, extras.rows, focusedCard, cards, rowsKept);
+        }
+    }
+
+    /** The rows are put only when there is one: a player or away state carries no `rows` key */
+    private static void putRows(JSONObject doc, List<Row> rows, @Nullable Card focusedCard, int cardsMax, int rowsMax) throws JSONException {
+        doc.remove("rows");
+        JSONArray out = rows(rows, focusedCard, cardsMax, rowsMax);
+
+        if (out.length() > 0) {
+            doc.put("rows", out);
+        }
+    }
+
+    private static JSONArray rows(List<Row> rows, @Nullable Card focusedCard, int cardsMax, int rowsMax) throws JSONException {
+        List<Row> shown = new ArrayList<>();
+
+        for (Row row : rows) {
+            if (!valid(row.cards).isEmpty()) {
+                shown.add(row);
+            }
+        }
+
+        int focusedAt = -1;
+
+        for (int i = 0; i < shown.size() && focusedAt < 0; i++) {
+            if (shown.get(i).focused) {
+                focusedAt = i;
+            }
+        }
+
+        JSONArray out = new JSONArray();
+
+        for (int i : window(shown.size(), focusedAt, rowsMax)) {
+            Row row = shown.get(i);
+            JSONObject item = new JSONObject();
+            putLimitedText(item, "title", row.title);
+
+            if (row.focused) {
+                item.put("focused", true);
+            }
+
+            JSONArray cards = new JSONArray();
+
+            for (Card card : window(valid(row.cards), focusedCard, cardsMax)) {
+                cards.put(card(card, false, card.sameAs(focusedCard)));
+            }
+
+            item.put("cards", cards);
+            out.put(item);
+        }
+
+        return out;
+    }
+
+    /** The indexes kept of a list of {@code size} items: the first ones, or a run around {@code at} that always holds it */
+    static List<Integer> window(int size, int at, int max) {
+        List<Integer> kept = new ArrayList<>();
+
+        if (size <= max) {
+            for (int i = 0; i < size; i++) {
+                kept.add(i);
+            }
+
+            return kept;
+        }
+
+        int start = at < 0 ? 0 : Math.max(0, Math.min(at - max / 2, size - max));
+
+        for (int i = start; i < start + max; i++) {
+            kept.add(i);
+        }
+
+        return kept;
+    }
+
+    /** The cards that have an id the backend takes; the others are left off the row */
+    private static List<Card> valid(List<Card> cards) {
+        List<Card> out = new ArrayList<>();
+
+        for (Card card : cards) {
+            if (isValid(card)) {
+                out.add(card);
+            }
+        }
+
+        return out;
+    }
+
+    /** The cards of a row kept under the cap: the first ones, or a run around the focused card so that it stays in */
+    static List<Card> window(List<Card> cards, @Nullable Card focusedCard, int cap) {
+        int at = -1;
+
+        for (int i = 0; i < cards.size() && at < 0; i++) {
+            if (cards.get(i).sameAs(focusedCard)) {
+                at = i;
+            }
+        }
+
+        List<Card> out = new ArrayList<>();
+
+        for (int i : window(cards.size(), at, cap)) {
+            out.add(cards.get(i));
+        }
+
+        return out;
+    }
+
+    private static JSONObject detail(Detail detail) throws JSONException {
+        JSONObject out = new JSONObject();
+        putLimitedText(out, "title", detail.title);
+        putLimitedText(out, "year", detail.year);
+
+        if (detail.season > 0) {
+            out.put("season", detail.season);
+        }
+
+        if (detail.episode > 0) {
+            out.put("episode", detail.episode);
+        }
+
+        return out;
     }
 
     private static void putPlayback(JSONObject doc, Playback playback) throws JSONException {
@@ -228,16 +504,54 @@ public final class UtubotScreenState {
         doc.put("speed", playback.speed);
     }
 
-    private static JSONObject card(Card card, boolean withThumbnail) throws JSONException {
+    private static JSONObject card(Card card, boolean withThumbnail, boolean focused) throws JSONException {
         JSONObject out = new JSONObject();
-        out.put("video_id", card.videoId);
-        putText(out, "title", card.title);
+        out.put("kind", card.kind);
+
+        if (KIND_VIDEO.equals(card.kind)) {
+            out.put("video_id", card.videoId);
+        }
+
+        out.put("id", card.videoId);
+        putLimitedText(out, "title", card.title);
+        putLimitedText(out, "subtitle", card.subtitle);
+        putYear(out, card.year);
+
+        if (card.rating >= 0 && card.rating <= CARD_RATING_MAX) {
+            out.put("rating", card.rating);
+        }
+
+        if (card.progress >= 0) {
+            out.put("progress", card.progress);
+        }
 
         if (withThumbnail) {
             putText(out, "thumbnail", card.thumbnail);
         }
 
+        if (focused) {
+            out.put("focused", true);
+        }
+
         return out;
+    }
+
+    /** A channel or playlist card is only ever a row card: it is not sent as the focused card */
+    private static boolean isRowOnly(Card card) {
+        return KIND_CHANNEL.equals(card.kind) || KIND_PLAYLIST.equals(card.kind);
+    }
+
+    /** The whole year the backend takes (1800 to 2200); the first four digits of the text, and nothing is sent when there are none */
+    private static void putYear(JSONObject out, String year) throws JSONException {
+        Matcher digits = YEAR_START.matcher(year);
+
+        if (digits.find()) {
+            int whole = Integer.parseInt(digits.group(1));
+
+            if (whole >= CARD_YEAR_MIN && whole <= CARD_YEAR_MAX) {
+                out.put("year", whole);
+            }
+        }
     }
 
     private static void putText(JSONObject doc, String key, @Nullable String value) throws JSONException {
@@ -303,8 +617,19 @@ public final class UtubotScreenState {
         doc.put(key, value.length() > TEXT_MAX ? value.substring(0, TEXT_MAX) : value);
     }
 
-    /** The youtube id form the backend accepts; a card without it is not a video on screen, so it is left off the list */
-    private static boolean isYouTubeId(String id) {
-        return id != null && YOUTUBE_ID.matcher(id).matches();
+    /**
+     * A video card needs the youtube id form the backend accepts; a film, series, channel or playlist card needs a non-empty id of
+     * at most {@link #ID_MAX_CHARS} characters. Any other card is left off the screen list.
+     */
+    private static boolean isValid(@Nullable Card card) {
+        if (card == null) {
+            return false;
+        }
+
+        if (KIND_VIDEO.equals(card.kind)) {
+            return YOUTUBE_ID.matcher(card.videoId).matches();
+        }
+
+        return !card.videoId.isEmpty() && card.videoId.length() <= ID_MAX_CHARS;
     }
 }

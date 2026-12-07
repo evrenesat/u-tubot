@@ -97,7 +97,7 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
             for (int i = 0; items != null && i < items.length(); i++) {
                 JSONObject item = items.getJSONObject(i);
                 posters.add(new ImportedItem(item.getString("id"), item.optString("type", TYPE_MOVIE), item.getString("id"),
-                        item.optString("name", ""), item.optString("poster", ""), 0, 0, 0, false, 0));
+                        item.optString("name", ""), item.optString("poster", ""), item.optString("year", ""), item.optString("rating", "")));
             }
 
             return new CatalogPage(posters, root.optBoolean("has_more", false));
@@ -423,6 +423,9 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
         public final long durationMs;
         /** When Stremio last changed the item (epoch ms), the order of Continue watching */
         public final long mtimeMs;
+        /** The release year and the IMDb rating a catalogue page gives; empty when the page does not say */
+        public final String year;
+        public final String rating;
 
         public ImportedItem(String id, String type, String titleId, String name, String poster, int season,
                             int episode, long positionMs, boolean watched, long lastWatched) {
@@ -432,6 +435,17 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
         public ImportedItem(String id, String type, String titleId, String name, String poster, int season,
                             int episode, long positionMs, boolean watched, long lastWatched, long durationMs,
                             long mtimeMs) {
+            this(id, type, titleId, name, poster, season, episode, positionMs, watched, lastWatched, durationMs, mtimeMs, "", "");
+        }
+
+        public ImportedItem(String id, String type, String titleId, String name, String poster, String year, String rating) {
+            this(id, type, titleId, name, poster, 0, 0, 0, false, 0, 0, 0, year, rating);
+        }
+
+        private ImportedItem(String id, String type, String titleId, String name, String poster, int season, int episode,
+                             long positionMs, boolean watched, long lastWatched, long durationMs, long mtimeMs, String year, String rating) {
+            this.year = year;
+            this.rating = rating;
             this.durationMs = durationMs;
             this.mtimeMs = mtimeMs;
             this.id = id;

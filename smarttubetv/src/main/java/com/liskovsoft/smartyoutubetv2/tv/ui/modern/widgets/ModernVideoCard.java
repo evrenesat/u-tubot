@@ -259,6 +259,7 @@ public class ModernVideoCard extends LinearLayout {
         mVideo = video;
         // read by the Summary panel (see UtubotPanelController); a film poster has no Summary: it is for YouTube videos
         setTag(R.id.utubot_card_video, isFilm(video) ? null : video);
+        setTag(R.id.utubot_screen_video, video);
         mKind = kindOf(video);
         // As the classic channel cards: the "AI" marker before the name of a listed channel
         mTitle.setText(mKind == KIND_CHANNEL && video.aiMarkList != -1 ? VideoCardPresenter.addMark(getContext(), video.getTitle(),

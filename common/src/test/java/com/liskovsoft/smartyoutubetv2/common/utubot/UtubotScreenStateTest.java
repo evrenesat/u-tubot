@@ -364,4 +364,418 @@ public class UtubotScreenStateTest {
 
         assertFalse(doc.has("film"));
     }
+
+    private static UtubotScreenState.Card movie(String imdb, String name) {
+        return new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, imdb, name, "https://img.example/" + imdb + ".jpg", "Film", -1);
+    }
+
+    private static UtubotScreenState.Card series(String imdb, String name) {
+        return new UtubotScreenState.Card(UtubotScreenState.KIND_SERIES, imdb, name, null, "Series", 40);
+    }
+
+    /** Eleven characters, the youtube id form: the prefix is one letter and the index is eight digits */
+    private static List<UtubotScreenState.Card> youTube(String prefix, int count) {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+
+        for (int i = 0; i < count; i++) {
+            cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_VIDEO, prefix.charAt(0) + String.format("%010d", i), "Clip " + i,
+                    null, "Channel", -1));
+        }
+
+        return cards;
+    }
+
+    private static UtubotScreenState.Extras extras(List<UtubotScreenState.Row> rows) {
+        return new UtubotScreenState.Extras(new UtubotScreenState.Section(28, "Films"), rows, "Films", null);
+    }
+
+    @Test
+    public void visibleKeepsOnlyVideoCardsSoAServerWithoutFilmCardsStillAccepts() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(movie("tt0111161", "The Shawshank Redemption"));
+        cards.add(series("tt0944947", "Game of Thrones"));
+        cards.add(card(1));
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, cards, null, 1, -1, -1, UtubotScreenState.Extras.NONE);
+
+        JSONArray visible = doc.getJSONArray("visible");
+        assertEquals(1, visible.length());
+        JSONObject video = visible.getJSONObject(0);
+        assertEquals("video", video.getString("kind"));
+        assertEquals("vid00000001", video.getString("video_id"));
+        assertEquals("vid00000001", video.getString("id"));
+    }
+
+    @Test
+    public void aFilmCardInRowsIsSentWithItsKindIdSubtitleAndProgress() throws Exception {
+        List<UtubotScreenState.Card> row = new ArrayList<>();
+        row.add(movie("tt0111161", "The Shawshank Redemption"));
+        row.add(series("tt0944947", "Game of Thrones"));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Films", row, true));
+
+        JSONArray out = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows))
+                .getJSONArray("rows").getJSONObject(0).getJSONArray("cards");
+
+        assertEquals(2, out.length());
+        JSONObject first = out.getJSONObject(0);
+        assertEquals("movie", first.getString("kind"));
+        assertEquals("tt0111161", first.getString("id"));
+        assertEquals("The Shawshank Redemption", first.getString("title"));
+        assertEquals("Film", first.getString("subtitle"));
+        assertFalse(first.has("video_id"));
+        assertFalse(first.has("progress"));
+        JSONObject second = out.getJSONObject(1);
+        assertEquals("series", second.getString("kind"));
+        assertEquals(40, second.getInt("progress"));
+    }
+
+    @Test
+    public void aFocusedFilmCardIsSentInRowsAndFlaggedFocusedThere() throws Exception {
+        UtubotScreenState.Card focused = movie("tt0111161", "The Shawshank Redemption");
+        List<UtubotScreenState.Card> row = new ArrayList<>();
+        row.add(focused);
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Films", row, true));
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, focused, new ArrayList<>(), null, 1, -1, -1, extras(rows));
+
+        assertEquals("tt0111161", doc.getJSONObject("focused").getString("id"));
+        JSONObject out = doc.getJSONArray("rows").getJSONObject(0).getJSONArray("cards").getJSONObject(0);
+        assertEquals("tt0111161", out.getString("id"));
+        assertTrue(out.getBoolean("focused"));
+    }
+
+    @Test
+    public void aCardCarriesItsYearWhenKnownAndAnEmptyYearIsLeftOut() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt0111161", "Shawshank", null, "Film", -1, "1994", -1));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt0068646", "Godfather", null, "Film", -1, "1972-1975", -1));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt0000001", "Unknown", null, "Film", -1, "", -1));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Films", cards, false));
+
+        JSONArray out = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows))
+                .getJSONArray("rows").getJSONObject(0).getJSONArray("cards");
+
+        assertEquals(1994, out.getJSONObject(0).getInt("year"));
+        assertEquals(1972, out.getJSONObject(1).getInt("year"));
+        assertFalse(out.getJSONObject(2).has("year"));
+    }
+
+    @Test
+    public void aCardRatingIsSentWhenKnownAndInTheBackendRangeOnly() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt0111161", "Shawshank", null, "Film", -1, "1994", 9.3));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt0000001", "Unrated", null, "Film", -1, "", -1));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt0000002", "Odd", null, "Film", -1, "", 150));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Films", cards, false));
+
+        JSONArray out = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows))
+                .getJSONArray("rows").getJSONObject(0).getJSONArray("cards");
+
+        assertEquals(9.3, out.getJSONObject(0).getDouble("rating"), 0.0);
+        assertFalse(out.getJSONObject(1).has("rating"));
+        assertFalse(out.getJSONObject(2).has("rating"));
+    }
+
+    @Test
+    public void aYearOutsideTheBackendRangeIsLeftOutAndTheBoundsAreKept() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt1", "Old", null, "Film", -1, "1700", -1));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt2", "New", null, "Film", -1, "9999", -1));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt3", "Floor", null, "Film", -1, "1800", -1));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt4", "Ceiling", null, "Film", -1, "2200", -1));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Films", cards, false));
+
+        JSONArray out = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows))
+                .getJSONArray("rows").getJSONObject(0).getJSONArray("cards");
+
+        assertFalse(out.getJSONObject(0).has("year"));
+        assertFalse(out.getJSONObject(1).has("year"));
+        assertEquals(1800, out.getJSONObject(2).getInt("year"));
+        assertEquals(2200, out.getJSONObject(3).getInt("year"));
+    }
+
+    @Test
+    public void aRatingAtTheBoundsIsSentAndOutsideTheRangeIsNot() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt1", "Zero", null, "Film", -1, "", 0));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt2", "Top", null, "Film", -1, "", 100));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt3", "Over", null, "Film", -1, "", 100.5));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Films", cards, false));
+
+        JSONArray out = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows))
+                .getJSONArray("rows").getJSONObject(0).getJSONArray("cards");
+
+        assertEquals(0, out.getJSONObject(0).getDouble("rating"), 0.0);
+        assertEquals(100, out.getJSONObject(1).getDouble("rating"), 0.0);
+        assertFalse(out.getJSONObject(2).has("rating"));
+    }
+
+    @Test
+    public void aFocusedChannelOrPlaylistIsNotSentAsTheFocusedCard() throws Exception {
+        UtubotScreenState.Card channel = new UtubotScreenState.Card(UtubotScreenState.KIND_CHANNEL, "UCabcdefghijklmnopqrstuv", "A channel", null, null, -1);
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, channel, new ArrayList<>(), null, 1);
+
+        assertFalse(doc.has("focused"));
+    }
+
+    @Test
+    public void aFocusedRowWithNoValidCardGivesNoRowTitleAndNoRowSlot() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "", "no id", null, null, -1));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Empty focus", cards, true));
+        rows.add(new UtubotScreenState.Row("Films", Collections.singletonList(card(1)), false));
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows));
+
+        assertFalse(doc.has("row"));
+        assertEquals(1, doc.getJSONArray("rows").length());
+    }
+
+    @Test
+    public void aRowWithNoValidCardIsLeftOut() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "", "no id", null, null, -1));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Empty", cards, false));
+        rows.add(new UtubotScreenState.Row("Films", Collections.singletonList(card(1)), false));
+
+        JSONArray out = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows))
+                .getJSONArray("rows");
+
+        assertEquals(1, out.length());
+        assertEquals("Films", out.getJSONObject(0).getString("title"));
+    }
+
+    @Test
+    public void aChannelOrPlaylistCardIsSentInRowsNotInVisible() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_CHANNEL, "UCabcdefghijklmnopqrstuv", "A channel", null, null, -1));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_PLAYLIST, "PLxyz", "A list", null, "Me", -1));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Subscriptions", cards, false));
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, cards, null, 1, -1, -1, extras(rows));
+
+        assertEquals(0, doc.getJSONArray("visible").length());
+        JSONArray out = doc.getJSONArray("rows").getJSONObject(0).getJSONArray("cards");
+        assertEquals("channel", out.getJSONObject(0).getString("kind"));
+        assertEquals("playlist", out.getJSONObject(1).getString("kind"));
+    }
+
+    @Test
+    public void aFilmCardWithNoIdIsDroppedFromRows() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "", "no id", null, null, -1));
+        cards.add(card(1));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Films", cards, false));
+
+        JSONArray out = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows))
+                .getJSONArray("rows").getJSONObject(0).getJSONArray("cards");
+
+        assertEquals(1, out.length());
+        assertEquals("video", out.getJSONObject(0).getString("kind"));
+    }
+
+    @Test
+    public void theFocusedFilmCardIsSentAsFocusedWithItsThumbnail() throws Exception {
+        UtubotScreenState.Card focused = movie("tt0111161", "The Shawshank Redemption");
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, focused, Collections.singletonList(focused), null, 1);
+
+        JSONObject out = doc.getJSONObject("focused");
+        assertEquals("movie", out.getString("kind"));
+        assertEquals("tt0111161", out.getString("id"));
+        assertEquals("https://img.example/tt0111161.jpg", out.getString("thumbnail"));
+        assertEquals(0, doc.getJSONArray("visible").length());
+    }
+
+    @Test
+    public void theFocusedVideoCardIsFlaggedOnlyInTheVisibleListItIsIn() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(card(1));
+        cards.add(card(2));
+        cards.add(movie("tt0111161", "A"));
+
+        JSONArray visible = UtubotScreenState.build(UtubotScreenState.BROWSE, null, cards.get(1), cards, null, 1).getJSONArray("visible");
+
+        assertEquals(2, visible.length());
+        assertFalse(visible.getJSONObject(0).has("focused"));
+        assertTrue(visible.getJSONObject(1).getBoolean("focused"));
+    }
+
+    @Test
+    public void theSectionRowsAndFilterAreSent() throws Exception {
+        List<UtubotScreenState.Card> row = new ArrayList<>();
+        row.add(movie("tt0111161", "The Shawshank Redemption"));
+        row.add(series("tt0944947", "Game of Thrones"));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Library: Movies", row, false));
+        rows.add(new UtubotScreenState.Row("Popular - Series", Collections.singletonList(card(2)), true));
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows));
+
+        JSONObject section = doc.getJSONObject("section");
+        assertEquals(28, section.getInt("id"));
+        assertEquals("Films", section.getString("label"));
+        assertEquals("Popular - Series", doc.getString("row"));
+        assertEquals("Films", doc.getString("filter"));
+        JSONArray out = doc.getJSONArray("rows");
+        assertEquals(2, out.length());
+        assertEquals("Library: Movies", out.getJSONObject(0).getString("title"));
+        assertFalse(out.getJSONObject(0).has("focused"));
+        assertEquals("movie", out.getJSONObject(0).getJSONArray("cards").getJSONObject(0).getString("kind"));
+        assertEquals(2, out.getJSONObject(0).getJSONArray("cards").length());
+        assertTrue(out.getJSONObject(1).getBoolean("focused"));
+    }
+
+    @Test
+    public void theDetailScreenCarriesTitleYearSeasonAndEpisode() throws Exception {
+        UtubotScreenState.Extras detail = new UtubotScreenState.Extras(null, new ArrayList<UtubotScreenState.Row>(), null,
+                new UtubotScreenState.Detail("Game of Thrones", "2011", 2, 5));
+
+        JSONObject out = UtubotScreenState.build(UtubotScreenState.OTHER, null, null, new ArrayList<>(), null, 1, -1, -1, detail)
+                .getJSONObject("detail");
+
+        assertEquals("Game of Thrones", out.getString("title"));
+        assertEquals("2011", out.getString("year"));
+        assertEquals(2, out.getInt("season"));
+        assertEquals(5, out.getInt("episode"));
+    }
+
+    @Test
+    public void aFilmDetailWithoutAnEpisodeOmitsSeasonAndEpisode() throws Exception {
+        UtubotScreenState.Extras detail = new UtubotScreenState.Extras(null, new ArrayList<UtubotScreenState.Row>(), null,
+                new UtubotScreenState.Detail("The Film", "", 0, 0));
+
+        JSONObject out = UtubotScreenState.build(UtubotScreenState.OTHER, null, null, new ArrayList<>(), null, 1, -1, -1, detail)
+                .getJSONObject("detail");
+
+        assertEquals("The Film", out.getString("title"));
+        assertFalse(out.has("year"));
+        assertFalse(out.has("season"));
+        assertFalse(out.has("episode"));
+    }
+
+    @Test
+    public void noBrowseContextLeavesTheFieldsOut() throws Exception {
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1);
+
+        assertFalse(doc.has("section"));
+        assertFalse(doc.has("row"));
+        assertFalse(doc.has("filter"));
+        assertFalse(doc.has("detail"));
+        assertFalse(doc.has("rows"));
+    }
+
+    @Test
+    public void aPlayerOrAwayStateHasNoRowsKey() throws Exception {
+        JSONObject player = UtubotScreenState.build(UtubotScreenState.PLAYER, null, null, new ArrayList<>(),
+                new UtubotScreenState.Playback("abcdefghijk", "Clip", 1, 60, false, null), 1, -1, -1, UtubotScreenState.Extras.NONE);
+        JSONObject away = UtubotScreenState.build(UtubotScreenState.AWAY, null, null, new ArrayList<>(), null, 1, -1, -1,
+                UtubotScreenState.Extras.NONE);
+
+        assertFalse(player.has("rows"));
+        assertFalse(away.has("rows"));
+    }
+
+    @Test
+    public void rowsAreCappedAtEightAndCardsAtTwelveAndTheFocusedRowIsKept() throws Exception {
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+
+        for (int r = 0; r < 12; r++) {
+            rows.add(new UtubotScreenState.Row("Row " + r, youTube("r", 20), r == 10));
+        }
+
+        JSONArray out = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows))
+                .getJSONArray("rows");
+
+        assertEquals(UtubotScreenState.ROWS_MAX, out.length());
+        boolean focusedKept = false;
+        for (int i = 0; i < out.length(); i++) {
+            JSONObject row = out.getJSONObject(i);
+            assertEquals(UtubotScreenState.ROW_CARDS_MAX, row.getJSONArray("cards").length());
+            focusedKept |= row.optBoolean("focused", false);
+        }
+        assertTrue(focusedKept);
+    }
+
+    @Test
+    public void theFocusedCardStaysInItsRowWhenTheRowIsCut() throws Exception {
+        List<UtubotScreenState.Card> cards = youTube("long", 30);
+        UtubotScreenState.Card focused = cards.get(25);
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Long", cards, true));
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, focused, cards, null, 1, -1, -1, extras(rows));
+
+        JSONArray kept = doc.getJSONArray("rows").getJSONObject(0).getJSONArray("cards");
+        assertEquals(UtubotScreenState.ROW_CARDS_MAX, kept.length());
+        boolean found = false;
+        for (int i = 0; i < kept.length(); i++) {
+            found |= kept.getJSONObject(i).optBoolean("focused", false);
+        }
+        assertTrue(found);
+    }
+
+    @Test
+    public void theRowsAreTrimmedUnderTheStateByteLimitAndTheFocusedRowSurvives() throws Exception {
+        StringBuilder longTitle = new StringBuilder();
+        for (int i = 0; i < 300; i++) {
+            longTitle.append('t');
+        }
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        for (int r = 0; r < 8; r++) {
+            List<UtubotScreenState.Card> cards = new ArrayList<>();
+            for (int c = 0; c < 12; c++) {
+                cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt" + String.format("%07d", r * 100 + c),
+                        longTitle.toString() + c, "https://img.example/" + longTitle + ".jpg", longTitle.toString(), -1));
+            }
+            rows.add(new UtubotScreenState.Row("Row " + r + " " + longTitle, cards, r == 6));
+        }
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows));
+
+        assertTrue(doc.toString().getBytes("UTF-8").length <= UtubotScreenState.STATE_BYTES_MAX);
+        JSONArray out = doc.getJSONArray("rows");
+        assertTrue(out.length() >= 1);
+        boolean focusedKept = false;
+        for (int i = 0; i < out.length(); i++) {
+            focusedKept |= out.getJSONObject(i).optBoolean("focused", false);
+        }
+        assertTrue(focusedKept);
+    }
+
+    @Test
+    public void aSmallStateIsNotTrimmed() throws Exception {
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Only", youTube("a", 3), true));
+
+        JSONArray out = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows))
+                .getJSONArray("rows");
+
+        assertEquals(1, out.length());
+        assertEquals(3, out.getJSONObject(0).getJSONArray("cards").length());
+    }
+
+    @Test
+    public void theSearchFilterIsClippedLikeAQuery() throws Exception {
+        StringBuilder filter = new StringBuilder();
+        for (int i = 0; i < 301; i++) {
+            filter.append('f');
+        }
+        UtubotScreenState.Extras search = new UtubotScreenState.Extras(null, new ArrayList<UtubotScreenState.Row>(), filter.toString(), null);
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.SEARCH, "q", null, new ArrayList<>(), null, 1, -1, -1, search);
+
+        assertEquals(300, doc.getString("filter").length());
+    }
 }

@@ -1,3 +1,12 @@
+## 2026-12-07 (UTB-1085: the screen state carries the whole browse context)
+
+- Cause: `UtubotScreenState.build` kept only the visible cards whose id was a YouTube id, so a film or series card (IMDb id) was dropped, and the state had no section, row, search filter or details. The view tree tagged only YouTube cards, so posters were never reported.
+- Now: the TV sends `section`, `row`, `rows` (at most 8 rows of 12 cards, focused row and card always kept), `filter` (the search chip), `detail` (title, year, season, episode of a film or series) and cards of kind `video|movie|series|channel|playlist` with `id`, `subtitle`, `progress`. `video_id` stays on video cards only. The rows are trimmed evenly until the document fits `STATE_BYTES_MAX` (32 KiB). Posters are tagged `utubot_screen_video` in `VideoCardPresenter` and `ModernVideoCard`. The panel scans up to 200 views (`SCAN_MAX`).
+- Backend: unchanged. It keeps the known keys and drops the new ones until its schema task lands; the 32 KiB limit still holds because the TV trims first.
+- Parity: the browser extension side of the screen state is its row in the plan's parity matrix (section 3), not yet built.
+- Tests: `UtubotScreenStateTest` (+14: film, series and YouTube cards, focused flag, rows and caps, focused row kept under trimming, byte bound, search filter clip, detail with and without episode, no context omits fields); `UtubotPanelControllerTest` (+2: rows on screen with titles and the focused row, a loose card as its own row).
+- Verified: `:common:testStutubotDebugUnitTest` green (2828 tests, 0 failures); `:smarttubetv:testStutubotDebugUnitTest` for `UtubotPanelControllerTest` and `UtubotAppHooksTest` green; `:smarttubetv:compileStutubotDebugJavaWithJavac` green. Not run on an emulator: `scripts/happy_path.sh` was not run; the change draws no new text, and no screen step changes.
+
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
 - Cause: the answer's language was only asked for in the writer's prompt ("in the language of the question"). An English question on a Turkish video with an English screen got a half-Turkish answer, and the spoken answer used the one English voice, so Turkish was read as gibberish.

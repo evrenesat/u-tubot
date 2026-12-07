@@ -119,8 +119,14 @@ public final class UtubotFilmsBrowse {
 
     /** A poster card: it opens the details screen of the title */
     public static Video card(String type, String id, String name, String poster, @Nullable String subtitle, float share) {
+        return card(type, id, name, poster, subtitle, share, "", "");
+    }
+
+    /** A poster card with the release year and the IMDb rating the catalogue gives (empty when unknown) */
+    public static Video card(String type, String id, String name, String poster, @Nullable String subtitle, float share, String year,
+                             String rating) {
         Video video = new Video();
-        video.filmCard = new UtubotFilmCard(type, id, name, poster);
+        video.filmCard = new UtubotFilmCard(type, id, name, poster, year, rating);
         video.videoId = "film:" + id;
         video.title = name;
         video.secondTitle = subtitle != null ? subtitle : "";
