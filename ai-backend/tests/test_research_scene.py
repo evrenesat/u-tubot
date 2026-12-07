@@ -111,6 +111,38 @@ async def test_an_explicit_question_is_not_linked_even_inside_the_window(env, wo
     assert explicit["parent_id"] is None and first["id"] != explicit["id"]
 
 
+async def test_a_vague_question_on_watch_along_never_links_to_a_normal_task_and_the_reverse(
+    env,
+    world,  # noqa: F811
+):
+    await with_tv(env, SERIES)
+    normal = await finished(env, (await ask(env, "Who is the man in the grey coat?"))["id"])
+    watch = env.svc.research.submit(
+        "owner", "Why is this guy so calm?", "auto", None, no_future=True
+    )
+    watch_view = await finished(env, int(watch["id"]))
+    assert watch_view["parent_id"] is None
+    back = env.svc.research.submit("owner", "Why is this guy so calm?", "auto", None)
+    back_view = await finished(env, int(back["id"]))
+    assert back_view["parent_id"] == normal["id"]
+    watch_again = env.svc.research.submit(
+        "owner", "What does he want now?", "auto", None, no_future=True
+    )
+    assert (await finished(env, int(watch_again["id"])))["parent_id"] is None
+
+
+async def test_a_vague_question_does_not_drag_in_an_answer_from_another_scene(
+    env,
+    world,  # noqa: F811
+):
+    await with_tv(env, SERIES)
+    first = await finished(env, (await ask(env, "Who is the man in the grey coat?"))["id"])
+    moved = dict(SERIES, position_s=SERIES["position_s"] + 600)
+    await with_tv(env, moved)
+    later = await finished(env, (await ask(env, "Why is this guy so calm?"))["id"])
+    assert later["parent_id"] is None and later["id"] != first["id"]
+
+
 def test_vague_questions_are_the_ones_with_an_open_subject():
     for vague in ["Why is he angry?", "Who is this guy?", "and what about her", "why?"]:
         assert is_vague(vague), vague

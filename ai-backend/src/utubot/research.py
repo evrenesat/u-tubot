@@ -1324,7 +1324,7 @@ class ResearchService:
             state, task_device = json.loads(old["screen"]), old["device_id"]
             onset_at, onset_source = old["onset_at"], old["onset_source"]
         now = self.clock()
-        if parent is None and is_vague(question):
+        if parent is None and not no_future and not background and is_vague(question):
             linked = self._followed_task(user, state, now, utc_offset_min)
             if linked is not None:
                 parent, parent_id = linked, int(linked["id"])
@@ -1389,11 +1389,18 @@ class ResearchService:
         if session is None:
             return None
         since = now - self.cfg.research.followup_window_min * SECONDS_PER_MINUTE
-        return self.db.one(
-            "SELECT id, session_id FROM research_tasks WHERE user=? AND session_id=? AND created_at>=?"
-            " ORDER BY id DESC LIMIT 1",
+        last = self.db.one(
+            "SELECT id, session_id, screen FROM research_tasks WHERE user=? AND session_id=? AND created_at>=?"
+            " AND no_future=0 AND background=0 ORDER BY id DESC LIMIT 1",
             [user, int(session["id"]), since],
         )
+        if last is None:
+            return None
+        position = float(state.get("position_s") or 0.0)
+        asked_at = float((json.loads(last["screen"] or "{}")).get("position_s") or 0.0)
+        if abs(position - asked_at) > self.cfg.research.followup_position_s:
+            return None
+        return last
 
     def answer_language(
         self, user: str, question: str, asked: str | None, parent: Any

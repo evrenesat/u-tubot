@@ -316,31 +316,28 @@ async def test_a_quick_answer_runs_its_steps_at_once_and_stops_at_the_budget(
     env, world, monkeypatch
 ):
     await with_tv(env)
-    env.cfg.research.quick_budget_s = 0.2
+    env.cfg.research.quick_budget_s = 1
+    plan_started = asyncio.Event()
     started: list[str] = []
-    overlap = []
 
     async def slow_vision(task_id, state, question, *, local_only=False):
         started.append("vision")
-        overlap.append(len(started))
-        await asyncio.sleep(5)
-        return "never"
+        await asyncio.wait_for(plan_started.wait(), timeout=5)
+        return "seen"
 
     async def slow_plan(task_id, user, question, context, description, quick, names=None):
         started.append("plan")
-        overlap.append(len(started))
+        plan_started.set()
         await asyncio.sleep(5)
         return ["q"]
 
     monkeypatch.setattr(env.svc.research, "_vision", slow_vision)
     monkeypatch.setattr(env.svc.research, "_plan", slow_plan)
-    began = time.monotonic()
     view = await finished(env, (await ask(env, "be quick, who is this?"))["id"])
-    assert time.monotonic() - began < 4
-    assert started == ["vision", "plan"] and overlap == [1, 2]
+    assert started == ["vision", "plan"]
     assert view["status"] == "done"
     budget = [s["kind"] for s in view["steps"] if QUICK_BUDGET_TEXT in s["text"]]
-    assert budget == ["vision", "search"]
+    assert budget == ["search"]
     assert view["steps"][-1]["kind"] == "write"
     assert "plan" not in world.kinds() and "vision" not in world.kinds()
 

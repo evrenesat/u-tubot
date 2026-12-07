@@ -1,3 +1,10 @@
+## 2026-12-07 (UTB-1082: quick mode and scene brief review fixes)
+
+- Quick mode: scene, plan and search run as one lane and vision in parallel, each under the quick budget; a test now fails if they run one after another.
+- Vague auto-link skips watch-along and background questions on both sides, and needs the playback position within `followup_position_s` (120) of the last question.
+- Phone: the answer-mode store reads `localStorage` through a guard, so blocked storage cannot break the module.
+- Not done: a phone Settings entry for the default answer mode; it is only the page toggle for now (follow-up).
+
 ## 2026-12-07 (UTB-1073: research scene brief and vague follow-ups)
 
 - Scene brief step (`research.py`, `_scene`): from the screen title and episode, the captions near the position and the picture description, one model call writes a short brief (who is on screen, who is meant, what happens). It goes to the planner and the writer; a failure only drops it.

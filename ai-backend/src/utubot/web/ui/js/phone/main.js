@@ -25,9 +25,17 @@ const stage = document.getElementById("stage");
 const askbar = document.getElementById("askbar");
 const shell = document.getElementById("phone");
 
+function browserStorage() {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 const app = {
   tv: null,
-  toggle: createAnswerModeStore(globalThis.localStorage).load(),
+  toggle: createAnswerModeStore(browserStorage()).load(),
   spokenDetail: DEFAULT_SPOKEN_DETAIL,
   current: null,
   sessions: [],
@@ -866,7 +874,7 @@ function renderChips() {
   mount(chipRow, list.map((text) => h("button", { class: "chip-btn", type: "button", onclick: () => submit(text, false, false, text === DEFAULT_QUESTION) }, text)));
 }
 
-const answerModes = createAnswerModeStore(globalThis.localStorage);
+const answerModes = createAnswerModeStore(browserStorage());
 
 function setToggle(mode) {
   app.toggle = mode;
