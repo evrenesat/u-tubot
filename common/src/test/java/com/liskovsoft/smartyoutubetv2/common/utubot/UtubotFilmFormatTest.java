@@ -141,9 +141,9 @@ public class UtubotFilmFormatTest {
         Stream hd = new Stream("Movie 1080p x264", "https://h/3", 1080, 5_000_000_000L);
         Stream dv8 = new Stream("Movie 2160p DV P8 HDR10 HEVC", "https://h/4", 2160, 25_000_000_000L);
 
-        List<Stream> sorted = UtubotRealDebridClient.sortedFor(Arrays.asList(dv5, hdr, hd, dv8), PLAIN_HDR_TV);
+        List<Stream> sorted = UtubotRealDebridClient.sortedFor(Arrays.asList(dv5, hdr, hd, dv8), PLAIN_HDR_TV, UtubotStreamChoice.FILM_SECONDS_DEFAULT);
 
         assertEquals(Arrays.asList(dv8, hdr, hd, dv5), sorted);
-        assertEquals(Arrays.asList(dv5, dv8, hdr, hd), UtubotRealDebridClient.sortedFor(Arrays.asList(hd, hdr, dv8, dv5), DV_TV, Long.MAX_VALUE));
+        assertEquals(Arrays.asList(dv5, dv8, hdr, hd), UtubotRealDebridClient.sortedFor(Arrays.asList(hd, hdr, dv8, dv5), DV_TV, UtubotStreamChoice.FILM_SECONDS_DEFAULT));
     }
 }

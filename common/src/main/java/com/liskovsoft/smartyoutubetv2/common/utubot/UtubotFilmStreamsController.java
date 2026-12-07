@@ -53,7 +53,8 @@ public class UtubotFilmStreamsController extends BasePlayerController {
 
         MessageHelpers.showMessage(getContext(), R.string.utubot_films_streams_loading);
         RxHelper.disposeActions(mAction);
-        mAction = UtubotRx.fromCallable(() -> UtubotRealDebridClient.sortedFor(client.streams(film.type, film.progressId), device, settings.getFilmsPreferredSizeBytes()))
+        mAction = UtubotRx.fromCallable(() -> UtubotRealDebridClient.sortedFor(client.streams(film.type, film.progressId), device,
+                UtubotStreamChoice.runningSecondsFor(film.releaseDurationMs(), film.isSeries())))
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(streams -> showStreams(video, streams), error -> {

@@ -350,13 +350,8 @@ public class UtubotRealDebridClient {
         return 0;
     }
 
-    /** A file above this size is not the default stream (about a 2 h film at 4K WEB-DL or 1080p Blu-ray); it stays in the list */
+    /** The stored default of {@code films_preferred_gb}; the size no longer decides the order (see {@link #sortedFor}) */
     public static final long PREFERRED_SIZE_DEFAULT_BYTES = 25L * 1024 * 1024 * 1024;
-
-    /** {@link #sortedFor(List, UtubotFilmFormat.Device, long)} with the default preferred size */
-    public static List<Stream> sortedFor(List<Stream> streams, UtubotFilmFormat.Device device) {
-        return sortedFor(streams, device, PREFERRED_SIZE_DEFAULT_BYTES);
-    }
 
     /**
      * The one ranking of a film's streams (details list, player Streams dialog, Cuts question, Play), best first:
@@ -365,12 +360,14 @@ public class UtubotRealDebridClient {
      * <li>streams this TV can decode in colour before those it cannot (Dolby Vision profile 5 without a decoder, no codec);</li>
      * <li>by how the picture shows: full, then reduced (HDR10 layer of Dolby Vision, HDR on a TV that is not HDR), then Dolby Vision of
      * unknown profile without a decoder (may show wrong colours);</li>
-     * <li>the best playable one first ({@link UtubotStreamChoice#compare}): codec, height the display shows, bitrate, then the higher
-     * resolution and the larger file.</li>
+     * <li>the best playable one first ({@link UtubotStreamChoice#compare}): codec, height the display shows, bitrate over the running time,
+     * then the higher resolution and the larger file.</li>
      * </ol>
      * Nothing is hidden. The input list is not changed.
+     *
+     * @param runningSeconds the title's running time for the bitrate check ({@link UtubotStreamChoice#runningSecondsFor})
      */
-    public static List<Stream> sortedFor(List<Stream> streams, UtubotFilmFormat.Device device, long preferredBytes) {
+    public static List<Stream> sortedFor(List<Stream> streams, UtubotFilmFormat.Device device, long runningSeconds) {
         List<Stream> cached = new ArrayList<>();
         List<Stream> uncached = new ArrayList<>();
 
@@ -386,7 +383,7 @@ public class UtubotRealDebridClient {
         java.util.Comparator<Stream> order = (a, b) -> {
             int colour = Integer.compare(a.tier(device), b.tier(device));
 
-            return colour != 0 ? colour : UtubotStreamChoice.compare(a, b, limits, UtubotStreamChoice.EPISODE_SECONDS_DEFAULT);
+            return colour != 0 ? colour : UtubotStreamChoice.compare(a, b, limits, runningSeconds);
         };
 
         Collections.sort(cached, order);

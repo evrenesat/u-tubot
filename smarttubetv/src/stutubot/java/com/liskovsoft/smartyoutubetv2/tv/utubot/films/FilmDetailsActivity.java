@@ -502,7 +502,7 @@ public class FilmDetailsActivity extends Activity {
             try {
                 UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
                 List<Stream> streams = UtubotRealDebridClient.sortedFor(client.streamsWithUncachedFallback(mItem.isSeries() ? UtubotRealDebridClient.TYPE_SERIES
-                        : UtubotRealDebridClient.TYPE_MOVIE, videoId, mSettings.getFilmsFewStreams()), mDevice, mSettings.getFilmsPreferredSizeBytes());
+                        : UtubotRealDebridClient.TYPE_MOVIE, videoId, mSettings.getFilmsFewStreams()), mDevice, runningSeconds());
                 mHandler.post(() -> {
                     if (!mDestroyed && videoId.equals(videoId())) {
                         onStreams(streams);
@@ -761,7 +761,7 @@ public class FilmDetailsActivity extends Activity {
         String videoId = videoId();
 
         mIo.execute(() -> {
-            List<Stream> merged = UtubotRealDebridClient.sortedFor(UtubotRealDebridClient.merge(mStreams, client.uncachedStreamsOrEmpty(type, videoId)), mDevice, mSettings.getFilmsPreferredSizeBytes());
+            List<Stream> merged = UtubotRealDebridClient.sortedFor(UtubotRealDebridClient.merge(mStreams, client.uncachedStreamsOrEmpty(type, videoId)), mDevice, runningSeconds());
 
             mHandler.post(() -> {
                 if (!mDestroyed && videoId.equals(videoId())) {
@@ -824,6 +824,10 @@ public class FilmDetailsActivity extends Activity {
             Log.w(TAG, "Episode title lookup failed: " + e.getMessage());
             return null;
         }
+    }
+
+    private long runningSeconds() {
+        return UtubotStreamChoice.runningSecondsFor(UtubotFilmsCatalog.runtimeMs(mItem.runtime), mItem.isSeries());
     }
 
     private UtubotFilmPlay newFilm(Stream stream) {

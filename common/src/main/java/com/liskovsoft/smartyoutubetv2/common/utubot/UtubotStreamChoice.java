@@ -35,7 +35,9 @@ public final class UtubotStreamChoice {
     /** How long the sticky stream may take to start before the next candidate is tried (the {@code [films] start_timeout_s} default) */
     public static final int START_TIMEOUT_S = 15;
 
-    /** The running time the bitrate check assumes when the length is not known (a 45 minute episode, a 2 hour film is checked by size alone) */
+    /** The running time the bitrate check assumes for a film whose length is not known */
+    public static final long FILM_SECONDS_DEFAULT = 2 * 60 * 60;
+    /** The running time the bitrate check assumes for a series episode whose length is not known */
     public static final long EPISODE_SECONDS_DEFAULT = 45 * 60;
 
     private static final Pattern EPISODE_NUMBER = Pattern.compile("(?i)s\\d{1,2}\\s?e\\d{1,3}|\\b\\d{1,2}x\\d{2,3}\\b");
@@ -45,6 +47,18 @@ public final class UtubotStreamChoice {
     private static final List<String> NOT_GROUPS = Arrays.asList("DL", "RIP");
 
     private UtubotStreamChoice() {
+    }
+
+    /**
+     * The running time in seconds the bitrate check uses: the length the title is known to have (ms, 0 when unknown), else the default of a
+     * film or of an episode.
+     */
+    public static long runningSecondsFor(long knownMs, boolean series) {
+        if (knownMs > 0) {
+            return knownMs / 1000;
+        }
+
+        return series ? EPISODE_SECONDS_DEFAULT : FILM_SECONDS_DEFAULT;
     }
 
     /** What this TV plays: the display's height, the assumed bitrate and the codecs its decoders take */
