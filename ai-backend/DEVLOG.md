@@ -1,3 +1,10 @@
+## 2026-12-07 (UTB-1091: self-review fixes of the cancel and grace pass)
+
+- Watch along: `_await_research` now ends on `cancelled` like on `done` and `failed`, so a background research task cancelled through `POST /v1/me/research/{id}/cancel` no longer leaves the persona polling until the research timeout. Test: `tests/test_wa_review.py` (fails without the change: the wait only ends at the deadline).
+- Phone: a cancelled answer shows "Cancelled" once (the meta pill; the duplicated paragraph is gone).
+- Tests: `tests/js/phone.test.mjs` — `cancel()` and `setSendAfter()` before the page is ready are kept and delivered by `ready()`, like `ask`.
+- Repo: a root `ruff.toml` so `ruff check` / `ruff format --check` from the repo root lint the backend tree (the tree CI lints, with `ai-backend/pyproject.toml`) and skip the helper scripts; CI itself is unchanged (it lints inside `ai-backend/`).
+
 ## 2026-12-07 (UTB-1091: cancel and send-after grace, final review fixes)
 
 - Phone: "Send after" (native `send_after_s`, default 3 s, 0 sends at once, max 10) is set in the phone Settings and reaches the page on every load through `bridge.setSendAfter`. A spoken follow-up now waits the grace too, with its parent id (the `!parentId` exclusion is gone).
