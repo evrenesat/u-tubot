@@ -4,6 +4,8 @@ import com.google.android.exoplayer2.text.Cue;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCaptions.CueEntry;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.VideoMeta;
 
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -89,15 +91,44 @@ public class UtubotFilmCaptionsTest {
     }
 
     @Test
-    public void theSessionKeepsOneCuePerBatchPosition() {
+    public void theSessionKeepsEveryDistinctCueOfABatchAndSkipsRedelivery() {
         UtubotFilmCaptions.Session session = new UtubotFilmCaptions.Session(film(), org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta(), null);
 
         session.setPosition(5000);
-        session.onCues(Collections.singletonList(new Cue("First")));
+        session.onCues(Arrays.asList(new Cue("First"), new Cue("Second")));
         session.setPosition(5000);
-        session.onCues(Collections.singletonList(new Cue("Again")));
+        session.onCues(Collections.singletonList(new Cue("First")));
 
-        assertEquals(1, session.count());
+        assertEquals(2, session.count());
+    }
+
+    @Test
+    public void theSessionSendsEveryCueOfTheWindowWhenFifteenCuesArriveOverTwentyFiveSeconds() throws JSONException {
+        UtubotFilmCaptions.Session session = new UtubotFilmCaptions.Session(film(), org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta(), null);
+
+        for (int i = 0; i < 15; i++) {
+            session.setPosition(i * 1700L);
+            session.onCues(Collections.singletonList(new Cue("Line " + i)));
+        }
+
+        // Paused at 25 s: the window is [5 s, 30 s]; cues start at 0, 1.7, ... 23.8 s, so 3..14 are in it
+        JSONArray near = UtubotScreenState.subtitlesNear(session.lines(), 25.0);
+        assertEquals(12, near.length());
+        assertEquals("Line 3", near.getJSONObject(0).getString("text"));
+        assertEquals(5.1, near.getJSONObject(0).getDouble("t_s"), 1e-9);
+        assertEquals("Line 14", near.getJSONObject(11).getString("text"));
+    }
+
+    @Test
+    public void theSessionKeepsSeveralCuesOfOneBatchForTheWindow() throws JSONException {
+        UtubotFilmCaptions.Session session = new UtubotFilmCaptions.Session(film(), org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta(), null);
+
+        session.setPosition(24000);
+        session.onCues(Arrays.asList(new Cue("<v JOHN>Speaker line</v>"), new Cue("Two in one batch")));
+
+        JSONArray near = UtubotScreenState.subtitlesNear(session.lines(), 25.0);
+        assertEquals(2, near.length());
+        assertEquals("JOHN: Speaker line", near.getJSONObject(0).getString("text"));
     }
 
     @Test
