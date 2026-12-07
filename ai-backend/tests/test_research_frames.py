@@ -246,3 +246,18 @@ async def test_a_watch_along_film_question_never_takes_or_sends_a_picture(env, w
     assert _frame_of(env, int(view["id"])) is None
     assert view["steps"][1]["text"] == "The picture of the film could not be taken"
     assert NO_PICTURE_SAID in view["answer"]["spoken"].casefold()
+
+
+async def test_a_live_server_setting_reaches_the_research_prune(env, now):
+    research = env.svc.research
+    keep = env.cfg.research.frame_keep_days
+    task = _insert_task(env, created_at=now() - (keep + 1) * SECONDS_PER_DAY, frame=b"\xff\xd8live")
+    r = await env.client.put(
+        "/v1/admin/server-settings",
+        json={"settings": {"research.frame_keep_days": keep + 2}},
+        headers={"Authorization": "Bearer utb_testtoken"},
+    )
+    assert r.status_code == 200
+    assert research.cfg is env.cfg
+    assert research.prune_frames() == 0
+    assert _frame_of(env, task) == b"\xff\xd8live"
