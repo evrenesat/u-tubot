@@ -1,0 +1,26 @@
+- banner:
+  - link "The Daily Ledger":
+    - /url: /
+  - navigation "Main":
+    - link "World":
+      - /url: /world
+    - link "Business":
+      - /url: /business
+    - link "Sign in":
+      - /url: /account/signin
+    - link "Subscribe":
+      - /url: /subscribe
+  - searchbox "Search"
+- main:
+  - heading "Harbour city opens new ferry route" [level=1]
+  - paragraph: The regional council approved a ferry route linking the old harbour with the northern suburbs on Tuesday.
+  - paragraph: Construction starts next spring and is expected to take about eighteen months, officials said at a press briefing.
+  - paragraph: The route will run every twelve minutes at peak hours and will accept the existing transit pass, the council added.
+  - paragraph: Residents of the northern suburbs have long asked for a faster crossing, and several small businesses expect more customers.
+  - paragraph: Opposition members questioned the cost estimate and asked for a public review before the first contract is signed.
+  - paragraph: The harbour authority said the new pier will also serve tour boats during the summer season.
+- contentinfo:
+  - link "Privacy":
+    - /url: /privacy
+  - link "Contact":
+    - /url: /contact
