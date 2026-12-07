@@ -1,10 +1,13 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.modern.browse;
 
 import android.content.Context;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -12,6 +15,7 @@ import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
@@ -101,6 +105,12 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
     private int mPendingItemIndex = -1;
     private Video mPendingItem;
     private final Runnable mOnSectionSelected = this::onSectionSelected;
+    /**
+     * The Results section's filter row (UTB-1083): the chips under the top bar, shown while Results is open. A sibling of the
+     * content, not of the section: it survives the section's empty and error states, so the viewer can always switch back to All.
+     */
+    private LinearLayout mResultsFilterRow;
+    private int mContentBaseTopMargin = -1;
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
@@ -145,6 +155,16 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
         date.showTime(false);
         date.showDate(true);
         updateBadge();
+
+        mResultsFilterRow = new LinearLayout(requireContext());
+        mResultsFilterRow.setOrientation(LinearLayout.HORIZONTAL);
+        mResultsFilterRow.setGravity(Gravity.CENTER_VERTICAL);
+        mResultsFilterRow.setVisibility(View.GONE);
+        FrameLayout.LayoutParams rowParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                getResources().getDimensionPixelSize(R.dimen.modern_search_chip_height));
+        rowParams.leftMargin = getResources().getDimensionPixelSize(R.dimen.modern_content_left);
+        rowParams.topMargin = getResources().getDimensionPixelSize(R.dimen.modern_search_chips_top);
+        frame.addView(mResultsFilterRow, rowParams);
 
         mRail = new ModernNavRail(requireContext());
         mRail.setListener(this);
@@ -302,6 +322,99 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
         }
 
         mRail.setSectionTitle(sectionId, title);
+    }
+
+    /**
+     * The Results section's filter row (UTB-1083), as the search screen's chips (ModernSearchFragment#showChips): shown while
+     * Results is open with the viewer's choice marked, hidden for any other section. The content makes room below the row while
+     * it is shown, so the focused first tile keeps its ring.
+     */
+    @Override
+    public void showResultsFilter(@Nullable List<String> labels, int selected) {
+        if (mResultsFilterRow == null) {
+            return;
+        }
+
+        if (labels == null || labels.isEmpty()) {
+            if (mResultsFilterRow.getVisibility() == View.VISIBLE) {
+                mResultsFilterRow.setVisibility(View.GONE);
+                setResultsFilterRoom(false);
+            }
+
+            return;
+        }
+
+        if (mResultsFilterRow.getChildCount() != labels.size()) {
+            buildResultsFilterChips(labels);
+        }
+
+        for (int i = 0; i < mResultsFilterRow.getChildCount(); i++) {
+            mResultsFilterRow.getChildAt(i).setActivated(i == selected);
+        }
+
+        if (mResultsFilterRow.getVisibility() != View.VISIBLE) {
+            mResultsFilterRow.setVisibility(View.VISIBLE);
+            setResultsFilterRoom(true);
+        }
+    }
+
+    private void buildResultsFilterChips(List<String> labels) {
+        mResultsFilterRow.removeAllViews();
+        int gap = getResources().getDimensionPixelSize(R.dimen.modern_search_chip_gap);
+        int padding = getResources().getDimensionPixelSize(R.dimen.modern_search_chip_padding);
+
+        for (int i = 0; i < labels.size(); i++) {
+            final int filter = i;
+            TextView view = new TextView(requireContext());
+            view.setText(labels.get(i));
+            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, getResources().getDimension(R.dimen.modern_search_chip_text));
+            view.setTextColor(ContextCompat.getColorStateList(requireContext(), R.color.modern_pill_text));
+            view.setTypeface(view.getTypeface(), Typeface.BOLD);
+            view.setGravity(Gravity.CENTER);
+            view.setIncludeFontPadding(false);
+            view.setPadding(padding, 0, padding, 0);
+            view.setBackgroundResource(R.drawable.modern_chip_bg);
+            view.setFocusable(true);
+            view.setFocusableInTouchMode(true);
+            view.setOnClickListener(v -> {
+                mPresenter.setResultsFilter(filter);
+                focusOnContent(); // the tiles reload under the row: the focus goes back to them
+            });
+
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            params.setMarginEnd(gap);
+            mResultsFilterRow.addView(view, params);
+        }
+    }
+
+    private void setResultsFilterRoom(boolean shown) {
+        if (mContentBaseTopMargin < 0) {
+            mContentBaseTopMargin = ((FrameLayout.LayoutParams) mContent.getLayoutParams()).topMargin;
+        }
+
+        int room = getResources().getDimensionPixelSize(R.dimen.modern_search_chips_room);
+        ((FrameLayout.LayoutParams) mContent.getLayoutParams()).topMargin = mContentBaseTopMargin + (shown ? room : 0);
+        mContent.requestLayout();
+    }
+
+    /**
+     * The chip the Up key from the grid lands on: the marked one, else the first (see routeKey).
+     */
+    @Nullable
+    private View focusedResultsChip() {
+        if (mResultsFilterRow == null || mResultsFilterRow.getVisibility() != View.VISIBLE) {
+            return null;
+        }
+
+        for (int i = 0; i < mResultsFilterRow.getChildCount(); i++) {
+            View child = mResultsFilterRow.getChildAt(i);
+
+            if (child.isActivated()) {
+                return child;
+            }
+        }
+
+        return mResultsFilterRow.getChildAt(0);
     }
 
     @Override
@@ -565,6 +678,14 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
         }
 
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP && mContent.hasFocus() && isAtTopEdge()) {
+            // The Results filter row (UTB-1083) sits between the grid and the top bar: Up reaches it first
+            View chip = focusedResultsChip();
+
+            if (chip != null) {
+                chip.requestFocus();
+                return true;
+            }
+
             // Pages without the top bar (or with the search button off) keep the focus where it is
             View search = mTopBar.findViewById(R.id.modern_top_bar_search);
             if (search.isShown()) {

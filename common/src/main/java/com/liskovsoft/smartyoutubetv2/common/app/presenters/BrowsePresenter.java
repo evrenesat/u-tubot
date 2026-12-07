@@ -1205,8 +1205,25 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             refreshResultsBadge();
         }
 
+        updateResultsFilterRow();
         updateCurrentSection();
         restoreSelectedItems(); // Don't place anywhere else
+    }
+
+    /**
+     * The Results section's filter row (UTB-1083): shown while the section is open, with the viewer's choice marked, and hidden
+     * for any other section (see {@link BrowseView#showResultsFilter}).
+     */
+    private void updateResultsFilterRow() {
+        if (getView() == null) {
+            return;
+        }
+
+        if (mCurrentSection != null && mCurrentSection.getId() == UtubotResultsSection.ID) {
+            getView().showResultsFilter(UtubotResultsSection.filters(getContext()), mResultsFilter);
+        } else {
+            getView().showResultsFilter(null, -1);
+        }
     }
 
     /**
@@ -2576,6 +2593,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         }
 
         mResultsFilter = filter;
+        updateResultsFilterRow(); // the row's marked chip follows the choice
 
         if (mCurrentSection != null && mCurrentSection.getId() == UtubotResultsSection.ID) {
             updateSection(mCurrentSection);

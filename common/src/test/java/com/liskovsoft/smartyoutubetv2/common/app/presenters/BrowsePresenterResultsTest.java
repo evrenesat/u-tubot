@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.app.presenters;
 
 import android.app.Activity;
 
+import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.BrowseSection;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
@@ -196,6 +197,21 @@ public class BrowsePresenterResultsTest {
         assertFalse(mView.lastProgress);
     }
 
+    @Test
+    public void theFilterRowFollowsTheSectionAndTheChoice() throws Exception {
+        putMapping(UtubotResultsSection.ID, Observable.just(new ResultsFeed()));
+
+        mPresenter.onSectionFocused(UtubotResultsSection.ID);
+        assertEquals(Arrays.asList("All", "Unread", "Later", "Cuts", "Captions", "Research"), mView.lastFilterLabels);
+        assertEquals(UtubotResultsSection.FILTER_ALL, mView.lastFilterSelected);
+
+        mPresenter.setResultsFilter(UtubotResultsSection.FILTER_CUTS);
+        assertEquals(UtubotResultsSection.FILTER_CUTS, mView.lastFilterSelected);
+
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HOME);
+        assertNull(mView.lastFilterLabels);
+    }
+
     private void setViewGone() throws Exception {
         Field field = BasePresenter.class.getDeclaredField("mView");
         field.setAccessible(true);
@@ -342,6 +358,8 @@ public class BrowsePresenterResultsTest {
         private int errors;
         private boolean lastProgress;
         private ErrorFragmentData lastError;
+        private List<String> lastFilterLabels;
+        private int lastFilterSelected = Integer.MIN_VALUE;
 
         @Override
         public void addSection(int index, BrowseSection section) {
@@ -415,6 +433,12 @@ public class BrowsePresenterResultsTest {
 
         @Override
         public void updateSectionTitle(int sectionId, String title) {
+        }
+
+        @Override
+        public void showResultsFilter(List<String> labels, int selected) {
+            lastFilterLabels = labels;
+            lastFilterSelected = selected;
         }
 
         boolean hasTitle(String title, int size) {
