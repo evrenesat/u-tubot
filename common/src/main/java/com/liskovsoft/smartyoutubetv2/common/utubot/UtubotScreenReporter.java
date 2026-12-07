@@ -25,7 +25,6 @@ import java.util.function.LongSupplier;
  * sends again.
  */
 public final class UtubotScreenReporter {
-    private static final double IMDB_SCORE_MAX = 10;
     public static final long DEBOUNCE_MS = 1_000;
     public static final long MAX_DEBOUNCE_MS = 3_000;
     public static final long HEARTBEAT_MS = 30_000;
@@ -34,6 +33,8 @@ public final class UtubotScreenReporter {
     /** The backend clamps an age to this; the TV never sends more, so an hour of idling cannot make a report look odd */
     public static final long AGO_MAX_MS = 600_000;
     private static final long MS_PER_S = 1_000;
+    private static final double IMDB_SCORE_MAX = 10;
+    private static final double RATING_SCALE = 10;
 
     /** The facts of the screen, read when a send runs */
     public interface Source {
@@ -271,7 +272,7 @@ public final class UtubotScreenReporter {
                 video.getAuthor(), Math.round(video.percentWatched));
     }
 
-    /** A film or series poster: its IMDb id, its name and year (the second title holds the kind), its poster */
+    /** A film or series poster: its IMDb id, its name, its year and rating, its poster; the subtitle is the kind */
     @Nullable
     private static UtubotScreenState.Card filmCardOf(Video video) {
         UtubotFilmCard film = video.filmCard;
@@ -286,11 +287,11 @@ public final class UtubotScreenReporter {
                 Math.round(video.percentWatched), film.year, parseRating(film.rating));
     }
 
-    /** The IMDb score on its own 0 to 10 scale; -1 when the catalogue gave none or it is not a number */
+    /** The IMDb score (0 to 10) on the backend's 0 to 100 scale; -1 when the catalogue gave none or it is not a number */
     private static double parseRating(String rating) {
         try {
             double score = Double.parseDouble(rating);
-            return score >= 0 && score <= IMDB_SCORE_MAX ? score : -1;
+            return score >= 0 && score <= IMDB_SCORE_MAX ? score * RATING_SCALE : -1;
         } catch (NumberFormatException e) {
             return -1;
         }

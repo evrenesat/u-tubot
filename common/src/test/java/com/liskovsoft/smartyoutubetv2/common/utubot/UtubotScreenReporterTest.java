@@ -418,7 +418,7 @@ public class UtubotScreenReporterTest {
         assertEquals("https://img.example/p.jpg", card.thumbnail);
         assertEquals("Film", card.subtitle);
         assertEquals("1994", card.year);
-        assertEquals(9.3, card.rating, 0.0);
+        assertEquals(93, card.rating, 0.0);
         assertEquals(-1, card.progress);
     }
 
@@ -434,6 +434,20 @@ public class UtubotScreenReporterTest {
         assertEquals("2011", card.year);
         assertEquals(-1, card.rating, 0.0);
         assertEquals(40, card.progress);
+    }
+
+    @Test
+    public void aFilmRatingOnTheTenPointScaleIsSentOnTheHundredPointOne() {
+        Video poster = UtubotFilmsBrowse.card("movie", "tt1", "One", "", "Film", 0f, "2000", "7.5");
+
+        assertEquals(75, UtubotScreenReporter.cardOf(poster).rating, 0.0);
+    }
+
+    @Test
+    public void aFilmRatingAboveTenIsNoRating() {
+        Video poster = UtubotFilmsBrowse.card("movie", "tt1", "One", "", "Film", 0f, "2000", "11");
+
+        assertEquals(-1, UtubotScreenReporter.cardOf(poster).rating, 0.0);
     }
 
     @Test

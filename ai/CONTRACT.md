@@ -1662,12 +1662,12 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
   A card of `rows[].cards` and `focused` is
   `{kind,id,title,subtitle,year,rating,progress,focused}`: `kind` one of `video|movie|series|channel|playlist`; `id` the YouTube video id, the IMDb
   id of a film or series, or the channel or playlist id; `subtitle` the channel, `Film` or `Series`; `year` a whole year (1800 to 2200), left
-  out when the catalogue does not give one; `rating` 0 to 100 (a film's IMDb score as it is, 0 to 10), left out when unknown; `progress` the percent watched
+  out when the catalogue does not give one (the server takes a whole number only, so an empty year is not sent); `rating` 0 to 100 (a film's IMDb score, 0 to 10, times ten), left out when unknown; `progress` the percent watched
   when known; `focused` true on the focused card. A `video` card also has `video_id` (the old field, kept). `filter` is the search box's result filter (the chip label, e.g. `Films`) and `query` the box text on a search
   screen. `detail` `{title,year,season,episode}` on a film or series details screen (season and episode only for a series).
   Until the server schema of UTB-1086 is live, `visible` keeps only the cards with a YouTube video id (`video_id` set): a film, channel or playlist card
   is sent inside `rows` only, never in `visible`, so an older server that refuses an entry without a video id is not hit. `focused` may be
-  a film or series card (it has the `kind` and `id` above).
+  a film or series card (it has the `kind` and `id` above) but never a channel or playlist card.
   The TV trims the rows evenly until the document fits `max_state_bytes` and never drops the focused row.
   The latest state per device is one row (overwritten). The history keeps full rows per device, bounded by age (`history_keep_s`, 2 h)
   and bytes (`history_keep_bytes`, 8 MiB), never by count (F1a, below).

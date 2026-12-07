@@ -41,7 +41,7 @@ public final class UtubotScreenState {
     public static final int STATE_BYTES_MAX = 32 * 1024;
     /** The longest id of a film, series, channel or playlist card (the backend's id limit) */
     public static final int ID_MAX_CHARS = 200;
-    /** The year and rating range the backend takes for a card (ai/CONTRACT.md, "Phone research: browse context") */
+    /** The year and rating range the backend takes for a card (ai/CONTRACT.md, "Screen state, frame and asks", browse context) */
     public static final int CARD_YEAR_MIN = 1800;
     public static final int CARD_YEAR_MAX = 2200;
     public static final double CARD_RATING_MAX = 100;
@@ -82,7 +82,7 @@ public final class UtubotScreenState {
         public final int progress;
         /** The release year as the catalogue gives it (a series may read "2011-2019"); empty when unknown */
         public final String year;
-        /** The rating as the backend takes it (0 to 100; a film's IMDb score, 0 to 10, is sent as it is), -1 when it is not known */
+        /** The rating on the backend's 0 to 100 scale, -1 when it is not known */
         public final double rating;
 
         public Card(String videoId, @Nullable String title, @Nullable String thumbnail) {
@@ -294,7 +294,7 @@ public final class UtubotScreenState {
 
             Card focusedCard = isValid(focused) ? focused : null;
 
-            if (focusedCard != null) {
+            if (focusedCard != null && !isRowOnly(focusedCard)) {
                 doc.put("focused", card(focusedCard, true, true));
             }
 
@@ -389,9 +389,15 @@ public final class UtubotScreenState {
                 item.put("focused", true);
             }
 
+            List<Card> valid = valid(row.cards);
+
+            if (valid.isEmpty()) {
+                continue;
+            }
+
             JSONArray cards = new JSONArray();
 
-            for (Card card : window(valid(row.cards), focusedCard, cardsMax)) {
+            for (Card card : window(valid, focusedCard, cardsMax)) {
                 cards.put(card(card, false, card.sameAs(focusedCard)));
             }
 
@@ -526,6 +532,11 @@ public final class UtubotScreenState {
         }
 
         return out;
+    }
+
+    /** A channel or playlist card is only ever a row card: it is not sent as the focused card */
+    private static boolean isRowOnly(Card card) {
+        return KIND_CHANNEL.equals(card.kind) || KIND_PLAYLIST.equals(card.kind);
     }
 
     /** The whole year the backend takes (1800 to 2200); the first four digits of the text, and nothing is sent when there are none */

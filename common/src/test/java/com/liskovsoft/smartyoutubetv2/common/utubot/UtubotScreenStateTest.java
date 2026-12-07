@@ -481,6 +481,66 @@ public class UtubotScreenStateTest {
     }
 
     @Test
+    public void aYearOutsideTheBackendRangeIsLeftOutAndTheBoundsAreKept() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt1", "Old", null, "Film", -1, "1700", -1));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt2", "New", null, "Film", -1, "9999", -1));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt3", "Floor", null, "Film", -1, "1800", -1));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt4", "Ceiling", null, "Film", -1, "2200", -1));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Films", cards, false));
+
+        JSONArray out = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows))
+                .getJSONArray("rows").getJSONObject(0).getJSONArray("cards");
+
+        assertFalse(out.getJSONObject(0).has("year"));
+        assertFalse(out.getJSONObject(1).has("year"));
+        assertEquals(1800, out.getJSONObject(2).getInt("year"));
+        assertEquals(2200, out.getJSONObject(3).getInt("year"));
+    }
+
+    @Test
+    public void aRatingAtTheBoundsIsSentAndOutsideTheRangeIsNot() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt1", "Zero", null, "Film", -1, "", 0));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt2", "Top", null, "Film", -1, "", 100));
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "tt3", "Over", null, "Film", -1, "", 100.5));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Films", cards, false));
+
+        JSONArray out = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows))
+                .getJSONArray("rows").getJSONObject(0).getJSONArray("cards");
+
+        assertEquals(0, out.getJSONObject(0).getDouble("rating"), 0.0);
+        assertEquals(100, out.getJSONObject(1).getDouble("rating"), 0.0);
+        assertFalse(out.getJSONObject(2).has("rating"));
+    }
+
+    @Test
+    public void aFocusedChannelOrPlaylistIsNotSentAsTheFocusedCard() throws Exception {
+        UtubotScreenState.Card channel = new UtubotScreenState.Card(UtubotScreenState.KIND_CHANNEL, "UCabcdefghijklmnopqrstuv", "A channel", null, null, -1);
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, channel, new ArrayList<>(), null, 1);
+
+        assertFalse(doc.has("focused"));
+    }
+
+    @Test
+    public void aRowWithNoValidCardIsLeftOut() throws Exception {
+        List<UtubotScreenState.Card> cards = new ArrayList<>();
+        cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_MOVIE, "", "no id", null, null, -1));
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Empty", cards, false));
+        rows.add(new UtubotScreenState.Row("Films", Collections.singletonList(card(1)), false));
+
+        JSONArray out = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows))
+                .getJSONArray("rows");
+
+        assertEquals(1, out.length());
+        assertEquals("Films", out.getJSONObject(0).getString("title"));
+    }
+
+    @Test
     public void aChannelOrPlaylistCardIsSentInRowsNotInVisible() throws Exception {
         List<UtubotScreenState.Card> cards = new ArrayList<>();
         cards.add(new UtubotScreenState.Card(UtubotScreenState.KIND_CHANNEL, "UCabcdefghijklmnopqrstuv", "A channel", null, null, -1));
@@ -521,7 +581,7 @@ public class UtubotScreenStateTest {
         assertEquals("movie", out.getString("kind"));
         assertEquals("tt0111161", out.getString("id"));
         assertEquals("https://img.example/tt0111161.jpg", out.getString("thumbnail"));
-        assertFalse(doc.getJSONArray("visible").length() > 0);
+        assertEquals(0, doc.getJSONArray("visible").length());
     }
 
     @Test
