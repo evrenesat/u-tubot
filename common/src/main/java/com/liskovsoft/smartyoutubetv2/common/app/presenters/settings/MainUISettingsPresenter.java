@@ -236,7 +236,7 @@ public class MainUISettingsPresenter extends BasePresenter<Void> {
 
         for (int days : UtubotSidebarUsage.HIDE_AFTER_DAYS_CHOICES) {
             String title = days == 0 ? getContext().getString(R.string.sidebar_hide_off)
-                    : getContext().getString(R.string.sidebar_hide_days, days);
+                    : getContext().getResources().getQuantityString(R.plurals.sidebar_hide_days, days, days);
             options.add(UiOptionItem.from(title, optionItem -> {
                 mMainUIData.setSidebarHideAfterDays(days);
                 BrowsePresenter.instance(getContext()).updateSections();

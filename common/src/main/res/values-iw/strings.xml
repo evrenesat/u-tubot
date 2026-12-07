@@ -4,7 +4,8 @@ For hebrew, in particular, on some devices values-he is recognized. in some othe
 So, make a copy of values-he and name it values-iw. Keep both in your structure.
 -->
 <resources>
-    <string name="header_home">בית</string>
+    <string name="header_home">בית YouTube</string>
+    <string name="search_films_series_youtube_hint">סרטים, סדרות ויוטיוב</string>
     <string name="title_search">חיפוש</string>
     <string name="header_subscriptions">מינויים</string>
     <string name="header_history">היסטוריה</string>

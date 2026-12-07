@@ -225,7 +225,7 @@ wait_node() {
 
 tap_mic() {
   local node
-  node="$(wait_node 'Tap the mic to ask|or tap the mic|Listening\. Tap to send|hit its limit|Tap to send' 20)" || { fail "no mic button on the page"; return 1; }
+  node="$(wait_node 'Tap the mic to ask|or tap the mic|Listening\. Tap to send|Tap to send' 20)" || { fail "no mic button on the page"; return 1; }
   local xy="${node%%	*}"
   adb_s shell input tap "${xy%% *}" "${xy##* }" >/dev/null 2>&1
   log "  tapped the mic at ${xy}"

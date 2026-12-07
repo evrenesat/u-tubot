@@ -9,11 +9,11 @@ const val INSTALL_RETRY_MS = 10 * 60_000L
 const val BACKGROUND_BEFORE_INSTALL_MS = 30_000L
 
 /**
- * The voice loop is busy while a turn is open: it records, holds a draft waiting to be sent, transcribes, asks or speaks.
+ * The voice loop is busy while a turn is open: it records, transcribes, asks or speaks.
  * Every update path (feed check, download, install) waits for the turn to end: the turn owns the microphone and the network.
  */
 fun loopBusy(state: VoiceState): Boolean =
-    state == VoiceState.Recording || state == VoiceState.Draft || state == VoiceState.Transcribing ||
+    state == VoiceState.Recording || state == VoiceState.Transcribing ||
         state == VoiceState.Asking || state == VoiceState.Speaking
 
 /** The one gate for every path (automatic, Check now, notification tap, the confirm prompt). */
