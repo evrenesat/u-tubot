@@ -42,6 +42,7 @@ public final class UtubotScreenState {
     public static final int NEAR_MAX = 30;
     public static final int NEAR_TEXT_MAX = 200;
 
+    private static final Pattern VOICE = Pattern.compile("<v(?:\\.[^\\s>]*)?\\s+([^>]*)>");
     private static final Pattern MARKUP = Pattern.compile("<[^>]*>|\\{[^}]*\\}");
     private static final Pattern SPACES = Pattern.compile("\\s+");
 
@@ -288,7 +289,8 @@ public final class UtubotScreenState {
 
     /** Markup stripped, white space collapsed and the text cut to {@link #NEAR_TEXT_MAX} */
     static String clean(String text) {
-        String plain = SPACES.matcher(MARKUP.matcher(text).replaceAll("")).replaceAll(" ").trim();
+        String named = VOICE.matcher(text).replaceAll("$1: ");
+        String plain = SPACES.matcher(MARKUP.matcher(named).replaceAll("")).replaceAll(" ").trim();
         return plain.length() > NEAR_TEXT_MAX ? plain.substring(0, NEAR_TEXT_MAX) : plain;
     }
 
