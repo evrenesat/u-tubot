@@ -1,0 +1,19 @@
+# Paths that select every Android test module of a preview (scripts/utubot-preview, GLOBAL_INPUTS): one regular expression per line,
+# matched at the start of a repository path. A line starting with # is a comment.
+build\.gradle$
+settings\.gradle$
+gradle\.properties$
+gradlew(\.bat)?$
+gradle/
+utubot\.version$
+scripts/utubot_preview_init\.gradle$
+common/build\.gradle$
+smarttubetv/build\.gradle$
+exoplayer-amzn-2\.10\.6/
+chatkit/
+leanback-1\.0\.0/
+fragment-1\.1\.0/
+filepicker-lib/
+doubletapplayerview/
+slidableactivity/
+leanbackassistant/

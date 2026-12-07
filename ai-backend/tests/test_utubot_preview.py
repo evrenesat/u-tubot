@@ -6,6 +6,8 @@ import hashlib
 import importlib.machinery
 import importlib.util
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -157,3 +159,63 @@ def test_happy_path_pass_refuses_a_failed_or_missing_record(tmp_path):
     (tmp_path / "pass-0.3.13-pr641.json").write_text(json.dumps({"result": "fail", "version": "0.3.13-pr641", "apk_sha256": digest}))
     assert not preview.happy_path_pass(tmp_path, "0.3.13-pr641", digest)
     assert not preview.happy_path_pass(tmp_path, "0.3.99-pr1", digest)
+
+
+def test_version_code_is_explicit_and_above_release_and_installed():
+    assert preview.preview_version_code("0.3", 12) == 3013
+    assert preview.preview_version_code("1.2", 0) == 1002001
+
+
+def test_pr_suffix_version_keeps_the_name_parseable_for_build_gradle():
+    name = preview.preview_version("0.3", 12, "pr641")
+    assert name == "0.3.13-pr641"
+    assert re.match(r"^(\d+)\.(\d+)\.(\d+)", name).groups() == ("0", "3", "13")
+
+
+def test_preview_apk_name_is_separate_from_the_release_name():
+    release, preview_name = preview.apk_names("0.3.13-pr641", "arm64-v8a")
+    assert release == "u-tubot_0.3.13-pr641_arm64-v8a.apk"
+    assert preview_name == "u-tubot_0.3.13-pr641_preview_arm64-v8a.apk"
+    assert release != preview_name
+
+
+def test_global_inputs_come_from_the_config_file(tmp_path):
+    config = tmp_path / "inputs.txt"
+    config.write_text("# comment\n\nbuild\\.gradle$\nnewmodule/\n")
+    pattern = preview.global_inputs(config)
+    assert pattern.match("newmodule/x.java")
+    assert pattern.match("build.gradle")
+    assert not pattern.match("docs/build.gradle.txt.md")
+    assert not pattern.match("# comment")
+
+
+def test_global_inputs_file_lists_the_build_inputs():
+    assert preview.GLOBAL_INPUTS.match("gradle/libs.versions.toml")
+    assert preview.GLOBAL_INPUTS.match("chatkit/src/main/java/A.java")
+    assert not preview.GLOBAL_INPUTS.match("ai-backend/app.py")
+
+
+def test_pull_request_number_is_none_when_gh_is_absent(monkeypatch):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("gh")
+
+    monkeypatch.setattr(preview.subprocess, "run", missing)
+    assert preview.pull_request_number("feat/x") is None
+
+
+def test_installed_patch_continues_past_a_timed_out_package(monkeypatch):
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv[-1])
+        if argv[-1] == preview.APP_ID:
+            raise subprocess.TimeoutExpired(argv, 30)
+
+        class Out:
+            stdout = "    versionName=0.3.7\n"
+
+        return Out()
+
+    monkeypatch.setattr(preview.subprocess, "run", fake_run)
+    assert preview.installed_patch("0.3", "adb", ["dev1:5555"]) == 7
+    assert preview.PREVIEW_APP_ID in calls

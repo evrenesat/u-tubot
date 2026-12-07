@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Install the newest u·tubot phone app on the owner's test phone (Galaxy XCover7) over wireless adb.
+# The phone's wireless-debugging port changes, so it is found by mDNS (_adb-tls-connect) each time.
+#   phone-install [APK]          default: the newest APK in /root/code/temp/phone-preview
+#   phone-install --preview APK  install a preview build (utubot-preview, the .preview app id); APK must be a *_preview_* APK
+#   phone-install --pair CODE    pair p100 with the phone (Developer options > Wireless debugging > Pair device with pairing code)
+set -euo pipefail
+SERIAL_ID=${PHONE_SERIAL:-R5GL10H7K8N}
+APK_DIR=/root/code/temp/phone-preview
+LOG=/root/code/temp/phone-install/log.txt
+MDNS_WAIT_S=8
+find_service() {  # $1 = mdns service type; prints ip:port of the phone
+  uvx --quiet --from zeroconf python - "$1" "$SERIAL_ID" "$MDNS_WAIT_S" <<'PY'
+import sys, time, socket
+from zeroconf import Zeroconf, ServiceBrowser
+t, serial, wait = sys.argv[1], sys.argv[2], float(sys.argv[3])
+hits = []
+class L:
+    def add_service(self, zc, typ, name):
+        i = zc.get_service_info(typ, name, 3000)
+        if i and (serial in name or typ.startswith("_adb-tls-pairing")):
+            hits.append(f"{socket.inet_ntoa(i.addresses[0])}:{i.port}")
+    def update_service(self, *a): pass
+    def remove_service(self, *a): pass
+zc = Zeroconf(); ServiceBrowser(zc, t, L()); time.sleep(wait); zc.close()
+print(" ".join(dict.fromkeys(hits)))
+PY
+}
+mkdir -p "$APK_DIR"
+if [ "${1:-}" = "--pair" ]; then
+  code=${2:?pairing code}
+  addr=$(find_service _adb-tls-pairing._tcp.local.); addr=${addr%% *}
+  [ -n "$addr" ] || { echo "phone-install: no pairing service seen; open 'Pair device with pairing code' on the phone"; exit 3; }
+  adb pair "$addr" "$code"
+  exit 0
+fi
+PREVIEW=0
+if [ "${1:-}" = "--preview" ]; then
+  PREVIEW=1
+  apk=${2:?--preview needs the preview APK}
+  case "$(basename "$apk")" in *_preview_*.apk) ;; *) echo "phone-install: $(basename "$apk") is not a preview APK (*_preview_*.apk)" >&2; exit 2 ;; esac
+  [ -f "$apk" ] || { echo "phone-install: $apk not found" >&2; exit 2; }
+else
+  apk=${1:-$(ls -t "$APK_DIR"/utubot-phone-*.apk | head -1)}
+fi
+addrs=$(find_service _adb-tls-connect._tcp.local.)
+addr=""
+for a in $addrs; do  # the phone may still advertise an old, dead port next to the live one
+  case "$(adb connect "$a" 2>&1)" in connected*|*already*) addr=$a; break ;; esac
+done
+[ -n "$addr" ] || addr=${addrs%% *}
+[ -n "$addr" ] || { echo "$(date -Is) phone-install: $SERIAL_ID not advertised on the network (wireless debugging off on the phone?)" | tee -a "$LOG"; exit 3; }
+conn=$(adb connect "$addr" 2>&1)
+case "$conn" in
+  *refused*|*failed*|*"cannot connect"*) echo "$(date -Is) phone-install: $SERIAL_ID at $addr refuses connections (wireless debugging switched off on the phone?): $conn" | tee -a "$LOG"; exit 5 ;;
+esac
+adb -s "$addr" get-state >/dev/null 2>&1 || { echo "$(date -Is) phone-install: $SERIAL_ID at $addr not authorised; pair first (phone-install --pair CODE)" | tee -a "$LOG"; exit 4; }
+# Never downgrade (6 Dec 2026: an old preview APK replaced the owner's newer test build): install only a higher versionCode; FORCE=1 overrides.
+new_code=$(/opt/android-sdk/build-tools/36.0.0/aapt2 dump badging "$apk" 2>/dev/null | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+have_code=$(adb -s "$addr" shell dumpsys package dev.utubot.phone 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)
+if [ "${FORCE:-0}" != 1 ] && [ -n "$new_code" ] && [ -n "$have_code" ] && [ "$new_code" -le "$have_code" ]; then
+  echo "phone-install: $addr has versionCode $have_code, $(basename "$apk") is $new_code: nothing to do" | tee -a "$LOG"; exit 0
+fi
+kind=""; [ "$PREVIEW" = 1 ] && kind="preview "
+adb -s "$addr" install -r "$apk" && echo "$(date -Is) installed ${kind}$(basename "$apk") (versionCode $new_code, was ${have_code:-none}) on $addr" | tee -a "$LOG"

@@ -49,7 +49,7 @@ def utubotVersionCodeOf = { String name ->
     }
     return parts.group(1).toInteger() * utubotVersionMajorStep + parts.group(2).toInteger() * utubotVersionMinorStep + parts.group(3).toInteger()
 }
-def utubotAppIdSuffix = System.getenv("UTUBOT_APP_ID_SUFFIX")
+def utubotAppIdSuffix = project.findProperty("appIdSuffix")?.toString()
 def utubotVersionCode = utubotInput("UTUBOT_VERSION_CODE", "utubotVersionCode")?.toString()?.toInteger() ?: utubotVersionCodeOf(utubotVersionName)
 
 def utubotSigning = { String envName, String propName -> System.getenv(envName) ?: keystoreProperties[propName] }
@@ -175,7 +175,8 @@ android {
             arch = arch != null ? arch : "universal"
 
             // u-tubot_<version>_<abi>.apk, the names `utubot app publish` detects the ABI from
-            def newApkName = flavor == "utubot" ? sprintf("%s_%s_%s.apk", [project, version, arch]) : sprintf("%s_%s_%s_%s.apk", [project, flavor, version, arch])
+            def previewTag = utubotAppIdSuffix ? "_preview" : ""
+            def newApkName = flavor == "utubot" ? sprintf("%s_%s%s_%s.apk", [project, version, previewTag, arch]) : sprintf("%s_%s_%s_%s.apk", [project, flavor, version, arch])
 
             // gradle 4.6 migration
             output.outputFileName = new File(newApkName)
