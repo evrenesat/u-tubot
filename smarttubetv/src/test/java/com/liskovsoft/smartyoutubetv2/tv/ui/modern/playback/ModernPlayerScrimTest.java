@@ -136,4 +136,34 @@ public class ModernPlayerScrimTest {
     private static int red(int color) {
         return Color.red(color);
     }
+
+    @Test
+    public void fadeOut_redrawsAndLeavesNothingOnScreen() {
+        ModernPlayerScrim scrim = new ModernPlayerScrim(BASE_DIM, SCHEME_DARK, TOP_PX, false);
+        final int[] redraws = {0};
+        scrim.setCallback(new android.graphics.drawable.Drawable.Callback() {
+            @Override public void invalidateDrawable(android.graphics.drawable.Drawable who) { redraws[0]++; }
+            @Override public void scheduleDrawable(android.graphics.drawable.Drawable who, Runnable what, long when) { }
+            @Override public void unscheduleDrawable(android.graphics.drawable.Drawable who, Runnable what) { }
+        });
+
+        scrim.setAlpha(0);
+
+        assertTrue("the view must redraw when Leanback fades the controls out", redraws[0] > 0);
+        assertEquals(0, scrim.getAlpha());
+        for (int pixel : renderColumn(scrim)) {
+            assertEquals("a faded-out scrim leaves the picture untouched", FRAME_GREY, pixel);
+        }
+    }
+
+    @Test
+    public void fullAlpha_keepsTheBaseDimTranslucent() {
+        ModernPlayerScrim scrim = new ModernPlayerScrim(BASE_DIM, SCHEME_DARK, TOP_PX, false);
+        int before = renderColumn(scrim)[0];
+
+        scrim.setAlpha(0);
+        scrim.setAlpha(255);
+
+        assertEquals("fading out and in again draws the same base dim, not an opaque one", before, renderColumn(scrim)[0]);
+    }
 }
