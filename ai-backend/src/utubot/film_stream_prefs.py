@@ -21,6 +21,7 @@ SIGNATURE_KEYS = (
     "group",
     "pattern",
     "pack",
+    "manual",
 )
 MAX_VALUE_CHARS = 200
 MAX_SIGNATURE_CHARS = 2000
@@ -40,9 +41,9 @@ def clean_signature(value: Any) -> dict[str, Any]:
     for key, item in value.items():
         if key not in SIGNATURE_KEYS:
             raise StreamPrefError("Unknown signature key.")
-        if key == "pack":
+        if key in ("pack", "manual"):
             if not isinstance(item, bool):
-                raise StreamPrefError("pack is true or false.")
+                raise StreamPrefError(f"{key} is true or false.")
             clean[key] = item
         elif key == "resolution":
             if isinstance(item, bool) or not isinstance(item, int) or item < 0 or item > 4320:

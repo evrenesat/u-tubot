@@ -213,7 +213,7 @@ public class UtubotRealDebridClientTest {
         Stream heavy = new Stream("[RD+] Movie.2160p.WEB.x265-GRP", "https://t.example/h", 2160, 30_000_000_000L);
         Stream hd = new Stream("[RD+] Movie.1080p.WEB.x264-GRP", "https://t.example/c", 1080, 4_000_000_000L);
 
-        List<Stream> sorted = UtubotRealDebridClient.sortedFor(java.util.Arrays.asList(hd, remux, heavy), ANY_TV);
+        List<Stream> sorted = UtubotRealDebridClient.sortedFor(java.util.Arrays.asList(hd, remux, heavy), ANY_TV, UtubotStreamChoice.FILM_SECONDS_DEFAULT);
 
         assertEquals("https://t.example/h", sorted.get(0).url);
         assertEquals("https://t.example/r", sorted.get(1).url);
@@ -225,7 +225,7 @@ public class UtubotRealDebridClientTest {
         Stream uncached = new Stream("[RD download] 4k", "https://t.example/u", 2160, 90_000_000_000L);
         Stream cached = new Stream("[RD+] 1080p", "https://t.example/c", 1080, 4_000_000_000L);
 
-        List<Stream> sorted = UtubotRealDebridClient.sortedFor(java.util.Arrays.asList(uncached, cached), ANY_TV);
+        List<Stream> sorted = UtubotRealDebridClient.sortedFor(java.util.Arrays.asList(uncached, cached), ANY_TV, UtubotStreamChoice.FILM_SECONDS_DEFAULT);
 
         assertEquals(2, sorted.size());
         assertEquals("https://t.example/c", sorted.get(0).url);
@@ -252,7 +252,7 @@ public class UtubotRealDebridClientTest {
         serveHidingAndShowing(paths);
         UtubotRealDebridClient client = new UtubotRealDebridClient(base() + "/debridoptions=nodownloadlinks|realdebrid=K", "");
 
-        List<Stream> list = UtubotRealDebridClient.sortedFor(client.streamsWithUncachedFallback("movie", "tt1", 3), ANY_TV);
+        List<Stream> list = UtubotRealDebridClient.sortedFor(client.streamsWithUncachedFallback("movie", "tt1", 3), ANY_TV, UtubotStreamChoice.FILM_SECONDS_DEFAULT);
 
         assertEquals(3, list.size());
         assertFalse(list.get(0).isUncached());

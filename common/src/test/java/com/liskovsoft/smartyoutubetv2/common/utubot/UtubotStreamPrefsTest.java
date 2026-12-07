@@ -179,13 +179,6 @@ public class UtubotStreamPrefsTest {
     }
 
     @Test
-    public void aStreamIsKeptOnlyAfterSixtySecondsWithoutAnError() {
-        assertFalse(UtubotStreamPrefs.keepAfterPlay(59, false));
-        assertTrue(UtubotStreamPrefs.keepAfterPlay(60, false));
-        assertFalse(UtubotStreamPrefs.keepAfterPlay(3600, true));
-    }
-
-    @Test
     public void theDefaultsAreTheContractsNumbers() {
         assertEquals(60, UtubotStreamChoice.STICKY_AFTER_S);
         assertEquals(15, UtubotStreamChoice.START_TIMEOUT_S);

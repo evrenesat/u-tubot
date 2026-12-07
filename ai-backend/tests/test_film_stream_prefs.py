@@ -60,6 +60,18 @@ def test_a_bad_signature_is_refused(prefs, signature):
         prefs.set("u", SERIES, signature, 1)
 
 
+def test_a_manual_signature_is_stored_as_sent_by_the_tv(prefs):
+    manual = {**SIGNATURE, "manual": True}
+    prefs.set("u", SERIES, manual, 5)
+    assert prefs.get("u", SERIES) == {"signature": manual, "updated_ms": 5}
+
+
+@pytest.mark.parametrize("signature", [{"manual": "yes"}, {"manual": 1}])
+def test_a_non_boolean_manual_is_refused(prefs, signature):
+    with pytest.raises(StreamPrefError):
+        prefs.set("u", SERIES, signature, 1)
+
+
 def test_the_series_must_be_an_imdb_id(prefs):
     with pytest.raises(StreamPrefError):
         FilmStreamPrefs.check_series("../etc")
