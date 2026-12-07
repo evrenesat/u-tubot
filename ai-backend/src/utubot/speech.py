@@ -13,6 +13,7 @@ import logging
 import time
 import wave
 from array import array
+from dataclasses import dataclass
 
 import httpx
 
@@ -26,6 +27,10 @@ MSG_BUSY = "Speech service is busy, try again or type it."
 MSG_FAILED = "Speech could not be transcribed, try again or type it."
 MSG_EMPTY = "The recording was empty; try again or type it."
 MSG_TOO_LARGE = "The recording is too long or too large; try again or type it."
+# the recogniser's prompt (OpenAI-style `prompt`) is the context it should expect: a short list of names and words
+PROMPT_MAX_CHARS = 600
+MAX_WORDS = 400
+MAX_WORD_CHARS = 60
 
 # OpenAI-compatible STT servers often pick the decoder from the filename extension. The phone
 # sends `recording.webm`/`recording.m4a`, but a client that sends a bare name gets one here.
@@ -108,6 +113,30 @@ def split_wav(audio: bytes, chunk_s: int) -> list[bytes]:
         dst.writeframes(frames[start * frame_bytes :])
     pieces.append(out.getvalue())
     return pieces
+
+
+@dataclass(frozen=True)
+class Heard:
+    """One piece of a recording as the recogniser heard it. `words` are `(word, confidence)` pairs when the backend
+    returns word confidences (`verbose_json`), else empty: the alternatives it did not pick are not in the reply."""
+
+    text: str
+    language: str | None
+    words: tuple[tuple[str, float | None], ...] = ()
+
+
+def _words_of(body: dict) -> tuple[tuple[str, float | None], ...]:
+    """The words of a `verbose_json` reply with a confidence when the backend gives one (probability or logprob)."""
+    out: list[tuple[str, float | None]] = []
+    for raw in body.get("words") if isinstance(body.get("words"), list) else []:
+        word = raw.get("word") if isinstance(raw, dict) else None
+        if not isinstance(word, str) or not word.strip():
+            continue
+        conf = raw.get("probability", raw.get("confidence"))
+        if isinstance(conf, bool) or not isinstance(conf, int | float):
+            conf = None
+        out.append((word.strip()[:MAX_WORD_CHARS], float(conf) if conf is not None else None))
+    return tuple(out[:MAX_WORDS])
 
 
 class SpeechError(RuntimeError):
@@ -228,8 +257,28 @@ class SpeechService:
         content_type: str = "application/octet-stream",
         language: str | None = None,
         alias: str | None = None,
+        prompt: str | None = None,
     ) -> tuple[str, str | None]:
-        """The text of one recording and the language the recogniser heard it in (None when it did not say)."""
+        """The text of one recording and the language the recogniser heard it in (None when it did not say).
+
+        `prompt` is the context the recogniser is biased toward (the title, the cast, the names said near the
+        position); it is sent as the OpenAI-style `prompt` and cut to `PROMPT_MAX_CHARS`."""
+        heard = await self.transcribe_heard(audio, filename, content_type, language, alias, prompt)
+        text = " ".join(piece.text for piece in heard if piece.text)
+        langs = [piece.language for piece in heard if piece.text and piece.language]
+        return text, (max(set(langs), key=langs.count) if langs else None)
+
+    async def transcribe_heard(
+        self,
+        audio: bytes,
+        filename: str = "recording",
+        content_type: str = "application/octet-stream",
+        language: str | None = None,
+        alias: str | None = None,
+        prompt: str | None = None,
+    ) -> list[Heard]:
+        """Each piece of the recording as the recogniser heard it: its text, language and the words it kept
+        (`verbose_json` words with their confidence, when the backend returns them)."""
         speech = self.cfg.speech
         alias = (alias or "").strip() or speech.alias.strip()
 
@@ -239,18 +288,22 @@ class SpeechService:
             raise SpeechError(MSG_EMPTY, status=400)
         if len(audio) > speech.max_upload_bytes:
             raise SpeechError(MSG_TOO_LARGE, status=413)
+        context = (prompt or "").strip()[:PROMPT_MAX_CHARS] or None
         pieces = split_wav(audio, speech.chunk_s)
-        heard = [
-            await self._transcribe_piece(piece, filename, content_type, language, alias)
+        return [
+            await self._transcribe_piece(piece, filename, content_type, language, alias, context)
             for piece in pieces
         ]
-        text = " ".join(t for t, _lang in heard if t)
-        langs = [lang for t, lang in heard if t and lang]
-        return text, (max(set(langs), key=langs.count) if langs else None)
 
     async def _transcribe_piece(
-        self, audio: bytes, filename: str, content_type: str, language: str | None, alias: str
-    ) -> tuple[str, str | None]:
+        self,
+        audio: bytes,
+        filename: str,
+        content_type: str,
+        language: str | None,
+        alias: str,
+        prompt: str | None = None,
+    ) -> Heard:
         speech = self.cfg.speech
         hint = (language or "").strip() or speech.language
         provider = speech.provider or self.cfg.llm.default_provider
@@ -266,6 +319,8 @@ class SpeechService:
         data = {"model": alias, "response_format": "verbose_json"}
         if hint:
             data["language"] = hint
+        if prompt:
+            data["prompt"] = prompt
 
         started = time.monotonic()
         try:
@@ -306,8 +361,13 @@ class SpeechService:
             body = resp.json()
             text = body.get("text")
             heard = body.get("language")
+            words = _words_of(body)
         except (ValueError, AttributeError) as exc:
             raise SpeechError(MSG_FAILED, status=502) from exc
         if not isinstance(text, str):
             raise SpeechError(MSG_FAILED, status=502)
-        return text.strip(), normalize_language(heard) if isinstance(heard, str) else None
+        return Heard(
+            text.strip(),
+            normalize_language(heard) if isinstance(heard, str) else None,
+            words,
+        )

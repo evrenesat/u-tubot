@@ -99,6 +99,7 @@ READ_CHUNK_BYTES = 64 * 1024
 SNIPPET_MAX_CHARS = 300
 TITLE_MAX_CHARS = 200
 MIN_TITLE_MATCH_CHARS = 6
+MIN_CAST_NAME_CHARS = 4
 SHORT_MAX_CHARS = 120
 CAPTION_MAX_CHARS = 240
 FACT_MAX_CHARS = 200
@@ -247,7 +248,7 @@ INTERPRET_STEP = "Understood as: {question}"
 INTERPRET_HEARD_STEP = "Heard: {raw}"
 INTERPRET_FAILED_STEP = "The question could not be checked; using it as heard"
 INTERPRET_LOW_NOTE = (
-    "The question was heard as \"{heard}\" and is understood as \"{meant}\", which is not certain. Say in one short"
+    'The question was heard as "{heard}" and is understood as "{meant}", which is not certain. Say in one short'
     " line what you understood and what you need to be sure, instead of answering from a guess; a scene brief in the"
     " context still answers what it can."
 )
@@ -1820,11 +1821,17 @@ class ResearchService:
         earlier = self.conversation(row)
         question, changed, confidence = await self._interpret(task_id, state, raw_question, earlier)
         screen = self._context(task_id, state, raw_question, no_future=bool(row["no_future"]))
-        about_screen = refers_to_screen(question) or is_visual(question)
+        about_screen = (
+            refers_to_screen(question)
+            or is_visual(question)
+            or bool(changed)
+            or names_cast_of(question, self._cast_of(state))
+        )
         screen_text = screen if about_screen else ""
         names = screen_names(state) if about_screen else None
         looks = _has_picture(state) and about_screen and (not quick or is_visual(question))
         if changed:
+            self.step(task_id, STEP_CONTEXT, INTERPRET_HEARD_STEP.format(raw=raw_question))
             self.step(task_id, STEP_CONTEXT, INTERPRET_STEP.format(question=question))
         if quick:
             description, (scene, found) = await asyncio.gather(
@@ -1858,7 +1865,7 @@ class ResearchService:
                 await self._read(task_id, found)
         scene_part = SCENE_HEAD + scene if scene else ""
         context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
-        if names is not None and confidence < rc.interpret_min_confidence:
+        if changed and confidence < rc.interpret_min_confidence:
             context += "\n\n" + INTERPRET_LOW_NOTE.format(heard=raw_question, meant=question)
         answer = await self._write(
             task_id, user, question, context, description, found, quick, row["answer_lang"]
@@ -1906,9 +1913,7 @@ class ResearchService:
             else []
         )
         return (
-            await self._search(task_id, queries, names)
-            if queries or not rc.search_url
-            else Found()
+            await self._search(task_id, queries, names) if queries or not rc.search_url else Found()
         )
 
     async def _within_budget(self, task_id: int, kind: str, work, fallback):
@@ -1947,7 +1952,10 @@ class ResearchService:
             )
             if synopsis:
                 parts.append(
-                    "Episode synopsis (may reveal later events; " + SPOILER_BLOCK_NOTE + "):\n" + synopsis
+                    "Episode synopsis (may reveal later events; "
+                    + SPOILER_BLOCK_NOTE
+                    + "):\n"
+                    + synopsis
                 )
         messages = [
             {"role": "system", "content": SCENE_SYSTEM + SCENE_CAST_RULE},
@@ -2001,7 +2009,9 @@ class ResearchService:
         task = self.cfg.llm.summary
         film = state.get("film") or {}
         parts = [f"Raw question (as heard): {raw_question}"]
-        parts.append(f"Screen: {state.get('screen')}; title: {screen_names(state)[0] or state.get('title') or ''}")
+        parts.append(
+            f"Screen: {state.get('screen')}; title: {screen_names(state)[0] or state.get('title') or ''}"
+        )
         tag = screen_names(state)[1]
         if tag:
             parts.append(f"Episode: {tag}")
@@ -2753,7 +2763,11 @@ def parse_interpretation(raw: Any, raw_question: str) -> tuple[str, list[list[st
         return raw_question, [], 1.0
     changed: list[list[str]] = []
     for pair in doc.get("changed") if isinstance(doc.get("changed"), list) else []:
-        if isinstance(pair, list | tuple) and len(pair) == 2 and all(isinstance(w, str) for w in pair):
+        if (
+            isinstance(pair, list | tuple)
+            and len(pair) == 2
+            and all(isinstance(w, str) for w in pair)
+        ):
             changed.append([w[:SHORT_MAX_CHARS] for w in pair])
     confidence = doc.get("confidence")
     if isinstance(confidence, bool) or not isinstance(confidence, int | float):
@@ -2771,6 +2785,18 @@ def synopsis_of(episodes: list[dict[str, Any]], season: Any, episode: Any, limit
         if item.get("season") == season and item.get("episode") == episode:
             return str(item.get("overview") or "")[:limit]
     return ""
+
+
+def names_cast_of(question: str, cast: list[str]) -> bool:
+    """True when the question names a person of the cast on screen (a character's or an actor's name)."""
+    lowered = question.casefold()
+    for name in cast:
+        for part in name.replace("(", " ").split():
+            if len(part) >= MIN_CAST_NAME_CHARS and re.search(
+                rf"(?<!\w){re.escape(part.casefold())}(?!\w)", lowered
+            ):
+                return True
+    return False
 
 
 def mentions_title(source: Source, names: tuple[str, str]) -> bool:

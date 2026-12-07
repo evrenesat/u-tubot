@@ -2071,7 +2071,7 @@ def create_app(
         max_upload_bytes`; the per-user rate limit keeps a phone from retrying in a loop."""
         svc.limiter.check(f"speech:{user.name}", cfg.speech.per_user_per_min)
         try:
-            form = await request.form(max_files=1, max_fields=4)
+            form = await request.form(max_files=1, max_fields=5)
         except Exception as exc:
             raise HTTPException(400, "invalid or too large upload") from exc
         # A large file part spools to a temp file; closing the form unlinks it, so the recording
@@ -2082,6 +2082,7 @@ def create_app(
                 raise HTTPException(400, "no recording in the request")
             audio = await upload.read()
             language = form.get("language")
+            context = form.get("context")
         finally:
             await form.close()
         text, heard = await svc.speech.transcribe_detected(
@@ -2090,6 +2091,7 @@ def create_app(
             filename=upload.filename or "recording",
             content_type=upload.content_type or "application/octet-stream",
             language=language if isinstance(language, str) else None,
+            prompt=context if isinstance(context, str) else None,
         )
         return {"text": text, "language": heard}
 
