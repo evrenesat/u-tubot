@@ -129,6 +129,9 @@ class FilmsLibrary:
 
         payload = build_payload(raw)
         self.put(user, payload)
+        taste = getattr(self.svc, "taste", None)
+        if taste is not None:
+            taste.mark(user)
 
         return self.get(user) or payload
 
@@ -172,4 +175,10 @@ class FilmsLibrary:
                 await self.svc.film_episodes.refresh_due()
             except Exception:  # noqa: BLE001 - a failed episode pass must not stop the Stremio refresh
                 log.exception("episode list refresh pass failed")
+            taste = getattr(self.svc, "taste", None)
+            try:
+                if taste is not None:
+                    await asyncio.to_thread(taste.recompute_due)
+            except Exception:  # noqa: BLE001 - a failed taste pass must not stop the Stremio refresh
+                log.exception("taste profile pass failed")
             await asyncio.sleep(check_s)

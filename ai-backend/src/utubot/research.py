@@ -1816,13 +1816,38 @@ class ResearchService:
             if rc.read_pages:
                 await self._read(task_id, found)
         scene_part = SCENE_HEAD + scene if scene else ""
-        context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
+        taste_part = await self._taste_part(user, question, quick)
+        context = "\n\n".join(
+            part for part in (screen_text, scene_part, earlier, taste_part) if part
+        )
         answer = await self._write(
             task_id, user, question, context, description, found, quick, row["answer_lang"]
         )
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
         return answer
+
+    async def _taste_part(self, user: UserConfig, question: str, quick: bool) -> str:
+        """The user's stored taste brief for the writer, when the question is about taste and the writer is local."""
+        taste = getattr(self, "taste", None)
+        if taste is None:
+            return ""
+        rc = self.cfg.research
+        writer = (rc.quick_model if quick else rc.accurate_model) or (
+            self.cfg.llm.summary if quick else self.cfg.llm.answer
+        ).model
+        brief = await taste.brief_for(
+            user.name,
+            question,
+            quick=quick,
+            writer=writer,
+            provider=(self.cfg.llm.summary if quick else self.cfg.llm.answer).provider,
+        )
+        return (
+            f"The user's taste (their own watching, for this answer only):\n{brief}"
+            if brief
+            else ""
+        )
 
     async def _scene_plan_search(
         self,
