@@ -123,6 +123,12 @@ CREATE TABLE IF NOT EXISTS settings_audit(
   key TEXT NOT NULL, old_json TEXT, new_json TEXT, by_user TEXT, via TEXT NOT NULL,
   actor_device_id TEXT, at REAL NOT NULL, outcome TEXT NOT NULL DEFAULT 'applied');
 CREATE INDEX IF NOT EXISTS settings_audit_user ON settings_audit(user, id);
+CREATE TABLE IF NOT EXISTS server_settings(
+  key TEXT PRIMARY KEY, json TEXT NOT NULL, changed_at REAL NOT NULL, changed_by TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS server_settings_audit(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, old_json TEXT NOT NULL, new_json TEXT NOT NULL,
+  by_user TEXT NOT NULL, token_id TEXT NOT NULL, at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS server_settings_audit_at ON server_settings_audit(at);
 CREATE TABLE IF NOT EXISTS user_secrets(
   user TEXT NOT NULL, key TEXT NOT NULL, nonce BLOB NOT NULL, ciphertext BLOB NOT NULL,
   key_id TEXT NOT NULL, last4 TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, rev INTEGER NOT NULL,

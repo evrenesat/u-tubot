@@ -42,6 +42,7 @@ packages = ["src/utubot"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "../ai/settings/schema.json" = "utubot/settings_schema.json"
+"../ai/settings/server_schema.json" = "utubot/server_settings_schema.json"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

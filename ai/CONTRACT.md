@@ -2494,3 +2494,13 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - A reply's `choices[0].message.tool_calls` is parsed into `Completion.tool_calls` and `ChatResult.tool_calls`: a list of `ToolCall(id, name, arguments, raw_arguments, error)`, in the order the model sent them. `arguments` is the parsed JSON object; when it is not valid JSON or not an object, `arguments` is None, `raw_arguments` keeps the string and `error` says why. The call is kept, not dropped, so the caller can answer it with the error. An entry without a function name is ignored. A `tool_calls` value that is not a list is a malformed reply (`LLMError`), as before.
 - A reply with `tool_calls` and no text is no longer an error in `chat_result()` ("model returned no answer" is raised only when there is neither text nor tool calls). Callers that never pass `tools` see no change.
 - Clients: backend-only plumbing for the research agent (checkpoint A2 of the research agent plan); the phone and the extension see nothing new in this checkpoint: not applicable.
+
+### Server settings (addendum, UTB-1081)
+
+- Plan model: `ai/MCP_CONFIG_PLAN.md` (layers, audit, restart flags). Built here only for `[research]`, admin only, no per-user scopes yet.
+- Schema: `ai/settings/server_schema.json` (one entry per `[research]` field, with `title`, `description`, `apply` `live` or `restart`). The loader is `ai-backend/src/utubot/server_settings.py`. `tts_key_file` and `browser_token_env` are never in the schema, the document or a write (a file path and an env name, not values).
+- `GET /v1/admin/server-settings` -> `{"groups","settings":[{key,value,default,from:"config|overlay",apply,restart_needed,...}],"restart_needed"}`.
+- `PUT /v1/admin/server-settings` `{"settings":{key: value | null}}`: all changes validated as one configuration, then one transaction; `null` removes the overlay and the file's value applies again. `400` names the key. Non-admin: `403`.
+- `GET /v1/admin/server-settings/history?limit=` -> `{"entries":[{id,key,old,new,by,token,at}]}` (token is the token id, never the token).
+- Overlay table `server_settings(key, json, changed_at, changed_by)`; audit `server_settings_audit(id, key, old_json, new_json, by_user, token_id, at)`; both additive.
+- Merge: `build_services` merges the overlay over `config.toml` before any service is built. A `live` change replaces `cfg.research` (read per use). A `restart` key (`workers`, `image_cache_mb`, `browser_mcp_url`, `browser_gateway_url`) is saved and reported `restart_needed` until the server restarts.
