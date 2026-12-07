@@ -42,6 +42,10 @@ fun askScript(text: String, mode: String = "auto"): String =
 fun spokenDetailScript(level: SpokenDetail): String =
     "window.utubotPhone && window.utubotPhone.setSpokenDetail && window.utubotPhone.setSpokenDetail(${jsString(level.param)})"
 
+/** Tells the page the "Send after" grace in seconds (0 sends at once); a page without the call keeps its own default. */
+fun sendAfterScript(seconds: Int): String =
+    "window.utubotPhone && window.utubotPhone.setSendAfter && window.utubotPhone.setSendAfter($seconds)"
+
 fun voiceStateScript(state: String): String =
     "window.utubotPhone && window.utubotPhone.setVoiceState(${jsString(state)})"
 
@@ -84,6 +88,8 @@ class PagePort(private val run: (String) -> Unit) {
     fun duck(on: Boolean) = run(duckScript(on))
 
     fun spokenDetail(level: SpokenDetail) = run(spokenDetailScript(level))
+
+    fun sendAfter(seconds: Int) = run(sendAfterScript(seconds))
 
     /** After a page load the page has forgotten the state. */
     fun resend() {

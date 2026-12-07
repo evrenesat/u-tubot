@@ -4,7 +4,7 @@
 // `wakePhrase()` (the wake phrase to show), `spoke(text)` (what the page's audio is about to say, for the echo filter) and
 // `setSpokenDetail(level)` (off, short, medium or full: how much of an answer is read aloud and sent with each question).
 
-import { DEFAULT_SPOKEN_DETAIL, spokenDetailOf } from "./logic.js";
+import { DEFAULT_SPOKEN_DETAIL, SEND_AFTER_DEFAULT_S, sendAfterOf, spokenDetailOf } from "./logic.js";
 
 export const VOICE_STATES = ["idle", "listening", "recording", "transcribing", "asking", "speaking", "error"];
 
@@ -200,14 +200,31 @@ export function install(handlers) {
       api.spokenDetail = spokenDetailOf(level);
       if (live && live.spokenDetail) live.spokenDetail(api.spokenDetail);
     },
+    // The shell sets the "Send after" grace in seconds (0 sends at once); the page's default is SEND_AFTER_DEFAULT_S.
+    setSendAfter(seconds) {
+      api.sendAfter = sendAfterOf(seconds);
+      if (live && live.sendAfter) live.sendAfter(api.sendAfter);
+    },
+    // Cancels the question in its grace period or the running answer, its voice and its request on the server.
+    // Before the page is ready it is kept, like an ask, and delivered by `ready()`.
+    cancel() {
+      if (live) {
+        if (live.cancel) live.cancel();
+      } else api.pendingCancel = true;
+    },
     spokenDetail: DEFAULT_SPOKEN_DETAIL,
+    sendAfter: SEND_AFTER_DEFAULT_S,
     pendingVoice: null,
     pendingDuck: null,
+    pendingCancel: false,
     ready() {
       live = handlers;
       if (api.pendingVoice) live.voice(api.pendingVoice);
       if (api.pendingDuck !== null && live.duck) live.duck(api.pendingDuck);
+      if (live.sendAfter) live.sendAfter(api.sendAfter);
       for (const args of waiting.splice(0)) live.ask(...args);
+      if (api.pendingCancel && live.cancel) live.cancel();
+      api.pendingCancel = false;
     },
   };
   window.utubotPhone = api;

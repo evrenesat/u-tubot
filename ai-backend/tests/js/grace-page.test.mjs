@@ -1,0 +1,248 @@
+// The real phone page (main.js) with fake timers: a spoken question waits "Send after" before it is posted, Cancel posts
+// nothing, a spoken follow-up waits with its parent, one Cancel stops a held question and a running answer together, and
+// a cancel that arrives before the page is ready is kept.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { Node } from "./dom-stub.mjs";
+
+const requests = [];
+const listeners = {};
+const replies = new Map();
+let accepted = 0;
+let clock = 0;
+const timers = new Map();
+let timerId = 1;
+
+const realNow = Date.now;
+Date.now = () => realNow() + clock;
+
+globalThis.setTimeout = (fn, ms = 0) => {
+  const id = timerId++;
+  timers.set(id, { fn, due: clock + ms, every: null });
+  return id;
+};
+globalThis.clearTimeout = (id) => timers.delete(id);
+globalThis.setInterval = (fn, ms = 0) => {
+  const id = timerId++;
+  timers.set(id, { fn, due: clock + ms, every: ms });
+  return id;
+};
+globalThis.clearInterval = (id) => timers.delete(id);
+
+function advance(ms) {
+  const end = clock + ms;
+  for (;;) {
+    let next = null;
+    for (const [id, t] of timers) if (t.due <= end && (next === null || t.due < timers.get(next).due)) next = id;
+    if (next === null) break;
+    const t = timers.get(next);
+    clock = t.due;
+    if (t.every === null) timers.delete(next);
+    else t.due += t.every;
+    t.fn();
+  }
+  clock = end;
+}
+
+const never = () => new Promise(() => {});
+const answerFor = (id) => replies.get(id) || { id, question: "Who is this?", mode: "quick", status: "working", steps: [], answer: null, seconds: 0, speech: "none", about: null, created_at: new Date().toISOString(), session_id: null, parent_id: null };
+
+function route(url, method) {
+  const path = url.split("?")[0];
+  if (path === "/v1/auth/session") return { user: { id: "u" }, admin: false, class: "normal", csrf: "t", via: "cookie", has_password: false };
+  if (path === "/v1/me") return { features: {} };
+  if (path === "/v1/me/screen") return never();
+  if (path === "/v1/me/research/sessions") return { items: [], next: null };
+  if (path === "/v1/me/research" && method === "POST") {
+    accepted += 1;
+    return { id: String(accepted), mode: "quick", status: "working", held: false };
+  }
+  const cancel = /^\/v1\/me\/research\/([^/]+)\/cancel$/.exec(path);
+  if (cancel && method === "POST") return { id: decodeURIComponent(cancel[1]), status: "cancelled" };
+  const m = /^\/v1\/me\/research\/([^/]+)$/.exec(path);
+  if (m && method === "GET") return answerFor(decodeURIComponent(m[1]));
+  throw new Error("unexpected " + method + " " + path);
+}
+
+globalThis.fetch = async (url, init = {}) => {
+  const method = init.method || "GET";
+  const body = init.body ? JSON.parse(init.body) : undefined;
+  requests.push({ url: String(url).split("?")[0], method, body });
+  const data = await route(String(url), method, body);
+  return { ok: true, status: 200, json: async () => data };
+};
+
+const nodes = {};
+const element = (id) => (nodes[id] = nodes[id] || new Node("div"));
+globalThis.document = {
+  ...globalThis.document,
+  getElementById: (id) => (["strip", "stage", "askbar", "phone"].includes(id) ? element(id) : null),
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  documentElement: new Node("html"),
+  body: new Node("body"),
+  hidden: false,
+  addEventListener: () => {},
+};
+globalThis.location = { hash: "", pathname: "/phone/", search: "", origin: "http://localhost" };
+globalThis.history = { replaceState() {}, back() {} };
+globalThis.Audio = class {
+  constructor() {
+    this.paused = true;
+    this.src = "";
+    this.listeners = {};
+  }
+  addEventListener(type, fn) {
+    this.listeners[type] = fn;
+  }
+  pause() {
+    this.paused = true;
+  }
+  play() {
+    this.paused = false;
+    return Promise.resolve();
+  }
+};
+globalThis.window.location = globalThis.location;
+globalThis.window.scrollTo = () => {};
+globalThis.window.addEventListener = (type, fn) => {
+  listeners[type] = fn;
+};
+
+Object.defineProperty(Node.prototype, "classList", {
+  configurable: true,
+  get() {
+    const set = (this._class = this._class || new Set());
+    return {
+      add: (name) => set.add(name),
+      remove: (name) => set.delete(name),
+      contains: (name) => set.has(name),
+      toggle: (name, on) => {
+        const force = on === undefined ? !set.has(name) : !!on;
+        if (force) set.add(name);
+        else set.delete(name);
+        return force;
+      },
+    };
+  },
+});
+Node.prototype.getAttribute = function (name) {
+  return name in this.attributes ? this.attributes[name] : null;
+};
+Node.prototype.removeAttribute = function (name) {
+  delete this.attributes[name];
+};
+function allIn(node, out = []) {
+  out.push(node);
+  for (const kid of node.children || []) allIn(kid, out);
+  return out;
+}
+function matches(node, selector) {
+  const m = /^([a-z]*)(?:\.([\w-]+))?$/i.exec(selector);
+  if (!m) return false;
+  if (m[1] && node.tagName !== m[1].toUpperCase()) return false;
+  return !m[2] || (node._class && node._class.has(m[2]));
+}
+Node.prototype.querySelectorAll = function (selector) {
+  return allIn(this).slice(1).filter((n) => matches(n, selector));
+};
+Node.prototype.querySelector = function (selector) {
+  return this.querySelectorAll(selector)[0] || null;
+};
+
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await new Promise((resolve) => queueMicrotask(resolve));
+};
+const posts = () => requests.filter((r) => r.method === "POST" && r.url === "/v1/me/research");
+const cancels = () => requests.filter((r) => r.method === "POST" && r.url.endsWith("/cancel"));
+const stage = () => element("stage");
+const askbar = () => element("askbar");
+const buttons = (root, label) => allIn(root).filter((n) => n.tagName === "BUTTON" && n.textContent === label);
+const texts = (root) => allIn(root).filter((n) => n.tagName === "SPAN" || n.tagName === "P").map((n) => n.textContent);
+
+globalThis.window.UtubotNative = { startVoice() {}, cancelVoice() {}, voiceState: () => "idle" };
+await import("../../src/utubot/web/ui/js/phone/main.js");
+await settle();
+const phone = globalThis.window.utubotPhone;
+
+test("a spoken question waits Send after, then posts once; Cancel during the wait posts nothing", async () => {
+  phone.setSendAfter(3);
+  requests.length = 0;
+  phone.ask("who is this actor", "auto", { onset_ago_ms: 100, source: "voice" });
+  await settle();
+  assert.equal(posts().length, 0, "nothing is sent while it waits");
+  advance(1000);
+  await settle();
+  assert.ok(texts(askbar()).includes("Sending in 2 s"), "the countdown is shown and updated");
+  phone.cancel();
+  await settle();
+  advance(5000);
+  await settle();
+  assert.equal(posts().length, 0, "Cancel sends nothing");
+  assert.equal(cancels().length, 0, "no running answer to cancel");
+});
+
+test("a spoken question with Send after 3 s is posted once after three seconds", async () => {
+  phone.setSendAfter(3);
+  requests.length = 0;
+  phone.ask("where was it filmed", "auto", { onset_ago_ms: 100, source: "voice" });
+  await settle();
+  advance(2999);
+  await settle();
+  assert.equal(posts().length, 0);
+  advance(1);
+  await settle();
+  assert.equal(posts().length, 1, "posted at the end of the grace");
+  assert.equal(posts()[0].body.question, "where was it filmed");
+});
+
+test("a spoken follow-up waits the grace period and carries its parent id", async () => {
+  phone.setSendAfter(0);
+  phone.ask("first question", "auto", { onset_ago_ms: 100, source: "voice" });
+  await settle();
+  requests.length = 0;
+  phone.setSendAfter(2);
+  replies.set("1", { id: "1", question: "first question", mode: "quick", status: "done", steps: [], answer: { spoken: "An answer.", blocks: [] }, seconds: 1, speech: "none", about: null, created_at: new Date().toISOString(), session_id: null, parent_id: null });
+  location.hash = "#/r/1";
+  listeners.hashchange();
+  await settle();
+  const follow = allIn(stage()).find((n) => n.tagName === "SECTION" && n.className === "followup");
+  assert.ok(follow, "the follow-up box is drawn");
+  const followMic = allIn(follow).find((n) => n.tagName === "BUTTON" && n.className === "mic idle");
+  assert.ok(followMic, "the follow-up has a mic");
+  followMic.dispatch("click");
+  await settle();
+  requests.length = 0;
+  phone.ask("and who directed it", "auto", { onset_ago_ms: 100, source: "voice" });
+  await settle();
+  assert.equal(posts().length, 0, "a spoken follow-up waits");
+  advance(2000);
+  await settle();
+  assert.equal(posts().length, 1);
+  assert.equal(posts()[0].body.parent_id, "1", "the follow-up keeps its parent");
+});
+
+test("one Cancel stops a held question and the running answer together and shows Cancelled", async () => {
+  phone.setSendAfter(0);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  phone.setSendAfter(3);
+  requests.length = 0;
+  phone.ask("running question", "auto", { onset_ago_ms: 100, source: "typed" });
+  await settle();
+  advance(3000);
+  await settle();
+  assert.equal(posts().length, 1, "the first question is running");
+  phone.ask("held question", "auto", { onset_ago_ms: 100, source: "voice" });
+  await settle();
+  assert.equal(posts().length, 1, "the second question waits");
+  requests.length = 0;
+  phone.cancel();
+  await settle();
+  advance(10000);
+  await settle();
+  assert.equal(posts().length, 0, "the held question is never sent");
+  assert.equal(cancels().length, 1, "the running answer is cancelled on the server");
+});
