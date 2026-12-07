@@ -1,3 +1,12 @@
+## 2026-12-07 (UTB-1073: research scene brief and vague follow-ups)
+
+- Scene brief step (`research.py`, `_scene`): from the screen title and episode, the captions near the position and the picture description, one model call writes a short brief (who is on screen, who is meant, what happens). It goes to the planner and the writer; a failure only drops it.
+- Queries about the screen carry the title and episode (`with_screen_names`, `screen_names`): `Blade Runner 2099 Shea Whigham S01E03`. The writer is told a recognised person gets his role in the title on screen.
+- Vague follow-ups: a question with no subject of its own (pronoun, why, at most 3 words) on the same title within `followup_window_min` (10) minutes links to the last question automatically (`_followed_task`). An explicit question never links. Follow-ups do not use the cache of the same words.
+- Config: `followup_window_min`, `scene_model`, `scene_max_tokens`, `scene_max_chars`; column `research_tasks.scene` (additive).
+- Tests: `tests/test_research_scene.py` (actor in title, failed brief, vague link, window and title limits, explicit question); existing research tests updated for the new step and for the cache test's question.
+- Assumption: a scene brief is made only for questions about the screen (deictic or visual), so chatter and plain questions cost no extra call.
+
 ## 2026-12-06 (UTB-1046: research browser reader on the official MCP SDK, fail closed, safety merged)
 
 - `web_reader.py` now uses the official MCP Python SDK (`mcp` 2.3, `streamable_http_client` + `ClientSession`) instead of the hand-written HTTP client. Thin wrapper kept: the global lock, the two-tool allowlist, `RESEARCH_MCP_TOKEN`, timeouts and outcomes. One session per read, ended when the read finishes.

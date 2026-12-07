@@ -36,7 +36,7 @@ from .research_lang import (
     other_language,
     question_language,
 )
-from .research_sessions import SessionStore
+from .research_sessions import KIND_OTHER, SessionStore, subject_of
 from .research_speech import SpeechFailed, read_key, synthesize
 from .screens import (
     ONSET_KEY,
@@ -93,6 +93,7 @@ WRITE_IMAGES_MAX = 4
 IMAGE_ROUTE = "/v1/me/research/image?u="
 FRAME_ROUTE = "/v1/me/research/{id}/frame"
 SECONDS_PER_DAY = 86400
+SECONDS_PER_MINUTE = 60
 HTTP_OK = 200
 READ_CHUNK_BYTES = 64 * 1024
 SNIPPET_MAX_CHARS = 300
@@ -175,6 +176,13 @@ DEICTIC_RE = re.compile(
     r"|sahne|karakter|oyuncu|şarkı|izliyorum|izlediğim)(?!\w)",
     re.IGNORECASE,
 )
+# words that leave the subject of a question open (a pronoun or 'why'): such a question follows the last one in its window
+VAGUE_RE = re.compile(
+    r"(?<!\w)(?:he|she|they|him|her|his|them|their|it|its|this|that|these|those|why|guy|man|woman"
+    r"|bu|şu|neden|niye|adam|kadın)(?!\w)",
+    re.IGNORECASE,
+)
+SHORT_QUESTION_WORDS = 3
 FILLER_RE = re.compile(r"^(?:(?:um+|uh+|erm?|okay\s+so)(?:[\s,.!?-]+|$))+", re.IGNORECASE)
 TRAILING_ELLIPSIS_RE = re.compile(r"(?:\.{2,}|…)\s*$")
 LOOP_MIN_WORDS, LOOP_MAX_WORDS, LOOP_MIN_COPIES = 2, 8, 3
@@ -203,9 +211,22 @@ PLAN_SYSTEM = (
     "You write web search queries that answer a viewer's question. Build each query from the question's own words."
     " Only when the question refers to the screen (this, he, the episode, what am I watching) the context says what is"
     " on the screen: then name that title, person or episode in the query, each query self-contained (never"
-    ' "this" or "it"). Otherwise never add the screen. When no web search is needed, reply with no queries. Reply with'
-    ' JSON only: {"queries":["..."]} with at most {count} queries.'
+    ' "this" or "it"). Otherwise never add the screen. When the context names a person shown on screen, the query'
+    " names him with the show or film and its episode, for his role in that title (never another show or film). When"
+    ' no web search is needed, reply with no queries. Reply with JSON only: {"queries":["..."]} with at most {count}'
+    " queries."
 )
+SCENE_SYSTEM = (
+    "You write a short scene brief about what is on a viewer's TV, for the question they asked. From the title and"
+    " episode on screen, the subtitles and transcript near the position (who speaks to whom, names said) and the"
+    " picture description, write at most 5 short lines in plain text: the title and episode; the characters present,"
+    " each by the name the captions or title give; a person recognised from the picture is named with the character"
+    " he plays in THIS title (never a role from another show or film); who the question most likely means; what is"
+    " happening. Say unknown for what the context does not show."
+)
+SCENE_HEAD = "Scene brief (from the screen title, the captions and the picture):\n"
+SCENE_FAILED_STEP = "The scene could not be described"
+SCENE_STEP = "Scene: {brief}"
 STRIP_NOTE = (
     "The viewer paused the picture at 0 s. The frames below run in time order, each labelled with its offset in"
     " seconds from the pause; the viewer may mean anything shown in this strip."
@@ -248,7 +269,8 @@ WRITE_SYSTEM = (
     " list, People or places involved, Why it matters; use the ones that fit), [n] citations,"
     " pictures only as ![caption](<listed image url>), never HTML. Answer only what was asked: no suggestions of what"
     " to watch, read or do next, and no recommendation sections, unless the question asks for them.\n"
-    "Rules: every fact from outside the screen context cites its source in the text as [n], where n is the position of"
+    "Rules: when the context names a person shown on screen, give his role in the title the context names, never one"
+    " from another title. Every fact from outside the screen context cites its source in the text as [n], where n is the position of"
     " the source in your links block, and there is one links block with the sources you cited. Use only urls from the"
     " list below, copied exactly. Never put HTML in any field. {language_rule} "
     + SCREEN_BACKGROUND_RULE
@@ -1302,6 +1324,10 @@ class ResearchService:
             state, task_device = json.loads(old["screen"]), old["device_id"]
             onset_at, onset_source = old["onset_at"], old["onset_source"]
         now = self.clock()
+        if parent is None and is_vague(question):
+            linked = self._followed_task(user, state, now, utc_offset_min)
+            if linked is not None:
+                parent, parent_id = linked, int(linked["id"])
         session = (
             int(parent["session_id"])
             if parent
@@ -1350,6 +1376,24 @@ class ResearchService:
             "mode_reason": reason,
             "session_id": str(session),
         }
+
+    def _followed_task(self, user: str, state: dict[str, Any], now: float, utc_offset_min: int):
+        """The user's last question on the same title (video or film) in its session, when it was asked within
+        `followup_window_min` minutes: a vague question then follows it."""
+        kind, _subject, key = subject_of(state, now, utc_offset_min)
+        if kind == KIND_OTHER:
+            return None
+        session = self.db.one(
+            "SELECT id FROM research_sessions WHERE user=? AND subject_key=?", [user, key]
+        )
+        if session is None:
+            return None
+        since = now - self.cfg.research.followup_window_min * SECONDS_PER_MINUTE
+        return self.db.one(
+            "SELECT id, session_id FROM research_tasks WHERE user=? AND session_id=? AND created_at>=?"
+            " ORDER BY id DESC LIMIT 1",
+            [user, int(session["id"]), since],
+        )
 
     def answer_language(
         self, user: str, question: str, asked: str | None, parent: Any
@@ -1693,7 +1737,7 @@ class ResearchService:
         while parent is not None and parent not in seen and len(chain) < rc.followup_depth:
             seen.add(parent)
             earlier = self.db.one(
-                "SELECT id,parent_id,question,answer FROM research_tasks WHERE id=? AND user=?",
+                "SELECT id,parent_id,question,answer,scene FROM research_tasks WHERE id=? AND user=?",
                 [parent, row["user"]],
             )
             if earlier is None:
@@ -1701,7 +1745,9 @@ class ResearchService:
             answer = json.loads(earlier["answer"]) if earlier["answer"] else {}
             document = (answer.get("document") or {}).get("markdown") or ""
             chain.append(
-                f"Q: {earlier['question']}\nA: {answer.get('spoken') or '(no answer)'}"
+                f"Q: {earlier['question']}\n"
+                + (f"Scene: {earlier['scene']}\n" if earlier["scene"] else "")
+                + f"A: {answer.get('spoken') or '(no answer)'}"
                 + (f"\nArticle: {' '.join(document.split())[:SUMMARY_CHARS]}" if document else "")
             )
             parent = earlier["parent_id"]
@@ -1729,10 +1775,11 @@ class ResearchService:
         )
         earlier = self.conversation(row)
         about_screen = refers_to_screen(question) or is_visual(question)
-        context = "\n\n".join(part for part in (screen if about_screen else "", earlier) if part)
+        screen_text = screen if about_screen else ""
+        names = screen_names(state) if about_screen else None
         looks = _has_picture(state) and about_screen and (not quick or is_visual(question))
         if quick:
-            description, found = await asyncio.gather(
+            description, (scene, found) = await asyncio.gather(
                 self._within_budget(
                     task_id,
                     STEP_VISION,
@@ -1744,10 +1791,10 @@ class ResearchService:
                 self._within_budget(
                     task_id,
                     STEP_SEARCH,
-                    self._plan_and_search(
-                        task_id, user, question, context if about_screen else "", None, True
+                    self._scene_plan_search(
+                        task_id, user, question, screen_text, earlier, None, True, names
                     ),
-                    Found(),
+                    (None, Found()),
                 ),
             )
         else:
@@ -1756,17 +1803,40 @@ class ResearchService:
                 description = await self._vision(
                     task_id, state, question, local_only=bool(row["no_future"])
                 )
-            found = await self._plan_and_search(
-                task_id, user, question, context if about_screen else "", description, False
+            scene, found = await self._scene_plan_search(
+                task_id, user, question, screen_text, earlier, description, False, names
             )
             if rc.read_pages:
                 await self._read(task_id, found)
+        scene_part = SCENE_HEAD + scene if scene else ""
+        context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
         answer = await self._write(
             task_id, user, question, context, description, found, quick, row["answer_lang"]
         )
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
         return answer
+
+    async def _scene_plan_search(
+        self,
+        task_id: int,
+        user: UserConfig,
+        question: str,
+        screen_text: str,
+        earlier: str,
+        description: str | None,
+        quick: bool,
+        names: tuple[str, str] | None,
+    ) -> tuple[str | None, Found]:
+        scene = None
+        if names is not None and (screen_text or description):
+            scene = await self._scene(task_id, question, screen_text, description)
+        scene_part = SCENE_HEAD + scene if scene else ""
+        context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
+        found = await self._plan_and_search(
+            task_id, user, question, context if names is not None else "", description, quick, names
+        )
+        return scene, found
 
     async def _plan_and_search(
         self,
@@ -1776,10 +1846,11 @@ class ResearchService:
         context: str,
         description: str | None,
         quick: bool,
+        names: tuple[str, str] | None = None,
     ) -> Found:
         rc = self.cfg.research
         queries = (
-            await self._plan(task_id, user, question, context, description, quick)
+            await self._plan(task_id, user, question, context, description, quick, names)
             if rc.search_url
             else []
         )
@@ -1791,6 +1862,44 @@ class ResearchService:
         except TimeoutError:
             self.step(task_id, kind, QUICK_BUDGET_TEXT)
             return fallback
+
+    async def _scene(
+        self,
+        task_id: int,
+        question: str,
+        screen_text: str,
+        description: str | None,
+    ) -> str | None:
+        rc = self.cfg.research
+        task = self.cfg.llm.summary
+        parts = [f"Question: {question}"]
+        if screen_text:
+            parts.append(f"Screen:\n{screen_text}")
+        if description:
+            parts.append(f"What the picture shows:\n{description}")
+        messages = [
+            {"role": "system", "content": SCENE_SYSTEM},
+            {"role": "user", "content": "\n\n".join(parts)},
+        ]
+        try:
+            raw = await self.llm.chat(
+                task,
+                messages,
+                model=rc.scene_model or None,
+                max_tokens=rc.scene_max_tokens,
+                priority=CALL_PRIORITY.get(),
+                feature=task.feature,
+            )
+        except LLMError:
+            self.step(task_id, STEP_CONTEXT, SCENE_FAILED_STEP)
+            return None
+        brief = " ".join(str(raw or "").split())[: rc.scene_max_chars]
+        if not brief:
+            self.step(task_id, STEP_CONTEXT, SCENE_FAILED_STEP)
+            return None
+        self.db.execute("UPDATE research_tasks SET scene=? WHERE id=?", [brief, task_id])
+        self.step(task_id, STEP_CONTEXT, SCENE_STEP.format(brief=brief[:SHORT_MAX_CHARS]))
+        return brief
 
     def _context(
         self,
@@ -2003,7 +2112,16 @@ class ResearchService:
         self.step(task_id, STEP_VISION, "No picture of the screen is available")
         return None
 
-    async def _plan(self, task_id, user, question, context, description, quick) -> list[str]:
+    async def _plan(
+        self,
+        task_id,
+        user,
+        question,
+        context,
+        description,
+        quick,
+        names: tuple[str, str] | None = None,
+    ) -> list[str]:
         rc = self.cfg.research
         count = rc.quick_queries if quick else rc.accurate_queries
         parts = [f"Question: {question}"]
@@ -2031,6 +2149,8 @@ class ResearchService:
         except (LLMError, ValueError):
             queries = [question]
         queries = queries[:count]
+        if names is not None:
+            queries = [with_screen_names(q, *names) for q in queries]
         if not queries:
             self.step(task_id, STEP_SEARCH, NO_SEARCH_NEEDED_TEXT)
             return queries
@@ -2445,6 +2565,33 @@ def _data_url(jpeg: bytes) -> str:
 
 async def _nothing() -> None:
     return None
+
+
+def screen_names(state: dict[str, Any]) -> tuple[str, str]:
+    """The title (the film or series name, else the screen title) and the episode tag (`S01E03`) of a screen."""
+    film = state.get("film") or {}
+    name = str(film.get("name") or state.get("title") or "").strip()
+    season, episode = film.get("season"), film.get("episode")
+    tag = (
+        f"S{season:02d}E{episode:02d}"
+        if isinstance(season, int) and isinstance(episode, int)
+        else ""
+    )
+    return name, tag
+
+
+def with_screen_names(query: str, name: str, tag: str) -> str:
+    text = query
+    if name and name.casefold() not in text.casefold():
+        text = f"{name} {text}"
+    if tag and tag.casefold() not in text.casefold():
+        text = f"{text} {tag}"
+    return text
+
+
+def is_vague(question: str) -> bool:
+    """True when the question leaves its subject open: a pronoun or 'why', or only a few words."""
+    return bool(VAGUE_RE.search(question)) or len(WORD_RE.findall(question)) <= SHORT_QUESTION_WORDS
 
 
 def _has_picture(state: dict[str, Any]) -> bool:
