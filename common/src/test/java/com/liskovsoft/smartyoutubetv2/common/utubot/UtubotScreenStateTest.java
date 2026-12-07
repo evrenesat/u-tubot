@@ -688,6 +688,17 @@ public class UtubotScreenStateTest {
     }
 
     @Test
+    public void theRowsKeyIsOmittedWhenNoRowHasAValidCard() throws Exception {
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+        rows.add(new UtubotScreenState.Row("Empty", Collections.emptyList(), true));
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.BROWSE, null, null, new ArrayList<>(), null, 1, -1, -1, extras(rows));
+
+        assertFalse(doc.has("rows"));
+        assertFalse(doc.has("row"));
+    }
+
+    @Test
     public void rowsAreCappedAtEightAndCardsAtTwelveAndTheFocusedRowIsKept() throws Exception {
         List<UtubotScreenState.Row> rows = new ArrayList<>();
 

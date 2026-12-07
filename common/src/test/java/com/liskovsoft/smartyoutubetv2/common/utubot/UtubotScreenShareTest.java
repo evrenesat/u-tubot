@@ -164,6 +164,34 @@ public class UtubotScreenShareTest {
     }
 
     @Test
+    public void browsingFilmsThenThePlayerLeavesNoSectionInThePayload() throws Exception {
+        UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
+        UtubotScreenShare.setSection(new UtubotScreenState.Section(28, "Films"));
+        UtubotScreenShare.setRows(Collections.singletonList(new UtubotScreenState.Row("Films", Collections.emptyList(), true)));
+        UtubotScreenShare.setDetail(new UtubotScreenState.Detail("The Film", "1994", 0, 0));
+        assertEquals("Films", UtubotScreenShare.snapshot().extras.section.label);
+
+        UtubotScreenShare.setScreen(UtubotScreenState.PLAYER);
+        UtubotScreenReporter.Snapshot snapshot = UtubotScreenShare.snapshot();
+
+        assertNull(snapshot.extras.section);
+        assertTrue(snapshot.extras.rows.isEmpty());
+        assertNull(snapshot.extras.detail);
+        assertFalse(UtubotScreenState.build(snapshot.screen, snapshot.query, snapshot.focused, snapshot.visible, snapshot.playback,
+                1, -1, -1, snapshot.extras).has("section"));
+    }
+
+    @Test
+    public void theSectionIsClearedWhenTheAppGoesAway() {
+        UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
+        UtubotScreenShare.setSection(new UtubotScreenState.Section(28, "Films"));
+
+        UtubotScreenShare.setAway();
+
+        assertNull(UtubotScreenShare.snapshot().extras.section);
+    }
+
+    @Test
     public void aQueryTypedBeforeTheSearchScreenIsKeptOnIt() {
         UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
         UtubotScreenShare.setQuery("lo-fi");

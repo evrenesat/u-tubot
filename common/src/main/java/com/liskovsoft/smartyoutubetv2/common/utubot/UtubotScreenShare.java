@@ -92,6 +92,7 @@ public final class UtubotScreenShare {
 
         sFocused = null;
         sVisible = Collections.emptyList();
+        sSection = null;
         sRows = Collections.emptyList();
         sFilter = null;
         sDetail = null;
@@ -115,6 +116,7 @@ public final class UtubotScreenShare {
         sQuery = null;
         sFocused = null;
         sVisible = Collections.emptyList();
+        sSection = null;
         sRows = Collections.emptyList();
         sFilter = null;
         sDetail = null;

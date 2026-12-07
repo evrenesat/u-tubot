@@ -7,6 +7,8 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
 import com.liskovsoft.smartyoutubetv2.common.utubot.TinyHttpServer;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotGlobalSearch;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
 
 import io.reactivex.schedulers.Schedulers;
@@ -26,6 +28,7 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -65,6 +68,57 @@ public class SearchPresenterFilmsTest {
         mPresenter.startFilmsSearch(false);
         mPresenter.onFinish();
         mPresenter.startSearch("x");
+        assertFalse(mPresenter.isFilmsMode());
+    }
+
+    @Test
+    public void startingFilmsSearchShowsTheFilmsSearchWithItsAllChipAsTheFilter() {
+        mPresenter.startFilmsSearch(false);
+
+        assertEquals(UtubotGlobalSearch.Chip.ALL.label, UtubotScreenShare.snapshot().extras.filter);
+        assertTrue(mPresenter.isFilmsMode());
+    }
+
+    @Test
+    public void aChipChangeSetsTheFilterToTheChipLabel() {
+        mPresenter.startFilmsSearch(false);
+        mPresenter.onSearch("harbour");
+
+        mPresenter.onChipSelected(UtubotGlobalSearch.Chip.SERIES);
+
+        assertEquals("Series", UtubotScreenShare.snapshot().extras.filter);
+    }
+
+    @Test
+    public void aChipChangeBackToAllKeepsTheAllFilter() {
+        mPresenter.startFilmsSearch(false);
+        mPresenter.onSearch("harbour");
+        mPresenter.onChipSelected(UtubotGlobalSearch.Chip.FILMS);
+
+        mPresenter.onChipSelected(UtubotGlobalSearch.Chip.ALL);
+
+        assertEquals(UtubotGlobalSearch.Chip.ALL.label, UtubotScreenShare.snapshot().extras.filter);
+    }
+
+    @Test
+    public void leavingTheSearchClearsTheFilter() {
+        mPresenter.startFilmsSearch(false);
+        mPresenter.onSearch("harbour");
+        mPresenter.onChipSelected(UtubotGlobalSearch.Chip.SERIES);
+
+        mPresenter.onFinish();
+
+        assertNull(UtubotScreenShare.snapshot().extras.filter);
+    }
+
+    @Test
+    public void aNewYouTubeSearchSetsTheAllFilterNotTheFilmsOne() {
+        mPresenter.startFilmsSearch(false);
+        mPresenter.onFinish();
+
+        mPresenter.startSearch("x");
+
+        assertEquals(UtubotGlobalSearch.Chip.ALL.label, UtubotScreenShare.snapshot().extras.filter);
         assertFalse(mPresenter.isFilmsMode());
     }
 
