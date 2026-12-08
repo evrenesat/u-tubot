@@ -39,6 +39,7 @@ from .research_lang import (
 from .research_sessions import KIND_OTHER, SessionStore, subject_of
 from .research_speech import SpeechFailed, read_key, synthesize
 from .screens import (
+    AWAY,
     ONSET_KEY,
     FrameCache,
     FrameUnavailable,
@@ -186,7 +187,7 @@ SHORT_QUESTION_WORDS = 3
 FILLER_RE = re.compile(r"^(?:(?:um+|uh+|erm?|okay\s+so)(?:[\s,.!?-]+|$))+", re.IGNORECASE)
 TRAILING_ELLIPSIS_RE = re.compile(r"(?:\.{2,}|…)\s*$")
 LOOP_MIN_WORDS, LOOP_MAX_WORDS, LOOP_MIN_COPIES = 2, 8, 3
-CHATTER_ANSWER = "I hear you. Ask me anything about what you're watching, or anything else."
+CHATTER_ANSWER = "I hear you. Ask me anything."
 SCREEN_BACKGROUND_RULE = (
     "Answer exactly what the user said, in their language. The screen context is background: use it only if the"
     " question refers to it or cannot be understood without it. Never describe the screen unless asked."
@@ -244,8 +245,10 @@ FILM_NO_PICTURE = (
     " shown. The spoken answer must say in one plain sentence: I could not get the picture from the film."
 )
 WRITE_SYSTEM = (
-    "You answer a viewer's question about what is on their TV, for a phone screen. Use only the context, the frame"
-    " description and the numbered sources; say so when they do not tell. Reply with JSON only, no prose:\n"
+    "You answer a viewer's question for a phone screen, as a research assistant. The screen context is optional: it"
+    " is given only when the question is about what the TV shows; otherwise answer from the question and the numbered"
+    " sources. Use only the context, the frame description and the numbered sources; say so when they do not tell."
+    " Reply with JSON only, no prose:\n"
     '{"spoken":"...","blocks":[...],"document":{...}}\n'
     "spoken is what a friendly, knowledgeable person would say out loud to a friend who asked: 2 to 4 natural"
     " sentences with a varied rhythm, warm and lively. No lists, no markdown, no"
@@ -312,13 +315,13 @@ SPEECH_NO_VOICE = "no voice for {language}"
 SPEECH_DROPPED_LOG = "a spoken sentence in another language was left out (%s)"
 CHATTER_ANSWERS = {
     "en": CHATTER_ANSWER,
-    "tr": "Sizi duyuyorum. İzlediklerinizle ilgili her şeyi sorabilirsiniz, ya da başka bir şey.",
-    "de": "Ich höre Sie. Fragen Sie mich alles über das, was Sie sehen, oder etwas anderes.",
-    "fr": "Je vous entends. Demandez-moi ce que vous voulez sur ce que vous regardez, ou autre chose.",
-    "es": "Te oigo. Pregúntame lo que quieras sobre lo que estás viendo, o cualquier otra cosa.",
-    "it": "Ti sento. Chiedimi qualsiasi cosa su quello che stai guardando, o altro.",
-    "pt": "Estou ouvindo você. Pergunte-me o que quiser sobre o que está assistindo, ou qualquer outra coisa.",
-    "nl": "Ik hoor je. Vraag me alles over wat je kijkt, of iets anders.",
+    "tr": "Sizi duyuyorum. Bana istediğinizi sorabilirsiniz.",
+    "de": "Ich höre Sie. Fragen Sie mich alles.",
+    "fr": "Je vous entends. Demandez-moi ce que vous voulez.",
+    "es": "Te oigo. Pregúntame lo que quieras.",
+    "it": "Ti sento. Chiedimi qualsiasi cosa.",
+    "pt": "Estou ouvindo você. Pergunte-me o que quiser.",
+    "nl": "Ik hoor je. Vraag me alles.",
 }
 
 
@@ -509,7 +512,11 @@ def screen_key(state: dict[str, Any], bucket_s: int) -> str:
 
 
 def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int) -> str:
-    raw = json.dumps([normal_question(question), screen_key(state, bucket_s), mode])
+    """A question that does not point at the screen is answered the same whatever the TV shows, so it keys on no screen."""
+    about = refers_to_screen(question) or is_visual(question)
+    raw = json.dumps(
+        [normal_question(question), screen_key(state, bucket_s) if about else "none", mode]
+    )
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -1306,13 +1313,14 @@ class ResearchService:
         resolved, text, reason = resolve_mode(cleaned, mode)
         text = text or DEFAULT_QUESTION
         latest = self.screens.latest(user, device)
-        state = (latest or {}).get("state") or {}
+        state = self._fresh_screen((latest or {}).get("state"), (latest or {}).get("age_s"))
         task_device = (latest or {}).get("device")
         onset_at = None
         found = self.screens.onset_state(user, device, onset_ago_ms, onset_source or "page")
         if found is not None:
             resolved_at, onset_at = found
-            state, task_device = resolved_at.state, resolved_at.device
+            state = self._fresh_screen(resolved_at.state, resolved_at.age_s)
+            task_device = resolved_at.device
         if snapshot_of is not None:
             # a retry asks about the screen of the failed task, not of now
             old = self.db.one(
@@ -1377,11 +1385,21 @@ class ResearchService:
             "session_id": str(session),
         }
 
+    def _fresh_screen(self, state: dict[str, Any] | None, age_s: float | None) -> dict[str, Any]:
+        """The TV's screen when it is usable for a question: reported within `screen_max_age_s` and the app in front.
+        Anything else (no report, an old report, `away`) is no screen at all."""
+        if not state or state.get("screen") == AWAY:
+            return {}
+        if age_s is None or float(age_s) > self.cfg.research.screen_max_age_s:
+            return {}
+        return state
+
     def _followed_task(self, user: str, state: dict[str, Any], now: float, utc_offset_min: int):
         """The user's last question on the same title (video or film) in its session, when it was asked within
-        `followup_window_min` minutes: a vague question then follows it."""
+        `followup_window_min` minutes: a vague question then follows it. Without a screen, the question of the same
+        day's conversation (`other` session) is followed, and the playback position is not compared."""
         kind, _subject, key = subject_of(state, now, utc_offset_min)
-        if kind == KIND_OTHER:
+        if kind == KIND_OTHER and state:
             return None
         session = self.db.one(
             "SELECT id FROM research_sessions WHERE user=? AND subject_key=?", [user, key]
@@ -1396,10 +1414,11 @@ class ResearchService:
         )
         if last is None:
             return None
-        position = float(state.get("position_s") or 0.0)
-        asked_at = float((json.loads(last["screen"] or "{}")).get("position_s") or 0.0)
-        if abs(position - asked_at) > self.cfg.research.followup_position_s:
-            return None
+        if state:
+            position = float(state.get("position_s") or 0.0)
+            asked_at = float((json.loads(last["screen"] or "{}")).get("position_s") or 0.0)
+            if abs(position - asked_at) > self.cfg.research.followup_position_s:
+                return None
         return last
 
     def answer_language(
@@ -1952,7 +1971,7 @@ class ResearchService:
             subtitles = self._subtitles_near(film, float(state.get("position_s") or 0.0), no_future)
             if subtitles:
                 lines.append("Subtitles near the position:\n" + subtitles)
-        text = "\n".join(lines)[: rc.context_max_chars] or "The TV has reported nothing."
+        text = "\n".join(lines)[: rc.context_max_chars]
         self.step(task_id, STEP_CONTEXT, _context_step(state, raw))
         return text
 
@@ -2612,7 +2631,7 @@ def _has_picture(state: dict[str, Any]) -> bool:
 def _context_step(state: dict[str, Any], raw: str | None = None) -> str:
     asked = f'Asked: "{raw[: SHORT_MAX_CHARS * 2]}". ' if raw else ""
     if not state:
-        return asked + "The TV has reported nothing; answering from the question alone"
+        return asked + "No screen is in use; answering from the question alone"
     title = state.get("title") or (state.get("film") or {}).get("name") or state.get("screen")
     return f"{asked}On screen: {title}"
 
