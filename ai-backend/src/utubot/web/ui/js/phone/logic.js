@@ -115,13 +115,34 @@ export function onScreenTitle(state) {
 const PLAYING = ["player", "film"];
 
 export function suggestions(state) {
-  if (!state) return ["What can I ask?"];
+  if (noScreen(state)) return ["Explain this topic...", "Latest on..."];
   if (PLAYING.includes(state.screen)) {
     return ["Who is this?", "Where is this?", "What's happening?", "Is this true?", "More like this"];
   }
   if (state.focused && state.focused.title) return ["What is this about?", "Is this worth watching?", "More like this"];
   if (state.screen === "search") return ["What should I watch?", "Which is best?"];
   return ["What am I seeing?", "What should I watch?"];
+}
+
+// No TV reporting a screen: none reported yet, or the app is not in front (`away`). Such a question is general.
+export function noScreen(state) {
+  return !state || state.screen === "away";
+}
+
+// The idle card and the ask box's placeholder: general when no screen is reported, about the TV otherwise.
+export function idleCopy(state) {
+  return noScreen(state)
+    ? { title: "Ask anything", text: "A person, a place, a product, a news topic or how something works. Answers come with sources." }
+    : { title: "Ask about what you see", text: "Who is that, where is this, is it true. Answers come with sources." };
+}
+
+// The strip's title when nothing is reported yet: the page is waiting for the TV, not for a film.
+export function stripTitle(state, hasTv, contentTitle) {
+  return !state && !hasTv ? "No TV reporting" : contentTitle;
+}
+
+export function askPlaceholder(state) {
+  return noScreen(state) ? "Ask anything" : "Ask about the TV";
 }
 
 export function stateLine(state) {
