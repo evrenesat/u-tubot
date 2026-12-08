@@ -1,0 +1,86 @@
+// The briefing page: loads one briefing (by query id, or the embedded dev fixture), fits the 1920x1080 stage to the
+// viewport, and moves between pages with the remote keys. Left and Right flip, Escape or Backspace goes back a page,
+// Home and End jump to the ends. Nothing here calls out: the only requests are the briefing JSON and its pictures.
+
+import { fitScale, normalise } from "./model.js";
+import { renderPages } from "./render.js";
+
+const FIT_EVENT = "resize";
+const KEYS = { ArrowRight: 1, ArrowDown: 1, Enter: 1, ArrowLeft: -1, ArrowUp: -1, PageDown: 1, PageUp: -1 };
+
+export function briefingId(search) {
+  const id = new URLSearchParams(search).get("id") || "";
+  return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : "";
+}
+
+export function currentIndex(index, step, total) {
+  if (total <= 0) return 0;
+  return Math.min(total - 1, Math.max(0, index + step));
+}
+
+export function fit(stage, viewport) {
+  const scale = fitScale(viewport.width, viewport.height);
+  stage.style.setProperty("--scale", String(scale));
+  return scale;
+}
+
+export function showPage(sections, index) {
+  sections.forEach((section, i) => {
+    section.hidden = i !== index;
+    section.setAttribute("aria-current", i === index ? "page" : "false");
+  });
+  return index;
+}
+
+export function keyStep(key) {
+  if (key in KEYS) return KEYS[key];
+  if (key === "Home") return "start";
+  if (key === "End") return "end";
+  return 0;
+}
+
+export function startBriefing({ doc = document, win = window, source }) {
+  const stage = doc.getElementById("stage");
+  const briefing = normalise(source);
+  const sections = renderPages(stage, briefing, win.location.href);
+  let index = 0;
+  const go = (next) => {
+    index = showPage(sections, next);
+    doc.getElementById("counter").textContent = sections.length ? `${index + 1} / ${sections.length}` : "";
+  };
+  go(0);
+  const resize = () => fit(stage, { width: win.innerWidth, height: win.innerHeight });
+  resize();
+  win.addEventListener(FIT_EVENT, resize);
+  doc.addEventListener("keydown", (event) => {
+    const step = keyStep(event.key);
+    if (step === "start") go(0);
+    else if (step === "end") go(sections.length - 1);
+    else if (step) go(currentIndex(index, step, sections.length));
+    else if (event.key === "Escape" || event.key === "Backspace") go(currentIndex(index, -1, sections.length));
+    else return;
+    event.preventDefault();
+  });
+  return { go, count: sections.length };
+}
+
+export const FIXTURE_URL = "/ui/briefing/fixtures/demo.json";
+
+export async function loadSource(win = window) {
+  const id = briefingId(win.location.search);
+  const url = id ? `/v1/me/briefings/${id}` : FIXTURE_URL;
+  const res = await win.fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error(`briefing ${res.status}`);
+  return res.json();
+}
+
+export async function boot(win = window, doc = document) {
+  try {
+    const source = await loadSource(win);
+    startBriefing({ doc, win, source });
+  } catch {
+    doc.getElementById("counter").textContent = "This briefing could not be loaded.";
+  }
+}
+
+if (typeof document !== "undefined" && document.getElementById("stage")) boot();

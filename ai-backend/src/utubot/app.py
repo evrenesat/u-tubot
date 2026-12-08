@@ -899,6 +899,14 @@ def create_app(
     async def phone_redirect():
         return RedirectResponse("/phone/", status_code=307)
 
+    @app.get("/briefing/")
+    async def briefing_page():
+        """The briefing template (static; the briefing JSON it loads needs the session)."""
+        return HTMLResponse(
+            (UI_DIR / "briefing" / "index.html").read_text(),
+            headers={"Cache-Control": "no-cache"},
+        )
+
     @app.get("/manifest.webmanifest")
     async def web_manifest():
         """The PWA manifest: installable, and the Android Share button's target (`/shared`)."""
