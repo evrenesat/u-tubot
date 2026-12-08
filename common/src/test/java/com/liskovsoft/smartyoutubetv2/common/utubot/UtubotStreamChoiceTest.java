@@ -208,4 +208,52 @@ public class UtubotStreamChoiceTest {
         assertEquals(Arrays.asList(1, 1, 1, 1, 1080), score);
         assertEquals(Arrays.asList(0, 1, 1, 1, 1080), UtubotStreamChoice.playableScore(uncached("Show.1080p.x264", 1080, 2), TV, EPISODE_S));
     }
+
+    @Test
+    public void owner_4kTvOn2GHzWifi_prefers1080() {
+        Stream uhd = s("[RD+] Movie.2160p.WEB.x265-GRP", 2160, 20);
+        Stream fhd = s("[RD+] Movie.1080p.BluRay.x264-NTb", 1080, 5);
+        UtubotFilmFormat.Device tv = fourKDevice(30_000_000L);
+        Limits limits = UtubotStreamChoice.limitsFor(tv);
+
+        assertEquals(30_000_000L, limits.bitsPerS);
+        assertEquals(Arrays.asList(fhd, uhd), UtubotStreamChoice.ranked(Arrays.asList(uhd, fhd), limits, EPISODE_S));
+    }
+
+    @Test
+    public void aMeasuredLinkBelowTheWifiShareIsTheOneUsed() {
+        assertEquals(12_000_000L, UtubotLinkEstimate.effective(12_000_000L, 144, 200_000_000L));
+        assertEquals(100_800_000L, UtubotLinkEstimate.effective(0, 144, 200_000_000L));
+        assertEquals(100_800_000L, UtubotLinkEstimate.effective(150_000_000L, 144, 200_000_000L));
+        assertEquals(200_000_000L, UtubotLinkEstimate.effective(0, 0, 200_000_000L));
+    }
+
+    private static UtubotFilmFormat.Device fourKDevice(long linkBitsPerS) {
+        return new UtubotFilmFormat.Device() {
+            @Override
+            public boolean decodes(Codec codec) {
+                return true;
+            }
+
+            @Override
+            public int maxHeight() {
+                return 2160;
+            }
+
+            @Override
+            public boolean decodesDolbyVision() {
+                return false;
+            }
+
+            @Override
+            public boolean displaysHdr10() {
+                return true;
+            }
+
+            @Override
+            public long linkBitsPerS() {
+                return linkBitsPerS;
+            }
+        };
+    }
 }

@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 public final class UtubotStreamChoice {
     /** A stream's bitrate may use this share of the measured speed; above it the stream stalls */
     public static final double SPEED_SHARE = 0.8;
-    /** Bits per second the link is assumed to carry before any measurement (a 1 Gbit link, 200 Mbit/s) */
+    /** Bits per second the link is assumed to carry before any measurement or Wi-Fi reading (a 1 Gbit link, 200 Mbit/s) */
     public static final long ASSUMED_BITS_PER_S = 200_000_000L;
     /** A playing stream counts as started after this long without an error (the {@code [films] sticky_after_s} default) */
     public static final int STICKY_AFTER_S = 60;
@@ -61,7 +61,10 @@ public final class UtubotStreamChoice {
         return series ? EPISODE_SECONDS_DEFAULT : FILM_SECONDS_DEFAULT;
     }
 
-    /** What this TV plays: the display's height, the assumed bitrate and the codecs its decoders take */
+    /**
+     * What this TV plays: the display's height, the link it carries ({@link UtubotFilmFormat.Device#linkBitsPerS}, else
+     * {@link #ASSUMED_BITS_PER_S}) and the codecs its decoders take
+     */
     public static Limits limitsFor(UtubotFilmFormat.Device device) {
         List<Codec> decoded = new ArrayList<>();
 
@@ -71,7 +74,9 @@ public final class UtubotStreamChoice {
             }
         }
 
-        return new Limits(device.maxHeight(), ASSUMED_BITS_PER_S, decoded.toArray(new Codec[0]));
+        long link = device.linkBitsPerS() > 0 ? device.linkBitsPerS() : ASSUMED_BITS_PER_S;
+
+        return new Limits(device.maxHeight(), link, decoded.toArray(new Codec[0]));
     }
 
     /** The picture's height up to which the TV plays, and the bitrate it can carry, for one stream */

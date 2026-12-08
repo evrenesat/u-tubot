@@ -29,6 +29,7 @@ import android.net.Uri;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.AudioTrackRoles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmAudioChoice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLinkMeter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCache;
 import java.io.File;
@@ -215,6 +216,7 @@ public class ExoPlayerController implements Player.EventListener {
             if (mediaLoadData.dataType == C.DATA_TYPE_MEDIA) {
                 FormatAttempts.onLoad(loadEventInfo.bytesLoaded, loadEventInfo.loadDurationMs, isVideoLoad(mediaLoadData),
                         mediaLoadData.trackType == C.TRACK_TYPE_AUDIO, mediaLoadData.mediaEndTimeMs);
+                UtubotLinkMeter.onLoad(mContext, loadEventInfo.bytesLoaded, loadEventInfo.loadDurationMs);
             }
 
             if (isTimedLoad(mediaLoadData)) {

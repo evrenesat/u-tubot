@@ -46,6 +46,11 @@ public final class UtubotFilmFormat {
         boolean decodesDolbyVision();
 
         boolean displaysHdr10();
+
+        /** The link's speed in bits per second the stream choice may use (see {@link UtubotLinkEstimate#effective}); 0 when not known */
+        default long linkBitsPerS() {
+            return 0;
+        }
     }
 
     private static final String B = "(?<![a-z0-9])";
