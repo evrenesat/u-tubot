@@ -33,6 +33,7 @@ from .assess import Assessor
 from .auth import CONFIG_TOKEN_ID, Auth, Forbidden, PairError, Principal, Unauthorized
 from .autocuts import AutoCuts
 from .batch import BatchQueue
+from .briefing import BriefingStore, install_briefing_routes
 from .captions import events
 from .captions.asr import ASRBackend, make_asr
 from .captions.jobs import JobQueue
@@ -281,6 +282,7 @@ class Services:
     ledger: LedgerService
     user_providers: UserProviders
     device_reports: Any = None
+    briefings: Any = None
     device_settings: Any = None
     server_settings: Any = None
     screens: Any = None
@@ -403,6 +405,7 @@ def build_services(
         user_providers=user_providers,
         secrets=secret_store,
         device_reports=DeviceReports(cfg.reports, db),
+        briefings=BriefingStore(cfg.briefing, db),
         screens=ScreenStore(cfg, db),
         stremio_transport=stremio_transport,
         stremio_resolver=stremio_resolver,
@@ -2209,6 +2212,7 @@ def create_app(
     install_report_routes(app, deps)
     install_screen_routes(app, deps)
     install_research_routes(app, deps)
+    install_briefing_routes(app, deps)
     install_watchalong_routes(app, deps)
     install_film_routes(app, deps)
     install_stremio_routes(app, deps)

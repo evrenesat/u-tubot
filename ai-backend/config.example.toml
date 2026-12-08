@@ -270,6 +270,9 @@ max_tokens = 2000
 
 # Films: the transcript of a film cut is its subtitles, found by IMDb id on a Stremio subtitles
 # add-on. Only the IMDb id, season/episode and the stream's file name and size are sent.
+# [briefing]                      # TV briefings (G1): kept per user
+# keep_days = 30
+
 # [reports]                       # crash reports and player logs the TVs upload
 # keep_days = 30
 # max_bytes_per_user = 52428800    # the oldest are dropped past this
