@@ -41,6 +41,7 @@ from .research_speech import SpeechFailed, read_key, synthesize
 from .screens import (
     AWAY,
     ONSET_KEY,
+    SCREENS,
     FrameCache,
     FrameUnavailable,
     ScreenFrames,
@@ -1388,7 +1389,7 @@ class ResearchService:
     def _fresh_screen(self, state: dict[str, Any] | None, age_s: float | None) -> dict[str, Any]:
         """The TV's screen when it is usable for a question: reported within `screen_max_age_s` and the app in front.
         Anything else (no report, an old report, `away`) is no screen at all."""
-        if not state or state.get("screen") == AWAY:
+        if not state or state.get("screen") not in SCREENS or state.get("screen") == AWAY:
             return {}
         if age_s is None or float(age_s) > self.cfg.research.screen_max_age_s:
             return {}

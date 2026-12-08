@@ -39,6 +39,25 @@ async def test_a_ten_minute_old_screen_gives_no_screen_lines(env, world):  # noq
     assert "Screen:" not in writer_messages(world)[1]["content"]
 
 
+async def test_a_state_with_no_screen_kind_gives_no_screen_lines(env, world):  # noqa: F811
+    await with_tv(env, {"title": "A video", "position_s": 10})
+    view = await finished(env, (await ask(env, "what am I watching?"))["id"])
+    assert "answering from the question alone" in view["steps"][0]["text"]
+    assert "Screen:" not in writer_messages(world)[1]["content"]
+
+
+async def test_an_old_screen_at_the_onset_gives_no_screen_lines(env, world):  # noqa: F811
+    await with_tv(env, PLAYER)
+    env.svc.db.execute("UPDATE screen_state SET received_at=received_at-601")
+    env.svc.db.execute(
+        "UPDATE screen_history SET received_at=received_at-601, changed_at=changed_at-601"
+    )
+    accepted = await ask(env, "what am I watching?", onset_ago_ms=0)
+    view = await finished(env, accepted["id"])
+    assert "answering from the question alone" in view["steps"][0]["text"]
+    assert "Screen:" not in writer_messages(world)[1]["content"]
+
+
 async def test_a_fresh_screen_still_gives_screen_lines(env, world):  # noqa: F811
     await with_tv(env, PLAYER)
     env.svc.db.execute("UPDATE screen_state SET received_at=received_at-599")
