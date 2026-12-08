@@ -57,6 +57,8 @@ test("keys move one page, jump to the ends and never leave the range", () => {
   assert.equal(keyStep("Enter"), 1);
   assert.equal(keyStep("ArrowLeft"), -1);
   assert.equal(keyStep("Escape"), 0);
+  assert.equal(keyStep("constructor"), 0);
+  assert.equal(keyStep("toString"), 0);
   assert.equal(keyStep("Home"), "start");
   assert.equal(keyStep("End"), "end");
   assert.equal(currentIndex(0, -1, 5), 0);

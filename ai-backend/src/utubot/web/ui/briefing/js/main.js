@@ -6,7 +6,7 @@ import { fitScale, normalise } from "./model.js";
 import { renderPages } from "./render.js";
 
 const FIT_EVENT = "resize";
-const KEYS = { ArrowRight: 1, ArrowDown: 1, Enter: 1, ArrowLeft: -1, ArrowUp: -1, PageDown: 1, PageUp: -1 };
+const KEYS = Object.freeze({ ArrowRight: 1, ArrowDown: 1, Enter: 1, ArrowLeft: -1, ArrowUp: -1, PageDown: 1, PageUp: -1 });
 
 export function briefingId(search) {
   const id = new URLSearchParams(search).get("id") || "";
@@ -33,7 +33,7 @@ export function showPage(sections, index) {
 }
 
 export function keyStep(key) {
-  if (key in KEYS) return KEYS[key];
+  if (Object.hasOwn(KEYS, key)) return KEYS[key];
   if (key === "Home") return "start";
   if (key === "End") return "end";
   return 0;

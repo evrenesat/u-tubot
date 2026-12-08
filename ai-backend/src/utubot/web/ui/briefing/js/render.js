@@ -174,7 +174,6 @@ export function renderPages(stage, briefing, base) {
   const total = briefing.pages.length;
   const sections = briefing.pages.map((page, index) => {
     const section = pageOf(page, index, total);
-    section.appendChild(el("p", "folio", `${index + 1} / ${total}`));
     section.appendChild(BUILD[page.type](page, base));
     stage.appendChild(section);
     return section;

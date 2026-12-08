@@ -46,15 +46,6 @@ ol, ul { list-style: none; }
   padding: var(--safe-y) var(--safe-x);
   overflow: hidden;
 }
-.folio {
-  position: absolute;
-  left: var(--safe-x);
-  bottom: 36px;
-  font: 600 20px/1 var(--sans);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
 
 .kicker, .typo-label, .when, .kind, .credit, .figure-label, .source-note, .clip-note, .quote-credit {
   font-family: var(--sans);
