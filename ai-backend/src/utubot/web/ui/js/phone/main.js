@@ -882,6 +882,7 @@ function chipTap(text) {
 function renderChips() {
   if (!chipRow) return;
   const list = suggestions(app.tv && app.tv.state);
+  if (input) input.placeholder = askPlaceholder(app.tv && app.tv.state);
   mount(chipRow, list.map((text) => h("button", { class: "chip-btn", type: "button", onclick: () => chipTap(text) }, text)));
 }
 
