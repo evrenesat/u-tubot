@@ -522,6 +522,12 @@ class ReportsConfig(BaseModel):
     max_report_bytes: int = Field(2 * 1024 * 1024, ge=1024)
 
 
+class BriefingConfig(BaseModel):
+    """Briefings for the TV (`/v1/me/briefings`), kept per user for `keep_days`."""
+
+    keep_days: int = Field(30, ge=1)
+
+
 SCREEN_HISTORY_KEEP_S = 2 * 60 * 60
 SCREEN_HISTORY_KEEP_BYTES = 8 * 1024 * 1024
 SCREEN_STALE_S = 150.0
@@ -1874,6 +1880,7 @@ class Config(BaseModel):
     cuts: CutsConfig = Field(default_factory=CutsConfig)
     films: FilmsConfig = Field(default_factory=FilmsConfig)
     reports: ReportsConfig = Field(default_factory=ReportsConfig)
+    briefing: BriefingConfig = Field(default_factory=BriefingConfig)
     screens: ScreensConfig = Field(default_factory=ScreensConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
     researchmode: ResearchModeConfig = Field(default_factory=ResearchModeConfig)

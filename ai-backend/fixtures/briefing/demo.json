@@ -1,0 +1,178 @@
+{
+  "id": "demo-briefing-01",
+  "title": "The lighthouse keepers of the North Sea",
+  "subject": "Lighthouse keepers (synthetic demo subject)",
+  "language": "en",
+  "mode": "accurate",
+  "created_at": 1800000000,
+  "private": false,
+  "assets": [
+    "cover-1",
+    "image-1",
+    "gallery-1",
+    "gallery-2",
+    "gallery-3"
+  ],
+  "sources": [
+    {
+      "title": "Synthetic source one",
+      "url": "https://example.com/lighthouses",
+      "site": "example.com"
+    },
+    {
+      "title": "Synthetic source two",
+      "url": "https://example.org/keepers",
+      "site": "example.org"
+    }
+  ],
+  "pages": [
+    {
+      "type": "cover",
+      "animation": "ken-burns",
+      "title": "The lighthouse keepers",
+      "subtitle": "A short demo briefing",
+      "slots": [
+        {
+          "query": "lighthouse at dusk",
+          "asset_id": "cover-1",
+          "origin": "web",
+          "credit": "Generated placeholder, u·tubot fixture (CC0)",
+          "alt": "A lighthouse at dusk"
+        }
+      ],
+      "voice_text": "The lighthouse keepers of the North Sea."
+    },
+    {
+      "type": "text",
+      "animation": "fade",
+      "title": "Why they mattered",
+      "body": "For more than a century the keepers lit the coast every night. Their logs record weather, shipping and small emergencies, and they were the only people on many rocks for weeks at a time."
+    },
+    {
+      "type": "quote",
+      "animation": "fade",
+      "quote": "The light is kept burning, whatever the sea does.",
+      "attribution": "Synthetic keeper, invented for this demo"
+    },
+    {
+      "type": "image",
+      "animation": "parallax",
+      "caption": "A tower on the shore",
+      "slots": [
+        {
+          "query": "lighthouse tower",
+          "asset_id": "image-1",
+          "origin": "web",
+          "credit": "Generated placeholder, u·tubot fixture (CC0)",
+          "alt": "A lighthouse tower on the shore"
+        }
+      ]
+    },
+    {
+      "type": "gallery",
+      "animation": "ken-burns",
+      "title": "Three views",
+      "slots": [
+        {
+          "query": "lighthouse view one",
+          "asset_id": "gallery-1",
+          "origin": "web",
+          "credit": "Generated placeholder, u·tubot fixture (CC0)",
+          "alt": "First placeholder view"
+        },
+        {
+          "query": "lighthouse view two",
+          "asset_id": "gallery-2",
+          "origin": "web",
+          "credit": "Generated placeholder, u·tubot fixture (CC0)",
+          "alt": "Second placeholder view"
+        },
+        {
+          "query": "lighthouse view three",
+          "asset_id": "gallery-3",
+          "origin": "web",
+          "credit": "Generated placeholder, u·tubot fixture (CC0)",
+          "alt": "Third placeholder view"
+        }
+      ]
+    },
+    {
+      "type": "numbers",
+      "animation": "count-up",
+      "title": "By the numbers",
+      "items": [
+        {
+          "value": "12",
+          "label": "keepers on a station in the 1900s"
+        },
+        {
+          "value": "3",
+          "label": "shifts a day"
+        },
+        {
+          "value": "1",
+          "label": "lamp lit every night"
+        }
+      ]
+    },
+    {
+      "type": "timeline",
+      "animation": "timeline-reveal",
+      "title": "Key years",
+      "items": [
+        {
+          "when": "1800s",
+          "text": "Stations are built on the most exposed rocks."
+        },
+        {
+          "when": "1960s",
+          "text": "Automation starts to replace the keepers."
+        },
+        {
+          "when": "1990s",
+          "text": "The last manned stations close."
+        }
+      ]
+    },
+    {
+      "type": "video",
+      "animation": "fade",
+      "title": "A short film about the work",
+      "caption": "Sample clip",
+      "youtube_id": "SYNTHETIC01",
+      "start_s": 0,
+      "slots": [
+        {
+          "query": "keeper's film",
+          "asset_id": null,
+          "origin": "youtube",
+          "credit": "Clip: YouTube, credit line placeholder",
+          "alt": "Clip thumbnail"
+        }
+      ]
+    },
+    {
+      "type": "related",
+      "animation": "none",
+      "title": "Related",
+      "items": [
+        {
+          "kind": "video",
+          "title": "Sample related video",
+          "youtube_id": "SYNTHETIC02",
+          "note": "Synthetic id"
+        },
+        {
+          "kind": "film",
+          "title": "A sea-going film",
+          "note": "Film, no id yet"
+        }
+      ]
+    },
+    {
+      "type": "sources",
+      "animation": "none",
+      "title": "Sources"
+    }
+  ]
+}
