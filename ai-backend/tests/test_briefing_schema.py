@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import OTHER_TOKEN
-from utubot.briefing import BriefingStore, check, problems
+from utubot.briefing import Briefing, BriefingStore, check, problems
 from utubot.cli import main
 from utubot.config import BriefingConfig
 from utubot.db import Database
@@ -357,3 +357,8 @@ def test_stored_document_is_the_checked_one(env):
     raw = copy.deepcopy(doc_with(five_pages(), id="stored-briefing"))
     saved = store.save("owner", raw)
     assert store.get("owner", "stored-briefing") == saved
+
+
+def test_the_published_json_schema_is_the_code():
+    schema = Path(__file__).resolve().parents[2] / "ai" / "briefing.schema.json"
+    assert json.loads(schema.read_text(encoding="utf-8")) == Briefing.model_json_schema()

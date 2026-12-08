@@ -27,8 +27,6 @@ from .db import Database
 from .devicereports import SECONDS_PER_DAY
 
 MODES = {"quick": 5, "accurate": 10, "deep": 20}
-ANIMATIONS = ("ken-burns", "parallax", "count-up", "timeline-reveal", "fade", "none")
-ORIGINS = ("web", "commons", "poster", "generated", "youtube")
 MAX_ASSETS = 60
 MAX_SOURCES = 40
 MAX_PAGES = max(MODES.values())
