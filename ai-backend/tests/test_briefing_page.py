@@ -46,7 +46,16 @@ def test_fixture_has_every_page_type_and_only_local_pictures():
     demo = json.loads((BRIEFING / "fixtures" / "demo.json").read_text())
     types = {page["type"] for page in demo["pages"]}
     assert types == {
-        "cover", "text", "quote", "image", "gallery", "numbers", "timeline", "video", "related", "sources",
+        "cover",
+        "text",
+        "quote",
+        "image",
+        "gallery",
+        "numbers",
+        "timeline",
+        "video",
+        "related",
+        "sources",
     }
     urls = re.findall(r'"url":\s*"([^"]+)"', json.dumps(demo))
     assert urls and all(url.startswith("/ui/briefing/fixtures/img/") for url in urls)
