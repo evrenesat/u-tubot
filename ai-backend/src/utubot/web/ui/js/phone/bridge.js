@@ -197,7 +197,7 @@ export function install(handlers) {
       if (live && live.stopPlayback) live.stopPlayback();
     },
     setSpokenDetail(level) {
-      api.spokenDetail = spokenDetailOf(level);
+      api.spokenDetail = spokenDetailOf(level, api.spokenDetail);
       if (live && live.spokenDetail) live.spokenDetail(api.spokenDetail);
     },
     spokenDetail: DEFAULT_SPOKEN_DETAIL,
@@ -207,6 +207,7 @@ export function install(handlers) {
       live = handlers;
       if (api.pendingVoice) live.voice(api.pendingVoice);
       if (api.pendingDuck !== null && live.duck) live.duck(api.pendingDuck);
+      if (live.spokenDetail) live.spokenDetail(api.spokenDetail);
       for (const args of waiting.splice(0)) live.ask(...args);
     },
   };

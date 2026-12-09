@@ -1,3 +1,11 @@
+## 2026-12-09 (UTB-1121: no raw writer JSON in phone research answers; spoken answer off is off)
+
+- Cause: the writer's reply was shown and spoken as raw JSON when it was cut or malformed, and the spoken answer still synthesised when the setting was off.
+- Now: `research_reply.py` reads the reply tolerantly and falls back to the screen text, never the JSON. A cut reply gets one shorter re-ask with a doubled limit. Off makes no speech job; the phone page offers a manual "Listen to the answer" button.
+- Shell: `phoneUrl` carries `spoken=<level>` so the page starts with it; the page reloads when the level changes.
+- Tests: `tests/test_research_reply.py` (26), `tests/js/phone.test.mjs` (23), `ShellTest` and `ThemeModeTest` pass under JDK 25.
+- Pre-existing: `test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` fails on origin/main (`transcribe_*` fields have no schema entry); not changed here.
+
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
 - Cause: the answer's language was only asked for in the writer's prompt ("in the language of the question"). An English question on a Turkish video with an English screen got a half-Turkish answer, and the spoken answer used the one English voice, so Turkish was read as gibberish.

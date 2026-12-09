@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, Response
 
 from .config import UserConfig
 from .intentgate import held_by_gate
-from .research import ResearchRefused, is_web_url
+from .research import DEFAULT_SPOKEN_DETAIL, SPOKEN_DETAILS, ResearchRefused, is_web_url
 from .screens import onset_ago_ms, onset_source
 
 NO_IMAGE = "that picture is not available"
@@ -61,6 +61,9 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
         parent = _id_field(body, "parent_id")
         session = _id_field(body, "session_id")
         snapshot_of = _id_field(body, "snapshot_of")
+        spoken = body.get("spoken_detail")
+        if spoken is not None and spoken not in SPOKEN_DETAILS:
+            raise HTTPException(400, "spoken_detail must be off, short, medium or full")
         asked = body.get("question_language")
         if asked is not None and not isinstance(asked, str):
             raise HTTPException(400, "question_language must be a language code")
@@ -80,6 +83,7 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
                 onset_source=onset_source(body.get("onset_source")),
                 snapshot_of=snapshot_of,
                 asked_language=asked,
+                spoken_detail=spoken or DEFAULT_SPOKEN_DETAIL,
             )
         except ResearchRefused as exc:
             raise HTTPException(exc.status, exc.message) from None

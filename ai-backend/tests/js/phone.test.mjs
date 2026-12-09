@@ -225,20 +225,21 @@ test("the spoken-answer level is off, short, medium or full, medium by default, 
   assert.equal(spokenDetailOf("full"), "full");
   assert.equal(spokenDetailOf("loud"), "medium");
   assert.equal(spokenDetailOf(undefined), "medium");
+  assert.equal(spokenDetailOf("loud", "off"), "off");
   assert.equal(speaksAnswers("off"), false);
   assert.equal(speaksAnswers("short"), true);
   assert.deepEqual(askBody("who?", "auto", "short", { device: "d1" }), { question: "who?", mode: "auto", spoken_detail: "short", device: "d1" });
   assert.equal(askBody("who?", "auto", "nonsense").spoken_detail, "medium");
 });
 
-test("the shell's spoken-answer level reaches the page and an unknown value falls back to medium", () => {
+test("the shell's spoken-answer level reaches the page and an unknown value keeps the last known level", () => {
   const seen = [];
   const api = install({ ask: () => {}, spokenDetail: (level) => seen.push(level) });
   api.ready();
   globalThis.window.utubotPhone.setSpokenDetail("off");
   globalThis.window.utubotPhone.setSpokenDetail("bogus");
-  assert.deepEqual(seen, ["off", "medium"]);
-  assert.equal(api.spokenDetail, "medium");
+  assert.deepEqual(seen, ["medium", "off", "off"]);
+  assert.equal(api.spokenDetail, "off");
 });
 
 test("the answer title is the document title, else the question, never the screen", () => {
@@ -306,4 +307,32 @@ test("the default answer mode is remembered per device and falls back to accurat
   const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("full"); } };
   assert.equal(createAnswerModeStore(broken).load(), "accurate");
   assert.doesNotThrow(() => createAnswerModeStore(broken).save("quick"));
+});
+
+test("a page started with the level off keeps it off whether or not the shell message comes", async () => {
+  const { startSpokenDetail, rememberSpokenDetail, spokenFromSearch, speaksAnswers, SPOKEN_DETAIL_KEY } = await import("../../src/utubot/web/ui/js/phone/logic.js");
+  const store = new Map();
+  const storage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) };
+  assert.equal(spokenFromSearch("?theme=dark&spoken=off"), "off");
+  assert.equal(spokenFromSearch("?spoken=loud"), null);
+  assert.equal(startSpokenDetail("?spoken=off", storage), "off");
+  assert.equal(speaksAnswers(startSpokenDetail("?spoken=off", storage)), false);
+  rememberSpokenDetail(storage, "off");
+  assert.equal(store.get(SPOKEN_DETAIL_KEY), "off");
+  assert.equal(startSpokenDetail("", storage), "off", "no address: the last known level, not medium");
+  assert.equal(startSpokenDetail("?spoken=garbage", storage), "off");
+  assert.equal(startSpokenDetail("", null), "medium", "nothing known: the default");
+  rememberSpokenDetail(storage, "bogus");
+  assert.equal(store.get(SPOKEN_DETAIL_KEY), "off", "an unknown level is not saved");
+});
+
+test("a setSpokenDetail call before the page installs its bridge is not lost and an unknown one keeps the level", () => {
+  const seen = [];
+  const handlers = { ask: () => {}, spokenDetail: (level) => seen.push(level) };
+  const api = install(handlers);
+  globalThis.window.utubotPhone.setSpokenDetail("off");
+  api.ready();
+  globalThis.window.utubotPhone.setSpokenDetail("garbled");
+  assert.deepEqual(seen, ["off", "off"]);
+  assert.equal(api.spokenDetail, "off");
 });

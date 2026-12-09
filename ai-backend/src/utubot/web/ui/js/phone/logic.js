@@ -77,9 +77,45 @@ export function createAnswerModeStore(storage) {
   };
 }
 
-// The level the shell or the stored setting names; anything else is the default.
-export function spokenDetailOf(value) {
-  return SPOKEN_DETAILS.includes(value) ? value : DEFAULT_SPOKEN_DETAIL;
+export const SPOKEN_DETAIL_KEY = "utubot_spoken_detail";
+
+// The level the shell or the stored setting names. An unknown value keeps `last` (the level the page knew before, or the
+// default when it never knew one): a shell message that is garbled or arrives late never turns speech on.
+export function spokenDetailOf(value, last = DEFAULT_SPOKEN_DETAIL) {
+  if (SPOKEN_DETAILS.includes(value)) return value;
+  return SPOKEN_DETAILS.includes(last) ? last : DEFAULT_SPOKEN_DETAIL;
+}
+
+// `?spoken=off|short|medium|full` of the page address; anything else is not a level.
+export function spokenFromSearch(search) {
+  try {
+    const value = new URLSearchParams(search || "").get("spoken");
+    return SPOKEN_DETAILS.includes(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+// The level the page starts with: the address (the shell passes it on every load), else the level it saved last time.
+export function startSpokenDetail(search, storage) {
+  const fromAddress = spokenFromSearch(search);
+  if (fromAddress) return fromAddress;
+  let saved = null;
+  try {
+    saved = storage && storage.getItem(SPOKEN_DETAIL_KEY);
+  } catch {
+    saved = null;
+  }
+  return spokenDetailOf(saved);
+}
+
+// Keeps the last known level in the page's storage; a storage that refuses keeps it for this page only.
+export function rememberSpokenDetail(storage, level) {
+  try {
+    if (storage && SPOKEN_DETAILS.includes(level)) storage.setItem(SPOKEN_DETAIL_KEY, level);
+  } catch {
+    /* the level lasts until reload */
+  }
 }
 
 export function speaksAnswers(level) {

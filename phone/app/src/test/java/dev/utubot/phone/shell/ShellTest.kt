@@ -76,8 +76,21 @@ class WebLoginTest {
 
     @Test
     fun phoneUrlIsUnderTheServer() {
-        assertEquals("https://u.example.com/phone/?theme=auto", phoneUrl(UtubotApi.parseBaseUrl("u.example.com")!!).toString())
-        assertEquals("http://10.0.0.5:8080/phone/?theme=auto", phoneUrl(UtubotApi.parseBaseUrl("http://10.0.0.5:8080")!!).toString())
+        assertEquals("https://u.example.com/phone/?theme=auto&spoken=medium", phoneUrl(UtubotApi.parseBaseUrl("u.example.com")!!).toString())
+        assertEquals("http://10.0.0.5:8080/phone/?theme=auto&spoken=medium", phoneUrl(UtubotApi.parseBaseUrl("http://10.0.0.5:8080")!!).toString())
+    }
+
+    @Test
+    fun phoneUrlCarriesTheSpokenLevelSoThePageStartsWithIt() {
+        val server = UtubotApi.parseBaseUrl("u.example.com")!!
+        assertEquals(
+            "https://u.example.com/phone/?theme=dark&spoken=off",
+            phoneUrl(server, dev.utubot.phone.ui.ThemeMode.Night, dev.utubot.phone.voice.SpokenDetail.Off).toString(),
+        )
+        assertEquals(
+            "https://u.example.com/phone/?theme=auto&spoken=full",
+            phoneUrl(server, spoken = dev.utubot.phone.voice.SpokenDetail.Full).toString(),
+        )
     }
 }
 

@@ -424,6 +424,7 @@ RESEARCH_COLUMNS = {
     "speech_reason": "TEXT",
     "lang_source": "TEXT",
     "scene": "TEXT",
+    "spoken_detail": "TEXT NOT NULL DEFAULT 'medium'",
 }
 CUT_REQUEST_COLUMNS = {
     "mode": "TEXT NOT NULL DEFAULT 'quick'",

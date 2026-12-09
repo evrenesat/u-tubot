@@ -21,9 +21,15 @@ private const val LINE_SEPARATOR = " "
 private const val PARAGRAPH_SEPARATOR = " "
 
 const val THEME_QUERY = "theme"
+const val SPOKEN_QUERY = "spoken"
 
-fun phoneUrl(server: HttpUrl, theme: ThemeMode = ThemeMode.Auto): HttpUrl =
-    server.newBuilder().addPathSegments(PHONE_PATH).addQueryParameter(THEME_QUERY, theme.param).build()
+/** The page address: the theme and the spoken-answer level, so the page starts with the level before any message. */
+fun phoneUrl(server: HttpUrl, theme: ThemeMode = ThemeMode.Auto, spoken: SpokenDetail = SpokenDetail.DEFAULT): HttpUrl =
+    server.newBuilder()
+        .addPathSegments(PHONE_PATH)
+        .addQueryParameter(THEME_QUERY, theme.param)
+        .addQueryParameter(SPOKEN_QUERY, spoken.param)
+        .build()
 
 /** Same scheme, host and port: the only pages that may see the native bridge or stay inside the shell. */
 fun sameOrigin(url: String?, server: HttpUrl): Boolean {
