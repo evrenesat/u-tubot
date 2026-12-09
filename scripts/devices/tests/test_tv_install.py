@@ -116,21 +116,25 @@ def _phone_env(tmp_path: Path, have_code: str = "") -> dict:
     bin_dir.mkdir()
     adb = bin_dir / "adb"
     adb.write_text(
-        '#!/usr/bin/env bash\n'
+        "#!/usr/bin/env bash\n"
         'echo "$*" >> "$ADB_LOG"\n'
         'case "$*" in\n'
         '  connect*) echo "connected to $2" ;;\n'
         '  *"get-state"*) echo device ;;\n'
         '  *"shell dumpsys package"*) echo "    versionCode=$ADB_HAVE_CODE minSdk=21" ;;\n'
         '  *"install -r"*) echo Success ;;\n'
-        'esac\n'
+        "esac\n"
     )
     adb.chmod(0o755)
     aapt2 = bin_dir / "aapt2"
-    aapt2.write_text(f"#!/usr/bin/env bash\necho \"package: name='x' versionCode='{os.environ.get('NEW_CODE', '3013')}'\"\n")
+    aapt2.write_text(
+        f"#!/usr/bin/env bash\necho \"package: name='x' versionCode='{os.environ.get('NEW_CODE', '3013')}'\"\n"
+    )
     aapt2.chmod(0o755)
     mdns = bin_dir / "uvx"
-    mdns.write_text('#!/usr/bin/env bash\nif [[ "$*" == *_adb-tls-connect* ]]; then echo "192.0.2.7:5555"; fi\n')
+    mdns.write_text(
+        '#!/usr/bin/env bash\nif [[ "$*" == *_adb-tls-connect* ]]; then echo "192.0.2.7:5555"; fi\n'
+    )
     mdns.chmod(0o755)
     apk_dir = tmp_path / "apks"
     apk_dir.mkdir()
@@ -182,3 +186,20 @@ def test_phone_preview_skips_an_equal_or_older_version_code(tmp_path):
     assert done.returncode == 0
     assert "install -r" not in env["log"].read_text()
     assert "nothing to do" in (tmp_path / "phone-log.txt").read_text()
+
+
+def test_phone_install_needs_the_serial_from_the_environment(tmp_path):
+    env = _phone_env(tmp_path)
+    del env["base"]["PHONE_SERIAL"]
+    done = _phone_run(env, "--preview", str(_apk(tmp_path, b"phone preview", PHONE_APK)))
+    assert done.returncode != 0
+    assert "PHONE_SERIAL" in done.stderr
+    assert not env["log"].exists()
+
+
+def test_phone_install_survives_a_missing_sdk(tmp_path):
+    env = _phone_env(tmp_path, have_code="3012")
+    env["base"]["AAPT2"] = ""
+    env["base"]["ANDROID_HOME"] = str(tmp_path / "no-sdk")
+    done = _phone_run(env, "--preview", str(_apk(tmp_path, b"phone preview", PHONE_APK)))
+    assert done.returncode == 0, done.stdout + done.stderr
