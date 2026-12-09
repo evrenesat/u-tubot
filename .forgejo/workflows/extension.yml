@@ -1,0 +1,45 @@
+name: extension
+'on':
+  pull_request:
+    paths:
+      - 'extension/**'
+      - '.forgejo/workflows/extension.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'extension/**'
+      - '.forgejo/workflows/extension.yml'
+
+concurrency:
+  group: extension-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  extension:
+    runs-on: prx-ci-light
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the tools
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+      - name: Build every Firefox variant
+        run: |
+          npm run build:firefox-unlisted
+          npm run build:firefox-listed
+          npm run build:firefox-test
+          npm run build:chromium
+          npm run build:chromium-test
+      - name: Validate the manifests
+        run: |
+          npx web-ext lint --source-dir dist/firefox-unlisted --self-hosted
+          npx web-ext lint --source-dir dist/firefox-listed
+          npx web-ext lint --source-dir dist/firefox-test --self-hosted
