@@ -40,6 +40,22 @@ public class TimedLoadControlTest {
         assertTrue("capped: " + heldMb + " MB", heldMb <= 20 + 1);
     }
 
+    @Test
+    public void aFilmHoldsItsTimeTargetAtItsBitrateAndAnotherVideoKeepsTheDefault() {
+        long cap = 128 * MIB;
+
+        try {
+            FilmBufferPlan.setFilmBitsPerS(53_687_091L);
+            long filmHeldMb = fill(new DefaultLoadControlWrapper(cap));
+            assertTrue("film time target: " + filmHeldMb + " MB", filmHeldMb < 70);
+        } finally {
+            FilmBufferPlan.setFilmBitsPerS(0);
+        }
+
+        long defaultHeldMb = fill(new DefaultLoadControlWrapper(cap));
+        assertTrue("default: " + defaultHeldMb + " MB", defaultHeldMb > 70);
+    }
+
     private static long fill(DefaultLoadControlWrapper control) {
         List<Allocation> held = new ArrayList<>();
         long bufferedUs = 0;

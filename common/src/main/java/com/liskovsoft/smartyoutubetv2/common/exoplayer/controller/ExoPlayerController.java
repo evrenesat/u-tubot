@@ -29,6 +29,7 @@ import android.net.Uri;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.AudioTrackRoles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmAudioChoice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamChoice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLinkMeter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCache;
@@ -62,6 +63,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.listener.Player
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.ExoMediaSourceFactory;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.errors.TrackErrorFixer;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.CensoredWords.Range;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.FilmBufferPlan;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.FrameStepper;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.RangeMuter;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.VolumeBooster;
@@ -620,6 +622,19 @@ public class ExoPlayerController implements Player.EventListener {
         openMediaSource(new MergingMediaSource(dashMediaSource, hlsMediaSource));
     }
 
+    /** A film's average bitrate (its size over its running time, bits per second); 0 for any other video */
+    private static long filmBitsPerS(@Nullable Video video) {
+        UtubotFilmPlay film = video != null && video.isFilm() ? video.film : null;
+
+        if (film == null || film.sizeBytes <= 0) {
+            return 0;
+        }
+
+        long seconds = UtubotStreamChoice.runningSecondsFor(film.releaseDurationMs(), film.isSeries());
+
+        return film.sizeBytes * 8 / seconds;
+    }
+
     private void openMediaSource(MediaSource mediaSource) {
         if (mPlayer == null) { // released (the view is gone, or the engine failed): nothing to open it with
             UtubotPlayerLog.event("player.open.refused", "no player");
@@ -631,6 +646,7 @@ public class ExoPlayerController implements Player.EventListener {
             UtubotPlayerLog.event("player.open", (video != null && video.isFilm() ? "film " : "video ") + mediaSource.getClass().getSimpleName());
         }
 
+        FilmBufferPlan.setFilmBitsPerS(filmBitsPerS(getVideo()));
         mFrameStepper.reset();
         mRangeMuter.reset();
         resetPlayerState(); // fixes occasional video artifacts and problems with quality switching
@@ -831,6 +847,7 @@ public class ExoPlayerController implements Player.EventListener {
 
         mUtubotBaseSource = null;
         mFilmBaseSource = null;
+        FilmBufferPlan.setFilmBitsPerS(0);
         mTrackSelectorManager.release();
         mMediaSourceFactory.release();
         releasePlayer();

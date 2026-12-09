@@ -182,6 +182,8 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
                 .detail("heapMaxMb", runtime.maxMemory() / (1024 * 1024))
                 .detail("linkMeasuredKbps", UtubotLinkMeter.measuredBitsPerS(getContext()) / 1000)
                 .detail("linkWifiMbps", UtubotLinkMeter.wifiLinkMbps(getContext()))
+                .detail("linkWifiBandGhz", UtubotLinkMeter.wifiBand(getContext()))
+                .detail("linkWifiRssi", UtubotLinkMeter.wifiRssi(getContext()))
                 .action("film_stall_kept");
 
         if (!Helpers.equals(getVideo().videoId, mFilmStallVideoId)) {

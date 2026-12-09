@@ -17,8 +17,8 @@ public final class UtubotLinkMeter {
     /** A load shorter than this has no usable speed (the timer's resolution) */
     private static final long MIN_LOAD_MS = 200;
 
-    /** The window is written at most this often; a restart loses at most this much of it */
-    private static final long SAVE_EVERY_MS = 60_000;
+    /** The window is written at most this often; a process death loses at most this much of it */
+    private static final long SAVE_EVERY_MS = 15_000;
 
     private static UtubotLinkEstimate sEstimate;
     private static long sLastSaveMs;
@@ -49,8 +49,33 @@ public final class UtubotLinkMeter {
 
     /** The Wi-Fi link speed in Mbit/s as the radio reports it; 0 when not on a Wi-Fi network or unknown */
     public static long wifiLinkMbps(@Nullable Context context) {
+        WifiInfo info = wifiInfo(context);
+
+        return info == null ? 0 : info.getLinkSpeed();
+    }
+
+    /** The Wi-Fi band in GHz ("2.4" or "5"), or "" when not on Wi-Fi or the frequency is unknown */
+    public static String wifiBand(@Nullable Context context) {
+        WifiInfo info = wifiInfo(context);
+
+        if (info == null || info.getFrequency() <= 0) {
+            return "";
+        }
+
+        return info.getFrequency() < 3000 ? "2.4" : info.getFrequency() < 6000 ? "5" : "6";
+    }
+
+    /** The Wi-Fi signal strength in dBm (RSSI); 0 when not on Wi-Fi or unknown */
+    public static int wifiRssi(@Nullable Context context) {
+        WifiInfo info = wifiInfo(context);
+
+        return info == null ? 0 : info.getRssi();
+    }
+
+    @Nullable
+    private static WifiInfo wifiInfo(@Nullable Context context) {
         if (context == null) {
-            return 0;
+            return null;
         }
 
         try {
@@ -58,19 +83,25 @@ public final class UtubotLinkMeter {
             WifiInfo info = wifi == null ? null : wifi.getConnectionInfo();
 
             if (info == null || info.getNetworkId() == -1 || info.getLinkSpeed() <= 0) {
-                return 0;
+                return null;
             }
 
-            return info.getLinkSpeed();
+            return info;
         } catch (SecurityException | IllegalStateException e) {
-            return 0;
+            return null;
         }
     }
 
     private static UtubotLinkEstimate estimate(@Nullable Context context) {
-        if (sEstimate == null) {
-            sEstimate = UtubotLinkEstimate.decode(context == null ? null : prefs(context).getString(KEY_SAMPLES, null));
+        if (sEstimate != null) {
+            return sEstimate;
         }
+
+        if (context == null) {
+            return UtubotLinkEstimate.decode(null);
+        }
+
+        sEstimate = UtubotLinkEstimate.decode(prefs(context).getString(KEY_SAMPLES, null));
 
         return sEstimate;
     }

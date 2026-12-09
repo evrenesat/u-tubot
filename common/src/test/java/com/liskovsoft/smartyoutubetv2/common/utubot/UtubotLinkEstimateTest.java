@@ -32,6 +32,38 @@ public class UtubotLinkEstimateTest {
     }
 
     @Test
+    public void fiveFastLoadsAndOneSlowOneDoNotPublishTheSlowSpeed() {
+        UtubotLinkEstimate estimate = new UtubotLinkEstimate();
+
+        for (int i = 0; i < 4; i++) {
+            estimate.add(i * 1000L, 40_000_000L);
+        }
+
+        estimate.add(4_000L, 2_000_000L);
+
+        assertEquals(0, estimate.p20(5_000L));
+
+        estimate.add(5_000L, 40_000_000L);
+
+        assertEquals(40_000_000L, estimate.p20(6_000L));
+    }
+
+    @Test
+    public void decodeKeepsTheWindowOldestFirstWhateverTheStoredOrder() {
+        UtubotLinkEstimate decoded = UtubotLinkEstimate.decode("2000,20000000;0,10000000;1000,30000000;0,0");
+
+        assertEquals("0,10000000;1000,30000000;2000,20000000", decoded.encode());
+    }
+
+    @Test
+    public void anOutOfOrderStoredSampleDoesNotLiveOnPastTheWindow() {
+        UtubotLinkEstimate decoded = UtubotLinkEstimate.decode("0,5000000;" + (30 * MIN) + ",50000000;" + (30 * MIN + 1) + ",50000000;"
+                + (30 * MIN + 2) + ",50000000;" + (30 * MIN + 3) + ",50000000;" + (30 * MIN + 4) + ",50000000;" + (30 * MIN + 5) + ",50000000");
+
+        assertEquals(50_000_000L, decoded.p20(30 * MIN + 10_000L));
+    }
+
+    @Test
     public void theTwentiethPercentileIsTakenOfTheWindow() {
         UtubotLinkEstimate estimate = new UtubotLinkEstimate();
         long[] speeds = {10, 20, 30, 40, 50, 60, 70, 80, 90, 100};

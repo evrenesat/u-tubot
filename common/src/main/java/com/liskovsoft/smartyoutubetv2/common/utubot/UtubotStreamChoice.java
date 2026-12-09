@@ -26,8 +26,8 @@ import java.util.regex.Pattern;
  * magic number.
  */
 public final class UtubotStreamChoice {
-    /** A stream's bitrate may use this share of the measured speed; above it the stream stalls */
-    public static final double SPEED_SHARE = 0.8;
+    /** A stream's bitrate may use this share of the link (a stream at 1.5 times its bitrate must fit): above it the stream stalls */
+    public static final double SPEED_SHARE = 1 / 1.5;
     /** Bits per second the link is assumed to carry before any measurement or Wi-Fi reading (a 1 Gbit link, 200 Mbit/s) */
     public static final long ASSUMED_BITS_PER_S = 200_000_000L;
     /** A playing stream counts as started after this long without an error (the {@code [films] sticky_after_s} default) */

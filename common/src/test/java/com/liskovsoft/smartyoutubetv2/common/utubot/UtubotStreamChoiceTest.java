@@ -132,6 +132,18 @@ public class UtubotStreamChoiceTest {
     }
 
     @Test
+    public void aStreamAtOnePointFiveTimesItsBitrateAboveTheLinkIsNotPlayableFirst() {
+        Limits link30 = new Limits(2160, 30_000_000L, Codec.H264, Codec.HEVC);
+        long film = 2 * 60 * 60;
+        Stream at22 = new Stream("[RD+] Film.2160p.HEVC.WEB-DL-A", "https://h/a", 2160, (long) (22_000_000L * film / 8));
+        Stream at15 = new Stream("[RD+] Film.2160p.HEVC.WEB-DL-B", "https://h/b", 2160, (long) (15_000_000L * film / 8));
+
+        assertFalse(UtubotStreamChoice.fitsBitrate(at22, link30, film));
+        assertTrue(UtubotStreamChoice.fitsBitrate(at15, link30, film));
+        assertEquals(Arrays.asList(at15, at22), UtubotStreamChoice.ranked(Arrays.asList(at22, at15), link30, film));
+    }
+
+    @Test
     public void withinAResolutionTheLargerFileWins() {
         Stream big = s("[RD+] Show.S01E22.1080p.WEB.x264-AAA", 1080, 4);
         Stream small = s("[RD+] Show.S01E22.1080p.WEB.x264-BBB", 1080, 2);

@@ -14,7 +14,7 @@ import java.util.List;
  */
 public final class UtubotLinkEstimate {
     public static final long WINDOW_MS = 20 * 60_000L;
-    public static final int MIN_SAMPLES = 5;
+    public static final int MIN_SAMPLES = 6;
     private static final int MAX_SAMPLES = 200;
     /** Of the Wi-Fi link speed, the share a real link carries (802.11 overhead and sharing) */
     public static final double WIFI_SHARE = 0.7;
@@ -87,13 +87,15 @@ public final class UtubotLinkEstimate {
         return builder.toString();
     }
 
-    /** Reads what {@link #encode} wrote; bad pairs are skipped */
+    /** Reads what {@link #encode} wrote; bad pairs are skipped and the rest are kept oldest first */
     public static UtubotLinkEstimate decode(@Nullable String text) {
         UtubotLinkEstimate estimate = new UtubotLinkEstimate();
 
         if (text == null || text.isEmpty()) {
             return estimate;
         }
+
+        List<long[]> pairs = new ArrayList<>();
 
         for (String pair : text.split(";")) {
             String[] parts = pair.split(",");
@@ -103,10 +105,21 @@ public final class UtubotLinkEstimate {
             }
 
             try {
-                estimate.add(Long.parseLong(parts[0]), Long.parseLong(parts[1]));
+                long at = Long.parseLong(parts[0]);
+                long bitsPerS = Long.parseLong(parts[1]);
+
+                if (bitsPerS > 0) {
+                    pairs.add(new long[]{at, bitsPerS});
+                }
             } catch (NumberFormatException e) {
                 // A damaged pair is dropped
             }
+        }
+
+        Collections.sort(pairs, (a, b) -> Long.compare(a[0], b[0]));
+
+        for (long[] pair : pairs) {
+            estimate.add(pair[0], pair[1]);
         }
 
         return estimate;

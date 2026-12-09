@@ -65,8 +65,10 @@ final class TimedLoadControl implements LoadControl {
     @Override
     public boolean shouldContinueLoading(long bufferedDurationUs, float playbackSpeed) {
         long allocated = mLoadControl.getAllocator().getTotalBytesAllocated();
-        boolean isLoading = LoadBudget.allowsLoading(mLoadControl.shouldContinueLoading(bufferedDurationUs, playbackSpeed), allocated, mCapBytes,
-                bufferedDurationUs);
+        long filmBitsPerS = FilmBufferPlan.filmBitsPerS();
+        boolean wanted = filmBitsPerS > 0 ? bufferedDurationUs < FilmBufferPlan.targetMs(filmBitsPerS, mCapBytes) * 1000L
+                : mLoadControl.shouldContinueLoading(bufferedDurationUs, playbackSpeed);
+        boolean isLoading = LoadBudget.allowsLoading(wanted, allocated, mCapBytes, bufferedDurationUs);
         LoadHolds.onDecision(isLoading, bufferedDurationUs, allocated);
         logMemory(bufferedDurationUs, allocated);
 
@@ -75,6 +77,11 @@ final class TimedLoadControl implements LoadControl {
 
     @Override
     public boolean shouldStartPlayback(long bufferedDurationUs, float playbackSpeed, boolean rebuffering) {
+        if (FilmBufferPlan.filmBitsPerS() > 0) {
+            int neededMs = rebuffering ? FilmBufferPlan.AFTER_REBUFFER_MS : FilmBufferPlan.BUFFER_FOR_PLAYBACK_MS;
+            return bufferedDurationUs >= neededMs * 1000L;
+        }
+
         return mLoadControl.shouldStartPlayback(bufferedDurationUs, playbackSpeed, rebuffering);
     }
 
