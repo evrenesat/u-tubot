@@ -3,7 +3,8 @@
 - Cause: the phone page assumed a TV. With no screen reported the idle card said "Waiting for your TV", the placeholder "Ask about the TV", the strip "Waiting for the TV", and the chips "What can I ask?" or the browse questions, so a general question looked like a TV question.
 - Now: `noScreen(state)` (no state, or `away`) gives "Ask anything" copy, the placeholder "Ask anything", the strip title "No TV reporting", and the chips "Explain this topic..." and "Latest on...". A chip ending in "..." fills the box instead of asking. A film or video on screen keeps its chips.
 - Tests: `tests/js/phone-no-tv.test.mjs` pins today's copy (before the change) and the new copy; the phone and all node tests pass (189).
-- Screenshots (412x915, phone page, demo server): `before/after-tv-off`, `before/after-tv-playing` in the PR body.
+- Screenshots (412x915, phone page, demo server) were taken outside the repo and are not committed; they are not in this change's PR body.
+- Self-review fix: the strip title follows `noScreen` (an `away` TV says "No TV reporting", as the idle card does); the chip fill rule is `chipFill` in logic.js, tested for both branches.
 - Assumption: `away` counts as no TV, since the TV reports only while the app is in front.
 
 ## 2026-12-08 (UTB-1115: G0a general questions with no TV)

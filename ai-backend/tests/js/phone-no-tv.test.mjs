@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { askPlaceholder, idleCopy, stripTitle, suggestions, stripContent } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { askPlaceholder, chipFill, idleCopy, stripTitle, suggestions, stripContent } from "../../src/utubot/web/ui/js/phone/logic.js";
 
 test("no TV reporting: the idle card and placeholder ask anything, not about the TV", () => {
   for (const state of [null, { screen: "away" }]) {
@@ -11,7 +11,7 @@ test("no TV reporting: the idle card and placeholder ask anything, not about the
   }
 });
 
-test("no TV reporting: the chips are general starters that fill the box", () => {
+test("no TV reporting: the chips are the general starters", () => {
   assert.deepEqual(suggestions(null), ["Explain this topic...", "Latest on..."]);
   assert.deepEqual(suggestions({ screen: "away" }), ["Explain this topic...", "Latest on..."]);
 });
@@ -30,8 +30,15 @@ test("a film or video on screen gives the questions about it", () => {
 });
 
 test("no TV reporting: the strip title says no TV is reporting, not that a film is awaited", () => {
-  assert.equal(stripTitle(null, false, "Nothing playing"), "No TV reporting");
-  assert.equal(stripTitle({ screen: "away" }, true, "Nothing playing"), "Nothing playing");
+  assert.equal(stripTitle(null, "Nothing playing"), "No TV reporting");
+  assert.equal(stripTitle({ screen: "away" }, "Nothing playing"), "No TV reporting");
+  assert.equal(stripTitle({ screen: "browse" }, "Browsing"), "Browsing");
+});
+
+test("a chip ending in ... fills the box with its start, any other chip asks at once", () => {
+  assert.equal(chipFill("Explain this topic..."), "Explain this topic ");
+  assert.equal(chipFill("Latest on..."), "Latest on ");
+  assert.equal(chipFill("Who is this?"), null);
 });
 
 test("the empty strip is one line with no card", () => {

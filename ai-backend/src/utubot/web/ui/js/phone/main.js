@@ -11,7 +11,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction, idleCopy, askPlaceholder, stripTitle } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction, idleCopy, askPlaceholder, stripTitle, chipFill } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -136,7 +136,7 @@ function renderStrip() {
   strip.classList.toggle("idle", !state);
   strip.classList.toggle("paused", !!(state && state.paused));
   strip.classList.toggle("bare", content.kind === "none");
-  const title = stripTitle(state, Boolean(app.tv), content.title);
+  const title = stripTitle(state, content.title);
   strip.querySelector(".now-title").textContent = title;
   strip.querySelector(".now-line").textContent = content.kind === "none" ? "" : content.line;
   const pill = strip.querySelector(".wa-pill");
@@ -870,13 +870,14 @@ function autosize() {
 
 // A chip ending in "..." is a start: it fills the box for the user to finish; any other chip asks at once.
 function chipTap(text) {
-  if (text.endsWith("...")) {
-    input.value = text.slice(0, -3).trimEnd() + " ";
-    autosize();
-    input.focus();
+  const fill = chipFill(text);
+  if (fill === null) {
+    submit(text, false, false, text === DEFAULT_QUESTION);
     return;
   }
-  submit(text, false, false, text === DEFAULT_QUESTION);
+  input.value = fill;
+  autosize();
+  input.focus();
 }
 
 function renderChips() {

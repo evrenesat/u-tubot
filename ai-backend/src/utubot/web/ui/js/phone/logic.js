@@ -137,8 +137,13 @@ export function idleCopy(state) {
 }
 
 // The strip's title when nothing is reported yet: the page is waiting for the TV, not for a film.
-export function stripTitle(state, hasTv, contentTitle) {
-  return !state && !hasTv ? "No TV reporting" : contentTitle;
+export function stripTitle(state, contentTitle) {
+  return noScreen(state) ? "No TV reporting" : contentTitle;
+}
+
+// A chip ending in "..." is a start: the text it fills the box with. Any other chip is asked at once (null).
+export function chipFill(text) {
+  return text.endsWith("...") ? text.slice(0, -3).trimEnd() + " " : null;
 }
 
 export function askPlaceholder(state) {
