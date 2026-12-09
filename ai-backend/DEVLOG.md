@@ -8,6 +8,16 @@
 - `playback/routes.py` `mode=execute` now sends the first action to the TV and reports `executed`; without a TV it answers 409 `not_connected`.
 - Config: `[voice]` command_* keys and `remote_commands_per_min`; tests in `tests/test_device_commands.py` (fake TV).
 
+## 2026-12-08 (UTB-1115: G0a general questions with no TV)
+
+- Cause: research assumed a TV. The writer prompt said "what is on their TV", the cache key always took the screen position (a general question missed the cache every 30 s of playback), and `submit` took the TV's last state with no age limit (yesterday's film became the subject of "who is he").
+- Now: `_fresh_screen` gives no screen for no report, a report older than `[research] screen_max_age_s` (600 s, live) or screen `away`. The writer prompt is a research assistant whose screen context is optional. `cache_key` keys the screen only for a question that points at it. A general question joins the `other` session and a vague follow-up with no screen links to the last one, without a position check.
+- Step text: "No screen is in use; answering from the question alone".
+- Tests: `tests/test_research_general.py` (empty, away and 10-minute-old state; same key at two positions; on-screen question unchanged; no "on their TV" in the prompt; session and follow-up with no screen). Three older tests moved to on-screen or non-vague wording where they pinned the old keying: the position-bucket test asks an on-screen question now, and the fallback-cache and TTS-cache tests ask a question with a subject of its own, because a short question with no subject is now a follow-up (no cache by design).
+- Self-review fix: a state with no known `screen` kind is no screen too (`SCREENS` check), tested with a state that has no screen key and with a 10-minute-old state on the onset path.
+- Known, not from this change: `tests/test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` already fails on main (the `tool_*` and `transcribe_*` fields have no schema entry).
+- Live proof on svc is not run here (no svc access from this worktree).
+
 ## 2026-12-07 (UTB-1090: server settings review fixes, PR 640)
 
 - Restart baseline is taken after `apply()` from the effective config, so a restart key already stored does not stay flagged after a restart.
