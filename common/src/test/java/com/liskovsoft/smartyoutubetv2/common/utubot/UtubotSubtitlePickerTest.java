@@ -22,7 +22,7 @@ public class UtubotSubtitlePickerTest {
             new External("n1", "tur", "Movie.1080p.BluRay-GROUP.srt", 0.9, true), new External("n2", "eng", "Movie.720p.srt", 0.4, false));
 
     private static List<Entry> build(Choice current, String viewer) {
-        return UtubotSubtitlePicker.build(FILE, NET, viewer, current, "Off", "File: ", "Net: ", "best match");
+        return UtubotSubtitlePicker.build(FILE, NET, viewer, current, "Off", "File: ", "Net: ", "best match", ": image");
     }
 
     private static String ids(List<Entry> entries) {
@@ -80,7 +80,7 @@ public class UtubotSubtitlePickerTest {
     @Test
     public void aTitleThatOnlyRepeatsTheLanguageIsLeftOut() {
         List<Entry> entries = UtubotSubtitlePicker.build(Arrays.asList(new Embedded("a", "en", "en", null), new Embedded("b", "tr", "Forced", null)),
-                Collections.emptyList(), "en", null, "Off", "F: ", "N: ", "best");
+                Collections.emptyList(), "en", null, "Off", "F: ", "N: ", "best", ": image");
 
         assertEquals("F: English", entries.get(1).label);
         assertEquals("F: Turkish - Forced", entries.get(2).label);
@@ -88,7 +88,7 @@ public class UtubotSubtitlePickerTest {
 
     @Test
     public void withNothingElseThePickerIsJustOff() {
-        List<Entry> entries = UtubotSubtitlePicker.build(Collections.emptyList(), Collections.emptyList(), "en", null, "Off", "F: ", "N: ", "best");
+        List<Entry> entries = UtubotSubtitlePicker.build(Collections.emptyList(), Collections.emptyList(), "en", null, "Off", "F: ", "N: ", "best", ": image");
 
         assertEquals(1, entries.size());
         assertTrue(entries.get(0).selected);
@@ -109,5 +109,19 @@ public class UtubotSubtitlePickerTest {
         assertEquals("n2", UtubotSubtitlePicker.rememberedExternal(NET, new Choice(Choice.EXTERNAL, "", "en", 0)).id);
         org.junit.Assert.assertNull(UtubotSubtitlePicker.rememberedExternal(NET, new Choice(Choice.EXTERNAL, "", "de", 0)));
         org.junit.Assert.assertNull(UtubotSubtitlePicker.rememberedExternal(NET, new Choice(Choice.EMBEDDED, "", "en", 0)));
+    }
+
+    @Test
+    public void anImageTrackIsListedAsNotSupportedNotHidden() {
+        List<Embedded> file = Arrays.asList(new Embedded("p1", "eng", "", "pgsHandle", true), new Embedded("t1", "tur", "", "srtHandle"));
+        List<Entry> entries = UtubotSubtitlePicker.build(file, Collections.emptyList(), "tr", null, "Off", "F: ", "N: ", "best", ": image");
+
+        assertEquals(3, entries.size());
+        assertEquals("t1", entries.get(1).id);
+        assertEquals("p1", entries.get(2).id);
+        assertTrue(entries.get(2).image);
+        assertTrue(entries.get(2).label, entries.get(2).label.endsWith(": image"));
+        assertFalse(entries.get(1).image);
+        assertFalse(entries.get(1).label.contains("not supported"));
     }
 }

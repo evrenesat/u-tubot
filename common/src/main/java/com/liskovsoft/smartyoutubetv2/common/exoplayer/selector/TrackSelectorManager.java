@@ -19,6 +19,7 @@ import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.AudioTrack;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.MediaTrack;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.SubtitleTrack;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.VideoTrack;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.versions.selector.RestoreTrackSelector;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.versions.selector.RestoreTrackSelector.TrackSelectorCallback;
@@ -983,8 +984,17 @@ public class TrackSelectorManager implements TrackSelectorCallback {
         }
     }
 
+    /**
+     * Only the adaptive video and audio duplicates of a merged source are checked. A subtitle track of the file (SRT, ASS, WebVTT in
+     * Matroska or MP4) carries no codecs and no bitrate, so the check would drop it: with an internet subtitle attached the source is
+     * merged and every embedded track of the film would go.
+     */
+    public static boolean needsUniqueCheck(boolean mergedSource, MediaTrack mediaTrack) {
+        return mergedSource && !(mediaTrack instanceof SubtitleTrack);
+    }
+
     private boolean isTrackUnique(MediaTrack mediaTrack) {
-        if (!mIsMergedSource) {
+        if (!needsUniqueCheck(mIsMergedSource, mediaTrack)) {
             return true;
         }
 

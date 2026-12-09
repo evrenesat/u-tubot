@@ -276,7 +276,8 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         Choice current = stored != null ? stored : currentEmbedded();
         List<Entry> entries = UtubotSubtitlePicker.build(embedded, external, film.subtitleLanguage(), current,
                 getContext().getString(R.string.utubot_films_subtitles_off), getContext().getString(R.string.utubot_films_subtitles_file) + " ",
-                getContext().getString(R.string.utubot_films_subtitles_internet) + " ", getContext().getString(R.string.utubot_films_subtitles_best));
+                getContext().getString(R.string.utubot_films_subtitles_internet) + " ", getContext().getString(R.string.utubot_films_subtitles_best),
+                getContext().getString(R.string.utubot_films_subtitles_image_note));
         List<OptionItem> options = new ArrayList<>();
 
         for (Entry entry : entries) {
@@ -322,14 +323,72 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         return categories;
     }
 
-    /** The debug log's count of the tracks per source, so a miss is visible (no address in it) */
+    /** The debug log's count of the tracks per source, so a miss is visible (no address in it), and why a track is left out of the picker */
     private void logTracks(Video video, String when) {
         List<UtubotFilmTracks.Track> tracks = readTextTracks();
-        Log.d(TAG, "Film subtitle tracks (%s): %s", when, UtubotFilmTracks.summary(tracks));
+        String summary = UtubotFilmTracks.summary(tracks);
+        String offered = getPlayer() == null ? "no player" : describeEmbedded(embeddedTracks());
+        Log.d(TAG, "Film subtitle tracks (%s): %s", when, summary);
+        Log.d(TAG, "Film embedded subtitles (%s): %s", when, offered);
 
         if (UtubotPlayerLog.isEnabled()) {
-            UtubotPlayerLog.event("subtitle.tracks", when + " " + UtubotFilmTracks.summary(tracks));
+            UtubotPlayerLog.event("subtitle.tracks", when + " " + summary);
+            UtubotPlayerLog.event("subtitle.embedded", when + " " + offered);
+            List<String> skipped = skippedFormats();
+
+            for (String line : skipped) {
+                UtubotPlayerLog.event("subtitle.skipped", when + " " + line);
+            }
         }
+    }
+
+    private static String describeEmbedded(List<Embedded> tracks) {
+        List<String> parts = new ArrayList<>();
+
+        for (Embedded track : tracks) {
+            parts.add(track.id + " lang=" + track.language + (track.image ? " image" : " text"));
+        }
+
+        return tracks.size() + " " + (parts.isEmpty() ? "none" : String.join(", ", parts));
+    }
+
+    /** One line per subtitle format of the player that the picker leaves out, with the reason (the file's own tracks only) */
+    List<String> skippedFormats() {
+        List<String> lines = new ArrayList<>();
+        List<FormatItem> formats = getPlayer() == null ? null : getPlayer().getSubtitleFormats();
+
+        for (FormatItem format : formats == null ? Collections.<FormatItem>emptyList() : formats) {
+            String id = format.getFormatId();
+            String reason = skipReason(format.isDefault(), id);
+
+            if (reason != null) {
+                lines.add(reason + " id=" + id + " lang=" + format.getLanguage());
+            }
+        }
+
+        return lines;
+    }
+
+    /** Why the picker leaves a format out: the auto entry, the HQ captions and the internet tracks have their own lines */
+    @Nullable
+    static String skipReason(boolean isDefault, @Nullable String id) {
+        if (isDefault) {
+            return "auto entry";
+        }
+
+        if (id == null) {
+            return "no id";
+        }
+
+        if (id.startsWith(UtubotFilmSubtitles.TRACK_PREFIX)) {
+            return "internet subtitle";
+        }
+
+        if (UtubotCaptions.isCaptionTrackId(id)) {
+            return "hq captions";
+        }
+
+        return null;
     }
 
     /** The stream's own subtitle tracks as the player announced them, image ones included (named unsupported, not hidden) */
@@ -340,7 +399,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         for (FormatItem format : formats == null ? Collections.<FormatItem>emptyList() : formats) {
             String id = format.getFormatId();
 
-            if (format.isDefault() || id == null || id.startsWith(UtubotFilmSubtitles.TRACK_PREFIX) || UtubotCaptions.isCaptionTrackId(id)) {
+            if (skipReason(format.isDefault(), id) != null) {
                 continue;
             }
 
@@ -362,12 +421,13 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         for (FormatItem format : formats == null ? Collections.<FormatItem>emptyList() : formats) {
             String id = format.getFormatId();
 
-            if (format.isDefault() || id == null || id.startsWith(UtubotFilmSubtitles.TRACK_PREFIX) || UtubotCaptions.isCaptionTrackId(id)) {
+            if (skipReason(format.isDefault(), id) != null) {
                 continue;
             }
 
             CharSequence title = format.getTitle();
-            tracks.add(new Embedded(id, format.getLanguage(), title == null ? "" : title.toString(), format));
+            Format raw = format.getTrack() != null ? format.getTrack().format : null;
+            tracks.add(new Embedded(id, format.getLanguage(), title == null ? "" : title.toString(), format, UtubotFilmTracks.isImageFormat(raw)));
         }
 
         return tracks;
@@ -391,6 +451,12 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     }
 
     private void choose(Video video, Entry entry, @Nullable Choice current) {
+        if (entry.image) {
+            UtubotPlayerLog.event("subtitle.image.refused", entry.lang);
+            MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_subtitles_image_unsupported);
+            return;
+        }
+
         UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
         mChosenForVideo = true;
         rememberChoice(video, entry);
