@@ -8,6 +8,17 @@
 - Known, not from this change: `tests/test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` already fails on main (the `tool_*` and `transcribe_*` fields have no schema entry).
 - Live proof on svc is not run here (no svc access from this worktree).
 
+## 2026-12-07 (UTB-1105: voice command grammar, checkpoint A1)
+
+- New module `voice_commands.py`: parser text -> `{action, args}` or None (question). Actions reuse the tool names of `realtime/internal/intent/tools.go` and add: `search`, `open_title`, `back`, `home`, `next_episode`, `previous_episode`, `next_video`, `previous_video`, `subtitles`, `whats_playing`, `play`, `pause`, `resume`, `seek`, `restart`, `stop`, `volume`.
+- Deterministic matching first (normalised text, verb-first, wake-word residue stripped, filler words like 'please'); numbers in words and digits; a search or open_title argument keeps the rest of the sentence verbatim ('search for Stargate on YouTube' -> scope youtube, query 'Stargate').
+- Returns also a confidence and whether confirmation is needed (open_title unless exact).
+- No model call in this checkpoint.
+- Phrase files in TOML: `voice_phrases/{en,tr,nl}.toml` with closed verb lists per language.
+- Tests: `tests/test_voice_commands.py` with a 180-phrase table (60 per language, positives and 60 near-miss questions that must NOT be commands, e.g. 'what is the next episode about', 'why did he pause').
+- Plan: `/var/tmp/utubot-plans/voice-remote-and-profiles-plan.md` (r2) and its review `voice-remote-and-profiles-plan.review.md` in the same folder.
+- Contract: `ai/CONTRACT.md` "Voice command grammar" section added.
+
 ## 2026-12-07 (UTB-1090: server settings review fixes, PR 640)
 
 - Restart baseline is taken after `apply()` from the effective config, so a restart key already stored does not stay flagged after a restart.

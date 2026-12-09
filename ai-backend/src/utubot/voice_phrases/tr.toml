@@ -1,0 +1,144 @@
+language = "tr"
+
+wake = ["hey jarvis", "ok jarvis", "okay jarvis", "jarvis"]
+
+fillers = [
+    "lütfen",
+    "rica",
+    "ee",
+    "ıı",
+    "ah",
+    "tamam",
+    "peki",
+    "haydi",
+    "sen",
+    "ben",
+]
+
+question_words = [
+    "ne",
+    "kim",
+    "nerede",
+    "nereye",
+    "neden",
+    "niye",
+    "nasıl",
+    "hangi",
+    "kaç",
+    "mı",
+    "mi",
+    "mu",
+    "mü",
+    "midir",
+    "midır",
+    "mudur",
+    "müdür",
+    "mıdır",
+    "mıdır",
+]
+
+[play]
+phrases = ["oynat", "başlat", "çal", "başlamaya başla"]
+
+[pause]
+phrases = ["durdur", "duraklat", "beklet", "şimdilik durdur"]
+
+[resume]
+phrases = ["devam et", "devam", "boyunca devam", "kaldığın yerden devam"]
+
+[stop]
+phrases = ["bitir", "sonlandır", "oynatmayı durdur"]
+
+[restart]
+phrases = ["yeniden başlat", "baştan başlat", "tekrar oynat", "ilkten başla"]
+
+[back]
+phrases = ["geri", "geri git", "önceki ekran", "geri dön"]
+
+[home]
+phrases = ["ana ekran", "ana menü", "eve git", "ana sayfa"]
+
+[next_episode]
+phrases = [
+    "sonraki bölüm",
+    "bir sonraki bölüm",
+    "sonraki bölüme geç",
+    "sonraki bölümü oynat",
+]
+
+[previous_episode]
+phrases = [
+    "önceki bölüm",
+    "bir önceki bölüm",
+    "önceki bölüme geç",
+    "önceki bölümü oynat",
+]
+
+[next_video]
+phrases = [
+    "sonraki video",
+    "sonraki videoya geç",
+    "sonraki videoyu oynat",
+]
+
+[previous_video]
+phrases = [
+    "önceki video",
+    "önceki videoya geç",
+    "önceki videoyu oynat",
+]
+
+[whats_playing]
+phrases = [
+    "ne oynuyor",
+    "ne var",
+    "şu an ne var",
+    "hangi video",
+]
+
+[seek]
+phrases = ["ilaç", "atla", "git", "sıçra", "geç"]
+numbers = { "sıfır" = 0, "bir" = 1, "iki" = 2, "üç" = 3, "dört" = 4, "beş" = 5, "altı" = 6, "yedi" = 7, "sekiz" = 8, "dokuz" = 9, "on" = 10, "onbeş" = 15, "yirmi" = 20, "otuz" = 30, "kırk" = 40, "elli" = 50, "altmış" = 60 }
+units = { "saniye" = "second", "dakika" = "minute", "saat" = "hour" }
+directions = { "geri" = "backward", "ileri" = "forward" }
+
+[search]
+phrases = ["ara", "arama yap", "bul", "araştır"]
+
+[open_title]
+phrases = ["aç", "oynat", "göster", "başlat"]
+
+[subtitles]
+phrases = ["altyazılar", "altyazı", "kapalı altyazılar"]
+
+[volume]
+phrases = ["ses"]
+
+[seek_examples]
+"30 saniye ileri git" = { action = "seek", args = { seconds = 30, direction = "forward" } }
+"30 saniye geri git" = { action = "seek", args = { seconds = 30, direction = "backward" } }
+"5 dakika ileri git" = { action = "seek", args = { seconds = 300, direction = "forward" } }
+"2 dakika geri git" = { action = "seek", args = { seconds = 120, direction = "backward" } }
+
+[search_examples]
+"stargate ara" = { action = "search", args = { query = "stargate", scope = "all" } }
+"stargate için ara" = { action = "search", args = { query = "stargate", scope = "all" } }
+"dune için ara" = { action = "search", args = { query = "dune", scope = "all" } }
+
+[open_title_examples]
+"stargate aç" = { action = "open_title", args = { name = "stargate" } }
+"stargate oynat" = { action = "open_title", args = { name = "stargate" } }
+
+[subtitles_examples]
+"altyazıları aç" = { action = "subtitles", args = { state = "on" } }
+"altyazıları kapat" = { action = "subtitles", args = { state = "off" } }
+"altyazı aç" = { action = "subtitles", args = { state = "on" } }
+"altyazı kapat" = { action = "subtitles", args = { state = "off" } }
+
+[volume_examples]
+"sesi artır" = { action = "volume", args = { state = "up" } }
+"sesi azalt" = { action = "volume", args = { state = "down" } }
+"sesi yükselt" = { action = "volume", args = { state = "up" } }
+"sesi kıs" = { action = "volume", args = { state = "down" } }
+"sessize al" = { action = "volume", args = { state = "mute" } }
+"sessizi aç" = { action = "volume", args = { state = "unmute" } }
