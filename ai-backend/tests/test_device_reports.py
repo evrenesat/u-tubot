@@ -9,8 +9,8 @@ import os
 import pytest
 
 from tests.test_voice_api import as_device, pair_device
-from utubot.cli import main
 from utubot import intentgate
+from utubot.cli import main
 from utubot.devicereports import DeviceReports, ReportRefused, unpack
 from utubot.intentgate import ACCIDENTAL, Verdict
 

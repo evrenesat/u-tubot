@@ -343,7 +343,8 @@ class IntentGate:
         """How many voice questions were held for one reason in the last `days` days (`tv_audio_suspect` by default)."""
         since = time.strftime("%Y-%m-%d", time.gmtime(self.clock() - days * 86400))
         row = self.db.one(
-            "SELECT COALESCE(SUM(n),0) AS n FROM intent_verdicts WHERE day>=? AND reason=?", [since, reason]
+            "SELECT COALESCE(SUM(n),0) AS n FROM intent_verdicts WHERE day>=? AND reason=?",
+            [since, reason],
         )
         return int(row["n"])
 
