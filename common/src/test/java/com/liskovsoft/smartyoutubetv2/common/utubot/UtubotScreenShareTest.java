@@ -186,6 +186,9 @@ public class UtubotScreenShareTest {
         UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
         UtubotScreenShare.setFilter("Films");
 
+        UtubotScreenShare.setScreen(UtubotScreenState.PLAYER);
+        assertNull(UtubotScreenShare.snapshot().extras.filter);
+
         UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
 
         assertEquals("Films", UtubotScreenShare.snapshot().extras.filter);

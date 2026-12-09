@@ -88,6 +88,9 @@ public final class UtubotScreenShare {
 
         if (!UtubotScreenState.SEARCH.equals(screen)) {
             sQuery = null;
+        }
+
+        if (!UtubotScreenState.SEARCH.equals(screen) && !UtubotScreenState.PLAYER.equals(screen) && !UtubotScreenState.FILM.equals(screen)) {
             sFilter = null;
         }
 
@@ -253,7 +256,8 @@ public final class UtubotScreenShare {
     public static UtubotScreenReporter.Snapshot snapshot() {
         // The query is for a search screen: keep it, but send it only while one is up (it may be set before the screen is)
         String query = UtubotScreenState.SEARCH.equals(sScreen) ? sQuery : null;
-        UtubotScreenState.Extras extras = new UtubotScreenState.Extras(sSection, sRows, sFilter, sDetail);
+        String filter = UtubotScreenState.SEARCH.equals(sScreen) ? sFilter : null;
+        UtubotScreenState.Extras extras = new UtubotScreenState.Extras(sSection, sRows, filter, sDetail);
         return new UtubotScreenReporter.Snapshot(sScreen, query, sFocused, sVisible, sPlayback, sSampledAtMs, extras);
     }
 }

@@ -1,3 +1,9 @@
+## 2026-12-09 (UTB-1141: PR 612 final-review check)
+
+- Review file /var/tmp/utubot-plans/reviews/661.txt had no verdict; the check was run on the branch against `ai/CONTRACT.md` (browse context) and the checkpoint's acceptance.
+- Fixed: the search filter was cleared by `setScreen` on a player or film, so a player round trip dropped the Films chip while the search box still showed it. The filter now survives the player and film screens and is sent only on the search screen (as `query` is). `theSearchFilterSurvivesAPlayerRoundTripOnTheSearchScreen` now goes through a player.
+- Merged `origin/main` into the branch (both sides kept).
+
 ## 2026-12-07 (UTB-1103: browse context review fixes, round 2)
 
 - Self-review (fresh context): the search filter was cleared on every search-screen resume (it now follows the query: kept on search, cleared elsewhere); the CONTRACT year and server claims now say what main does.
