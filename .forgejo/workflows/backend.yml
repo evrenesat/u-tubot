@@ -41,6 +41,10 @@ jobs:
       - name: Check the formatting
         run: uv run ruff format --check
       - name: Test
-        run: uv run pytest -q
+        # The suite writes about 1.5 GB; pytest would keep three copies in /tmp and the VM disk is small.
+        run: uv run pytest -q --basetemp="$RUNNER_TEMP/pytest"
       - name: Test the web UI modules
         run: node --test tests/js/*.test.mjs
+      - name: Remove the test files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/pytest"
