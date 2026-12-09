@@ -1,3 +1,12 @@
+## 2026-12-09 (UTB-1094: misheard-word repair, final-review fixes, PR 655)
+
+- Recogniser prompt: `POST /v1/speech` builds it on the server from the TV's latest fresh screen (title, episode tag, cast) when the client sends no `context` field (`ResearchService.asr_context`). The cuts box sends no context, so this is the path that runs.
+- Repair step `_interpret`: one fast call before the scene; `parse_interpretation` takes a missing `confidence` as 1.0 (no claim), a present non-number as 0.0.
+- Search filter `mentions_title` matches the episode tag or any distinctive title word (6+ characters), not only the whole title string.
+- Catalogue keeps `name (character)` when the cast item names the character; plain strings stay as they are.
+- Tests: the three system-prompt substring assertions now check the writer's input (scene brief present, off-topic source absent).
+- Not changed: word confidences from the recogniser are not stored; the phone's native recogniser sends text, so the server never sees them (`transcribe_heard` keeps them for a future client).
+
 ## 2026-12-08 (UTB-1115: G0a general questions with no TV)
 
 - Cause: research assumed a TV. The writer prompt said "what is on their TV", the cache key always took the screen position (a general question missed the cache every 30 s of playback), and `submit` took the TV's last state with no age limit (yesterday's film became the subject of "who is he").

@@ -126,7 +126,7 @@ class Heard:
 
 
 def _words_of(body: dict) -> tuple[tuple[str, float | None], ...]:
-    """The words of a `verbose_json` reply with a confidence when the backend gives one (probability or logprob)."""
+    """The words of a `verbose_json` reply with a confidence when the backend gives one (`probability` or `confidence`)."""
     out: list[tuple[str, float | None]] = []
     for raw in body.get("words") if isinstance(body.get("words"), list) else []:
         word = raw.get("word") if isinstance(raw, dict) else None

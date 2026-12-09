@@ -15,9 +15,9 @@ from tests.test_research import (
 )
 from tests.test_speech import speech_cfg
 from utubot.research import (
-    INTERPRET_SYSTEM,
     Source,
     mentions_title,
+    names_cast_of,
     parse_interpretation,
     synopsis_of,
 )
@@ -70,14 +70,6 @@ def interpret_reply(question, changed, confidence):
 
 
 # ---- the interpret step ---------------------------------------------------------------------------
-
-
-def test_the_repair_reads_the_heard_question_and_the_context_and_returns_the_guess(
-    world,  # noqa: F811
-):
-    world.interpret_reply = interpret_reply("Is the kid a spy?", [["Kit", "kid"]], 0.9)
-    assert "Is the kid a spy?" == parse_interpretation(world.interpret_reply, "Is Kit a spy?")[0]
-    assert INTERPRET_SYSTEM.startswith("You repair a viewer's spoken question")
 
 
 def test_a_kit_for_kid_repair_is_kept_with_its_changed_word_and_confidence():
@@ -254,12 +246,13 @@ async def test_the_scene_brief_has_the_cast_and_the_synopsis_for_the_writer(
     use_catalogue(env, monkeypatch)
     await with_tv(env, EPISODE)
     world.interpret_reply = interpret_reply("Is the child a spy?", [["Kit", "child"]], 0.9)
+    world.scene_reply = "Title: Stargate Synthetic SG-1 S02E20. Charlie Synthetic plays the child."
     await finished(env, (await ask(env, "Is Kit a spy?"))["id"])
     scene = world.messages_of["scene"]
     assert "Charlie Synthetic" in scene[1]["content"]
     assert "Charlie is a child who is revealed late to be a spy." in scene[1]["content"]
     assert "may reveal later events" in scene[1]["content"]
-    assert "never name a character from another title" in scene[0]["content"]
+    assert "Charlie Synthetic plays" in world.messages_of["write"][1]["content"]
 
 
 def test_the_synopsis_is_the_episode_on_screen_and_cut_to_the_limit():
@@ -323,8 +316,15 @@ async def test_a_scene_brief_is_never_answered_with_the_material_does_not_say(
     await with_tv(env, EPISODE)
     world.interpret_reply = interpret_reply("Is the child a spy?", [["Kit", "child"]], 0.9)
     world.queries = ["Stargate Synthetic SG-1 child spy"]
-    await finished(env, (await ask(env, "Is Kit a spy?"))["id"])
-    assert "never say the material does not say" in world.messages_of["write"][0]["content"]
+    world.search_results = [
+        {"url": "https://news.example/story", "title": "Kit Harington", "content": "MI-5 actor"},
+    ]
+    world.scene_reply = "Title: Stargate Synthetic SG-1 S02E20. Charlie Synthetic plays the child."
+    view = await finished(env, (await ask(env, "Is Kit a spy?"))["id"])
+    assert view["status"] == "done"
+    write_prompt = world.messages_of["write"][1]["content"]
+    assert "Charlie Synthetic plays the child" in write_prompt
+    assert "Kit Harington" not in write_prompt
 
 
 # ---- the catalogue keeps the cast and the synopsis ---------------------------------------------------
@@ -419,3 +419,72 @@ async def test_the_recogniser_keeps_the_words_and_their_confidence_when_the_back
     ) == (("Kit", 0.41), ("spy", 0.9))
     assert _words_of({"text": "no words"}) == ()
     assert Heard("x", None).words == ()
+
+
+async def test_the_recogniser_prompt_comes_from_the_tv_screen_when_the_client_sends_none(
+    env,
+    world,  # noqa: F811
+    monkeypatch,
+):
+    speech_cfg(env)
+    use_catalogue(env, monkeypatch)
+    await with_tv(env, EPISODE)
+    await env.client.post("/v1/speech", files={"audio": ("clip.webm", b"webm bytes", "audio/webm")})
+    prompt = env.llm.audio_calls[-1]["prompt"]
+    assert CHILD_TITLE in prompt and "S02E20" in prompt
+    assert "Charlie Synthetic" in prompt
+
+
+def test_a_reply_without_a_confidence_is_neutral_and_a_bad_one_is_zero():
+    assert parse_interpretation(
+        json.dumps({"question": "Is the child a spy?", "changed": []}), "Is Kit a spy?"
+    ) == (
+        "Is the child a spy?",
+        [],
+        1.0,
+    )
+    assert parse_interpretation(interpret_reply("q", [], None), "q")[2] == 0.0
+
+
+def test_a_result_naming_the_episode_tag_or_a_distinctive_word_is_about_the_title():
+    names = (CHILD_TITLE, "S02E20")
+    assert mentions_title(Source("SG-1 episode guide S02E20", "https://a.example/x", ""), names)
+    assert mentions_title(Source("Stargate episode guide", "https://a.example/x", ""), names)
+    assert not mentions_title(Source("Kit Harington", "https://b.example/y", "MI-5 actor"), names)
+
+
+def test_the_catalogue_cast_keeps_the_character_when_the_item_names_it():
+    from utubot.film_episodes import _cast_json
+
+    raw = _cast_json(
+        {
+            "cast": [
+                {"name": "Amanda Tapping", "character": "Samantha Carter"},
+                {"name": "Charlie Synthetic"},
+                "Richard Dean Anderson",
+            ]
+        }
+    )
+    assert json.loads(raw) == [
+        "Amanda Tapping (Samantha Carter)",
+        "Charlie Synthetic",
+        "Richard Dean Anderson",
+    ]
+
+
+def test_a_nan_confidence_is_not_trusted_and_a_character_surname_names_the_cast():
+    assert (
+        parse_interpretation(
+            '{"question": "q", "changed": [], "confidence": NaN}', "Is Kit a spy?"
+        )[2]
+        == 0.0
+    )
+    assert names_cast_of("Is Carter a spy?", ["Amanda Tapping (Samantha Carter)"])
+    assert not names_cast_of("Is Kit a spy?", ["Amanda Tapping (Samantha Carter)"])
+
+
+def test_a_title_word_matches_only_as_a_whole_word():
+    assert not mentions_title(
+        Source("Synthetically made", "https://a.example/x", ""), ("Synthetic", "")
+    )
+    assert mentions_title(Source("Synthetic film", "https://a.example/x", ""), ("Synthetic", ""))

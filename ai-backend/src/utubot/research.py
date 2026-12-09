@@ -14,6 +14,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import re
 import shutil
 import time
@@ -2013,6 +2014,20 @@ class ResearchService:
         listed = self._catalogue_of(state)
         return list(listed.get("cast") or []) if listed else []
 
+    def asr_context(self, user: str, device: str | None = None) -> str:
+        """The recogniser's prompt for a voice question: the title, the episode and the cast on the TV's screen
+        (the words a viewer is likely to say), or "" when the TV reports no usable screen."""
+        latest = self.screens.latest(user, device)
+        state = self._fresh_screen((latest or {}).get("state"), (latest or {}).get("age_s"))
+        if not state:
+            return ""
+        name, tag = screen_names(state)
+        parts = [part for part in (name, tag) if part]
+        cast = self._cast_of(state)
+        if cast:
+            parts.append(cast_line(cast, self.cfg.research.scene_cast_max))
+        return ". ".join(parts)
+
     async def _interpret(
         self,
         task_id: int,
@@ -2789,9 +2804,11 @@ def parse_interpretation(raw: Any, raw_question: str) -> tuple[str, list[list[st
             and all(isinstance(w, str) for w in pair)
         ):
             changed.append([w[:SHORT_MAX_CHARS] for w in pair])
-    confidence = doc.get("confidence")
+    confidence = doc.get("confidence", 1.0)
     if isinstance(confidence, bool) or not isinstance(confidence, int | float):
         confidence = 0.0
+    if not math.isfinite(float(confidence)):
+        return question, changed, 0.0
     return question, changed, min(max(float(confidence), 0.0), 1.0)
 
 
@@ -2811,7 +2828,7 @@ def names_cast_of(question: str, cast: list[str]) -> bool:
     """True when the question names a person of the cast on screen (a character's or an actor's name)."""
     lowered = question.casefold()
     for name in cast:
-        for part in name.replace("(", " ").split():
+        for part in re.findall(r"\w+", name):
             if len(part) >= MIN_CAST_NAME_CHARS and re.search(
                 rf"(?<!\w){re.escape(part.casefold())}(?!\w)", lowered
             ):
@@ -2820,13 +2837,18 @@ def names_cast_of(question: str, cast: list[str]) -> bool:
 
 
 def mentions_title(source: Source, names: tuple[str, str]) -> bool:
-    """True when a result's title or snippet names the show or film on screen (case-insensitive).
+    """True when a result's title, snippet or text names the show or film on screen: its episode tag (`S02E20`), the
+    whole title, or one of its distinctive words (case-insensitive, `MIN_TITLE_MATCH_CHARS` and up).
 
-    A title too short to match a web result (a generic label such as "A video") counts as named: it says nothing."""
-    name = names[0].strip().casefold()
+    A title with no word that long (a generic label such as "A video") counts as named: it says nothing."""
+    name, tag = names[0].strip().casefold(), names[1].strip().casefold()
     if len(name) < MIN_TITLE_MATCH_CHARS:
         return True
-    return name in f"{source.title} {source.snippet} {source.text}".casefold()
+    text = f"{source.title} {source.snippet} {source.text}".casefold()
+    if tag and tag in text:
+        return True
+    words = [word for word in re.findall(r"\w+", name) if len(word) >= MIN_TITLE_MATCH_CHARS]
+    return any(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text) for word in [name, *words])
 
 
 def is_vague(question: str) -> bool:

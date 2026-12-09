@@ -54,12 +54,16 @@ def _cast_names(raw: str | None) -> list[str]:
 
 
 def _cast_json(meta: Any) -> str:
-    """The series' cast as names (Cinemeta `meta.cast`, text only), capped; '' when there is none."""
+    """The series' cast (Cinemeta `meta.cast`, text only), capped: `name (character)` when the item names the
+    character it plays, else the name; '' when there is none."""
     names: list[str] = []
     for item in (
         meta.get("cast") if isinstance(meta, dict) and isinstance(meta.get("cast"), list) else []
     ):
         name = clean_name(item.get("name") if isinstance(item, dict) else item)
+        character = clean_name(item.get("character")) if isinstance(item, dict) else ""
+        if name and character:
+            name = f"{name} ({character})"
         if name and name not in names:
             names.append(name)
     return json.dumps(names[:MAX_CAST], ensure_ascii=False) if names else ""

@@ -2119,7 +2119,9 @@ def create_app(
             filename=upload.filename or "recording",
             content_type=upload.content_type or "application/octet-stream",
             language=language if isinstance(language, str) else None,
-            prompt=context if isinstance(context, str) else None,
+            prompt=context
+            if isinstance(context, str) and context.strip()
+            else svc.research.asr_context(user.name),
         )
         return {"text": text, "language": heard}
 
