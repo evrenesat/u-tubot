@@ -34,6 +34,7 @@ from .auth import CONFIG_TOKEN_ID, Auth, Forbidden, PairError, Principal, Unauth
 from .autocuts import AutoCuts
 from .batch import BatchQueue
 from .briefing import BriefingStore, install_briefing_routes
+from .briefing_writer import BriefingWriter, install_briefing_writer_routes
 from .captions import events
 from .captions.asr import ASRBackend, make_asr
 from .captions.jobs import JobQueue
@@ -118,6 +119,9 @@ from .prompts import (
 )
 from .research import ResearchService
 from .research_routes import install_research_routes
+from .researchmode.fetch import PageFetcher
+from .researchmode.search import SearchService
+from .researchmode.store import ResearchStore
 from .screens import ScreenAsks, ScreenFrames, ScreenStore, install_screen_routes
 from .secretstore import SecretStore, SecretsUnavailable
 from .security import (
@@ -283,6 +287,7 @@ class Services:
     user_providers: UserProviders
     device_reports: Any = None
     briefings: Any = None
+    briefing_writer: Any = None
     device_settings: Any = None
     server_settings: Any = None
     screens: Any = None
@@ -2170,6 +2175,13 @@ def create_app(
     svc.screen_frames = ScreenFrames(cfg, svc.gate, svc.screens)
     svc.screen_asks = ScreenAsks(cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm)
     svc.intent = IntentGate(cfg, svc.db, svc.llm)
+    svc.briefing_writer = BriefingWriter(
+        cfg,
+        svc.llm,
+        svc.briefings,
+        SearchService(cfg, ResearchStore(svc.db)),
+        PageFetcher(cfg, ResearchStore(svc.db)),
+    )
     svc.research = ResearchService(
         cfg,
         svc.db,
@@ -2213,6 +2225,7 @@ def create_app(
     install_screen_routes(app, deps)
     install_research_routes(app, deps)
     install_briefing_routes(app, deps)
+    install_briefing_writer_routes(app, deps)
     install_watchalong_routes(app, deps)
     install_film_routes(app, deps)
     install_stremio_routes(app, deps)

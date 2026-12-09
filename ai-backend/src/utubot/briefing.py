@@ -254,7 +254,7 @@ def summary(doc: dict[str, Any]) -> dict[str, Any]:
         "language": doc["language"],
         "created_at": doc["created_at"],
         "private": doc["private"],
-        "pages": len(doc["pages"]),
+        "page_count": len(doc["pages"]),
     }
 
 

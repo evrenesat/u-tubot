@@ -166,6 +166,11 @@ model = "llama3.1:8b"
 # fallback = ["openrouter:anthropic/claude-sonnet-5.5"]
 max_tokens = 600
 
+[llm.briefing]              # TV briefings: one writer call over the pages read (POST /v1/me/briefings)
+model = "heavy"             # the gateway's heavy tier; use any alias your provider serves
+max_tokens = 8000
+# fallback = ["openrouter:anthropic/claude-sonnet-5.5"]
+
 [llm.analysis]              # insight and tier-2 inflation analysis
 model = "llama3.1:8b"
 # fallback = ["openrouter:openai/gpt-4o-mini"]

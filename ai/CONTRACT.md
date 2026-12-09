@@ -2525,7 +2525,16 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - JSON schema: `ai/briefing.schema.json`, generated from `utubot.briefing.Briefing` (pydantic); a test fails when it drifts from the code. `briefing.problems(doc)` lists every problem. The fixture `ai-backend/fixtures/briefing/demo.json` (with its placeholder images under `fixtures/briefing/assets/`) has every page type and validates.
 - Storage: table `briefings(user, id, json, created_at)`, kept for `[briefing] keep_days` (default 30) from the time it was stored; older rows are pruned on each write and read. Another user's briefing is a 404.
 - Endpoints (bearer auth, the viewer's own briefings only):
-  - `GET /v1/me/briefings` -> `{"briefings": [{id, title, subject, mode, language, created_at, private, pages}]}`, newest first, at most 50.
+  - `GET /v1/me/briefings` -> `{"briefings": [{id, title, subject, mode, language, created_at, private, page_count}]}`, newest first, at most 50.
   - `GET /v1/me/briefings/{id}` -> the document; 404 `{"error":"no such briefing"}` for an unknown id or another user's.
 - Clients: the TV app and the browser extension show no briefing yet. The TV presentation (G2 to G5) and the extension side come with their checkpoints; the parity row `briefing` in `ai/BROWSER_EXTENSION_PLAN.md` is the extension's side until then.
 - Config: `[briefing] keep_days` (default 30).
+
+### Briefings: the writer (addendum, UTB-1159, G3)
+
+- `POST /v1/me/briefings` (bearer auth) with `{subject, language?, mode?}` -> `201 {id, mode, page_count}`. `subject` is 1 to 200 characters; `language` is a language code (default `[research] answer_default_lang`); `mode` is `quick`, `accurate` or `deep` (default `[briefing] default_mode`, `accurate`). A bad body is `400` with the reason; a briefing the writer cannot make is `502` with a plain reason (for example "no pages could be read for this subject"). The stored document is read with `GET /v1/me/briefings/{id}`.
+- The writer (`briefing_writer.py`): (1) the `summary` task plans up to `[briefing] search_queries` web queries (default 4) from the subject; (2) the research mode's search and page reader fetch the pages (`[researchmode]` lists, caches and pacing apply; at most `[briefing] max_pages`, default 12, and `source_chars` characters of each); (3) one call on `[llm.briefing]` (model alias `heavy`, feature `briefing`, deadline `[briefing] write_deadline_s`, default 300 s) writes the document from the numbered sources; (4) the document is checked with the G1 validator, and one repair call names the problems; a document still invalid is refused and not stored.
+- Only open-web pages are read, so a briefing is never `private`: a reply that marks itself private is stored as not private. Pages read with the viewer's sign-in never reach the writer. No media is filled here: slots stay empty (G4 fills them), so `assets` is empty.
+- The server makes the `id` (16 hex characters) and sets `created_at`; a model's own `id` is ignored.
+- Refused without research mode: `[researchmode] enabled` must be true and a search URL configured, else `502` "briefings need web research: [researchmode] enabled and a search url", before any model call.
+- `GET /v1/me/briefings` lists each briefing with `page_count` (the number of pages), not a `pages` array.

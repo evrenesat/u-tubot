@@ -1,3 +1,16 @@
+## 2026-12-09 (UTB-1159: G3 briefing writer, one call over public pages)
+
+- Cause: G1 stored briefings but nothing wrote one; a briefing needs pages read and a model that writes the magazine document.
+- Now: `briefing_writer.py` plans up to `[briefing] search_queries` queries (`summary` task), reads public pages through the research mode's search and page reader (`[researchmode]` lists, caches and pacing), makes one call on `[llm.briefing]` (alias `heavy`, feature `briefing`, deadline `[briefing] write_deadline_s`), checks the document with the G1 validator (one repair call names the problems) and stores it. `POST /v1/me/briefings` `{subject, language?, mode?}` returns `201 {id, mode, page_count}`; a bad body is 400, a failed writer 502 with a plain reason.
+- Only open-web pages are read, so a briefing is never `private`; a model reply that claims private is stored as not private. No media is filled (G4); `assets` stays empty.
+- The server makes the id; a model id is ignored. Research mode off or no search URL refuses before any model call.
+- `GET /v1/me/briefings` now reports `page_count` (was `pages`, a count), as the G1 review asked.
+- Assumptions (no owner answer in this run): default mode `accurate` (10 pages); the route is `POST /v1/me/briefings` to match G1's prefix; the heavy alias is a new `[llm.briefing]` task rather than `[llm.smart]`; a cloud alias is allowed only because the writer reads public pages alone.
+- Tests: `tests/test_briefing_writer.py` (22: a stubbed model and the research mode's fake web; page count by mode, repair, refusals, server id, private, route auth and 400/502). Mutation check: no repair, the model's id trusted, and the research switch ignored each fail a test.
+- Known, not from this change: `tests/test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` fails on `origin/main` too (UTB-1115 entry).
+- Live model: `scripts/briefing_live.py` is for the owner by hand; it was not run here (no model endpoint or search engine in this worktree).
+- Not in G3: the TV host, template, media fill, presence and the phone. The phone and TV do not read briefings yet.
+
 ## 2026-12-08 (UTB-1115: G0a general questions with no TV)
 
 - Cause: research assumed a TV. The writer prompt said "what is on their TV", the cache key always took the screen position (a general question missed the cache every 30 s of playback), and `submit` took the TV's last state with no age limit (yesterday's film became the subject of "who is he").

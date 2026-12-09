@@ -337,7 +337,7 @@ async def test_list_shows_only_the_users_briefings(env):
     assert listed.status_code == 200, listed.text
     ids = [b["id"] for b in listed.json()["briefings"]]
     assert ids == ["mine-briefing"]
-    assert listed.json()["briefings"][0]["pages"] == 5
+    assert listed.json()["briefings"][0]["page_count"] == 5
 
 
 async def test_a_missing_briefing_is_404(env):
