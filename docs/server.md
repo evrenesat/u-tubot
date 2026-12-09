@@ -869,7 +869,7 @@ client (public addresses only, redirects checked, byte caps, timeouts); the sear
 Models: quick mode uses `[research] quick_model` (empty: the `[llm.summary]` model), accurate mode `accurate_model` (empty: `[llm.answer]`), the
 queries `plan_model` (empty: `[llm.summary]`) and the frame `vision_model` (empty: `[llm.cuts_vision]` when set, else `[llm.summary]`). Set them to
 modelgate aliases. The words lead: a question is cleaned first (repeats, trailing "...", filler), a remark made only of `chatter_phrases` (`[research]`; testing, hello, hi, can you hear me, okay, ...) gets one acknowledgement sentence with no model call, and the screen goes to the planner and the writer only when the question refers to it (this, he, the episode, what am I watching, ...). `asr_loop` marks a transcript that was one phrase repeated. See `ai/CONTRACT.md`.
-Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video or film and 30 s position bucket, and the mode match.
+Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video or film and 30 s position bucket, and the mode match. A question that does not point at the screen (no this, he, episode, what am I watching, ...) keys on no screen, so it is reused at any position. The TV's screen counts only when it reported within `screen_max_age_s` (600) and the app is in front (`away` is no screen); otherwise the question is answered from the question alone.
 Tables `research_tasks`, `research_steps`, `research_urls` and `research_sessions` are `CREATE IF NOT EXISTS`, and the new task columns (`session_id`,
 `parent_id`, `mode_reason`, `raw_question`, `speech_state`) are additive: a rollback needs no database step.
 
@@ -1156,3 +1156,12 @@ Publish APKs signed with the same key as the installed app. TVs compare the mani
 
 Back up `data_dir`: `utubot.sqlite` (caches, jobs, prompt sets, device token hashes, password hashes, web sessions, per-user settings) and `users.toml`; plus
 `config.toml`, the env file and `app_dir`. Caches can be rebuilt; losing `users.toml` or the database means re-pairing.
+
+## Server settings (`[research]` without editing the file)
+
+Admins change `[research]` settings through `PUT /v1/admin/server-settings` (`{"settings":{"research.read_pages":2}}`; `null` removes the
+change and the `config.toml` value applies again). `GET /v1/admin/server-settings` lists every key with its value, its source
+(`config` or `overlay`) and whether it needs a restart. Changes are stored in the database, validated together and audited
+(`GET /v1/admin/server-settings/history`, the token id only). A restart key (`workers`, `image_cache_mb`, the browser addresses)
+is saved and marked `restart_needed` until the server restarts. Secrets and file paths (`tts_key_file`, `browser_token_env`) are
+not settings here. Plan and contract: `ai/CONTRACT.md` ("Server settings").

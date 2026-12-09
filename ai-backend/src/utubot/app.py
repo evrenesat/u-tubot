@@ -134,6 +134,7 @@ from .security import (
     is_realtime_client,
     origin_allowed,
 )
+from .server_settings import ServerSettings, ServerSettingsError
 from .settings import SettingsError, SettingsService
 from .settingsschema import default_schema
 from .shelf import ShelfService
@@ -281,6 +282,7 @@ class Services:
     user_providers: UserProviders
     device_reports: Any = None
     device_settings: Any = None
+    server_settings: Any = None
     screens: Any = None
     screen_frames: Any = None
     screen_asks: Any = None
@@ -311,6 +313,8 @@ def build_services(
     stremio_resolver: Resolver = system_resolver,
 ) -> Services:
     db = Database(cfg.db_path)
+    server_settings = ServerSettings(cfg, db)
+    server_settings.apply()
     ledger = LedgerService(db, cfg.ledger.keep_days)
     llm = LLMClient(cfg, transport=llm_transport, db=db)
     gate = YoutubeGate(cfg.youtube, db, clock, ledger=ledger)
@@ -354,6 +358,7 @@ def build_services(
         cfg=cfg,
         db=db,
         auth=auth,
+        server_settings=server_settings,
         llm=llm,
         transcripts=transcripts,
         assessor=assessor,
@@ -1238,6 +1243,29 @@ def create_app(
             return svc.auth.set_policy(name, body.root).model_dump()
         except PairError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
+
+    @app.get("/v1/admin/server-settings")
+    async def admin_server_settings(admin: UserConfig = Depends(admin_user)):
+        return svc.server_settings.document()
+
+    @app.put("/v1/admin/server-settings")
+    async def admin_server_settings_put(
+        request: Request, body: dict[str, Any], admin: UserConfig = Depends(admin_user)
+    ):
+        principal = getattr(request.state, "principal", None)
+        token_id = principal.token_id if principal is not None else CONFIG_TOKEN_ID
+        try:
+            return svc.server_settings.change(
+                body.get("settings"), by=admin.name, token_id=token_id
+            )
+        except ServerSettingsError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/v1/admin/server-settings/history")
+    async def admin_server_settings_history(
+        limit: int = Query(50, ge=1, le=500), admin: UserConfig = Depends(admin_user)
+    ):
+        return {"entries": svc.server_settings.history(limit)}
 
     @app.get("/v1/admin/features")
     async def admin_features(admin: UserConfig = Depends(admin_user)):

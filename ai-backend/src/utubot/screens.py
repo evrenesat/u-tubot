@@ -646,7 +646,7 @@ def _header_block(headers: dict[str, str]) -> str:
     return "".join(f"{name}: {value}\r\n" for name, value in headers.items())
 
 
-def youtube_stream(cfg: Config, video_id: str) -> StreamSource:
+def youtube_stream(cfg: Config, video_id: str, fmt: str = YOUTUBE_FORMAT) -> StreamSource:
     """The direct address of a YouTube video's stream, with the headers yt-dlp says it needs, through yt-dlp.
     Blocking; failures are classified."""
     opts = {
@@ -654,7 +654,7 @@ def youtube_stream(cfg: Config, video_id: str) -> StreamSource:
         "no_warnings": True,
         "noplaylist": True,
         "skip_download": True,
-        "format": YOUTUBE_FORMAT,
+        "format": fmt,
         "socket_timeout": cfg.screens.frame_timeout_s,
     }
     try:
