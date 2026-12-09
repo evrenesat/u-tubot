@@ -18,6 +18,7 @@ import com.google.android.exoplayer2.ui.SubtitleView;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitleText;
 import com.liskovsoft.smartyoutubetv2.common.prefs.common.DataChangeBase.OnDataChange;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 
@@ -32,6 +33,7 @@ public class SubtitleManager implements TextOutput, OnDataChange {
     private final AppPrefs mPrefs;
     private final PlayerData mPlayerData;
     private CharSequence subsBuffer;
+    private UtubotFilmSubtitleText.Reader mCase;
 
     public static class SubtitleStyle {
         public final int nameResId;
@@ -72,7 +74,8 @@ public class SubtitleManager implements TextOutput, OnDataChange {
     @Override
     public void onCues(List<Cue> cues) {
         if (mSubtitleView != null) {
-            mSubtitleView.setCues(forceCenterAlignment(cues));
+            mCase = UtubotFilmSubtitleText.reader(mCase);
+            mSubtitleView.setCues(forceCenterAlignment(mCase.cues(cues)));
         }
     }
 

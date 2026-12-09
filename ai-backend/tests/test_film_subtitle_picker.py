@@ -154,6 +154,19 @@ async def test_the_file_route_gives_webvtt_and_asks_the_addon_once(picker_env):
     assert len([u for u in picker_env.addon.requests if "/subtitles/" in u]) == 1
 
 
+async def test_the_file_route_gives_sentence_case_for_a_capitals_subtitle(picker_env):
+    picker_env.addon.files["/2.srt"] = srt(
+        [(5.0, 9.0, "HELLO THERE, FRIEND."), (12.0, 14.0, "[MUSIC PLAYING]")]
+    )
+
+    r = await picker_env.client.get("/v1/films/subtitles/en-best.vtt", params=PARAMS)
+
+    assert r.status_code == 200, r.text
+    assert "Hello there, friend." in r.text and "[MUSIC PLAYING]" in r.text
+    assert "HELLO THERE" not in r.text
+    assert "00:00:05.000 --> 00:00:09.000" in r.text
+
+
 async def test_an_unknown_subtitle_or_a_bad_key_is_refused(picker_env):
     unknown = await picker_env.client.get("/v1/films/subtitles/nope.vtt", params=PARAMS)
     assert unknown.status_code == 404

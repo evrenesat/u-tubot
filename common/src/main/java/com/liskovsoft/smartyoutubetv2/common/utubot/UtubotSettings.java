@@ -44,6 +44,7 @@ public class UtubotSettings {
     private static final String KEY_AUTO_CAPTIONS = "auto_captions";
     private static final String KEY_AUTO_CUTS = "auto_cuts";
     private static final String KEY_AUTO_TRAILER = "auto_trailer";
+    private static final String KEY_SUBTITLE_CASE = "subtitle_case";
     private static final String KEY_CUT_JUMP = "cut_jump";
     private static final String KEY_CUT_LEGEND_SHOWN = "cut_legend_shown";
     private static final String KEY_WAIT_MS = "wait_ms";
@@ -442,6 +443,16 @@ public class UtubotSettings {
         changed(KEY_AUTO_TRAILER);
     }
 
+    /** Subtitles written in capitals are shown and sent in sentence case (on by default; the other tracks are never changed) */
+    public boolean isSubtitleCaseEnabled() {
+        return mPrefs.getBoolean(KEY_SUBTITLE_CASE, true);
+    }
+
+    public void setSubtitleCaseEnabled(boolean enabled) {
+        mPrefs.edit().putBoolean(KEY_SUBTITLE_CASE, enabled).apply();
+        changed(KEY_SUBTITLE_CASE);
+    }
+
     public boolean isApplyReadyCutsEnabled() {
         return mPrefs.getBoolean(KEY_AUTO_CUTS, false);
     }
@@ -589,6 +600,8 @@ public class UtubotSettings {
                 return isApplyReadyCutsEnabled();
             case KEY_AUTO_TRAILER:
                 return isAutoTrailerEnabled();
+            case KEY_SUBTITLE_CASE:
+                return isSubtitleCaseEnabled();
             case KEY_WAIT_MS:
                 return getWaitMs();
             case KEY_UPDATE_CHECKS:
@@ -645,6 +658,9 @@ public class UtubotSettings {
                 break;
             case KEY_AUTO_TRAILER:
                 setAutoTrailerEnabled((Boolean) value);
+                break;
+            case KEY_SUBTITLE_CASE:
+                setSubtitleCaseEnabled((Boolean) value);
                 break;
             case KEY_WAIT_MS:
                 setWaitMs((Integer) value);

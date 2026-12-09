@@ -139,6 +139,8 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
                 option -> mSettings.setScreenShareEnabled(option.isSelected()), mSettings.isScreenShareEnabled())));
         categories.add(OptionCategory.singleSwitch(UiOptionItem.from(context.getString(R.string.utubot_auto_trailer), context.getString(R.string.utubot_auto_trailer_desc),
                 option -> mSettings.setAutoTrailerEnabled(option.isSelected()), mSettings.isAutoTrailerEnabled())));
+        categories.add(OptionCategory.singleSwitch(UiOptionItem.from(context.getString(R.string.utubot_subtitle_case), context.getString(R.string.utubot_subtitle_case_desc),
+                option -> mSettings.setSubtitleCaseEnabled(option.isSelected()), mSettings.isSubtitleCaseEnabled())));
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_auto_channels),
                 context.getString(R.string.utubot_auto_channels_desc), option -> showAutoChannels())));
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_cut_jump),

@@ -29,7 +29,9 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitleText;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.VideoMenuPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.VideoMenuPresenter.VideoMenuCallback;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.AutoFrameRateSettingsPresenter;
@@ -407,6 +409,7 @@ public class PlayerUIController extends BasePlayerController {
         // A track picked by the app (e.g. the HQ captions of u·tubot) rather than from the dialog: the button follows it
         if (track.getType() == FormatItem.TYPE_SUBTITLE) {
             setSubtitleButtonState();
+            UtubotFilmSubtitleText.selectTrack(UtubotSettings.instance(getContext()).isSubtitleCaseEnabled(), track.getLanguage());
         }
     }
 

@@ -147,10 +147,10 @@ public final class UtubotFilmSubtitles {
     }
 
     /** Where a subtitle of a release is kept after it was downloaded, with its delay applied */
-    public static File file(Context context, String releaseId, String subtitleId, long delayMs) {
+    public static File file(Context context, String releaseId, String subtitleId, long delayMs, boolean subtitleCase) {
         File dir = new File(new File(context.getCacheDir(), DIR), releaseId);
 
-        return new File(dir, safe(subtitleId) + (delayMs == 0 ? "" : "." + delayMs) + ".vtt");
+        return new File(dir, safe(subtitleId) + (subtitleCase ? ".case" : "") + (delayMs == 0 ? "" : "." + delayMs) + ".vtt");
     }
 
     private static String safe(String text) {

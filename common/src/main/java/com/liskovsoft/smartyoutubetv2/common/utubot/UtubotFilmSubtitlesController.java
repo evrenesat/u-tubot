@@ -488,8 +488,9 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     private void applyExternal(Video video, Choice choice, @Nullable Entry entry) {
         UtubotFilmPlay film = video.film;
         UtubotSettings settings = UtubotSettings.instance(getContext());
-        File raw = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice.id, 0);
-        File shifted = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice.id, choice.delayMs);
+        File raw = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice.id, 0, false);
+        boolean subtitleCase = settings.isSubtitleCaseEnabled();
+        File shifted = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice.id, choice.delayMs, subtitleCase);
         String label = entry != null ? entry.label : UtubotSubtitlePicker.languageName(choice.lang);
 
         if (UtubotPlayerLog.isEnabled()) {
@@ -502,7 +503,8 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
                         String text = raw.isFile() ? new String(Files.readAllBytes(raw.toPath()), StandardCharsets.UTF_8)
                                 : new UtubotClient(settings.getUrl(), settings.getToken()).quiet().filmSubtitleFile(film, choice.id, TIMEOUT_MS);
                         write(raw, text);
-                        write(shifted, UtubotFilmSubtitles.shiftVtt(text, choice.delayMs));
+                        String cased = subtitleCase ? UtubotSubtitleCase.normalizeVtt(text, choice.lang) : text;
+                        write(shifted, UtubotFilmSubtitles.shiftVtt(cased, choice.delayMs));
                     }
 
                     return shifted;
