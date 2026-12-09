@@ -1,6 +1,7 @@
 // The briefing page: loads one briefing (by query id, or the embedded dev fixture), fits the 1920x1080 stage to the
 // viewport, and moves between pages with the remote keys. Left and Right flip, Escape or Backspace goes back a page,
-// Home and End jump to the ends. Nothing here calls out: the only requests are the briefing JSON and its pictures.
+// Home and End jump to the ends. The embedded fixture is shown only with ?demo=1. Nothing here calls out: the only
+// requests are the briefing JSON and its pictures.
 
 import { fitScale, normalise } from "./model.js";
 import { renderPages } from "./render.js";
@@ -11,6 +12,10 @@ const KEYS = Object.freeze({ ArrowRight: 1, ArrowDown: 1, Enter: 1, ArrowLeft: -
 export function briefingId(search) {
   const id = new URLSearchParams(search).get("id") || "";
   return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : "";
+}
+
+export function demoRequested(search) {
+  return new URLSearchParams(search).get("demo") === "1";
 }
 
 export function currentIndex(index, step, total) {
@@ -68,6 +73,7 @@ export const FIXTURE_URL = "/ui/briefing/fixtures/demo.json";
 
 export async function loadSource(win = window) {
   const id = briefingId(win.location.search);
+  if (!id && !demoRequested(win.location.search)) throw new Error("no briefing id");
   const url = id ? `/v1/me/briefings/${id}` : FIXTURE_URL;
   const res = await win.fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(`briefing ${res.status}`);

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import "./dom-stub.mjs";
 import { assetOf, fitScale, normalise, PAGE_TYPES, sameOriginUrl } from "../../src/utubot/web/ui/briefing/js/model.js";
 import { renderPages } from "../../src/utubot/web/ui/briefing/js/render.js";
-import { briefingId, currentIndex, keyStep, showPage } from "../../src/utubot/web/ui/briefing/js/main.js";
+import { briefingId, currentIndex, demoRequested, keyStep, loadSource, showPage } from "../../src/utubot/web/ui/briefing/js/main.js";
 
 const BASE = "https://utubot.example.com/ui/briefing/index.html";
 const fixture = JSON.parse(
@@ -71,6 +71,23 @@ test("the briefing id in the query is a short safe token or nothing", () => {
   assert.equal(briefingId("?id=../../etc"), "");
   assert.equal(briefingId("?id=" + "a".repeat(65)), "");
   assert.equal(briefingId(""), "");
+});
+
+test("the fixture is shown only when asked for with demo=1", async () => {
+  const fetched = [];
+  const win = (search) => ({
+    location: { search },
+    fetch: async (url) => {
+      fetched.push(url);
+      return { ok: true, json: async () => ({ pages: [] }) };
+    },
+  });
+  assert.equal(demoRequested("?demo=1"), true);
+  assert.equal(demoRequested("?demo=0"), false);
+  await assert.rejects(loadSource(win("")), /no briefing id/);
+  await loadSource(win("?demo=1"));
+  await loadSource(win("?id=abc"));
+  assert.deepEqual(fetched, ["/ui/briefing/fixtures/demo.json", "/v1/me/briefings/abc"]);
 });
 
 test("the scale fits 1920x1080 to any viewport, both ways", () => {

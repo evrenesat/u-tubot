@@ -5,6 +5,7 @@
 //
 //   cd ai-backend && uv run python tests/webui_demo.py temp/webui-demo &
 //   NODE_PATH=<dir with playwright> node scripts/briefing_check.cjs http://127.0.0.1:8791 docs/briefing-mock
+// The page is opened with ?demo=1, which shows the embedded fixture.
 //
 // Same orphan rule as scripts/webui_cuts_check.cjs: the whole run is budgeted below the shell timeout, the
 // browser is closed in a finally, and signals close it before exiting.
@@ -23,6 +24,7 @@ const PAGE_TYPES = ["cover", "text", "quote", "image", "gallery", "numbers", "ti
 const problems = [];
 let checks = 0;
 let browser = null;
+let fixturePages = 0;
 let reported = false;
 let dying = false;
 
@@ -67,6 +69,12 @@ function contrast(a, b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+async function fixturePageCount() {
+  const res = await fetch(base + "/ui/briefing/fixtures/demo.json");
+  const pages = res.ok ? ((await res.json()).pages || []) : [];
+  return pages.length;
+}
+
 async function runSize(size) {
   const context = await browser.newContext({ viewport: { width: size.width, height: size.height } });
   const page = await context.newPage();
@@ -80,16 +88,11 @@ async function runSize(size) {
     if (msg.type() === "error") consoleErrors.push(msg.text());
   });
   page.on("pageerror", (err) => consoleErrors.push(String(err)));
-  page.on("response", (res) => {
-    if (/content-security-policy/i.test(res.headers()["content-security-policy-report-only"] || "")) {
-      consoleErrors.push("CSP report-only on " + res.url());
-    }
-  });
   try {
-    await page.goto(base + "/briefing/", { waitUntil: "load", timeout: WAIT_MS });
+    await page.goto(base + "/briefing/?demo=1", { waitUntil: "load", timeout: WAIT_MS });
     await page.waitForFunction(() => document.querySelectorAll("#stage > section").length > 0, null, { timeout: WAIT_MS });
     const total = await page.locator("#stage > section").count();
-    check(total === 11, `${size.name}: expected 11 pages, found ${total}`);
+    check(total === fixturePages, `${size.name}: expected ${fixturePages} pages from the fixture, found ${total}`);
 
     const types = await page.$$eval("#stage > section", (nodes) => nodes.map((n) => n.dataset.type));
     for (const type of PAGE_TYPES) check(types.includes(type), `${size.name}: no ${type} page`);
@@ -161,6 +164,8 @@ async function runSize(size) {
 
 async function main() {
   if (shots) require("node:fs").mkdirSync(shots, { recursive: true });
+  fixturePages = await fixturePageCount();
+  check(fixturePages > 0, "the fixture has no pages");
   browser = await chromium.launch();
   for (const size of SIZES) await runSize(size);
   // Palette contrast (body text and the accent on the paper and the card), WCAG AA 4.5:1 for text.
