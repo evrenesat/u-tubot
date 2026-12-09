@@ -22,6 +22,11 @@
             android:name="com.liskovsoft.smartyoutubetv2.tv.utubot.harness.FilmOpenHarnessActivity"
             android:exported="true"
             android:theme="@android:style/Theme.NoDisplay" />
+        <!-- Opens the briefing screen with the backend's fixture (see BriefingHarnessActivity, happy-path step 8) -->
+        <activity
+            android:name="com.liskovsoft.smartyoutubetv2.tv.utubot.harness.BriefingHarnessActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay" />
     </application>
 
 </manifest>

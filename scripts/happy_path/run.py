@@ -32,6 +32,8 @@ ONLY = {s for s in os.environ.get("HP_ONLY", "").split(",") if s}
 PKG = droid.PKG
 HOME_ACTIVITY = "com.liskovsoft.smartyoutubetv2.tv.launchers.HomeLauncherActivity"
 HARNESS_ACTIVITY = "com.liskovsoft.smartyoutubetv2.tv.utubot.harness.CaptionsHarnessActivity"
+BRIEFING_HARNESS = "com.liskovsoft.smartyoutubetv2.tv.utubot.harness.BriefingHarnessActivity"
+BRIEFING_ACTIVITY = "com.liskovsoft.smartyoutubetv2.tv.utubot.UtubotBriefingActivity"
 DETAILS_BUDGET_S = 2.0
 PLAYER_START_S = 30
 CUT_BUILD_S = 90
@@ -328,10 +330,27 @@ def step_7_settings():
     log("settings after %.1f s: %s" % (took, sorted({x.text for x in nodes if x.text})[:8]))
 
 
+def step_8_briefing():
+    """A briefing opens full screen with its cover; Right flips to the next page; Back returns to the screen it came from."""
+    shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
+    wait_for("the main screen", lambda n: text_of(n, "modern_top_bar_search"), timeout=20)
+    shell("am start -n %s/%s" % (PKG, BRIEFING_HARNESS))
+    droid.wait_activity("UtubotBriefingActivity", 15)
+    nodes, took = wait_for("the briefing cover", lambda n: has_text(n, "1 / 11") or has_text(n, "Dunes"), timeout=30)
+    log("briefing cover after %.1f s" % took)
+    key("right", pause=1.0)
+    nodes, took = wait_for("the second page", lambda n: has_text(n, "2 / 11"), timeout=10)
+    log("second page after %.1f s" % took)
+    key("BACK", pause=1.5)
+    if "UtubotBriefingActivity" in droid.top_activity():
+        raise StepFailed("Back did not leave the briefing (top: %s)" % droid.top_activity())
+    wait_for("the main screen again", lambda n: text_of(n, "modern_top_bar_search"), timeout=20)
+
+
 STEPS = [("1", "app starts to the main screen", step_1_start), ("2", "film card opens details with streams", step_2_film_details),
          ("3", "play a stream, the picture runs", step_3_play), ("4", "build a cut, play it", step_4_cut),
          ("5", "YouTube video opens and plays", step_5_youtube), ("6", "search shows rows", step_6_search),
-         ("7", "settings opens", step_7_settings)]
+         ("7", "settings opens", step_7_settings), ("8", "briefing opens, Right flips, Back returns", step_8_briefing)]
 
 
 def version_of(apk):
