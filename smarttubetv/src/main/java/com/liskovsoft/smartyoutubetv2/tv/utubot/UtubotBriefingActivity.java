@@ -36,7 +36,7 @@ public class UtubotBriefingActivity extends LeanbackActivity {
 
         if (url == null) {
             MessageHelpers.showLongMessage(this, R.string.utubot_briefing_unavailable);
-            finish();
+            finishReally();
             return;
         }
 
@@ -45,7 +45,7 @@ public class UtubotBriefingActivity extends LeanbackActivity {
         } catch (Exception e) {
             // No WebView on this TV (its provider is missing or disabled)
             MessageHelpers.showLongMessage(this, R.string.utubot_briefing_unavailable);
-            finish();
+            finishReally();
             return;
         }
 
@@ -73,7 +73,13 @@ public class UtubotBriefingActivity extends LeanbackActivity {
         });
 
         setContentView(mWebView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mWebView.requestFocus();
         mWebView.loadUrl(url);
+    }
+
+    @Override
+    public void onBackPressed() {
+        finishReally();
     }
 
     @Override
@@ -98,6 +104,6 @@ public class UtubotBriefingActivity extends LeanbackActivity {
         }
 
         MessageHelpers.showLongMessage(this, R.string.utubot_briefing_unavailable);
-        finish();
+        finishReally();
     }
 }
