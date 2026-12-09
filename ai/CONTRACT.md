@@ -2513,3 +2513,12 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - `GET /v1/admin/server-settings/history?limit=` -> `{"entries":[{id,key,old,new,by,token,at}]}` (token is the token id, never the token).
 - Overlay table `server_settings(key, json, changed_at, changed_by)`; audit `server_settings_audit(id, key, old_json, new_json, by_user, token_id, at)`; both additive.
 - Merge: `build_services` merges the overlay over `config.toml` before any service is built. A `live` change replaces `cfg.research` (read per use). A `restart` key (`workers`, `image_cache_mb`, `browser_mcp_url`, `browser_gateway_url`) is saved and reported `restart_needed` until the server restarts.
+
+### Link measurement and the stream choice (addendum, 2026-12-08, UTB-1120)
+
+- The TV keeps its own link estimate, device-local, not synced: the media loads' throughput (bits per second) for 20 minutes, persisted in the `utubot_link` preferences. The estimate is the 20th percentile of the window, unknown below 5 loads.
+- The effective link for the stream choice is the smaller of the measured speed and 0.7 of the Wi-Fi link speed (Mbit/s, `WifiManager`); with neither known it is 200 Mbit/s. A stream whose average bitrate times 1.5 exceeds it ranks below the ones that fit.
+- A film's stall record carries `linkMeasuredKbps` and `linkWifiMbps` in `detail`. Its `throughputKbps` and `hosts` remain NULL until the film's source is a timed load.
+- Not yet: film buffer sizing from the bitrate, the disk read-ahead, the on-screen indicator and the Wi-Fi band notice (UTB-1120 follow-up).
+- Parity: the browser extension side is not in this change; the TV-only scope is open for the owner to confirm against `ai/BROWSER_EXTENSION_PLAN.md`.
+

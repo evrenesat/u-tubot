@@ -1,3 +1,12 @@
+## 2026-12-08 (UTB-1120: the TV measures its link; the stream choice follows it)
+
+- Cause (owner's TCL on 2.4 GHz Wi-Fi 4, 144 Mbit/s link): the stream choice assumed a fixed 200 Mbit/s link, so 4K files (30-60 Mbit/s) ranked first and stalled. The stall record had `throughputKbps` and `hosts` NULL: the film's progressive source is not a timed load, so nothing measured it.
+- Now: `UtubotLinkMeter` keeps the media loads' throughputs (bytes over load time, loads under 200 ms ignored) in preferences for 20 minutes; `UtubotLinkEstimate.p20` is the 20th percentile, so one slow load does not lower it, and it is unknown below 5 loads. The Wi-Fi link speed is read from `WifiManager` (`ACCESS_WIFI_STATE`). The effective link is the smaller of the measured speed and 0.7 of the Wi-Fi link speed, else 200 Mbit/s. `UtubotFilmFormat.Device.linkBitsPerS()` carries it into `UtubotStreamChoice.limitsFor`.
+- Stall records carry `linkMeasuredKbps` and `linkWifiMbps` (ErrorFixerController).
+- Not in this change (follow-up): the film buffer policy `FilmBufferPlan` (time target from the bitrate and the cap, 20 s resume, 15 s after rebuffer) is written and tested but not wired into `ExoPlayerInitializer`, because the load control is shared with YouTube and created before a film is known; the buffer type setting, the 'Film buffer' setting, the disk read-ahead through `SimpleCache`, the on-screen buffer indicator and the 'Slow network' notice are not built yet.
+- Tests: `UtubotLinkEstimateTest` (window, percentile, one slow sample, forgetting, preference round trip), `FilmBufferPlanTest`, `UtubotStreamChoiceTest.owner_4kTvOn2GHzWifi_prefers1080` and the effective-link cases. `:common:testStutubotDebugUnitTest` green.
+- Not run on a device; no emulator screenshots taken.
+
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
 - Cause: the answer's language was only asked for in the writer's prompt ("in the language of the question"). An English question on a Turkish video with an English screen got a half-Turkish answer, and the spoken answer used the one English voice, so Turkish was read as gibberish.
