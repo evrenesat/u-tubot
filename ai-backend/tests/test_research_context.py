@@ -4,15 +4,20 @@ captions only, no network."""
 
 from __future__ import annotations
 
-from tests.test_research import ask, finished, with_tv, world  # noqa: F401  (the `world` fixture)
+import json
+
+from tests.test_research import GOOD, ask, finished, with_tv, world  # noqa: F401  (the `world` fixture)
 from utubot.research import SPOILER_TYPE, spoiler_leaks
 from utubot.research_context import (
     AFTER_HEAD,
     BEFORE_HEAD,
+    BUDGET_NOTE,
+    CUT_NOTE,
+    NO_CAPTIONS_NOTE,
     CaptionLine,
     Episode,
+    before_block,
     budget_chars,
-    estimate_tokens,
     stable_context,
 )
 
@@ -35,12 +40,6 @@ SERIES_STATE = {"screen": "film", "film": SERIES_FILM, "position_s": 60.0}
 
 def _spoken_by_line(lines: list[CaptionLine]) -> str:
     return "\n".join(f"[{i}] {line.text}" for i, line in enumerate(lines))
-
-
-def test_the_token_estimate_uses_the_project_chars_per_token():
-    assert estimate_tokens(4000, 4) == 1000
-    assert estimate_tokens(4000, 4.0) == 1000
-    assert estimate_tokens(0, 4) == 0
 
 
 def test_the_budget_is_the_window_share_minus_the_answer_reserve_in_characters():
@@ -87,7 +86,7 @@ def test_the_spoiler_zone_is_never_read_into_the_before_text():
     assert "reveal" not in text[: text.index(AFTER_HEAD)]
 
 
-def test_other_episodes_come_previous_first_newest_first_and_are_capped():
+def test_other_episodes_come_previous_first_then_the_rest_nearest_first_and_are_capped():
     episodes = [
         Episode("S01E02", "Previous", [CaptionLine(0, "prev")]),
         Episode("S01E01", "Older", [CaptionLine(0, "older")]),
@@ -196,3 +195,112 @@ def test_the_spoiler_zone_never_pushes_the_context_past_the_budget():
     for budget in (500, 2000, 9000):
         text = stable_context([], after, [], budget, 0)
         assert len(text) <= budget
+
+
+def test_a_budget_too_small_for_any_line_says_so_and_is_not_the_no_captions_note():
+    text = stable_context([CaptionLine(10, "x" * 200)], [], [], 60, 0)
+    assert text == ""
+    assert BUDGET_NOTE != NO_CAPTIONS_NOTE
+
+
+def test_the_cut_note_is_printed_when_lines_are_left_out_and_the_budget_holds_it():
+    lines = [CaptionLine(i, f"line {i}") for i in range(50)]
+    budget = len(BEFORE_HEAD) + 1 + len(CUT_NOTE) + 1 + 6 * 16
+    text = before_block(lines, budget)
+    assert len(text) <= budget
+    assert CUT_NOTE in text
+    assert "[00:49] line 49" in text
+
+
+def test_no_cut_note_when_every_line_fits():
+    lines = [CaptionLine(i, f"line {i}") for i in range(3)]
+    assert CUT_NOTE not in before_block(lines, 10_000)
+
+
+def test_a_quick_answer_gets_a_smaller_stable_block_than_an_accurate_one_on_the_same_title():
+    lines = [CaptionLine(i * LINE_S, f"Line {i} " + "words " * 12) for i in range(3000)]
+    quick = budget_chars(100_000, 0.3, 8000, 4)
+    accurate = budget_chars(100_000, 0.6, 8000, 4)
+    small = stable_context(lines, [], [], quick, 0)
+    large = stable_context(lines, [], [], accurate, 0)
+    assert len(small) <= quick < accurate
+    assert len(small) < len(large)
+
+
+async def test_quick_and_accurate_answers_use_their_own_share_of_the_window(
+    env,
+    world,  # noqa: F811
+):
+    env.svc.transcripts.store_client_captions(
+        SERIES_FILM["id"],
+        "Whigham: Where were you last night?",
+        "en",
+        "manual",
+        segments=[(i * LINE_S, i * LINE_S + 2, f"Line {i} " + "words " * 12) for i in range(3000)],
+    )
+    env.svc.research.cfg.research.context_window_default = 100_000
+    await with_tv(env, SERIES_STATE)
+    await finished(env, (await ask(env, "quick: who is the keeper?"))["id"])
+    quick = world.messages_of["write"][1]["content"]
+    await finished(env, (await ask(env, "Who is the keeper, in depth?"))["id"])
+    accurate = world.messages_of["write"][1]["content"]
+    quick_stable = quick[: quick.index("Question: ")]
+    accurate_stable = accurate[: accurate.index("Question: ")]
+    assert quick_stable != accurate_stable
+    assert len(quick_stable) < len(accurate_stable)
+
+
+async def test_a_title_missing_from_the_cache_is_fetched_before_the_note_is_used(
+    env,
+    world,  # noqa: F811
+    monkeypatch,
+):
+    fetched = []
+
+    async def fake_get(video_id, priority=0, recheck=False, want_words=False):
+        fetched.append(video_id)
+        raise env.svc.transcripts.__class__.__mro__[0] and __import__(
+            "utubot.transcripts", fromlist=["NoCaptions"]
+        ).NoCaptions(video_id)
+
+    monkeypatch.setattr(env.svc.transcripts, "get", fake_get)
+    await with_tv(env, {"screen": "player", "video_id": "abcdefghijk", "position_s": 5.0})
+    await finished(env, (await ask(env, "Who is in this?"))["id"])
+    assert fetched == ["abcdefghijk"]
+    assert NO_CAPTIONS_NOTE in world.messages_of["write"][1]["content"]
+
+
+async def test_a_twist_in_a_reply_is_refused_when_the_writer_puts_it_in_normal_text(
+    env,
+    world,  # noqa: F811
+):
+    env.svc.transcripts.store_client_captions(
+        SERIES_FILM["id"],
+        "Whigham: Where were you last night? " + TWIST,
+        "en",
+        "manual",
+        segments=[(10.0, 12.0, "Whigham: Where were you last night?"), (70.0, 72.0, TWIST)],
+    )
+    leaking = {
+        **GOOD,
+        "spoken": TWIST,
+        "blocks": [
+            {"type": "text", "markdown": TWIST},
+            {"type": SPOILER_TYPE, "warning": "Spoiler about the ending", "markdown": TWIST},
+        ],
+    }
+    world.replies = [json.dumps(leaking), json.dumps(GOOD)]
+    await with_tv(env, {**SERIES_STATE, "position_s": 65.0})
+    view = await finished(env, (await ask(env, "How does the keeper's story end?"))["id"])
+    assert view["status"] == "done"
+    assert TWIST not in json.dumps(view["answer"]["spoken"])
+    assert all(b.get("markdown") != TWIST for b in view["answer"]["blocks"] if b["type"] == "text")
+
+
+def test_the_cap_keeps_the_nearest_episode_after_the_position_not_the_furthest():
+    episodes = [
+        Episode("S01E04", "Next", [CaptionLine(0, "next")]),
+        Episode("S02E10", "Far", [CaptionLine(0, "far")]),
+    ]
+    text = stable_context([], [], episodes, 100_000, 1)
+    assert "S01E04" in text and "S02E10" not in text

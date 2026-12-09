@@ -22,6 +22,7 @@ AFTER_HEAD = (
 )
 OTHER_HEAD = "Other episode of this series, {code} {title} (captions the server holds):"
 NO_CAPTIONS_NOTE = "No captions are stored for this title: answer from the screen and the sources only, and say so."
+BUDGET_NOTE = "The captions of this title do not fit the context budget: answer from the screen and the sources only."
 CUT_NOTE = "(the oldest captions before the position are left out: the budget ends there)"
 FENCE = "```"
 JOIN = "\n\n"
@@ -40,10 +41,6 @@ class Episode:
     lines: list[CaptionLine] = field(default_factory=list)
 
 
-def estimate_tokens(chars: int, chars_per_token: float) -> int:
-    return int(chars / chars_per_token)
-
-
 def budget_chars(window: int, share: float, reserve_tokens: int, chars_per_token: float) -> int:
     """The characters the context may take: window x share, minus the answer reserve, in characters."""
     tokens = max(0, int(window * share) - reserve_tokens)
@@ -54,22 +51,31 @@ def row(line: CaptionLine) -> str:
     return f"[{fmt_ts(line.start)}] {line.text}"
 
 
-def before_block(lines: list[CaptionLine], budget: int) -> str:
-    """The lines before the position, newest kept: the oldest go first when the budget is short."""
+def _newest_rows(rows: list[str], budget: int, used: int) -> list[str]:
     kept: list[str] = []
-    used = len(BEFORE_HEAD) + 1 + len(CUT_NOTE) + 1
-    for line in reversed(lines):
-        text = row(line)
+    for text in reversed(rows):
         if used + len(text) + 1 > budget:
             break
         kept.append(text)
         used += len(text) + 1
+    kept.reverse()
+    return kept
+
+
+def before_block(lines: list[CaptionLine], budget: int) -> str:
+    """The lines before the position, newest kept: the oldest go first when the budget is short. The cut note takes
+    its room only when lines are actually left out."""
+    rows = [row(line) for line in lines]
+    base = len(BEFORE_HEAD) + 1
+    kept = _newest_rows(rows, budget, base)
+    if len(kept) < len(rows):
+        kept = _newest_rows(rows, budget, base + len(CUT_NOTE) + 1)
+        if not kept:
+            return ""
+        kept = [CUT_NOTE, *kept]
     if not kept:
         return ""
-    kept.reverse()
-    cut = len(kept) < len(lines)
-    body = "\n".join(([CUT_NOTE] if cut else []) + kept)
-    return f"{BEFORE_HEAD}\n{body}"
+    return f"{BEFORE_HEAD}\n" + "\n".join(kept)
 
 
 def after_block(lines: list[CaptionLine], budget: int) -> str:

@@ -28,15 +28,16 @@ import httpx
 from .browser_headers import ACCEPT_LANGUAGE, browser_headers
 from .captions.asr import normalize_language
 from .config import Config, ResearchConfig, UserConfig
+from .content import tokens_of
 from .db import Database
 from .films import parse_source_key
 from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
 from .research_context import (
+    BUDGET_NOTE,
     NO_CAPTIONS_NOTE,
     CaptionLine,
     Episode,
     budget_chars,
-    estimate_tokens,
     stable_context,
 )
 from .research_lang import (
@@ -61,6 +62,7 @@ from .screens import (
     digest,
 )
 from .secretstore import SecretsUnavailable
+from .transcripts import NoCaptions
 from .urlguard import RequestTooLarge, UrlRejected, guarded_get, system_resolver
 from .userproviders import UserProvider, bind_call, unbind_call
 from .videoref import VIDEO_ID_RE
@@ -1846,7 +1848,7 @@ class ResearchService:
                 await self._read(task_id, found)
         scene_part = SCENE_HEAD + scene if scene else ""
         context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
-        stable = self._stable_captions(state, quick, self._write_alias(quick))
+        stable = await self._stable_captions(state, quick, self._write_alias(quick))
         answer = await self._write(
             task_id,
             user,
@@ -2059,17 +2061,17 @@ class ResearchService:
         return rc.accurate_model or self.cfg.llm.answer.model
 
     def _log_prompt(self, task_id: int, messages: list[dict[str, Any]], stable: str) -> None:
-        chars = sum(len(str(m.get("content") or "")) for m in messages)
-        tokens = estimate_tokens(chars, self.cfg.summary.chars_per_token)
+        text = "".join(str(m.get("content") or "") for m in messages)
+        tokens = tokens_of(text, self.cfg.summary.chars_per_token)
         log.info(
-            "research prompt: task=%s estimated_tokens=%s stable_prefix_chars=%s cached_prefix_hint=%s",
+            "research prompt: task=%s estimated_tokens=%s stable_prefix_chars=%s stable_prefix_set=%s",
             task_id,
             tokens,
             len(stable),
             bool(stable),
         )
 
-    def _stable_captions(self, state: dict[str, Any], quick: bool, model_alias: str) -> str:
+    async def _stable_captions(self, state: dict[str, Any], quick: bool, model_alias: str) -> str:
         """The whole captions of the playing title and of the other episodes, within the mode's share of the alias
         window. The text depends only on the title and the position, so questions on one title share its prefix."""
         rc = self.cfg.research
@@ -2088,15 +2090,22 @@ class ResearchService:
             window, share, rc.answer_reserve_tokens, float(self.cfg.summary.chars_per_token)
         )
         split = bucket_of(float(state.get("position_s") or 0.0), rc.position_bucket_s)
-        lines = self._title_lines(str(video))
+        lines = await self._title_lines(str(video), fetch=state.get("screen") == "player")
         before = [line for line in lines if line.start <= split]
         after = [line for line in lines if line.start > split]
-        episodes = self._series_episodes(state)
+        episodes = await self._series_episodes(state)
+        if not lines and not episodes:
+            return NO_CAPTIONS_NOTE
         text = stable_context(before, after, episodes, budget, rc.max_other_episodes)
-        return text if text else NO_CAPTIONS_NOTE
+        return text if text else BUDGET_NOTE
 
-    def _title_lines(self, video: str) -> list[CaptionLine]:
+    async def _title_lines(self, video: str, *, fetch: bool = False) -> list[CaptionLine]:
         found = self.transcripts.cached(video)
+        if found is None and fetch:
+            try:
+                found = await self.transcripts.get(video, CALL_PRIORITY.get())
+            except (NoCaptions, YoutubeError):
+                return []
         if found is None:
             return []
         if found.segments:
@@ -2107,9 +2116,9 @@ class ResearchService:
             ]
         return [CaptionLine(0.0, " ".join(found.text.split()))] if found.text.strip() else []
 
-    def _series_episodes(self, state: dict[str, Any]) -> list[Episode]:
-        """Other episodes of the same series whose captions the server holds: the previous ones first, then the rest,
-        each one newest first within its group."""
+    async def _series_episodes(self, state: dict[str, Any]) -> list[Episode]:
+        """Other episodes of the same series whose captions the server holds: the previous ones first, then the rest.
+        Each group is nearest to this episode first, so a cap keeps the closest episodes."""
         film = state.get("film") or {}
         imdb, season, episode = film.get("imdb"), film.get("season"), film.get("episode")
         if not imdb or not isinstance(season, int) or not isinstance(episode, int):
@@ -2134,13 +2143,13 @@ class ResearchService:
             ):
                 continue
             other = (other_season, other_episode)
-            lines = self._title_lines(row["video_id"])
+            lines = await self._title_lines(row["video_id"])
             if not lines:
                 continue
             title = str(meta.get("title") or "")
             found.append((other, Episode(f"S{other[0]:02d}E{other[1]:02d}", title, lines)))
         previous = sorted((e for e in found if e[0] < (season, episode)), reverse=True)
-        rest = sorted((e for e in found if e[0] > (season, episode)), reverse=True)
+        rest = sorted(e for e in found if e[0] > (season, episode))
         return [e for _, e in previous] + [e for _, e in rest]
 
     def _segment_lines(

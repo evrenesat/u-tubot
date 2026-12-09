@@ -18,6 +18,15 @@
 - Test through a real service: a live `frame_keep_days` change reaches `ResearchService.prune_frames()`.
 - Module docstring now says `[research]` only; the admin surface is not the per-user settings search.
 
+## 2026-12-09 (UTB-1129: PR 651 final-review fixes)
+
+- Captions: a playing YouTube title missing from the cache is fetched through `transcripts.get` before the note; a film is never fetched. The no-captions note is only for a title with none; a budget too small for any line says `BUDGET_NOTE`.
+- `before_block`: the cut note takes its room only when lines are left out, and the output stays within the budget.
+- Other episodes after the position: nearest first (the cap keeps the closest), previous episodes nearest first too.
+- The writer's token count uses `content.tokens_of`; the duplicate estimator is gone. The log says `stable_prefix_set`, not a cache hint.
+- Rejected from review: the window from the model catalogue (the catalogue has no context window and `llm.py` has no alias contract; the window stays a config value, to be confirmed), the transcription offer (UTB-1079, deferred in CONTRACT), and `stable` threading through other `_write` callers (only one caller exists).
+- Tests: the quick and accurate shares on one title, the cut-note bound, the budget-too-small note, the cap order, a playing title fetched on a cache miss, and a twist written into normal text being refused.
+
 ## 2026-12-07 (UTB-1097: whole captions of the title in the research context)
 
 - Research context (`research_context.py`, `research.py` `_stable_captions`): the whole stored captions of the playing title and the other episodes of the series go into the writer's context, sized to the answering alias's window (`context_share` 0.6, `quick_context_share` 0.3, `answer_reserve_tokens` 8000, `context_window_default` 100000, `context_windows` per alias). Fill order: before the position, then the fenced spoiler zone after it, then other episodes (previous first, newest first, capped by `max_other_episodes` 8).
