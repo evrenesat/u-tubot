@@ -10,18 +10,35 @@ import java.util.List;
 
 /**
  * The case of the subtitle track the player plays, as the screen shows it and as the film captions keep it. The track is set when a
- * subtitle is selected (its language and the viewer's switch); each consumer holds its own reader of that track, so the cues of one
- * track share one majority window per consumer. A reader is made again when the track changes.
+ * subtitle is selected (its language and the viewer's switch); the switch can change during playback. Each consumer holds its own
+ * reader of that track, so the cues of one track share one majority window per consumer. A reader is made again when the track or
+ * the switch changes.
  */
 public final class UtubotFilmSubtitleText {
     private static volatile Track sTrack = Track.OFF;
+    private static String sLang;
+    private static boolean sEnabled = true;
+    private static boolean sSelected;
 
     private UtubotFilmSubtitleText() {
     }
 
     /** The track now selected: its language sets the case rules; off when the viewer's switch is off or the track is not text */
-    public static void selectTrack(boolean enabled, @Nullable String lang) {
-        sTrack = enabled ? new Track(lang) : Track.OFF;
+    public static synchronized void selectTrack(boolean enabled, @Nullable String lang) {
+        sEnabled = enabled;
+        sLang = lang;
+        sSelected = true;
+        publish();
+    }
+
+    /** The viewer's switch changed: the track on the screen follows it at once */
+    public static synchronized void setEnabled(boolean enabled) {
+        sEnabled = enabled;
+        publish();
+    }
+
+    private static void publish() {
+        sTrack = sSelected && sEnabled ? new Track(sLang) : Track.OFF;
     }
 
     /** A reader of the selected track: one per consumer, made again when the track changes */
@@ -71,7 +88,7 @@ public final class UtubotFilmSubtitleText {
             List<Cue> out = new ArrayList<>(cues.size());
 
             for (Cue cue : cues) {
-                out.add(cue.text == null ? cue : new Cue(mCase.apply(cue.text.toString())));
+                out.add(cue.text == null ? cue : recase(cue, mCase.apply(cue.text.toString())));
             }
 
             return out;
@@ -84,5 +101,23 @@ public final class UtubotFilmSubtitleText {
 
             return mCase == null ? text : mCase.apply(text);
         }
+    }
+
+    /**
+     * The cue with another text and the same place, size and alignment; the cue itself when the text did not change. The text size
+     * and the window colour of a WebVTT cue are kept only one at a time (the public constructors take one or the other).
+     */
+    static Cue recase(Cue cue, String text) {
+        if (text.equals(cue.text.toString())) {
+            return cue;
+        }
+
+        if (cue.windowColorSet) {
+            return new Cue(text, cue.textAlignment, cue.line, cue.lineType, cue.lineAnchor, cue.position, cue.positionAnchor, cue.size,
+                    cue.windowColorSet, cue.windowColor);
+        }
+
+        return new Cue(text, cue.textAlignment, cue.line, cue.lineType, cue.lineAnchor, cue.position, cue.positionAnchor, cue.size,
+                cue.textSizeType, cue.textSize);
     }
 }

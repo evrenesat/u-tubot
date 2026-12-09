@@ -1,3 +1,11 @@
+## 2026-12-09 (UTB-1151: ALL-CAPS subtitles, final-review fixes on PR 665)
+
+- Server no longer converts film subtitle files (`films.webvtt_of` back to the original): the TV applies the viewer's `subtitle_case` switch, so the server could not honour OFF. The Python normaliser is removed with its tests.
+- The TV rebuilds a converted cue with the same place, size, alignment and window colour (`UtubotFilmSubtitleText.recase`), and the switch changed during playback applies at once (`setEnabled`).
+- Rule: a track is all caps when more than half its eligible cues are; a tie has no verdict and each cue is judged alone. A speech verb after a closing quote (`"WAT DOE JE?" VROEG HIJ.`) does not start a sentence. Titles (Mr, Mrs, Dr) cap the word after them as a name.
+- Vectors: duplicate detection rows removed; `MR SMITH, MRS JONES, DR LEE.` now gives `Mr Smith, Mrs Jones, Dr Lee.`; a tie track added.
+- Not done: proper nouns from the film's cast (no cast data reaches the film path, so only the built-in list and names learned from mixed-case cues apply). The sentence rule stays hand-written (no ICU sentence breaks): the vectors pin it on both sides.
+
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
 - Cause: the answer's language was only asked for in the writer's prompt ("in the language of the question"). An English question on a Turkish video with an English screen got a half-Turkish answer, and the spoken answer used the one English voice, so Turkish was read as gibberish.

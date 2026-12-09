@@ -106,13 +106,23 @@ public class UtubotSubtitleCaseTest {
     }
 
     @Test
-    public void aTrackWithNoEligibleCueIsJudgedCueByCue() {
+    public void aTrackWithOnlyShortCuesIsNotConverted() {
         List<String> texts = Arrays.asList("OK.", "HELLO THERE, FRIEND.");
+
+        List<String> out = UtubotSubtitleCase.normalizeAll(Arrays.asList("OK.", "NO."), "en", Collections.<String, String>emptyMap());
+
+        assertEquals(Arrays.asList("OK.", "NO."), out);
+        assertEquals("Hello there, friend.", UtubotSubtitleCase.normalizeAll(texts, "en", Collections.<String, String>emptyMap()).get(1));
+    }
+
+    @Test
+    public void aTieHasNoTrackVerdictSoEachCueIsJudgedAlone() {
+        List<String> texts = Arrays.asList("HELLO THERE, FRIEND.", "How are you doing today?");
 
         List<String> out = UtubotSubtitleCase.normalizeAll(texts, "en", Collections.<String, String>emptyMap());
 
-        assertEquals("OK.", out.get(0));
-        assertEquals("Hello there, friend.", out.get(1));
+        assertEquals("Hello there, friend.", out.get(0));
+        assertEquals("How are you doing today?", out.get(1));
     }
 
     @Test
@@ -144,6 +154,37 @@ public class UtubotSubtitleCaseTest {
     }
 
     @Test
+    public void aCasedCueKeepsItsPlaceAndSize() {
+        UtubotFilmSubtitleText.selectTrack(true, "en");
+        UtubotFilmSubtitleText.Reader reader = UtubotFilmSubtitleText.reader(null);
+        Cue cue = new Cue("HELLO THERE, FRIEND.", null, 0.2f, Cue.LINE_TYPE_FRACTION, Cue.ANCHOR_TYPE_START, 0.3f, Cue.ANCHOR_TYPE_START,
+                0.5f);
+
+        Cue out = reader.cues(Collections.singletonList(cue)).get(0);
+
+        assertEquals("Hello there, friend.", out.text.toString());
+        assertEquals(cue.line, out.line, 0f);
+        assertEquals(cue.position, out.position, 0f);
+        assertEquals(cue.size, out.size, 0f);
+        assertEquals(cue.positionAnchor, out.positionAnchor);
+        assertEquals(cue.lineAnchor, out.lineAnchor);
+    }
+
+    @Test
+    public void theSwitchChangedDuringPlaybackAppliesAtOnce() {
+        UtubotFilmSubtitleText.selectTrack(true, "en");
+        UtubotFilmSubtitleText.setEnabled(false);
+        UtubotFilmSubtitleText.Reader off = UtubotFilmSubtitleText.reader(null);
+
+        assertEquals("HELLO THERE, FRIEND.", off.cues(Collections.singletonList(new Cue("HELLO THERE, FRIEND."))).get(0).text.toString());
+
+        UtubotFilmSubtitleText.setEnabled(true);
+
+        assertEquals("Hello there, friend.", UtubotFilmSubtitleText.reader(off).cues(
+                Collections.singletonList(new Cue("HELLO THERE, FRIEND."))).get(0).text.toString());
+    }
+
+    @Test
     public void theDisplayIsUntouchedWhenTheSwitchIsOff() {
         UtubotFilmSubtitleText.selectTrack(false, "en");
         UtubotFilmSubtitleText.Reader reader = UtubotFilmSubtitleText.reader(null);
@@ -168,6 +209,15 @@ public class UtubotSubtitleCaseTest {
         String out = UtubotSubtitleCase.normalizeVtt(vtt, "en");
 
         assertEquals("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello there, friend.\n\n00:00:04.000 --> 00:00:06.000\n[MUSIC PLAYING]\n", out);
+    }
+
+    @Test
+    public void aVttWithAnEmptyCueKeepsTheNextCueText() {
+        String vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n\n00:00:04.000 --> 00:00:06.000\nHELLO THERE, FRIEND.\n";
+
+        String out = UtubotSubtitleCase.normalizeVtt(vtt, "en");
+
+        assertEquals("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n\n00:00:04.000 --> 00:00:06.000\nHello there, friend.\n", out);
     }
 
     @Test

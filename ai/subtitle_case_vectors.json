@@ -1,5 +1,5 @@
 {
- "about": "Subtitle case vectors read by ai-backend/tests/test_subtitle_case.py and UtubotSubtitleCaseTest.java: one cue in (lang, text), the sentence-case text out. A track is converted as a whole when it is all caps (see the track vectors).",
+ "about": "Subtitle case vectors read by UtubotSubtitleCaseTest.java: one cue in (lang, text), the sentence-case text out. A track is converted as a whole when it is all caps (see the track vectors).",
  "vectors": [
   {
    "name": "en plain sentence",
@@ -98,7 +98,7 @@
    "name": "en built-in titles",
    "lang": "en",
    "in": "MR SMITH, MRS JONES, DR LEE.",
-   "out": "Mr smith, Mrs jones, Dr lee."
+   "out": "Mr Smith, Mrs Jones, Dr Lee."
   },
   {
    "name": "en acronym with periods kept",
@@ -257,7 +257,7 @@
    "name": "nl quoted start",
    "lang": "nl",
    "in": "\"WAT DOE JE?\" VROEG HIJ.",
-   "out": "\"Wat doe je?\" Vroeg hij."
+   "out": "\"Wat doe je?\" vroeg hij."
   },
   {
    "name": "nl no caps word keeps case",
@@ -340,34 +340,21 @@
     "NO.",
     "Yes."
    ]
+  },
+  {
+   "name": "a tie is judged cue by cue",
+   "lang": "en",
+   "in": [
+    "HELLO THERE, FRIEND.",
+    "How are you doing today?"
+   ],
+   "out": [
+    "Hello there, friend.",
+    "How are you doing today?"
+   ]
   }
  ],
  "detection": [
-  {
-   "name": "five letters are never caps",
-   "text": "HELLO",
-   "caps": false
-  },
-  {
-   "name": "six letters all caps",
-   "text": "HELLOW",
-   "caps": true
-  },
-  {
-   "name": "exactly eighty percent caps",
-   "text": "ABCDEFGHIJkl",
-   "caps": true
-  },
-  {
-   "name": "under eighty percent is not caps",
-   "text": "ABCDEFGHIjklm",
-   "caps": false
-  },
-  {
-   "name": "mixed case is not caps",
-   "text": "Hello There",
-   "caps": false
-  },
   {
    "name": "five letters are never caps",
    "text": "HELLO",

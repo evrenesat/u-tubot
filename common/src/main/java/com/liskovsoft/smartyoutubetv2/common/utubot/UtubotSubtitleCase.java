@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
  * (English), the built-in proper nouns and the names learned from the track's mixed-case cues; every other word is lower case. A word
  * with a lower case letter is kept, and so are sound tags such as [MUSIC], acronyms with periods (U.S.) and lines of interjections.
  * Turkish follows its dotted and dotless i; Dutch IJ stays a digraph. The shared vectors in ai/subtitle_case_vectors.json pin this
- * file and ai-backend/src/utubot/captions/subtitle_case.py.
+ * file.
  */
 public final class UtubotSubtitleCase {
     public static final int MIN_LETTERS = 6;
@@ -36,10 +36,15 @@ public final class UtubotSubtitleCase {
     private static final Pattern ACRONYM = Pattern.compile("(?:\\p{Lu}\\.){2,4}");
     private static final Pattern SENTENCE_GAP = Pattern.compile(".*[.!?\u2026].*", Pattern.DOTALL);
     private static final Pattern JOINER_GAP = Pattern.compile("[\\s\\-\u2013\u2014\"'\u201c\u201d\u201e\u00bb\u00ab(\\[]*");
+    private static final Pattern QUOTED_END = Pattern.compile(".*[.!?\u2026]\\s*[\"\u201d\u00bb']+\\s*", Pattern.DOTALL);
     private static final Pattern BLOCK_BREAK = Pattern.compile("\n[ \t]*\n");
     private static final Set<String> INTERJECTIONS = new HashSet<>(Arrays.asList("ah", "aah", "aaah", "oh", "ooh", "uh", "um", "hm",
             "hmm", "ha", "haha", "hah", "hey", "wow", "whoa", "ow", "ouch", "eh", "shh", "psst", "ok", "okay", "yeah", "yes", "no",
             "ugh", "huh", "yo"));
+    private static final Set<String> TITLES = new HashSet<>(Arrays.asList("mr", "mrs", "ms", "dr", "prof"));
+    private static final Set<String> SPEECH_VERBS = new HashSet<>(Arrays.asList("said", "says", "asked", "asks", "replied", "answered",
+            "shouted", "whispered", "cried", "yelled", "called", "added", "muttered", "continued", "repeated", "vroeg", "zei", "riep",
+            "antwoordde", "fluisterde", "sprak"));
     private static final Map<String, String> BUILT_IN = builtIn();
 
     private UtubotSubtitleCase() {
@@ -86,8 +91,9 @@ public final class UtubotSubtitleCase {
     }
 
     /**
-     * The cues of one whole track. The track is all caps when more than half of its cues with enough letters are; a cue without
-     * enough letters follows the track. A track that is not caps comes back unchanged.
+     * The cues of one whole track. The track is all caps when more than half of its cues with enough letters are, and not caps when
+     * fewer than half are; a cue without enough letters follows the track. When exactly half are, the track has no verdict and each
+     * cue is judged on its own. A track that is not caps comes back unchanged.
      */
     public static List<String> normalizeAll(List<String> texts, @Nullable String lang, Map<String, String> titleNames) {
         int eligible = 0;
@@ -100,17 +106,18 @@ public final class UtubotSubtitleCase {
             }
         }
 
-        if (eligible == 0 || caps * 2 <= eligible) {
+        if (eligible == 0 || caps * 2 < eligible) {
             return new ArrayList<>(texts);
         }
 
+        boolean tie = caps * 2 == eligible;
         Map<String, String> names = new HashMap<>(titleNames);
         names.putAll(learnNames(texts));
         Converter converter = new Converter(lang, names);
         List<String> out = new ArrayList<>(texts.size());
 
         for (String text : texts) {
-            out.add(converter.convert(text));
+            out.add(tie && !isAllCaps(text) ? text : converter.convert(text));
         }
 
         return out;
@@ -284,6 +291,7 @@ public final class UtubotSubtitleCase {
         Matcher matcher = TOKEN.matcher(line);
         int at = 0;
         boolean start = true;
+        boolean titled = false;
 
         while (matcher.find()) {
             String gap = line.substring(at, matcher.start());
@@ -294,17 +302,22 @@ public final class UtubotSubtitleCase {
 
             if (token.startsWith("[") || token.startsWith("(")) {
                 out.append(token);
+                titled = false;
                 continue;
             }
 
             if (ACRONYM.matcher(token).matches()) {
                 out.append(token);
                 start = false;
+                titled = false;
                 continue;
             }
 
-            out.append(word(token, locale, english, names, start));
+            String key = fold(token, Locale.ROOT);
+            boolean begins = (start || titled) && !(QUOTED_END.matcher(gap).matches() && SPEECH_VERBS.contains(key));
+            out.append(word(token, locale, english, names, begins));
             start = false;
+            titled = TITLES.contains(key);
         }
 
         out.append(line.substring(at));

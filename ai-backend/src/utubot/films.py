@@ -28,7 +28,6 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from .config import FilmsConfig
-from .subtitle_case import normalize_all
 from .transcripts import parse_vtt
 from .urlguard import Resolver, UrlRejected, guarded_get, system_resolver
 
@@ -921,8 +920,6 @@ class FilmSubtitles:
         cues = parse_srt(decode_subtitle(await self.download(item)))
         if not cues:
             raise FilmRefused("That subtitle file has no readable lines.", reason="service")
-        texts = normalize_all([text for _, _, text in cues], str(item.get("lang") or ""))
-        cues = [(start, end, text) for (start, end, _), text in zip(cues, texts, strict=True)]
         return webvtt(cues)
 
     async def fetch(

@@ -2001,6 +2001,17 @@ All routes take a user token or browser session (a state-changing call from a se
 - The TV (`UtubotFilmSubtitlesController`) side-loads the file as a text track merged with the stream, applies the viewer's delay by shifting
   the cues of its copy, and keeps the choice and the delay per title on the TV. Clients: TV only (no film player in the browser extension).
 
+### Subtitles in capitals (addendum, UTB-1151)
+
+- The server sends the subtitle as the provider wrote it: the file route does not change the case of the cues. The TV alone converts an
+  all-caps track to sentence case, so the viewer's switch decides for every subtitle the TV shows.
+- The switch is the device-only setting `subtitle_case` (`UtubotSettings.isSubtitleCaseEnabled`, on by default). It is never synced (`DEVICE_ONLY`
+  in `UtubotSettingsSchemaTest`) and changing it applies to the track on the screen at once. The track is converted when the TV selects it; the
+  other tracks (a mixed-case one, a track that is not text) are never changed.
+- The rule is `UtubotSubtitleCase` (sentence case: first word of a sentence or line, I and its contractions, the built-in and learned proper
+  nouns, Turkish and Dutch rules). Its shared vectors are `ai/subtitle_case_vectors.json`, read by `UtubotSubtitleCaseTest`.
+- Clients: TV only (no film player in the browser extension).
+
 ### Film subtitles: remembered choice, request and every track (addendum, 2026-12-03, UTB-770)
 
 - `GET /v1/films/prefs/subtitles` -> `{"default":{"on","lang","last"},"titles":{"<title id>":{"on","lang","last"}}}`. `last` is `null` or

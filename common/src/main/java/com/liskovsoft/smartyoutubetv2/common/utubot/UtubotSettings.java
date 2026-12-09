@@ -450,6 +450,7 @@ public class UtubotSettings {
 
     public void setSubtitleCaseEnabled(boolean enabled) {
         mPrefs.edit().putBoolean(KEY_SUBTITLE_CASE, enabled).apply();
+        UtubotFilmSubtitleText.setEnabled(enabled);
         changed(KEY_SUBTITLE_CASE);
     }
 
