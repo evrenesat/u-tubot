@@ -2519,6 +2519,6 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 Design in `docs/PROFILES_PLAN.md`; nothing here is live. A profile is a sub-key inside the paired user (shared TV settings, stream keys,
 cuts, budgets and consent stay on the user). Profile-scoped tables are keyed by `data_key`: the bare user name for the default profile
 (no row moves), `<user>#<profile id>` for the others. The TV's YouTube account is a link key, `HMAC(server key, lower(email))`, present
-only when the account has an email; it never selects a server user. The three additive tables planned for B1 are `profiles`,
-`profile_links` and `device_profile`. A phone is set to one profile; a device's profile never comes from a parameter.
+only when the account has an email; it never selects a server user. The four additive tables planned for B1 are `profiles`,
+`profile_links`, `device_profile` and `profile_copies` (take-over idempotency). A phone is set to one profile; a device's profile never comes from a parameter.
 Not yet defined: the `X-Utubot-Profile` header and the `GET /v1/me` `profile` field (B1).

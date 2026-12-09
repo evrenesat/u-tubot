@@ -1,6 +1,6 @@
 ## 2026-12-07 (UTB-1107 B0: profiles inventory and design, no code change)
 
-- Read-only: `docs/PROFILES_PLAN.md` classifies the 54 `user`-column tables (15 profile-scoped, 30 user-scoped, 9 auth), maps the TV's per-account local stores (not per account yet), and sets the B1 migration (additive tables only, backup, counts, no row moved). Account fields checked in source: `getId()` is 0 from the live API and an index from the persisted spec; `getEmail()` is nullable. The TCL and onn TVs were not touched.
+- Read-only: `docs/PROFILES_PLAN.md` classifies the 59 `user`-column tables (54 in `db.SCHEMA`, 5 watchalong: 15 profile-scoped, 35 user-scoped, 9 auth), maps the TV's per-account local stores (not per account yet), and sets the B1 migration (additive tables only, backup, counts, no row moved). Account fields checked in source only: `getId()` is 0 from the live API and an index from the persisted spec; `getEmail()` is nullable. The emulator and the TCL and onn TVs were not used (no build, no adb, no app launch): the emulator half of the account proof is open for B2a.
 
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
