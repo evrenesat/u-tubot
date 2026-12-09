@@ -123,6 +123,12 @@ CREATE TABLE IF NOT EXISTS settings_audit(
   key TEXT NOT NULL, old_json TEXT, new_json TEXT, by_user TEXT, via TEXT NOT NULL,
   actor_device_id TEXT, at REAL NOT NULL, outcome TEXT NOT NULL DEFAULT 'applied');
 CREATE INDEX IF NOT EXISTS settings_audit_user ON settings_audit(user, id);
+CREATE TABLE IF NOT EXISTS server_settings(
+  key TEXT PRIMARY KEY, json TEXT NOT NULL, changed_at REAL NOT NULL, changed_by TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS server_settings_audit(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, old_json TEXT NOT NULL, new_json TEXT NOT NULL,
+  by_user TEXT NOT NULL, token_id TEXT NOT NULL, at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS server_settings_audit_at ON server_settings_audit(at);
 CREATE TABLE IF NOT EXISTS user_secrets(
   user TEXT NOT NULL, key TEXT NOT NULL, nonce BLOB NOT NULL, ciphertext BLOB NOT NULL,
   key_id TEXT NOT NULL, last4 TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, rev INTEGER NOT NULL,
@@ -393,6 +399,7 @@ TRANSCRIPT_COLUMNS = {
     "origin": "TEXT",
 }
 CAPTION_COLUMNS = {"job_id": "TEXT", "timing_version": "INTEGER", "timing": "TEXT"}
+CONDENSED_COLUMNS = {"unit": "TEXT NOT NULL DEFAULT 'tokens'"}
 ARCHIVE_COLUMNS = {"last_used_at": "REAL"}
 PART_COLUMNS = {"speechless": "INTEGER NOT NULL DEFAULT 0"}
 TRANSCRIPT_REQUEST_COLUMNS = {"attempts": "INTEGER NOT NULL DEFAULT 0"}
@@ -495,6 +502,7 @@ class Database:
         self._add_missing_columns("policy_overrides", POLICY_COLUMNS)
         self._add_missing_columns("transcripts", TRANSCRIPT_COLUMNS)
         self._add_missing_columns("captions", CAPTION_COLUMNS)
+        self._add_missing_columns("condensed", CONDENSED_COLUMNS)
         self._add_missing_columns("media_archive", ARCHIVE_COLUMNS)
         self._add_missing_columns("transcript_requests", TRANSCRIPT_REQUEST_COLUMNS)
         self._add_missing_columns("transcript_parts", PART_COLUMNS)

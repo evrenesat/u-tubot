@@ -1,3 +1,23 @@
+## 2026-12-08 (UTB-1115: G0a general questions with no TV)
+
+- Cause: research assumed a TV. The writer prompt said "what is on their TV", the cache key always took the screen position (a general question missed the cache every 30 s of playback), and `submit` took the TV's last state with no age limit (yesterday's film became the subject of "who is he").
+- Now: `_fresh_screen` gives no screen for no report, a report older than `[research] screen_max_age_s` (600 s, live) or screen `away`. The writer prompt is a research assistant whose screen context is optional. `cache_key` keys the screen only for a question that points at it. A general question joins the `other` session and a vague follow-up with no screen links to the last one, without a position check.
+- Step text: "No screen is in use; answering from the question alone".
+- Tests: `tests/test_research_general.py` (empty, away and 10-minute-old state; same key at two positions; on-screen question unchanged; no "on their TV" in the prompt; session and follow-up with no screen). Three older tests moved to on-screen or non-vague wording where they pinned the old keying: the position-bucket test asks an on-screen question now, and the fallback-cache and TTS-cache tests ask a question with a subject of its own, because a short question with no subject is now a follow-up (no cache by design).
+- Self-review fix: a state with no known `screen` kind is no screen too (`SCREENS` check), tested with a state that has no screen key and with a 10-minute-old state on the onset path.
+- Known, not from this change: `tests/test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` already fails on main (the `tool_*` and `transcribe_*` fields have no schema entry).
+- Live proof on svc is not run here (no svc access from this worktree).
+
+## 2026-12-07 (UTB-1090: server settings review fixes, PR 640)
+
+- Restart baseline is taken after `apply()` from the effective config, so a restart key already stored does not stay flagged after a restart.
+- `change()` builds the candidate config, writes the transaction, then swaps `cfg.research`; a failing write leaves config and overlay unchanged.
+- A stored row that no longer fits is skipped back to the file value and named in `document()` (`from: config`, `note`); boot continues. When two stored rows conflict, the later key in sort order is the one skipped.
+- `min_len` is enforced for string and model settings.
+- Schema covers the seven `[research]` fields UTB-1082 added (`frames_max_count`, `quick_budget_s`, `followup_window_min`, `followup_position_s`, `scene_model`, `scene_max_tokens`, `scene_max_chars`), all live.
+- Test through a real service: a live `frame_keep_days` change reaches `ResearchService.prune_frames()`.
+- Module docstring now says `[research]` only; the admin surface is not the per-user settings search.
+
 ## 2026-12-07 (UTB-1082: quick mode and scene brief review fixes)
 
 - Quick mode: scene, plan and search run as one lane and vision in parallel, each under the quick budget; a test now fails if they run one after another.
@@ -13,6 +33,28 @@
 - Config: `followup_window_min`, `scene_model`, `scene_max_tokens`, `scene_max_chars`; column `research_tasks.scene` (additive).
 - Tests: `tests/test_research_scene.py` (actor in title, failed brief, vague link, window and title limits, explicit question); existing research tests updated for the new step and for the cache test's question.
 - Assumption: a scene brief is made only for questions about the screen (deictic or visual), so chatter and plain questions cost no extra call.
+## 2026-12-07 (UTB-1088: agent tools C1 and C3 final-review fixes, films first-class, tool registry)
+
+- `research_tools.py` holds one `TOOLS` registry (name, description, JSON schema) for the agent loop (C4): `captions`, `search_web`, `read_page`, `screen`, `transcribe` and `frames`. `ToolSession` is one research question: its `TaskReach` and its own `TranscribeBudget`, so the question's transcription total is never shared with another question. Unknown tools and malformed arguments are refusals, never raises.
+- Films: `captions` refuses a non-YouTube id as before; a film is read by `film_captions` from `film.subtitles_near` (the TV's subtitle lines near the pause, each running to the next line or `tool_film_cue_s`). Nothing from a film is stored (the lines change with every pause).
+- `captions` counts lines from the filtered list. The condensed cache key uses the picked segments' bounds (`span`, three decimals), so ranges under a second apart get their own rows.
+- Condensed rows gain `unit` (`tokens` for a whole video, `chars` for a span; the column defaults to `tokens`, so old rows keep their meaning). Every reader filters on it. `artifacts.py` lists and purges span rows as `<video_id>@<span>`, matched by prefix length (no LIKE wildcards).
+- `transcribe(...)` takes `budget` as a required keyword. The source is validated (playlist, video id, playing screen) before any budget is taken; a refused slice gives its seconds back. A film cut is always mono 16 kHz (`channels=1`, the 6-channel downmix is ffmpeg's `pan`). A window the byte cap cut short keeps what arrived: `clamped` is `short` and `end_s` is lowered. The track probe timeout is `[research] transcribe_probe_timeout_s`. Type guards: a bad `film`, `position_s`, `duration_s` or `video_id` is a fixed refusal, never an exception.
+- Pages: `reach.learn_page` makes a link found in a read page openable (tested).
+- `screen()` stays synchronous: it reads one row from the store and does no I/O.
+- Tests: `tests/test_research_tools.py` (films, span cache, purge, registry, session), `tests/test_research_transcribe_tool.py` (six-channel film is mono 16 kHz, three calls stop at the total, refund, truncation, ASR timeout, end of title, no audio and unreadable tracks, bad types).
+- Config: `tool_film_cue_s`, `transcribe_probe_timeout_s`; `config.example.toml` updated.
+
+## 2026-12-07 (UTB-1081: server settings route for [research], admin only, audited)
+
+- Survey (library first): the UTB-680 registry (`ai/MCP_CONFIG_PLAN.md`) is a plan on its own branch, not in `main`; nothing to reuse as code. Reused its model only: an admin overlay over `config.toml`, an audit row per change, restart flags. No new dependency.
+- New `ai/settings/server_schema.json` (68 keys, one per `[research]` field except `tts_key_file` and `browser_token_env`), with defaults checked against `ResearchConfig` by a test. Kept out of `ai/settings/schema.json` so the user and TV schema (Java and web) does not change.
+- New `src/utubot/server_settings.py`: the loader and validator, the overlay (`server_settings` table), the audit (`server_settings_audit`, token id only), `apply()` at start before services are built, and `change()`: all changes validated as one configuration, then one transaction; `null` removes the overlay.
+- Routes in `app.py`: `GET`/`PUT /v1/admin/server-settings`, `GET /v1/admin/server-settings/history`; all `admin_user` (non-admin `403`).
+- Restart keys: `workers` and `image_cache_mb` are read at construction; `browser_mcp_url` and `browser_gateway_url` are not read by the running server (only the CLI reader), so they are marked restart. Every other key is read per use and applies at once.
+- Packaging: `pyproject.toml` ships the server schema in the wheel.
+- Tests: `tests/test_server_settings.py` (39): schema completeness, defaults match code, type checks, precedence over the file, restart flag, batch validity, audit, admin refusal.
+- Full suite: 18 failures in `tests/test_research_language.py`, the same on the clean base (not caused by this change; not fixed here).
 
 ## 2026-12-06 (UTB-1046: research browser reader on the official MCP SDK, fail closed, safety merged)
 

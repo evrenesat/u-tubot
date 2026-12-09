@@ -724,6 +724,23 @@ class ResearchConfig(BaseModel):
     # transcript lines this far either side of the position go into the context
     transcript_window_s: int = Field(90, ge=1)
     transcript_max_chars: int = Field(3000, ge=100)
+    # research tools (the agent's captions, search, page and screen reads): the most one tool result carries to the
+    # model, in characters; captions over `tool_captions_max_chars` are condensed to notes with [mm:ss] first
+    tool_result_max_chars: int = Field(4000, ge=200)
+    tool_captions_max_chars: int = Field(24000, ge=200)
+    # a page the model asks for with a query string longer than this is refused (no text leaves in a URL)
+    tool_url_query_max_chars: int = Field(200, ge=0)
+    # a film's subtitle line runs to the next line or this many seconds, whichever is first (the TV sends start times only)
+    tool_film_cue_s: float = Field(4.0, gt=0)
+    # the agent's transcribe(start, end): one slice is at most `transcribe_slice_s` long, one question may transcribe
+    # `transcribe_total_s` in all, and one slice's ffmpeg cut and speech to text may take `transcribe_timeout_s`
+    transcribe_slice_s: float = Field(300.0, gt=0)
+    transcribe_total_s: float = Field(900.0, gt=0)
+    transcribe_timeout_s: float = Field(180.0, gt=0)
+    # the bytes one film slice may read from the film (its cut), and the bytes its container header may read (the track probe)
+    transcribe_max_bytes: int = Field(256 * 1024 * 1024, ge=1024)
+    transcribe_probe_bytes: int = Field(16 * 1024 * 1024, ge=1024)
+    transcribe_probe_timeout_s: float = Field(30.0, gt=0)
     # the picture of a question is a strip of frames at these offsets (seconds) from the paused position; 0 is the moment
     vision_offsets_s: list[float] = Field(
         default_factory=lambda: [-3.0, -1.5, 0.0, 1.0], max_length=8
@@ -739,6 +756,8 @@ class ResearchConfig(BaseModel):
     # answers are reused for this long when the question, the screen position bucket and the mode match
     cache_ttl_s: int = Field(3600, ge=0)
     position_bucket_s: int = Field(30, ge=1)
+    # the TV's screen counts for a question only when it reported within this many seconds (and the app is in front)
+    screen_max_age_s: float = Field(600.0, gt=0)
     timeout_s: float = Field(240.0, gt=0)
     workers: int = Field(2, ge=1)
     # queued and working questions one user may have at once
