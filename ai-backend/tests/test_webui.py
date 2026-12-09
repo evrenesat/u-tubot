@@ -18,6 +18,7 @@ PUBLIC = {
     ("GET", "/ui/{path:path}"),
     ("GET", "/phone/"),
     ("GET", "/phone"),
+    ("GET", "/briefing/"),
     ("GET", "/manifest.webmanifest"),
     ("GET", "/sw.js"),
     ("GET", "/v1/health"),

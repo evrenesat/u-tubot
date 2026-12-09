@@ -2386,6 +2386,18 @@ columns nullable: a fresh override has no `from`, a reset has no `to`).
 Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
 `Referrer-Policy: no-referrer`; `/v1/*` answers are `Cache-Control: no-store`.
 
+## Briefing template (addendum, UTB-1118, checkpoint G2a)
+
+A briefing is a fixed 1920x1080 stage of pages, drawn by plain HTML, CSS and ES modules at `GET /briefing/`
+(static; the page policy applies, no inline code, no CDN). Assets: `/ui/briefing/*`. The template renders any briefing
+JSON that matches the G1 shape: `{title, subject, language, pages[]}`, page types `cover, text, quote, image, gallery,
+numbers, timeline, video, related, sources`, each with its own fields; a media slot is `{query, asset?}` and an asset is
+`{url, alt, credit, origin: real|generated}` where the URL must be on the same origin (any other address is dropped).
+A slot with no usable asset falls back to a typographic block. The loader fetches `/v1/me/briefings/{id}` when a
+`?id=` query is given (not on main yet: G1 owns that route); the static fixture `/ui/briefing/fixtures/demo.json` is
+shown only with `?demo=1`, and with neither the page says the briefing could not be loaded. Keys: Right, Down, Enter and
+PageDown go forward; Left, Up, Escape, Backspace and PageUp go back; Home and End jump to the ends.
+
 ## Phone updates (addendum, 2026-12-02, UTB-750)
 
 - Feed: `GET /app/phone.json`, public, no auth, `Cache-Control: no-cache`. Shape:
