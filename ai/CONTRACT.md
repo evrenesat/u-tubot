@@ -1257,13 +1257,13 @@ to speak (`onset_ago_ms`, read through `screens.state_at`), or a `video_id` the 
   - `dry_run` answers `200`: the Resolution object (below) plus `"mode","heard","video_id"` (null when no video),`"position_s"`,
     `"latency_ms"`. `Cache-Control: no-store`.
   - `execute` sends the first action to the TV (the command channel, "Command channel" below) and waits for its ack up to
-    `[voice] command_ack_wait_s`. An action outside the closed list answers `400` and files one `refused` history row. The answer is the dry-run body plus `"executed":{"id","action","ack","target"}`; `ack` is `null`
+    `[voice] command_ack_wait_s`. An action outside the closed list (or arguments the channel refuses) answers `400` (`413` for oversize arguments) and files one `refused` history row. The answer is the dry-run body plus `"executed":{"id","action","ack","target"}`; `ack` is `null`
     when the TV did not answer in time. No TV with voice on answers `409 {"error":"...","code":"not_connected"}` at once.
     Undo is not built.
   - A resolve already running for the same user answers `409 {"error":"...","code":"busy"}`. One at a time per user.
   - The resolve is limited per user by `[voice] commands_per_min` (`429` with `Retry-After`) and answers within `[playback] resolve_timeout_s`
     (8 s): after that the Resolution is `gave_up: true`, `reason_code: "timeout"`, `explanation` "I ran out of time, so nothing was skipped.".
-    With `mode=execute` the answer can come `command_ack_wait_s` (3 s) later, so it is within `resolve_timeout_s` + `command_ack_wait_s` (11 s).
+    With `mode=execute` the answer can come `command_ack_wait_s` (3 s) later: within `resolve_timeout_s` + `command_ack_wait_s` (11 s).
   - No video at speech start: `reason_code: "no_video"`, no action, the explanation says no video is playing.
   - No transcript for the video: `reason_code: "no_text"`, `needs_transcript: true`, and the transcript job is queued through the
     existing job queue with trigger `{"kind":"playback"}`, at most once per video per `[playback] no_text_job_cooldown_s` (600 s).

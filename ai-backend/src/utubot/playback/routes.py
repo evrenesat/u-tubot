@@ -375,11 +375,11 @@ def install_playback_routes(app: FastAPI, d: Any) -> None:
                     user.name,
                     device,
                     ask.text,
-                    {**args, "reason": res.reason_code, "video_id": video or ""},
+                    {**args, "action": first["tool"], "reason": "refused_action"},
                     OUTCOME_REFUSED,
                     elapsed(),
                 )
-                raise HTTPException(400, str(exc)) from exc
+                raise HTTPException(exc.status, str(exc)) from exc
             await svc.remote.wait_ack(executed)
         ms = elapsed()
         args = {**args, "reason": res.reason_code, "video_id": video or ""}

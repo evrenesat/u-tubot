@@ -352,6 +352,27 @@ async def test_a_refused_execute_is_in_the_history_too(pb, monkeypatch):
     assert len(rows) == 1 and rows[0]["outcome"] == "refused"
 
 
+async def test_an_execute_outside_the_closed_list_is_refused_with_a_history_row(pb, monkeypatch):
+    fake_resolve(
+        monkeypatch,
+        Resolution(
+            actions=[{"tool": "launch_app", "args": {}}],
+            explanation="Launched.",
+            confidence=0.9,
+            reason_code=REASON_OK,
+        ),
+    )
+    store(pb)
+    monkeypatch.setattr(pb.svc.remote, "target_of", lambda user, hint=None: "tv-1")
+    res = await pb.client.post(
+        "/v1/me/playback/resolve", json={"text": "skip", "video_id": VID, "mode": "execute"}
+    )
+    assert res.status_code == 400
+    rows = history(pb)
+    assert len(rows) == 1 and rows[0]["outcome"] == "refused"
+    assert json.loads(rows[0]["args"])["action"] == "launch_app"
+
+
 async def test_no_history_row_when_the_user_keeps_nothing(pb, monkeypatch):
     fake_resolve(monkeypatch)
     store(pb)
