@@ -371,6 +371,14 @@ def install_playback_routes(app: FastAPI, d: Any) -> None:
                     user.name, target, first["tool"], first.get("args") or {}
                 )
             except DeviceCommandError as exc:
+                file_history(
+                    user.name,
+                    device,
+                    ask.text,
+                    {**args, "reason": res.reason_code, "video_id": video or ""},
+                    OUTCOME_REFUSED,
+                    elapsed(),
+                )
                 raise HTTPException(400, str(exc)) from exc
             await svc.remote.wait_ack(executed)
         ms = elapsed()

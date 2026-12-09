@@ -312,7 +312,7 @@ async def test_a_tv_with_voice_off_cannot_poll(remote_env):
     assert res.status_code == 403
 
 
-async def test_consent_off_refuses_the_phone_command_and_the_poll(remote_env):
+async def test_consent_off_leaves_no_target_for_the_phone_command(remote_env):
     env = remote_env
     device, tv = await paired_tv(env)
     await report(env, tv)
@@ -394,6 +394,10 @@ async def test_an_argument_with_an_address_or_too_long_text_is_refused(remote_en
         env.svc.remote.check_args("delete_all", {})
     with pytest.raises(dc.DeviceCommandError):
         env.svc.remote.check_args("pause", {"nested": {"a": 1}})
+    with pytest.raises(dc.DeviceCommandError):
+        env.svc.remote.check_args("seek", {"to_s": float("inf")})
+    with pytest.raises(dc.DeviceCommandError):
+        env.svc.remote.check_args("seek", {"to_s": float("nan")})
 
 
 async def test_the_phone_session_cannot_ack_a_command(remote_env):

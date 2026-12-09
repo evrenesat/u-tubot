@@ -7,6 +7,8 @@
 - The parser is a hook (`DeviceCommands.parser`), question-only until the grammar (A1) lands.
 - `playback/routes.py` `mode=execute` now sends the first action to the TV and reports `executed`; without a TV it answers 409 `not_connected`.
 - Config: `[voice]` command_* keys and `remote_commands_per_min`; tests in `tests/test_device_commands.py` (fake TV).
+- Review fixes: an infinite float argument is refused (`math.isfinite`); an execute whose action is outside the closed list files one `refused` history row before the 400; the consent test is named for what it asserts (no target); execute can take `command_ack_wait_s` past `resolve_timeout_s` (CONTRACT says so).
+- Kept on purpose: the poll frame carries `expires_ms` (relative), not an absolute `expires_at`, so a TV needs no server clock (CONTRACT, Command channel). `POST /v1/me/command` takes text only; the fake TV and the tests swap the parser hook, the grammar (A1) brings the real one.
 
 ## 2026-12-08 (UTB-1115: G0a general questions with no TV)
 

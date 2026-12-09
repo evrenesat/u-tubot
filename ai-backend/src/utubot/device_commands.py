@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import secrets
 import time
@@ -168,7 +169,7 @@ class DeviceCommands:
                     )
                 if ADDRESS_RE.search(value):
                     raise DeviceCommandError("an address is not a command argument")
-            if isinstance(value, float) and value != value:
+            if isinstance(value, float) and not math.isfinite(value):
                 raise DeviceCommandError("a number is not finite")
         return args
 
