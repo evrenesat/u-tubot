@@ -11,12 +11,12 @@ from typing import Any
 
 from .llm import FENCE_RE, strip_thinking
 
-JSON_KEYS = ("spoken", "blocks", "markdown", "document", "type", "text")
+JSON_KEYS = ("spoken", "blocks", "markdown", "type")
 JSON_START_RE = re.compile(r'^\s*[\[{]|"(?:spoken|blocks)"\s*:')
 URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 MARKER_RE = re.compile(r"\[\d{1,3}\]")
 BRACE_RE = re.compile(r"[{}\[\]<>]")
-KEY_WORD_RE = re.compile(r"\b(?:spoken|blocks|markdown|document|type)\b\s*:", re.IGNORECASE)
+JSON_KEY_WORD_RE = re.compile(r"\b(?:" + "|".join(JSON_KEYS) + r")\b\s*:?", re.IGNORECASE)
 STRING_FIELD_RE = r'"%s"\s*:\s*"((?:[^"\\]|\\.)*)"'
 MAX_RAW_LOG_CHARS = 4000
 REPAIR_FAILED = "the reply was not valid JSON"
@@ -131,8 +131,8 @@ def sanitise_spoken(text: str, limit: int) -> str:
     cleaned = URL_RE.sub("", text)
     cleaned = MARKER_RE.sub("", cleaned)
     cleaned = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", cleaned)
-    cleaned = KEY_WORD_RE.sub("", cleaned)
     cleaned = BRACE_RE.sub(" ", cleaned)
+    cleaned = JSON_KEY_WORD_RE.sub(" ", cleaned)
     cleaned = re.sub(r'["`*_#]+', "", cleaned)
     cleaned = re.sub(r"\s+([.,;:!?])", r"\1", " ".join(cleaned.split())).strip(" ,;:")
     if len(cleaned) <= limit:
@@ -147,7 +147,7 @@ def clean_text(text: str, limit: int) -> str:
     cleaned = URL_RE.sub("", text)
     cleaned = MARKER_RE.sub("", cleaned)
     cleaned = re.sub(r"[{}\[\]]", " ", cleaned)
-    cleaned = KEY_WORD_RE.sub("", cleaned)
+    cleaned = JSON_KEY_WORD_RE.sub(" ", cleaned)
     cleaned = re.sub(r'"\s*,?\s*"?', " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,:")
     return cleaned[:limit]

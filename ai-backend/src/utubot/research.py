@@ -1266,6 +1266,8 @@ def client_answer(
             block["image"] = proxied(block.get("image"))
         blocks.append(block)
     out: dict[str, Any] = {"spoken": answer["spoken"], "blocks": blocks}
+    if answer.get(QUALITY_KEY):
+        out[QUALITY_KEY] = answer[QUALITY_KEY]
     if answer.get(DOCUMENT_KEY):
         out[DOCUMENT_KEY] = client_document(answer[DOCUMENT_KEY], frame_url)
     return out

@@ -2504,3 +2504,11 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - `GET /v1/admin/server-settings/history?limit=` -> `{"entries":[{id,key,old,new,by,token,at}]}` (token is the token id, never the token).
 - Overlay table `server_settings(key, json, changed_at, changed_by)`; audit `server_settings_audit(id, key, old_json, new_json, by_user, token_id, at)`; both additive.
 - Merge: `build_services` merges the overlay over `config.toml` before any service is built. A `live` change replaces `cfg.research` (read per use). A `restart` key (`workers`, `image_cache_mb`, `browser_mcp_url`, `browser_gateway_url`) is saved and reported `restart_needed` until the server restarts.
+
+### Phone research: reply handling and spoken answer off (UTB-1121)
+
+- The writer's reply is read by `research_reply.py`: strict JSON first, then fenced or prose-wrapped objects, then `json_repair`. A reply that still does not parse becomes a fallback answer (`answer_quality: "fallback"`, `fallback: true`): the screen description or a short note, never the raw JSON. The spoken line and every text block are sanitised of JSON keys, braces and links.
+- A reply cut short (`llm.chat` appends `CUT_MARK`) is asked once more with the answer limit doubled (`TRUNCATION_RETRY_FACTOR`) and a note to be shorter. `write_max_tokens` (6000) is the writer's limit.
+- The raw reply of a failed parse is logged to the ledger: component `research`, category `bug`, message `REPLY_FAILED_LEDGER`, detail capped at 4000 characters.
+- `spoken_detail` off: the task has `speech: "none"`, `speech_reason: "off"`, no speech job and no synthesis call, also for a cached answer. The phone page shows a "Listen to the answer" button that uses the phone's own voice only when the user taps it.
+- Dependency: `json-repair>=0.30` in the `research` extra.
