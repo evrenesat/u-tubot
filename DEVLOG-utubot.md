@@ -1,3 +1,30 @@
+## 2026-12-09 (UTB-1141: PR 612 final-review check)
+
+- Review file /var/tmp/utubot-plans/reviews/661.txt had no verdict; the check was run on the branch against `ai/CONTRACT.md` (browse context) and the checkpoint's acceptance.
+- Fixed: the search filter was cleared by `setScreen` on a player or film, so a player round trip dropped the Films chip while the search box still showed it. The filter now survives the player and film screens and is sent only on the search screen (as `query` is). `theSearchFilterSurvivesAPlayerRoundTripOnTheSearchScreen` now goes through a player.
+- Merged `origin/main` into the branch (both sides kept).
+- Self-review (fresh context): the filter is no longer cleared by `setScreen` or `setAway` (it was lost on a channel round trip); the search presenter owns it and `onFinish` clears it. `visible` counts only video cards before the 30 cap, so film posters cannot empty it. `detail.year` takes the same whole-year rule as a card. The detail is cleared in `onPause` (not `onDestroy`), so an older details screen cannot clear a newer one's detail.
+- Rejected: a plain search sends `filter: "All"` (the contract says the chip label, and All is a chip); the byte-trim floor (one row and one card keeps a state far under 32 KiB in practice; no input found that reaches it).
+
+## 2026-12-07 (UTB-1103: browse context review fixes, round 2)
+
+- Self-review (fresh context): the search filter was cleared on every search-screen resume (it now follows the query: kept on search, cleared elsewhere); the CONTRACT year and server claims now say what main does.
+- Cause: the section was not cleared with the other browse facts when a screen changed or the app went away, so a player after Films reported `section: Films`. The rating and year of a catalogue item were tested only in the card, not through the client and the rows.
+- Now: `UtubotScreenShare` clears `sSection` in `setScreen` and `setAway`. Film and series cards stay in top-level `focused` (the server accepts them without a `video_id`, so PR 645 is not a blocker). The year is sent only as a whole number 1800 to 2200, which is what the server takes (decision recorded in `ai/CONTRACT.md`). The rating is the catalogue's 0 to 10 text times ten, 0 to 100 on the wire, and anything else is left out.
+- Open on the server: `poster_item` (`stremio_catalogs.py`) sends `year` but no `rating`, so a real catalogue item has no rating yet; the TV is ready for it.
+- Tests: `UtubotScreenShareTest` (+4: browse Films then player has no section; away clears it; the search filter survives a player round trip; a filter is cleared on another screen), `UtubotScreenStateTest` (+1: no `rows` key when no row has a valid card), `UtubotFilmsCatalogRowsTest` (+1: a catalogue item's year and rating reach its card), `UtubotStremioClientTest` (+1: year and rating parsed from the catalogue page), `SearchPresenterFilmsTest` (+5: films search filter, chip change, chip back to All, clear on leave, a YouTube search after films), `test_screens.py` (+1: a film card as top-level `focused` without `video_id` is accepted).
+- Verified: `:common:testStutubotDebugUnitTest` green (2859 tests, 0 failures, 7 skipped); `:smarttubetv:testStutubotDebugUnitTest` for `UtubotPanelControllerTest` and `UtubotAppHooksTest` green; `ai-backend` `pytest` 3594 passed, 20 failed, which fail the same way on `origin/main` (research language and settings tests); `ruff check` and `ruff format --check` clean.
+- Parity: TV only; the browser extension has no film cards (`ai/CONTRACT.md`, "Clients").
+
+## 2026-12-07 (UTB-1085: the screen state carries the whole browse context)
+
+- Cause: `UtubotScreenState.build` kept only the visible cards whose id was a YouTube id, so a film or series card (IMDb id) was dropped, and the state had no section, row, search filter or details. The view tree tagged only YouTube cards, so posters were never reported.
+- Now: the TV sends `section`, `row`, `rows` (at most 8 rows of 12 cards, focused row and card always kept), `filter` (the search chip), `detail` (title, year, season, episode of a film or series) and cards of kind `video|movie|series|channel|playlist` with `id`, `subtitle`, `progress`. `video_id` stays on video cards only. The rows are trimmed evenly until the document fits `STATE_BYTES_MAX` (32 KiB). Posters are tagged `utubot_screen_video` in `VideoCardPresenter` and `ModernVideoCard`. The panel scans up to 200 views (`SCAN_MAX`).
+- Backend: unchanged. It keeps the known keys and drops the new ones until its schema task lands; the 32 KiB limit still holds because the TV trims first.
+- Parity: the browser extension side of the screen state is its row in the plan's parity matrix (section 3), not yet built.
+- Tests: `UtubotScreenStateTest` (+14: film, series and YouTube cards, focused flag, rows and caps, focused row kept under trimming, byte bound, search filter clip, detail with and without episode, no context omits fields); `UtubotPanelControllerTest` (+2: rows on screen with titles and the focused row, a loose card as its own row).
+- Verified: `:common:testStutubotDebugUnitTest` green (2828 tests, 0 failures); `:smarttubetv:testStutubotDebugUnitTest` for `UtubotPanelControllerTest` and `UtubotAppHooksTest` green; `:smarttubetv:compileStutubotDebugJavaWithJavac` green. Not run on an emulator: `scripts/happy_path.sh` was not run; the change draws no new text, and no screen step changes.
+
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
 - Cause: the answer's language was only asked for in the writer's prompt ("in the language of the question"). An English question on a Turkish video with an English screen got a half-Turkish answer, and the spoken answer used the one English voice, so Turkish was read as gibberish.

@@ -57,6 +57,20 @@ public class UtubotStremioClientTest {
     }
 
     @Test
+    public void aCatalogItemCarriesItsYearAndRatingFromTheServer() throws Exception {
+        mServer.on("/v1/films/catalog", request -> new TinyHttpServer.Response(200,
+                "{\"items\":[{\"id\":\"tt0111161\",\"type\":\"movie\",\"name\":\"Shawshank\",\"poster\":\"\",\"year\":\"1994\",\"rating\":\"9.3\"},"
+                        + "{\"id\":\"tt0000001\",\"type\":\"movie\",\"name\":\"Plain\",\"poster\":\"\"}],\"has_more\":false}"));
+
+        UtubotStremioClient.CatalogPage page = client().catalogPage("0:movie:top", 0);
+
+        assertEquals("1994", page.items.get(0).year);
+        assertEquals("9.3", page.items.get(0).rating);
+        assertEquals("", page.items.get(1).year);
+        assertEquals("", page.items.get(1).rating);
+    }
+
+    @Test
     public void theCatalogCallsCarryTheDeviceTokenToo() throws Exception {
         AtomicReference<String> auth = new AtomicReference<>();
         AtomicReference<String> query = new AtomicReference<>();

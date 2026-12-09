@@ -27,6 +27,10 @@ public final class UtubotScreenShare {
     @Nullable private static volatile String sQuery;
     @Nullable private static volatile UtubotScreenState.Card sFocused;
     private static volatile List<UtubotScreenState.Card> sVisible = Collections.emptyList();
+    @Nullable private static volatile UtubotScreenState.Section sSection;
+    private static volatile List<UtubotScreenState.Row> sRows = Collections.emptyList();
+    @Nullable private static volatile UtubotScreenState.Detail sDetail;
+    @Nullable private static volatile String sFilter;
     @Nullable private static volatile UtubotScreenState.Playback sPlayback;
     @Nullable private static volatile PlaybackView sPlayer;
     private static volatile long sSampledAtMs = -1;
@@ -88,6 +92,9 @@ public final class UtubotScreenShare {
 
         sFocused = null;
         sVisible = Collections.emptyList();
+        sSection = null;
+        sRows = Collections.emptyList();
+        sDetail = null;
 
         // Leaving a player or a film: its facts and the heartbeat belong to it, not to the screen that replaces it
         if (!UtubotScreenState.PLAYER.equals(screen) && !UtubotScreenState.FILM.equals(screen)) {
@@ -108,6 +115,9 @@ public final class UtubotScreenShare {
         sQuery = null;
         sFocused = null;
         sVisible = Collections.emptyList();
+        sSection = null;
+        sRows = Collections.emptyList();
+        sDetail = null;
         changed();
     }
 
@@ -148,12 +158,44 @@ public final class UtubotScreenShare {
 
             UtubotScreenState.Card card = UtubotScreenReporter.cardOf(item);
 
-            if (card != null) {
+            if (card != null && UtubotScreenState.KIND_VIDEO.equals(card.kind)) {
                 cards.add(card);
             }
         }
 
         sVisible = Collections.unmodifiableList(cards);
+        changed();
+    }
+
+    /**
+     * The sections' rows on screen, the title of the row that holds the focus and their cards (see {@link UtubotScreenState.Row})
+     */
+    public static void setRows(List<UtubotScreenState.Row> rows) {
+        sRows = Collections.unmodifiableList(new ArrayList<>(rows));
+        changed();
+    }
+
+    /**
+     * The section the viewer is in (null when none is known)
+     */
+    public static void setSection(@Nullable UtubotScreenState.Section section) {
+        sSection = section;
+        changed();
+    }
+
+    /**
+     * The details screen of a film or series (null when none is up)
+     */
+    public static void setDetail(@Nullable UtubotScreenState.Detail detail) {
+        sDetail = detail;
+        changed();
+    }
+
+    /**
+     * The search filter of the search screen: the text of the box and the chosen result filter (null when none)
+     */
+    public static void setFilter(@Nullable String filter) {
+        sFilter = filter == null || filter.isEmpty() ? null : filter;
         changed();
     }
 
@@ -209,6 +251,8 @@ public final class UtubotScreenShare {
     public static UtubotScreenReporter.Snapshot snapshot() {
         // The query is for a search screen: keep it, but send it only while one is up (it may be set before the screen is)
         String query = UtubotScreenState.SEARCH.equals(sScreen) ? sQuery : null;
-        return new UtubotScreenReporter.Snapshot(sScreen, query, sFocused, sVisible, sPlayback, sSampledAtMs);
+        String filter = UtubotScreenState.SEARCH.equals(sScreen) ? sFilter : null;
+        UtubotScreenState.Extras extras = new UtubotScreenState.Extras(sSection, sRows, filter, sDetail);
+        return new UtubotScreenReporter.Snapshot(sScreen, query, sFocused, sVisible, sPlayback, sSampledAtMs, extras);
     }
 }

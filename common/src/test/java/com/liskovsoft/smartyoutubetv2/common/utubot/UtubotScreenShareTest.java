@@ -164,6 +164,68 @@ public class UtubotScreenShareTest {
     }
 
     @Test
+    public void browsingFilmsThenThePlayerLeavesNoSectionInThePayload() throws Exception {
+        UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
+        UtubotScreenShare.setSection(new UtubotScreenState.Section(28, "Films"));
+        UtubotScreenShare.setRows(Collections.singletonList(new UtubotScreenState.Row("Films", Collections.emptyList(), true)));
+        UtubotScreenShare.setDetail(new UtubotScreenState.Detail("The Film", "1994", 0, 0));
+        assertEquals("Films", UtubotScreenShare.snapshot().extras.section.label);
+
+        UtubotScreenShare.setScreen(UtubotScreenState.PLAYER);
+        UtubotScreenReporter.Snapshot snapshot = UtubotScreenShare.snapshot();
+
+        assertNull(snapshot.extras.section);
+        assertTrue(snapshot.extras.rows.isEmpty());
+        assertNull(snapshot.extras.detail);
+        assertFalse(UtubotScreenState.build(snapshot.screen, snapshot.query, snapshot.focused, snapshot.visible, snapshot.playback,
+                1, -1, -1, snapshot.extras).has("section"));
+    }
+
+    @Test
+    public void theSearchFilterSurvivesAPlayerRoundTripOnTheSearchScreen() {
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+        UtubotScreenShare.setFilter("Films");
+
+        UtubotScreenShare.setScreen(UtubotScreenState.PLAYER);
+        assertNull(UtubotScreenShare.snapshot().extras.filter);
+
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+
+        assertEquals("Films", UtubotScreenShare.snapshot().extras.filter);
+    }
+
+    @Test
+    public void theSearchFilterSurvivesAChannelRoundTripOnTheSearchScreen() {
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+        UtubotScreenShare.setFilter("Films");
+
+        UtubotScreenShare.setScreen(UtubotScreenState.CHANNEL);
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+
+        assertEquals("Films", UtubotScreenShare.snapshot().extras.filter);
+    }
+
+    @Test
+    public void theSearchFilterIsClearedWhenAnotherScreenComes() {
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+        UtubotScreenShare.setFilter("Films");
+
+        UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
+
+        assertNull(UtubotScreenShare.snapshot().extras.filter);
+    }
+
+    @Test
+    public void theSectionIsClearedWhenTheAppGoesAway() {
+        UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
+        UtubotScreenShare.setSection(new UtubotScreenState.Section(28, "Films"));
+
+        UtubotScreenShare.setAway();
+
+        assertNull(UtubotScreenShare.snapshot().extras.section);
+    }
+
+    @Test
     public void aQueryTypedBeforeTheSearchScreenIsKeptOnIt() {
         UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
         UtubotScreenShare.setQuery("lo-fi");

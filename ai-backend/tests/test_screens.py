@@ -158,6 +158,22 @@ async def test_history_keeps_full_rows_per_device(env):
 # ---- frame ----------------------------------------------------------------------------------
 
 
+async def test_a_film_card_sent_as_focused_without_a_video_id_is_accepted(env):
+    _, client = await tv(env)
+    resp = await client.post(
+        "/v1/device/screen",
+        json={
+            "screen": "browse",
+            "focused": {"kind": "movie", "id": "tt0111161", "title": "The Shawshank Redemption"},
+            "visible": [],
+        },
+    )
+    assert resp.status_code == 204
+    state = (await env.client.get("/v1/me/screen")).json()["state"]
+    assert state["focused"]["title"] == "The Shawshank Redemption"
+    assert state["focused"]["video_id"] is None
+
+
 async def test_a_frame_of_the_player_is_grabbed_at_the_position(env, grabs):
     _, client = await tv(env)
     await client.post("/v1/device/screen", json=PLAYER)

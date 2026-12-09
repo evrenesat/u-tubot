@@ -14,7 +14,9 @@ import org.robolectric.annotation.Config;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -33,6 +35,7 @@ public class UtubotFilmsCatalogRowsTest {
     private static final class FakeSource implements UtubotFilmsCatalogRows.Source {
         final List<CatalogRow> rows = new ArrayList<>();
         final List<String> asked = new ArrayList<>();
+        final Map<String, CatalogPage> pages = new HashMap<>();
         String failing = "";
 
         @Override
@@ -46,6 +49,10 @@ public class UtubotFilmsCatalogRowsTest {
 
             if (key.equals(failing)) {
                 throw new IOException("down");
+            }
+
+            if (pages.containsKey(key)) {
+                return pages.get(key);
             }
 
             List<ImportedItem> items = new ArrayList<>();
@@ -92,6 +99,22 @@ public class UtubotFilmsCatalogRowsTest {
         assertEquals("series", card.filmCard.type);
         assertEquals("tt0", card.filmCard.id);
         assertEquals("http://p/tt0.jpg", card.cardImageUrl);
+    }
+
+    @Test
+    public void aCatalogItemsYearAndRatingReachTheCard() throws IOException {
+        FakeSource source = new FakeSource();
+        source.rows.add(new CatalogRow("0:movie:top", "Popular - Movies", "Cinemeta", true));
+        source.pages.put("0:movie:top", new CatalogPage(Arrays.asList(
+                new ImportedItem("tt0111161", "movie", "tt0111161", "The Shawshank Redemption", "http://p/a.jpg", "1994", "9.3"),
+                new ImportedItem("tt0000001", "movie", "tt0000001", "Unrated", "http://p/b.jpg", "", "")), false));
+
+        List<Video> cards = UtubotFilmsCatalogRows.loadAll(source, row -> { }).get(0).cards;
+
+        assertEquals("1994", cards.get(0).filmCard.year);
+        assertEquals("9.3", cards.get(0).filmCard.rating);
+        assertEquals("", cards.get(1).filmCard.year);
+        assertEquals("", cards.get(1).filmCard.rating);
     }
 
     @Test
