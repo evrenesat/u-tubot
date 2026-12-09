@@ -523,6 +523,18 @@ async def test_a_tv_audio_hold_carries_the_message_and_is_counted(env, judge, re
     assert env.svc.intent.held_count(7) == 1
 
 
+async def test_judge_holds_a_line_the_stored_transcript_gave_near_the_position(env):
+    segments = [(598.0, 601.0, "we should leave before the storm"), (900.0, 903.0, "far away")]
+    env.svc.transcripts.store_asr(
+        VIDEO, "we should leave before the storm far away", "en", segments=segments
+    )
+    stored_state = {"screen": "player", "video_id": VIDEO, "position_s": 600.0, "film": {}}
+    verdict = await env.svc.intent.judge(
+        "we should leave before the storm", {}, "voice", state=stored_state
+    )
+    assert verdict == Verdict(ACCIDENTAL, intentgate.R_TV_AUDIO)
+
+
 async def test_judge_with_the_gate_off_does_not_hold_tv_audio(env):
     env.svc.intent.cfg.intent.enabled = False
     verdict = await env.svc.intent.judge("where is the boat", {}, "voice", state=PLAYING)

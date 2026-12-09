@@ -1184,7 +1184,9 @@ def create_app(
         cancelled = doc["outcomes"].get("cancelled", 0)
         total = doc["triggers"]
         doc["tv_audio_held"] = held
-        doc["false_accept_share"] = round(min(total, held + cancelled) / total, 3) if total else None
+        doc["false_accept_share"] = (
+            round(min(total, held + cancelled) / total, 3) if total else None
+        )
         return doc
 
     @app.get("/v1/admin/archive")
@@ -2185,7 +2187,7 @@ def create_app(
     svc.autocuts = AutoCuts(svc)
     svc.screen_frames = ScreenFrames(cfg, svc.gate, svc.screens)
     svc.screen_asks = ScreenAsks(cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm)
-    svc.intent = IntentGate(cfg, svc.db, svc.llm)
+    svc.intent = IntentGate(cfg, svc.db, svc.llm, transcripts=svc.transcripts)
     svc.research = ResearchService(
         cfg,
         svc.db,
