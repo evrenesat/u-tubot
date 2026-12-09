@@ -9,6 +9,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.TinyHttpServer;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotGlobalSearch;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
 
 import io.reactivex.schedulers.Schedulers;
@@ -53,6 +54,7 @@ public class SearchPresenterFilmsTest {
         mPresenter.onFinish();
         mPresenter.onViewHidden();
         mPresenter.setView(mView);
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
         mPresenter.setFilmsSearchForTest(new UtubotStremioClient("http://127.0.0.1:" + mServer.getPort(), "t"),
                 Schedulers.trampoline(), Schedulers.trampoline());
     }
