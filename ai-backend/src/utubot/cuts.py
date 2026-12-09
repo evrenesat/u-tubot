@@ -88,8 +88,8 @@ def cuts_task(cfg: Config) -> LLMTask | None:
     task = cfg.llm.cuts
     model = CUT_MODEL.get()
     if task is None or not model or model == task.model:
-        return task
-    return task.model_copy(update={"model": model, "fallback": []})
+        return cfg.llm.route_task("cuts", task) if task is not None else None
+    return cfg.llm.route_task("cuts", task.model_copy(update={"model": model, "fallback": []}))
 
 
 def cuts_model(cfg: Config) -> str:
@@ -4488,7 +4488,7 @@ class CutEngine:
             try:
                 with step(label):
                     return await self.llm.chat_json(
-                        self.llm.cfg.llm.route_task("cuts", task),
+                        task,
                         messages,
                         model=CUT_MODEL.get(),
                         session_id=CUT_SESSION_ID.get(),

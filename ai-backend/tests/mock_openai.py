@@ -56,6 +56,8 @@ class MockOpenAI:
         # `word_timestamps=true`, as the production mlx-audio server does) or "none".
         self.audio_words = "top"
         self.delay_s = 0.0
+        # An optional async hook awaited inside each request (after the slot is taken): tests gate the answer with it.
+        self.hold = None
         self.bad_json_first = 0
         self.mode = "plain"
         # When true the triage answer is title/thumbnail text only (the pre-context prompt): used
@@ -128,6 +130,8 @@ class MockOpenAI:
             try:
                 if self.delay_s:
                     await asyncio.sleep(self.delay_s)
+                if self.hold is not None:
+                    await self.hold(body)
             finally:
                 self.active -= 1
                 if self.slots is not None:

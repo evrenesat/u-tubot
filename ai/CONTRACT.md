@@ -2504,6 +2504,16 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - A reply with `tool_calls` and no text is no longer an error in `chat_result()` ("model returned no answer" is raised only when there is neither text nor tool calls). Callers that never pass `tools` see no change.
 - Clients: backend-only plumbing for the research agent (checkpoint A2 of the research agent plan); the phone and the extension see nothing new in this checkpoint: not applicable.
 
+### LLM routes (addendum, UTB-1099)
+
+- Config: `[llm.tasks.<name>]` (`LLMRoute`: `alias`, `fallback`, `priority` `interactive|background`, `cloud_ok`, `personal`, `timeout_s`, `max_prompt_tokens`) and `[llm] cloud_aliases` (cloud aliases as `provider:model`). Without a route a call uses its legacy `[llm.<task>]` table, unchanged.
+- Privacy: a `personal` route never reaches a cloud alias, and a route reaches one only with `cloud_ok`. Checked at config load (`LLMConfig._routes_privacy`) and per call (`LLMClient._private`); the config is refused at start otherwise.
+- Queue: a route's `priority` is its queue class on the alias. Each alias keeps its own slot pool per provider, so an interactive call does not wait for background work on the same alias (`reserved_interactive`).
+- `max_prompt_tokens`: a routed call whose prompt is larger than chars / 4 is refused before the send (`LLMError`); image parts do not count.
+- Calls are recorded per route (`llm_route_calls`: alias, fallback used, tokens, latency, time to first token on the stream path, queue time, errors); `GET /v1/admin/llm-routes` (admin) returns each route with its last 24 hours. No prompt and no key is in it.
+- Routed call sites: intent, preset, question, plan, scene, screen_question, accurate_write, quick_write, vision, frames, watched_cut, cuts, deep_check, condense (map), insight, triage, proofread, translate, watchalong, summary (non-glance), and the glance preset. The condense merge is `truncate_smart` (no model call), so it has no route of its own.
+- Clients: backend-only; the phone and the extension see nothing new (the admin page is the web UI). Not applicable.
+
 ### Server settings (addendum, UTB-1081)
 
 - Plan model: `ai/MCP_CONFIG_PLAN.md` (layers, audit, restart flags). Built here only for `[research]`, admin only, no per-user scopes yet.

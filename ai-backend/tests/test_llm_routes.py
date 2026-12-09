@@ -195,27 +195,44 @@ def test_table_ignores_calls_older_than_a_day(db: Database):
 async def test_interactive_does_not_queue_behind_background_on_its_alias(
     client, cfg, mock_llm, db: Database
 ):
-    """Background heavy calls fill the alias's slots; the interactive call on the same alias takes the free slot at
-    once (queue time near zero) while the background calls queue behind their cap."""
+    """With `max_concurrent` 2 and one slot reserved for interactive, background work holds one slot and queues the
+    rest. An interactive call on the same alias takes the reserved slot while that background call is still held:
+    it is answered before the gate opens, so it never waits behind background work."""
     cfg.llm.providers["default"].max_concurrent = 2
     cfg.llm.providers["default"].reserved_interactive = 1
     cfg.llm.providers["default"].reserved_prime = 0
     _route(cfg, "cuts", alias="heavy", priority="background")
     _route(cfg, "question", alias="heavy", priority="interactive")
-    mock_llm.delay_s = 0.4
     client.routes = RouteUsage(db)
-    bg_task = cfg.llm.route_task("cuts", LLMTask(model="heavy"))
+    gate = asyncio.Event()
+    first_bg_held = asyncio.Event()
+
+    async def hold(body):
+        if body["max_tokens"] == 777 + 2048:
+            first_bg_held.set()
+            await gate.wait()
+
+    mock_llm.hold = hold
+    bg_task = cfg.llm.route_task("cuts", LLMTask(model="heavy", max_tokens=777))
     fg_task = cfg.llm.route_task("question", LLMTask(model="heavy"))
-    bg = [asyncio.create_task(client.chat(bg_task, MSGS)) for _ in range(4)]
-    await asyncio.sleep(0.05)
-    await client.chat(fg_task, MSGS)
-    queued = db.one("SELECT queue_ms FROM llm_route_calls WHERE route='question'")
-    assert queued["queue_ms"] < 100
-    await asyncio.gather(*bg, return_exceptions=True)
-    waited = [
-        r["queue_ms"] for r in db.all("SELECT queue_ms FROM llm_route_calls WHERE route='cuts'")
-    ]
-    assert max(waited) >= 300
+    bg = [asyncio.create_task(client.chat(bg_task, MSGS)) for _ in range(2)]
+    await asyncio.wait_for(first_bg_held.wait(), 5)
+    fg_answer = await asyncio.wait_for(client.chat(fg_task, MSGS), 5)
+    assert fg_answer
+    assert not gate.is_set()
+    gate.set()
+    await asyncio.gather(*bg)
+    assert len(db.all("SELECT id FROM llm_route_calls WHERE route='cuts'")) == 2
+    assert db.one("SELECT alias FROM llm_route_calls WHERE route='question'")["alias"] == "heavy"
+
+
+def test_interactive_and_background_on_one_alias_use_separate_pools(client, cfg):
+    _route(cfg, "cuts", alias="heavy", priority="background")
+    _route(cfg, "question", alias="heavy", priority="interactive")
+    bg = cfg.llm.route_task("cuts", LLMTask(model="heavy"))
+    fg = cfg.llm.route_task("question", LLMTask(model="heavy"))
+    assert client.pool_for(bg, "default", "heavy") == client.pool_for(fg, "default", "heavy")
+    assert client.pool_for(LLMTask(model="heavy"), "default", "heavy") is None
 
 
 def test_interactive_and_background_routes_use_separate_pools(client, cfg):
@@ -224,7 +241,28 @@ def test_interactive_and_background_routes_use_separate_pools(client, cfg):
     bg = cfg.llm.route_task("cuts", LLMTask(model="heavy"))
     fg = cfg.llm.route_task("question", LLMTask(model="utubot"))
     assert client.pool_for(bg, "default", "heavy") != client.pool_for(fg, "default", "utubot")
-    assert client.pool_for(LLMTask(model="heavy"), "default", "heavy") is None
+
+
+async def test_prompt_over_max_prompt_tokens_is_refused_before_send(client, cfg, mock_llm):
+    _route(cfg, "condense", alias="heavy", max_prompt_tokens=10)
+    task = cfg.llm.route_task("condense", LLMTask(model="heavy"))
+    with pytest.raises(LLMError, match="max_prompt_tokens"):
+        await client.chat(task, [{"role": "user", "content": "x" * 100}])
+    assert mock_llm.calls == []
+
+
+async def test_prompt_within_max_prompt_tokens_is_sent(client, cfg, mock_llm):
+    _route(cfg, "condense", alias="heavy", max_prompt_tokens=10)
+    task = cfg.llm.route_task("condense", LLMTask(model="heavy"))
+    await client.chat(task, [{"role": "user", "content": "x" * 20}])
+    assert len(mock_llm.calls) == 1
+
+
+async def test_unlimited_route_sends_large_prompt(client, cfg, mock_llm):
+    _route(cfg, "condense", alias="heavy")
+    task = cfg.llm.route_task("condense", LLMTask(model="heavy"))
+    await client.chat(task, [{"role": "user", "content": "x" * 100000}])
+    assert len(mock_llm.calls) == 1
 
 
 async def test_route_table_admin_endpoint_lists_routes(env):

@@ -52,6 +52,7 @@ TRUNCATION_RETRY_FACTOR = 2
 CUT_MARK = " …"
 MIN_HTTP_TIMEOUT_S = 0.001
 JSON_NUDGE = "Reply with JSON only, no prose, no reasoning."
+PROMPT_CHARS_PER_TOKEN = 4
 RETRYABLE_TRANSPORT = (
     httpx.NetworkError,
     httpx.TimeoutException,
@@ -426,8 +427,8 @@ class LLMClient:
         url = self._endpoint(provider)[0].rstrip("/") + "/chat/completions"
         limiter = self.limiter(provider, pool)
         attempt = 0
-        queued_at = loop.time()
         while True:
+            queued_at = loop.time()
             try:
                 await asyncio.wait_for(
                     limiter.acquire(priority, klass), timeout=max(0.0, deadline_at - loop.time())
@@ -471,6 +472,32 @@ class LLMClient:
             log.info("llm %s %s, retry %d in %.1fs", provider, reason, attempt, delay)
             await asyncio.sleep(delay)
 
+    @staticmethod
+    def _prompt_chars(messages: list[dict[str, Any]]) -> int:
+        """Text characters of a prompt; image parts are not counted (they are not text tokens)."""
+        total = 0
+        for message in messages:
+            content = message.get("content")
+            if isinstance(content, str):
+                total += len(content)
+            elif isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and part.get("type") == "text":
+                        total += len(str(part.get("text") or ""))
+        return total
+
+    def _check_prompt(self, task: LLMTask, messages: list[dict[str, Any]]) -> None:
+        """A routed call with `max_prompt_tokens` is refused before any send when its prompt (chars / 4) is larger."""
+        route = self.cfg.llm.tasks.get(task.route) if task.route else None
+        if route is None or route.max_prompt_tokens is None:
+            return
+        tokens = self._prompt_chars(messages) // PROMPT_CHARS_PER_TOKEN
+        if tokens > route.max_prompt_tokens:
+            raise LLMError(
+                f"prompt of about {tokens} tokens exceeds the {task.route} route's "
+                f"max_prompt_tokens ({route.max_prompt_tokens})"
+            )
+
     async def complete(
         self,
         task: LLMTask,
@@ -490,6 +517,7 @@ class LLMClient:
         tool_choice: Any = None,
     ) -> Completion:
         klass = normalize_class(klass if klass is not None else current_class())
+        self._check_prompt(task, messages)
         loop = asyncio.get_running_loop()
         started = loop.time()
         priority = self.route_priority(task, priority)
@@ -735,6 +763,7 @@ class LLMClient:
         """One streamed call on the first model of the chain, measured. A busy answer is not retried and
         never fails over: the caller backs off (watch along never moves to another engine because one is busy)."""
         klass = normalize_class(klass if klass is not None else current_class())
+        self._check_prompt(task, messages)
         loop = asyncio.get_running_loop()
         started = loop.time()
         priority = self.route_priority(task, priority)

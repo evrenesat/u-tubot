@@ -247,9 +247,10 @@ class ContentService:
         system = render(prompt.system or DEFAULT_SYSTEM, values)
         user = render(prompt.template, values)
         llm = self.cfg.llm
-        task = llm.glance_task() if prompt.task == TASK_GLANCE else llm.summary
         if prompt.task == TASK_GLANCE:
-            task = llm.route_task("preset", task)
+            task = llm.route_task("preset", llm.glance_task())
+        else:
+            task = llm.route_task("summary", llm.summary)
         result = await self.llm.chat_result(
             task,
             [{"role": "system", "content": system}, {"role": "user", "content": user}],

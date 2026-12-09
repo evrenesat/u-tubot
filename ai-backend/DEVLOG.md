@@ -1,3 +1,13 @@
+## 2026-12-09 (UTB-1099: inference routing, final-review fixes, PR 656)
+
+- `max_prompt_tokens` is enforced: a routed call whose prompt is over chars / 4 is refused before the send (`LLMClient._check_prompt`). The example caps for routes that carry a condensed transcript are 26000 (the 24000-token `[summary] token_budget` plus the instructions), so normal calls are not refused.
+- Call sites: `summary` (the non-glance summary) and `preset` (the glance) are routed; `cuts` is routed in `cuts_task`, so the bench and the service use the same route. `interpret` and `tv_audio` have no model call in this tree (not added). The condense merge is `truncate_smart`, with no reduce model call, so it has no route.
+- Deviation kept: `quick_write` is `heavy` and `personal`, not `utubot` as the mapping spec says. Signed-in page text can reach the quick writer, so the route stays local; the mapping owner should confirm.
+- `[llm.providers.gateway]` is a placeholder gateway for `gateway:utubot`; `cloud_aliases = ["gateway:utubot"]` and the fast routes use it (the bare `utubot` alias on `local` pointed at the local endpoint).
+- Per-alias pools: each alias on a provider gets its own `max_concurrent`, so routed aliases multiply the in-flight count to one endpoint. Noted in `docs/server.md`.
+- Tests: the timing test is now gated on a mock hook (`MockOpenAI.hold`) instead of sleeps and thresholds; a same-alias pool test and three `max_prompt_tokens` tests are added. `queued_at` is reset per attempt.
+- Full backend suite: 22 failures, all predating this branch (research language and tools, the server settings schema, all 20 also fail on `origin/main`).
+
 ## 2026-12-08 (UTB-1115: G0a general questions with no TV)
 
 - Cause: research assumed a TV. The writer prompt said "what is on their TV", the cache key always took the screen position (a general question missed the cache every 30 s of playback), and `submit` took the TV's last state with no age limit (yesterday's film became the subject of "who is he").

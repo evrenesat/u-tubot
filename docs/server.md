@@ -182,6 +182,14 @@ Environment: `UTUBOT_CONFIG`, the provider key variables you named, `UTUBOT_ASR_
 ASR engine's `api_key_env`, `UTUBOT_HF_TOKEN`. Keys never go
 in the config file.
 
+## LLM routes
+
+Each call site can be given a named route in `config.toml`: `[llm.tasks.<name>]` picks the alias (`provider:model`, or a bare model on the default provider), its fallback chain, its queue class (`priority = "interactive"` or `"background"`), its deadline (`timeout_s`), a prompt limit (`max_prompt_tokens`, chars / 4, refused before the send), and whether a cloud alias may serve it (`cloud_ok`). Cloud aliases are listed in `[llm] cloud_aliases`. A `personal` route (the viewer's own data) never reaches a cloud alias, whatever its fallback says; the config is refused at start if it does. Calls without a route keep their `[llm.<task>]` table.
+
+Each alias keeps its own slot pool per provider: an interactive route does not queue behind background work on the same alias. Note: each alias on a provider has its own `max_concurrent` slots, so the total in flight to one endpoint can be the number of routed aliases times `max_concurrent`.
+
+`GET /v1/admin/llm-routes` (admin) returns every route with its last 24 hours: calls, p50 and p90 latency, time to first token, tokens, the alias that answered, fallbacks used and errors. The web UI shows it as "LLM routing". No prompt and no key appears there.
+
 ## YouTube limits and the transcription fallback
 
 One home address asking YouTube for dozens of caption files in a few minutes gets `HTTP 429 Too Many Requests`. The backend therefore
