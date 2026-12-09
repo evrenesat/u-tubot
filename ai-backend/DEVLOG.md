@@ -18,6 +18,13 @@
 - Test through a real service: a live `frame_keep_days` change reaches `ResearchService.prune_frames()`.
 - Module docstring now says `[research]` only; the admin surface is not the per-user settings search.
 
+## 2026-12-07 (UTB-1097: whole captions of the title in the research context)
+
+- Research context (`research_context.py`, `research.py` `_stable_captions`): the whole stored captions of the playing title and the other episodes of the series go into the writer's context, sized to the answering alias's window (`context_share` 0.6, `quick_context_share` 0.3, `answer_reserve_tokens` 8000, `context_window_default` 100000, `context_windows` per alias). Fill order: before the position, then the fenced spoiler zone after it, then other episodes (previous first, newest first, capped by `max_other_episodes` 8).
+- Prefix caching: the stable part comes first in the writer's user message and is cut at the position bucket, so questions on one title in a bucket share a byte-identical prefix. `research prompt:` log line with estimated tokens and the prefix length.
+- Not done (left for follow-ups): the modelgate window value is unconfirmed (100000 is the fallback); the transcription offer (UTB-1079) for a film with no captions; the settings route (UTB-1081 not merged).
+- Tests: `tests/test_research_context.py` (budget, truncation, order, fences, other episodes, prefix, spoiler).
+
 ## 2026-12-07 (UTB-1082: quick mode and scene brief review fixes)
 
 - Quick mode: scene, plan and search run as one lane and vision in parallel, each under the quick budget; a test now fails if they run one after another.

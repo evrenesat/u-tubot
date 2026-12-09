@@ -29,7 +29,16 @@ from .browser_headers import ACCEPT_LANGUAGE, browser_headers
 from .captions.asr import normalize_language
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
+from .films import parse_source_key
 from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
+from .research_context import (
+    NO_CAPTIONS_NOTE,
+    CaptionLine,
+    Episode,
+    budget_chars,
+    estimate_tokens,
+    stable_context,
+)
 from .research_lang import (
     OTHER,
     drop_other_sentences,
@@ -1837,8 +1846,17 @@ class ResearchService:
                 await self._read(task_id, found)
         scene_part = SCENE_HEAD + scene if scene else ""
         context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
+        stable = self._stable_captions(state, quick, self._write_alias(quick))
         answer = await self._write(
-            task_id, user, question, context, description, found, quick, row["answer_lang"]
+            task_id,
+            user,
+            question,
+            context,
+            description,
+            found,
+            quick,
+            row["answer_lang"],
+            stable=stable,
         )
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
@@ -2032,6 +2050,98 @@ class ResearchService:
     def _transcript_of(self, state: dict[str, Any]):
         video = state.get("video_id") if state.get("screen") == "player" else None
         return self.transcripts.cached(video) if video else None
+
+    def _write_alias(self, quick: bool) -> str:
+        """The alias the writer call runs on: the research model of the mode, else the task's own model."""
+        rc = self.cfg.research
+        if quick:
+            return rc.quick_model or self.cfg.llm.summary.model
+        return rc.accurate_model or self.cfg.llm.answer.model
+
+    def _log_prompt(self, task_id: int, messages: list[dict[str, Any]], stable: str) -> None:
+        chars = sum(len(str(m.get("content") or "")) for m in messages)
+        tokens = estimate_tokens(chars, self.cfg.summary.chars_per_token)
+        log.info(
+            "research prompt: task=%s estimated_tokens=%s stable_prefix_chars=%s cached_prefix_hint=%s",
+            task_id,
+            tokens,
+            len(stable),
+            bool(stable),
+        )
+
+    def _stable_captions(self, state: dict[str, Any], quick: bool, model_alias: str) -> str:
+        """The whole captions of the playing title and of the other episodes, within the mode's share of the alias
+        window. The text depends only on the title and the position, so questions on one title share its prefix."""
+        rc = self.cfg.research
+        if (state.get("screen") or "") not in ("player", "film"):
+            return ""
+        video = (
+            state.get("video_id")
+            if state.get("screen") == "player"
+            else (state.get("film") or {}).get("id")
+        )
+        if not video:
+            return ""
+        window = rc.context_windows.get(model_alias, rc.context_window_default)
+        share = rc.quick_context_share if quick else rc.context_share
+        budget = budget_chars(
+            window, share, rc.answer_reserve_tokens, float(self.cfg.summary.chars_per_token)
+        )
+        split = bucket_of(float(state.get("position_s") or 0.0), rc.position_bucket_s)
+        lines = self._title_lines(str(video))
+        before = [line for line in lines if line.start <= split]
+        after = [line for line in lines if line.start > split]
+        episodes = self._series_episodes(state)
+        text = stable_context(before, after, episodes, budget, rc.max_other_episodes)
+        return text if text else NO_CAPTIONS_NOTE
+
+    def _title_lines(self, video: str) -> list[CaptionLine]:
+        found = self.transcripts.cached(video)
+        if found is None:
+            return []
+        if found.segments:
+            return [
+                CaptionLine(float(start), " ".join(text.split()))
+                for start, _end, text in found.segments
+                if text.strip()
+            ]
+        return [CaptionLine(0.0, " ".join(found.text.split()))] if found.text.strip() else []
+
+    def _series_episodes(self, state: dict[str, Any]) -> list[Episode]:
+        """Other episodes of the same series whose captions the server holds: the previous ones first, then the rest,
+        each one newest first within its group."""
+        film = state.get("film") or {}
+        imdb, season, episode = film.get("imdb"), film.get("season"), film.get("episode")
+        if not imdb or not isinstance(season, int) or not isinstance(episode, int):
+            return []
+        rows = self.db.all(
+            "SELECT video_id, json FROM video_meta WHERE json_extract(json,'$.source_key') LIKE ?",
+            [f"{imdb}:%"],
+        )
+        found: list[tuple[tuple[int, int], Episode]] = []
+        for row in rows:
+            meta = json.loads(row["json"] or "{}")
+            try:
+                _imdb, other_season, other_episode = parse_source_key(
+                    str(meta.get("source_key") or "")
+                )
+            except ValueError:
+                continue
+            if (
+                other_season is None
+                or other_episode is None
+                or (other_season, other_episode) == (season, episode)
+            ):
+                continue
+            other = (other_season, other_episode)
+            lines = self._title_lines(row["video_id"])
+            if not lines:
+                continue
+            title = str(meta.get("title") or "")
+            found.append((other, Episode(f"S{other[0]:02d}E{other[1]:02d}", title, lines)))
+        previous = sorted((e for e in found if e[0] < (season, episode)), reverse=True)
+        rest = sorted((e for e in found if e[0] > (season, episode)), reverse=True)
+        return [e for _, e in previous] + [e for _, e in rest]
 
     def _segment_lines(
         self,
@@ -2360,6 +2470,8 @@ class ResearchService:
         found: Found,
         quick: bool,
         lang: str | None = None,
+        *,
+        stable: str = "",
     ):
         rc = self.cfg.research
         lang = lang or rc.answer_default_lang
@@ -2376,8 +2488,12 @@ class ResearchService:
         )
         messages = [
             {"role": "system", "content": system},
-            {"role": "user", "content": _write_prompt(question, context, description, found)},
+            {
+                "role": "user",
+                "content": _write_prompt(question, context, description, found, stable=stable),
+            },
         ]
+        self._log_prompt(task_id, messages, stable)
 
         async def ask(convo: list[dict[str, Any]]) -> str:
             return await self.llm.chat(
@@ -2697,8 +2813,11 @@ def conform_language(
     return out
 
 
-def _write_prompt(question: str, context: str, description: str | None, found: Found) -> str:
-    parts = [f"Question: {question}"]
+def _write_prompt(
+    question: str, context: str, description: str | None, found: Found, *, stable: str = ""
+) -> str:
+    parts = [stable] if stable else []
+    parts.append(f"Question: {question}")
     if context:
         parts.append(f"Context:\n{context}")
     if description:
