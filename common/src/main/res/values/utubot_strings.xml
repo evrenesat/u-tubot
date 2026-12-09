@@ -149,6 +149,7 @@
     <string name="utubot_films_subtitles_no_delay">No delay</string>
     <string name="utubot_films_subtitles_unavailable">Subtitles from the internet are not available now</string>
     <string name="utubot_films_subtitles_delay_internet_only">The delay works on subtitles from the internet. Pick one first.</string>
+    <string name="utubot_films_subtitles_image_unsupported">Image subtitles (PGS, VobSub) cannot be shown on this TV. Pick another track.</string>
     <string name="utubot_films_streams_loading">Loading streams</string>
     <string name="utubot_films_not_cached">Not cached on Real-Debrid yet, trying the next stream</string>
     <string name="utubot_films_uncached_title">Not on Real-Debrid yet</string>

@@ -110,4 +110,16 @@ public class UtubotSubtitlePickerTest {
         org.junit.Assert.assertNull(UtubotSubtitlePicker.rememberedExternal(NET, new Choice(Choice.EXTERNAL, "", "de", 0)));
         org.junit.Assert.assertNull(UtubotSubtitlePicker.rememberedExternal(NET, new Choice(Choice.EMBEDDED, "", "en", 0)));
     }
+
+    @Test
+    public void anImageTrackIsListedAsNotSupportedNotHidden() {
+        List<Embedded> file = Arrays.asList(new Embedded("p1", "eng", "", "pgsHandle", true), new Embedded("t1", "tur", "", "srtHandle"));
+        List<Entry> entries = UtubotSubtitlePicker.build(file, Collections.emptyList(), "tr", null, "Off", "F: ", "N: ", "best");
+
+        assertEquals(3, entries.size());
+        assertEquals("t1", entries.get(1).id);
+        assertEquals("p1", entries.get(2).id);
+        assertTrue(entries.get(2).label, entries.get(2).label.endsWith(UtubotSubtitlePicker.IMAGE_NOTE));
+        assertFalse(entries.get(1).label.contains("not supported"));
+    }
 }

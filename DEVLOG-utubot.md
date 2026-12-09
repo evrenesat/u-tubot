@@ -1,3 +1,11 @@
+## 2026-12-07 (UTB-1110: embedded subtitles never shown: the merged-source check hid them)
+
+- Cause (data, from the code path): once an internet subtitle is attached (`setFilmSubtitle`, or the HQ captions of a film) the source is a `MergingMediaSource`. `TrackSelectorManager.isTrackUnique()` then drops every track with no codecs and no bitrate. Matroska and MP4 text tracks (SRT, ASS, WebVTT) carry neither, so the file's own subtitles were removed from the list before the picker could read them. The duplicate check is meant only for adaptive video and audio renditions.
+- Now: `needsUniqueCheck()` skips `SubtitleTrack`. `SubtitleTrackLog` logs every text track the player exposes under tag `UtubotFilmSubs` (group and track index, language, label, sample MIME, supported by the player's text decoders, selected), and one line `no text tracks: N groups, formats: ...` when there are none. `UtubotFilmSubtitlesController` logs each format the picker leaves out with its reason (auto entry, internet subtitle, HQ captions).
+- Image tracks (PGS, VobSub, DVB) are listed as "image subtitles (not supported)" and choosing one shows a message instead of switching.
+- Not in this change (still open on UTB-1110): the server probe `GET /v1/films/probe`, the stream badge, the last-20 diagnostics screen and the happy-path step for embedded subtitles (PR 556).
+- Tests: `EmbeddedSubtitleDedupeTest`, `SubtitleTrackLogTest` (Robolectric, the player's own `TextUtils`), `UtubotFilmSkipReasonTest`, picker image cases in `UtubotSubtitlePickerTest`. `:common:testStutubotDebugUnitTest` green.
+
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
 - Cause: the answer's language was only asked for in the writer's prompt ("in the language of the question"). An English question on a Turkish video with an English screen got a half-Turkish answer, and the spoken answer used the one English voice, so Turkish was read as gibberish.
