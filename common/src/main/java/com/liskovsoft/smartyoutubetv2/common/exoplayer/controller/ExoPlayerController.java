@@ -632,7 +632,7 @@ public class ExoPlayerController implements Player.EventListener {
 
         long seconds = UtubotStreamChoice.runningSecondsFor(film.releaseDurationMs(), film.isSeries());
 
-        return film.sizeBytes * 8 / seconds;
+        return seconds > 0 ? film.sizeBytes * 8 / seconds : 0;
     }
 
     private void openMediaSource(MediaSource mediaSource) {

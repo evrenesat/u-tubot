@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static com.liskovsoft.smartyoutubetv2.common.exoplayer.other.LoadBudget.MIB;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -54,6 +55,21 @@ public class TimedLoadControlTest {
 
         long defaultHeldMb = fill(new DefaultLoadControlWrapper(cap));
         assertTrue("default: " + defaultHeldMb + " MB", defaultHeldMb > 70);
+    }
+
+    @Test
+    public void aFilmStartsAfterTwentySecondsAndResumesAfterFifteenOnARebuffer() {
+        FilmBufferPlan.setFilmBitsPerS(53_687_091L);
+
+        try {
+            TimedLoadControl control = new TimedLoadControl(new DefaultLoadControl.Builder().createDefaultLoadControl(), 128 * MIB);
+            assertFalse(control.shouldStartPlayback(19_000_000L, 1f, false));
+            assertTrue(control.shouldStartPlayback(20_000_000L, 1f, false));
+            assertFalse(control.shouldStartPlayback(14_000_000L, 1f, true));
+            assertTrue(control.shouldStartPlayback(15_000_000L, 1f, true));
+        } finally {
+            FilmBufferPlan.setFilmBitsPerS(0);
+        }
     }
 
     private static long fill(DefaultLoadControlWrapper control) {

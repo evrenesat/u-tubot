@@ -2,7 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.exoplayer.other;
 
 /**
  * How far ahead a film is read, sized from the stream's bitrate: the time target is the seconds the byte cap holds at that bitrate, at
- * most {@link #MAX_TARGET_MS}; a stall resumes after {@link #MIN_BUFFER_MS} of buffer, and playback after a rebuffer starts at
+ * most {@link #MAX_TARGET_MS}; playback starts after {@link #MIN_BUFFER_MS} of buffer, and after a rebuffer at
  * {@link #AFTER_REBUFFER_MS}. Unknown bitrates fall back to {@link #DEFAULT_TARGET_MS} so a film never gets less than the old 'medium'.
  */
 public final class FilmBufferPlan {
@@ -10,7 +10,6 @@ public final class FilmBufferPlan {
     static final int MIN_BUFFER_MS = 20_000;
     static final int AFTER_REBUFFER_MS = 15_000;
     static final int DEFAULT_TARGET_MS = 30_000;
-    static final int BUFFER_FOR_PLAYBACK_MS = 2_500;
 
     /** The bitrate of the film being played, 0 for any other video (the YouTube path keeps its own buffer) */
     private static volatile long sFilmBitsPerS;

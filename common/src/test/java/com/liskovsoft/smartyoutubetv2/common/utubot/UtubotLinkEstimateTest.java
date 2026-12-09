@@ -3,6 +3,7 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 
 public class UtubotLinkEstimateTest {
     private static final long MIN = 60_000L;
@@ -56,10 +57,12 @@ public class UtubotLinkEstimateTest {
     }
 
     @Test
-    public void anOutOfOrderStoredSampleDoesNotLiveOnPastTheWindow() {
-        UtubotLinkEstimate decoded = UtubotLinkEstimate.decode("0,5000000;" + (30 * MIN) + ",50000000;" + (30 * MIN + 1) + ",50000000;"
-                + (30 * MIN + 2) + ",50000000;" + (30 * MIN + 3) + ",50000000;" + (30 * MIN + 4) + ",50000000;" + (30 * MIN + 5) + ",50000000");
+    public void anOutOfOrderStoredSampleIsPrunedWithTheWindow() {
+        UtubotLinkEstimate decoded = UtubotLinkEstimate.decode((30 * MIN) + ",50000000;" + (30 * MIN + 1) + ",50000000;"
+                + (30 * MIN + 2) + ",50000000;" + (30 * MIN + 3) + ",50000000;" + (30 * MIN + 4) + ",50000000;" + (30 * MIN + 5) + ",50000000;"
+                + "0,5000000");
 
+        assertFalse(decoded.encode().startsWith("0,"));
         assertEquals(50_000_000L, decoded.p20(30 * MIN + 10_000L));
     }
 

@@ -78,7 +78,7 @@ final class TimedLoadControl implements LoadControl {
     @Override
     public boolean shouldStartPlayback(long bufferedDurationUs, float playbackSpeed, boolean rebuffering) {
         if (FilmBufferPlan.filmBitsPerS() > 0) {
-            int neededMs = rebuffering ? FilmBufferPlan.AFTER_REBUFFER_MS : FilmBufferPlan.BUFFER_FOR_PLAYBACK_MS;
+            int neededMs = rebuffering ? FilmBufferPlan.AFTER_REBUFFER_MS : FilmBufferPlan.MIN_BUFFER_MS;
             return bufferedDurationUs >= neededMs * 1000L;
         }
 
