@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.utubot;
 
 import android.annotation.SuppressLint;
+import android.content.pm.PackageInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.ViewGroup;
@@ -15,6 +16,7 @@ import androidx.annotation.RequiresApi;
 import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBriefingPage;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.tv.ui.common.LeanbackActivity;
 
@@ -48,6 +50,8 @@ public class UtubotBriefingActivity extends LeanbackActivity {
             finishReally();
             return;
         }
+
+        logWebViewPackage();
 
         mWebView.setBackgroundColor(0xFF000000);
 
@@ -90,6 +94,15 @@ public class UtubotBriefingActivity extends LeanbackActivity {
             mWebView.destroy();
             mWebView = null;
         }
+    }
+
+    private void logWebViewPackage() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
+
+        PackageInfo webView = WebView.getCurrentWebViewPackage();
+        UtubotPlayerLog.event("briefing webview", webView != null ? webView.packageName + " " + webView.versionName : "none");
     }
 
     private void onWebViewGone(WebView webView) {
