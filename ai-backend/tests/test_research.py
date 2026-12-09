@@ -325,7 +325,9 @@ async def test_a_quick_answer_runs_its_steps_at_once_and_stops_at_the_budget(
         await asyncio.wait_for(plan_started.wait(), timeout=5)
         return "seen"
 
-    async def slow_plan(task_id, user, question, context, description, quick, names=None):
+    async def slow_plan(
+        task_id, user, question, context, description, quick, names=None, titles=None
+    ):
         started.append("plan")
         plan_started.set()
         await asyncio.sleep(5)

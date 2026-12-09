@@ -18,6 +18,37 @@
 - Test through a real service: a live `frame_keep_days` change reaches `ResearchService.prune_frames()`.
 - Module docstring now says `[research]` only; the admin surface is not the per-user settings search.
 
+## 2026-12-09 (UTB-1135: PR 659 final-review fixes)
+
+- Merged origin/main into UTB-1100 (one conflict on the context fallback: kept `NOTHING_REPORTED`).
+- A refusal takes the best-effort path only when there are titles on screen; a refusal with sources or a film screen and no titles is kept as the writer wrote it.
+- `REFUSAL_RE` no longer counts "from the material I have" alone; it counts only as the tail of "can't answer this one from the material I have".
+- Contract addendum: a non-object card is dropped, not 400 (only the rows list and a non-object row are 400).
+- Accurate-mode tests for the judgement-only fallback search.
+- Full backend suite: research tests need the `research` extra (`uv run --extra research`); the settings test fails on origin/main as well.
+
+## 2026-12-07 (UTB-1100: PR 645 round 2 review fixes)
+
+- Strict assertion restored: `quick: what is on?` with no search answers "The screen shows a video." exactly.
+- Refusal is decided by its wording: a reply counts as a refusal when refusal phrases make up at least 60% of its text, so a good answer that mentions "no sources were found" in passing is kept. A reply that fails validation is checked on its own spoken and block texts (`_reply_texts`), since the JSON keys dilute the share.
+- The planner's fallback search (titles with the question) runs only for judgement questions in both modes; other questions get "No web search is needed".
+- Card validation: invalid cards are dropped before the per-row and total caps.
+- Best-effort picks sort on (focused, line) pairs; `_number` in screens.py removed; `has_screen` = not nothing-reported and (about_screen or listed or titles).
+- Quick transcript test: a near line stays, a far line is absent. Screen key test: two shelves that differ only after the 1500-character clip now get different keys.
+- Contract addendum matches the code: bad card fields dropped (not 400), at most 6 titles, judgement-only fallback search, the 60% refusal rule.
+- Assumption: a reply that does not validate is still judged a refusal from its texts; the repair round is attempt 0, the best-effort answer attempt 1.
+- Known failure, not from this branch: `tests/test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` fails on origin/main too, checked at c1368e2e2 (`tool_*`, `transcribe_*` and `[research]` fields from UTB-1082 have no settings schema entry yet).
+
+## 2026-12-07 (UTB-1089: server recommendations, PR 643 final-review fixes)
+
+- UTB-1086 (browse text for the writer, recommendation search, preset expansion, refusal repair) is merged with UTB-1082's quick and scene pipeline; both sides kept.
+- Best-effort answer: a pick list from the screen cards (focused first, kind, year, rating), never "I could not give a full answer". The write loop's best-effort path now runs the language and epilogue steps instead of returning early.
+- Quick keeps the bounded near-position transcript and subtitle window; only the whole transcript text is skipped.
+- Screen key hashes the full browse rows and section; a preset on a film screen uses the film title.
+- Card fields: bad fields are dropped (numeric strings and integral floats accepted for year and rating), the state is kept.
+- Tests: quick keeps near dialogue and drops the far line in the writer prompt; browse text reaches the writer in accurate mode; a bad card field drops only itself; the screen key changes with rows past the clip.
+- Assumption: "The TV has reported nothing." is not screen context, so a refusal with only that text is kept as the writer wrote it.
+
 ## 2026-12-07 (UTB-1082: quick mode and scene brief review fixes)
 
 - Quick mode: scene, plan and search run as one lane and vision in parallel, each under the quick budget; a test now fails if they run one after another.
