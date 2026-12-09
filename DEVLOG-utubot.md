@@ -1,3 +1,13 @@
+## 2026-12-09 (UTB-1160: TV host for the briefing, G5a)
+
+- Scope (checkpoint G5a of the general assistant and TV briefing plan, section 8): `UtubotBriefingActivity` opens the backend's template (`GET /briefing/?demo=1`, the fixture) in a full-screen WebView. The page takes Left, Right and OK; Back finishes the activity, so the screen it was opened from is back (LeanbackActivity's own back handling). A renderer that dies closes the screen, not the app. Only the backend's own origin loads; any other link is refused by `shouldOverrideUrlLoading`.
+- Stacked on G2a (UTB-1118, PR 617), which is not merged; G1 (UTB-1117, PR 616) is not merged either. The `?id=` route is G1's and the token route is G5c's, so this checkpoint uses the fixture only.
+- Not in this checkpoint (plan section 8): the command `show_briefing`, the TV waker, the view token, the pending state and the presence rules (G5c, G5d, the wake checkpoint). The activity has no entry point in the app yet; the debug `BriefingHarnessActivity` (`stutubotDebug` only) starts it for the happy-path step 8.
+- Tests: `common/.../UtubotBriefingPageTest` (7): the demo URL, the trailing slash and port, an unparsable base, the origin check including a prefix attack and a port or scheme change. Mutation check: breaking the port check and the query each turn the suite red; restored green.
+- Not tested with Robolectric: the activity itself. Its `LeanbackActivity.onResume` reads the display, which a Robolectric application context does not have; the existing TV tests only build plain activities. The activity's behaviour is covered by the emulator step, not by a JVM test.
+- Verified: `:common:testStutubotDebugUnitTest` 2822 tests, 0 failures, 7 skipped (pre-existing); `:smarttubetv:testStutubotDebugUnitTest` 157 tests, 0 failures; `:smarttubetv:assembleStutubotDebug` builds `u-tubot_0.3.0-dev_x86.apk`; the APK manifest lists `UtubotBriefingActivity` and `BriefingHarnessActivity`.
+- Not verified: the happy-path step 8 on an emulator. The runner needs root (its firewall rule and the `nobody` uid) and an isolated network namespace, which this worker does not have. The only attached device is an owner TV, which is not used.
+
 ## 2026-12-08 (UTB-1118: briefing template, static, with the fixture, 1920x1080 and 1280x720)
 
 - Scope (checkpoint G2a of the general assistant and TV briefing plan, r2): a plain HTML/CSS/ES-module template at `GET /briefing/`, served from `ai-backend/src/utubot/web/ui/briefing/`. One fixed 1920x1080 stage scaled to the viewport; magazine pages (cover, text with two columns and a pull quote, quote, image with credit, gallery, numbers, timeline, video placeholder, related, sources); typographic fallback for an empty media slot.
