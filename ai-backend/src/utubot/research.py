@@ -29,12 +29,28 @@ from .browser_headers import ACCEPT_LANGUAGE, browser_headers
 from .captions.asr import normalize_language
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
-from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
+from .ledger import CATEGORY_BUG
+from .llm import (
+    BACKGROUND,
+    CUT_MARK,
+    INTERACTIVE,
+    TRUNCATION_RETRY_FACTOR,
+    LLMError,
+    extract_json,
+)
 from .research_lang import (
     OTHER,
     drop_other_sentences,
     other_language,
     question_language,
+)
+from .research_reply import (
+    clean_text,
+    extract_text,
+    looks_like_json,
+    parse_reply,
+    raw_for_log,
+    sanitise_spoken,
 )
 from .research_sessions import KIND_OTHER, SessionStore, subject_of
 from .research_speech import SpeechFailed, read_key, synthesize
@@ -118,6 +134,10 @@ FAILED_TEXT = "the research could not be completed"
 TOO_LONG_TEXT = "the research took too long"
 MODEL_DOWN_TEXT = "the answer model did not respond"
 FALLBACK_KEY = "fallback"
+QUALITY_KEY = "answer_quality"
+QUALITY_FALLBACK = "fallback"
+QUALITY_OK = "ok"
+SCREEN_FALLBACK_TEXT = "On screen: {screen}."
 MAX_UTC_OFFSET_MIN = 14 * 60
 # the class of a task's model calls: a question of the viewer runs interactive; a remark of watch along runs in the background
 CALL_PRIORITY: ContextVar[int] = ContextVar("research_call_priority", default=INTERACTIVE)
@@ -142,6 +162,13 @@ RESTARTED_TEXT = "Restarted after a server restart"
 NO_SEARCH_NEEDED_TEXT = "No web search is needed for this question"
 QUICK_BUDGET_TEXT = "Quick answer time is up, answering from what is ready"
 FALLBACK_NOTE = "The answer could not be structured, so this is the plain text of it."
+REPAIR_FAILED = "the reply was not valid JSON"
+TRUNCATED_NOTE = "the reply was cut off before its end"
+SHORTER_NOTE = (
+    "Your reply was cut off before its end. Reply again with the complete JSON object only, shorter:"
+    " fewer and shorter blocks, the same fields."
+)
+REPLY_FAILED_LEDGER = "research reply could not be read as the answer JSON"
 
 # Cues of several words count anywhere. A bare word ("quick", "fast", ...) counts only at the start or end of the
 # question or set off by punctuation, and not before a conjunction at the start, so titles such as "Fast and Furious"
@@ -309,6 +336,10 @@ LANGUAGE_SOURCE_LAST = "last"
 LANGUAGE_SOURCE_DEFAULT = "default"
 STEP_LANGUAGE_FIX = "Fixing the answer language"
 SPEECH_NO_VOICE = "no voice for {language}"
+SPEECH_OFF_REASON = "off"
+SPOKEN_OFF = "off"
+SPOKEN_DETAILS = ("off", "short", "medium", "full")
+DEFAULT_SPOKEN_DETAIL = "medium"
 SPEECH_DROPPED_LOG = "a spoken sentence in another language was left out (%s)"
 CHATTER_ANSWERS = {
     "en": CHATTER_ANSWER,
@@ -1109,16 +1140,19 @@ def _validate_block(
 
 
 def fallback_answer(
-    raw: str | None, found: Found, cfg: ResearchConfig, question: str = ""
+    raw: str | None,
+    found: Found,
+    cfg: ResearchConfig,
+    question: str = "",
+    screen: str = "",
 ) -> dict[str, Any]:
-    """One text block from whatever the model wrote, with the sources that were read listed under it."""
-    text = (raw or "").strip()
-    try:
-        doc = extract_json(text)
-    except ValueError:
-        doc = None
-    if isinstance(doc, dict):
-        blocks = doc.get("blocks") if isinstance(doc.get("blocks"), list) else []
+    """One text block from whatever the model wrote, with the sources that were read listed under it. A reply that is
+    still JSON is never shown: its words are taken out of it, or the screen context stands in."""
+    parsed = parse_reply(raw)
+    text = ""
+    spoken_text = None
+    if isinstance(parsed.doc, dict):
+        blocks = parsed.doc.get("blocks") if isinstance(parsed.doc.get("blocks"), list) else []
         hidden = {
             phrase
             for b in blocks
@@ -1133,10 +1167,22 @@ def fallback_answer(
             if isinstance(b, dict) and b.get("type") != SPOILER_TYPE
         ]
         safe = [p for p in pieces if isinstance(p, str) and not _shows(hidden, p)]
-        if not safe and isinstance(doc.get("spoken"), str) and not _shows(hidden, doc["spoken"]):
-            safe = [doc["spoken"]]
+        if isinstance(parsed.doc.get("spoken"), str) and not _shows(hidden, parsed.doc["spoken"]):
+            spoken_text = parsed.doc["spoken"]
+        if not safe and spoken_text:
+            safe = [spoken_text]
         text = "\n\n".join(safe)
-    text = re.sub(r"<[^>]+>", "", text).strip() or FALLBACK_NOTE
+    elif looks_like_json(raw or ""):
+        spoken_loose, markdown_loose = extract_text(raw)
+        text = markdown_loose or spoken_loose or ""
+        spoken_text = spoken_loose
+    if not text and not parsed.doc and not looks_like_json(raw or ""):
+        text = (raw or "").strip()
+    text = re.sub(r"<[^>]+>", "", text).strip()
+    if looks_like_json(text) or not parsed.doc:
+        text = clean_text(text, cfg.text_max_chars)
+    if not text or looks_like_json(text):
+        text = screen_fallback(screen) or FALLBACK_NOTE
     blocks: list[dict[str, Any]] = [{"type": "text", "markdown": text[: cfg.text_max_chars]}]
     if found.sources:
         blocks.append(
@@ -1153,10 +1199,23 @@ def fallback_answer(
                 ],
             }
         )
-    answer = {"spoken": speakable(text, cfg.spoken_max_chars), "blocks": blocks}
+    spoken = sanitise_spoken(
+        spoken_text or speakable(text, cfg.spoken_max_chars), cfg.spoken_max_chars
+    )
+    answer = {
+        "spoken": spoken or sanitise_spoken(FALLBACK_NOTE, cfg.spoken_max_chars),
+        "blocks": blocks,
+    }
     answer[DOCUMENT_KEY] = document_from_blocks(answer, found, question)
     answer[FALLBACK_KEY] = True
+    answer[QUALITY_KEY] = QUALITY_FALLBACK
     return answer
+
+
+def screen_fallback(screen: str) -> str:
+    """The screen context as plain text, the last words the page can show when the reply cannot be read."""
+    line = " ".join(screen.split())[:CAPTION_MAX_CHARS]
+    return SCREEN_FALLBACK_TEXT.format(screen=line) if line else ""
 
 
 def first_image(answer: dict[str, Any] | None) -> str | None:
@@ -1255,6 +1314,7 @@ class ResearchService:
         self._tts_gate = asyncio.Semaphore(1)
         self._queue: asyncio.Queue[int] | None = None
         self._changed = asyncio.Event()
+        self.ledger = None
 
     # -- tasks
 
@@ -1274,6 +1334,7 @@ class ResearchService:
         onset_source: str | None = None,
         snapshot_of: int | None = None,
         asked_language: str | None = None,
+        spoken_detail: str = DEFAULT_SPOKEN_DETAIL,
     ) -> dict[str, str]:
         """`no_future` marks research for watch along: it reads no transcript after the position and never shares
         an answer with other tasks. `background` also runs its model calls in the background class."""
@@ -1293,6 +1354,8 @@ class ResearchService:
                 raise ResearchRefused(400, "the follow-up belongs to another session")
         if mode not in MODES:
             raise ResearchRefused(400, "mode must be auto, quick or accurate")
+        if spoken_detail not in SPOKEN_DETAILS:
+            raise ResearchRefused(400, "spoken_detail must be off, short, medium or full")
         if len(question) > rc.question_max_chars:
             raise ResearchRefused(400, "the question is too long")
         active = self.db.one(
@@ -1338,8 +1401,8 @@ class ResearchService:
         task_id = self.db.execute_id(
             "INSERT INTO research_tasks(user,device_id,question,mode,status,screen,cache_key,created_at,updated_at,"
             "mode_reason,raw_question,session_id,parent_id,no_future,background,onset_at,onset_source,asr_loop,"
-            "answer_lang,lang_source)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "answer_lang,lang_source,spoken_detail)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 user,
                 task_device,
@@ -1363,6 +1426,7 @@ class ResearchService:
                 int(looped),
                 answer_lang,
                 lang_source,
+                spoken_detail,
             ],
         )
         self.sessions.touch(session, now)
@@ -1587,7 +1651,7 @@ class ResearchService:
             answer=json.dumps(answer, ensure_ascii=False),
             finished_at=self.clock(),
         )
-        self._start_speech(task_id, answer["spoken"], row["answer_lang"])
+        self._start_speech(task_id, answer["spoken"], row["answer_lang"], row["spoken_detail"])
 
     def _bind(self, user: UserConfig):
         try:
@@ -1624,8 +1688,15 @@ class ResearchService:
             cached=1,
             finished_at=self.clock(),
         )
-        if not self._copy_speech(int(earlier["id"]), earlier["speech_state"], task_id):
-            self._start_speech(task_id, json.loads(earlier["answer"])["spoken"], row["answer_lang"])
+        if row["spoken_detail"] == SPOKEN_OFF:
+            self._start_speech(task_id, "", row["answer_lang"], SPOKEN_OFF)
+        elif not self._copy_speech(int(earlier["id"]), earlier["speech_state"], task_id):
+            self._start_speech(
+                task_id,
+                json.loads(earlier["answer"])["spoken"],
+                row["answer_lang"],
+                row["spoken_detail"],
+            )
         return True
 
     # -- the spoken answer
@@ -1657,10 +1728,19 @@ class ResearchService:
             return rc.tts_voices[code]
         return rc.tts_voice if code == rc.answer_default_lang else None
 
-    def _start_speech(self, task_id: int, spoken: str, lang: str | None = None) -> None:
+    def _start_speech(
+        self,
+        task_id: int,
+        spoken: str,
+        lang: str | None = None,
+        detail: str = DEFAULT_SPOKEN_DETAIL,
+    ) -> None:
         """Make the audio of the answer in the background; the answer is already readable. A language with no voice
-        gets no audio and the reason, never a voice that reads another language."""
+        gets no audio and the reason, never a voice that reads another language. Spoken answer off: no audio at all."""
         rc = self.cfg.research
+        if detail == SPOKEN_OFF:
+            self._set(task_id, DONE, speech_state=SPEECH_NONE, speech_reason=SPEECH_OFF_REASON)
+            return
         if not self._speech_on() or not spoken.strip() or self._queue is None:
             return
         lang = lang or rc.answer_default_lang
@@ -2359,28 +2439,33 @@ class ResearchService:
             {"role": "user", "content": _write_prompt(question, context, description, found)},
         ]
 
-        async def ask(convo: list[dict[str, Any]]) -> str:
-            return await self.llm.chat(
-                task, convo, model=model, priority=CALL_PRIORITY.get(), feature=task.feature
-            )
-
         raw: str | None = None
         answer: dict[str, Any] | None = None
+        parsed_ok = False
+        shorter = False
         for attempt in range(2):
             try:
-                raw = await ask(messages)
+                raw, truncated = await self._ask(task, model, messages, shorter)
             except LLMError:
                 if raw is None:
                     raise ResearchFailed(MODEL_DOWN_TEXT) from None
                 break
-            try:
-                answer, problems = validate_answer(
-                    extract_json(raw), rc, found, question, strict_document=attempt == 0
-                )
-            except ValueError:
-                answer, problems = None, ["the reply was not valid JSON"]
-            except (TypeError, AttributeError, KeyError):
-                answer, problems = None, ["the reply had the wrong shape"]
+            parsed = parse_reply(raw, truncated=truncated)
+            parsed_ok = parsed.doc is not None
+            if parsed.doc is None:
+                answer, problems = None, [REPAIR_FAILED]
+            else:
+                try:
+                    answer, problems = validate_answer(
+                        parsed.doc, rc, found, question, strict_document=attempt == 0
+                    )
+                except (TypeError, AttributeError, KeyError):
+                    answer, problems = None, ["the reply had the wrong shape"]
+            if parsed.truncated and answer is None:
+                shorter = True
+                problems = [TRUNCATED_NOTE]
+            elif answer is None:
+                shorter = False
             if answer is not None and description == FILM_NO_PICTURE:
                 if NO_PICTURE_SAID not in str(answer.get("spoken", "")).casefold():
                     answer, problems = None, ["say: I could not get the picture from the film"]
@@ -2401,18 +2486,49 @@ class ResearchService:
                 break
             else:
                 self.step(task_id, STEP_WRITE, "Fixing the answer format")
+            note = REPAIR_NOTE.format(problems="\n".join(f"- {p}" for p in problems))
             messages = [
                 *messages,
                 {"role": "assistant", "content": raw},
-                {
-                    "role": "user",
-                    "content": REPAIR_NOTE.format(problems="\n".join(f"- {p}" for p in problems)),
-                },
+                {"role": "user", "content": f"{SHORTER_NOTE}\n{note}" if shorter else note},
             ]
-        fallback = fallback_answer(raw, found, rc, question)
+        if raw is not None and not parsed_ok:
+            self._log_reply_failure(task_id, raw)
+        fallback = fallback_answer(raw, found, rc, question, screen=context)
         if language_problems(fallback, lang, languages):
             return conform_language(fallback, lang, languages, rc, found, question)
         return fallback
+
+    async def _ask(self, task, model, messages, shorter: bool) -> tuple[str, bool]:
+        """One model call; after a reply cut short the call has the answer limit doubled. `(text, truncated)`:
+        `chat` marks a cut reply with CUT_MARK at its end."""
+        budget = task.max_tokens * TRUNCATION_RETRY_FACTOR if shorter else task.max_tokens
+        text = await self.llm.chat(
+            task,
+            messages,
+            model=model,
+            max_tokens=budget,
+            priority=CALL_PRIORITY.get(),
+            feature=task.feature,
+        )
+        if text.endswith(CUT_MARK):
+            return text[: -len(CUT_MARK)], True
+        return text, False
+
+    def _log_reply_failure(self, task_id: int, raw: str | None) -> None:
+        log.warning("research reply not parsed (task %s)", task_id)
+        if self.ledger is None:
+            return
+        try:
+            self.ledger.record(
+                "research",
+                "answer",
+                message=REPLY_FAILED_LEDGER,
+                category=CATEGORY_BUG,
+                detail=raw_for_log(raw),
+            )
+        except Exception:
+            log.warning("could not record a research failure in the ledger", exc_info=True)
 
     def _remember_urls(self, user: str, task_id: int, found: Found, answer: dict[str, Any]) -> None:
         """The image addresses the proxy may fetch for this user: those the writer saw, and those in the answer."""
