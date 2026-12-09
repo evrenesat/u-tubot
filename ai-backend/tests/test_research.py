@@ -366,7 +366,7 @@ async def test_each_mode_uses_its_configured_model(env, world):
 async def test_no_tv_report_still_answers_from_the_question(env, world):
     view = await finished(env, (await ask(env, "be quick, capital of France?"))["id"])
     assert view["status"] == "done" and view["screen"] == {}
-    assert "The TV has reported nothing" in view["steps"][0]["text"]
+    assert "answering from the question alone" in view["steps"][0]["text"]
 
 
 async def test_a_search_outage_still_gives_an_answer_from_the_context(env, world):
@@ -615,10 +615,10 @@ async def test_an_identical_question_in_the_same_bucket_is_answered_from_the_cac
 async def test_another_position_bucket_or_mode_is_not_a_hit(env, world):
     _, client = await tv(env)
     await client.post("/v1/device/screen", json=PLAYER)
-    await finished(env, (await ask(env, "quick: q"))["id"])
+    await finished(env, (await ask(env, "quick: what is this video about?"))["id"])
     calls = len(world.calls)
     await client.post("/v1/device/screen", json={**PLAYER, "position_s": 300})
-    await finished(env, (await ask(env, "quick: q"))["id"])
+    await finished(env, (await ask(env, "quick: what is this video about?"))["id"])
     assert len(world.calls) > calls
 
 
@@ -774,12 +774,12 @@ async def test_a_model_outage_fails_the_task_and_is_never_cached(env, world, mon
 
 async def test_a_fallback_answer_is_not_served_from_the_cache(env, world):
     world.replies = ["Plain prose, no JSON."]
-    first = await finished(env, (await ask(env, "quick: q"))["id"])
+    first = await finished(env, (await ask(env, "quick: who built the harbour bridge?"))["id"])
     assert first["status"] == "done" and first["answer"]["blocks"][0]["type"] == "text"
     world.replies = [json.dumps(GOOD)]
-    second = await finished(env, (await ask(env, "quick: q"))["id"])
+    second = await finished(env, (await ask(env, "quick: who built the harbour bridge?"))["id"])
     assert second["cached"] is False and second["answer"]["blocks"][-1]["type"] == "links"
-    third = await finished(env, (await ask(env, "quick: q"))["id"])
+    third = await finished(env, (await ask(env, "quick: who built the harbour bridge?"))["id"])
     assert third["cached"] is True and third["answer"] == second["answer"]
 
 
@@ -1468,10 +1468,10 @@ async def test_the_tts_service_gets_one_request_at_a_time_and_a_cached_voice_is_
         await speech_ready(env, task, 10)
     assert peak == 1
     env.svc.research.speech_transport = httpx.MockTransport(world.handle_speech)
-    first = (await ask(env, "who built this?", mode="quick"))["id"]
+    first = (await ask(env, "who built the harbour bridge?", mode="quick"))["id"]
     await speech_ready(env, first)
     seen = len(world.speech)
-    second = (await ask(env, "who built this?", mode="quick"))["id"]
+    second = (await ask(env, "who built the harbour bridge?", mode="quick"))["id"]
     view = await finished(env, second)
     assert view["cached"] and view["speech"] == "ready" and len(world.speech) == seen
     a = await env.client.get(f"/v1/me/research/{first}/speech")
