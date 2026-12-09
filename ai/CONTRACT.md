@@ -1920,7 +1920,9 @@ All routes take a user token or browser session (a state-changing call from a se
 - Device report `wake.events`: an array of `{at_ms, score, voiced_ms, rec_s, outcome}`, `outcome` one of `sent`, `no_speech`, `cancelled`. Stored with the report.
 - Admin: `GET /v1/admin/wake?days=&limit=` returns `{days, triggers, outcomes, sent_share, tv_audio_held, false_accept_share, events}`:
   the newest first, from the stored reports; `tv_audio_held` counts the server's `tv_audio_suspect` holds (from `intent_verdicts`) and
-  `false_accept_share` is (held + cancelled) / triggers. Page `#/admin/wake`.
+  `false_accept_share` is (held + cancelled) / triggers, capped at 1. Known basis limits: `tv_audio_held` counts the holds of every voice
+  source (listen included) and every user, while `triggers` counts only the phones' wake triggers; a cue word anywhere in a long text
+  (for example "was" or "go") keeps a monologue from the long-text hold. Page `#/admin/wake`.
 - A `tv_audio_suspect` hold is not reported back to the phone: the phone counts that trigger as `sent`, and the server counts the hold on its side.
 
 ### Acknowledged input and blank questions (addendum, 2026-12-04, UTB-786)
