@@ -857,6 +857,8 @@ class ResearchConfig(BaseModel):
     # answers are reused for this long when the question, the screen position bucket and the mode match
     cache_ttl_s: int = Field(3600, ge=0)
     position_bucket_s: int = Field(30, ge=1)
+    # the TV's screen counts for a question only when it reported within this many seconds (and the app is in front)
+    screen_max_age_s: float = Field(600.0, gt=0)
     timeout_s: float = Field(240.0, gt=0)
     workers: int = Field(2, ge=1)
     # queued and working questions one user may have at once
