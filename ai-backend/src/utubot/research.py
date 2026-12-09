@@ -203,9 +203,10 @@ JUDGE_RE = re.compile(
     re.IGNORECASE,
 )
 REFUSAL_RE = re.compile(
-    r"(?<!\w)(?:can(?:'|\u2019)?not\s+answer(?:\s+(?:this|that)(?:\s+one)?)?"
-    r"|can(?:'|\u2019)?t\s+answer(?:\s+(?:this|that)(?:\s+one)?)?|cannot\s+tell|can(?:'|\u2019)?t\s+tell"
-    r"|no\s+sources?\s+(?:were\s+|was\s+)?found|from\s+the\s+material\s+i\s+have)(?!\w)",
+    r"(?<!\w)(?:can(?:'|\u2019)?not\s+answer(?:\s+(?:this|that)(?:\s+one)?(?:\s+from\s+the\s+material\s+i\s+have)?)?"
+    r"|can(?:'|\u2019)?t\s+answer(?:\s+(?:this|that)(?:\s+one)?(?:\s+from\s+the\s+material\s+i\s+have)?)?"
+    r"|cannot\s+tell|can(?:'|\u2019)?t\s+tell"
+    r"|no\s+sources?\s+(?:were\s+|was\s+)?found)(?!\w)",
     re.IGNORECASE,
 )
 REFUSAL_SHARE = 0.6
@@ -2607,7 +2608,8 @@ class ResearchService:
                     answer, problems = None, ["say: I could not get the picture from the film"]
             if refusal_ok and refused(answer if answer is not None else _reply_texts(raw)):
                 if attempt == 1:
-                    answer = best_effort_answer(question, titles or [], found, rc, state or {})
+                    if titles:
+                        answer = best_effort_answer(question, titles, found, rc, state or {})
                     break
                 answer, problems = None, [REFUSAL_PROBLEM]
             if answer is not None:

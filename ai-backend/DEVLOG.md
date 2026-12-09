@@ -18,6 +18,15 @@
 - Test through a real service: a live `frame_keep_days` change reaches `ResearchService.prune_frames()`.
 - Module docstring now says `[research]` only; the admin surface is not the per-user settings search.
 
+## 2026-12-09 (UTB-1135: PR 659 final-review fixes)
+
+- Merged origin/main into UTB-1100 (one conflict on the context fallback: kept `NOTHING_REPORTED`).
+- A refusal takes the best-effort path only when there are titles on screen; a refusal with sources or a film screen and no titles is kept as the writer wrote it.
+- `REFUSAL_RE` no longer counts "from the material I have" alone; it counts only as the tail of "can't answer this one from the material I have".
+- Contract addendum: a non-object card is dropped, not 400 (only the rows list and a non-object row are 400).
+- Accurate-mode tests for the judgement-only fallback search.
+- Full backend suite: research tests need the `research` extra (`uv run --extra research`); the settings test fails on origin/main as well.
+
 ## 2026-12-07 (UTB-1100: PR 645 round 2 review fixes)
 
 - Strict assertion restored: `quick: what is on?` with no search answers "The screen shows a video." exactly.
@@ -28,7 +37,7 @@
 - Quick transcript test: a near line stays, a far line is absent. Screen key test: two shelves that differ only after the 1500-character clip now get different keys.
 - Contract addendum matches the code: bad card fields dropped (not 400), at most 6 titles, judgement-only fallback search, the 60% refusal rule.
 - Assumption: a reply that does not validate is still judged a refusal from its texts; the repair round is attempt 0, the best-effort answer attempt 1.
-- Known failure, not from this branch: `tests/test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` fails on origin/main too (new `[research]` fields from UTB-1082 have no settings schema entry yet).
+- Known failure, not from this branch: `tests/test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` fails on origin/main too, checked at c1368e2e2 (`tool_*`, `transcribe_*` and `[research]` fields from UTB-1082 have no settings schema entry yet).
 
 ## 2026-12-07 (UTB-1089: server recommendations, PR 643 final-review fixes)
 

@@ -197,6 +197,7 @@ def test_refusals_are_recognised_only_as_refusals():
         {"spoken": "x", "blocks": [{"type": "text", "markdown": "No sources were found."}]}
     )
     assert not refused({"spoken": "Dune is a strong pick.", "blocks": []})
+    assert not refused({"spoken": "From the material I have, Dune is the pick.", "blocks": []})
     good = {
         "spoken": "No sources were found for reviews; from the screen list Dune is the pick.",
         "blocks": [
@@ -276,6 +277,25 @@ async def test_a_plain_question_with_no_planner_queries_is_not_searched_with_the
     assert research.NO_SEARCH_NEEDED_TEXT in [s["text"] for s in view["steps"]]
 
 
+async def test_an_accurate_recommendation_makes_one_search_and_never_skips_it(env, world):
+    await browse_tv(env)
+    world.queries = []
+    view = await finished(env, (await ask(env, "is Dune good", mode="accurate"))["id"])
+    searches = [r for r in world.requests if "/search" in r and "categories=general" in r]
+    assert len(searches) == 1
+    assert "Dune" in searches[0]
+    assert research.NO_SEARCH_NEEDED_TEXT not in [s["text"] for s in view["steps"]]
+    assert world.kinds().count("plan") == 1
+
+
+async def test_an_accurate_plain_question_with_no_planner_queries_is_not_searched(env, world):
+    await browse_tv(env)
+    world.queries = []
+    view = await finished(env, (await ask(env, "how long is it?", mode="accurate"))["id"])
+    assert not [r for r in world.requests if "/search" in r and "Dune" in r]
+    assert research.NO_SEARCH_NEEDED_TEXT in [s["text"] for s in view["steps"]]
+
+
 async def test_quick_keeps_the_near_transcript_and_drops_the_far_line(env, world):
     video = "abcdefghijk"
     env.svc.transcripts.store_client_captions(
@@ -329,6 +349,33 @@ async def test_a_refusal_with_titles_on_screen_becomes_a_best_effort_answer(env,
     assert "could not" not in text.lower()
     assert world.kinds().count("write") == 2
     assert not refused(view["answer"])
+
+
+async def test_a_refusal_with_sources_and_no_titles_is_kept_not_listed_empty(env, world):
+    refusal = {
+        "spoken": "I can't answer this one from the material I have.",
+        "blocks": [{"type": "text", "markdown": "No sources were found."}],
+    }
+    world.replies = [json.dumps(refusal), json.dumps(refusal)]
+    world.queries = ["is it good"]
+    view = await finished(env, (await ask(env, "is it good?", mode="quick"))["id"])
+    text = view["answer"]["spoken"] + " " + view["answer"]["blocks"][0]["markdown"]
+    assert "Here are picks from what is on screen:\n" not in text
+    assert world.kinds().count("write") == 2
+
+
+async def test_a_refusal_on_a_film_screen_without_titles_is_not_a_pick_list(env, world):
+    film = {"screen": "film", "film": {"name": "Heat"}}
+    await with_tv(env, film)
+    refusal = {
+        "spoken": "I can't answer this one from the material I have.",
+        "blocks": [{"type": "text", "markdown": "No sources were found."}],
+    }
+    world.replies = [json.dumps(refusal), json.dumps(refusal)]
+    world.queries = ["heat 1995 scene"]
+    view = await finished(env, (await ask(env, "what is this scene about?", mode="quick"))["id"])
+    text = view["answer"]["spoken"] + " " + view["answer"]["blocks"][0]["markdown"]
+    assert "Here are picks from what is on screen:\n" not in text
 
 
 async def test_a_refusal_is_repaired_once_before_the_fallback(env, world):

@@ -1914,7 +1914,7 @@ All routes take a user token or browser session (a state-changing call from a se
   (at most 12 rows, at most 30 cards per row and 150 in all; extra rows and cards are cut, not refused). A card is
   `{"kind"?,"title"?,"year"?,"id"?,"subtitle"?,"rating"?,"progress"?,"focused"?}`: `kind` and `id` are text (kind at most 20, id at most 200),
   `title`/`subtitle` at most 300, `year` a whole year 1800 to 2200, `rating` 0 to 100 and `progress` 0 to 1 (an out-of-range number is dropped).
-  A wrong type of the rows or cards list, a non-object row, or a non-object card is `400` (`rows`, `section` and `visible` keep their shapes). A
+  A wrong type of the rows or cards list, or a non-object row, is `400` (`rows`, `section` and `visible` keep their shapes). A
   bad field inside a card (a boolean year, a non-boolean `focused`, a non-string title) is dropped and the rest of the state kept; invalid cards
   are dropped before the per-row and total caps apply. `visible` keeps its meaning.
 - The writer context of every research mode lists the browse state as text (`browse_text`): `Section: <section>`, one line per row
