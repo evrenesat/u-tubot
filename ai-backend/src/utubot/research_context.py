@@ -2,7 +2,7 @@
 
 The stable part of the context is filled in order and stops at the budget: every caption line before the position (the
 oldest are dropped first when they do not fit), then the rest of the title after the position inside a spoiler fence,
-then the other episodes of the series, previous first. The stable part depends only on the title, so it is
+then the other episodes of the series, previous episodes first, each group nearest first. The stable part depends only on the title, so it is
 byte-identical across questions on one title and the provider's prompt cache can reuse it. The scene window, the
 question and the screen come after it. Sizes are estimated with the project's `chars_per_token`, as `content.py` does.
 """

@@ -761,7 +761,7 @@ class ResearchConfig(BaseModel):
     context_window_default: int = Field(100000, ge=1000)
     # the context window of an alias in tokens, by the alias name the model call uses (modelgate's contract)
     context_windows: dict[str, int] = Field(default_factory=dict)
-    # other episodes of the same series, whose captions the server holds, added after the title (newest first)
+    # other episodes of the same series, whose captions the server holds, added after the title (nearest first)
     max_other_episodes: int = Field(8, ge=0)
     # answers are reused for this long when the question, the screen position bucket and the mode match
     cache_ttl_s: int = Field(3600, ge=0)
