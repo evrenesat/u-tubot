@@ -542,6 +542,24 @@ def cmd_media_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_briefing_check(args: argparse.Namespace) -> int:
+    """Validate a briefing document file; print each problem with its path, or the page count."""
+    from .briefing import problems
+
+    try:
+        raw = json.loads(Path(args.file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"{args.file}: {exc}", file=sys.stderr)
+        return 2
+    found = problems(raw)
+    for line in found:
+        print(f"{args.file}: {line}")
+    if found:
+        return 1
+    print(f"{args.file}: valid, {len(raw['pages'])} pages")
+    return 0
+
+
 def cmd_reader_check(args: argparse.Namespace) -> int:
     """Open one URL in the research browser and print what came back (no login or safety check here)."""
     import asyncio
@@ -900,6 +918,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     reader.add_argument("url")
     reader.set_defaults(func=cmd_reader_check)
+    briefing = sub.add_parser("briefing-check", help="validate a briefing document (JSON file)")
+    briefing.add_argument("file")
+    briefing.set_defaults(func=cmd_briefing_check)
     args = parser.parse_args(argv)
     return args.func(args)
 

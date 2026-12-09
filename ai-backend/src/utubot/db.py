@@ -373,6 +373,10 @@ CREATE TABLE IF NOT EXISTS research_pages(
   title TEXT, date TEXT, text TEXT, text_sha256 TEXT, bytes INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS research_pages_created ON research_pages(created_at);
+CREATE TABLE IF NOT EXISTS briefings(
+  user TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, created_at REAL NOT NULL,
+  PRIMARY KEY(user, id));
+CREATE INDEX IF NOT EXISTS briefings_created ON briefings(created_at);
 CREATE TABLE IF NOT EXISTS research_robots(
   host TEXT PRIMARY KEY, body TEXT, created_at REAL NOT NULL);
 """

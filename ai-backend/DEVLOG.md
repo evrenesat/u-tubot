@@ -8,6 +8,16 @@
 - Known, not from this change: `tests/test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` already fails on main (the `tool_*` and `transcribe_*` fields have no schema entry).
 - Live proof on svc is not run here (no svc access from this worktree).
 
+## 2026-12-08 (UTB-1117: briefing schema, validator, store, fixture; G1)
+
+- `briefing.py`: the document (`Briefing`, pydantic, closed page types, closed animation list, `extra=forbid`). `problems(doc)` returns each error with its path; cross-field checks (page count by mode, asset ids, related video ids, sources page) run after the schema passes.
+- Store: table `briefings(user, id, json, created_at)`; `created_at` is stamped by the store's clock, so the 30-day TTL counts from storage (`[briefing] keep_days`). Pruned on every write and read. Routes `GET /v1/me/briefings` and `GET /v1/me/briefings/{id}`; another user's id is a 404.
+- CLI `utubot briefing-check <file>` (exit 0 valid, 1 with problems, 2 not JSON).
+- Fixture `fixtures/briefing/demo.json` (10 pages, every type) with five generated placeholder JPEGs in `fixtures/briefing/assets/` (drawn with Pillow for this repo, CC0, no real pictures). Its video ids are synthetic.
+- Survey (library first): pydantic (already a dependency) for the schema, its error paths and the JSON schema; no new packages.
+- Tests: `tests/test_briefing_schema.py` (every page type, budgets, counts, asset ids, TTL at 31 days, another user 404, CLI exit codes).
+- Not in G1: the TV host, template, writer, fill skills, presence. The phone and TV do not read briefings yet.
+
 ## 2026-12-07 (UTB-1090: server settings review fixes, PR 640)
 
 - Restart baseline is taken after `apply()` from the effective config, so a restart key already stored does not stay flagged after a restart.
