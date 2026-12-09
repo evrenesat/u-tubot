@@ -199,6 +199,12 @@ public class FilmDetailsActivity extends Activity {
         reportDetail();
     }
 
+    @Override
+    protected void onPause() {
+        UtubotScreenShare.setDetail(null);
+        super.onPause();
+    }
+
     /** The title, year, season and episode of the title on screen, for the screen share (see UtubotScreenShare) */
     private void reportDetail() {
         String title = mItem != null ? mItem.name : mName;
@@ -966,7 +972,6 @@ public class FilmDetailsActivity extends Activity {
     protected void onDestroy() {
         mDestroyed = true;
         mIo.shutdownNow();
-        UtubotScreenShare.setDetail(null);
         super.onDestroy();
     }
 }

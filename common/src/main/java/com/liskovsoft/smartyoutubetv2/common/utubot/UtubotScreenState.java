@@ -466,7 +466,7 @@ public final class UtubotScreenState {
     private static JSONObject detail(Detail detail) throws JSONException {
         JSONObject out = new JSONObject();
         putLimitedText(out, "title", detail.title);
-        putLimitedText(out, "year", detail.year);
+        putYear(out, detail.year);
 
         if (detail.season > 0) {
             out.put("season", detail.season);

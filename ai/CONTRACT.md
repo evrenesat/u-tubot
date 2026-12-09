@@ -1668,7 +1668,7 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
   so the TV sends nothing that branch would refuse; `rating` 0 to 100 (a film's IMDb score, 0 to 10, times ten), left out when unknown; `progress` the percent watched
   when known; `focused` true on the focused card. A `video` card also has `video_id` (the old field, kept). A `visible` entry is a video card
   `{kind,id,video_id,title,subtitle,progress,focused}`. `filter` is the search box's result filter (the chip label, e.g. `Films`) and `query` the box text on a search
-  screen. `detail` `{title,year,season,episode}` on a film or series details screen (season and episode only for a series).
+  screen. `detail` `{title,year,season,episode}` on a film or series details screen (season and episode only for a series; `year` is the whole year as for a card, left out when unknown).
   Until the server schema of UTB-1086 is live, `visible` keeps only the cards with a YouTube video id (`video_id` set): a film, channel or playlist card
   is sent inside `rows` only, never in `visible`, so an older server that refuses an entry without a video id is not hit. `focused` may be
   a film or series card (it has the `kind` and `id` above) but never a channel or playlist card. The top-level `focused` key is the

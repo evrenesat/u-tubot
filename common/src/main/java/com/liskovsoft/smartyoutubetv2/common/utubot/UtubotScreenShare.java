@@ -90,10 +90,6 @@ public final class UtubotScreenShare {
             sQuery = null;
         }
 
-        if (!UtubotScreenState.SEARCH.equals(screen) && !UtubotScreenState.PLAYER.equals(screen) && !UtubotScreenState.FILM.equals(screen)) {
-            sFilter = null;
-        }
-
         sFocused = null;
         sVisible = Collections.emptyList();
         sSection = null;
@@ -121,7 +117,6 @@ public final class UtubotScreenShare {
         sVisible = Collections.emptyList();
         sSection = null;
         sRows = Collections.emptyList();
-        sFilter = null;
         sDetail = null;
         changed();
     }
@@ -163,7 +158,7 @@ public final class UtubotScreenShare {
 
             UtubotScreenState.Card card = UtubotScreenReporter.cardOf(item);
 
-            if (card != null) {
+            if (card != null && UtubotScreenState.KIND_VIDEO.equals(card.kind)) {
                 cards.add(card);
             }
         }

@@ -195,6 +195,17 @@ public class UtubotScreenShareTest {
     }
 
     @Test
+    public void theSearchFilterSurvivesAChannelRoundTripOnTheSearchScreen() {
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+        UtubotScreenShare.setFilter("Films");
+
+        UtubotScreenShare.setScreen(UtubotScreenState.CHANNEL);
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+
+        assertEquals("Films", UtubotScreenShare.snapshot().extras.filter);
+    }
+
+    @Test
     public void theSearchFilterIsClearedWhenAnotherScreenComes() {
         UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
         UtubotScreenShare.setFilter("Films");

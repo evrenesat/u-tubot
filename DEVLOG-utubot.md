@@ -3,6 +3,8 @@
 - Review file /var/tmp/utubot-plans/reviews/661.txt had no verdict; the check was run on the branch against `ai/CONTRACT.md` (browse context) and the checkpoint's acceptance.
 - Fixed: the search filter was cleared by `setScreen` on a player or film, so a player round trip dropped the Films chip while the search box still showed it. The filter now survives the player and film screens and is sent only on the search screen (as `query` is). `theSearchFilterSurvivesAPlayerRoundTripOnTheSearchScreen` now goes through a player.
 - Merged `origin/main` into the branch (both sides kept).
+- Self-review (fresh context): the filter is no longer cleared by `setScreen` or `setAway` (it was lost on a channel round trip); the search presenter owns it and `onFinish` clears it. `visible` counts only video cards before the 30 cap, so film posters cannot empty it. `detail.year` takes the same whole-year rule as a card. The detail is cleared in `onPause` (not `onDestroy`), so an older details screen cannot clear a newer one's detail.
+- Rejected: a plain search sends `filter: "All"` (the contract says the chip label, and All is a chip); the byte-trim floor (one row and one card keeps a state far under 32 KiB in practice; no input found that reaches it).
 
 ## 2026-12-07 (UTB-1103: browse context review fixes, round 2)
 
