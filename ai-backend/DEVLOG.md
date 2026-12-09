@@ -1,3 +1,12 @@
+## 2026-12-08 (UTB-1116: assistant G0b, phone copy and chips for no TV)
+
+- Cause: the phone page assumed a TV. With no screen reported the idle card said "Waiting for your TV", the placeholder "Ask about the TV", the strip "Waiting for the TV", and the chips "What can I ask?" or the browse questions, so a general question looked like a TV question.
+- Now: `noScreen(state)` (no state, or `away`) gives "Ask anything" copy, the placeholder "Ask anything", the strip title "No TV reporting", and the chips "Explain this topic..." and "Latest on...". A chip ending in "..." fills the box instead of asking. A film or video on screen keeps its chips.
+- Tests: `tests/js/phone-no-tv.test.mjs` asserts the new copy, the chip fill and the strip title for null and `away`; the browse and film chips are pinned as unchanged. The old copy strings ("Waiting for your TV") are not kept in a test. All node tests pass (191).
+- Screenshots (412x915, phone page, demo server) were taken outside the repo and are not committed; they are not in this change's PR body.
+- Self-review fix: the strip title follows `noScreen` (an `away` TV says "No TV reporting", as the idle card does); the chip fill rule is `chipFill` in logic.js, tested for both branches.
+- Assumption: `away` counts as no TV, since the TV reports only while the app is in front.
+
 ## 2026-12-08 (UTB-1115: G0a general questions with no TV)
 
 - Cause: research assumed a TV. The writer prompt said "what is on their TV", the cache key always took the screen position (a general question missed the cache every 30 s of playback), and `submit` took the TV's last state with no age limit (yesterday's film became the subject of "who is he").

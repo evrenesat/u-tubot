@@ -11,7 +11,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction, idleCopy, askPlaceholder, stripTitle, chipFill } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -136,7 +136,7 @@ function renderStrip() {
   strip.classList.toggle("idle", !state);
   strip.classList.toggle("paused", !!(state && state.paused));
   strip.classList.toggle("bare", content.kind === "none");
-  const title = !state && !app.tv ? "Waiting for the TV" : content.title;
+  const title = stripTitle(state, content.title);
   strip.querySelector(".now-title").textContent = title;
   strip.querySelector(".now-line").textContent = content.kind === "none" ? "" : content.line;
   const pill = strip.querySelector(".wa-pill");
@@ -587,13 +587,13 @@ function renderHistory() {
 }
 
 function renderIdle() {
-  const state = app.tv && app.tv.state;
+  const copy = idleCopy(app.tv && app.tv.state);
   return h(
     "div",
     { class: "idle-view rise" },
     heldSection(),
-    h("h1", { text: state ? "Ask about what you see" : "Waiting for your TV" }),
-    h("p", { class: "muted", text: state ? "Who is that, where is this, is it true. Answers come with sources." : "Open u·tubot on the TV and it shows up here." }),
+    h("h1", { text: copy.title }),
+    h("p", { class: "muted", text: copy.text }),
     app.features.watchalong
       ? h("button", { class: "wa-entry", type: "button", onclick: openWatch }, icon("eye"), h("span", { class: "wa-entry-text" }, h("strong", { text: along.state.session ? "Watching along with " + along.state.session.persona.name : "Watch along" }), h("span", { class: "muted", text: "A persona watches with you and speaks up when it matters" })), icon("chevron"))
       : null,
@@ -868,10 +868,23 @@ function autosize() {
   }
 }
 
+// A chip ending in "..." is a start: it fills the box for the user to finish; any other chip asks at once.
+function chipTap(text) {
+  const fill = chipFill(text);
+  if (fill === null) {
+    submit(text, false, false, text === DEFAULT_QUESTION);
+    return;
+  }
+  input.value = fill;
+  autosize();
+  input.focus();
+}
+
 function renderChips() {
   if (!chipRow) return;
   const list = suggestions(app.tv && app.tv.state);
-  mount(chipRow, list.map((text) => h("button", { class: "chip-btn", type: "button", onclick: () => submit(text, false, false, text === DEFAULT_QUESTION) }, text)));
+  if (input) input.placeholder = askPlaceholder(app.tv && app.tv.state);
+  mount(chipRow, list.map((text) => h("button", { class: "chip-btn", type: "button", onclick: () => chipTap(text) }, text)));
 }
 
 const answerModes = createAnswerModeStore(browserStorage());
@@ -959,7 +972,7 @@ function onFollowUpMic(cur) {
 }
 
 function buildAskbar() {
-  input = h("textarea", { class: "field", rows: 1, placeholder: "Ask about the TV", enterkeyhint: "send", "aria-label": "Question", autocomplete: "off" });
+  input = h("textarea", { class: "field", rows: 1, placeholder: askPlaceholder(app.tv && app.tv.state), enterkeyhint: "send", "aria-label": "Question", autocomplete: "off" });
   input.addEventListener("input", () => {
     onsets.typing(input.value);
     autosize();

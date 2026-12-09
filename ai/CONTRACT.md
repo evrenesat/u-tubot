@@ -558,6 +558,7 @@ contract is built for both. Exceptions, each with its reason:
   view yet; its side is the parity matrix row `phone-screen` in `ai/BROWSER_EXTENSION_PLAN.md`.
   The phone's "Now on TV" strip (page only, no wire change): a player with a YouTube `video_id` shows its poster, a film with a frame shows the frame, other screens show a card with their name, nothing playing shows one line.
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
+- No TV reporting (phone page only, no wire change): with no screen state, or the TV's last state is `away`, the idle card, the ask placeholder and the chips ask in general ("Ask anything", "Explain this topic...", "Latest on..."); a chip ending in "..." fills the box for the user to finish. A film or video on the TV keeps its chips. The extension side is the parity row `phone-research`.
 - Phone updates: see "Phone updates" below (the phone is not the TV; `GET /app/phone.json` is its feed).
 - Update interval and development mode (offering the install at once when idle): TV only, the extension is updated by Firefox.
 - "What's new" after an app update: TV only (the extension's own version history is the add-on's). The two lists of `GET /v1/changelog`
