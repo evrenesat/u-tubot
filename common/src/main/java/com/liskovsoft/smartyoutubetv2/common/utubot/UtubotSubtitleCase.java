@@ -91,9 +91,8 @@ public final class UtubotSubtitleCase {
     }
 
     /**
-     * The cues of one whole track. The track is all caps when more than half of its cues with enough letters are, and not caps when
-     * fewer than half are; a cue without enough letters follows the track. When exactly half are, the track has no verdict and each
-     * cue is judged on its own. A track that is not caps comes back unchanged.
+     * The cues of one whole track. The track is all caps when more than half of its cues with enough letters are; a cue without
+     * enough letters follows the track. A track that is not caps comes back unchanged.
      */
     public static List<String> normalizeAll(List<String> texts, @Nullable String lang, Map<String, String> titleNames) {
         int eligible = 0;
@@ -203,7 +202,7 @@ public final class UtubotSubtitleCase {
                 converter.learn(text);
             }
 
-            boolean convert = window.isEmpty() ? caps : capsInWindow * 2 > window.size();
+            boolean convert = window.isEmpty() || capsInWindow * 2 == window.size() ? caps : capsInWindow * 2 > window.size();
 
             return convert ? converter.convert(text) : text;
         }

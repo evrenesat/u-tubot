@@ -154,6 +154,15 @@ public class UtubotSubtitleCaseTest {
     }
 
     @Test
+    public void aStreamedTieJudgesEachCapsCueAlone() {
+        UtubotFilmSubtitleText.selectTrack(true, "en");
+        UtubotFilmSubtitleText.Reader reader = UtubotFilmSubtitleText.reader(null);
+
+        assertEquals("How are you doing today?", reader.cues(Collections.singletonList(new Cue("How are you doing today?"))).get(0).text.toString());
+        assertEquals("Hello there, friend.", reader.cues(Collections.singletonList(new Cue("HELLO THERE, FRIEND."))).get(0).text.toString());
+    }
+
+    @Test
     public void aCasedCueKeepsItsPlaceAndSize() {
         UtubotFilmSubtitleText.selectTrack(true, "en");
         UtubotFilmSubtitleText.Reader reader = UtubotFilmSubtitleText.reader(null);

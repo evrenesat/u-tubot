@@ -9,10 +9,9 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * The case of the subtitle track the player plays, as the screen shows it and as the film captions keep it. The track is set when a
- * subtitle is selected (its language and the viewer's switch); the switch can change during playback. Each consumer holds its own
- * reader of that track, so the cues of one track share one majority window per consumer. A reader is made again when the track or
- * the switch changes.
+ * The case of the subtitle track the player plays, as the screen shows it and as the film captions keep it. Each consumer holds its
+ * own reader of that track, so the cues of one track share one majority window per consumer. A reader is made again when the track
+ * changes.
  */
 public final class UtubotFilmSubtitleText {
     private static volatile Track sTrack = Track.OFF;
@@ -23,7 +22,7 @@ public final class UtubotFilmSubtitleText {
     private UtubotFilmSubtitleText() {
     }
 
-    /** The track now selected: its language sets the case rules; off when the viewer's switch is off or the track is not text */
+    /** The track now selected: its language sets the case rules; off when the viewer's switch is off */
     public static synchronized void selectTrack(boolean enabled, @Nullable String lang) {
         sEnabled = enabled;
         sLang = lang;
@@ -31,7 +30,6 @@ public final class UtubotFilmSubtitleText {
         publish();
     }
 
-    /** The viewer's switch changed: the track on the screen follows it at once */
     public static synchronized void setEnabled(boolean enabled) {
         sEnabled = enabled;
         publish();
@@ -103,10 +101,6 @@ public final class UtubotFilmSubtitleText {
         }
     }
 
-    /**
-     * The cue with another text and the same place, size and alignment; the cue itself when the text did not change. The text size
-     * and the window colour of a WebVTT cue are kept only one at a time (the public constructors take one or the other).
-     */
     static Cue recase(Cue cue, String text) {
         if (text.equals(cue.text.toString())) {
             return cue;
