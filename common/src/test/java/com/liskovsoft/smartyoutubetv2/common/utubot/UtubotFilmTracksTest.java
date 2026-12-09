@@ -3,6 +3,7 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 import android.app.Application;
 import android.content.Context;
 
+import com.google.android.exoplayer2.Format;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmTracks.Line;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmTracks.Track;
@@ -101,6 +102,13 @@ public class UtubotFilmTracksTest {
         assertEquals("WebVTT", UtubotFilmTracks.codecName("text/vtt"));
         assertTrue(UtubotFilmTracks.isImage(PGS));
         assertFalse(UtubotFilmTracks.isImage(SRT));
+    }
+
+    @Test
+    public void theImageMarkIsReadFromTheTrackFormat() {
+        assertTrue(UtubotFilmTracks.isImageFormat(Format.createImageSampleFormat("4", PGS, null, Format.NO_VALUE, 0, null, "tur", null)));
+        assertFalse(UtubotFilmTracks.isImageFormat(Format.createTextSampleFormat("2", SRT, 0, "eng")));
+        assertFalse(UtubotFilmTracks.isImageFormat(null));
     }
 
     @Test

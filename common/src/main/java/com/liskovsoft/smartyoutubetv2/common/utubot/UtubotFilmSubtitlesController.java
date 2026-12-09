@@ -427,8 +427,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
             CharSequence title = format.getTitle();
             Format raw = format.getTrack() != null ? format.getTrack().format : null;
-            boolean image = raw != null && UtubotFilmTracks.isImage(raw.sampleMimeType);
-            tracks.add(new Embedded(id, format.getLanguage(), title == null ? "" : title.toString(), format, image));
+            tracks.add(new Embedded(id, format.getLanguage(), title == null ? "" : title.toString(), format, UtubotFilmTracks.isImageFormat(raw)));
         }
 
         return tracks;

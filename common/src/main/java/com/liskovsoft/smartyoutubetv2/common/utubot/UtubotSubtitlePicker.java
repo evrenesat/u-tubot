@@ -81,7 +81,6 @@ public final class UtubotSubtitlePicker {
     /**
      * @param viewerLanguage the viewer's subtitle language, two letters or empty
      * @param current what is in use now, null for none known (then Off is marked)
-     * @param imageNote the mark after an image track (PGS, VobSub, DVB): listed so it is not hidden, but the player cannot draw it
      */
     public static List<Entry> build(List<Embedded> embedded, List<External> external, @Nullable String viewerLanguage, @Nullable Choice current,
                                     String offLabel, String embeddedPrefix, String internetPrefix, String bestNote, String imageNote) {
