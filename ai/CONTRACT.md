@@ -1811,6 +1811,15 @@ All routes take a user token or browser session (a state-changing call from a se
   calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
   The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
 
+### Phone research: general questions (addendum, 2026-12-08, UTB-1115)
+
+- A research question is a general assistant question when the TV has no usable screen: no report, a report older than `[research] screen_max_age_s` (default 600 s), or screen `away`. The answer then comes from the question and the sources alone; the steps say `No screen is in use; answering from the question alone`. The writer is a research assistant; the screen context is optional and is given only to a question that points at the screen (`refers_to_screen` or a visual question).
+- The cache key (`cache_key`) includes the screen position bucket only for a question that points at the screen. A general question has the same key at any position, so it is answered from the cache at any position.
+- Sessions and follow-ups work with no screen: a general question joins the `other` session of its day; a vague follow-up with no screen links to the last general question of that session within `followup_window_min`, without a position check.
+- Settings: `[research] screen_max_age_s` (`research.screen_max_age_s` in the server settings, live).
+- Tests: `tests/test_research_general.py`.
+- Clients: phone only (the TV does not ask questions). Browser extension: n/a; the `phone-research` row of the parity matrix covers it.
+
 ### Phone research: spoilers (addendum, 2026-12-06, UTB-1014)
 
 - A film or series answer: the writer is told the viewer's position is the present (`SPOILER_RULE`, next to the screen rule).

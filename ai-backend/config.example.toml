@@ -373,6 +373,7 @@ max_tokens = 2000
 # context_max_chars = 6000
 # cache_ttl_s = 3600              # same question + screen position bucket + mode is answered from the cache for this long
 # position_bucket_s = 30
+# screen_max_age_s = 600.0      # the TV's screen counts for a question only when it reported within this many seconds and the app is in front
 # timeout_s = 240.0               # one question fails past this; every one left working is queued again at start
 # workers = 2
 # max_active = 4                  # queued and working questions one user may have
