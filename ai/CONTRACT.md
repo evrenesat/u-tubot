@@ -1207,6 +1207,39 @@ on asks for consent again), and for the whole server (`[voice] enabled = false`:
 `/setup.json` has no `realtime_url`). The live server closes a switched-off device's sockets, ends its open utterance at
 once (the user's other devices are told `heard failed`, so no indicator stays on) and refuses its next `hello`.
 
+## Command channel (addendum, 2026-12-07, UTB-1106, A0)
+
+Plan: `/var/tmp/utubot-plans/voice-remote-and-profiles-plan.md` (r2), section 4 of its review. The phone's voice command goes to
+the TV on the server's long poll, not over a socket: the frames below are the ones of `ai/VOICE_CONTROL_PLAN.md` section 2.3
+(`command`, `ack`) with the rules kept, so the channel can move to the Go live server later without changing the TV's executor.
+Amends decision 3 of 26 November for this channel only: the Python backend carries it now, the Go server stays for audio.
+Everything here is behind `[voice] enabled` (404 otherwise, after authentication) and needs a paired device with voice switched on.
+
+- `GET /v1/device/commands?wait_ms=` (TV token): long poll, held at most `[voice] command_poll_max_ms` (25000). Answers
+  `{"commands":[{"id","action","args":{},"expires_ms"}]}`, empty when nothing came in time. A command is delivered once; a
+  reconnect never replays it. Only the calling device's own commands. A browser session or the config token has no device: `403`.
+  A TV with voice off: `403`.
+- `POST /v1/device/commands/{id}/ack` (TV token) `{"state":"done"|"failed"|"unsupported","reason"?:string}` -> `{"id","ack"}`.
+  Only for a command delivered to this device and still in memory: otherwise `404`. A second ack with the same state is accepted;
+  with another state `409`.
+- `POST /v1/me/command` (phone or browser token) `{"text"}` -> `{"kind":"command"|"question","action","args","target","ack","message"}`.
+  `kind: "question"` is returned at once and nothing is queued (the phone continues as today). For a command the target is the TV that
+  reported its screen most recently among the user's TVs with voice on; the command is queued and the answer waits up to
+  `[voice] command_ack_wait_s` (3) for the ack. `ack` is the TV's state or `null`; `message` is `null` when done, "The TV is not connected"
+  when no TV qualifies, "The TV did not answer" when there was no ack, "The TV did not accept the command" for failed or unsupported.
+  Limited per user by `[voice] remote_commands_per_min` (20, `429` with `Retry-After`). Every command files one `voice_commands` row
+  (`tool` = the action, outcome `ok|failed|refused|none`), unless the user keeps nothing.
+- Frames, for a future socket: `command` `{"id","action","args","expires_ms"}` (server to TV); `ack` `{"id","state","reason"}` (TV to
+  server). `expires_ms` is relative to the poll's answer, so a TV need not share the server's clock.
+- Rules: a command lives `[voice] command_ttl_s` (10 s) and is never delivered after that; the queues and waiting phones are in the
+  memory of the one backend process, so a restart drops queued commands (correct for a 10 s command). Arguments are plain values only;
+  a text argument is at most `command_arg_chars` (200) and may not hold an address; the action must be in the closed list
+  (`play`, `pause`, `resume`, `seek`, `restart`, `stop`, `next_episode`, `previous_episode`, `next_part`, `previous_part`, `search`,
+  `open_title`, `back`, `home`, `subtitles`).
+- The parser is the one of `ai/VOICE_CONTROL_PLAN.md` once its grammar (checkpoint A1) is wired; until then every utterance is a
+  `question`. `playback/resolve` `mode=execute` uses the same channel (section above).
+- Parity: the TV app side is checkpoint A0-TV; the extension side is the `voice-control` row of `ai/BROWSER_EXTENSION_PLAN.md` section 3.
+
 ## Playback control (addendum, 2026-12-03, UTB-765)
 
 Plan: `ai/PLAYBACK_CONTROL_PLAN.md` (checkpoint 3: the dry run and the boundaries). Everything here is behind `[voice] enabled`
@@ -1223,11 +1256,14 @@ to speak (`onset_ago_ms`, read through `screens.state_at`), or a `video_id` the 
   "onset_ago_ms"?: number, "onset_source"?: string}`. Any other field is `400`.
   - `dry_run` answers `200`: the Resolution object (below) plus `"mode","heard","video_id"` (null when no video),`"position_s"`,
     `"latency_ms"`. `Cache-Control: no-store`.
-  - `execute` answers `409 {"error":"no push channel to the TV exists yet, so only the dry run works. Nothing was skipped.","code":"no_push_channel"}`.
-    No channel to the TV exists yet; execute and undo arrive with checkpoint 14.
+  - `execute` sends the first action to the TV (the command channel, "Command channel" below) and waits for its ack up to
+    `[voice] command_ack_wait_s`. An action outside the closed list (or arguments the channel refuses) answers `400` (`413` for oversize arguments) and files one `refused` history row. The answer is the dry-run body plus `"executed":{"id","action","ack","target"}`; `ack` is `null`
+    when the TV did not answer in time. No TV with voice on answers `409 {"error":"...","code":"not_connected"}` at once.
+    Undo is not built.
   - A resolve already running for the same user answers `409 {"error":"...","code":"busy"}`. One at a time per user.
   - The resolve is limited per user by `[voice] commands_per_min` (`429` with `Retry-After`) and answers within `[playback] resolve_timeout_s`
     (8 s): after that the Resolution is `gave_up: true`, `reason_code: "timeout"`, `explanation` "I ran out of time, so nothing was skipped.".
+    With `mode=execute` the answer can come `command_ack_wait_s` (3 s) later: within `resolve_timeout_s` + `command_ack_wait_s` (11 s).
   - No video at speech start: `reason_code: "no_video"`, no action, the explanation says no video is playing.
   - No transcript for the video: `reason_code: "no_text"`, `needs_transcript: true`, and the transcript job is queued through the
     existing job queue with trigger `{"kind":"playback"}`, at most once per video per `[playback] no_text_job_cooldown_s` (600 s).

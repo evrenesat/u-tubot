@@ -1,3 +1,15 @@
+## 2026-12-07 (UTB-1106: voice remote A0, server command channel)
+
+- `device_commands.py`: a TV long-polls `GET /v1/device/commands`, acks with `POST /v1/device/commands/{id}/ack`; the phone's
+  `POST /v1/me/command` picks the TV with the latest screen report among its user's TVs with voice on, queues, waits 3 s for the ack.
+- In memory and single-process on purpose: a command lives 10 s; a restart dropping it is correct. Commands are delivered once and
+  acks only count for a delivered command.
+- The parser is a hook (`DeviceCommands.parser`), question-only until the grammar (A1) lands.
+- `playback/routes.py` `mode=execute` now sends the first action to the TV and reports `executed`; without a TV it answers 409 `not_connected`.
+- Config: `[voice]` command_* keys and `remote_commands_per_min`; tests in `tests/test_device_commands.py` (fake TV).
+- Review fixes: an infinite float argument is refused (`math.isfinite`); an execute whose action is outside the closed list files one `refused` history row before the 400; the consent test is named for what it asserts (no target); execute can take `command_ack_wait_s` past `resolve_timeout_s` (CONTRACT says so).
+- Kept on purpose: the poll frame carries `expires_ms` (relative), not an absolute `expires_at`, so a TV needs no server clock (CONTRACT, Command channel). `POST /v1/me/command` takes text only; the fake TV and the tests swap the parser hook, the grammar (A1) brings the real one.
+
 ## 2026-12-08 (UTB-1115: G0a general questions with no TV)
 
 - Cause: research assumed a TV. The writer prompt said "what is on their TV", the cache key always took the screen position (a general question missed the cache every 30 s of playback), and `submit` took the TV's last state with no age limit (yesterday's film became the subject of "who is he").
