@@ -174,17 +174,38 @@ def test_version_code_is_explicit_and_above_release_and_installed():
     assert preview.preview_version_code("1.2", 0) == 1002001
 
 
+BUILD_GRADLE = Path(__file__).resolve().parents[2] / "smarttubetv" / "build.gradle"
+
+
+def _gradle_version_regex() -> re.Pattern:
+    source = BUILD_GRADLE.read_text()
+    literal = re.search(r"name =~ /(\^[^/]+)/", source)
+    assert literal, "utubotVersionCodeOf must match the name with a regex literal"
+    return re.compile(literal.group(1))
+
+
 def test_pr_suffix_version_keeps_the_name_parseable_for_build_gradle():
     name = preview.preview_version("0.3", 12, "pr641")
     assert name == "0.3.13-pr641"
-    assert re.match(r"^(\d+)\.(\d+)\.(\d+)", name).groups() == ("0", "3", "13")
+    groups = _gradle_version_regex().match(name).groups()
+    assert groups == ("0", "3", "13")
+    assert int(groups[0]) * 1000000 + int(groups[1]) * 1000 + int(groups[2]) == 3013
 
 
 def test_preview_apk_name_is_separate_from_the_release_name():
     release, preview_name = preview.apk_names("0.3.13-pr641", "arm64-v8a")
     assert release == "u-tubot_0.3.13-pr641_arm64-v8a.apk"
     assert preview_name == "u-tubot_0.3.13-pr641_preview_arm64-v8a.apk"
-    assert release != preview_name
+
+
+def test_preview_apk_name_is_the_one_build_gradle_writes():
+    source = BUILD_GRADLE.read_text()
+    assert 'previewTag = utubotAppIdSuffix ? "_preview" : ""' in source
+    fmt = re.search(r'sprintf\("([^"]+\.apk)", \[project, version, previewTag, arch\]\)', source)
+    assert fmt, "the utubot APK name must be built from project, version, previewTag and arch"
+    built = fmt.group(1) % ("u-tubot", "0.3.13-pr641", preview.PREVIEW_TAG, "armeabi-v7a")
+    assert built == preview.apk_names("0.3.13-pr641", "armeabi-v7a")[1]
+    assert preview.PREVIEW_TAG == "_preview"
 
 
 def test_global_inputs_come_from_the_config_file(tmp_path):
@@ -227,3 +248,27 @@ def test_installed_patch_continues_past_a_timed_out_package(monkeypatch):
     monkeypatch.setattr(preview.subprocess, "run", fake_run)
     assert preview.installed_patch("0.3", "adb", ["dev1:5555"]) == 7
     assert preview.PREVIEW_APP_ID in calls
+
+
+def test_preview_installs_go_through_tv_install_with_the_tested_apk(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append((argv, kwargs.get("env", {})))
+        return 0
+
+    monkeypatch.setattr(preview, "run", fake_run)
+    preview_apk = tmp_path / "u-tubot_0.3.13-pr641_preview_armeabi-v7a.apk"
+    tested = tmp_path / "u-tubot_0.3.13-pr641_x86.apk"
+    results = tmp_path / "results"
+    assert preview._install_preview("tv.example:5555", preview_apk, tested, results)
+    argv, env = calls[0]
+    assert argv == [
+        "tv-install",
+        "--preview",
+        str(preview_apk),
+        "--tested-apk",
+        str(tested),
+    ]
+    assert env["TV"] == "tv.example:5555"
+    assert env["PASS_DIR"] == str(results)

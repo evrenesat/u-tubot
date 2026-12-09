@@ -13,7 +13,7 @@ own. Every run appends one line of stage timings to the timings log so the owner
 
 Environment: JAVA_HOME (default /opt/jdk-25), ANDROID_HOME (default /opt/android-sdk), UTUBOT_PREVIEW_HOME (default temp/preview,
 gitignored: apks, timings.jsonl), UTUBOT_PREVIEW_WORKTREES (the directory the preview worktree is made in, default the repo's
-parent: the Gradle settings read the sibling SharedModules and MediaServiceCore from there), UTUBOT_PREVIEW_LOG (the timings file). The devices are the gitignored `adb-devices` list (one host:port per line), as for dev_install.py.
+parent: the Gradle settings read the sibling SharedModules and MediaServiceCore from there), UTUBOT_PREVIEW_LOG (the timings file). The devices are the gitignored `adb-devices` list (one host:port per line): TV addresses only, since each one gets `tv-install --preview`; the phone is installed by hand with `phone-install --preview`.
 """
 
 from __future__ import annotations

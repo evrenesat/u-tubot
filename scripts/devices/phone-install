@@ -5,9 +5,11 @@
 #   phone-install --preview APK  install a preview build (utubot-preview, the .preview app id); APK must be a *_preview_* APK
 #   phone-install --pair CODE    pair p100 with the phone (Developer options > Wireless debugging > Pair device with pairing code)
 set -euo pipefail
-SERIAL_ID=${PHONE_SERIAL:-R5GL10H7K8N}
-APK_DIR=/root/code/temp/phone-preview
-LOG=/root/code/temp/phone-install/log.txt
+SERIAL_ID=${PHONE_SERIAL:?set PHONE_SERIAL to the phone serial number}
+APK_DIR=${PHONE_APK_DIR:-/root/code/temp/phone-preview}
+LOG=${PHONE_INSTALL_LOG:-/root/code/temp/phone-install/log.txt}
+ANDROID_HOME=${ANDROID_HOME:-/opt/android-sdk}
+AAPT2=${AAPT2:-$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)/aapt2}
 MDNS_WAIT_S=8
 find_service() {  # $1 = mdns service type; prints ip:port of the phone
   uvx --quiet --from zeroconf python - "$1" "$SERIAL_ID" "$MDNS_WAIT_S" <<'PY'
@@ -56,7 +58,7 @@ case "$conn" in
 esac
 adb -s "$addr" get-state >/dev/null 2>&1 || { echo "$(date -Is) phone-install: $SERIAL_ID at $addr not authorised; pair first (phone-install --pair CODE)" | tee -a "$LOG"; exit 4; }
 # Never downgrade (6 Dec 2026: an old preview APK replaced the owner's newer test build): install only a higher versionCode; FORCE=1 overrides.
-new_code=$(/opt/android-sdk/build-tools/36.0.0/aapt2 dump badging "$apk" 2>/dev/null | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+new_code=$("$AAPT2" dump badging "$apk" 2>/dev/null | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
 have_code=$(adb -s "$addr" shell dumpsys package dev.utubot.phone 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)
 if [ "${FORCE:-0}" != 1 ] && [ -n "$new_code" ] && [ -n "$have_code" ] && [ "$new_code" -le "$have_code" ]; then
   echo "phone-install: $addr has versionCode $have_code, $(basename "$apk") is $new_code: nothing to do" | tee -a "$LOG"; exit 0
