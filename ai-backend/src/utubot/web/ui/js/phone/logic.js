@@ -12,6 +12,54 @@ export function heardNotice(text) {
   const said = String(text || "").trim();
   return `Heard: ${said.length > HEARD_MAX_CHARS ? said.slice(0, HEARD_MAX_CHARS).trimEnd() + "…" : said}`;
 }
+export const SEND_AFTER_DEFAULT_S = 3;
+export const SEND_AFTER_MAX_S = 10;
+export function sendAfterOf(value) {
+  if (value === null || value === undefined || value === "") return SEND_AFTER_DEFAULT_S;
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return SEND_AFTER_DEFAULT_S;
+  return Math.min(SEND_AFTER_MAX_S, Math.max(0, n));
+}
+export function isCancelWord(text) {
+  return /^(cancel|stop)[\s.!?]*$/i.test(String(text || "").trim());
+}
+export function isFinished(status) {
+  return status === "done" || status === "failed" || status === "cancelled";
+}
+export function createGrace({ send, now = () => Date.now(), timer = setTimeout, clear = clearTimeout }) {
+  let held = null;
+  let handle = null;
+  return {
+    begin(item, seconds) {
+      if (handle !== null) clear(handle);
+      handle = null;
+      held = null;
+      const ms = sendAfterOf(seconds) * 1000;
+      if (ms <= 0) return false;
+      held = { item, due: now() + ms };
+      handle = timer(() => {
+        const got = held;
+        held = null;
+        handle = null;
+        if (got) send(got.item);
+      }, ms);
+      return true;
+    },
+    cancel() {
+      if (handle !== null) clear(handle);
+      handle = null;
+      const got = held;
+      held = null;
+      return got ? got.item : null;
+    },
+    current() {
+      return held ? held.item : null;
+    },
+    left() {
+      return held ? Math.max(0, Math.ceil((held.due - now()) / 1000)) : 0;
+    },
+  };
+}
 // How much of a spoken answer is read aloud: off, short (the direct answer), medium (the answer and the key facts), full (all of it).
 export const SPOKEN_DETAILS = ["off", "short", "medium", "full"];
 export const DEFAULT_SPOKEN_DETAIL = "medium";

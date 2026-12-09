@@ -226,6 +226,7 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                 voice = voice,
                 voiceError = voiceError,
                 spokenDetail = voiceSettings.spokenDetail,
+                sendAfterS = voiceSettings.sendAfterS,
                 themeMode = voiceSettings.themeMode,
                 onTranscript = { showSettings = false },
                 onMic = vm::micTap,

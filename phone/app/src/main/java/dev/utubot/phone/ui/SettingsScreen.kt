@@ -52,6 +52,10 @@ import dev.utubot.phone.voice.Sensitivity
 import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.clampTimeout
 import dev.utubot.phone.voice.promptTimeoutLabel
+import dev.utubot.phone.voice.MAX_SEND_AFTER_S
+import dev.utubot.phone.voice.MIN_SEND_AFTER_S
+import dev.utubot.phone.voice.clampSendAfter
+import dev.utubot.phone.voice.sendAfterLabel
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.bundledWakePhrase
@@ -84,6 +88,7 @@ fun SettingsScreen(
     var maxRecord by remember { mutableStateOf(settings.maxRecordS.toString()) }
     var timeout by remember { mutableStateOf(settings.promptTimeoutS) }
     var spoken by remember { mutableStateOf(settings.spokenDetail) }
+    var sendAfter by remember { mutableStateOf(settings.sendAfterS) }
     var themeMode by remember { mutableStateOf(settings.themeMode) }
     var gain by remember { mutableStateOf(settings.inputGain) }
     var source by remember { mutableStateOf(settings.micSource) }
@@ -115,6 +120,7 @@ fun SettingsScreen(
             maxRecordS = clampMaxRecord(maxRecord.toIntOrNull() ?: settings.maxRecordS),
             promptTimeoutS = clampTimeout(timeout),
             spokenDetail = spoken,
+            sendAfterS = clampSendAfter(sendAfter),
             themeMode = themeMode,
             micSource = source,
             inputGain = clampInputGain(gain),
@@ -216,6 +222,16 @@ fun SettingsScreen(
         }
         Text(
             "Off: nothing is read aloud. Short: the direct answer. Medium: the answer and the key facts. Full: reads the whole answer.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text("Send after: ${sendAfterLabel(sendAfter)}", style = MaterialTheme.typography.bodyLarge)
+        Slider(
+            value = sendAfter.toFloat(),
+            onValueChange = { sendAfter = it.roundToInt().coerceIn(MIN_SEND_AFTER_S, MAX_SEND_AFTER_S) },
+            valueRange = MIN_SEND_AFTER_S.toFloat()..MAX_SEND_AFTER_S.toFloat(),
+        )
+        Text(
+            "A spoken or typed question waits this long, with a Cancel, before it is sent. Off sends at once.",
             style = MaterialTheme.typography.bodySmall,
         )
         Text("Prompt timeout: ${promptTimeoutLabel(timeout)}", style = MaterialTheme.typography.bodyLarge)

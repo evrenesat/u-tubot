@@ -580,7 +580,7 @@ class WatchSession:
             return
         if self._prewatch_task is None or self._prewatch_task.done():
             job = self.prewatch.view(self.subject_key, self.depth_setting or DEPTH_GLANCE)
-            if job is not None and job["state"] in ("done", "failed"):
+            if job is not None and job["state"] in ("done", "failed", "cancelled"):
                 return
             self._prewatch_task = self._spawn(self.prewatch.run(self), kind="prewatch")
 
@@ -1086,7 +1086,7 @@ class WatchSession:
         row = None
         while self.alive and self.d.now() < deadline:
             row = self.d.db.one("SELECT status, answer FROM research_tasks WHERE id=?", [task_id])
-            if row is None or row["status"] in ("done", "failed"):
+            if row is None or row["status"] in ("done", "failed", "cancelled"):
                 break
             await asyncio.sleep(wa.research_poll_s)
         if row is None or row["status"] != "done" or not row["answer"]:

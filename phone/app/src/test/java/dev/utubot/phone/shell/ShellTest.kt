@@ -210,6 +210,13 @@ class PageHandOffTest {
     }
 
     @Test
+    fun sendAfterReachesThePageAsSeconds() {
+        val scripts = mutableListOf<String>()
+        PagePort { scripts += it }.sendAfter(3)
+        assertEquals(listOf("window.utubotPhone && window.utubotPhone.setSendAfter && window.utubotPhone.setSendAfter(3)"), scripts)
+    }
+
+    @Test
     fun levelReachesThePageOnlyWhenItChanges() {
         val scripts = mutableListOf<String>()
         val port = PagePort { scripts += it }
