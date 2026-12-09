@@ -897,10 +897,12 @@ judge_max_words = 8
 judge_hold_max_words = 5
 judge_timeout_s = 3.0
 judge_tier = "fast"
-# A voice question whose words are mostly the TV's own subtitles near the position is held (reason tv-audio): the window
-# around the position (seconds) and the share of the question's words that must appear in order in that audio.
-tv_audio_window_s = 60.0
+# A voice question that is the TV's own audio is held (reason tv_audio_suspect): mostly the subtitles or stored transcript
+# within the window around the position (seconds), with the share of its words that appear in order in that audio; or a
+# spoken text longer than tv_audio_max_chars with no question or command cue.
+tv_audio_window_s = 90.0
 tv_audio_overlap = 0.6
+tv_audio_max_chars = 400
 question_words = ["who", "what", "where", "when", "why", "how", "which", "is", "are", "was", "were", "does", "do", "did", "can", "could", "should", "would", "will", "has", "have", "kim", "bu", "bunu", "ne", "nerede", "nasıl", "neden", "hangi", "mi", "mı", "mu", "mü"]
 command_verbs = ["play", "pause", "stop", "summarize", "summarise", "explain", "tell", "show", "find", "search", "open", "skip", "rewind", "repeat", "translate", "define", "describe", "remind", "list", "name", "give", "read", "turn", "set", "go", "oynat", "durdur", "özetle", "anlat", "göster", "bul", "aç", "söyle"]
 

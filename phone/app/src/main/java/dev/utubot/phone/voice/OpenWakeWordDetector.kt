@@ -92,6 +92,7 @@ class OpenWakeWordDetector(
 
     override fun score(): Float = lastScore
 
+    @Synchronized
     override fun detect(frame: ShortArray): String? {
         var fired: String? = null
         chunker.push(frame) { chunk, _ -> onChunk(chunk, decide = true)?.let { if (fired == null) fired = it } }

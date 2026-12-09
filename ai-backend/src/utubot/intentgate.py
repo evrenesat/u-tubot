@@ -40,7 +40,8 @@ R_JUDGE_CLEAR = "judge-clear"
 R_JUDGE_UNCLEAR = "judge-unclear"
 R_JUDGE_TIMEOUT = "judge-timeout"
 R_JUDGE_ERROR = "judge-error"
-R_TV_AUDIO = "tv-audio"
+R_TV_AUDIO = "tv_audio_suspect"
+TV_AUDIO_HELD = "That sounded like the show. Tap to ask it anyway"
 
 WAKE_PHRASES = (("hey", "jarvis"), ("ok", "jarvis"), ("okay", "jarvis"), ("jarvis",))
 FILLER = frozenset(
@@ -173,13 +174,14 @@ def has_cue(words: list[str], cfg: IntentConfig) -> bool:
     return any(w in cfg.question_words or w in cfg.command_verbs for w in words)
 
 
-def tv_reference(state: dict[str, Any], cfg: IntentConfig) -> list[str]:
-    """The words the TV's own audio gave near the position: reported subtitle lines, else the stored transcript's segments."""
+def tv_reference(state: dict[str, Any], cfg: IntentConfig, transcript: Any = None) -> list[str]:
+    """The words the TV's own audio gave near the position: the reported subtitle lines (`film.subtitles_near`) and the
+    video's stored transcript segments, both within `tv_audio_window_s` of the position."""
     position = state.get("position_s")
     if not isinstance(position, int | float) or state.get("screen") != "player":
         return []
-    low, high = position - cfg.tv_audio_window_s, position + cfg.tv_audio_window_s
     film = state.get("film") or {}
+    low, high = position - cfg.tv_audio_window_s, position + cfg.tv_audio_window_s
     lines = [
         line["text"]
         for line in film.get("subtitles_near") or []
@@ -188,6 +190,9 @@ def tv_reference(state: dict[str, Any], cfg: IntentConfig) -> list[str]:
         and isinstance(line.get("text"), str)
         and low <= line["t_s"] <= high
     ]
+    segments = getattr(transcript, "segments", None) or []
+    low, high = position - cfg.tv_audio_window_s, position + cfg.tv_audio_window_s
+    lines += [text for start, end, text in segments if low <= start <= high]
     return words_of(" ".join(lines))
 
 
@@ -207,11 +212,16 @@ def tv_audio_overlap(text: str, reference: list[str]) -> float:
     return matched / len(words)
 
 
-def heard_from_tv(text: str, state: dict[str, Any], cfg: IntentConfig) -> bool:
-    """True when the text is mostly the TV's own audio near the position (a voice question picked up from the room)."""
+def heard_from_tv(
+    text: str, state: dict[str, Any], cfg: IntentConfig, transcript: Any = None
+) -> bool:
+    """True when the text is the TV's own audio: a long text with no question or command cue, or mostly the words the TV
+    gave near the position (a voice question picked up from the room)."""
     if len(body_words(text)) < cfg.min_words:
         return False
-    return tv_audio_overlap(text, tv_reference(state, cfg)) >= cfg.tv_audio_overlap
+    if len(text) > cfg.tv_audio_max_chars and not has_cue(body_words(text), cfg):
+        return True
+    return tv_audio_overlap(text, tv_reference(state, cfg, transcript)) >= cfg.tv_audio_overlap
 
 
 async def held_by_gate(
@@ -230,18 +240,26 @@ async def held_by_gate(
     )
     if verdict.clear:
         return None
-    return {"held": True, "text": text, "reason": verdict.reason}
+    held = {"held": True, "text": text, "reason": verdict.reason}
+    if verdict.reason == R_TV_AUDIO:
+        held["message"] = TV_AUDIO_HELD
+    return held
 
 
 class IntentGate:
     """Holds the rules, the one judgement call and the verdict counters (`intent_verdicts`)."""
 
-    def __init__(self, cfg: Config, db, llm, clock=time.time):
+    def __init__(self, cfg: Config, db, llm, clock=time.time, transcripts=None):
         self.cfg, self.db, self.llm, self.clock = cfg, db, llm, clock
+        self.transcripts = transcripts
 
     @property
     def conf(self) -> IntentConfig:
         return self.cfg.intent
+
+    def transcript_of(self, state: dict[str, Any]):
+        video = state.get("video_id") if state.get("screen") == "player" else None
+        return self.transcripts.cached(video) if self.transcripts and video else None
 
     async def judge(
         self,
@@ -255,7 +273,7 @@ class IntentGate:
         conf = self.conf
         if not conf.enabled:
             return Verdict(CLEAR, R_JUDGE_CLEAR)
-        if state is not None and heard_from_tv(text, state, conf):
+        if state is not None and heard_from_tv(text, state, conf, self.transcript_of(state)):
             self.record(Verdict(ACCIDENTAL, R_TV_AUDIO), text, source)
             return Verdict(ACCIDENTAL, R_TV_AUDIO)
         verdict = rules(text, conf)
@@ -320,6 +338,14 @@ class IntentGate:
             " ON CONFLICT(day,kind,reason) DO UPDATE SET n=n+1",
             [day, verdict.kind, verdict.reason],
         )
+
+    def held_count(self, days: int = 7, reason: str = R_TV_AUDIO) -> int:
+        """How many voice questions were held for one reason in the last `days` days (`tv_audio_suspect` by default)."""
+        since = time.strftime("%Y-%m-%d", time.gmtime(self.clock() - days * 86400))
+        row = self.db.one(
+            "SELECT COALESCE(SUM(n),0) AS n FROM intent_verdicts WHERE day>=? AND reason=?", [since, reason]
+        )
+        return int(row["n"])
 
     def counts(self, days: int = 7) -> list[dict[str, Any]]:
         since = time.strftime("%Y-%m-%d", time.gmtime(self.clock() - days * 86400))

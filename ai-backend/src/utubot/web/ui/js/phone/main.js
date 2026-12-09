@@ -11,7 +11,7 @@ import { applyPhoneTheme } from "./theme.js";
 import { createVoiceControls } from "./voiceui.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, dismissHeld, docHash, hasSpoiler, heardNotice, heldLine, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -189,9 +189,9 @@ async function screenLoop() {
 
 // `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
 // A voice question the intent gate held: a quiet card on the home view, nothing spoken and no navigation.
-function holdQuestion(text, reason) {
+function holdQuestion(text, reply) {
   app.held = addHeld(app.held, text, Date.now());
-  showNotice(ignoredNotice(text, reason));
+  showNotice(heldLine(text, reply));
   if (["home", "doc", "session"].includes(app.route.view)) renderStage();
 }
 
@@ -217,7 +217,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     onsets.take({ fromVoice, meta });
     if (check.action === "blank") showNotice(NO_WORDS_NOTICE);
     else if (app.route.view === "watch" && along.active()) along.heldAsk(text, check.reason);
-    else holdQuestion(text, check.reason);
+    else holdQuestion(text, { reason: check.reason });
     return;
   }
   if (fromVoice) showNotice(heardNotice(text));
@@ -238,7 +238,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   try {
     accepted = await api("/v1/me/research", { method: "POST", body: askBody(text, mode, app.spokenDetail, { device: app.tv ? app.tv.device : undefined, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, source: fromVoice ? "voice" : "text", force: force || undefined, default_question: defaultQuestion || undefined, ...onset }) });
     if (isHeld(accepted)) {
-      holdQuestion(text, accepted.reason);
+      holdQuestion(text, accepted);
       return;
     }
   } catch (err) {

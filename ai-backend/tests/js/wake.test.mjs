@@ -61,6 +61,29 @@ test("an empty period says so and shows no sent share", async () => {
   assert.ok(text.includes("none yet"));
 });
 
+test("a non-numeric score is shown empty, never NaN", async () => {
+  const view = await renderWake(summary([{ device_name: "TV", score: "high", voiced_ms: 0, rec_s: null, outcome: "sent" }]));
+  const text = [...walk(view)].map((n) => n.textContent).join("|");
+  assert.ok(!text.includes("NaN"));
+});
+
+test("the false-accept share and the held count are shown", async () => {
+  const doc = { ...summary([{ device_name: "TV", score: 0.5, voiced_ms: 0, rec_s: 1, outcome: "sent" }]), tv_audio_held: 1, false_accept_share: 1 };
+  const view = await renderWake(doc);
+  const text = [...walk(view)].map((n) => n.textContent).join("|");
+  assert.ok(text.includes("False-accept share") && text.includes("100%"));
+  assert.ok(text.includes("Held as the show's own audio"));
+});
+
+test("a failed load says so and shows no page", async () => {
+  globalThis.fetch = async () => ({ ok: false, status: 500, json: async () => ({ error: "boom" }) });
+  const view = document.createElement("div");
+  await render(view, { rest: [] });
+  await settle();
+  const text = [...walk(view)].map((n) => n.textContent).join("|");
+  assert.ok(text.includes("could not be loaded"));
+});
+
 test("an unknown outcome is shown as-is, never dropped", async () => {
   const view = await renderWake(summary([{ device_name: "TV", score: null, voiced_ms: 0, rec_s: null, outcome: "weird" }]));
   const text = [...walk(view)].map((n) => n.textContent).join("|");

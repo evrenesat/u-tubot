@@ -21,14 +21,20 @@ function share(value) {
   return value === null || value === undefined ? "none yet" : Math.round(value * 100) + "%";
 }
 
+function score(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value.toFixed(2) : "";
+}
+
 function summaryCard(doc) {
   return card(
     "Triggers",
     statRow("Triggers in the period", fmtNumber(doc.triggers)),
     statRow("Sent to the server", share(doc.sent_share)),
+    statRow("Held as the show's own audio", fmtNumber(doc.tv_audio_held || 0), "warn"),
     statRow("No speech", fmtNumber(doc.outcomes.no_speech || 0), "warn"),
     statRow("Cancelled", fmtNumber(doc.outcomes.cancelled || 0)),
-    note("A trigger that is not sent is a wake word the TV or the room heard that did not lead to a question. A high no-speech share suggests the wake word fires on TV audio."),
+    statRow("False-accept share", share(doc.false_accept_share), "warn"),
+    note("A false accept is a trigger the server held as the show's own audio or the user cancelled: (held + cancelled) / triggers. A high no-speech share suggests the wake word fires on TV audio."),
   );
 }
 
@@ -37,7 +43,7 @@ function eventsCard(events) {
   const rows = events.map((e) =>
     h("tr", {},
       h("td", { text: e.device_name || "TV" }),
-      h("td", { text: e.score === null || e.score === undefined ? "" : Number(e.score).toFixed(2) }),
+      h("td", { text: score(e.score) }),
       h("td", { text: fmtNumber(e.voiced_ms || 0) + " ms" }),
       h("td", { text: e.rec_s === null || e.rec_s === undefined ? "" : e.rec_s + " s" }),
       h("td", {}, outcomePill(e.outcome)),
@@ -63,7 +69,13 @@ export async function render(view, { rest }) {
   let period = PERIODS.includes(Number(rest[1])) ? Number(rest[1]) : 7;
 
   async function load() {
-    const doc = await api("/v1/admin/wake", { query: { days: period, limit: 100 } });
+    let doc;
+    try {
+      doc = await api("/v1/admin/wake", { query: { days: period, limit: 100 } });
+    } catch (err) {
+      mount(host, h("a", { class: "back", href: "#/admin", text: "Back to admin" }), note("The wake word report could not be loaded: " + (err && err.message ? err.message : "error"), "warn"));
+      return;
+    }
     mount(
       host,
       h("a", { class: "back", href: "#/admin", text: "Back to admin" }),

@@ -380,8 +380,16 @@ const IGNORED_REASON = {
   "own-voice": "my own voice",
 };
 
+export const TV_AUDIO_HELD = "That sounded like the show. Tap to ask it anyway";
+
 export function ignoredNotice(text, code) {
   return `Heard "${String(text || "").trim()}" and ignored it (${IGNORED_REASON[code] || "not a question"})`;
+}
+
+// The card's line for a held reply: the server's own message for a TV-audio hold, the reason's notice otherwise.
+export function heldLine(text, reply) {
+  if (reply && reply.reason === "tv_audio_suspect") return reply.message || TV_AUDIO_HELD;
+  return ignoredNotice(text, reply && reply.reason);
 }
 
 export function normalizeSpeech(text) {

@@ -5,7 +5,7 @@ import { ApiError, api, session } from "../api.js";
 import { clear, h, icon, mount } from "../dom.js";
 import { createOnsetTracker } from "./onset.js";
 import { hasVoice, playback, speak, spoke, stopSpeaking } from "./bridge.js";
-import { addHeld, dismissHeld, heldSpeechPlan, ignoredNotice, isHeld } from "./logic.js";
+import { addHeld, dismissHeld, heldLine, heldSpeechPlan, isHeld } from "./logic.js";
 import { heldCards } from "./held.js";
 import {
   DEPTHS,
@@ -375,7 +375,7 @@ export function createWatchAlong({ getTv, toast, notice = toast, back, changed, 
     askField.value = "";
     const reply = await guarded(() => api(WATCH_API + "/ask", { method: "POST", body: { text: value, source: text === undefined ? "text" : "voice", ...onset } }));
     if (isHeld(reply)) {
-      holdAsk(value, reply.reason);
+      holdAsk(value, reply);
       return;
     }
     if (reply && reply.command) {
@@ -385,9 +385,9 @@ export function createWatchAlong({ getTv, toast, notice = toast, back, changed, 
   }
 
   // A voice question the intent gate held: a card here, nothing spoken, the view stays where it is.
-  function holdAsk(text, reason) {
+  function holdAsk(text, reply) {
     state.held = addHeld(state.held, text, Date.now());
-    notice(ignoredNotice(text, reason));
+    notice(heldLine(text, reply));
     render();
   }
 
@@ -831,7 +831,7 @@ export function createWatchAlong({ getTv, toast, notice = toast, back, changed, 
       }
     },
     ask: (text, onset) => sendAsk(text, onset),
-    heldAsk: holdAsk,
+    heldAsk: (text, reason) => holdAsk(text, { reason }),
     // The shell lowers the remark audio while it listens for a barge-in; 1 restores it.
     setDuck(level) {
       duck = level;

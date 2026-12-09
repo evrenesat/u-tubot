@@ -850,7 +850,7 @@ question mark, with `min_words` words) with no model; a fast-tier call judges up
 `judge_timeout_s` (3 s), and holds only a short text (up to `judge_hold_max_words`, 5) with no question or command cue.
 A failed or timed-out judgement is clear. Typed text and `force: true` are never gated.
 
-Config `[intent]`: `enabled` (true), `min_words` (3), `judge_max_words` (8), `judge_hold_max_words` (5), `judge_timeout_s` (3.0), `judge_tier` ("fast"), `question_words`
+Config `[intent]`: `enabled` (true), `min_words` (3), `judge_max_words` (8), `judge_hold_max_words` (5), `judge_timeout_s` (3.0), `judge_tier` ("fast"), `tv_audio_window_s` (90), `tv_audio_overlap` (0.6), `tv_audio_max_chars` (400), `question_words`
 and `command_verbs` (lists). Counts per day, kind and reason are in `intent_verdicts`; `GET /v1/admin/status` returns them as `intent` (7 days).
 The eval against the fixture is `ai-backend/scripts/eval_intent.py` (opt-in, calls the fast tier, not run in CI).
 

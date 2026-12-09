@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
-import { addHeld, dismissHeld, HELD_KEEP, HELD_TTL_MS, isHeld, liveHeld } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { addHeld, dismissHeld, HELD_KEEP, HELD_TTL_MS, heldLine, isHeld, liveHeld, TV_AUDIO_HELD } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { heldCards } from "../../src/utubot/web/ui/js/phone/held.js";
 
 function* walk(node) {
@@ -18,6 +18,12 @@ test("a held reply is recognised; anything else is not", () => {
   assert.equal(isHeld({ held: true, text: "bye", reason: "filler" }), true);
   assert.equal(isHeld({ id: 4, mode: "auto" }), false);
   assert.equal(isHeld(null), false);
+});
+
+test("a TV-audio hold shows the server's message, other holds keep the reason notice", () => {
+  assert.equal(heldLine("where is the boat", { reason: "tv_audio_suspect", message: TV_AUDIO_HELD }), TV_AUDIO_HELD);
+  assert.equal(heldLine("where is the boat", { reason: "tv_audio_suspect" }), TV_AUDIO_HELD);
+  assert.match(heldLine("bye", { reason: "filler" }), /ignored it \(sounds like background noise\)/);
 });
 
 test("the last five held questions are kept, newest first, without repeats", () => {

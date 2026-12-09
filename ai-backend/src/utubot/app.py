@@ -1174,8 +1174,18 @@ def create_app(
         limit: int = Query(100, ge=1, le=500),
         admin: UserConfig = Depends(admin_user),
     ):
-        """The newest wake triggers the phones reported, with outcome counts and the sent share."""
-        return svc.device_reports.wake_events(days, limit)
+        """The newest wake triggers the phones reported, with outcome counts, the sent share and the false-accept share.
+
+        The server holds a voice question as `tv_audio_suspect` after the phone reported it `sent`; those holds are
+        counted per day from `intent_verdicts`, so the false-accept share is (held + cancelled) / triggers.
+        """
+        doc = svc.device_reports.wake_events(days, limit)
+        held = svc.intent.held_count(days)
+        cancelled = doc["outcomes"].get("cancelled", 0)
+        total = doc["triggers"]
+        doc["tv_audio_held"] = held
+        doc["false_accept_share"] = round(min(total, held + cancelled) / total, 3) if total else None
+        return doc
 
     @app.get("/v1/admin/archive")
     async def admin_archive(

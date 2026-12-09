@@ -1910,14 +1910,18 @@ All routes take a user token or browser session (a state-changing call from a se
 
 ### Wake false accepts: TV audio, capped captures, telemetry (addendum, 2026-12-07, UTB-1096)
 
-- Intent gate, TV audio: a voice question (`source` voice or listen, no `force`) whose words are at least `[intent] min_words` and at least
-  `tv_audio_overlap` (0.6) of them appear in order in the TV's own audio within `tv_audio_window_s` (60) of the position is held with reason `tv-audio`
-  (kind `accidental`), before the judge runs. The audio is `film.subtitles_near` on a player screen, else nothing. Counted and logged like other holds.
+- Intent gate, TV audio: a voice question (`source` voice or listen, no `force`) is held with reason `tv_audio_suspect` (kind `accidental`),
+  before the judge runs, when either: (a) its words are at least `[intent] min_words`, at least `tv_audio_overlap` (0.6) of them appear in order in the
+  TV's own audio within `tv_audio_window_s` (90) of the position (the reported `film.subtitles_near` lines and the video's stored transcript segments),
+  or (b) its text is longer than `tv_audio_max_chars` (400) with no question or command cue. The held answer carries
+  `"message": "That sounded like the show. Tap to ask it anyway"`; the phone shows that line. Counted and logged like other holds.
 - Phone wake captures: an untapped capture (wake or barge-in) is capped at `wake_max_record_s` (default 30 s) and ends after 2.5 s of silence following its
   speech. A tap capture keeps `max_record_s` (240 s).
 - Device report `wake.events`: an array of `{at_ms, score, voiced_ms, rec_s, outcome}`, `outcome` one of `sent`, `no_speech`, `cancelled`. Stored with the report.
-- Admin: `GET /v1/admin/wake?days=&limit=` returns `{days, triggers, outcomes, sent_share, events}` from the stored reports. Page `#/admin/wake`.
-- Not reported to the phone: a `tv-audio` hold. The phone counts that trigger as `sent`.
+- Admin: `GET /v1/admin/wake?days=&limit=` returns `{days, triggers, outcomes, sent_share, tv_audio_held, false_accept_share, events}`:
+  the newest first, from the stored reports; `tv_audio_held` counts the server's `tv_audio_suspect` holds (from `intent_verdicts`) and
+  `false_accept_share` is (held + cancelled) / triggers. Page `#/admin/wake`.
+- A `tv_audio_suspect` hold is not reported back to the phone: the phone counts that trigger as `sent`, and the server counts the hold on its side.
 
 ### Acknowledged input and blank questions (addendum, 2026-12-04, UTB-786)
 

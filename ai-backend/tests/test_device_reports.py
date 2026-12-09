@@ -10,7 +10,9 @@ import pytest
 
 from tests.test_voice_api import as_device, pair_device
 from utubot.cli import main
+from utubot import intentgate
 from utubot.devicereports import DeviceReports, ReportRefused, unpack
+from utubot.intentgate import ACCIDENTAL, Verdict
 
 REPORT = {
     "app": {"version": "0.3.72"},
@@ -134,16 +136,41 @@ async def test_wake_events_are_stored_with_the_report_and_summarised(env):
     assert doc["triggers"] == 3
     assert doc["outcomes"] == {"sent": 1, "no_speech": 1, "cancelled": 1}
     assert doc["sent_share"] == 0.333
-    assert [e["outcome"] for e in doc["events"]] == ["sent", "no_speech", "cancelled"]
-    assert doc["events"][0]["voiced_ms"] == 1800 and doc["events"][0]["rec_s"] == 3
-    assert doc["events"][0]["device_name"] == "Den TV"
+    assert [e["outcome"] for e in doc["events"]] == ["cancelled", "no_speech", "sent"]
+    assert doc["events"][2]["voiced_ms"] == 1800 and doc["events"][2]["rec_s"] == 3
+    assert doc["events"][2]["device_name"] == "Den TV"
+
+
+async def test_the_false_accept_share_counts_tv_audio_holds_and_cancels(env):
+    _, client = await tv(env)
+    assert (await client.post("/v1/device/reports", json=WAKE_REPORT)).status_code == 200
+    env.svc.intent.record(Verdict(ACCIDENTAL, intentgate.R_TV_AUDIO), "where is the boat", "voice")
+    doc = (await env.client.get("/v1/admin/wake")).json()
+    assert doc["tv_audio_held"] == 1
+    assert doc["false_accept_share"] == 0.667
+
+
+async def test_the_newest_event_comes_first_within_a_report(env):
+    _, client = await tv(env)
+    report = {"wake": {"events": [{"at_ms": i, "outcome": "sent"} for i in range(1, 4)]}}
+    assert (await client.post("/v1/device/reports", json=report)).status_code == 200
+    doc = (await env.client.get("/v1/admin/wake")).json()
+    assert [e["at_ms"] for e in doc["events"]] == [3, 2, 1]
 
 
 async def test_a_report_without_wake_events_adds_nothing(env):
     _, client = await tv(env)
     assert (await client.post("/v1/device/reports", json=REPORT)).status_code == 200
     doc = (await env.client.get("/v1/admin/wake")).json()
-    assert doc == {"days": 7, "triggers": 0, "outcomes": {}, "sent_share": None, "events": []}
+    assert doc == {
+        "days": 7,
+        "triggers": 0,
+        "outcomes": {},
+        "sent_share": None,
+        "events": [],
+        "tv_audio_held": 0,
+        "false_accept_share": None,
+    }
 
 
 async def test_the_wake_list_is_capped_but_the_counts_are_not(env):

@@ -69,6 +69,10 @@ def _text(value: Any) -> str:
     return str(value)[:MAX_FIELD_CHARS] if value is not None else ""
 
 
+def _score(value: Any) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
 class DeviceReports:
     def __init__(self, cfg: ReportsConfig, db: Database, clock=time.time):
         self.cfg, self.db, self.clock = cfg, db, clock
@@ -149,8 +153,9 @@ class DeviceReports:
     def wake_events(self, days: int = 7, limit: int = 100) -> dict[str, Any]:
         """The newest wake triggers the phones reported (`wake.events`), the outcome counts and the false-accept share.
 
-        A trigger is `sent` when the question reached the server, `no_speech` when the capture heard no words and
-        `cancelled` when the user ended it without speech. Only counters and times are stored, never audio or text.
+        A trigger is `sent` when the phone sent the question (the server may still hold it as TV audio, see the
+        admin route), `no_speech` when the capture heard no words and `cancelled` when the user ended it without speech.
+        Only counters and times are stored, never audio or text.
         """
         since = self.clock() - days * SECONDS_PER_DAY
         rows = self.db.all(
@@ -162,7 +167,7 @@ class DeviceReports:
         for row in rows:
             report = json.loads(gzip.decompress(row["body"]))
             wake = report.get("wake") if isinstance(report, dict) else None
-            for event in (wake or {}).get("events") or []:
+            for event in reversed((wake or {}).get("events") or []):
                 if not isinstance(event, dict):
                     continue
                 outcome = _text(event.get("outcome"))
@@ -173,7 +178,7 @@ class DeviceReports:
                             "report_id": row["id"],
                             "device_name": row["device_name"],
                             "at_ms": event.get("at_ms"),
-                            "score": event.get("score"),
+                            "score": _score(event.get("score")),
                             "voiced_ms": event.get("voiced_ms"),
                             "rec_s": event.get("rec_s"),
                             "outcome": outcome,

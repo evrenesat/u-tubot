@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -470,12 +471,44 @@ def test_a_short_question_is_never_tv_audio():
     assert not intentgate.heard_from_tv("the boat", PLAYING, IntentConfig())
 
 
+def test_a_long_spoken_monologue_without_a_cue_is_tv_audio():
+    monologue = ("harbour quiet boats rocked grey light crew sailed slowly past the old pier " * 6).strip()
+    assert len(monologue) > 400 and not intentgate.has_cue(intentgate.body_words(monologue), IntentConfig())
+    assert intentgate.heard_from_tv(monologue, PLAYING, IntentConfig())
+
+
+def test_a_long_real_monologue_with_a_question_cue_passes():
+    question = ("who is the captain of that boat and why did the crew leave the harbour that night " * 6).strip()
+    assert len(question) > 400 and intentgate.has_cue(intentgate.body_words(question), IntentConfig())
+    assert not intentgate.heard_from_tv(question, PLAYING, IntentConfig())
+
+
+def test_the_reference_takes_the_stored_transcript_within_the_window():
+    stored = SimpleNamespace(segments=[(598.0, 601.0, "we should leave before the storm"), (900.0, 903.0, "far away")])
+    state = {**PLAYING, "film": {}, "screen": "player"}
+    assert intentgate.heard_from_tv("we should leave before the storm", state, IntentConfig(), stored)
+    assert not intentgate.heard_from_tv("we should leave before the storm", state, IntentConfig())
+
+
 async def test_judge_holds_tv_audio_and_counts_it(env):
     svc = env.svc
     verdict = await svc.intent.judge("where is the boat", {}, "voice", state=PLAYING)
     assert verdict == Verdict(ACCIDENTAL, intentgate.R_TV_AUDIO)
     row = svc.db.one("SELECT n FROM intent_verdicts WHERE reason=?", [intentgate.R_TV_AUDIO])
     assert row["n"] == 1
+
+
+async def test_a_tv_audio_hold_carries_the_message_and_is_counted(env, judge, research_world):
+    env.svc.screens.latest = lambda user, device: {"state": PLAYING}
+    res = await voice(env, "where is the boat")
+    assert res.json() == {
+        "held": True,
+        "text": "where is the boat",
+        "reason": "tv_audio_suspect",
+        "message": "That sounded like the show. Tap to ask it anyway",
+    }
+    assert judge.calls == [] and tasks(env) == 0
+    assert env.svc.intent.held_count(7) == 1
 
 
 async def test_judge_with_the_gate_off_does_not_hold_tv_audio(env):
