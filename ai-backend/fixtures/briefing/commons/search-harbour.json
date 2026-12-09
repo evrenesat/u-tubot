@@ -1,0 +1,121 @@
+{
+  "batchcomplete": true,
+  "query": {
+    "pages": [
+      {
+        "pageid": 1001,
+        "ns": 6,
+        "title": "File:Sydney Harbour Bridge from Circular Quay.jpg",
+        "index": 1,
+        "imageinfo": [
+          {
+            "url": "https://upload.wikimedia.org/wikipedia/commons/a/a1/Sydney_Harbour_Bridge_from_Circular_Quay.jpg",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Sydney_Harbour_Bridge_from_Circular_Quay.jpg",
+            "width": 4000,
+            "height": 2667,
+            "mime": "image/jpeg",
+            "extmetadata": {
+              "LicenseShortName": {"value": "CC BY-SA 4.0", "source": "commons-desc-page", "hidden": ""},
+              "Artist": {"value": "<a href=\"https://example.org/photographer\">Jane Photographer</a>", "source": "commons-desc-page", "hidden": ""},
+              "Credit": {"value": "<span>Own work</span>", "source": "commons-desc-page", "hidden": ""}
+            }
+          }
+        ]
+      },
+      {
+        "pageid": 1002,
+        "ns": 6,
+        "title": "File:Harbour bridge diagram.svg",
+        "index": 2,
+        "imageinfo": [
+          {
+            "url": "https://upload.wikimedia.org/wikipedia/commons/b/b2/Harbour_bridge_diagram.svg",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Harbour_bridge_diagram.svg",
+            "width": 1200,
+            "height": 800,
+            "mime": "image/svg+xml",
+            "extmetadata": {
+              "LicenseShortName": {"value": "Public domain", "source": "commons-desc-page", "hidden": ""},
+              "Artist": {"value": "Draftsman", "source": "commons-desc-page", "hidden": ""}
+            }
+          }
+        ]
+      },
+      {
+        "pageid": 1003,
+        "ns": 6,
+        "title": "File:Harbour at dusk.jpg",
+        "index": 3,
+        "imageinfo": [
+          {
+            "url": "https://upload.wikimedia.org/wikipedia/commons/c/c3/Harbour_at_dusk.jpg",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Harbour_at_dusk.jpg",
+            "width": 3000,
+            "height": 2000,
+            "mime": "image/jpeg",
+            "extmetadata": {
+              "Artist": {"value": "Unknown photographer", "source": "commons-desc-page", "hidden": ""}
+            }
+          }
+        ]
+      },
+      {
+        "pageid": 1004,
+        "ns": 6,
+        "title": "File:Harbour thumbnail.png",
+        "index": 4,
+        "imageinfo": [
+          {
+            "url": "https://upload.wikimedia.org/wikipedia/commons/d/d4/Harbour_thumbnail.png",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Harbour_thumbnail.png",
+            "width": 300,
+            "height": 200,
+            "mime": "image/png",
+            "extmetadata": {
+              "LicenseShortName": {"value": "CC0", "source": "commons-desc-page", "hidden": ""},
+              "Artist": {"value": "Small Author", "source": "commons-desc-page", "hidden": ""}
+            }
+          }
+        ]
+      },
+      {
+        "pageid": 1005,
+        "ns": 6,
+        "title": "File:Sydney Harbour Bridge from Circular Quay (copy).jpg",
+        "index": 5,
+        "imageinfo": [
+          {
+            "url": "https://upload.wikimedia.org/wikipedia/commons/a/a1/Sydney_Harbour_Bridge_from_Circular_Quay.jpg",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Sydney_Harbour_Bridge_from_Circular_Quay_(copy).jpg",
+            "width": 4000,
+            "height": 2667,
+            "mime": "image/jpeg",
+            "extmetadata": {
+              "LicenseShortName": {"value": "CC BY-SA 4.0", "source": "commons-desc-page", "hidden": ""},
+              "Artist": {"value": "Jane Photographer", "source": "commons-desc-page", "hidden": ""}
+            }
+          }
+        ]
+      },
+      {
+        "pageid": 1006,
+        "ns": 6,
+        "title": "File:Harbour night.jpg",
+        "index": 6,
+        "imageinfo": [
+          {
+            "url": "https://upload.wikimedia.org/wikipedia/commons/e/e5/Harbour_night.jpg",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Harbour_night.jpg",
+            "width": 1600,
+            "height": 1067,
+            "mime": "image/jpeg",
+            "extmetadata": {
+              "LicenseShortName": {"value": "CC BY 2.0", "source": "commons-desc-page", "hidden": ""},
+              "Credit": {"value": "Flickr user night_owl", "source": "commons-desc-page", "hidden": ""}
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

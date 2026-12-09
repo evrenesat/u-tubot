@@ -906,6 +906,17 @@ command_verbs = ["play", "pause", "stop", "summarize", "summarise", "explain", "
 [ledger]
 keep_days = 90
 
+# Briefing pictures (src/utubot/briefing_assets.py): fetched once, re-encoded as JPEG (metadata dropped), kept for asset_keep_days.
+[briefing]
+asset_fetch_timeout_s = 10.0
+asset_fetch_max_bytes = 10485760
+asset_max_redirects = 3
+asset_max_side = 1920          # the longest side after resizing; never upscaled
+asset_max_pixels = 40000000    # a picture larger than this is refused before decoding
+asset_keep_days = 30
+asset_min_side = 480           # a picture whose shorter side is smaller is refused
+asset_search_limit = 8         # candidates a resolver reads per slot
+
 # Voice playback boundary candidates (src/utubot/playback/candidates.py). Pure functions over the stored transcript.
 [playback]
 horizon_s = 600             # how far past the onset a skip may look (also the transcript window)

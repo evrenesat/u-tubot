@@ -375,6 +375,14 @@ CREATE TABLE IF NOT EXISTS research_pages(
 CREATE INDEX IF NOT EXISTS research_pages_created ON research_pages(created_at);
 CREATE TABLE IF NOT EXISTS research_robots(
   host TEXT PRIMARY KEY, body TEXT, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS briefing_assets(
+  id TEXT PRIMARY KEY, mime TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+  bytes INTEGER NOT NULL, origin TEXT NOT NULL, credit TEXT NOT NULL DEFAULT '',
+  license TEXT NOT NULL DEFAULT '', page_url TEXT NOT NULL DEFAULT '', data BLOB NOT NULL,
+  created_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS briefing_assets_created ON briefing_assets(created_at);
+CREATE TABLE IF NOT EXISTS briefing_resolved(
+  source_url TEXT PRIMARY KEY, asset_id TEXT NOT NULL, created_at REAL NOT NULL);
 """
 
 JOB_COLUMNS = {

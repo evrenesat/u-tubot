@@ -1,3 +1,13 @@
+## 2026-12-09 (UTB-1161: G4a picture store and G4b Commons resolver for briefings)
+
+- Cause: a briefing slot needs a real, licensed picture with its credit, kept on the server, never hot-linked. Nothing did that: the research picture route serves only URLs the research recorded, from a memory cache.
+- Now: `briefing_resolve.py` asks Commons once per slot query (licence and author from `extmetadata`, size floor, raster types only, rank order, no repeats). `briefing_assets.py` fetches a chosen picture through the guarded client, sniffs it, re-encodes it as a JPEG with the metadata dropped, resizes the longest side to `[briefing] asset_max_side`, dedupes by the sha256 of the kept bytes and keeps it for `asset_keep_days`.
+- Schema: additive `briefing_assets` (with `data` BLOB) and `briefing_resolved` (source url to asset). `[briefing]` config section with eight `asset_*` fields.
+- Not built here: the page compiler that picks a candidate and the typographic fallback (G3a), the web-image resolver (G4c), clip finder (G4d), AI illustrations (G4e), the person-slot rule (G4e). The G1 schema is on `conduktor/UTB-1117`, not on main; the picture fields follow its slot shape (`origin`, `credit`, `license`).
+- Tests: `tests/test_briefing_assets.py` (21 cases: JPEG and PNG kept, resize and no upscale, EXIF dropped, dedupe, repeat source not fetched, text and error answers refused, a BMP that Pillow can decode refused by the sniff, declared and streamed size caps, minimum side, pixel cap, broken body, private address, prune at `asset_keep_days`, refetch after prune, no Pillow); `tests/test_briefing_resolve.py` (17 cases; hand-written Commons-shaped answer in `fixtures/briefing/commons/search-harbour.json` (not a recorded API answer; to be replaced by a recording): licence, author with HTML stripped, no-licence, SVG, too small and repeat dropped; request shape; empty, error, non-JSON and private-address answers); `tests/test_config.py` (the `[briefing]` example matches the defaults).
+- Found while testing: the request asked for `formatversion=1` but the parser expected the list shape of version 2; the request now asks for version 2 and the fixture uses it.
+- Found while testing: the host is pinned to its IP for the connection, so a test that checks the request URL sees the IP; the tests check the `Host` header instead.
+
 ## 2026-12-08 (UTB-1115: G0a general questions with no TV)
 
 - Cause: research assumed a TV. The writer prompt said "what is on their TV", the cache key always took the screen position (a general question missed the cache every 30 s of playback), and `submit` took the TV's last state with no age limit (yesterday's film became the subject of "who is he").

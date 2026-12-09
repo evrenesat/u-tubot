@@ -1789,6 +1789,20 @@ class LedgerConfig(BaseModel):
     keep_days: int = Field(90, ge=1)
 
 
+class BriefingConfig(BaseModel):
+    """Briefing pictures (`[briefing]`, `src/utubot/briefing_assets.py`): each one is fetched once, re-encoded as a JPEG
+    with its longest side at most `asset_max_side`, kept for `asset_keep_days` and never served from its source."""
+
+    asset_fetch_timeout_s: float = Field(10.0, gt=0)
+    asset_fetch_max_bytes: int = Field(10 * 1024 * 1024, ge=1024)
+    asset_max_redirects: int = Field(3, ge=0)
+    asset_max_side: int = Field(1920, ge=64)
+    asset_max_pixels: int = Field(40_000_000, ge=1)
+    asset_keep_days: int = Field(30, ge=1)
+    asset_min_side: int = Field(480, ge=1)
+    asset_search_limit: int = Field(8, ge=1)
+
+
 class PlaybackConfig(BaseModel):
     """Boundary candidates for voice playback control (`[playback]`, `src/utubot/playback/`).
 
@@ -1892,6 +1906,7 @@ class Config(BaseModel):
     usage: UsageConfig = Field(default_factory=UsageConfig)
     ledger: LedgerConfig = Field(default_factory=LedgerConfig)
     playback: PlaybackConfig = Field(default_factory=PlaybackConfig)
+    briefing: BriefingConfig = Field(default_factory=BriefingConfig)
     default_policy: UserPolicy = Field(default_factory=UserPolicy)
     users: list[UserConfig] = Field(default_factory=list)
     config_path: str = ""
