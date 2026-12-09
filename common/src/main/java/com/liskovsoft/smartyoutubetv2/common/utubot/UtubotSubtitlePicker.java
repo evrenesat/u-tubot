@@ -17,8 +17,6 @@ import java.util.Map;
  * in use is marked, and the first of the internet ones is named the best match.
  */
 public final class UtubotSubtitlePicker {
-    /** The mark of an image track (PGS, VobSub, DVB): listed so it is not hidden, but the player cannot draw it */
-    static final String IMAGE_NOTE = ": image subtitles (not supported)";
     private static final Map<String, String> LANGUAGES = new HashMap<>();
 
     static {
@@ -64,16 +62,18 @@ public final class UtubotSubtitlePicker {
         public final String label;
         public final boolean selected;
         public final boolean best;
+        public final boolean image;
         @Nullable
         public final Object handle;
 
-        Entry(String kind, String id, String lang, String label, boolean selected, boolean best, @Nullable Object handle) {
+        Entry(String kind, String id, String lang, String label, boolean selected, boolean best, boolean image, @Nullable Object handle) {
             this.kind = kind;
             this.id = id;
             this.lang = lang;
             this.label = label;
             this.selected = selected;
             this.best = best;
+            this.image = image;
             this.handle = handle;
         }
     }
@@ -81,17 +81,18 @@ public final class UtubotSubtitlePicker {
     /**
      * @param viewerLanguage the viewer's subtitle language, two letters or empty
      * @param current what is in use now, null for none known (then Off is marked)
+     * @param imageNote the mark after an image track (PGS, VobSub, DVB): listed so it is not hidden, but the player cannot draw it
      */
     public static List<Entry> build(List<Embedded> embedded, List<External> external, @Nullable String viewerLanguage, @Nullable Choice current,
-                                    String offLabel, String embeddedPrefix, String internetPrefix, String bestNote) {
+                                    String offLabel, String embeddedPrefix, String internetPrefix, String bestNote, String imageNote) {
         List<Entry> entries = new ArrayList<>();
         boolean off = current == null || Choice.OFF.equals(current.kind);
-        entries.add(new Entry(Choice.OFF, "", "", offLabel, off, false, null));
+        entries.add(new Entry(Choice.OFF, "", "", offLabel, off, false, false, null));
 
         for (Embedded track : sortEmbedded(embedded, viewerLanguage)) {
             boolean selected = current != null && Choice.EMBEDDED.equals(current.kind) && track.id.equals(current.id);
-            entries.add(new Entry(Choice.EMBEDDED, track.id, track.language, embeddedPrefix + describe(track) + (track.image ? IMAGE_NOTE : ""),
-                    selected, false, track.handle));
+            entries.add(new Entry(Choice.EMBEDDED, track.id, track.language, embeddedPrefix + describe(track) + (track.image ? imageNote : ""),
+                    selected, false, track.image, track.handle));
         }
 
         for (int i = 0; i < external.size(); i++) {
@@ -99,7 +100,7 @@ public final class UtubotSubtitlePicker {
             boolean selected = current != null && Choice.EXTERNAL.equals(current.kind) && item.id.equals(current.id);
             boolean best = i == 0;
             entries.add(new Entry(Choice.EXTERNAL, item.id, item.lang, internetPrefix + languageName(item.lang) + (item.name.isEmpty() ? "" : " - " + item.name)
-                    + (best ? " (" + bestNote + ")" : ""), selected, best, item));
+                    + (best ? " (" + bestNote + ")" : ""), selected, best, false, item));
         }
 
         return entries;

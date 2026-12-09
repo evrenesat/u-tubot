@@ -276,7 +276,8 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         Choice current = stored != null ? stored : currentEmbedded();
         List<Entry> entries = UtubotSubtitlePicker.build(embedded, external, film.subtitleLanguage(), current,
                 getContext().getString(R.string.utubot_films_subtitles_off), getContext().getString(R.string.utubot_films_subtitles_file) + " ",
-                getContext().getString(R.string.utubot_films_subtitles_internet) + " ", getContext().getString(R.string.utubot_films_subtitles_best));
+                getContext().getString(R.string.utubot_films_subtitles_internet) + " ", getContext().getString(R.string.utubot_films_subtitles_best),
+                getContext().getString(R.string.utubot_films_subtitles_image_note));
         List<OptionItem> options = new ArrayList<>();
 
         for (Entry entry : entries) {
@@ -325,16 +326,30 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     /** The debug log's count of the tracks per source, so a miss is visible (no address in it), and why a track is left out of the picker */
     private void logTracks(Video video, String when) {
         List<UtubotFilmTracks.Track> tracks = readTextTracks();
-        Log.d(TAG, "Film subtitle tracks (%s): %s", when, UtubotFilmTracks.summary(tracks));
+        String summary = UtubotFilmTracks.summary(tracks);
+        String offered = getPlayer() == null ? "no player" : describeEmbedded(embeddedTracks());
+        Log.d(TAG, "Film subtitle tracks (%s): %s", when, summary);
+        Log.d(TAG, "Film embedded subtitles (%s): %s", when, offered);
 
         if (UtubotPlayerLog.isEnabled()) {
-            UtubotPlayerLog.event("subtitle.tracks", when + " " + UtubotFilmTracks.summary(tracks));
+            UtubotPlayerLog.event("subtitle.tracks", when + " " + summary);
+            UtubotPlayerLog.event("subtitle.embedded", when + " " + offered);
             List<String> skipped = skippedFormats();
 
             for (String line : skipped) {
                 UtubotPlayerLog.event("subtitle.skipped", when + " " + line);
             }
         }
+    }
+
+    private static String describeEmbedded(List<Embedded> tracks) {
+        List<String> parts = new ArrayList<>();
+
+        for (Embedded track : tracks) {
+            parts.add(track.id + " lang=" + track.language + (track.image ? " image" : " text"));
+        }
+
+        return tracks.size() + " " + (parts.isEmpty() ? "none" : String.join(", ", parts));
     }
 
     /** One line per subtitle format of the player that the picker leaves out, with the reason (the file's own tracks only) */
@@ -437,7 +452,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     }
 
     private void choose(Video video, Entry entry, @Nullable Choice current) {
-        if (entry.label.endsWith(UtubotSubtitlePicker.IMAGE_NOTE)) {
+        if (entry.image) {
             UtubotPlayerLog.event("subtitle.image.refused", entry.lang);
             MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_subtitles_image_unsupported);
             return;

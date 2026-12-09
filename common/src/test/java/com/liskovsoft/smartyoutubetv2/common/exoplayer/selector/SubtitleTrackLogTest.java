@@ -85,4 +85,11 @@ public class SubtitleTrackLogTest {
         assertFalse(SubtitleTrackLog.isTextTrack(video()));
         assertFalse(SubtitleTrackLog.supported(video()));
     }
+
+    @Test
+    public void aTrackWithoutAMimeTypeIsNamedNone() {
+        String line = SubtitleTrackLog.describeTypes(groups(Format.createTextSampleFormat("9", null, 0, "eng")));
+
+        assertFalse(line.contains("null"));
+    }
 }

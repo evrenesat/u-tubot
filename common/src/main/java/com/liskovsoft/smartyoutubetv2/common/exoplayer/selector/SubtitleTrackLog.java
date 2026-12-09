@@ -35,7 +35,7 @@ public final class SubtitleTrackLog {
 
     /** Every text track of the stream goes to the player log, one event each; a stream without any is one event naming its types */
     public static void logTracks(@Nullable TrackGroupArray groups, @Nullable TrackSelectionArray selections) {
-        if (!UtubotPlayerLog.isEnabled() || groups == null) {
+        if (groups == null) {
             return;
         }
 
@@ -54,13 +54,19 @@ public final class SubtitleTrackLog {
         if (lines.isEmpty()) {
             String types = "no text tracks: " + describeTypes(groups);
             Log.d(LOG_TAG, types);
-            UtubotPlayerLog.event(LOG_EVENT_NONE, types);
+            event(LOG_EVENT_NONE, types);
             return;
         }
 
         for (String line : lines) {
             Log.d(LOG_TAG, line);
-            UtubotPlayerLog.event(LOG_EVENT, line);
+            event(LOG_EVENT, line);
+        }
+    }
+
+    private static void event(String name, String detail) {
+        if (UtubotPlayerLog.isEnabled()) {
+            UtubotPlayerLog.event(name, detail);
         }
     }
 
@@ -94,7 +100,7 @@ public final class SubtitleTrackLog {
 
             for (int t = 0; t < group.length; t++) {
                 Format format = group.getFormat(t);
-                parts.add(typeOf(format.sampleMimeType) + ":" + format.sampleMimeType);
+                parts.add(typeOf(format.sampleMimeType) + ":" + (format.sampleMimeType != null ? format.sampleMimeType : "none"));
             }
         }
 
