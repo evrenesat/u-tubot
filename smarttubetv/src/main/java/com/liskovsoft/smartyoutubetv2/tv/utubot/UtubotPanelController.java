@@ -33,6 +33,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Prompt;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotOpenRequests;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPanelModel;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScheduler;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenReporter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
@@ -41,7 +42,10 @@ import com.liskovsoft.smartyoutubetv2.tv.R;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The u-tubot overlays of an activity (browse, search, channel). Hooked into LeanbackActivity: resume attaches it, pause hides
@@ -609,11 +613,73 @@ public class UtubotPanelController implements UtubotUiHost.Host {
     }
 
     /**
-     * Tells the screen share the focused card and the cards on screen (see UtubotScreenShare)
+     * Tells the screen share the focused card, the cards on screen and the browse context: the section, the rows and their cards
+     * (see UtubotScreenShare)
      */
     private void reportScreen(@Nullable View newFocus) {
-        Video focused = newFocus != null ? findVideo(newFocus) : null;
-        UtubotScreenShare.setFocus(focused != null && focused.videoId != null ? focused : null, visibleVideos());
+        Video focused = newFocus != null ? findScreenVideo(newFocus) : null;
+        List<Video> visible = visibleVideos();
+        UtubotScreenShare.setFocus(focused != null && focused.videoId != null ? focused : null, visible);
+        UtubotScreenShare.setSection(sectionOf(visible));
+        UtubotScreenShare.setRows(rowsOf(visible, focused));
+    }
+
+    /** The sidebar section of the cards on screen: the first card's group section (null when no card is on screen) */
+    @Nullable
+    private static UtubotScreenState.Section sectionOf(List<Video> visible) {
+        for (Video video : visible) {
+            VideoGroup group = video.getGroup();
+
+            if (group != null && group.getSection() != null) {
+                return new UtubotScreenState.Section(group.getSection().getId(), group.getSection().getTitle());
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The rows on screen in their order: the cards grouped by their row (the group they came in), a row's title, its cards and the row
+     * of the focus. A card with no group is a row of its own under no title.
+     */
+    static List<UtubotScreenState.Row> rowsOf(List<Video> visible, @Nullable Video focused) {
+        Map<Object, List<Video>> byRow = new LinkedHashMap<>();
+        Map<Object, String> titles = new HashMap<>();
+
+        for (Video video : visible) {
+            VideoGroup group = video.getGroup();
+            Object key = group != null ? group : video;
+
+            if (!byRow.containsKey(key)) {
+                byRow.put(key, new ArrayList<>());
+                titles.put(key, group != null ? group.getTitle() : null);
+            }
+
+            byRow.get(key).add(video);
+        }
+
+        List<UtubotScreenState.Row> rows = new ArrayList<>();
+
+        for (Map.Entry<Object, List<Video>> entry : byRow.entrySet()) {
+            List<UtubotScreenState.Card> cards = new ArrayList<>();
+            boolean holdsFocus = false;
+
+            for (Video video : entry.getValue()) {
+                UtubotScreenState.Card card = UtubotScreenReporter.cardOf(video);
+
+                if (card != null) {
+                    cards.add(card);
+                }
+
+                holdsFocus |= focused != null && focused == video;
+            }
+
+            if (!cards.isEmpty()) {
+                rows.add(new UtubotScreenState.Row(titles.get(entry.getKey()), cards, holdsFocus));
+            }
+        }
+
+        return rows;
     }
 
     private List<Video> visibleVideos() {
@@ -624,18 +690,18 @@ public class UtubotPanelController implements UtubotUiHost.Host {
     }
 
     private static void collectVisible(View view, List<Video> videos) {
-        if (videos.size() >= UtubotScreenState.VISIBLE_MAX || !view.isShown()) {
+        if (videos.size() >= UtubotScreenState.SCAN_MAX || !view.isShown()) {
             return;
         }
 
-        if (view.getTag(R.id.utubot_card_video) instanceof Video) {
-            videos.add((Video) view.getTag(R.id.utubot_card_video));
+        if (view.getTag(R.id.utubot_screen_video) instanceof Video) {
+            videos.add((Video) view.getTag(R.id.utubot_screen_video));
         }
 
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
 
-            for (int i = 0; i < group.getChildCount() && videos.size() < UtubotScreenState.VISIBLE_MAX; i++) {
+            for (int i = 0; i < group.getChildCount() && videos.size() < UtubotScreenState.SCAN_MAX; i++) {
                 collectVisible(group.getChildAt(i), videos);
             }
         }
@@ -703,6 +769,25 @@ public class UtubotPanelController implements UtubotUiHost.Host {
         while (current != null) {
             if (current.getTag(R.id.utubot_card_video) instanceof Video) {
                 return current;
+            }
+
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+
+        return null;
+    }
+
+    /**
+     * The card of the view the screen share reports: a YouTube video or a film or series poster (see VideoCardPresenter)
+     */
+    @Nullable
+    static Video findScreenVideo(View view) {
+        View current = view;
+
+        while (current != null) {
+            if (current.getTag(R.id.utubot_screen_video) instanceof Video) {
+                return (Video) current.getTag(R.id.utubot_screen_video);
             }
 
             ViewParent parent = current.getParent();

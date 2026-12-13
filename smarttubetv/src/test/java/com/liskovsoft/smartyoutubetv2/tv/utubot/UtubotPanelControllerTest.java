@@ -100,6 +100,7 @@ public class UtubotPanelControllerTest {
 
         if (video != null) {
             view.setTag(R.id.utubot_card_video, video);
+            view.setTag(R.id.utubot_screen_video, video);
         }
 
         return view;
@@ -190,6 +191,47 @@ public class UtubotPanelControllerTest {
         }
         assertTrue(ids.contains("aaaaaaaaaaa"));
         assertTrue(ids.contains("bbbbbbbbbbb"));
+    }
+
+    @Test
+    public void theRowsOnScreenKeepTheirCardsTitlesAndTheFocusedRow() {
+        VideoGroup films = new VideoGroup();
+        films.setTitle("Popular - Movies");
+        VideoGroup clips = new VideoGroup();
+        clips.setTitle("Popular - Series");
+        Video poster = com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse.card("movie", "tt0111161", "Shawshank", "", "Film", 0f);
+        poster.setGroup(films);
+        Video clip = video("aaaaaaaaaaa", "Clip");
+        clip.setGroup(clips);
+        Video other = video("bbbbbbbbbbb", "Other");
+        other.setGroup(clips);
+        List<Video> visible = new ArrayList<>();
+        visible.add(poster);
+        visible.add(clip);
+        visible.add(other);
+
+        List<UtubotScreenState.Row> rows = UtubotPanelController.rowsOf(visible, other);
+
+        assertEquals(2, rows.size());
+        assertEquals("Popular - Movies", rows.get(0).title);
+        assertEquals("movie", rows.get(0).cards.get(0).kind);
+        assertEquals("tt0111161", rows.get(0).cards.get(0).videoId);
+        assertFalse(rows.get(0).focused);
+        assertEquals("Popular - Series", rows.get(1).title);
+        assertEquals(2, rows.get(1).cards.size());
+        assertTrue(rows.get(1).focused);
+    }
+
+    @Test
+    public void aCardWithNoRowIsARowOfItsOwn() {
+        List<Video> visible = new ArrayList<>();
+        visible.add(video("aaaaaaaaaaa", "Loose"));
+
+        List<UtubotScreenState.Row> rows = UtubotPanelController.rowsOf(visible, null);
+
+        assertEquals(1, rows.size());
+        assertTrue(rows.get(0).title.isEmpty());
+        assertFalse(rows.get(0).focused);
     }
 
     @Test

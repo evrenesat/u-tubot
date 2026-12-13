@@ -239,6 +239,8 @@ public class VideoCardPresenter extends LongClickPresenter {
         updateCardBackgroundColor(cardView, cardView.isSelected());
         // read by the Summary panel (see UtubotPanelController); a film poster has no Summary: it is for YouTube videos
         cardView.setTag(R.id.utubot_card_video, video.filmCard == null ? video : null);
+        // the screen share reads every card, a film or series poster too (see UtubotPanelController.collectVisible)
+        cardView.setTag(R.id.utubot_screen_video, video);
 
         // A touch device has no Info or Menu key: the u·tubot symbol on the card opens the Summary view (a long press opens the menu),
         // the same code path as the key
