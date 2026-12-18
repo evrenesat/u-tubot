@@ -1,3 +1,11 @@
+## 2026-12-18 (UTB-1228: Real-Debrid traffic leaves through one configurable proxy)
+
+- Cause: Real-Debrid warned the owner's account for "Sharing" (two home IPs). The next warning is a lifetime ban.
+- Now: `UtubotRdProxy` (one helper) builds the `java.net.Proxy` and the proxy login from three synced secrets (`films_rd_proxy_url`, `_user`, `_password`, schema keys `secrets.*`, no code constant) and decides what is Real-Debrid (hosts ending `real-debrid.com`, `rdeb.io`, `debrid.it`). All three OkHttp clients of `UtubotRealDebridClient` use it; `ExoMediaSourceFactory.fromProgressiveUrl` gives a Real-Debrid or add-on stream its own proxied OkHttp client. Fail closed: an unreachable or unreadable proxy ends in "Real-Debrid proxy unreachable" on the stream list, at the start of the film, and in the diagnostics report (`device.rd_proxy`, event `rd.proxy.unreachable`); no direct fallback.
+- Backend: `guarded_get(proxy_url=)` sends a hop to a Real-Debrid host through the proxy named by `[cuts.watched] film_rd_proxy_env` (a secret from the environment); `httpx[socks]` added for socks5.
+- `UtubotStremioClient` keeps `Proxy.NO_PROXY`: it talks to the u-tubot backend only and never carries the Real-Debrid key (the backend does the Stremio login), so it is not Real-Debrid traffic.
+- Choice: the on/off switch is the address itself (empty = off), so a stored-but-off setting can never silently mean direct. Extension parity: not needed, the extension has no Real-Debrid.
+- Tests: `UtubotRdProxyTest` (13) and `tests/test_rd_proxy.py` (23).
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
 - Cause: the answer's language was only asked for in the writer's prompt ("in the language of the question"). An English question on a Turkish video with an English screen got a half-Turkish answer, and the spoken answer used the one English voice, so Turkish was read as gibberish.

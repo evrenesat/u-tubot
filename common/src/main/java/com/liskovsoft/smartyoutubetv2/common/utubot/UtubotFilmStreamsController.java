@@ -59,7 +59,8 @@ public class UtubotFilmStreamsController extends BasePlayerController {
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(streams -> showStreams(video, streams), error -> {
                     Log.e(TAG, "Streams failed: %s", error.getMessage()); // the message never holds the address
-                    MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_failed);
+                    MessageHelpers.showLongMessage(getContext(), UtubotRdProxy.isUnreachable(error) ? R.string.utubot_rd_proxy_unreachable
+                            : R.string.utubot_films_failed);
                 });
     }
 

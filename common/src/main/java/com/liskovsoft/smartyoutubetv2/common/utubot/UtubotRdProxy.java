@@ -1,0 +1,303 @@
+package com.liskovsoft.smartyoutubetv2.common.utubot;
+
+import androidx.annotation.Nullable;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.PasswordAuthentication;
+import java.net.Proxy;
+import java.net.Socket;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.Locale;
+
+import okhttp3.Credentials;
+import okhttp3.OkHttpClient;
+
+/**
+ * The one place that decides how Real-Debrid traffic leaves the TV. Real-Debrid bans an account that is used from several IP addresses, so
+ * with a proxy set (the owner's home connection) every Real-Debrid request goes through it and nothing else does.
+ *
+ * <p>Fail closed: a proxy that is set but unreachable, or an address that cannot be read, never turns into a direct connection. The
+ * request fails with {@link UnreachableException} ("Real-Debrid proxy unreachable"). An explicit {@link Proxy} on an OkHttp client
+ * also replaces the system proxy selector, so OkHttp has no direct route to fall back to.
+ *
+ * <p>The proxy address and its credentials are secrets (kept like the Real-Debrid token): never logged, never in a message.
+ */
+public final class UtubotRdProxy {
+    public static final String UNREACHABLE = "Real-Debrid proxy unreachable";
+    /** A host that ends with one of these (on a label boundary) belongs to Real-Debrid */
+    static final String[] RD_HOST_SUFFIXES = {"real-debrid.com", "rdeb.io", "debrid.it"};
+    private static final String SCHEME_HTTP = "http";
+    private static final String[] SOCKS_SCHEMES = {"socks5", "socks5h", "socks"};
+    private static final int MAX_PORT = 65_535;
+    private static final int PROBE_TIMEOUT_MS = 3_000;
+    /** A name that never resolves (RFC 6761): the stand-in proxy of an address that cannot be read, so nothing connects */
+    private static final String DEAD_HOST = "rd-proxy.invalid";
+    private static final int DEAD_PORT = 9;
+
+    private static volatile Config sCurrent = Config.NONE;
+
+    private UtubotRdProxy() {
+    }
+
+    /** The proxy the settings hold now; {@link UtubotSettings} keeps it current */
+    public static Config current() {
+        return sCurrent;
+    }
+
+    static void setCurrent(Config config) {
+        sCurrent = config == null ? Config.NONE : config;
+    }
+
+    /** What the diagnostics report says of the proxy: "off", "reachable" or "unreachable" (a TCP connect to the proxy, so not on the main thread) */
+    public static String status() {
+        Config config = current();
+
+        return !config.isSet() ? "off" : config.reachable() ? "reachable" : "unreachable";
+    }
+
+    /** Whether a host is a Real-Debrid host: real-debrid.com, rdeb.io, debrid.it or any subdomain of them */
+    public static boolean isRealDebridHost(@Nullable String host) {
+        if (host == null || host.isEmpty()) {
+            return false;
+        }
+
+        String lower = host.toLowerCase(Locale.US);
+
+        if (lower.endsWith(".")) {
+            lower = lower.substring(0, lower.length() - 1);
+        }
+
+        for (String suffix : RD_HOST_SUFFIXES) {
+            if (lower.equals(suffix) || lower.endsWith("." + suffix)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** The host of an address, or null when it has none */
+    @Nullable
+    static String hostOf(@Nullable String url) {
+        if (url == null) {
+            return null;
+        }
+
+        try {
+            return new URI(url.trim()).getHost();
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
+    /** The Real-Debrid request failed because of the proxy, not because of Real-Debrid; the message is fixed and holds no address */
+    public static final class UnreachableException extends IOException {
+        public UnreachableException() {
+            super(UNREACHABLE);
+        }
+    }
+
+    /** True for the error of this proxy (also when it is wrapped) */
+    public static boolean isUnreachable(@Nullable Throwable error) {
+        for (Throwable e = error; e != null; e = e.getCause() == e ? null : e.getCause()) {
+            if (e instanceof UnreachableException) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** The proxy settings: not set (the default), a usable proxy, or set but unreadable (every Real-Debrid request then fails) */
+    public static final class Config {
+        public static final Config NONE = new Config(false, null, "", "");
+
+        private final boolean mSet;
+        @Nullable
+        private final Proxy mProxy;
+        private final String mUser;
+        private final String mPassword;
+
+        private Config(boolean set, @Nullable Proxy proxy, String user, String password) {
+            mSet = set;
+            mProxy = proxy;
+            mUser = user;
+            mPassword = password;
+        }
+
+        /**
+         * @param url {@code http://host:port} or {@code socks5://host:port}; empty means no proxy. {@code user:password@} in the address is
+         * taken when the separate user is empty.
+         */
+        public static Config of(@Nullable String url, @Nullable String user, @Nullable String password) {
+            String text = url == null ? "" : url.trim();
+
+            if (text.isEmpty()) {
+                return NONE;
+            }
+
+            String name = user == null ? "" : user.trim();
+            String secret = password == null ? "" : password;
+
+            try {
+                URI uri = new URI(text);
+                String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.US);
+                String host = uri.getHost();
+                int port = uri.getPort();
+                String path = uri.getPath() == null ? "" : uri.getPath();
+                boolean socks = isSocksScheme(scheme);
+
+                if (host == null || port < 1 || port > MAX_PORT || !(socks || SCHEME_HTTP.equals(scheme)) || !(path.isEmpty() || path.equals("/"))) {
+                    return unreadable();
+                }
+
+                String info = uri.getUserInfo();
+
+                if (name.isEmpty() && info != null && !info.isEmpty()) {
+                    int colon = info.indexOf(':');
+                    name = colon < 0 ? info : info.substring(0, colon);
+                    secret = colon < 0 ? "" : info.substring(colon + 1);
+                }
+
+                Proxy proxy = new Proxy(socks ? Proxy.Type.SOCKS : Proxy.Type.HTTP, InetSocketAddress.createUnresolved(host, port));
+
+                return new Config(true, proxy, name, secret);
+            } catch (URISyntaxException e) {
+                return unreadable();
+            }
+        }
+
+        private static Config unreadable() {
+            return new Config(true, null, "", "");
+        }
+
+        private static boolean isSocksScheme(String scheme) {
+            for (String socks : SOCKS_SCHEMES) {
+                if (socks.equals(scheme)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /** Whether a proxy is set (Real-Debrid traffic is then never direct) */
+        public boolean isSet() {
+            return mSet;
+        }
+
+        /** The proxy of this config; a stand-in that never connects when the address cannot be read; null when none is set */
+        @Nullable
+        public Proxy proxy() {
+            if (!mSet) {
+                return null;
+            }
+
+            return mProxy != null ? mProxy : new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(DEAD_HOST, DEAD_PORT));
+        }
+
+        /**
+         * Puts every request of the client through the proxy, with its credentials. A config that is not set leaves the client as it is.
+         */
+        public OkHttpClient.Builder apply(OkHttpClient.Builder builder) {
+            Proxy proxy = proxy();
+
+            if (proxy == null) {
+                return builder;
+            }
+
+            builder.proxy(proxy);
+
+            if (mProxy != null && !mUser.isEmpty()) {
+                if (proxy.type() == Proxy.Type.SOCKS) {
+                    SocksCredentials.install(mProxy.address(), mUser, mPassword);
+                } else {
+                    builder.proxyAuthenticator((route, response) -> response.request().header("Proxy-Authorization") != null ? null
+                            : response.request().newBuilder().header("Proxy-Authorization", Credentials.basic(mUser, mPassword)).build());
+                }
+            }
+
+            return builder;
+        }
+
+        /**
+         * Whether a stream address goes through the proxy: a Real-Debrid host, or the stream add-on's own host (its links redirect to
+         * Real-Debrid, and the redirect stays on the same client). False when no proxy is set.
+         */
+        public boolean routes(@Nullable String url, @Nullable String addonUrl) {
+            if (!mSet) {
+                return false;
+            }
+
+            String host = hostOf(url);
+
+            if (host == null) {
+                return false;
+            }
+
+            String addonHost = hostOf(addonUrl);
+
+            return isRealDebridHost(host) || addonHost != null && addonHost.equalsIgnoreCase(host);
+        }
+
+        /** Whether the proxy accepts a TCP connection now; only the proxy is contacted. False when the address cannot be read. */
+        public boolean reachable() {
+            if (!mSet) {
+                return true;
+            }
+
+            if (mProxy == null) {
+                return false;
+            }
+
+            InetSocketAddress address = (InetSocketAddress) mProxy.address();
+
+            try (Socket socket = new Socket()) {
+                socket.connect(new InetSocketAddress(address.getHostString(), address.getPort()), PROBE_TIMEOUT_MS);
+
+                return true;
+            } catch (IOException | RuntimeException e) {
+                return false;
+            }
+        }
+
+        /**
+         * The error a request that went through this proxy should end with: {@link UnreachableException} when the proxy cannot be
+         * reached, the original error otherwise (the proxy works, so the failure is Real-Debrid's or the add-on's).
+         */
+        public IOException classify(IOException error) {
+            if (!mSet || error instanceof UnreachableException) {
+                return error;
+            }
+
+            return reachable() ? error : new UnreachableException();
+        }
+    }
+
+    /** SOCKS5 asks the platform's {@link java.net.Authenticator} for the proxy login; this one answers for the proxy only */
+    private static final class SocksCredentials extends java.net.Authenticator {
+        private final String mHost;
+        private final int mPort;
+        private final PasswordAuthentication mLogin;
+
+        private SocksCredentials(String host, int port, String user, String password) {
+            mHost = host;
+            mPort = port;
+            mLogin = new PasswordAuthentication(user, password.toCharArray());
+        }
+
+        static void install(java.net.SocketAddress proxy, String user, String password) {
+            InetSocketAddress address = (InetSocketAddress) proxy;
+            setDefault(new SocksCredentials(address.getHostString(), address.getPort(), user, password));
+        }
+
+        @Override
+        protected PasswordAuthentication getPasswordAuthentication() {
+            boolean ours = getRequestingPort() == mPort && mHost.equalsIgnoreCase(getRequestingHost());
+
+            return getRequestorType() == RequestorType.PROXY && ours ? mLogin : null;
+        }
+    }
+}

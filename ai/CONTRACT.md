@@ -1523,6 +1523,17 @@ are additive and need a signed-in caller.
   `provider.api_key`, never delivered to a TV); at the first start with a master key every clear-text key moves in, the old column is
   blanked after the new row decrypts back to the same value, and the database file is rewritten (`VACUUM`) so no clear copy stays;
   `key_sha256` is unchanged. Without a master key the provider key stays in its column as before.
+- **Real-Debrid proxy** (UTB-1228; the secrets `films_rd_proxy_url`, `films_rd_proxy_user`, `films_rd_proxy_password`, same routes and
+  delivery as the token). Real-Debrid bans an account used from more than one IP address, so with an address set every Real-Debrid request
+  leaves through the owner's home proxy and never direct. The address is `http://host:port`, `socks5://host:port` or `socks5h://host:port`
+  (`400` otherwise); the page shows only its host, and nothing of the user and password. Empty (not set) means no proxy. On the TV:
+  every request of `UtubotRealDebridClient` (it carries the key), and the player's reading of a film stream whose host ends with
+  `real-debrid.com`, `rdeb.io` or `debrid.it` or is the add-on's host (its links redirect to Real-Debrid). A proxy that is set but does not
+  answer, or whose address cannot be read, fails the request with "Real-Debrid proxy unreachable" (stream list, player start, and
+  `device.rd_proxy: "unreachable"` plus the event `rd.proxy.unreachable` in the diagnostics report); it never falls back to a direct call.
+  On the server: `[cuts.watched] film_rd_proxy_env` names the environment variable (default `UTUBOT_RD_PROXY_URL`) that holds the proxy
+  address, with `user:password@` when it needs a login; with it set, every hop of a film download or frame read to a Real-Debrid host goes
+  through it, and an unreachable proxy fails the job ("Real-Debrid proxy unreachable"). The u-tubot backend address and YouTube never use it.
 - The owner's Stremio auth key (`films_stremio_auth`, set by `POST /v1/films/stremio/login` from the Stremio login) uses the same store but
   is server-side only: it is not in the schema, is never delivered to a TV and never returned by the secret routes. The import runs on the
   server, so the key never leaves it; see [Stremio library import](#stremio-library-import-addendum-2026-11-28-issue-308).

@@ -14,6 +14,10 @@ public final class UtubotFilmLog {
 
     public static void failed(String step, String path, Throwable error) {
         Log.w(TAG, step + " failed" + (path == null ? "" : " " + path) + ": " + error.getClass().getSimpleName() + " " + describe(error));
+
+        if (UtubotRdProxy.isUnreachable(error)) {
+            UtubotPlayerLog.event("rd.proxy.unreachable", step); // the diagnostics report shows it
+        }
     }
 
     public static void skipped(String step, String reason) {
@@ -24,7 +28,8 @@ public final class UtubotFilmLog {
     static String describe(Throwable error) {
         String message = error.getMessage();
 
-        return error instanceof java.io.IOException && message != null && (message.startsWith("The backend") || message.startsWith("The catalogue"))
+        return error instanceof java.io.IOException && message != null && (message.startsWith("The backend") || message.startsWith("The catalogue")
+                || message.equals(UtubotRdProxy.UNREACHABLE))
                 ? message : "";
     }
 }

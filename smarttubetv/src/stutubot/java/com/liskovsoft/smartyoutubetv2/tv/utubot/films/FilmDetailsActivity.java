@@ -519,7 +519,8 @@ public class FilmDetailsActivity extends Activity {
                     mStreamList.removeAllViews();
                     setStreamStatus("");
                     mPlay.setText("No streams");
-                    View error = FilmsUi.errorBlock(this, "Cannot load streams. Check the connection and try again.", v -> loadStreams());
+                    View error = FilmsUi.errorBlock(this, com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy.isUnreachable(e)
+                            ? getString(R.string.utubot_rd_proxy_unreachable) : "Cannot load streams. Check the connection and try again.", v -> loadStreams());
                     mStreamList.addView(error);
                     FilmsUi.retryButton(error).requestFocus();
                 });

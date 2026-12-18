@@ -1,3 +1,9 @@
+## 2026-12-18 (UTB-1228: Real-Debrid proxy)
+
+- `urlguard.guarded_get(proxy_url=)`: a hop to a Real-Debrid host (`real-debrid.com`, `rdeb.io`, `debrid.it`, subdomains) goes through the proxy, the host is still validated, other hops are pinned and direct as before. A proxy that does not answer raises `RdProxyUnreachable`, never a direct call. `[cuts.watched] film_rd_proxy_env` names the environment variable with the address (default `UTUBOT_RD_PROXY_URL`); `film.py` and the two `screens.py` film reads pass it.
+- Secrets `films_rd_proxy_url` (http, socks5, socks5h with a port; hint is the host), `films_rd_proxy_user`, `films_rd_proxy_password` (no hint) in the schema and `secretstore`.
+- `httpx[socks]` (socksio) in `pyproject.toml` and `uv.lock`.
+- Tests: `tests/test_rd_proxy.py`.
 ## 2026-12-08 (UTB-1115: G0a general questions with no TV)
 
 - Cause: research assumed a TV. The writer prompt said "what is on their TV", the cache key always took the screen position (a general question missed the cache every 30 s of playback), and `submit` took the TV's last state with no age limit (yesterday's film became the subject of "who is he").

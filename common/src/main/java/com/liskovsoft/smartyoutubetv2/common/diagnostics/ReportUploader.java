@@ -14,6 +14,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.prefs.DebuggingData;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
 import org.json.JSONArray;
@@ -174,7 +175,8 @@ public final class ReportUploader {
     }
 
     private static String[] secretsOf(UtubotSettings settings) {
-        return new String[]{settings.getToken(), settings.getFilmsRealDebridToken(), settings.getFilmsAddonUrl()};
+        return new String[]{settings.getToken(), settings.getFilmsRealDebridToken(), settings.getFilmsAddonUrl(), settings.getFilmsRdProxyUrl(),
+                settings.getFilmsRdProxyUser(), settings.getFilmsRdProxyPassword()};
     }
 
     private static List<String> readLines(List<File> files) {
@@ -209,6 +211,7 @@ public final class ReportUploader {
             app.put("flavor", BuildConfig.FLAVOR);
             device.put("model", Build.MANUFACTURER + " " + Build.MODEL);
             device.put("sdk", Build.VERSION.SDK_INT);
+            device.put("rd_proxy", UtubotRdProxy.status());
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }

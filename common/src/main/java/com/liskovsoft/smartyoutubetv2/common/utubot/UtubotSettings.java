@@ -63,6 +63,9 @@ public class UtubotSettings {
     private static final String KEY_FILMS_CLOCK = "films_clock";
     private static final String KEY_FILMS_ADDON = "films_addon_url";
     private static final String KEY_FILMS_RD_TOKEN = "films_rd_token";
+    private static final String KEY_FILMS_RD_PROXY_URL = "films_rd_proxy_url";
+    private static final String KEY_FILMS_RD_PROXY_USER = "films_rd_proxy_user";
+    private static final String KEY_FILMS_RD_PROXY_PASSWORD = "films_rd_proxy_password";
     private static final String KEY_FILMS_FEW_STREAMS = "films_few_streams";
     private static final String KEY_FILMS_PROGRESS_CONFLICT = "films_progress_conflict";
     private static final String KEY_FILMS_PREFERRED_GB = "films_preferred_gb";
@@ -94,6 +97,7 @@ public class UtubotSettings {
 
     private UtubotSettings(Context context) {
         mPrefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        refreshRdProxy();
     }
 
     public static synchronized UtubotSettings instance(Context context) {
@@ -882,6 +886,42 @@ public class UtubotSettings {
         mPrefs.edit().putString(KEY_FILMS_RD_TOKEN, value == null ? "" : value.trim()).apply();
     }
 
+    /**
+     * The Real-Debrid proxy address ({@code http://host:port} or {@code socks5://host:port}): the owner's home connection, so Real-Debrid
+     * sees one IP address. Empty means no proxy. Kept like the Real-Debrid token: never logged or shown.
+     */
+    public String getFilmsRdProxyUrl() {
+        return mPrefs.getString(KEY_FILMS_RD_PROXY_URL, "");
+    }
+
+    public void setFilmsRdProxyUrl(String value) {
+        mPrefs.edit().putString(KEY_FILMS_RD_PROXY_URL, value == null ? "" : value.trim()).apply();
+        refreshRdProxy();
+    }
+
+    public String getFilmsRdProxyUser() {
+        return mPrefs.getString(KEY_FILMS_RD_PROXY_USER, "");
+    }
+
+    public void setFilmsRdProxyUser(String value) {
+        mPrefs.edit().putString(KEY_FILMS_RD_PROXY_USER, value == null ? "" : value.trim()).apply();
+        refreshRdProxy();
+    }
+
+    public String getFilmsRdProxyPassword() {
+        return mPrefs.getString(KEY_FILMS_RD_PROXY_PASSWORD, "");
+    }
+
+    public void setFilmsRdProxyPassword(String value) {
+        mPrefs.edit().putString(KEY_FILMS_RD_PROXY_PASSWORD, value == null ? "" : value).apply();
+        refreshRdProxy();
+    }
+
+    /** Hands the proxy settings to {@link UtubotRdProxy}, which every Real-Debrid request asks */
+    private void refreshRdProxy() {
+        UtubotRdProxy.setCurrent(UtubotRdProxy.Config.of(getFilmsRdProxyUrl(), getFilmsRdProxyUser(), getFilmsRdProxyPassword()));
+    }
+
     /** The secrets the server may give this TV, by their name on the server (see {@link UtubotSettingsSync#SECRET_NAMES}) */
     public String getSecretValue(String name) {
         switch (name) {
@@ -889,6 +929,12 @@ public class UtubotSettings {
                 return getFilmsRealDebridToken();
             case "films_addon_url":
                 return getFilmsAddonUrl();
+            case "films_rd_proxy_url":
+                return getFilmsRdProxyUrl();
+            case "films_rd_proxy_user":
+                return getFilmsRdProxyUser();
+            case "films_rd_proxy_password":
+                return getFilmsRdProxyPassword();
             default:
                 return "";
         }
@@ -902,6 +948,15 @@ public class UtubotSettings {
                 break;
             case "films_addon_url":
                 setFilmsAddonUrl(value);
+                break;
+            case "films_rd_proxy_url":
+                setFilmsRdProxyUrl(value);
+                break;
+            case "films_rd_proxy_user":
+                setFilmsRdProxyUser(value);
+                break;
+            case "films_rd_proxy_password":
+                setFilmsRdProxyPassword(value);
                 break;
             default:
                 break;

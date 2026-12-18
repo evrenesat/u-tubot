@@ -36,7 +36,13 @@ from .db import Database
 from .llm import BACKGROUND, INTERACTIVE
 from .prompts import TASK_SUMMARY
 from .secretstore import SecretsUnavailable
-from .urlguard import UrlRejected, guarded_get, system_resolver
+from .urlguard import (
+    RD_PROXY_UNREACHABLE,
+    RdProxyUnreachable,
+    UrlRejected,
+    guarded_get,
+    system_resolver,
+)
 from .userproviders import UserProvider, bind_call, unbind_call
 from .videoref import VIDEO_ID_RE
 from .watch import ffmpeg
@@ -762,6 +768,7 @@ class FilmSeekProxy:
                 timeout_s=watched.film_timeout_s,
                 resolver=self.resolver,
                 headers=headers,
+                proxy_url=watched.rd_proxy_url(),
             ) as resp:
                 kind = resp.headers.get("content-type", "").lower()
                 if resp.status_code != HTTP_PARTIAL or any(
@@ -807,6 +814,7 @@ class FilmSeekProxy:
                 timeout_s=watched.film_timeout_s,
                 resolver=self.resolver,
                 headers=request_headers,
+                proxy_url=watched.rd_proxy_url(),
             ) as resp:
                 kind = resp.headers.get("content-type", "").lower()
                 expected = HTTP_PARTIAL if range_header else HTTP_OK
@@ -841,6 +849,9 @@ class FilmSeekProxy:
             await self._respond(writer, 404, b"")
         except UrlRejected:
             self._refuse(ORIGIN_REFUSED_HOST)
+            await self._respond(writer, 404, b"")
+        except RdProxyUnreachable:
+            self._refuse(RD_PROXY_UNREACHABLE)
             await self._respond(writer, 404, b"")
         except (httpx.HTTPError, httpx.InvalidURL, OSError):
             self._refuse(ORIGIN_REFUSED_HOST)

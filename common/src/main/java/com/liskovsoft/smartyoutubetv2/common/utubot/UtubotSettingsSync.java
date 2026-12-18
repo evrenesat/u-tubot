@@ -42,7 +42,8 @@ public final class UtubotSettingsSync {
     private static final String STATE_SECRET_ACCEPTED = "secret_accepted";
     private static final String STATE_SECRET_OFFERS = "secret_offers";
     /** The secrets that follow the server (their names on the server), in step with {@code ai/settings/schema.json} */
-    public static final String[] SECRET_NAMES = {"films_rd_token", "films_addon_url"};
+    public static final String[] SECRET_NAMES = {"films_rd_token", "films_addon_url", "films_rd_proxy_url", "films_rd_proxy_user",
+            "films_rd_proxy_password"};
     private static final String OUT_VALUE = "v";
     private static final String OUT_BASE = "base";
 

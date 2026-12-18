@@ -1,0 +1,212 @@
+"""Real-Debrid traffic leaves through the owner's proxy and only that: no direct connection, ever.
+
+A loopback HTTP proxy stands in for the home proxy and a mock transport for the direct route. No real network.
+"""
+
+from __future__ import annotations
+
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import httpx
+import pytest
+
+from utubot import secretstore
+from utubot.config import WatchedCutsConfig
+from utubot.urlguard import (
+    RD_PROXY_UNREACHABLE,
+    RdProxyUnreachable,
+    guarded_get,
+    is_rd_host,
+)
+
+PUBLIC_IP = "93.184.216.34"
+
+
+async def public_resolver(host: str, port: int) -> list[str]:
+    return [PUBLIC_IP]
+
+
+class HomeProxy:
+    """An HTTP proxy for plain http targets: it records each absolute-URI request and answers a fixed body."""
+
+    def __init__(self):
+        self.seen: list[str] = []
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                owner.seen.append(self.path)
+                body = b"through the proxy"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def close(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class DirectRoute(httpx.AsyncBaseTransport):
+    """The direct route: it only counts, so a test can prove nothing went this way."""
+
+    def __init__(self):
+        self.requests: list[str] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(str(request.url))
+        return httpx.Response(200, content=b"direct")
+
+
+@pytest.fixture
+def proxy():
+    p = HomeProxy()
+    yield p
+    p.close()
+
+
+def closed_port_url() -> str:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    return f"http://127.0.0.1:{port}"
+
+
+async def fetch(url: str, *, direct: DirectRoute, proxy_url: str | None) -> bytes:
+    async with guarded_get(
+        url,
+        allow_hosts=[],
+        max_redirects=2,
+        timeout_s=5,
+        transport=direct,
+        resolver=public_resolver,
+        proxy_url=proxy_url,
+    ) as resp:
+        return await resp.aread()
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "real-debrid.com",
+        "4.download.real-debrid.com",
+        "REAL-DEBRID.COM.",
+        "rdeb.io",
+        "cdn.rdeb.io",
+        "debrid.it",
+        "x.debrid.it",
+    ],
+)
+def test_real_debrid_hosts_match(host):
+    assert is_rd_host(host)
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "",
+        None,
+        "youtube.com",
+        "www.youtube.com",
+        "utubot.example.com",
+        "notreal-debrid.com",
+        "real-debrid.com.evil.example",
+        "rdeb.io.example",
+        "mydebrid.it",
+    ],
+)
+def test_other_hosts_do_not_match(host):
+    assert not is_rd_host(host)
+
+
+async def test_a_real_debrid_host_goes_through_the_proxy_only(proxy):
+    direct = DirectRoute()
+    body = await fetch(
+        "http://4.download.real-debrid.com/d/file.mkv", direct=direct, proxy_url=proxy.url
+    )
+    assert body == b"through the proxy"
+    assert proxy.seen == ["http://4.download.real-debrid.com/d/file.mkv"]
+    assert direct.requests == []
+
+
+async def test_another_host_never_uses_the_proxy(proxy):
+    direct = DirectRoute()
+    body = await fetch("http://media.example.com/a.mkv", direct=direct, proxy_url=proxy.url)
+    assert body == b"direct"
+    assert proxy.seen == []
+    assert len(direct.requests) == 1
+
+
+async def test_without_a_proxy_nothing_changes():
+    direct = DirectRoute()
+    body = await fetch("http://4.download.real-debrid.com/f", direct=direct, proxy_url=None)
+    assert body == b"direct"
+
+
+async def test_an_unreachable_proxy_fails_and_nothing_goes_direct():
+    direct = DirectRoute()
+    with pytest.raises(RdProxyUnreachable) as err:
+        await fetch(
+            "http://4.download.real-debrid.com/d/file.mkv",
+            direct=direct,
+            proxy_url=closed_port_url(),
+        )
+    assert str(err.value) == RD_PROXY_UNREACHABLE
+    assert direct.requests == []
+
+
+async def test_a_redirect_from_another_host_to_real_debrid_takes_the_proxy(proxy):
+    class Redirecting(DirectRoute):
+        async def handle_async_request(self, request):
+            self.requests.append(str(request.url))
+            return httpx.Response(
+                302, headers={"location": "http://4.download.real-debrid.com/d/file.mkv"}
+            )
+
+    direct = Redirecting()
+    body = await fetch("http://addon.example.com/resolve/x", direct=direct, proxy_url=proxy.url)
+    assert body == b"through the proxy"
+    assert len(direct.requests) == 1  # only the add-on hop, which is not a Real-Debrid host
+    assert proxy.seen == ["http://4.download.real-debrid.com/d/file.mkv"]
+
+
+def test_the_proxy_address_comes_from_the_environment(monkeypatch):
+    watched = WatchedCutsConfig()
+    monkeypatch.delenv("UTUBOT_RD_PROXY_URL", raising=False)
+    assert watched.rd_proxy_url() is None
+    monkeypatch.setenv("UTUBOT_RD_PROXY_URL", " socks5://u:p@home.example:1080 ")
+    assert watched.rd_proxy_url() == "socks5://u:p@home.example:1080"
+    monkeypatch.setenv("UTUBOT_RD_PROXY_URL", " ")
+    assert watched.rd_proxy_url() is None
+
+
+def test_the_proxy_secrets_are_checked_and_never_hinted():
+    check = secretstore.check_secret
+    assert check("films_rd_proxy_url", "socks5://home.example:1080") == "socks5://home.example:1080"
+    assert check("films_rd_proxy_url", "http://192.168.1.2:3128/") == "http://192.168.1.2:3128/"
+    for bad in (
+        "ftp://h:1",
+        "http://nohost",
+        "http://h:1/path",
+        "home.example:1080",
+        "socks5://:1",
+    ):
+        with pytest.raises(secretstore.InvalidSecret):
+            check("films_rd_proxy_url", bad)
+    assert check("films_rd_proxy_user", "rd") == "rd"
+    assert check("films_rd_proxy_password", "x") == "x"
+    assert secretstore.hint_of("films_rd_proxy_url", "socks5://home.example:1080") == "home.example"
+    assert secretstore.hint_of("films_rd_proxy_user", "owner") == ""
+    assert secretstore.hint_of("films_rd_proxy_password", "hunter22") == ""

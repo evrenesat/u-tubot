@@ -35,6 +35,9 @@ MAX_PROVIDER_KEY_CHARS = 4096
 MIN_TOKEN_CHARS = 8
 NOT_SET_UP = "secret storage is not set up on this server"
 PROVIDER_KEY = "provider.api_key"
+RD_PROXY_URL = "films_rd_proxy_url"
+RD_PROXY_LOGIN = ("films_rd_proxy_user", "films_rd_proxy_password")
+RD_PROXY_SCHEMES = ("http", "socks5", "socks5h")
 PRIVATE_HOST_SUFFIXES = (".local", ".lan", ".home", ".internal", ".ts.net")
 VIA_WEB, VIA_TV, VIA_CLI, VIA_MIGRATION = "web", "tv", "cli", "migration"
 
@@ -88,8 +91,24 @@ def check_addon_url(value: str) -> str:
     return host
 
 
+def check_rd_proxy_url(value: str) -> str:
+    """The Real-Debrid proxy address: http, socks5 or socks5h with a host and a port. Returns the host for display."""
+    try:
+        split = urlsplit(value.strip())
+        host, port = split.hostname or "", split.port
+    except ValueError:
+        raise InvalidSecret("must be http://host:port or socks5://host:port") from None
+    if split.scheme not in RD_PROXY_SCHEMES or not host or not port or split.path not in ("", "/"):
+        raise InvalidSecret("must be http://host:port or socks5://host:port")
+    return host
+
+
 def hint_of(name: str, value: str) -> str:
-    """What the page may show: the last 4 characters of a token, only the host of an address."""
+    """What the page may show: the last 4 characters of a token, only the host of an address, nothing of a login."""
+    if name == RD_PROXY_URL:
+        return check_rd_proxy_url(value)
+    if name in RD_PROXY_LOGIN:
+        return ""
     if name.endswith("addon_url"):
         return check_addon_url(value)
     return value[-HINT_CHARS:]
@@ -105,7 +124,11 @@ def check_secret(name: str, value: Any) -> str:
     value = value.strip()
     if not value or len(value) > MAX_VALUE_CHARS or any(c.isspace() for c in value):
         raise InvalidSecret(f"must be one word of at most {MAX_VALUE_CHARS} characters")
-    if name.endswith("addon_url"):
+    if name == RD_PROXY_URL:
+        check_rd_proxy_url(value)
+    elif name in RD_PROXY_LOGIN:
+        return value  # a short proxy user or password is normal
+    elif name.endswith("addon_url"):
         check_addon_url(value)
     elif len(value) < MIN_TOKEN_CHARS:
         raise InvalidSecret("too short")

@@ -970,6 +970,66 @@
    "remote": "rw",
    "confirm": false,
    "clients": [
+    "tv"
+   ],
+   "since": 1,
+   "phase": 3,
+   "key": "secrets.films_rd_proxy_url",
+   "group": "accounts",
+   "title": "Real-Debrid proxy address",
+   "description": "Your home proxy, http://host:port or socks5://host:port. Real-Debrid requests go only through it. The page shows only its host.",
+   "type": "secret",
+   "deliver": "tv",
+   "store": "secrets",
+   "tv_pref": "films_rd_proxy_url",
+   "default": null
+  },
+  {
+   "scope": "user",
+   "device_override": false,
+   "remote": "rw",
+   "confirm": false,
+   "clients": [
+    "tv"
+   ],
+   "since": 1,
+   "phase": 3,
+   "key": "secrets.films_rd_proxy_user",
+   "group": "accounts",
+   "title": "Real-Debrid proxy user",
+   "description": "The login of the proxy, when it needs one. The page shows only that it is set.",
+   "type": "secret",
+   "deliver": "tv",
+   "store": "secrets",
+   "tv_pref": "films_rd_proxy_user",
+   "default": null
+  },
+  {
+   "scope": "user",
+   "device_override": false,
+   "remote": "rw",
+   "confirm": false,
+   "clients": [
+    "tv"
+   ],
+   "since": 1,
+   "phase": 3,
+   "key": "secrets.films_rd_proxy_password",
+   "group": "accounts",
+   "title": "Real-Debrid proxy password",
+   "description": "The password of the proxy, when it needs one. The page shows only that it is set.",
+   "type": "secret",
+   "deliver": "tv",
+   "store": "secrets",
+   "tv_pref": "films_rd_proxy_password",
+   "default": null
+  },
+  {
+   "scope": "user",
+   "device_override": false,
+   "remote": "rw",
+   "confirm": false,
+   "clients": [
     "web"
    ],
    "since": 1,

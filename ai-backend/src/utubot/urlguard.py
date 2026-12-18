@@ -19,8 +19,27 @@ CGNAT = ipaddress.ip_network("100.64.0.0/10")
 ULA = ipaddress.ip_network("fc00::/7")
 
 
+# Real-Debrid hosts: with a proxy set, a hop to one of them goes through the proxy and never direct,
+# because Real-Debrid bans an account that is used from more than one IP address.
+RD_HOST_SUFFIXES = ("real-debrid.com", "rdeb.io", "debrid.it")
+RD_PROXY_UNREACHABLE = "Real-Debrid proxy unreachable"
+
+
 class UrlRejected(ValueError):
     """Raised with a short, body-free reason that is safe to show to the caller."""
+
+
+class RdProxyUnreachable(ConnectionError):
+    """The Real-Debrid proxy did not answer; the request was not sent direct. The message holds no address."""
+
+    def __init__(self) -> None:
+        super().__init__(RD_PROXY_UNREACHABLE)
+
+
+def is_rd_host(host: str | None) -> bool:
+    """A Real-Debrid host: real-debrid.com, rdeb.io, debrid.it or a subdomain of them."""
+    name = (host or "").lower().rstrip(".")
+    return any(name == s or name.endswith("." + s) for s in RD_HOST_SUFFIXES)
 
 
 async def system_resolver(host: str, port: int) -> list[str]:
@@ -132,17 +151,31 @@ def guarded_get(
     transport: httpx.AsyncBaseTransport | None = None,
     resolver: Resolver = system_resolver,
     headers: Mapping[str, str] | None = None,
+    proxy_url: str | None = None,
 ) -> _GuardedGet:
     """Async context manager yielding a streaming response; every hop is validated and pinned.
 
-    `headers` are sent on every hop; the pinned `Host` header always wins over them.
+    `headers` are sent on every hop; the pinned `Host` header always wins over them. With `proxy_url`,
+    a hop to a Real-Debrid host goes through that proxy (the proxy resolves the host, so the hop is
+    validated but not pinned) and a proxy that does not answer raises `RdProxyUnreachable`; it never
+    falls back to a direct connection.
     """
-    return _GuardedGet(url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers)
+    return _GuardedGet(
+        url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers, proxy_url
+    )
 
 
 class _GuardedGet:
     def __init__(
-        self, url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers=None
+        self,
+        url,
+        allow_hosts,
+        max_redirects,
+        timeout_s,
+        transport,
+        resolver,
+        headers=None,
+        proxy_url=None,
     ):
         self.url = httpx.URL(url)
         self.headers = {k: v for k, v in (headers or {}).items() if k.lower() != "host"}
@@ -152,27 +185,44 @@ class _GuardedGet:
         self.client = httpx.AsyncClient(
             follow_redirects=False, timeout=timeout_s, transport=transport
         )
+        self.rd_client = (
+            httpx.AsyncClient(follow_redirects=False, timeout=timeout_s, proxy=proxy_url)
+            if proxy_url
+            else None
+        )
         self.resp: httpx.Response | None = None
 
     async def __aenter__(self) -> httpx.Response:
         try:
             return await self._open()
         except BaseException:
-            await self.client.aclose()
+            await self._close_clients()
             raise
+
+    async def _close_clients(self) -> None:
+        await self.client.aclose()
+        if self.rd_client is not None:
+            await self.rd_client.aclose()
 
     async def _open(self) -> httpx.Response:
         url = self.url
         for _ in range(self.max_redirects + 1):
             ip = await validate_url(url, self.allow_hosts, self.resolver)
-            pinned = url.copy_with(host=ip)
-            request = self.client.build_request(
-                "GET",
-                pinned,
-                headers={**self.headers, "Host": url.netloc.decode()},
-                extensions={"sni_hostname": url.host},
-            )
-            resp = await self.client.send(request, stream=True)
+            if self.rd_client is not None and is_rd_host(url.host):
+                request = self.rd_client.build_request("GET", url, headers=self.headers)
+                try:
+                    resp = await self.rd_client.send(request, stream=True)
+                except (httpx.ProxyError, httpx.ConnectError, httpx.ConnectTimeout):
+                    raise RdProxyUnreachable() from None
+            else:
+                pinned = url.copy_with(host=ip)
+                request = self.client.build_request(
+                    "GET",
+                    pinned,
+                    headers={**self.headers, "Host": url.netloc.decode()},
+                    extensions={"sni_hostname": url.host},
+                )
+                resp = await self.client.send(request, stream=True)
             if resp.is_redirect and resp.headers.get("location"):
                 target = url.join(resp.headers["location"])
                 await resp.aclose()
@@ -188,7 +238,7 @@ class _GuardedGet:
     async def __aexit__(self, *exc) -> None:
         if self.resp is not None:
             await self.resp.aclose()
-        await self.client.aclose()
+        await self._close_clients()
 
 
 class RequestTooLarge(ValueError):
