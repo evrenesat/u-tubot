@@ -1,3 +1,11 @@
+## 2026-12-18 (UTB-1207: refine #91 — the PoC is checkpoint 0 of the #88 Stremio-cuts plan)
+
+- The scheduler asked for a refinement of evrenesat/u-tubot#91 ("Later: proof of concept for seamless cut playback in Stremio (home proxy, TV as thin client)"). Outcome (c) of `playbooks/refine.md`: the work is superseded, no card, no PR, no tier label; the issue stays open in the owner's backlog as the record.
+- Evidence: the 24 Nov design (home proxy stitching two kept ranges, TV as thin client) and the 24 Nov owner comment's alternative (NuvioTV fork) were both absorbed by `ai/STREMIO_CUTS_PLAN.md` (branch `conduktor/UTB-962`, commit 7163b5040, also the `plan` document of task UTB-962, refined 2026-12-06 by UTB-962). The PoC is now checkpoint 0 ("The parked PoC, made cheap") of that plan: one film, one profile, a static add-on manifest and a hand-built HLS playlist from two kept ranges (`-c copy`), served locally, checked with the owner's own Stremio clients offline. The plan carries the same "no rule covers this" reasoning as the issue's "still open" list.
+- The plan has two open owner items (when to build; whether v1 streams carry synchronised subtitles) — neither needs a card, both sit in the plan's "Still open" list. The issue is not splittable into independent children: #88's plan already owns the decomposition (checkpoints 0–5), and #91 is the PoC half of that.
+- Conduktor comment 4494 on UTB-1207 records the outcome; GitHub comment on issue #91 (`issuecomment-7834814251`) posts the same evidence. Docs-only: the delivery proof requires a real diff on `conduktor/UTB-1207`; this entry is the only repository change.
+- Precedents: "the docs-only commit gives the branch a real diff for the delivery proof (FAC-756)"; the refine of #89 (`conduktor/UTB-1206`, commit 85fba2aca, also outcome (c)-style supersede → plan draft) and the refine of #88 (`conduktor/UTB-962`, commit 7163b5040) both landed as docs-only commits on their own branches.
+
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
 - Cause: the answer's language was only asked for in the writer's prompt ("in the language of the question"). An English question on a Turkish video with an English screen got a half-Turkish answer, and the spoken answer used the one English voice, so Turkish was read as gibberish.
