@@ -115,7 +115,8 @@ because the grids never go elsewhere. Pick the cuts model with the offline test 
 `default_wait_ms`, `wait_ms_cap`, `transcript_wait_s`, `poll_s`, `max_report_chars`) and `release_duration_tolerance_ms`. Watched adds
 `[cuts.watched]`: `enabled`, `max_video_minutes` (90), video size/format and free-space floors, the ffmpeg scene/analysis/chunk
 thresholds, `max_grids` (240) with its cap, the film settings for Watch it (`film_max_minutes`, `film_max_bytes`, `film_cache_bytes`,
-`film_cache_hours`, `film_timeout_s`, `film_stream_hosts`; the server downloads the release the TV names into `<media_dir>/film_watch/`), the vision context (`recent_window_count`, `carry_forward_scenes`, `describe_context_chars`,
+`film_cache_hours`, `film_timeout_s`, `film_stream_hosts`, `rd_proxy_enabled` / `rd_proxy_url` / `rd_proxy_username_env` /
+`rd_proxy_password_env` (the home proxy for Real-Debrid film traffic, never a direct fallback when on); the server downloads the release the TV names into `<media_dir>/film_watch/`), the vision context (`recent_window_count`, `carry_forward_scenes`, `describe_context_chars`,
 `max_input_tokens`, `max_unseen_frac`), `describe_concurrency`/`max_concurrent`, the timeouts and the ETA/progress weights. Every
 key and its default is in `config.example.toml`.
 
@@ -837,7 +838,7 @@ boundaries of a span, cached per transcript). The API takes no URL: the video is
 Plan: `ai/CONTRACT.md` ("Screen state, frame and asks"). A paired TV reports its screen (`POST /v1/device/screen`), the owner reads
 it with a long poll, gets a JPEG of what is on screen (`GET /v1/me/screen/frame`: a player or film frame, else the focused card's
 thumbnail) and asks about it as a durable task (`POST /v1/me/screen/ask`). A frame of a YouTube video goes through the same paced
-yt-dlp path as every YouTube request; a film frame is seeked, never downloaded: ffmpeg reads the film through a loopback range proxy (`FilmSeekProxy`) whose every range is fetched by the guarded client (pinned address, every redirect checked, the `film_stream_hosts` rule; playlists refused). Config: `[screens]` (`max_state_bytes`, `history_keep_s`, `history_keep_bytes`, `stale_s`, `resolve_slack_s`, `one_way_delay_s`, `frame_width`, `frame_cache_mb`, `frame_max_concurrent`, `frame_max_bytes`, `frame_total_timeout_s`, `ask_timeout_s`,
+yt-dlp path as every YouTube request; a film frame is seeked, never downloaded: ffmpeg reads the film through a loopback range proxy (`FilmSeekProxy`) whose every range is fetched by the guarded client (pinned address, every redirect checked, the `film_stream_hosts` rule; playlists refused; with `rd_proxy_enabled` a Real-Debrid host uses the configured proxy and an unreachable proxy records `origin_proxy_unreachable`). Config: `[screens]` (`max_state_bytes`, `history_keep_s`, `history_keep_bytes`, `stale_s`, `resolve_slack_s`, `one_way_delay_s`, `frame_width`, `frame_cache_mb`, `frame_max_concurrent`, `frame_max_bytes`, `frame_total_timeout_s`, `ask_timeout_s`,
 `ask_workers`, `ask_keep_days`; see `config.example.toml`). Tables `screen_state`, `screen_history` and `screen_asks` are
 `CREATE IF NOT EXISTS`: a rollback to the previous revision needs no database step. Asks still `working` at a restart are queued again.
 

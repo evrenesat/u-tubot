@@ -141,12 +141,22 @@ def guarded_get(
     `headers` are sent on every hop; the pinned `Host` header always wins over them. With `rd_proxy`, a
     Real-Debrid host uses the configured proxy; an unreachable proxy raises `RdProxyUnreachable`, never direct.
     """
-    return _GuardedGet(url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers, rd_proxy)
+    return _GuardedGet(
+        url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers, rd_proxy
+    )
 
 
 class _GuardedGet:
     def __init__(
-        self, url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers=None, rd_proxy=None
+        self,
+        url,
+        allow_hosts,
+        max_redirects,
+        timeout_s,
+        transport,
+        resolver,
+        headers=None,
+        rd_proxy=None,
     ):
         self.url = httpx.URL(url)
         self.headers = {k: v for k, v in (headers or {}).items() if k.lower() != "host"}

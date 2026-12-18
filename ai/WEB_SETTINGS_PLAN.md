@@ -115,6 +115,7 @@ leaves the TV. Phase: the step of section 9 that syncs it.
 | Check for app updates (server `tv.update_checks`, no TV entry) | bool, true | user+tv | rw; the TV starts to obey it (off = no automatic check, the manual check stays) | 2 |
 | Browse refresh interval (`browse_refresh_minutes`) | int, choices of `BrowseCachePolicy` | tv | rw | 2 |
 | Films developer entry (`films_developer`), skip list (`films_skips`), IMDb test id (`films_imdb_id`) | developer tools | tv | no | none |
+| Real-Debrid proxy (`films.rd_proxy_enabled`, `films.rd_proxy_url`) | bool, false; string, empty (`http://host:port` or `socks5://host:port`) | user+tv override | rw | 2 (since 4) |
 
 ### 2.3 Secrets (#276)
 
@@ -122,6 +123,8 @@ leaves the TV. Phase: the step of section 9 that syncs it.
 |---|---|---|---|
 | Real-Debrid token (`films_rd_token`) | user, delivered to the user's TVs | write-only on the web; "set" and last 4 characters | 3 |
 | Stream add-on address (`films_addon_url`; may hold a key) | user, delivered to the user's TVs | as above; the host is shown, the path is not | 3 |
+| Real-Debrid proxy username (`films_rd_proxy_username`) | user, delivered to the user's TVs | write-only; optional, may be shorter than a token | 4 |
+| Real-Debrid proxy password (`films_rd_proxy_password`) | user, delivered to the user's TVs | write-only; optional, may be shorter than a token, never in a report | 4 |
 | Own AI provider key (`user_providers`, server only) | user, never delivered | exists (`PUT /v1/me/provider`); moves to the encrypted store | 3 |
 | IMDb / Trakt | open (D4) | not designed | after D4 |
 

@@ -68,11 +68,13 @@ class RdProxy:
 
     @classmethod
     def from_watched(cls, watched) -> RdProxy | None:
-        if not watched.rd_proxy_enabled:
+        if not getattr(watched, "rd_proxy_enabled", False):
             return None
-        username = os.environ.get(watched.rd_proxy_username_env, "") if watched.rd_proxy_username_env else ""
-        password = os.environ.get(watched.rd_proxy_password_env, "") if watched.rd_proxy_password_env else ""
-        return cls(watched.rd_proxy_url, username, password)
+        username_env = getattr(watched, "rd_proxy_username_env", "")
+        password_env = getattr(watched, "rd_proxy_password_env", "")
+        username = os.environ.get(username_env, "") if username_env else ""
+        password = os.environ.get(password_env, "") if password_env else ""
+        return cls(getattr(watched, "rd_proxy_url", ""), username, password)
 
     def matches(self, url: httpx.URL) -> bool:
         return is_rd_host(url.host)

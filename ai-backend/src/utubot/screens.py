@@ -35,8 +35,8 @@ from .config import SCREEN_AGO_MAX_MS, Config, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE
 from .prompts import TASK_SUMMARY
-from .secretstore import SecretsUnavailable
 from .rdproxy import RdProxy, RdProxyUnreachable
+from .secretstore import SecretsUnavailable
 from .urlguard import UrlRejected, guarded_get, system_resolver
 from .userproviders import UserProvider, bind_call, unbind_call
 from .videoref import VIDEO_ID_RE

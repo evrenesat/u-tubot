@@ -64,8 +64,8 @@ async def test_off_leaves_me_and_the_document_unchanged(cfg, env):
 
 async def test_schema_route_has_an_etag(env):
     r = await env.client.get("/v1/settings/schema")
-    assert r.status_code == 200 and r.headers["etag"] == '"3"'
-    assert r.json()["schema_version"] == 3
+    assert r.status_code == 200 and r.headers["etag"] == '"4"'
+    assert r.json()["schema_version"] == 4
     me = (await env.client.get("/v1/me")).json()
     assert me["features"]["settings_sync"] is True
 

@@ -1,4 +1,4 @@
-"""Per-user secrets (Real-Debrid token, stream add-on address, the user's own AI provider key), encrypted at rest.
+"""Per-user secrets (Real-Debrid token, stream add-on address, proxy credentials, the user's own AI provider key), encrypted at rest.
 
 See `ai/WEB_SETTINGS_PLAN.md` section 6. AES-256-GCM with a fresh 96-bit nonce per write; the user and the
 key name are the associated data, so a row cannot be moved to another user or field. The master key is 32
@@ -107,6 +107,8 @@ def check_secret(name: str, value: Any) -> str:
         raise InvalidSecret(f"must be one word of at most {MAX_VALUE_CHARS} characters")
     if name.endswith("addon_url"):
         check_addon_url(value)
+    elif name in ("films_rd_proxy_username", "films_rd_proxy_password"):
+        pass  # an optional proxy credential can be shorter than a token
     elif len(value) < MIN_TOKEN_CHARS:
         raise InvalidSecret("too short")
     return value

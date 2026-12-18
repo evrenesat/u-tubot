@@ -1082,3 +1082,13 @@
 - Tests: the probes in `UtubotFilmPlayTest`, `UtubotFilmProgressSyncTest` (refused base, passed conflict, resolve round), `UtubotProgressClientTest` (rule GET and PUT), `UtubotProgressConflictsTest` (dialog gate, snooze).
 - Contract: `ai/CONTRACT.md` ("Films progress conflicts", TV half, UTB-865 lines).
 
+
+## 2026-12-18 (UTB-1228: Real-Debrid proxy on the backend)
+
+- New `rdproxy.py`: validates `http://host:port` / `socks5://host:port`, matches Real-Debrid hosts (`real-debrid.com`, `rdeb.io`, `debrid.it`), reads optional credentials from the named env vars in `[cuts.watched]` (`rd_proxy_username_env`, `rd_proxy_password_env`), and builds an `httpx.Proxy`. An enabled unusable or unreachable proxy raises `RdProxyUnreachable` with `Real-Debrid proxy unreachable`.
+- `urlguard.guarded_get` and `guarded_request` accept `rd_proxy`; Real-Debrid hops use the proxy client while keeping target IP pinning, YouTube/backend hosts keep the direct client, and transport failures on the proxy raise the clear error with no direct fallback.
+- `watch/film.py` downloads Real-Debrid film streams through the proxy and maps unreachable to `FilmDownloadError(UNREACHABLE)`; `FilmSeekProxy` passes it to all range reads and records `origin_proxy_unreachable` on the film frame path.
+- Config: `[cuts.watched] rd_proxy_enabled`, `rd_proxy_url`, `rd_proxy_username_env`, `rd_proxy_password_env`; `config.example.toml` documents them. `socksio` is added to dependencies for socks5.
+- Secrets: `films_rd_proxy_username` / `films_rd_proxy_password` schema keys deliver to the TV and accept short optional credentials; CLI help lists them.
+- Docs: contract, server docs, web settings plan, parity matrix row `real-debrid-proxy` (Not applicable: the extension has no Real-Debrid films).
+- Tests: `tests/test_rd_proxy.py` (parsing, host matching, env credentials, RD host proxy, YouTube/backend direct, unreachable/invalid no direct, film download proxy/error), updated `test_settings_schema.py`, `test_secrets.py`, `test_device_settings.py`.

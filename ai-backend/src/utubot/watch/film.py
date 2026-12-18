@@ -21,7 +21,7 @@ import httpx
 
 from ..browser_headers import browser_headers
 from ..config import Config
-from ..rdproxy import RdProxy, RdProxyUnreachable
+from ..rdproxy import UNREACHABLE, RdProxy, RdProxyUnreachable
 from ..urlguard import UrlRejected, guarded_get
 
 log = logging.getLogger("utubot.watch")

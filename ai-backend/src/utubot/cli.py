@@ -668,7 +668,10 @@ def main(argv: list[str] | None = None) -> int:
         "set", help="store a secret for a user; the value is read from stdin (one line)"
     )
     secret_set.add_argument("user")
-    secret_set.add_argument("name", help="films_rd_token or films_addon_url")
+    secret_set.add_argument(
+        "name",
+        help="films_rd_token, films_addon_url, films_rd_proxy_username or films_rd_proxy_password",
+    )
     secret_set.set_defaults(func=cmd_user_secret_set)
     secrets_cmd = sub.add_parser("secrets", help="secret storage").add_subparsers(
         dest="sub", required=True

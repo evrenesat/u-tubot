@@ -907,7 +907,9 @@ A film or an episode playing in the TV's main player is cut like a YouTube video
   Real-Debrid key, so it is used for that job only: kept in memory, never stored, logged, put in an event or an answer, and not sent for Quick.
   A Watch it request without it is `409` ("Watch it needs the film's stream from the TV"); after a server restart a building request has no
   address and fails the same way. The server downloads the file itself (`watch/film.py`: one guarded GET, public hosts only unless
-  `[cuts.watched] film_stream_hosts` lists the host) into `<media_dir>/film_watch/<release id>.film`, keeps the cache within
+  `[cuts.watched] film_stream_hosts` lists the host; when `[cuts.watched] rd_proxy_enabled` is on, a Real-Debrid host uses
+  `rd_proxy_url` and the optional credentials from the environment variables `rd_proxy_username_env` / `rd_proxy_password_env`, with no
+  direct fallback and the error `Real-Debrid proxy unreachable`) into `<media_dir>/film_watch/<release id>.film`, keeps the cache within
   `film_cache_bytes` (48 GiB) and `film_cache_hours` (24 h), so another preset of the same film does not download it again, takes the frames
   with the ordinary Watched pipeline and describes them on `[llm.cuts_vision]` (local); the editor call stays on `[llm.cuts]`. The length
   limit is `film_max_minutes` (240), the file limit `film_max_bytes` (64 GiB). The request card of a building Watched request carries
@@ -1504,7 +1506,15 @@ are additive and need a signed-in caller.
   (`PUT /v1/me/devices/{id}/settings`, `400` for a key the TV's reported schema is too old for). The numeric choices (scroll speed,
   update interval, browse refresh) are `enum` keys with number values, the exact set the app accepts; `ai.cut_jump` values are
   `left_right`, `up_down`, `off`.
-- **Secrets** (checkpoint 6; the schema's `secret` keys `secrets.films_rd_token` and `secrets.films_addon_url`, `deliver: tv`). Stored in
+- **Schema 4** (Real-Debrid proxy, UTB-1228): `films.rd_proxy_enabled` (bool, default false) and `films.rd_proxy_url` (string, default empty,
+  `http://host:port` or `socks5://host:port`) are user scope with `device_override: true`, phase 2, TV pref `films_rd_proxy_enabled` /
+  `films_rd_proxy_url`. On routes every Real-Debrid request of the TV (the addon fetch, download start, placeholder resolve, and a
+  progressive stream whose host is `real-debrid.com`, `rdeb.io` or `debrid.it`) through that proxy; off is direct. The proxy credentials are
+  the user secrets `secrets.films_rd_proxy_username` and `secrets.films_rd_proxy_password` (`deliver: tv`); they may be shorter than a token
+  and never appear in a report. When the proxy is on an unreachable or unusable proxy is the error `Real-Debrid proxy unreachable`, shown
+  on the TV's stream screen and in its diagnostics report, with no direct fallback.
+- **Secrets** (checkpoint 6; the schema's `secret` keys `secrets.films_rd_token`, `secrets.films_addon_url`,
+  `secrets.films_rd_proxy_username` and `secrets.films_rd_proxy_password`, `deliver: tv`). Stored in
   `user_secrets`, AES-256-GCM, a fresh nonce per write, the user and the key name as associated data. The master key is 32 random bytes
   (base64) in the environment variable named by `[security] secrets_key_env` (default `UTUBOT_SECRETS_KEY`), never in the config file,
   the database or git. Without it every secret route answers `503 {"error":"secret storage is not set up on this server"}` and nothing
@@ -1512,7 +1522,8 @@ are additive and need a signed-in caller.
   `GET /v1/me/secrets` (browser) -> `{"available":bool,"secrets":[{"key":"films_rd_token","set":true,"last4":"4f2a","updated_at",
   "delivered_to":[{"id","device","at"}]}]}` (`last4` is the last 4 characters of a token, only the host of an address);
   `PUT /v1/me/secrets/{name}` `{"value"}` (`400` for a bad value: a token is one word of 8 to 1000 characters, an address is https, or
-  http for a private host) and `DELETE` answer for a browser; a device token gets `403`. No route returns a value to a browser.
+  http for a private host; a proxy username or password is one word of 1 to 1000 characters) and `DELETE` answer for a browser; a device
+  token gets `403`. No route returns a value to a browser.
   `GET /v1/device/secrets?have=<rev>` (a paired TV only; `no-store`) -> `{"rev","secrets":{name:value},"set":[name]}`, or
   `{"rev","unchanged":true,"set":[...]}` when `have` is the current revision; it records that this TV was given them. The settings
   answer carries `"secrets_rev"` (0 without any), and a TV asks only when it changed. `PUT /v1/device/secrets/{name}` `{"value"}` lets a
@@ -1691,7 +1702,7 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
     logged once per grab with the host name only (never a path or an address):
     `origin_403` (the host answered 403), `origin_not_range` (200 to a range request), `origin_timeout` (the host did not answer
     in time), `origin_refused_host` (the address was refused by the host rule or the public-address rule, or the connection failed),
-    `not_media` (a playlist or a non-media content type).
+    `origin_proxy_unreachable` (the Real-Debrid proxy is on and could not be reached), `not_media` (a playlist or a non-media content type).
     A seek that fails, a missing ffmpeg, a refused origin or a frame over the cap: 404 `the frame could not be grabbed`; the research
     vision step then says `The picture of the film could not be taken (the film host refused the request)` when a reason code is known
     and `The picture of the film could not be taken` otherwise, for a film (see below) and `No picture of the screen is available` otherwise.

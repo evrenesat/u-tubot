@@ -366,7 +366,7 @@ public class ExoMediaSourceFactory {
                 .readTimeout((int) OkHttpManager.getReadTimeoutMs(), TimeUnit.MILLISECONDS)
                 .eventListenerFactory(Connections.LISTENER);
         UtubotRdProxy.apply(builder, proxy);
-        OkHttpDataSourceFactory dataSourceFactory = new OkHttpDataSourceFactory(builder.build(), USER_AGENT, null);
+        OkHttpDataSourceFactory dataSourceFactory = new OkHttpDataSourceFactory(builder.build(), USER_AGENT, (com.google.android.exoplayer2.upstream.TransferListener) null);
         addCommonHeaders(dataSourceFactory);
         return dataSourceFactory;
     }

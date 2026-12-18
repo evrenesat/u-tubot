@@ -67,6 +67,16 @@ async def test_the_addon_address_is_checked_and_shows_its_host_only(env):
     assert shown.json()["last4"] == "addon.example.org" and "CANARYKEY99" not in shown.text
 
 
+async def test_proxy_credentials_can_be_short_and_reach_the_tv(env):
+    _, tv = await setup_tv(env)
+    username = await put(env, "films_rd_proxy_username", "u")
+    password = await put(env, "films_rd_proxy_password", "p")
+    assert username.status_code == 200 and password.status_code == 200
+    delivered = (await tv.get("/v1/device/secrets")).json()["secrets"]
+    assert delivered["films_rd_proxy_username"] == "u"
+    assert delivered["films_rd_proxy_password"] == "p"
+
+
 async def test_a_bad_value_is_refused_and_nothing_is_stored(env):
     assert (await put(env, "films_rd_token", "short")).status_code == 400
     assert (await put(env, "films_rd_token", "has space in it")).status_code == 400
