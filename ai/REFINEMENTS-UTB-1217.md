@@ -83,6 +83,15 @@ goals owned by #182, #183 and `ai/WAKEWORD_PLAN.md`. Not (d): no decision is mis
 release gate and the licence rule are already written down, and the playbook forbids a card for a
 closure.
 
-Not re-run here: the phone unit tests and the debug APK need the Android SDK and JDK 17 of
-`docs/development.md`; the evidence above is read from the tree, the merged pull requests and the
-issue timeline.
+## Checked by running the app's own build (2026-12-18, this worktree)
+
+The two steps of the CI `phone` job, with `JAVA_HOME=/opt/jdk-25`, `/opt/android-sdk` and a
+wakeword cache outside the repository:
+
+- `./gradlew testDebugUnitTest` — BUILD SUCCESSFUL, 413 tests, 0 failures, 0 skipped
+  (`phone/app/build/test-results/testDebugUnitTest`).
+- `./gradlew assembleDebug` — BUILD SUCCESSFUL, the debug APK is built with the pinned wake models
+  fetched (`phone/THIRD_PARTY.md`).
+
+Nothing else was re-run: the instrumented smoke test needs an emulator, and the wake word's
+false-trigger bar is a measurement on the owner's phone.
