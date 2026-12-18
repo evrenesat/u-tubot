@@ -2,7 +2,13 @@
 
 Status: draft, revision 5 (revision 4 added Phase 2 at the end and the vision-model shortlist of the owner's model
 research; revision 5 answers the phase 2 review and revision 6 its re-check, P.7; revision 7 adds 2.13; revision 2 made the watched mode reuse the owner's earlier scene-analysis code; revision 3
-answers the plan review, section 6). Waits for the owner's decisions (Part 1). Nothing is implemented.
+answers the plan review, section 6). Phase 1 is built (checked against the tree, 2026-12-18): checkpoint 1 (mode plumbing,
+`mode`/`modes`/`by_mode`, `UserPolicy.cut_mode`), 2 (`watch/video.py`, `grids.py`, `frame_selector.py`, `ffmpeg.py`,
+`utubot media import`, the archive's `kind=video`), 3 (`[llm.cuts_vision]`, `watch/describe.py`, `memory.py`, `tdt.py`,
+`scene_descriptions`/`scene_labels`, the pick recorded in `ai-backend/fixtures/cuts/CHOICE-2026-11-29.md`; `grid_bench.py`
+is missing), 4 (`watch/join.py`, `watch/service.py`, the watched job-report stages of `docs/server.md`) and 6 (the TV
+picker's mode and model rows, `UtubotCutFollower`, the web cut sheet). Not built: 5 (cutbench `--mode`, watched bench
+numbers) and 7 (the owner's trial and switch-on). Phase 2 waits for the owner's decisions (Part 1) and is unbuilt.
 Scope: two ways to build a director's cut. **Quick** is today's cut, made from the transcript only, and stays the default.
 **Watched** is made from what is on screen plus what is said: the server downloads a small copy of the video, turns it into
 timestamped 2x2 picture grids, has a vision model describe each grid, and gives the editor model the descriptions together

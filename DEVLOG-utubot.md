@@ -628,3 +628,9 @@
 
 - Search matches the dialog title (between title and path) and shows it in the result line; `Browse refresh` is found by `refresh` in the shipped asset (test `SettingsIndexAssetTest.shippedIndexFindsTheHomeRefreshPeriod`).
 - Follow-up, not in this change: the index is English only. Indexing the strings of every shipped locale multiplies the asset (about 306 KB for English alone, 48 values folders), so it needs its own size decision. Until then a Turkish or Dutch UI user searches with the English titles.
+
+## 2026-12-18 (UTB-1212: backlog #36, director's cuts, is delivered)
+
+- Refine of the backlog issue "director's cuts (custom skip timelines per user preset)": every ask in it is in `main`, so the issue is closed as done and not sent to intake. Evidence: the presets and prompt cuts (`ai-backend/src/utubot/cuts.py` `PRESET_LABELS`, the saved `cut-mine-*` presets of `ai/CONTRACT.md`), the watched mode over keyframes and scenes (`ai-backend/src/utubot/watch/`), the SponsorBlock merge in the player (`UtubotCutSkipper.destination`), the cut cache per video, preset and model (`cuts.py` `_cache_key`), the picker (`UtubotMenu.showCuts`, `UtubotCutController.apply`) and the build stages in the job report (`docs/server.md`, "Job details").
+- `ai/CUT_MODES_PLAN.md` said "Nothing is implemented" while phase 1 had landed; its status line now names the checkpoints that are built (1, 2, 3, 4, 6), the two that are not (5 cutbench `--mode`, 7 the owner's trial) and the unbuilt phase 2. No code changed.
+- The pieces of the old idea that are still open are their own records and stay open: #83 (cut quality review), #345 (film cuts across releases), #379 (describe a cut by voice), #348, #105, #88 and #91 (Stremio), `ai/FILM_CUTS_PLAN.md` (story-aware film cuts), and the extension's Cut tab (`ai/BROWSER_EXTENSION_PLAN.md`, checkpoint 18).
