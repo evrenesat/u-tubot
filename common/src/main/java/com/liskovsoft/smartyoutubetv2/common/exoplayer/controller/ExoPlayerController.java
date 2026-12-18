@@ -29,6 +29,7 @@ import android.net.Uri;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.AudioTrackRoles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmAudioChoice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCache;
 import java.io.File;
@@ -513,9 +514,22 @@ public class ExoPlayerController implements Player.EventListener {
 
         Video video = getVideo();
         UtubotFilmPlay film = video != null ? video.film : null;
-        // The disk cache of films, when it is on and ready (see FilmCache); else the stream is read as before
-        MediaSource mediaSource = mMediaSourceFactory.fromProgressiveUrl(url,
-                film != null ? upstream -> FilmCache.instance(mContext).open(film, upstream) : null);
+        MediaSource mediaSource;
+
+        try {
+            // The disk cache of films, when it is on and ready (see FilmCache); else the stream is read as before
+            mediaSource = mMediaSourceFactory.fromProgressiveUrl(url,
+                    film != null ? upstream -> FilmCache.instance(mContext).open(film, upstream) : null);
+        } catch (IllegalStateException e) {
+            String message = UtubotRdProxy.userMessage(e);
+
+            if (message != null) {
+                mEventListener.onEngineError(ExoPlaybackException.TYPE_SOURCE, -1, new IOException(message));
+                return;
+            }
+
+            throw e;
+        }
         mFilmBaseSource = mediaSource;
         mFilmSelectPendingId = null;
         FilmSubtitle subtitle = mFilmSubtitle;

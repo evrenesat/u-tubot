@@ -63,6 +63,10 @@ public class UtubotSettings {
     private static final String KEY_FILMS_CLOCK = "films_clock";
     private static final String KEY_FILMS_ADDON = "films_addon_url";
     private static final String KEY_FILMS_RD_TOKEN = "films_rd_token";
+    private static final String KEY_FILMS_RD_PROXY_ENABLED = "films_rd_proxy_enabled";
+    private static final String KEY_FILMS_RD_PROXY_URL = "films_rd_proxy_url";
+    private static final String KEY_FILMS_RD_PROXY_USERNAME = "films_rd_proxy_username";
+    private static final String KEY_FILMS_RD_PROXY_PASSWORD = "films_rd_proxy_password";
     private static final String KEY_FILMS_FEW_STREAMS = "films_few_streams";
     private static final String KEY_FILMS_PROGRESS_CONFLICT = "films_progress_conflict";
     private static final String KEY_FILMS_PREFERRED_GB = "films_preferred_gb";
@@ -605,6 +609,10 @@ public class UtubotSettings {
                 return getBrowseRefreshMinutes();
             case KEY_SCREEN_SHARE:
                 return isScreenShareEnabled();
+            case KEY_FILMS_RD_PROXY_ENABLED:
+                return isFilmsRdProxyEnabled();
+            case KEY_FILMS_RD_PROXY_URL:
+                return getFilmsRdProxyUrl();
             default:
                 return null;
         }
@@ -669,6 +677,12 @@ public class UtubotSettings {
                 break;
             case KEY_SCREEN_SHARE:
                 setScreenShareEnabled((Boolean) value);
+                break;
+            case KEY_FILMS_RD_PROXY_ENABLED:
+                setFilmsRdProxyEnabled((Boolean) value);
+                break;
+            case KEY_FILMS_RD_PROXY_URL:
+                setFilmsRdProxyUrl((String) value);
                 break;
             default:
                 break;
@@ -882,6 +896,44 @@ public class UtubotSettings {
         mPrefs.edit().putString(KEY_FILMS_RD_TOKEN, value == null ? "" : value.trim()).apply();
     }
 
+    /** Whether Real-Debrid traffic uses the home proxy; off by default */
+    public boolean isFilmsRdProxyEnabled() {
+        return mPrefs.getBoolean(KEY_FILMS_RD_PROXY_ENABLED, false);
+    }
+
+    public void setFilmsRdProxyEnabled(boolean enabled) {
+        mPrefs.edit().putBoolean(KEY_FILMS_RD_PROXY_ENABLED, enabled).apply();
+        changed(KEY_FILMS_RD_PROXY_ENABLED);
+    }
+
+    /** The home proxy address: http://host:port or socks5://host:port; empty until set */
+    public String getFilmsRdProxyUrl() {
+        return mPrefs.getString(KEY_FILMS_RD_PROXY_URL, "");
+    }
+
+    public void setFilmsRdProxyUrl(String value) {
+        mPrefs.edit().putString(KEY_FILMS_RD_PROXY_URL, value == null ? "" : value.trim()).apply();
+        changed(KEY_FILMS_RD_PROXY_URL);
+    }
+
+    /** Optional proxy username; never logged or shown */
+    public String getFilmsRdProxyUsername() {
+        return mPrefs.getString(KEY_FILMS_RD_PROXY_USERNAME, "");
+    }
+
+    public void setFilmsRdProxyUsername(String value) {
+        mPrefs.edit().putString(KEY_FILMS_RD_PROXY_USERNAME, value == null ? "" : value.trim()).apply();
+    }
+
+    /** Optional proxy password; never logged or shown */
+    public String getFilmsRdProxyPassword() {
+        return mPrefs.getString(KEY_FILMS_RD_PROXY_PASSWORD, "");
+    }
+
+    public void setFilmsRdProxyPassword(String value) {
+        mPrefs.edit().putString(KEY_FILMS_RD_PROXY_PASSWORD, value == null ? "" : value.trim()).apply();
+    }
+
     /** The secrets the server may give this TV, by their name on the server (see {@link UtubotSettingsSync#SECRET_NAMES}) */
     public String getSecretValue(String name) {
         switch (name) {
@@ -889,6 +941,10 @@ public class UtubotSettings {
                 return getFilmsRealDebridToken();
             case "films_addon_url":
                 return getFilmsAddonUrl();
+            case "films_rd_proxy_username":
+                return getFilmsRdProxyUsername();
+            case "films_rd_proxy_password":
+                return getFilmsRdProxyPassword();
             default:
                 return "";
         }
@@ -902,6 +958,12 @@ public class UtubotSettings {
                 break;
             case "films_addon_url":
                 setFilmsAddonUrl(value);
+                break;
+            case "films_rd_proxy_username":
+                setFilmsRdProxyUsername(value);
+                break;
+            case "films_rd_proxy_password":
+                setFilmsRdProxyPassword(value);
                 break;
             default:
                 break;

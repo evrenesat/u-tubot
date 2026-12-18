@@ -291,7 +291,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
     private void startFilms(String searchText) {
         Context context = getContext();
         UtubotSettings settings = UtubotSettings.instance(context);
-        UtubotStremioClient client = mFilmsClient != null ? mFilmsClient : new UtubotStremioClient(settings.getUrl(), settings.getToken());
+        UtubotStremioClient client = mFilmsClient != null ? mFilmsClient : new UtubotStremioClient(settings);
 
         sourceStarted(UtubotGlobalSearch.Source.STREMIO);
 

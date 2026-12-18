@@ -43,6 +43,7 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCacheNotice;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 import com.liskovsoft.youtubeapi.videoinfo.V2.ClientAttempts;
 
@@ -156,7 +157,12 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
         }
 
         try {
-            if (type == ExoPlaybackException.TYPE_SOURCE && mFilmRetries < FILM_RETRIES) {
+            String proxyMessage = UtubotRdProxy.userMessage(error);
+
+            if (proxyMessage != null) {
+                failure.action("film_proxy_unreachable");
+                MessageHelpers.showLongMessage(getContext(), proxyMessage);
+            } else if (type == ExoPlaybackException.TYPE_SOURCE && mFilmRetries < FILM_RETRIES) {
                 mFilmRetries++;
                 failure.action("film_retry " + mFilmRetries + "/" + FILM_RETRIES).action("reload_video");
                 mVideoLoaderController.reloadVideo();

@@ -41,10 +41,20 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
 
     private final String mBaseUrl;
     private final String mToken;
+    private final UtubotRdProxy.Config mProxy;
 
     public UtubotStremioClient(@Nullable String baseUrl, @Nullable String token) {
+        this(baseUrl, token, UtubotRdProxy.of(false, null, null, null));
+    }
+
+    public UtubotStremioClient(@Nullable String baseUrl, @Nullable String token, UtubotRdProxy.Config proxy) {
         mBaseUrl = stripTrailingSlash(normalize(baseUrl));
         mToken = normalize(token);
+        mProxy = proxy;
+    }
+
+    public UtubotStremioClient(UtubotSettings settings) {
+        this(settings.getUrl(), settings.getToken(), UtubotRdProxy.fromSettings(settings));
     }
 
     /** Whether the owner's Stremio account is connected on the backend */
@@ -257,15 +267,20 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
         return parseImport(send(request));
     }
 
-    private OkHttpClient client() {
-        return new OkHttpClient.Builder()
+    OkHttpClient client(Request request) throws IOException {
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
                 .proxy(Proxy.NO_PROXY)
                 .dns(Dns.SYSTEM)
                 .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 .retryOnConnectionFailure(false)
-                .connectionPool(new ConnectionPool(POOL_MAX_IDLE, POOL_KEEP_ALIVE_SEC, TimeUnit.SECONDS))
-                .build();
+                .connectionPool(new ConnectionPool(POOL_MAX_IDLE, POOL_KEEP_ALIVE_SEC, TimeUnit.SECONDS));
+
+        if (UtubotRdProxy.isRdHost(request.url().host())) {
+            UtubotRdProxy.apply(builder, mProxy);
+        }
+
+        return builder.build();
     }
 
     private String path(String suffix) {
@@ -301,7 +316,13 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
             request = request.newBuilder().header("Authorization", "Bearer " + mToken).build();
         }
 
-        try (Response response = client().newCall(request).execute()) {
+        boolean rd = UtubotRdProxy.isRdHost(request.url().host());
+
+        try (Response response = client(request).newCall(request).execute()) {
+            if (rd) {
+                UtubotRdProxy.clearError();
+            }
+
             if (!response.isSuccessful()) {
                 throw new IOException("The backend returned HTTP " + response.code());
             }
@@ -309,6 +330,15 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
             return response.body() != null ? response.body().string() : "{}";
         } catch (IOException e) {
             UtubotFilmLog.failed("backend call", request.url().encodedPath(), e);
+
+            if (mProxy.enabled && rd && UtubotRdProxy.isConnectFailure(e)) {
+                UtubotRdProxy.markUnreachable();
+                throw new IOException(UtubotRdProxy.UNREACHABLE);
+            }
+
+            if (UtubotRdProxy.userMessage(e) != null) {
+                throw new IOException(UtubotRdProxy.UNREACHABLE);
+            }
 
             // Transport errors quote the request address, which is the backend: say only the kind of failure.
             if (e.getMessage() != null && e.getMessage().startsWith("The backend returned")) {

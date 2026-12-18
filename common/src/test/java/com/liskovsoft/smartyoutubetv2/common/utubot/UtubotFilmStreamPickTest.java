@@ -23,12 +23,12 @@ public class UtubotFilmStreamPickTest {
     private final List<Stream> mList = Arrays.asList(mBest, mSecond, mThird, mUncached);
 
     @Test
-    public void withoutAChoice_playAndCutsGetTheBestStream() {
+    public void withoutAChoice_playAndCutsGetTheBestStream() throws Exception {
         assertSame(mBest, UtubotFilmStreamPick.resolve(mList, null, s -> false, null));
     }
 
     @Test
-    public void aStreamRealDebridStillDownloads_isPassedOverTheSameWayForPlayAndForCuts() {
+    public void aStreamRealDebridStillDownloads_isPassedOverTheSameWayForPlayAndForCuts() throws Exception {
         UtubotRealDebridClient.PlaceholderCheck best = s -> s == mBest;
 
         Stream forPlay = UtubotFilmStreamPick.resolve(mList, null, best, null);
@@ -39,17 +39,17 @@ public class UtubotFilmStreamPickTest {
     }
 
     @Test
-    public void aChosenStreamWinsForBoth() {
+    public void aChosenStreamWinsForBoth() throws Exception {
         assertSame(mThird, UtubotFilmStreamPick.resolve(mList, mThird, s -> false, null));
     }
 
     @Test
-    public void aChosenStreamThatIsAPlaceholder_movesOnToTheNextOne() {
+    public void aChosenStreamThatIsAPlaceholder_movesOnToTheNextOne() throws Exception {
         assertSame(mThird, UtubotFilmStreamPick.resolve(mList, mSecond, s -> s == mSecond, null));
     }
 
     @Test
-    public void anUncachedStreamIsNeverTakenByItself() {
+    public void anUncachedStreamIsNeverTakenByItself() throws Exception {
         assertNull(UtubotFilmStreamPick.resolve(Collections.singletonList(mUncached), null, s -> false, null));
         assertNull(UtubotFilmStreamPick.best(Collections.singletonList(mUncached)));
     }

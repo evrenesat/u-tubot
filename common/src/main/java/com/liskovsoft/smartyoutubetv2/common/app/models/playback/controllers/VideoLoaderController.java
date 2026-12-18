@@ -39,6 +39,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamPrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.VideoStart;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.VideoStarts;
@@ -280,7 +281,7 @@ public class VideoLoaderController extends BasePlayerController {
     private void loadEpisode(Video video, boolean next) {
         UtubotFilmPlay film = video.film;
         UtubotSettings settings = UtubotSettings.instance(getContext());
-        UtubotRealDebridClient addon = new UtubotRealDebridClient(settings.getFilmsAddonUrl(), settings.getFilmsRealDebridToken());
+        UtubotRealDebridClient addon = new UtubotRealDebridClient(settings);
         UtubotFilmDevice device = new UtubotFilmDevice(getContext());
 
         MessageHelpers.showMessage(getContext(), R.string.utubot_films_next_loading);
@@ -318,7 +319,8 @@ public class VideoLoaderController extends BasePlayerController {
                     getMainController().onNewVideo(Video.fromFilm(play));
                 }, error -> {
                     Log.e(TAG, "Episode navigation failed: %s", error.getMessage());
-                    MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_failed);
+                    String proxyMessage = UtubotRdProxy.userMessage(error);
+                    MessageHelpers.showLongMessage(getContext(), proxyMessage != null ? proxyMessage : getContext().getString(R.string.utubot_films_failed));
                 });
     }
 

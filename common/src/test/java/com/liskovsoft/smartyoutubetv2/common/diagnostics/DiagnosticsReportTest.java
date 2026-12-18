@@ -13,6 +13,8 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.NetworkData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
 
@@ -52,6 +54,10 @@ public class DiagnosticsReportTest {
     private String mSavedProxyUri;
     private String mSavedLanguage;
     private String mSavedCountry;
+    private boolean mSavedFilmsRdProxyEnabled;
+    private String mSavedFilmsRdProxyUrl;
+    private String mSavedFilmsRdProxyUsername;
+    private String mSavedFilmsRdProxyPassword;
 
     @Rule
     public TemporaryFolder mFolder = new TemporaryFolder();
@@ -69,6 +75,12 @@ public class DiagnosticsReportTest {
         mSavedProxyUri = AppPrefs.instance(getContext()).getWebProxyUri();
         mSavedLanguage = getGlobalPrefs().getPreferredLanguage();
         mSavedCountry = getGlobalPrefs().getPreferredCountry();
+        UtubotSettings settings = UtubotSettings.instance(getContext());
+        mSavedFilmsRdProxyEnabled = settings.isFilmsRdProxyEnabled();
+        mSavedFilmsRdProxyUrl = settings.getFilmsRdProxyUrl();
+        mSavedFilmsRdProxyUsername = settings.getFilmsRdProxyUsername();
+        mSavedFilmsRdProxyPassword = settings.getFilmsRdProxyPassword();
+        UtubotRdProxy.resetForTesting();
 
         // Cronet can't load under Robolectric
         tweaks.setPlayerDataSource(PlayerTweaksData.PLAYER_DATA_SOURCE_OKHTTP);
@@ -86,6 +98,12 @@ public class DiagnosticsReportTest {
         getDebuggingData().setVideoIdsIncluded(mSavedVideoIds);
         AppPrefs.instance(getContext()).setWebProxyUri(mSavedProxyUri);
         setLocale(mSavedLanguage, mSavedCountry);
+        UtubotSettings settings = UtubotSettings.instance(getContext());
+        settings.setFilmsRdProxyEnabled(mSavedFilmsRdProxyEnabled);
+        settings.setFilmsRdProxyUrl(mSavedFilmsRdProxyUrl);
+        settings.setFilmsRdProxyUsername(mSavedFilmsRdProxyUsername);
+        settings.setFilmsRdProxyPassword(mSavedFilmsRdProxyPassword);
+        UtubotRdProxy.resetForTesting();
         Utils.sHandler.removeCallbacksAndMessages(null);
     }
 
@@ -145,6 +163,8 @@ public class DiagnosticsReportTest {
         assertTrue(network.getBoolean("conscryptEnabled"));
         assertFalse(network.getBoolean("ipv6TestEnabled"));
         assertTrue(network.has("ipv6Disabled"));
+        assertFalse(network.getBoolean("filmsRdProxyEnabled"));
+        assertFalse(network.has("filmsRdProxyError"));
 
         assertEquals(MediaServiceData.instance().getClientOrder(), toList(settings.getJSONArray("youtubeClientsOrder")));
         assertFalse(settings.isNull("currentClient"));
@@ -204,6 +224,27 @@ public class DiagnosticsReportTest {
 
         assertEquals(YouTubeServiceManager.getCurrentClientName(), settings.getString("currentClient"));
         assertFalse(settings.getString("currentClient").isEmpty());
+    }
+
+    @Test
+    public void theRealDebridProxyErrorIsReportedWithoutItsAddressOrCredentials() throws Exception {
+        UtubotSettings settings = UtubotSettings.instance(getContext());
+        settings.setFilmsRdProxyEnabled(true);
+        settings.setFilmsRdProxyUrl("http://home.example.org:3128");
+        settings.setFilmsRdProxyUsername("proxyuser");
+        settings.setFilmsRdProxyPassword("pa55word");
+        UtubotRdProxy.markUnreachable();
+
+        JSONObject report = build(null, 0, Collections.emptyList());
+        JSONObject network = report.getJSONObject("app").getJSONObject("settings").getJSONObject("network");
+
+        assertTrue(network.getBoolean("filmsRdProxyEnabled"));
+        assertEquals(UtubotRdProxy.UNREACHABLE, network.getString("filmsRdProxyError"));
+        String json = report.toString();
+
+        for (String secret : Arrays.asList("proxyuser", "pa55word", "home.example.org")) {
+            assertFalse(secret + " in " + json, json.contains(secret));
+        }
     }
 
     @Test

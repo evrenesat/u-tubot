@@ -35,11 +35,21 @@ public class UtubotRealDebridClient {
     private static final String STREAM_SUFFIX = ".json";
 
     private final String mAddonUrl;
+    private final UtubotRdProxy.Config mProxy;
 
     public UtubotRealDebridClient(String addonUrl, @Nullable String realDebridToken) {
+        this(addonUrl, realDebridToken, UtubotRdProxy.of(false, null, null, null));
+    }
+
+    public UtubotRealDebridClient(String addonUrl, @Nullable String realDebridToken, UtubotRdProxy.Config proxy) {
         String url = addonUrl == null ? "" : addonUrl.trim();
         String token = realDebridToken == null ? "" : realDebridToken.trim();
         mAddonUrl = stripTrailingSlash(url.replace(TOKEN_PLACEHOLDER, token));
+        mProxy = proxy;
+    }
+
+    public UtubotRealDebridClient(UtubotSettings settings) {
+        this(settings.getFilmsAddonUrl(), settings.getFilmsRealDebridToken(), UtubotRdProxy.fromSettings(settings));
     }
 
     /**
@@ -143,10 +153,11 @@ public class UtubotRealDebridClient {
             throw new IOException("A stream addon address and an IMDb id are needed");
         }
 
-        OkHttpClient client = new OkHttpClient.Builder()
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
                 .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .build();
+                .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        UtubotRdProxy.apply(builder, mProxy);
+        OkHttpClient client = builder.build();
 
         Request request;
 
@@ -157,12 +168,19 @@ public class UtubotRealDebridClient {
         }
 
         try (Response response = client.newCall(request).execute()) {
+            UtubotRdProxy.clearError();
+
             if (!response.isSuccessful()) {
                 throw new IOException("Addon returned HTTP " + response.code());
             }
 
             return response.body() != null ? response.body().string() : "";
         } catch (IOException e) {
+            if (mProxy.enabled && UtubotRdProxy.isConnectFailure(e)) {
+                UtubotRdProxy.markUnreachable();
+                throw new IOException(UtubotRdProxy.UNREACHABLE);
+            }
+
             // Transport errors can quote the request address, which may hold the key: say only the kind of failure.
             if (e.getMessage() != null && (e.getMessage().startsWith("Addon returned") || e.getMessage().startsWith("A stream addon"))) {
                 throw e;
@@ -176,16 +194,25 @@ public class UtubotRealDebridClient {
      * Asks the add-on's link for an uncached stream, which makes Real-Debrid start downloading the file. The answer is the "downloading"
      * video, so nothing is played. True when the request was made.
      */
-    public boolean startDownload(Stream stream) {
-        OkHttpClient client = new OkHttpClient.Builder()
+    public boolean startDownload(Stream stream) throws IOException {
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
                 .followRedirects(false)
                 .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .build();
+                .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        UtubotRdProxy.apply(builder, mProxy);
+        OkHttpClient client = builder.build();
 
         try (Response response = client.newCall(new Request.Builder().url(stream.url).get().build()).execute()) {
+            UtubotRdProxy.clearError();
             return response.code() < 500;
-        } catch (IOException | IllegalArgumentException e) {
+        } catch (IOException e) {
+            if (mProxy.enabled && UtubotRdProxy.isConnectFailure(e)) {
+                UtubotRdProxy.markUnreachable();
+                throw new IOException(UtubotRdProxy.UNREACHABLE);
+            }
+
+            return false;
+        } catch (IllegalArgumentException e) {
             return false;
         }
     }
@@ -242,7 +269,7 @@ public class UtubotRealDebridClient {
 
     /** Asks whether a stream answers with the placeholder; the client in the app, a fake in tests */
     public interface PlaceholderCheck {
-        boolean is(Stream stream);
+        boolean is(Stream stream) throws IOException;
     }
 
     /** Whether an address (a redirect target or a stream address) is a "downloading" placeholder video, not the film */
@@ -264,7 +291,7 @@ public class UtubotRealDebridClient {
 
     /** The first stream from {@code from} on that is not a placeholder; {@code skipped} runs for each one passed over. Null when none is left. */
     @Nullable
-    public static Stream firstPlayable(List<Stream> streams, int from, PlaceholderCheck isPlaceholder, @Nullable Runnable skipped) {
+    public static Stream firstPlayable(List<Stream> streams, int from, PlaceholderCheck isPlaceholder, @Nullable Runnable skipped) throws IOException {
         for (int i = Math.max(0, from); i < streams.size(); i++) {
             if (streams.get(i).isUncached()) {
                 continue; // never chosen by itself
@@ -286,20 +313,29 @@ public class UtubotRealDebridClient {
      * Whether the stream's address answers with the placeholder video: the add-on's link redirects to the film's file, or to the placeholder
      * while Real-Debrid is still downloading it. A failed check is not a placeholder (the player then tries the stream itself).
      */
-    public boolean resolvesToPlaceholder(Stream stream) {
+    public boolean resolvesToPlaceholder(Stream stream) throws IOException {
         if (isPlaceholderAddress(stream.url)) {
             return true;
         }
 
-        OkHttpClient client = new OkHttpClient.Builder()
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
                 .followRedirects(false)
                 .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .build();
+                .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        UtubotRdProxy.apply(builder, mProxy);
+        OkHttpClient client = builder.build();
 
         try (Response response = client.newCall(new Request.Builder().url(stream.url).get().build()).execute()) {
+            UtubotRdProxy.clearError();
             return isPlaceholderAddress(response.header("Location"));
-        } catch (IOException | IllegalArgumentException e) {
+        } catch (IOException e) {
+            if (mProxy.enabled && UtubotRdProxy.isConnectFailure(e)) {
+                UtubotRdProxy.markUnreachable();
+                throw new IOException(UtubotRdProxy.UNREACHABLE);
+            }
+
+            return false;
+        } catch (IllegalArgumentException e) {
             return false;
         }
     }

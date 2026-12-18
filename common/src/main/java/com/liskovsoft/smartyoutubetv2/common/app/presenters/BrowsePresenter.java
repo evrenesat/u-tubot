@@ -1927,7 +1927,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
     private UtubotFilmsCatalogRows.Source filmsCatalogSource(Context appContext) {
         UtubotSettings settings = UtubotSettings.instance(appContext);
-        UtubotStremioClient client = new UtubotStremioClient(settings.getUrl(), settings.getToken());
+        UtubotStremioClient client = new UtubotStremioClient(settings);
 
         return new UtubotFilmsCatalogRows.Source() {
             @Override

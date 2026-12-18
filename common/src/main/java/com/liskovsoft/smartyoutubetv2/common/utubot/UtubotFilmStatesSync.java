@@ -97,7 +97,7 @@ public final class UtubotFilmStatesSync {
         }
 
         try {
-            return sync(new UtubotFilmStates(context), new UtubotStremioClient(settings.getUrl(), settings.getToken()));
+            return sync(new UtubotFilmStates(context), new UtubotStremioClient(settings));
         } catch (IOException e) {
             return false;
         }

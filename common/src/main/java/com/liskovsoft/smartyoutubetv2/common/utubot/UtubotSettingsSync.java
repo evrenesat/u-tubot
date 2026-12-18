@@ -23,7 +23,7 @@ import java.util.List;
  * restart; a server that does not answer leaves every value as it was.
  */
 public final class UtubotSettingsSync {
-    public static final int SCHEMA_VERSION = 3;
+    public static final int SCHEMA_VERSION = 4;
     /** The schema the first synced keys came with: a TV that synced before the schema had a number is at this one */
     static final int FIRST_SCHEMA = 1;
     public static final int REQUEST_TIMEOUT_MS = 5000;
@@ -42,7 +42,7 @@ public final class UtubotSettingsSync {
     private static final String STATE_SECRET_ACCEPTED = "secret_accepted";
     private static final String STATE_SECRET_OFFERS = "secret_offers";
     /** The secrets that follow the server (their names on the server), in step with {@code ai/settings/schema.json} */
-    public static final String[] SECRET_NAMES = {"films_rd_token", "films_addon_url"};
+    public static final String[] SECRET_NAMES = {"films_rd_token", "films_addon_url", "films_rd_proxy_username", "films_rd_proxy_password"};
     private static final String OUT_VALUE = "v";
     private static final String OUT_BASE = "base";
 
@@ -83,6 +83,8 @@ public final class UtubotSettingsSync {
             new Key("updates.development_mode", "development_mode", Kind.BOOL, 2),
             new Key("browse.refresh_minutes", "browse_refresh_minutes", Kind.INT, 2),
             new Key("screen.share", "screen_share", Kind.BOOL, 3),
+            new Key("films.rd_proxy_enabled", "films_rd_proxy_enabled", Kind.BOOL, 4),
+            new Key("films.rd_proxy_url", "films_rd_proxy_url", Kind.STRING, 4),
     };
 
     public enum Status {

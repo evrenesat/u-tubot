@@ -10,6 +10,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.base.BasePresenter;
+import com.liskovsoft.smartyoutubetv2.common.utils.SimpleEditDialog;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -71,6 +72,11 @@ public class UtubotFilmsSettingsPresenter extends BasePresenter<Void> {
                 option -> showFewStreams())));
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_films_addon), addonNote(context),
                 option -> UtubotFilmsDeveloperPresenter.instance(context).show())));
+        categories.add(OptionCategory.singleSwitch(UiOptionItem.from(context.getString(R.string.utubot_films_rd_proxy),
+                context.getString(R.string.utubot_films_rd_proxy_desc),
+                option -> mSettings.setFilmsRdProxyEnabled(option.isSelected()), mSettings.isFilmsRdProxyEnabled())));
+        categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_films_rd_proxy_url), proxyNote(context),
+                option -> editProxyUrl())));
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_films_stremio_sync),
                 stremioStatus(context), option -> syncStremio())));
 
@@ -79,6 +85,21 @@ public class UtubotFilmsSettingsPresenter extends BasePresenter<Void> {
 
     private String addonNote(Context context) {
         return mSettings.getFilmsAddonUrl().isEmpty() ? context.getString(R.string.utubot_token_unset) : context.getString(R.string.utubot_token_set);
+    }
+
+    private String proxyNote(Context context) {
+        return mSettings.getFilmsRdProxyUrl().isEmpty() ? context.getString(R.string.utubot_token_unset) : mSettings.getFilmsRdProxyUrl();
+    }
+
+    private void editProxyUrl() {
+        Context context = getContext();
+        AppDialogPresenter.instance(context).closeDialog();
+        SimpleEditDialog.OnChange onChange = newValue -> {
+            mSettings.setFilmsRdProxyUrl(newValue);
+            return true;
+        };
+        SimpleEditDialog.show(context, context.getString(R.string.utubot_films_rd_proxy_url),
+                context.getString(R.string.utubot_films_rd_proxy_url_hint), mSettings.getFilmsRdProxyUrl(), onChange, this::show);
     }
 
     private String progressConflictLabel(Context context) {

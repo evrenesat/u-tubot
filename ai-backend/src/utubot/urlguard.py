@@ -9,6 +9,8 @@ from urllib.parse import urlencode
 
 import httpx
 
+from .rdproxy import RdProxy, RdProxyUnreachable
+
 IPAddr = ipaddress.IPv4Address | ipaddress.IPv6Address
 Resolver = Callable[[str, int], Awaitable[list[str]]]
 
@@ -132,26 +134,34 @@ def guarded_get(
     transport: httpx.AsyncBaseTransport | None = None,
     resolver: Resolver = system_resolver,
     headers: Mapping[str, str] | None = None,
+    rd_proxy: RdProxy | None = None,
 ) -> _GuardedGet:
     """Async context manager yielding a streaming response; every hop is validated and pinned.
 
-    `headers` are sent on every hop; the pinned `Host` header always wins over them.
+    `headers` are sent on every hop; the pinned `Host` header always wins over them. With `rd_proxy`, a
+    Real-Debrid host uses the configured proxy; an unreachable proxy raises `RdProxyUnreachable`, never direct.
     """
-    return _GuardedGet(url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers)
+    return _GuardedGet(url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers, rd_proxy)
 
 
 class _GuardedGet:
     def __init__(
-        self, url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers=None
+        self, url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers=None, rd_proxy=None
     ):
         self.url = httpx.URL(url)
         self.headers = {k: v for k, v in (headers or {}).items() if k.lower() != "host"}
         self.allow_hosts = list(allow_hosts)
         self.max_redirects = max_redirects
         self.resolver = resolver
+        self.rd_proxy = rd_proxy
         self.client = httpx.AsyncClient(
             follow_redirects=False, timeout=timeout_s, transport=transport
         )
+        self.proxy_client: httpx.AsyncClient | None = None
+        if rd_proxy is not None and rd_proxy.matches(self.url):
+            self.proxy_client = httpx.AsyncClient(
+                follow_redirects=False, timeout=timeout_s, proxy=rd_proxy.httpx_proxy()
+            )
         self.resp: httpx.Response | None = None
 
     async def __aenter__(self) -> httpx.Response:
@@ -172,7 +182,17 @@ class _GuardedGet:
                 headers={**self.headers, "Host": url.netloc.decode()},
                 extensions={"sni_hostname": url.host},
             )
-            resp = await self.client.send(request, stream=True)
+            client = (
+                self.proxy_client
+                if self.rd_proxy is not None and self.rd_proxy.matches(url)
+                else self.client
+            )
+            try:
+                resp = await client.send(request, stream=True)
+            except (httpx.ProxyError, httpx.ConnectError, httpx.ConnectTimeout):
+                if client is self.proxy_client:
+                    raise RdProxyUnreachable() from None
+                raise
             if resp.is_redirect and resp.headers.get("location"):
                 target = url.join(resp.headers["location"])
                 await resp.aclose()
@@ -189,6 +209,8 @@ class _GuardedGet:
         if self.resp is not None:
             await self.resp.aclose()
         await self.client.aclose()
+        if self.proxy_client is not None:
+            await self.proxy_client.aclose()
 
 
 class RequestTooLarge(ValueError):
@@ -207,6 +229,7 @@ async def guarded_request(
     resolver: Resolver = system_resolver,
     json_body: Any = None,
     query: dict[str, str] | None = None,
+    rd_proxy: RdProxy | None = None,
 ) -> tuple[int, bytes]:
     """One validated request (GET or POST) and its body, capped at `limit` bytes.
 
@@ -214,6 +237,7 @@ async def guarded_request(
     answer cannot exhaust memory. Returns `(status_code, body)`; a refused hop raises `UrlRejected`.
     """
     client = httpx.AsyncClient(follow_redirects=False, timeout=timeout_s, transport=transport)
+    proxy_client: httpx.AsyncClient | None = None
     try:
         target = httpx.URL(url)
         if query:
@@ -229,7 +253,19 @@ async def guarded_request(
                 headers={"Host": target.netloc.decode()},
                 extensions={"sni_hostname": target.host},
             )
-            resp = await client.send(request)
+            chosen = client
+            if rd_proxy is not None and rd_proxy.matches(target):
+                if proxy_client is None:
+                    proxy_client = httpx.AsyncClient(
+                        follow_redirects=False, timeout=timeout_s, proxy=rd_proxy.httpx_proxy()
+                    )
+                chosen = proxy_client
+            try:
+                resp = await chosen.send(request)
+            except (httpx.ProxyError, httpx.ConnectError, httpx.ConnectTimeout):
+                if chosen is proxy_client:
+                    raise RdProxyUnreachable() from None
+                raise
             if resp.is_redirect and resp.headers.get("location"):
                 target = target.join(resp.headers["location"])
                 continue
@@ -242,3 +278,5 @@ async def guarded_request(
         raise UrlRejected("too many redirects")
     finally:
         await client.aclose()
+        if proxy_client is not None:
+            await proxy_client.aclose()

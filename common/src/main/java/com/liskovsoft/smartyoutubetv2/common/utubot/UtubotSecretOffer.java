@@ -20,7 +20,19 @@ final class UtubotSecretOffer {
     }
 
     static int questionOf(String name) {
-        return name.equals("films_addon_url") ? R.string.utubot_secret_offer_addon : R.string.utubot_secret_offer_token;
+        if (name.equals("films_addon_url")) {
+            return R.string.utubot_secret_offer_addon;
+        }
+
+        if (name.equals("films_rd_proxy_username")) {
+            return R.string.utubot_secret_offer_proxy_username;
+        }
+
+        if (name.equals("films_rd_proxy_password")) {
+            return R.string.utubot_secret_offer_proxy_password;
+        }
+
+        return R.string.utubot_secret_offer_token;
     }
 
     /**

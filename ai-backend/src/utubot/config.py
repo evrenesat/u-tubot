@@ -344,6 +344,12 @@ class WatchedCutsConfig(BaseModel):
     # Hosts the server may fetch a film stream from although they are private or use a port other
     # than 80/443 (a media host on the LAN, a test file server). Empty keeps the public-only rule.
     film_stream_hosts: list[str] = Field(default_factory=list)
+    # The home proxy for Real-Debrid film traffic: http://host:port or socks5://host:port. Off is direct;
+    # on never falls back to direct. The optional credentials come from the named environment variables.
+    rd_proxy_enabled: bool = False
+    rd_proxy_url: str = ""
+    rd_proxy_username_env: str = "UTUBOT_RD_PROXY_USERNAME"
+    rd_proxy_password_env: str = "UTUBOT_RD_PROXY_PASSWORD"
 
     @model_validator(mode="after")
     def _chunk_order(self) -> WatchedCutsConfig:

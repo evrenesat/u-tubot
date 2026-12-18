@@ -25,7 +25,7 @@ public final class ReportRedaction {
     }
 
     /**
-     * @param secrets values held by the app (Real-Debrid token, device token, add-on address) removed wherever they appear
+     * @param secrets values held by the app (Real-Debrid token, device token, add-on address, proxy credentials) removed wherever they appear
      */
     public static String redact(@Nullable String text, String... secrets) {
         if (text == null || text.isEmpty()) {

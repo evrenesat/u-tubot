@@ -233,6 +233,8 @@ public class UtubotSettingsSyncTest {
         mServer.values.put("updates.interval_minutes", 5);
         mServer.values.put("updates.development_mode", mSettings.getSyncedValue("development_mode"));
         mServer.values.put("browse.refresh_minutes", 10);
+        mServer.values.put("films.rd_proxy_enabled", false);
+        mServer.values.put("films.rd_proxy_url", "");
 
         for (String key : mServer.values.keySet()) {
             mServer.revs.put(key, 0);
@@ -604,7 +606,7 @@ public class UtubotSettingsSyncTest {
         assertEquals(1, post.optInt("from_schema"));
         assertEquals(UtubotSettingsSync.SCHEMA_VERSION, post.optInt("schema_version"));
         JSONArray changes = post.optJSONArray("changes");
-        assertEquals(8, changes.length());
+        assertEquals(10, changes.length());
 
         for (int i = 0; i < changes.length(); i++) {
             JSONObject change = changes.optJSONObject(i);

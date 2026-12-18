@@ -40,6 +40,12 @@ public class UtubotFilmsDeveloperPresenter extends BasePresenter<Void> {
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_token), setOrNot(mSettings.getFilmsRealDebridToken()),
                 option -> edit(R.string.utubot_films_token, R.string.utubot_films_token_hint, mSettings::getFilmsRealDebridToken,
                         mSettings::setFilmsRealDebridToken, true)));
+        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_rd_proxy_username), setOrNot(mSettings.getFilmsRdProxyUsername()),
+                option -> edit(R.string.utubot_films_rd_proxy_username, R.string.utubot_films_rd_proxy_username_hint, mSettings::getFilmsRdProxyUsername,
+                        mSettings::setFilmsRdProxyUsername, true)));
+        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_rd_proxy_password), setOrNot(mSettings.getFilmsRdProxyPassword()),
+                option -> edit(R.string.utubot_films_rd_proxy_password, R.string.utubot_films_rd_proxy_password_hint, mSettings::getFilmsRdProxyPassword,
+                        mSettings::setFilmsRdProxyPassword, true)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_imdb), dash(mSettings.getFilmsImdbId()),
                 option -> edit(R.string.utubot_films_imdb, R.string.utubot_films_imdb_hint, mSettings::getFilmsImdbId, mSettings::setFilmsImdbId, false)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_list), option -> openFilms()));

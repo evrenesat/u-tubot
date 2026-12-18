@@ -192,7 +192,7 @@ public final class UtubotFilmCutOpen {
         UtubotFilmReleases releases = new UtubotFilmReleases(context);
         UtubotFilmsProgress progress = new UtubotFilmsProgress(context);
         Executor main = command -> AndroidSchedulers.mainThread().scheduleDirect(command);
-        StreamSource source = facts -> new UtubotRealDebridClient(settings.getFilmsAddonUrl(), settings.getFilmsRealDebridToken())
+        StreamSource source = facts -> new UtubotRealDebridClient(settings)
                 .streamsWithUncachedFallback(facts.type, facts.progressId, settings.getFilmsFewStreams());
 
         open(videoId, releases.find(videoId), cut, film, source, IO, main, (video, c) -> {
@@ -211,7 +211,9 @@ public final class UtubotFilmCutOpen {
 
             @Override
             public void failed(Facts facts, Exception error) {
-                MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_film_streams_failed));
+                String proxyMessage = UtubotRdProxy.userMessage(error);
+                MessageHelpers.showLongMessage(context, proxyMessage != null ? proxyMessage
+                        : context.getString(R.string.utubot_cut_film_streams_failed));
             }
         }, progress);
     }
@@ -275,7 +277,7 @@ public final class UtubotFilmCutOpen {
 
         IO.execute(() -> {
             try {
-                UtubotRealDebridClient client = new UtubotRealDebridClient(settings.getFilmsAddonUrl(), settings.getFilmsRealDebridToken());
+                UtubotRealDebridClient client = new UtubotRealDebridClient(settings);
                 List<Stream> streams = UtubotRealDebridClient.sortedFor(client.streamsWithUncachedFallback(facts.type, facts.progressId,
                         settings.getFilmsFewStreams()), device,
                         UtubotStreamChoice.runningSecondsFor(0, UtubotRealDebridClient.TYPE_SERIES.equals(facts.type)));
@@ -296,8 +298,10 @@ public final class UtubotFilmCutOpen {
 
                 AndroidSchedulers.mainThread().scheduleDirect(() -> UtubotMenu.requestRebuild(context, video, cut.presetId));
             } catch (Exception e) {
+                String proxyMessage = UtubotRdProxy.userMessage(e);
                 AndroidSchedulers.mainThread().scheduleDirect(() ->
-                        MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_film_streams_failed)));
+                        MessageHelpers.showLongMessage(context, proxyMessage != null ? proxyMessage
+                                : context.getString(R.string.utubot_cut_film_streams_failed)));
             }
         });
     }

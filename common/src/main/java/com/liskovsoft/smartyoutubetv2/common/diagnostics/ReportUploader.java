@@ -174,7 +174,8 @@ public final class ReportUploader {
     }
 
     private static String[] secretsOf(UtubotSettings settings) {
-        return new String[]{settings.getToken(), settings.getFilmsRealDebridToken(), settings.getFilmsAddonUrl()};
+        return new String[]{settings.getToken(), settings.getFilmsRealDebridToken(), settings.getFilmsAddonUrl(),
+                settings.getFilmsRdProxyUsername(), settings.getFilmsRdProxyPassword()};
     }
 
     private static List<String> readLines(List<File> files) {

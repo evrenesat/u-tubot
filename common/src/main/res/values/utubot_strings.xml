@@ -49,6 +49,8 @@
     <string name="utubot_update_checks_desc">Also on the web Settings page. Off: the app only looks when you choose Check for updates</string>
     <string name="utubot_secret_offer_token">Keep this Real-Debrid token on your server so your other TVs get it?</string>
     <string name="utubot_secret_offer_addon">Keep this stream add-on address on your server so your other TVs get it?</string>
+    <string name="utubot_secret_offer_proxy_username">Keep this proxy username on your server so your other TVs get it?</string>
+    <string name="utubot_secret_offer_proxy_password">Keep this proxy password on your server so your other TVs get it?</string>
     <string name="utubot_secret_offer_yes">Keep it on my server</string>
     <string name="utubot_secret_offer_no">Not now</string>
     <string name="utubot_update_interval">Update check interval</string>
@@ -91,6 +93,15 @@
     <string name="utubot_films_developer">Films developer entry</string>
     <string name="utubot_films_developer_desc">Developer spike: play Real-Debrid film streams from a Stremio addon. Off by default</string>
     <string name="utubot_films_open">Films (developer)</string>
+    <string name="utubot_films_rd_proxy">Real-Debrid proxy</string>
+    <string name="utubot_films_rd_proxy_desc">Send every Real-Debrid request from this TV through your home proxy. Off uses a direct connection.</string>
+    <string name="utubot_films_rd_proxy_url">Real-Debrid proxy address</string>
+    <string name="utubot_films_rd_proxy_url_hint">http://host:port or socks5://host:port</string>
+    <string name="utubot_films_rd_proxy_username">Proxy username</string>
+    <string name="utubot_films_rd_proxy_username_hint">Optional username for the home proxy</string>
+    <string name="utubot_films_rd_proxy_password">Proxy password</string>
+    <string name="utubot_films_rd_proxy_password_hint">Optional password for the home proxy</string>
+    <string name="utubot_films_rd_proxy_unreachable">Real-Debrid proxy unreachable</string>
     <string name="utubot_films_addon">Stream addon address</string>
     <string name="utubot_films_addon_hint">https://torrentio.strem.fun/debridoptions=nodownloadlinks|realdebrid={token}</string>
     <string name="utubot_films_token">Real-Debrid token</string>

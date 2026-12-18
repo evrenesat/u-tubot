@@ -505,6 +505,10 @@ max_tokens = 2000
 # film_cache_hours = 24            # a downloaded film is removed after this long unused
 # film_timeout_s = 60              # per read of the download
 # film_stream_hosts = []           # private or non-standard-port hosts the server may download from (a LAN media host, a test server)
+# rd_proxy_enabled = false         # route Real-Debrid film traffic through the home proxy; off is direct, on never falls back
+# rd_proxy_url = ""                # http://host:port or socks5://host:port
+# rd_proxy_username_env = "UTUBOT_RD_PROXY_USERNAME" # optional proxy username, read from this environment variable
+# rd_proxy_password_env = "UTUBOT_RD_PROXY_PASSWORD" # optional proxy password, read from this environment variable
 # max_video_minutes = 90           # longer videos refuse Watched (Quick may still fit)
 # video_max_bytes = 1073741824     # stored video copy cap; ffmpeg picks a <=360p format
 # video_format = "bestvideo[height<=360][ext=mp4]/bestvideo[height<=360]/best[height<=360]/worst"

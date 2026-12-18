@@ -45,6 +45,8 @@ import com.liskovsoft.smartyoutubetv2.common.exoplayer.errors.DashDefaultLoadErr
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.errors.SabrDefaultLoadErrorHandlingPolicy;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.errors.TrackErrorFixer;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.googlecommon.common.helpers.DefaultHeaders;
 
@@ -216,6 +218,19 @@ public class ExoMediaSourceFactory {
                 return hlsSource;
             case C.TYPE_OTHER:
                 DataSource.Factory extractorFactory = getMediaDataSourceFactory();
+
+                if (UtubotRdProxy.isRdUrl(uri.toString())) {
+                    UtubotRdProxy.Config proxy = UtubotRdProxy.fromSettings(UtubotSettings.instance(mContext));
+
+                    if (proxy.enabled) {
+                        try {
+                            extractorFactory = buildRdProxyDataSourceFactory(proxy);
+                        } catch (IOException e) {
+                            throw new IllegalStateException(UtubotRdProxy.UNREACHABLE);
+                        }
+                    }
+                }
+
                 DataSource.Factory wrapped = wrapper != null ? wrapper.wrap(extractorFactory) : null;
                 ExtractorMediaSource extractorSource = new ExtractorMediaSource.Factory(wrapped != null ? wrapped : extractorFactory)
                         .setExtractorsFactory(new DefaultExtractorsFactory())
@@ -341,6 +356,17 @@ public class ExoMediaSourceFactory {
                 .build();
         OkHttpDataSourceFactory dataSourceFactory = new OkHttpDataSourceFactory(client, USER_AGENT,
                 bandwidthMeter);
+        addCommonHeaders(dataSourceFactory);
+        return dataSourceFactory;
+    }
+
+    /** A Real-Debrid progressive stream: its own OkHttp factory, routed through the home proxy when it is on */
+    private HttpDataSource.Factory buildRdProxyDataSourceFactory(UtubotRdProxy.Config proxy) throws IOException {
+        OkHttpClient.Builder builder = OkHttpManager.instance().getClient().newBuilder()
+                .readTimeout((int) OkHttpManager.getReadTimeoutMs(), TimeUnit.MILLISECONDS)
+                .eventListenerFactory(Connections.LISTENER);
+        UtubotRdProxy.apply(builder, proxy);
+        OkHttpDataSourceFactory dataSourceFactory = new OkHttpDataSourceFactory(builder.build(), USER_AGENT, null);
         addCommonHeaders(dataSourceFactory);
         return dataSourceFactory;
     }

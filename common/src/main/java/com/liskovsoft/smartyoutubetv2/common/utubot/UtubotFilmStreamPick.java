@@ -4,6 +4,7 @@ import androidx.annotation.Nullable;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,7 +23,7 @@ public final class UtubotFilmStreamPick {
     /** The stream that plays, or null when none of the cached streams is playable */
     @Nullable
     public static Stream resolve(List<Stream> streams, @Nullable Stream chosen, UtubotRealDebridClient.PlaceholderCheck isPlaceholder,
-                                 @Nullable Runnable skipped) {
+                                 @Nullable Runnable skipped) throws IOException {
         int from = chosen == null ? 0 : Math.max(0, streams.indexOf(chosen));
 
         return UtubotRealDebridClient.firstPlayable(streams, from, isPlaceholder, skipped);

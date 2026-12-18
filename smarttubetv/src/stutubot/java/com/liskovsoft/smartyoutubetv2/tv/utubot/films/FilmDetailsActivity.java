@@ -44,6 +44,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamPrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStatesSync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMenu;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
@@ -500,7 +501,7 @@ public class FilmDetailsActivity extends Activity {
 
         mIo.execute(() -> {
             try {
-                UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
+                UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings);
                 List<Stream> streams = UtubotRealDebridClient.sortedFor(client.streamsWithUncachedFallback(mItem.isSeries() ? UtubotRealDebridClient.TYPE_SERIES
                         : UtubotRealDebridClient.TYPE_MOVIE, videoId, mSettings.getFilmsFewStreams()), mDevice, runningSeconds());
                 mHandler.post(() -> {
@@ -511,6 +512,7 @@ public class FilmDetailsActivity extends Activity {
             } catch (Exception e) {
                 com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.failed("film streams", null, e);
                 Log.w(TAG, "Streams failed: " + e.getMessage());
+                String proxyMessage = UtubotRdProxy.userMessage(e);
                 mHandler.post(() -> {
                     if (mDestroyed || !videoId.equals(videoId())) {
                         return;
@@ -519,7 +521,8 @@ public class FilmDetailsActivity extends Activity {
                     mStreamList.removeAllViews();
                     setStreamStatus("");
                     mPlay.setText("No streams");
-                    View error = FilmsUi.errorBlock(this, "Cannot load streams. Check the connection and try again.", v -> loadStreams());
+                    View error = FilmsUi.errorBlock(this, proxyMessage != null ? proxyMessage
+                            : "Cannot load streams. Check the connection and try again.", v -> loadStreams());
                     mStreamList.addView(error);
                     FilmsUi.retryButton(error).requestFocus();
                 });
@@ -578,7 +581,7 @@ public class FilmDetailsActivity extends Activity {
                 return 0;
             }
 
-            UtubotRealDebridClient client = new UtubotRealDebridClient(addonUrl, token);
+            UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings);
             Stream pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesToPlaceholder, null);
 
             if (pick == null) {
@@ -728,24 +731,28 @@ public class FilmDetailsActivity extends Activity {
         }
 
         List<Stream> streams = new ArrayList<>(mStreams);
-        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
+        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings);
 
         mIo.execute(() -> {
-            Stream pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesToPlaceholder,
-                    () -> mHandler.post(() -> Toast.makeText(this, R.string.utubot_films_not_cached, Toast.LENGTH_SHORT).show()));
+            try {
+                Stream pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesToPlaceholder,
+                        () -> mHandler.post(() -> Toast.makeText(this, R.string.utubot_films_not_cached, Toast.LENGTH_SHORT).show()));
 
-            mHandler.post(() -> {
-                if (mDestroyed) {
-                    return;
-                }
+                mHandler.post(() -> {
+                    if (mDestroyed) {
+                        return;
+                    }
 
-                if (pick == null) {
-                    Toast.makeText(this, R.string.utubot_films_none_cached, Toast.LENGTH_LONG).show();
-                    addUncachedFallback();
-                } else {
-                    open(pick);
-                }
-            });
+                    if (pick == null) {
+                        Toast.makeText(this, R.string.utubot_films_none_cached, Toast.LENGTH_LONG).show();
+                        addUncachedFallback();
+                    } else {
+                        open(pick);
+                    }
+                });
+            } catch (Exception e) {
+                showStreamFailure(e);
+            }
         });
     }
 
@@ -756,7 +763,7 @@ public class FilmDetailsActivity extends Activity {
         }
 
         mFallbackAsked = true;
-        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
+        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings);
         String type = mItem.isSeries() ? UtubotRealDebridClient.TYPE_SERIES : UtubotRealDebridClient.TYPE_MOVIE;
         String videoId = videoId();
 
@@ -777,13 +784,17 @@ public class FilmDetailsActivity extends Activity {
                 .setTitle(R.string.utubot_films_uncached_title)
                 .setMessage(R.string.utubot_films_uncached_message)
                 .setPositiveButton(R.string.utubot_films_uncached_start, (dialog, which) -> mIo.execute(() -> {
-                    boolean started = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken()).startDownload(stream);
+                    try {
+                        boolean started = new UtubotRealDebridClient(mSettings).startDownload(stream);
 
-                    mHandler.post(() -> {
-                        if (!mDestroyed) {
-                            Toast.makeText(this, started ? R.string.utubot_films_uncached_started : R.string.utubot_films_failed, Toast.LENGTH_LONG).show();
-                        }
-                    });
+                        mHandler.post(() -> {
+                            if (!mDestroyed) {
+                                Toast.makeText(this, started ? R.string.utubot_films_uncached_started : R.string.utubot_films_failed, Toast.LENGTH_LONG).show();
+                            }
+                        });
+                    } catch (Exception e) {
+                        showStreamFailure(e);
+                    }
                 }))
                 .setNegativeButton(R.string.utubot_films_uncached_cancel, null)
                 .show();
@@ -860,17 +871,21 @@ public class FilmDetailsActivity extends Activity {
             return;
         }
 
-        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
+        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings);
         List<Stream> streams = new ArrayList<>(mStreams);
 
         mIo.execute(() -> {
-            Stream playsNow = UtubotFilmStreamPick.resolve(streams, null, client::resolvesToPlaceholder, null);
+            try {
+                Stream playsNow = UtubotFilmStreamPick.resolve(streams, null, client::resolvesToPlaceholder, null);
 
-            mHandler.post(() -> {
-                if (!mDestroyed) {
-                    askStreamForCuts(playsNow);
-                }
-            });
+                mHandler.post(() -> {
+                    if (!mDestroyed) {
+                        askStreamForCuts(playsNow);
+                    }
+                });
+            } catch (Exception e) {
+                showStreamFailure(e);
+            }
         });
     }
 
@@ -918,30 +933,44 @@ public class FilmDetailsActivity extends Activity {
     }
 
     private void cutsFor(Stream chosen) {
-        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
+        UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings);
         List<Stream> streams = new ArrayList<>(mStreams);
 
         mIo.execute(() -> {
-            Stream pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesToPlaceholder, null);
+            try {
+                Stream pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesToPlaceholder, null);
 
-            if (pick == null) {
-                mHandler.post(() -> Toast.makeText(this, R.string.utubot_films_none_cached, Toast.LENGTH_LONG).show());
-                return;
-            }
-
-            UtubotFilmPlay film = newFilm(pick);
-            long length = UtubotStreamLength.resolve(new UtubotStreamLength.Known(this).get(film.videoId()), pick.url,
-                    UtubotFilmsCatalog.runtimeMs(mItem.runtime), UtubotStreamLength.platformProbe());
-            film.setReleaseDurationMs(length);
-
-            mHandler.post(() -> {
-                if (mDestroyed) {
+                if (pick == null) {
+                    mHandler.post(() -> Toast.makeText(this, R.string.utubot_films_none_cached, Toast.LENGTH_LONG).show());
                     return;
                 }
 
-                mChosen = pick; // Play now plays this very stream
-                UtubotMenu.showCuts(this, Video.fromFilm(film));
-            });
+                UtubotFilmPlay film = newFilm(pick);
+                long length = UtubotStreamLength.resolve(new UtubotStreamLength.Known(this).get(film.videoId()), pick.url,
+                        UtubotFilmsCatalog.runtimeMs(mItem.runtime), UtubotStreamLength.platformProbe());
+                film.setReleaseDurationMs(length);
+
+                mHandler.post(() -> {
+                    if (mDestroyed) {
+                        return;
+                    }
+
+                    mChosen = pick; // Play now plays this very stream
+                    UtubotMenu.showCuts(this, Video.fromFilm(film));
+                });
+            } catch (Exception e) {
+                showStreamFailure(e);
+            }
+        });
+    }
+
+    private void showStreamFailure(Exception e) {
+        String proxyMessage = UtubotRdProxy.userMessage(e);
+        String message = proxyMessage != null ? proxyMessage : getString(R.string.utubot_films_failed);
+        mHandler.post(() -> {
+            if (!mDestroyed) {
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            }
         });
     }
 

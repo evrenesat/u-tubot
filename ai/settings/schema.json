@@ -1,5 +1,5 @@
 {
- "schema_version": 3,
+ "schema_version": 4,
  "groups": [
   {
    "id": "ai",
@@ -926,6 +926,45 @@
   },
   {
    "scope": "user",
+   "device_override": true,
+   "remote": "rw",
+   "confirm": false,
+   "clients": [
+    "tv"
+   ],
+   "since": 4,
+   "phase": 2,
+   "key": "films.rd_proxy_enabled",
+   "group": "accounts",
+   "title": "Real-Debrid proxy",
+   "description": "Send every Real-Debrid request from this TV through your home proxy. Off uses a direct connection.",
+   "type": "bool",
+   "default": false,
+   "store": "values",
+   "tv_pref": "films_rd_proxy_enabled"
+  },
+  {
+   "scope": "user",
+   "device_override": true,
+   "remote": "rw",
+   "confirm": false,
+   "clients": [
+    "tv"
+   ],
+   "since": 4,
+   "phase": 2,
+   "key": "films.rd_proxy_url",
+   "group": "accounts",
+   "title": "Real-Debrid proxy address",
+   "description": "The home proxy address: http://host:port or socks5://host:port.",
+   "type": "string",
+   "default": "",
+   "max_len": 200,
+   "store": "values",
+   "tv_pref": "films_rd_proxy_url"
+  },
+  {
+   "scope": "user",
    "device_override": false,
    "remote": "rw",
    "confirm": false,
@@ -962,6 +1001,46 @@
    "deliver": "tv",
    "store": "secrets",
    "tv_pref": "films_addon_url",
+   "default": null
+  },
+  {
+   "scope": "user",
+   "device_override": false,
+   "remote": "rw",
+   "confirm": false,
+   "clients": [
+    "tv"
+   ],
+   "since": 4,
+   "phase": 3,
+   "key": "secrets.films_rd_proxy_username",
+   "group": "accounts",
+   "title": "Real-Debrid proxy username",
+   "description": "Optional username for your home Real-Debrid proxy. The page shows only that it is set.",
+   "type": "secret",
+   "deliver": "tv",
+   "store": "secrets",
+   "tv_pref": "films_rd_proxy_username",
+   "default": null
+  },
+  {
+   "scope": "user",
+   "device_override": false,
+   "remote": "rw",
+   "confirm": false,
+   "clients": [
+    "tv"
+   ],
+   "since": 4,
+   "phase": 3,
+   "key": "secrets.films_rd_proxy_password",
+   "group": "accounts",
+   "title": "Real-Debrid proxy password",
+   "description": "Optional password for your home Real-Debrid proxy. The page shows only that it is set.",
+   "type": "secret",
+   "deliver": "tv",
+   "store": "secrets",
+   "tv_pref": "films_rd_proxy_password",
    "default": null
   },
   {

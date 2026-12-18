@@ -109,7 +109,7 @@ public final class UtubotFilmsLibrarySync {
             return Outcome.UNCHANGED;
         }
 
-        UtubotStremioClient client = new UtubotStremioClient(settings.getUrl(), settings.getToken());
+        UtubotStremioClient client = new UtubotStremioClient(settings);
 
         Outcome outcome = new UtubotFilmsLibrarySync(new UtubotFilmsWatchlist(context), client::library)
                 .syncOutcome(minAgeMs, System.currentTimeMillis());

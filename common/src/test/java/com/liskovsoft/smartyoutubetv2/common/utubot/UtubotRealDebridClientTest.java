@@ -304,7 +304,7 @@ public class UtubotRealDebridClientTest {
     }
 
     @Test
-    public void anUncachedEntryIsNeverChosenByTheAutomaticPick() {
+    public void anUncachedEntryIsNeverChosenByTheAutomaticPick() throws Exception {
         Stream u = new Stream("[RD download] u", "https://t/u", 2160, 0);
         Stream c = new Stream("[RD+] c", "https://t/c", 1080, 0);
 
@@ -320,7 +320,7 @@ public class UtubotRealDebridClientTest {
     }
 
     @Test
-    public void thePlayerPassesOverPlaceholdersToTheNextStream() {
+    public void thePlayerPassesOverPlaceholdersToTheNextStream() throws Exception {
         List<Stream> list = java.util.Arrays.asList(new Stream("a", "https://t.example/a", 2160, 0), new Stream("b", "https://t.example/b", 1080, 0),
                 new Stream("c", "https://t.example/c", 720, 0));
         int[] skipped = {0};

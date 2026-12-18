@@ -104,6 +104,8 @@ public class UtubotSettingsSchemaTest {
                 return UtubotSettingsSync.Kind.BOOL;
             case "int":
                 return UtubotSettingsSync.Kind.INT;
+            case "string":
+                return UtubotSettingsSync.Kind.STRING;
             default:
                 // an enum is a number when its choices are numbers (minutes, px/s), text otherwise
                 return setting.getJSONArray("choices").getJSONObject(0).get("value") instanceof Integer
@@ -137,6 +139,10 @@ public class UtubotSettingsSchemaTest {
                 return BrowseCachePolicy.DEFAULT_REFRESH_MINUTES;
             case "screen_share":
                 return true;
+            case "films_rd_proxy_enabled":
+                return false;
+            case "films_rd_proxy_url":
+                return "";
             default:
                 return UtubotSettings.DEFAULT_WAIT_MS;
         }

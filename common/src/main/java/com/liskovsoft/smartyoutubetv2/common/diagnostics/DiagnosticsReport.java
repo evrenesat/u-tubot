@@ -20,6 +20,8 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.NetworkData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
 
@@ -180,6 +182,14 @@ public final class DiagnosticsReport {
         network.put("conscryptEnabled", NetworkData.instance(context).isConscryptEnabled());
         network.put("ipv6TestEnabled", tweaksData.isIpv6TestEnabled());
         network.put("ipv6Disabled", OkHttpManager.isIpv6Disabled());
+        UtubotSettings utubotSettings = UtubotSettings.instance(context);
+        network.put("filmsRdProxyEnabled", utubotSettings.isFilmsRdProxyEnabled());
+        String proxyError = UtubotRdProxy.lastError();
+
+        if (proxyError != null) {
+            network.put("filmsRdProxyError", proxyError);
+        }
+
         settings.put("network", network);
 
         PlayerData playerData = PlayerData.instance(context);

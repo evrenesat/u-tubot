@@ -14,6 +14,7 @@ dependencies = [
   "segno>=0.13",
   "mcp>=2.3",
   "publicsuffix2>=2.20191221",
+  "socksio>=1.0.0",
 ]
 
 [project.optional-dependencies]

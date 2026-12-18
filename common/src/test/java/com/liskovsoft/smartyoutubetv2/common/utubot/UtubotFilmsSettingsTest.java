@@ -32,7 +32,7 @@ public class UtubotFilmsSettingsTest {
     }
 
     @Test
-    public void theSectionHasTheSixFilmsOptionsInOrder() {
+    public void theSectionHasTheEightFilmsOptionsInOrder() {
         List<OptionCategory> categories = UtubotFilmsSettingsPresenter.instance(mActivity).buildCategories();
         List<String> titles = new ArrayList<>();
         List<Integer> types = new ArrayList<>();
@@ -48,11 +48,14 @@ public class UtubotFilmsSettingsTest {
                 mActivity.getString(R.string.utubot_films_progress_conflict),
                 mActivity.getString(R.string.utubot_films_few_streams),
                 mActivity.getString(R.string.utubot_films_addon),
+                mActivity.getString(R.string.utubot_films_rd_proxy),
+                mActivity.getString(R.string.utubot_films_rd_proxy_url),
                 mActivity.getString(R.string.utubot_films_stremio_sync)), titles);
 
-        // The two preferences that flip a state are switches; the rule, the threshold, the addon note and the sync status are rows to open
+        // The preferences that flip a state are switches; the rule, the threshold, the addon note, the proxy address and the sync status are rows to open
         assertEquals(Arrays.asList(OptionCategory.TYPE_SINGLE_SWITCH, OptionCategory.TYPE_SINGLE_SWITCH, OptionCategory.TYPE_SINGLE_BUTTON,
-                OptionCategory.TYPE_SINGLE_BUTTON, OptionCategory.TYPE_SINGLE_BUTTON, OptionCategory.TYPE_SINGLE_BUTTON), types);
+                OptionCategory.TYPE_SINGLE_BUTTON, OptionCategory.TYPE_SINGLE_BUTTON, OptionCategory.TYPE_SINGLE_SWITCH,
+                OptionCategory.TYPE_SINGLE_BUTTON, OptionCategory.TYPE_SINGLE_BUTTON), types);
     }
 
     @Test

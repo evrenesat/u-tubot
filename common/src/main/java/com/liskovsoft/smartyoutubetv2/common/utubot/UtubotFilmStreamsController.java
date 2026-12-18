@@ -48,7 +48,7 @@ public class UtubotFilmStreamsController extends BasePlayerController {
     private void loadStreams(Video video) {
         UtubotFilmPlay film = video.film;
         UtubotSettings settings = UtubotSettings.instance(getContext());
-        UtubotRealDebridClient client = new UtubotRealDebridClient(settings.getFilmsAddonUrl(), settings.getFilmsRealDebridToken());
+        UtubotRealDebridClient client = new UtubotRealDebridClient(settings);
         UtubotFilmDevice device = new UtubotFilmDevice(getContext());
 
         MessageHelpers.showMessage(getContext(), R.string.utubot_films_streams_loading);
@@ -59,7 +59,8 @@ public class UtubotFilmStreamsController extends BasePlayerController {
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(streams -> showStreams(video, streams), error -> {
                     Log.e(TAG, "Streams failed: %s", error.getMessage()); // the message never holds the address
-                    MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_failed);
+                    String proxyMessage = UtubotRdProxy.userMessage(error);
+                    MessageHelpers.showLongMessage(getContext(), proxyMessage != null ? proxyMessage : getContext().getString(R.string.utubot_films_failed));
                 });
     }
 
