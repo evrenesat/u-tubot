@@ -27,7 +27,7 @@ What is already true, checked in the tree on 2026-12-18:
 - **The feed snapshot and the batch preload are delivered on the backend.** `POST /v1/batch` and
   `GET /v1/batch` queue the visible rows' `summary`, `answer` and `assess` tasks per user at
   background priority, within the per-user daily budget
-  (`ai-backend/src/utubot/app.py:1376,1391`, `batch.py:34`, `config.py:152`,
+  (`ai-backend/src/utubot/app.py:1376,1391`, `batch.py:34`, `config.py:151`,
   `userproviders.py:43,216`, `ai/CONTRACT.md:159-190`), with 8 tests and the autouse YouTube
   guard (`tests/test_batch.py`). It landed with R3 (commit `9f1207192`, PR #413, 30 Nov;
   `ai-backend/DEVLOG.md:919-925`) and #8 is closed. The contract already calls it "the feed
@@ -98,7 +98,7 @@ What is already true, checked in the tree on 2026-12-18:
   needs the owner's sign-off with open item 2. Noted here, not assumed.
 - **Database changes are additive.** Rule: `ai-backend/AGENTS.md`.
 - **Preload never displaces interactive work and stays within the per-user budget.** Rule:
-  `ai/CONTRACT.md:168-170`; `userproviders.py:43-44` ("refused before it is sent").
+  `ai/CONTRACT.md:173-174`; `userproviders.py:43-44` ("refused before it is sent").
 - **The captions half stays "later and on request only".** Rule: #11's own scope.
 
 ## Still open (say why no rule covers it)
@@ -130,7 +130,7 @@ What is already true, checked in the tree on 2026-12-18:
 - **The endpoints exist and run.** `app.py:1376` (`POST /v1/batch`), `:1391` (`GET /v1/batch`);
   `batch.py:34` `BatchQueue` — background priority, per-user results, re-submission dedup,
   `[batch]` caps (50 videos, 150 tasks, 3000 ms wait cap, 7-day retention, 120 s failure
-  cooldown, `config.py:152-165`); `UserBudgetError` honoured at `batch.py:216,274-277`.
+  cooldown, `config.py:151-161`); `UserBudgetError` honoured at `batch.py:216,274-277`.
 - **The wire is contracted.** `ai/CONTRACT.md:159-190` (both endpoints, `BatchVideo`,
   `BatchTaskStatus`, the rules) and `:540-543` (Clients: "TV first; the extension sends the
   visible cards of a page as one snapshot, and its row `feed-snapshot` is in the plan's parity
