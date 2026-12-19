@@ -33,6 +33,8 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Entry;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.views.ViewManager;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmBack;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotAutoCuts;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmProgressSync;
@@ -193,6 +195,24 @@ public class FilmDetailsActivity extends Activity {
         if (mItem != null) {
             refreshMarks();
         }
+    }
+
+    /**
+     * Back returns to the screen that opened this one (a Films row, the one search, the developer entry) and never closes the app: the
+     * screen runs in a task of its own, so the system's Back would end it (UTB-1257). With no opener recorded it goes to the app's
+     * previous screen instead.
+     */
+    @Override
+    public void onBackPressed() {
+        Intent back = UtubotFilmBack.backTo(this, getIntent());
+
+        if (back == null) {
+            ViewManager.instance(this).startDefaultView();
+        } else {
+            startActivity(back);
+        }
+
+        finish();
     }
 
     private void onMeta(Item item) {
@@ -792,7 +812,7 @@ public class FilmDetailsActivity extends Activity {
     private void open(Stream stream) {
         UtubotFilmPlay film = newFilm(stream);
         Log.i(TAG, "Chosen stream: " + stream.format.describe() + " verdict=" + stream.format.verdict(mDevice) + " resolution=" + stream.resolution);
-        com.liskovsoft.smartyoutubetv2.common.app.views.ViewManager.instance(this).setFilmParent(getClass()); // Back from the player lands here
+        ViewManager.instance(this).setFilmParent(getClass()); // Back from the player lands here
         mIo.execute(() -> {
             String name = episodeNameFromServer(film);
 

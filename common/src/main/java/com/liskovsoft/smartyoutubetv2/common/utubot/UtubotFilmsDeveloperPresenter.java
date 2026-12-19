@@ -47,16 +47,17 @@ public class UtubotFilmsDeveloperPresenter extends BasePresenter<Void> {
     }
 
     /**
-     * The intent that opens the film screen, or null when the developer entry is off or no IMDb id and addon are set.
+     * The intent that opens the film screen, or null when the developer entry is off or no IMDb id and addon are set. The settings screen
+     * goes with it, so Back on the details returns there (UTB-1257).
      */
     Intent filmsIntent() {
         if (!mSettings.isFilmsDeveloperEnabled() || mSettings.getFilmsAddonUrl().isEmpty() || mSettings.getFilmsImdbId().isEmpty()) {
             return null;
         }
 
-        return new Intent().setClassName(getContext(), FILMS_ACTIVITY)
+        return UtubotFilmBack.withParent(new Intent().setClassName(getContext(), FILMS_ACTIVITY)
                 .putExtra(EXTRA_TYPE, UtubotRealDebridClient.TYPE_MOVIE)
-                .putExtra(EXTRA_ID, mSettings.getFilmsImdbId());
+                .putExtra(EXTRA_ID, mSettings.getFilmsImdbId()), getContext());
     }
 
     private void openFilms() {

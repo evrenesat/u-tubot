@@ -131,7 +131,7 @@ public final class UtubotFilmsBrowse {
         return video;
     }
 
-    /** Opens the film details screen of a poster card */
+    /** Opens the film details screen of a poster card; the card's screen goes with it, so Back on the details returns here (UTB-1257) */
     public static void open(Context context, Video card) {
         UtubotFilmCard film = card.filmCard;
 
@@ -140,12 +140,12 @@ public final class UtubotFilmsBrowse {
         }
 
         try {
-            context.startActivity(new Intent().setClassName(context, DETAILS_ACTIVITY)
+            context.startActivity(UtubotFilmBack.withParent(new Intent().setClassName(context, DETAILS_ACTIVITY)
                     .putExtra(EXTRA_TYPE, film.type)
                     .putExtra(EXTRA_ID, film.id)
                     .putExtra(EXTRA_NAME, film.name)
                     .putExtra(EXTRA_POSTER, film.poster)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), context));
         } catch (RuntimeException e) {
             UtubotFilmLog.failed("film details start", null, e);
             throw e;
