@@ -1,3 +1,10 @@
+## 2026-12-19 (research: a spoiler leak is repaired, not thrown away, UTB-1238)
+
+- Cause (live run of the owner's Stargate SG-1 "2001" question with real models and search, after UTB-1239/1240/1241): the writer produced a correct answer with the ending in a spoiler block, but its public text repeated a 5-word run of the spoiler ("the note from the future"). Both writes were rejected for the leak and `fallback_answer` dropped every spoiler block, so the answer said "the outcome is in the spoiler below" and had none.
+- Fix: `validate_answer(..., repair_leaks=...)` — the first leak still goes back to the model; on the last attempt `redact_spoiler_leaks` drops the leaking sentences (text, spoken, cards, document) and keeps the spoiler block. Spoiler runs the question already holds are not secrets (`_secret_phrases(answer, known=question)`). `fallback_answer` keeps well-formed spoiler blocks hidden (`_kept_spoilers`).
+- Tests: `tests/test_research_spoiler_repair.py` (built from the live reply); two tests in `tests/test_research_spoiler.py` now assert the spoiler stays only inside its block instead of nowhere. Full suite 3682 passed; ruff clean.
+- Live check (`/root/code/temp/utb1238-live/live.py`, single question and the two-turn thread): both answer the question about the episode, cite stargate.fandom.com/wiki/2001_(episode), keep the ending in a spoiler block.
+
 ## 2026-12-19 (UTB-1241: short plain queries and plot pages first, answers never hedge when a plot page was read, UTB-1238 addendum)
 
 - Cause (live evidence, third report on UTB-1238): the resolver now names the episode, but retrieval fails. The generated queries are long, quoted and stuffed ("Stargate SG-1 Season 5 Episode 10 \"2001\" ... S05E10 warning message outcome") and SearXNG returns junk (Facebook, podcasts, Babylon 5); the plain "Stargate SG-1 2001 episode plot" returns the plot page. The answer then hedges ("sources don't cover the plot"); the follow-up says "the answer is below, behind a spoiler" and has no spoiler block.
