@@ -677,7 +677,7 @@ class ResearchConfig(BaseModel):
     """Phone research (`POST /v1/me/research`): a question about what the TV shows, answered with sources and rich blocks.
 
     Model fields name an alias; empty means the task default (quick: `[llm.summary]`, accurate: `[llm.answer]`,
-    plan: `[llm.summary]`, vision: `[llm.cuts_vision]` when configured, else `[llm.summary]`).
+    plan and resolve: `[llm.summary]`, vision: `[llm.cuts_vision]` when configured, else `[llm.summary]`).
     See `ai/CONTRACT.md` ("Phone research").
     """
 
@@ -703,6 +703,9 @@ class ResearchConfig(BaseModel):
     # a quick answer waits this long for its picture and its search; what is not ready by then is left out
     quick_budget_s: float = Field(12.0, gt=0)
     accurate_queries: int = Field(4, ge=1)
+    # an accurate answer that says the sources do not tell searches again with wider queries, and writes again,
+    # for at most this many rounds in all
+    accurate_rounds: int = Field(2, ge=1)
     # accurate mode reads this many of the top pages, at most `read_concurrency` at once
     read_pages: int = Field(3, ge=0)
     read_concurrency: int = Field(3, ge=1)
@@ -717,8 +720,11 @@ class ResearchConfig(BaseModel):
     quick_model: str = ""
     accurate_model: str = ""
     plan_model: str = ""
+    # the resolver reads the spoken question against the screen and repairs it (UTB-1238)
+    resolve_model: str = ""
     vision_model: str = ""
     plan_max_tokens: int = Field(400, ge=50)
+    resolve_max_tokens: int = Field(400, ge=50)
     vision_max_tokens: int = Field(500, ge=50)
     write_max_tokens: int = Field(6000, ge=200)
     # transcript lines this far either side of the position go into the context

@@ -1796,10 +1796,10 @@ All routes take a user token or browser session (a state-changing call from a se
   step says so, and the writer is told the picture is missing: its spoken answer must contain the sentence "I could not get the picture
   from the film." and must not name or guess the person shown (a reply without it gets one repair call). Frames are kept for
   `[research] frame_keep_days` (7): a daily job sets `research_tasks.frame` to NULL for tasks created before that; the answer stays.
-- Pipeline: context (screen state, transcript lines within `transcript_window_s` of the position, film name); vision (the frame from
+- Pipeline: context (screen state, transcript lines within `transcript_window_s` of the position, film name, episode name and neighbours when the kept list knows them); resolve (the spoken question read against the screen, UTB-1239 addendum); vision (the frame from
   `ScreenFrames`, accurate mode or a question like "who is this"); plan (1 query quick, up to `accurate_queries` 4); search (SearXNG
   `format=json`, categories `general` and `images`); read (accurate: the top `read_pages` 3, main text by stdlib HTML parsing, `page_max_chars`);
-  write (one model call returning `{"spoken","blocks"}`). The answer is validated: known block types and keys only, every links `url` must be a
+  write (one model call returning `{"spoken","blocks"}`, and one more round when the answer gives up, UTB-1239 addendum). The answer is validated: known block types and keys only, every links `url` must be a
   source that was found, every image `url` a listed image, every `[n]` must exist, a links block is required when sources were found. One repair
   call names the problems; a second failure gives a single text block (tags stripped) plus the sources. Each stage appends a step.
 - Durable: the task row is written before any work, `working` tasks are queued again at start, finished ones are deleted after `keep_days`
@@ -1811,10 +1811,20 @@ All routes take a user token or browser session (a state-changing call from a se
   calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
   The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
 
+### Phone research: resolve the on-screen subject (addendum, 2026-12-19, UTB-1239)
+
+- A dictated question is often garbled and names nothing ("...the message eventually will be enough from the future..."), yet it is about the paused film. Whenever a screen state exists, one model call (`RESOLVE_SYSTEM`, `[research] resolve_model`/`resolve_max_tokens`, empty = `[llm.summary]`) reads the question against the screen lines, the subtitles, the episode fields and the earlier conversation and returns `{"about_screen","confidence","question","subject","related","asks_future"}`. The repaired `question` is used for the planner and the writer (the raw words stay in `research_tasks.raw_question`); `subject` goes to the planner, which must name it (title, season, episode, episode name) in every query, one for the plot or ending and one for related episodes; `asks_future` adds one line to the writer context. The `refers_to_screen`/`is_visual` regex stays only as a fast path to `about_screen=true`; unusable JSON takes the question to the screen when a film or video is on it; a model failure keeps the regex gate. A `context` step ("Resolved the question: ...") appears only when the resolver changed something.
+- The writer never asks the viewer to name the film or episode when the context names one (`WRITE_SYSTEM`); with thin evidence it gives the most likely answer and says what is uncertain. The accurate no-source prompt no longer says "answer from the context only and say so" (quick keeps it).
+- Accurate rounds: an answer that gives up (`is_giveup`: the sources do not tell, or the viewer is asked to name the film or episode) triggers one more round of wider queries (series + episode name, wiki, episode guide, related episodes), a read and a write, up to `[research] accurate_rounds` (2, live) in all. A give-up answer is marked `giveup` in the stored answer and is never served from the cache (like a fallback answer).
+- The cache key (`cache_key`) holds the screen (video or film and position bucket) whenever a screen exists; this supersedes UTB-1115's keying of a non-deictic question on no screen.
+- Settings: `[research] resolve_model`, `resolve_max_tokens`, `accurate_rounds` (all live, in the server settings schema).
+- Tests: `tests/test_research_resolve.py` (the UTB-1238 regression: SG-1 S05E10 "2001" paused at 848 s is searched under its own name; the bad-JSON fallback; the second round; the give-up answer never cached; the episode fields).
+- Clients: phone only (the TV does not ask questions). Browser extension: n/a; the `phone-research` row of the parity matrix covers it.
+
 ### Phone research: general questions (addendum, 2026-12-08, UTB-1115)
 
 - A research question is a general assistant question when the TV has no usable screen: no report, a report older than `[research] screen_max_age_s` (default 600 s), or screen `away`. The answer then comes from the question and the sources alone; the steps say `No screen is in use; answering from the question alone`. The writer is a research assistant; the screen context is optional and is given only to a question that points at the screen (`refers_to_screen` or a visual question).
-- The cache key (`cache_key`) includes the screen position bucket only for a question that points at the screen. A general question has the same key at any position, so it is answered from the cache at any position.
+- The cache key (`cache_key`) includes the screen position bucket only for a question that points at the screen. A general question has the same key at any position, so it is answered from the cache at any position. Superseded by UTB-1239: the key holds the screen whenever a screen exists; a question with no screen keys on no screen.
 - Sessions and follow-ups work with no screen: a general question joins the `other` session of its day; a vague follow-up with no screen links to the last general question of that session within `followup_window_min`, without a position check.
 - Settings: `[research] screen_max_age_s` (`research.screen_max_age_s` in the server settings, live).
 - Tests: `tests/test_research_general.py`.

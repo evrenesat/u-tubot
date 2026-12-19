@@ -1,7 +1,7 @@
 """Phone research: a question about what the TV shows, answered from the screen, the web and a vision model.
 
 A question is a durable task (`research_tasks`): stored before any work, queued again at start. The worker runs a
-fixed pipeline (context, vision, plan, search, read, write); every stage appends a `research_steps` row the phone
+fixed pipeline (context, resolve, vision, plan, search, read, write); every stage appends a `research_steps` row the phone
 page shows live. The answer is a list of typed blocks the model writes as JSON; it is validated against the block
 schema, repaired once, and falls back to one text block. Every outside fetch (search, pages, images) goes through
 `guarded_get` with a byte cap and a timeout. See `ai/CONTRACT.md` ("Phone research").
@@ -29,6 +29,7 @@ from .browser_headers import ACCEPT_LANGUAGE, browser_headers
 from .captions.asr import normalize_language
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
+from .films import parse_source_key
 from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
 from .research_lang import (
     OTHER,
@@ -120,6 +121,10 @@ FAILED_TEXT = "the research could not be completed"
 TOO_LONG_TEXT = "the research took too long"
 MODEL_DOWN_TEXT = "the answer model did not respond"
 FALLBACK_KEY = "fallback"
+GIVEUP_KEY = "giveup"
+GIVEUP_STEP = "The answer says the sources do not tell; searching again with wider queries"
+WIDE_QUERY_FORMS = ("wiki", "episode guide")
+WIDE_RELATED_MAX = 2
 MAX_UTC_OFFSET_MIN = 14 * 60
 # the class of a task's model calls: a question of the viewer runs interactive; a remark of watch along runs in the background
 CALL_PRIORITY: ContextVar[int] = ContextVar("research_call_priority", default=INTERACTIVE)
@@ -184,6 +189,16 @@ VAGUE_RE = re.compile(
     r"|bu|şu|neden|niye|adam|kadın)(?!\w)",
     re.IGNORECASE,
 )
+# an answer that gives up: the sources "do not tell", or the viewer is asked to name the film or episode
+GIVEUP_RE = re.compile(
+    r"(?:do(?:es)?n['’]?t\s+(?:really\s+)?tell|do(?:es)?\s+not\s+(?:really\s+)?tell"
+    r"|can\s*not\s+(?:really\s+)?(?:tell|determine|identify|know)|cannot\s+(?:really\s+)?(?:tell|determine|identify|know)"
+    r"|unable\s+to\s+(?:tell|determine|identify|know)"
+    r"|(?:name|tell)\s+(?:me\s+)?(?:the|which)\s+(?:film|movie|episode|series|show)"
+    r"|which\s+(?:film|movie|episode|series|show)\s+(?:you|it|we)\s+(?:are|is)\s+(?:referring|meant)"
+    r"|not\s+enough\s+(?:information|evidence|sources|details))",
+    re.IGNORECASE,
+)
 SHORT_QUESTION_WORDS = 3
 FILLER_RE = re.compile(r"^(?:(?:um+|uh+|erm?|okay\s+so)(?:[\s,.!?-]+|$))+", re.IGNORECASE)
 TRAILING_ELLIPSIS_RE = re.compile(r"(?:\.{2,}|…)\s*$")
@@ -213,10 +228,24 @@ PLAN_SYSTEM = (
     "You write web search queries that answer a viewer's question. Build each query from the question's own words."
     " Only when the question refers to the screen (this, he, the episode, what am I watching) the context says what is"
     " on the screen: then name that title, person or episode in the query, each query self-contained (never"
-    ' "this" or "it"). Otherwise never add the screen. When the context names a person shown on screen, the query'
-    " names him with the show or film and its episode, for his role in that title (never another show or film). When"
-    ' no web search is needed, reply with no queries. Reply with JSON only: {"queries":["..."]} with at most {count}'
-    " queries."
+    ' "this" or "it"). When a subject is given, every query names it: the title, its season and episode and the'
+    " episode name; one query asks for the plot or the ending, one for the related episodes. When the context names"
+    " a person shown on screen, the query names him with the show or film and its episode, for his role in that title"
+    " (never another show or film). When no web search is needed, reply with no queries. Reply with JSON only:"
+    ' {"queries":["..."]} with at most {count} queries.'
+)
+RESOLVE_SYSTEM = (
+    "The viewer is watching what the context shows and dictated the question by speech; the words may be wrong."
+    " Assume the question is about what is on screen unless it clearly names another subject. Rewrite it as the"
+    " question they most likely meant: self-contained, naming the title, the season and the episode and any earlier"
+    " episode it continues, in the question's own language. Never ask the viewer to clarify. Reply with JSON only:"
+    ' {"about_screen":true or false,"confidence":0 to 1,"question":"the repaired question","subject":"the title,'
+    ' season, episode and episode name the question is about","related":["related episodes"],"asks_future":true or'
+    " false}"
+)
+RESOLVED_STEP = "Resolved the question: {question}"
+ASKS_FUTURE_NOTE = (
+    "The question asks about what comes after the position; the future is what was asked for."
 )
 SCENE_SYSTEM = (
     "You write a short scene brief about what is on a viewer's TV, for the question they asked. From the title and"
@@ -248,8 +277,9 @@ FILM_NO_PICTURE = (
 WRITE_SYSTEM = (
     "You answer a viewer's question for a phone screen, as a research assistant. The screen context is optional: it"
     " is given only when the question is about what the TV shows; otherwise answer from the question and the numbered"
-    " sources. Use only the context, the frame description and the numbered sources; say so when they do not tell."
-    " Reply with JSON only, no prose:\n"
+    " sources. Use only the context, the frame description and the numbered sources. Never ask the viewer to name"
+    " the film or the episode when the context names one; when the evidence is thin, give the most likely answer and"
+    " say what is uncertain. Reply with JSON only, no prose:\n"
     '{"spoken":"...","blocks":[...],"document":{...}}\n'
     "spoken is what a friendly, knowledgeable person would say out loud to a friend who asked: 2 to 4 natural"
     " sentences with a varied rhythm, warm and lively. No lists, no markdown, no"
@@ -392,6 +422,48 @@ def refers_to_screen(question: str) -> bool:
     return bool(DEICTIC_RE.search(question))
 
 
+@dataclass
+class Resolved:
+    """What the resolver made of the spoken question: the repaired question, the screen subject and its relations."""
+
+    about_screen: bool = False
+    question: str = ""
+    subject: str = ""
+    related: list[str] = field(default_factory=list)
+    asks_future: bool = False
+
+
+def _film_or_video(state: dict[str, Any]) -> bool:
+    """True when a film or a video is on the screen (a paused film weighs to the screen: the viewer watched it)."""
+    film = state.get("film") or {}
+    return bool(state.get("video_id") or film.get("id") or film.get("name"))
+
+
+def resolve_fallback(state: dict[str, Any]) -> Resolved:
+    """The resolver's answer when its JSON is unusable: the question is about the screen when a film or video is."""
+    return Resolved(about_screen=_film_or_video(state))
+
+
+def is_giveup(answer: dict[str, Any]) -> bool:
+    """True when the answer gives up: the sources do not tell, or the viewer is asked to name the film or episode."""
+    texts = [answer.get("spoken") or ""]
+    texts += [b["markdown"] for b in answer.get("blocks", []) if b["type"] == "text"]
+    texts.append((answer.get(DOCUMENT_KEY) or {}).get("markdown") or "")
+    return any(GIVEUP_RE.search(text) for text in texts)
+
+
+def wider_queries(state: dict[str, Any], subject: str, related: list[str]) -> list[str]:
+    """The broader queries of one more accurate round: the series with the episode name, its wiki page, its episode
+    guide and the related episodes the resolver named."""
+    name, tag = screen_names(state)
+    base = subject.strip() or " ".join(part for part in (name, tag) if part)
+    if not base:
+        return []
+    queries = [base] + [f"{base} {form}" for form in WIDE_QUERY_FORMS]
+    queries += [f"{name} {entry}".strip() for entry in related[:WIDE_RELATED_MAX]]
+    return queries
+
+
 def _word(text: str) -> str:
     return re.sub(r"[^\w']", "", text.replace("\u2019", "'").casefold())
 
@@ -513,11 +585,9 @@ def screen_key(state: dict[str, Any], bucket_s: int) -> str:
 
 
 def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int) -> str:
-    """A question that does not point at the screen is answered the same whatever the TV shows, so it keys on no screen."""
-    about = refers_to_screen(question) or is_visual(question)
-    raw = json.dumps(
-        [normal_question(question), screen_key(state, bucket_s) if about else "none", mode]
-    )
+    """The screen is in the key whenever a screen exists: the resolver decides what the answer uses, and a question
+    asked at another position may be about another part of what the TV shows."""
+    raw = json.dumps([normal_question(question), screen_key(state, bucket_s), mode])
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -1617,7 +1687,8 @@ class ResearchService:
         return bind_call(user.name, UserProvider(*live) if live else None)
 
     def _reuse(self, row) -> bool:
-        """Answer from a finished task with the same question, screen bucket and mode, when it is fresh enough."""
+        """Answer from a finished task with the same question, screen bucket and mode, when it is fresh enough.
+        A fallback or a give-up answer is never reused: the question is answered again."""
         ttl = self.cfg.research.cache_ttl_s
         earlier = None
         for candidate in self.db.all(
@@ -1625,7 +1696,10 @@ class ResearchService:
             " AND finished_at>=? ORDER BY id DESC LIMIT ?",
             [row["user"], row["cache_key"], DONE, row["id"], self.clock() - ttl, CACHE_LOOKBACK],
         ):
-            if candidate["answer"] and not json.loads(candidate["answer"]).get(FALLBACK_KEY):
+            if not candidate["answer"]:
+                continue
+            stored = json.loads(candidate["answer"])
+            if not (stored.get(FALLBACK_KEY) or stored.get(GIVEUP_KEY)):
                 earlier = candidate
                 break
         if earlier is None:
@@ -1801,16 +1875,37 @@ class ResearchService:
             task_id, state, row["raw_question"], no_future=bool(row["no_future"])
         )
         earlier = self.conversation(row)
-        about_screen = refers_to_screen(question) or is_visual(question)
+        fast = refers_to_screen(question) or is_visual(question)
+        about_screen = fast
+        resolved_question, subject, related, asks_future = question, "", [], False
+        if state:
+            resolved = await self._resolve(question, row["raw_question"], screen, earlier, state)
+            if resolved is not None:
+                about_screen = fast or resolved.about_screen
+                if resolved.question:
+                    resolved_question = resolved.question
+                subject, related, asks_future = (
+                    resolved.subject,
+                    resolved.related,
+                    resolved.asks_future,
+                )
+                if resolved_question != question or subject or resolved.about_screen != fast:
+                    self.step(
+                        task_id,
+                        STEP_CONTEXT,
+                        RESOLVED_STEP.format(question=resolved_question[:SHORT_MAX_CHARS]),
+                    )
         screen_text = screen if about_screen else ""
         names = screen_names(state) if about_screen else None
-        looks = _has_picture(state) and about_screen and (not quick or is_visual(question))
+        looks = _has_picture(state) and about_screen and (not quick or is_visual(resolved_question))
         if quick:
             description, (scene, found) = await asyncio.gather(
                 self._within_budget(
                     task_id,
                     STEP_VISION,
-                    self._vision(task_id, state, question, local_only=bool(row["no_future"])),
+                    self._vision(
+                        task_id, state, resolved_question, local_only=bool(row["no_future"])
+                    ),
                     None,
                 )
                 if looks
@@ -1819,7 +1914,16 @@ class ResearchService:
                     task_id,
                     STEP_SEARCH,
                     self._scene_plan_search(
-                        task_id, user, question, screen_text, earlier, None, True, names
+                        task_id,
+                        user,
+                        resolved_question,
+                        screen_text,
+                        earlier,
+                        None,
+                        True,
+                        names,
+                        subject,
+                        related,
                     ),
                     (None, Found()),
                 ),
@@ -1828,21 +1932,104 @@ class ResearchService:
             description = None
             if looks:
                 description = await self._vision(
-                    task_id, state, question, local_only=bool(row["no_future"])
+                    task_id, state, resolved_question, local_only=bool(row["no_future"])
                 )
             scene, found = await self._scene_plan_search(
-                task_id, user, question, screen_text, earlier, description, False, names
+                task_id,
+                user,
+                resolved_question,
+                screen_text,
+                earlier,
+                description,
+                False,
+                names,
+                subject,
+                related,
             )
             if rc.read_pages:
                 await self._read(task_id, found)
         scene_part = SCENE_HEAD + scene if scene else ""
         context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
+        if asks_future:
+            context = "\n\n".join(part for part in (context, ASKS_FUTURE_NOTE) if part)
         answer = await self._write(
-            task_id, user, question, context, description, found, quick, row["answer_lang"]
+            task_id, user, resolved_question, context, description, found, quick, row["answer_lang"]
         )
+        if not quick:
+            for _round in range(rc.accurate_rounds - 1):
+                if not is_giveup(answer):
+                    break
+                self.step(task_id, STEP_SEARCH, GIVEUP_STEP)
+                found = await self._search(task_id, wider_queries(state, subject, related))
+                if rc.read_pages:
+                    await self._read(task_id, found)
+                answer = await self._write(
+                    task_id,
+                    user,
+                    resolved_question,
+                    context,
+                    description,
+                    found,
+                    quick,
+                    row["answer_lang"],
+                )
+        if is_giveup(answer):
+            answer[GIVEUP_KEY] = True
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
         return answer
+
+    async def _resolve(
+        self,
+        question: str,
+        raw: str | None,
+        screen: str,
+        earlier: str,
+        state: dict[str, Any],
+    ) -> Resolved | None:
+        """The spoken question read against the screen (UTB-1238): the repaired question, its subject and its
+        related episodes. None when the model fails; the regex gate then decides as before, and unusable JSON takes
+        the question to the screen when a film or video is on it."""
+        rc = self.cfg.research
+        parts = [f"Question: {question}"]
+        if raw and raw != question:
+            parts.append(f"Spoken: {raw}")
+        parts.append(f"Screen:\n{screen}")
+        if earlier:
+            parts.append(earlier)
+        messages = [
+            {"role": "system", "content": RESOLVE_SYSTEM},
+            {"role": "user", "content": "\n\n".join(parts)},
+        ]
+        try:
+            reply = await self.llm.chat(
+                self.cfg.llm.summary,
+                messages,
+                model=rc.resolve_model or None,
+                max_tokens=rc.resolve_max_tokens,
+                priority=CALL_PRIORITY.get(),
+                feature=self.cfg.llm.summary.feature,
+            )
+        except LLMError:
+            return None
+        try:
+            doc = extract_json(str(reply or ""))
+        except ValueError:
+            doc = None
+        if not isinstance(doc, dict):
+            return resolve_fallback(state)
+        question_text, subject = doc.get("question"), doc.get("subject")
+        return Resolved(
+            about_screen=doc.get("about_screen") is True,
+            question=" ".join(str(question_text).split()) if isinstance(question_text, str) else "",
+            subject=" ".join(str(subject).split()) if isinstance(subject, str) else "",
+            related=[
+                entry.strip()
+                for entry in doc.get("related") or []
+                if isinstance(entry, str) and entry.strip()
+            ],
+            asks_future=doc.get("asks_future") is True,
+        )
 
     async def _scene_plan_search(
         self,
@@ -1854,6 +2041,8 @@ class ResearchService:
         description: str | None,
         quick: bool,
         names: tuple[str, str] | None,
+        subject: str = "",
+        related: list[str] | None = None,
     ) -> tuple[str | None, Found]:
         scene = None
         if names is not None and (screen_text or description):
@@ -1861,7 +2050,15 @@ class ResearchService:
         scene_part = SCENE_HEAD + scene if scene else ""
         context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
         found = await self._plan_and_search(
-            task_id, user, question, context if names is not None else "", description, quick, names
+            task_id,
+            user,
+            question,
+            context if names is not None else "",
+            description,
+            quick,
+            names,
+            subject,
+            related,
         )
         return scene, found
 
@@ -1874,10 +2071,14 @@ class ResearchService:
         description: str | None,
         quick: bool,
         names: tuple[str, str] | None = None,
+        subject: str = "",
+        related: list[str] | None = None,
     ) -> Found:
         rc = self.cfg.research
         queries = (
-            await self._plan(task_id, user, question, context, description, quick, names)
+            await self._plan(
+                task_id, user, question, context, description, quick, names, subject, related
+            )
             if rc.search_url
             else []
         )
@@ -1953,6 +2154,11 @@ class ResearchService:
             film = state.get("film") or {}
             if film.get("name"):
                 lines.append(f"Film: {film['name']}")
+            season, episode = film.get("season"), film.get("episode")
+            if isinstance(season, int) and isinstance(episode, int):
+                lines.append(f"Season: {season}")
+                lines.append(f"Episode: {episode}")
+                lines += self._episode_lines(film.get("id"), season, episode)
             if state.get("position_s") is not None:
                 total = state.get("duration_s")
                 lines.append(
@@ -1975,6 +2181,32 @@ class ResearchService:
         text = "\n".join(lines)[: rc.context_max_chars]
         self.step(task_id, STEP_CONTEXT, _context_step(state, raw))
         return text
+
+    def _episode_lines(self, film_id: Any, season: int, episode: int) -> list[str]:
+        """The episode's own name and its neighbours from the kept episode list (`film_episodes.py`), when known."""
+        title_id = _title_id(film_id)
+        if title_id is None:
+            return []
+        rows = self.db.all(
+            "SELECT season, episode, name FROM film_episodes WHERE title_id=? ORDER BY season, episode",
+            [title_id],
+        )
+        keys = [(int(row["season"]), int(row["episode"])) for row in rows]
+        if (season, episode) not in keys:
+            return []
+        index = keys.index((season, episode))
+        lines: list[str] = []
+        name = str(rows[index]["name"] or "").strip()
+        if name:
+            lines.append(f"Episode name: {name}")
+        for offset, label in ((-1, "Previous episode"), (1, "Next episode")):
+            neighbour = index + offset
+            if 0 <= neighbour < len(rows):
+                row = rows[neighbour]
+                tag = f"S{int(row['season']):02d}E{int(row['episode']):02d}"
+                around = str(row["name"] or "").strip()
+                lines.append(f"{label}: {tag}" + (f" {around}" if around else ""))
+        return lines
 
     def _transcript_near(
         self,
@@ -2148,10 +2380,16 @@ class ResearchService:
         description,
         quick,
         names: tuple[str, str] | None = None,
+        subject: str = "",
+        related: list[str] | None = None,
     ) -> list[str]:
         rc = self.cfg.research
         count = rc.quick_queries if quick else rc.accurate_queries
         parts = [f"Question: {question}"]
+        if subject:
+            parts.append(f"Subject (the screen): {subject}")
+        if related:
+            parts.append("Related episodes: " + "; ".join(related))
         if context:
             parts.append(f"Context:\n{context}")
         if description:
@@ -2376,7 +2614,10 @@ class ResearchService:
         )
         messages = [
             {"role": "system", "content": system},
-            {"role": "user", "content": _write_prompt(question, context, description, found)},
+            {
+                "role": "user",
+                "content": _write_prompt(question, context, description, found, quick),
+            },
         ]
 
         async def ask(convo: list[dict[str, Any]]) -> str:
@@ -2607,6 +2848,14 @@ def screen_names(state: dict[str, Any]) -> tuple[str, str]:
     return name, tag
 
 
+def _title_id(film_id: Any) -> str | None:
+    """The IMDb id of a film source key (`imdb:tt0204993:S5E10`), when it is one."""
+    try:
+        return parse_source_key(str(film_id or ""))[0]
+    except ValueError:
+        return None
+
+
 def with_screen_names(query: str, name: str, tag: str) -> str:
     text = query
     if name and name.casefold() not in text.casefold():
@@ -2697,7 +2946,9 @@ def conform_language(
     return out
 
 
-def _write_prompt(question: str, context: str, description: str | None, found: Found) -> str:
+def _write_prompt(
+    question: str, context: str, description: str | None, found: Found, quick: bool = False
+) -> str:
     parts = [f"Question: {question}"]
     if context:
         parts.append(f"Context:\n{context}")
@@ -2710,8 +2961,13 @@ def _write_prompt(question: str, context: str, description: str | None, found: F
             if source.text:
                 lines.append("Page text: " + source.text)
         parts.append("Sources (numbered; copy urls exactly):\n" + "\n".join(lines))
-    else:
+    elif quick:
         parts.append("Sources: none were found; answer from the context only and say so.")
+    else:
+        parts.append(
+            "Sources: none were found; give the most likely answer from the context and the question, and say"
+            " what is uncertain. Never ask the viewer to name the film or the episode."
+        )
     if found.images:
         parts.append(
             "Images you may use (copy urls exactly):\n"
