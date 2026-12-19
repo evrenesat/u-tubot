@@ -1,6 +1,8 @@
 """UTB-1238 final review: the plot machinery is for a film or an episode only, a give-up is read from the spoken
 line, a quick or watch-along question does not pay for the resolver it does not need, and a redacted spoiler leak
-never survives across a sentence boundary. Offline fakes only."""
+never survives across a sentence boundary. The UTB-1243 follow-ups of that review: a give-up and a spoiler pointer
+are read in Turkish too, the lines a repair puts in are in the answer language, and the leak exemption reads the
+viewer's own words and not the resolver's rewrite. Offline fakes only."""
 
 from __future__ import annotations
 
@@ -8,19 +10,24 @@ import json
 
 import pytest
 
-from tests.test_research import GOOD, World, ask, finished, with_tv  # noqa: F401
+from tests.test_research import GOOD, PAGE_URL, World, ask, finished, with_tv  # noqa: F401
 from tests.test_research_resolve import (
+    PLOT_URL,
+    RESOLVED,
     SG1,
     SG_ANSWER,
     ResolveWorld,
     searched,
 )
+from tests.test_research_spoiler_repair import LEAK, SPOILER, _found
 from tests.test_research_spoiler_repair import QUESTION as SG_QUESTION
-from tests.test_research_spoiler_repair import SPOILER, _found
 from utubot import research
 from utubot.research import (
     SPOILER_SPOKEN_DEFAULT,
+    Found,
     ResearchConfig,
+    Source,
+    consistency_problems,
     is_giveup,
     spoiler_leaks,
     validate_answer,
@@ -154,3 +161,150 @@ def test_a_leak_across_a_sentence_boundary_does_not_survive_the_repair():
     assert problems == [] and ok is not None
     assert spoiler_leaks(ok, ok["document"], SG_QUESTION) == []
     assert ok["spoken"] == SPOILER_SPOKEN_DEFAULT or "enough" not in ok["spoken"]
+
+
+TR_QUESTION = "bu filmde mesaj yeterince güçlü mü"
+TR_GIVEUP = {
+    "spoken": "Kaynaklar bu bölüm hakkında bilgi vermiyor; hangi film olduğunu bilemiyorum.",
+    "blocks": [{"type": "text", "markdown": "Kaynaklar bu bölüm hakkında bilgi vermiyor."}],
+    "document": {
+        "title": "Bilinmiyor",
+        "subtitle": "",
+        "hero_image": "frame",
+        "markdown": "Kaynaklar bu bölüm hakkında bilgi vermiyor.",
+    },
+}
+SG_PAGE = Found([Source("2001 (Stargate SG-1)", PAGE_URL, "", "Stargate SG-1 2001")], {})
+RESOLVED_LEAK = (
+    "In Stargate SG-1 season 5 episode 10 (2001), is it true the warning is enough and the loop"
+    " breaks for good?"
+)
+VIEWER_WORDS = "will the message stop them repeating"
+LEAK_SENTENCE = "The warning is enough and the loop breaks for good [1]."
+LEAK_REPLY = {
+    "spoken": "The warning is enough and the loop breaks for good.",
+    "blocks": [
+        {"type": "text", "markdown": LEAK_SENTENCE},
+        {"type": "spoiler", "warning": "The ending", "markdown": SPOILER},
+        {"type": "links", "items": [{"title": "2001 (Stargate SG-1)", "url": PLOT_URL}]},
+    ],
+    "document": {
+        "title": "The warning in 2001",
+        "subtitle": "",
+        "hero_image": "frame",
+        "markdown": LEAK_SENTENCE,
+    },
+}
+
+
+def _public(answer: dict) -> str:
+    parts = [answer["spoken"], (answer.get("document") or {}).get("markdown") or ""]
+    parts += [
+        " ".join(str(v) for v in b.values()) for b in answer["blocks"] if b["type"] != "spoiler"
+    ]
+    return " ".join(parts)
+
+
+def test_a_turkish_give_up_and_a_turkish_spoiler_pointer_are_caught():
+    assert is_giveup({"spoken": TR_GIVEUP["spoken"]})
+    problems = consistency_problems(
+        {"spoken": "Kaynaklar bilgi vermiyor.", "blocks": []}, SG_PAGE, ["stargate", "2001"]
+    )
+    assert research.CONSISTENCY_HEDGE_PROBLEM in problems
+    problems = consistency_problems(
+        {"spoken": "Cevap spoiler'ın arkasında.", "blocks": []}, SG_PAGE, []
+    )
+    assert research.CONSISTENCY_SPOILER_PROBLEM in problems
+
+
+def test_the_lines_a_repair_puts_in_are_in_the_answer_language():
+    reply = {
+        "spoken": LEAK,
+        "blocks": [
+            {"type": "text", "markdown": "The warning is the hinge of the episode [1]."},
+            {"type": "spoiler", "warning": "The treaty is called off", "markdown": SPOILER},
+            {"type": "links", "items": [{"url": PAGE_URL}]},
+        ],
+        "document": {
+            "title": "2001",
+            "subtitle": "",
+            "hero_image": "frame",
+            "markdown": "The warning is the hinge of the episode [1].",
+        },
+    }
+    ok, problems = validate_answer(
+        reply,
+        ResearchConfig(),
+        _found(),
+        SG_QUESTION,
+        strict_document=False,
+        repair_leaks=True,
+        lang="tr",
+    )
+    assert problems == [] and ok is not None
+    assert ok["spoken"] == research.SPOILER_SPOKEN_DEFAULTS["tr"]
+    warning = next(b for b in ok["blocks"] if b["type"] == "spoiler")["warning"]
+    assert warning == research.SPOILER_WARNING_DEFAULTS["tr"]
+    assert research.spoiler_spoken_default("xx") == SPOILER_SPOKEN_DEFAULT
+
+
+def test_the_leak_exemption_uses_the_viewers_own_words():
+    reply = {
+        "spoken": "The warning is enough and the loop breaks for good.",
+        "blocks": [
+            {"type": "text", "markdown": LEAK_SENTENCE},
+            {"type": "spoiler", "warning": "The ending", "markdown": SPOILER},
+            {"type": "links", "items": [{"url": PAGE_URL}]},
+        ],
+        "document": {
+            "title": "2001",
+            "subtitle": "",
+            "hero_image": "frame",
+            "markdown": LEAK_SENTENCE,
+        },
+    }
+    # the resolver's rewrite names the spoiler, so it would exempt the leak; the viewer's words do not
+    assert spoiler_leaks(reply, None, RESOLVED_LEAK) == []
+    assert spoiler_leaks(reply, None, VIEWER_WORDS) != []
+    ok, problems = validate_answer(
+        reply,
+        ResearchConfig(),
+        _found(),
+        RESOLVED_LEAK,
+        strict_document=False,
+        repair_leaks=True,
+        known=VIEWER_WORDS,
+    )
+    assert problems == [] and ok is not None
+    assert "loop breaks" not in _public(ok)
+    assert any(b["type"] == "spoiler" for b in ok["blocks"])
+
+
+async def test_a_turkish_give_up_is_searched_again_and_is_not_cached(env, rworld):
+    rworld.marker = "never"
+    rworld.resolve_reply = json.dumps(RESOLVED)
+    await with_tv(env, SG1)
+    rworld.replies = [json.dumps(TR_GIVEUP)]
+    view = await finished(env, (await ask(env, TR_QUESTION, mode="accurate"))["id"])
+    assert view["status"] == "done" and view["answer_lang"] == "tr"
+    assert rworld.kinds().count("write") == env.cfg.research.accurate_rounds
+    assert [s["text"] for s in view["steps"]].count(research.GIVEUP_STEP) == (
+        env.cfg.research.accurate_rounds - 1
+    )
+    stored = json.loads(
+        env.svc.db.one("SELECT answer FROM research_tasks WHERE id=?", [int(view["id"])])["answer"]
+    )
+    assert stored.get(research.GIVEUP_KEY) is True
+
+
+async def test_a_leak_the_resolvers_question_would_hide_is_repaired(env, rworld):
+    rworld.resolve_reply = json.dumps({**RESOLVED, "question": RESOLVED_LEAK})
+    await with_tv(env, SG1)
+    rworld.replies = [json.dumps(LEAK_REPLY)]
+    rworld.queries = ["Stargate SG-1 2001 episode plot"]
+    view = await finished(env, (await ask(env, SG_QUESTION, mode="accurate"))["id"])
+    assert view["status"] == "done"
+    assert rworld.kinds().count("write") == 2
+    answer = view["answer"]
+    assert "loop breaks" not in _public(answer)
+    assert any(b["type"] == "spoiler" for b in answer["blocks"])
