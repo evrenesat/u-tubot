@@ -125,6 +125,30 @@ GIVEUP_KEY = "giveup"
 GIVEUP_STEP = "The answer says the sources do not tell; searching again with wider queries"
 WIDE_QUERY_FORMS = ("wiki", "episode guide")
 WIDE_RELATED_MAX = 2
+# the canonical plot query shapes (UTB-1238): a short plain keyword query, never a stuffed or quoted one
+PLOT_EPISODE_FORM = "{series} {name} episode plot"
+PLOT_FILM_FORM = "{series} {year} film plot"
+PLOT_RELATED_FORM = "{series} {name} plot"
+SEASON_EPISODE_RE = re.compile(r"\bS\d{1,2}E\d{1,2}\b", re.IGNORECASE)
+YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+# an answer that points at its own hidden content ("behind a spoiler", "the spoiler is below", "hidden behind")
+# must carry that spoiler block; a bare "see below" is left to the text blocks and does not trip this
+BELOW_SPOILER_RE = re.compile(
+    r"(?:behind|under|below)\s+(?:the|a|an|this|that|my|your|its)?\s*(?:spoiler|spoilers|hidden)"
+    r"|(?:spoiler|spoilers|hidden)\s+(?:block\s+)?(?:is|are|sits|lies|waits|remains)?\s*(?:below|behind|under|hidden)"
+    r"|hidden\s+(?:behind|below|under)",
+    re.IGNORECASE,
+)
+EVIDENCE_STEP = "No read page names the episode; searching the plot pages again"
+CONSISTENCY_SPOILER_PROBLEM = "the answer says the answer is below or behind a spoiler but carries no spoiler or text block with it"
+CONSISTENCY_HEDGE_PROBLEM = (
+    "the answer says the sources do not cover the episode, but a page that was read names it; answer from"
+    " that page"
+)
+CONSISTENCY_NOTE = (
+    "Your answer does not match the sources you were given. Problems:\n{problems}\nReply again with the"
+    " corrected JSON only, same content."
+)
 MAX_UTC_OFFSET_MIN = 14 * 60
 # the class of a task's model calls: a question of the viewer runs interactive; a remark of watch along runs in the background
 CALL_PRIORITY: ContextVar[int] = ContextVar("research_call_priority", default=INTERACTIVE)
@@ -230,9 +254,13 @@ PLAN_SYSTEM = (
     " question you are given. When the question refers to the screen (this, he, the episode, what am I watching) the"
     " context says what is on the screen: then name that title, person or episode in the query, each query"
     ' self-contained (never "this" or "it"). When a subject is given, every query names it: the title, its season and'
-    " episode and the episode name; one query asks for the plot or the ending, one for the related episodes. When the"
-    " context names a person shown on screen, the query names him with the show or film and its episode, for his role"
-    " in that title (never another show or film). When no web search is needed, reply with no queries. Reply with"
+    " episode and the episode name; one query asks for the plot or the ending, one for the related episodes. Write"
+    " each query as a short plain keyword search of 3 to 7 words: no quotes, no question words and no abstract"
+    " phrasing (outcome, warning message, what happens); an S05E10-style season and episode code only when it stands"
+    ' alone in one query, never packed with the rest. One query is the plain plot query "<series> <episode name> episode'
+    ' plot" (a film: "<title> <year> film plot"), short and exact. When the context names a person shown on screen,'
+    " the query names him with the show or film and its episode, for his role in that title (never another show or"
+    " film). When no web search is needed, reply with no queries. Reply with"
     ' JSON only: {"queries":["..."]} with at most {count} queries.'
 )
 RESOLVE_SYSTEM = (
@@ -469,15 +497,154 @@ def stored_giveup(answer: str | None) -> bool:
 
 
 def wider_queries(state: dict[str, Any], subject: str, related: list[str]) -> list[str]:
-    """The broader queries of one more accurate round: the series with the episode name, its wiki page, its episode
-    guide and the related episodes the resolver named."""
+    """The broader queries of one more accurate round: the subject as the resolver named it, the canonical plot
+    queries (the episode and the related episodes), its wiki page and its episode guide. Short and plain (UTB-1238)."""
     name, tag = screen_names(state)
     base = subject.strip() or " ".join(part for part in (name, tag) if part)
     if not base:
         return []
-    queries = [base] + [f"{base} {form}" for form in WIDE_QUERY_FORMS]
-    queries += [f"{name} {entry}".strip() for entry in related[:WIDE_RELATED_MAX]]
-    return queries
+    label = (
+        " ".join(part for part in (series_name(state), episode_name(state, subject)) if part)
+        or base
+    )
+    queries = [base] + plot_queries(state, subject, related)
+    queries += [f"{label} {form}" for form in WIDE_QUERY_FORMS]
+    out: list[str] = []
+    for query in queries:
+        query = " ".join(query.split())
+        if query and query not in out:
+            out.append(query)
+    return out
+
+
+def series_name(state: dict[str, Any]) -> str:
+    """The series or film title on the screen, without its season, episode and episode name (UTB-1238)."""
+    film = state.get("film") or {}
+    name = str(film.get("name") or "").strip()
+    if name:
+        return name
+    title = SEASON_EPISODE_RE.sub(" ", str(state.get("title") or ""))
+    return " ".join(re.split(r"[·|]", title)[0].split()).strip()
+
+
+def episode_name(state: dict[str, Any], subject: str) -> str:
+    """The episode name of the subject, from the resolver's subject or the screen title, without the series name and
+    the SxxExx code (UTB-1238). Empty when neither names one."""
+    series = series_name(state)
+    low = series.lower()
+    words = r"\s+".join(re.escape(part) for part in low.split()) if low else ""
+    for text in (subject, state.get("title")):
+        text = str(text or "").strip()
+        if not text:
+            continue
+        rest = SEASON_EPISODE_RE.sub(" ", text)
+        if words:
+            rest = re.sub(words, " ", rest, flags=re.IGNORECASE)
+        rest = re.sub(r"[·|]+", " ", rest)
+        rest = " ".join(rest.split()).strip(" -–—:,.·|")
+        if rest:
+            return rest
+    return ""
+
+
+def plot_queries(state: dict[str, Any], subject: str, related: list[str]) -> list[str]:
+    """The canonical plot queries built from the structured fields alone, never from the planner (UTB-1238): the
+    subject episode's plot page, the film's plot page, and one per related episode. Short and plain."""
+    series = series_name(state)
+    if not series:
+        return []
+    film = state.get("film") or {}
+    season, episode = film.get("season"), film.get("episode")
+    queries: list[str] = []
+    if isinstance(season, int) and isinstance(episode, int):
+        name = episode_name(state, subject)
+        if name:
+            queries.append(PLOT_EPISODE_FORM.format(series=series, name=name))
+    else:
+        year = YEAR_RE.search(" ".join(str(part) for part in (subject, state.get("title")) if part))
+        queries.append(PLOT_FILM_FORM.format(series=series, year=year.group() if year else ""))
+    for entry in related[:WIDE_RELATED_MAX]:
+        entry = " ".join(str(entry).split())
+        if not entry:
+            continue
+        label = entry
+        if series and label.lower().startswith(series.lower()):
+            label = label[len(series) :].lstrip(" :-–—").strip()
+        if label:
+            queries.append(PLOT_RELATED_FORM.format(series=series, name=label))
+    return [" ".join(query.split()) for query in queries]
+
+
+def _host_matches(host: str, suffixes: list[str]) -> bool:
+    """Suffix match on host labels: `www.example.com` matches `example.com`, never `noteexample.com`."""
+    host = (host or "").lower().rstrip(".")
+    return any(
+        host == suffix or host.endswith("." + suffix)
+        for suffix in (entry.strip().lower() for entry in suffixes)
+    )
+
+
+def _source_quality(source: Source, rc: ResearchConfig) -> int:
+    """0 for a plot or reference page, 1 for an ordinary page, 2 for a social, podcast or download page (UTB-1238)."""
+    host = site_of(source.url)
+    if _host_matches(host, rc.preferred_source_hosts):
+        return 0
+    if _host_matches(host, rc.low_quality_source_hosts):
+        return 2
+    return 1
+
+
+def rank_sources(sources: list[Source], rc: ResearchConfig) -> list[Source]:
+    """The sources with the plot and reference pages first and the social, podcast and download pages last, each
+    group keeping its search rank (UTB-1238)."""
+    return sorted(sources, key=lambda source: _source_quality(source, rc))
+
+
+def subject_terms(state: dict[str, Any], subject: str) -> list[str]:
+    """The words a page must carry to be about the subject: the series title and the episode name (UTB-1238)."""
+    terms = []
+    series = series_name(state)
+    if series:
+        terms.append(series.casefold())
+    name = episode_name(state, subject)
+    if name:
+        terms.append(name.casefold())
+    return terms
+
+
+def mentions_subject(source: Source, terms: list[str]) -> bool:
+    """True when a read page's text carries every subject term, the series and the episode name (UTB-1238)."""
+    if not terms or not source.text:
+        return False
+    text = source.text.casefold()
+    return all(term in text for term in terms)
+
+
+def any_mentions_subject(found: Found, terms: list[str]) -> bool:
+    return any(mentions_subject(source, terms) for source in found.sources)
+
+
+def subject_first(found: Found, terms: list[str]) -> None:
+    """Put the read pages that name the subject first, each group keeping its rank, so the writer cites them (UTB-1238)."""
+    found.sources.sort(key=lambda source: 0 if mentions_subject(source, terms) else 1)
+
+
+def consistency_problems(answer: dict[str, Any], found: Found, terms: list[str]) -> list[str]:
+    """The content problems an answer must not carry (UTB-1238): it points at a spoiler block it does not have, or it
+    says the sources do not cover the episode while a read page names it."""
+    problems: list[str] = []
+    texts = [answer.get("spoken") or ""]
+    texts += [b["markdown"] for b in answer.get("blocks", []) if b["type"] == "text"]
+    points = any(BELOW_SPOILER_RE.search(text) for text in texts)
+    spoiler = any(
+        b["type"] == SPOILER_TYPE and (b.get("markdown") or "").strip()
+        for b in answer.get("blocks", [])
+    )
+    if points and not spoiler:
+        problems.append(CONSISTENCY_SPOILER_PROBLEM)
+    if GIVEUP_RE.search(answer.get("spoken") or "") and any_mentions_subject(found, terms):
+        problems.append(CONSISTENCY_HEDGE_PROBLEM)
+    return problems
 
 
 def _word(text: str) -> str:
@@ -1933,6 +2100,7 @@ class ResearchService:
                     )
         screen_text = screen if about_screen else ""
         names = screen_names(state) if about_screen else None
+        terms = subject_terms(state, subject) if about_screen and subject else []
         looks = _has_picture(state) and about_screen and (not quick or is_visual(resolved_question))
         if quick:
             description, (scene, found) = await asyncio.gather(
@@ -1960,6 +2128,7 @@ class ResearchService:
                         names,
                         subject,
                         related,
+                        state,
                     ),
                     (None, Found()),
                 ),
@@ -1981,15 +2150,30 @@ class ResearchService:
                 names,
                 subject,
                 related,
+                state,
             )
             if rc.read_pages:
                 await self._read(task_id, found)
+                if terms and not any_mentions_subject(found, terms):
+                    self.step(task_id, STEP_SEARCH, EVIDENCE_STEP)
+                    found = await self._search(task_id, wider_queries(state, subject, related))
+                    await self._read(task_id, found)
+            if terms:
+                subject_first(found, terms)
         scene_part = SCENE_HEAD + scene if scene else ""
         context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
         if asks_future:
             context = "\n\n".join(part for part in (context, ASKS_FUTURE_NOTE) if part)
         answer = await self._write(
-            task_id, user, resolved_question, context, description, found, quick, row["answer_lang"]
+            task_id,
+            user,
+            resolved_question,
+            context,
+            description,
+            found,
+            quick,
+            row["answer_lang"],
+            terms,
         )
         if not quick:
             for _round in range(rc.accurate_rounds - 1):
@@ -2008,6 +2192,7 @@ class ResearchService:
                     found,
                     quick,
                     row["answer_lang"],
+                    terms,
                 )
         if is_giveup(answer):
             answer[GIVEUP_KEY] = True
@@ -2081,6 +2266,7 @@ class ResearchService:
         names: tuple[str, str] | None,
         subject: str = "",
         related: list[str] | None = None,
+        state: dict[str, Any] | None = None,
     ) -> tuple[str | None, Found]:
         scene = None
         if names is not None and (screen_text or description):
@@ -2097,6 +2283,7 @@ class ResearchService:
             names,
             subject,
             related,
+            state,
         )
         return scene, found
 
@@ -2111,16 +2298,28 @@ class ResearchService:
         names: tuple[str, str] | None = None,
         subject: str = "",
         related: list[str] | None = None,
+        state: dict[str, Any] | None = None,
     ) -> Found:
         rc = self.cfg.research
-        queries = (
-            await self._plan(
-                task_id, user, question, context, description, quick, names, subject, related
-            )
-            if rc.search_url
-            else []
+        if not rc.search_url:
+            return await self._search(task_id, [])
+        queries = await self._plan(
+            task_id, user, question, context, description, quick, names, subject, related
         )
-        return await self._search(task_id, queries) if queries or not rc.search_url else Found()
+        # the canonical plot queries are built from the structured fields and always join the planner's (UTB-1238)
+        canonical = plot_queries(state or {}, subject, related or []) if subject else []
+        merged: list[str] = []
+        for query in [*canonical, *queries]:
+            query = " ".join(query.split())
+            if query and query not in merged:
+                merged.append(query)
+        count = rc.quick_queries if quick else rc.accurate_queries
+        queries = merged[: max(count, len(canonical))]
+        if not queries:
+            self.step(task_id, STEP_SEARCH, NO_SEARCH_NEEDED_TEXT)
+            return Found()
+        self.step(task_id, STEP_SEARCH, "Searching: " + "; ".join(queries))
+        return await self._search(task_id, queries)
 
     async def _within_budget(self, task_id: int, kind: str, work, fallback):
         try:
@@ -2454,10 +2653,6 @@ class ResearchService:
         queries = queries[:count]
         if names is not None:
             queries = [with_screen_names(q, *names) for q in queries]
-        if not queries:
-            self.step(task_id, STEP_SEARCH, NO_SEARCH_NEEDED_TEXT)
-            return queries
-        self.step(task_id, STEP_SEARCH, "Searching: " + "; ".join(queries))
         return queries
 
     async def _search(self, task_id: int, queries: list[str]) -> Found:
@@ -2567,6 +2762,7 @@ class ResearchService:
     async def _read(self, task_id: int, found: Found) -> None:
         rc = self.cfg.research
         gate = asyncio.Semaphore(rc.read_concurrency)
+        found.sources = rank_sources(found.sources, rc)
         targets = found.sources[: rc.read_pages]
         leads: dict[str, tuple[str, tuple[str, str]]] = {}
 
@@ -2636,9 +2832,11 @@ class ResearchService:
         found: Found,
         quick: bool,
         lang: str | None = None,
+        terms: list[str] | None = None,
     ):
         rc = self.cfg.research
         lang = lang or rc.answer_default_lang
+        terms = terms or []
         languages = tuple(rc.answer_languages)
         task = (self.cfg.llm.summary if quick else self.cfg.llm.answer).model_copy(
             update={"max_tokens": rc.write_max_tokens}
@@ -2683,19 +2881,28 @@ class ResearchService:
             if answer is not None and description == FILM_NO_PICTURE:
                 if NO_PICTURE_SAID not in str(answer.get("spoken", "")).casefold():
                     answer, problems = None, ["say: I could not get the picture from the film"]
+            note = REPAIR_NOTE
             if answer is not None:
                 language_issues = language_problems(answer, lang, languages)
                 if not language_issues:
-                    return answer
-                if attempt == 1:
+                    consistency = consistency_problems(answer, found, terms)
+                    if not consistency:
+                        return answer
+                    if attempt == 1:
+                        return answer
+                    problems = consistency
+                    note = CONSISTENCY_NOTE
+                    self.step(task_id, STEP_WRITE, "Rewriting the answer")
+                elif attempt == 1:
                     self.step(
                         task_id,
                         STEP_LANGUAGE_FIX,
                         "Keeping only the parts in " + language_name(lang),
                     )
                     return conform_language(answer, lang, languages, rc, found, question)
-                problems = language_issues
-                self.step(task_id, STEP_LANGUAGE_FIX, "Asking again in " + language_name(lang))
+                else:
+                    problems = language_issues
+                    self.step(task_id, STEP_LANGUAGE_FIX, "Asking again in " + language_name(lang))
             elif attempt == 1:
                 break
             else:
@@ -2705,7 +2912,7 @@ class ResearchService:
                 {"role": "assistant", "content": raw},
                 {
                     "role": "user",
-                    "content": REPAIR_NOTE.format(problems="\n".join(f"- {p}" for p in problems)),
+                    "content": note.format(problems="\n".join(f"- {p}" for p in problems)),
                 },
             ]
         fallback = fallback_answer(raw, found, rc, question)

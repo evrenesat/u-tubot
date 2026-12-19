@@ -868,6 +868,15 @@ fact must cite a links item), repaired once, and otherwise shown as one text blo
 client (public addresses only, redirects checked, byte caps, timeouts); the search host alone may be private. Pictures reach the phone only through
 `GET /v1/me/research/image`, which serves just the addresses that appeared in that user's results.
 
+Queries are short plain keyword searches (3 to 7 words, no quotes, no question words, an `S05E10` code only on its own); a canonical plot query
+(`<series> <episode name> episode plot`, a film `<title> <year> film plot`) and one per related episode are built from the screen's own fields and always
+join the planner's, so a poor planner cannot lose them. Pages are read plot-first: hosts in `[research] preferred_source_hosts` (fandom, wikipedia, imdb,
+gateworld, tvtropes, reddit by default) are read before the rest and hosts in `low_quality_source_hosts` (facebook, instagram, tiktok, twitter, x,
+pinterest, telegram and podcast or music services) only while no better result exists; the lists are yours to edit. After the first read, when no read page
+names the episode (the series and the episode name), accurate mode searches the wider plot queries once more before writing, and the pages that name the
+episode go to the writer first. An answer is rewritten once when it points at a spoiler block it does not carry ("the answer is behind a spoiler") or says
+the sources do not cover the episode while a page that was read names it.
+
 Models: quick mode uses `[research] quick_model` (empty: the `[llm.summary]` model), accurate mode `accurate_model` (empty: `[llm.answer]`), the
 queries `plan_model` and the resolve `resolve_model` (empty: `[llm.summary]`) and the frame `vision_model` (empty: `[llm.cuts_vision]` when set, else `[llm.summary]`). Set them to
 modelgate aliases. The words lead: a question is cleaned first (repeats, trailing "...", filler), a remark made only of `chatter_phrases` (`[research]`; testing, hello, hi, can you hear me, okay, ...) gets one acknowledgement sentence with no model call, and the screen goes to the planner and the writer when the question refers to it (this, he, the episode, what am I watching, ...), the resolver says it is about the screen, or a turn of the thread it follows was about it. `asr_loop` marks a transcript that was one phrase repeated. See `ai/CONTRACT.md`.

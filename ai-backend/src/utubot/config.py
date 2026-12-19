@@ -699,6 +699,32 @@ class ResearchConfig(BaseModel):
     # web results and image results kept per query
     search_results: int = Field(6, ge=1)
     search_images: int = Field(6, ge=0)
+    # source quality: host suffixes of the plot and reference pages to read first, and of the social, podcast and
+    # download pages to read only while no better result exists; the lists are yours to edit (UTB-1238)
+    preferred_source_hosts: list[str] = Field(
+        default_factory=lambda: [
+            "fandom.com",
+            "wikipedia.org",
+            "imdb.com",
+            "gateworld.net",
+            "tvtropes.org",
+            "reddit.com",
+        ]
+    )
+    low_quality_source_hosts: list[str] = Field(
+        default_factory=lambda: [
+            "facebook.com",
+            "instagram.com",
+            "tiktok.com",
+            "twitter.com",
+            "x.com",
+            "pinterest.com",
+            "t.me",
+            "telegram.me",
+            "podcasts.apple.com",
+            "spotify.com",
+        ]
+    )
     quick_queries: int = Field(1, ge=1)
     # a quick answer waits this long for its picture and its search; what is not ready by then is left out
     quick_budget_s: float = Field(12.0, gt=0)
