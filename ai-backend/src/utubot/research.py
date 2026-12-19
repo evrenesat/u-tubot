@@ -478,17 +478,24 @@ def _film_or_video(state: dict[str, Any]) -> bool:
     return bool(state.get("video_id") or film.get("id") or film.get("name"))
 
 
+def is_film_screen(state: dict[str, Any]) -> bool:
+    """True when a film or an episode (not a YouTube video) is on the screen: the plot machinery (canonical plot
+    queries, the evidence round, the subject-first order) is for these only (UTB-1238 final review)."""
+    film = state.get("film") or {}
+    return not state.get("video_id") and bool(film.get("id") or film.get("name"))
+
+
 def resolve_fallback(state: dict[str, Any]) -> Resolved:
-    """The resolver's answer when its JSON is unusable: the question is about the screen when a film or video is."""
-    return Resolved(about_screen=_film_or_video(state))
+    """The resolver's answer when its JSON is unusable: the question is about the screen when a film is paused on it
+    (a YouTube video keeps the old word gate, as when the resolver is down)."""
+    return Resolved(about_screen=is_film_screen(state))
 
 
 def is_giveup(answer: dict[str, Any]) -> bool:
-    """True when the answer gives up: the sources do not tell, or the viewer is asked to name the film or episode."""
-    texts = [answer.get("spoken") or ""]
-    texts += [b["markdown"] for b in answer.get("blocks", []) if b["type"] == "text"]
-    texts.append((answer.get(DOCUMENT_KEY) or {}).get("markdown") or "")
-    return any(GIVEUP_RE.search(text) for text in texts)
+    """True when the answer gives up: its spoken line says the sources do not tell, or asks the viewer to name the
+    film or episode. Only the spoken line counts: the text and the article legitimately say what a source does not
+    tell ("historians cannot determine...") inside a good answer (UTB-1238 final review)."""
+    return bool(GIVEUP_RE.search(answer.get("spoken") or ""))
 
 
 def stored_giveup(answer: str | None) -> bool:
@@ -627,6 +634,18 @@ def mentions_subject(source: Source, terms: list[str]) -> bool:
 
 def any_mentions_subject(found: Found, terms: list[str]) -> bool:
     return any(mentions_subject(source, terms) for source in found.sources)
+
+
+def merge_found(first: Found, more: Found) -> Found:
+    """The sources of two search rounds, the earlier round first and no address twice, and both rounds' images: a
+    wider round adds to what the first found, it never throws it away (UTB-1238 final review)."""
+    seen = set(first.link_urls())
+    sources = list(first.sources)
+    for source in more.sources:
+        if norm_url(source.url) not in seen:
+            seen.add(norm_url(source.url))
+            sources.append(source)
+    return Found(sources, {**first.images, **more.images})
 
 
 def subject_first(found: Found, terms: list[str]) -> None:
@@ -1156,6 +1175,22 @@ def redact_spoiler_leaks(
     fixed = {**answer, "spoken": spoken, "blocks": blocks}
     if document is not None and _shows(secret, document.get("markdown") or ""):
         document = {**document, "markdown": document_from_blocks(fixed, Found(), "")["markdown"]}
+    if spoiler_leaks(fixed, document, known):
+        # a run that crosses a sentence or paragraph boundary survives the per-sentence cut: then nothing public
+        # that still shows it stays
+        if _shows(secret, fixed["spoken"]):
+            fixed["spoken"] = SPOILER_SPOKEN_DEFAULT
+        fixed["blocks"] = [
+            b
+            for b in fixed["blocks"]
+            if b["type"] in (SPOILER_TYPE, "links")
+            or not _shows(secret, " ".join(str(v) for v in b.values()))
+        ]
+        if document is not None:
+            document = {
+                **document,
+                "markdown": document_from_blocks(fixed, Found(), "")["markdown"],
+            }
     return fixed, document
 
 
@@ -2162,9 +2197,17 @@ class ResearchService:
         fast = refers_to_screen(question) or is_visual(question)
         about_screen = fast or (bool(state) and self.thread_about_screen(row))
         resolved_question, subject, related, asks_future = question, "", [], False
-        if state or earlier:
+        # watch-along remarks run in the background and stay on the old gate; a quick question the word gate already
+        # puts on the screen with no thread to merge skips the extra serial call (UTB-1238 final review)
+        skip_resolve = bool(row["background"]) or (quick and fast and not earlier)
+        if (state or earlier) and not skip_resolve:
             before = about_screen
-            resolved = await self._resolve(question, row["raw_question"], screen, earlier, state)
+            work = self._resolve(question, row["raw_question"], screen, earlier, state)
+            resolved = (
+                await self._within_budget(task_id, STEP_CONTEXT, work, None)
+                if quick
+                else await work
+            )
             if resolved is not None:
                 about_screen = about_screen or resolved.about_screen
                 if resolved.question:
@@ -2180,9 +2223,14 @@ class ResearchService:
                         STEP_CONTEXT,
                         RESOLVED_STEP.format(question=resolved_question[:SHORT_MAX_CHARS]),
                     )
+        if not about_screen:
+            subject, related = "", []
+        if row["no_future"]:
+            asks_future = False
         screen_text = screen if about_screen else ""
         names = screen_names(state) if about_screen else None
-        terms = subject_terms(state, subject) if about_screen and subject else []
+        film_subject = subject if is_film_screen(state) else ""
+        terms = subject_terms(state, film_subject) if film_subject else []
         looks = _has_picture(state) and about_screen and (not quick or is_visual(resolved_question))
         if quick:
             description, (scene, found) = await asyncio.gather(
@@ -2236,10 +2284,12 @@ class ResearchService:
             )
             if rc.read_pages:
                 await self._read(task_id, found)
-                if terms and not any_mentions_subject(found, terms):
+                wider = wider_queries(state, film_subject, related) if terms else []
+                if wider and not any_mentions_subject(found, terms):
                     self.step(task_id, STEP_SEARCH, EVIDENCE_STEP)
-                    found = await self._search(task_id, wider_queries(state, subject, related))
-                    await self._read(task_id, found)
+                    more = await self._search(task_id, wider)
+                    await self._read(task_id, more)
+                    found = merge_found(found, more)
             if terms:
                 subject_first(found, terms)
         scene_part = SCENE_HEAD + scene if scene else ""
@@ -2258,13 +2308,21 @@ class ResearchService:
             terms,
         )
         if not quick:
+            # a give-up in front of a paused film searches the film again even when the question did not name it;
+            # with no screen (or a video the question is not about) there is nothing wider to search
+            wider = (
+                wider_queries(state, subject, related)
+                if about_screen or is_film_screen(state)
+                else []
+            )
             for _round in range(rc.accurate_rounds - 1):
-                if not is_giveup(answer):
+                if not wider or not is_giveup(answer):
                     break
                 self.step(task_id, STEP_SEARCH, GIVEUP_STEP)
-                found = await self._search(task_id, wider_queries(state, subject, related))
+                more = await self._search(task_id, wider)
                 if rc.read_pages:
-                    await self._read(task_id, found)
+                    await self._read(task_id, more)
+                found = merge_found(found, more)
                 answer = await self._write(
                     task_id,
                     user,
@@ -2389,14 +2447,20 @@ class ResearchService:
             task_id, user, question, context, description, quick, names, subject, related
         )
         # the canonical plot queries are built from the structured fields and always join the planner's (UTB-1238)
-        canonical = plot_queries(state or {}, subject, related or []) if subject else []
+        state = state or {}
+        canonical = (
+            plot_queries(state, subject, related or []) if subject and is_film_screen(state) else []
+        )
+        count = rc.quick_queries if quick else rc.accurate_queries
+        planned = [" ".join(q.split()) for q in queries if q.strip()]
+        # the canonical plot queries come first, but the planner always keeps at least one slot
+        canonical = canonical[: count - 1] if planned else canonical[:count]
         merged: list[str] = []
-        for query in [*canonical, *queries]:
+        for query in [*canonical, *planned]:
             query = " ".join(query.split())
             if query and query not in merged:
                 merged.append(query)
-        count = rc.quick_queries if quick else rc.accurate_queries
-        queries = merged[: max(count, len(canonical))]
+        queries = merged[:count]
         if not queries:
             self.step(task_id, STEP_SEARCH, NO_SEARCH_NEEDED_TEXT)
             return Found()
@@ -2477,7 +2541,7 @@ class ResearchService:
             if isinstance(season, int) and isinstance(episode, int):
                 lines.append(f"Season: {season}")
                 lines.append(f"Episode: {episode}")
-                lines += self._episode_lines(film.get("id"), season, episode)
+                lines += self._episode_lines(film.get("id"), season, episode, no_future=no_future)
             if state.get("position_s") is not None:
                 total = state.get("duration_s")
                 lines.append(
@@ -2501,8 +2565,11 @@ class ResearchService:
         self.step(task_id, STEP_CONTEXT, _context_step(state, raw))
         return text
 
-    def _episode_lines(self, film_id: Any, season: int, episode: int) -> list[str]:
-        """The episode's own name and its neighbours from the kept episode list (`film_episodes.py`), when known."""
+    def _episode_lines(
+        self, film_id: Any, season: int, episode: int, *, no_future: bool = False
+    ) -> list[str]:
+        """The episode's own name and its neighbours from the kept episode list (`film_episodes.py`), when known.
+        Watch-along (`no_future`) leaves the next episode out: it names what comes later."""
         title_id = _title_id(film_id)
         if title_id is None:
             return []
@@ -2518,7 +2585,12 @@ class ResearchService:
         name = str(rows[index]["name"] or "").strip()
         if name:
             lines.append(f"Episode name: {name}")
-        for offset, label in ((-1, "Previous episode"), (1, "Next episode")):
+        neighbours = (
+            ((-1, "Previous episode"),)
+            if no_future
+            else ((-1, "Previous episode"), (1, "Next episode"))
+        )
+        for offset, label in neighbours:
             neighbour = index + offset
             if 0 <= neighbour < len(rows):
                 row = rows[neighbour]

@@ -1,3 +1,11 @@
+## 2026-12-19 (research: final-review fixes, UTB-1238)
+
+- Fable's final review of PR 723 found the plot machinery firing outside films. Fixed: canonical plot queries, the evidence round and the subject-first order run only for a film or an episode on screen (`is_film_screen`), never for a YouTube video; the planner always keeps at least one query slot; a question that is not about the screen drops the resolver's subject.
+- A give-up is read from the spoken line only (`is_giveup`): "historians cannot determine..." in a good answer's text no longer triggers a wider round. The give-up and evidence rounds merge their sources into the first round's (`merge_found`) and do not run when there is nothing wider to search.
+- The resolver is skipped for watch-along remarks (background) and for a quick question the word gate already puts on the screen with no thread; in quick mode it runs under `quick_budget_s`. Watch-along drops `ASKS_FUTURE_NOTE` and the "Next episode" context line. Unusable resolver JSON puts the question on the screen only for a film, not a video.
+- `redact_spoiler_leaks` re-checks after the sentence cut and drops whatever public part still shows a spoiler run (a run across a sentence boundary).
+- Tests: `tests/test_research_final_review.py` (video gets no plot queries and keeps the planner query, no evidence round for a video, the film keeps a planner query, give-up from spoken only, a general question written once, quick fast path skips the resolver, watch-along has no resolver/future note/next episode, a cross-sentence leak). Full suite 3690 passed; ruff clean. Live owner query re-run (single and thread): both answer from the "2001" wiki page with the ending in a spoiler block.
+
 ## 2026-12-19 (research: a spoiler leak is repaired, not thrown away, UTB-1238)
 
 - Cause (live run of the owner's Stargate SG-1 "2001" question with real models and search, after UTB-1239/1240/1241): the writer produced a correct answer with the ending in a spoiler block, but its public text repeated a 5-word run of the spoiler ("the note from the future"). Both writes were rejected for the leak and `fallback_answer` dropped every spoiler block, so the answer said "the outcome is in the spoiler below" and had none.
