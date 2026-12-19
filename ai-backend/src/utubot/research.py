@@ -225,20 +225,26 @@ CHATTER_RULE = (
 )
 
 PLAN_SYSTEM = (
-    "You write web search queries that answer a viewer's question. Build each query from the question's own words."
-    " Only when the question refers to the screen (this, he, the episode, what am I watching) the context says what is"
-    " on the screen: then name that title, person or episode in the query, each query self-contained (never"
-    ' "this" or "it"). When a subject is given, every query names it: the title, its season and episode and the'
-    " episode name; one query asks for the plot or the ending, one for the related episodes. When the context names"
-    " a person shown on screen, the query names him with the show or film and its episode, for his role in that title"
-    " (never another show or film). When no web search is needed, reply with no queries. Reply with JSON only:"
-    ' {"queries":["..."]} with at most {count} queries.'
+    "You write web search queries that answer a viewer's question. Build each query from the resolved question: the"
+    " question as the resolve step restated it, with the screen subject it names; when nothing was resolved, from the"
+    " question you are given. When the question refers to the screen (this, he, the episode, what am I watching) the"
+    " context says what is on the screen: then name that title, person or episode in the query, each query"
+    ' self-contained (never "this" or "it"). When a subject is given, every query names it: the title, its season and'
+    " episode and the episode name; one query asks for the plot or the ending, one for the related episodes. When the"
+    " context names a person shown on screen, the query names him with the show or film and its episode, for his role"
+    " in that title (never another show or film). When no web search is needed, reply with no queries. Reply with"
+    ' JSON only: {"queries":["..."]} with at most {count} queries.'
 )
 RESOLVE_SYSTEM = (
     "The viewer is watching what the context shows and dictated the question by speech; the words may be wrong."
     " Assume the question is about what is on screen unless it clearly names another subject. Rewrite it as the"
     " question they most likely meant: self-contained, naming the title, the season and the episode and any earlier"
-    " episode it continues, in the question's own language. Never ask the viewer to clarify. Reply with JSON only:"
+    ' episode it continues, in the question\'s own language. When the context has "Earlier in this conversation" the'
+    " question follows those turns and the thread is one question: a follow-up that only adds context or corrects the"
+    ' subject ("I mean this episode", "it continues the 2010 episode") is the earlier unanswered question restated'
+    " with that context, and a follow-up after an answer that gave up is that earlier question asked again. The"
+    " repaired question is then the whole thread in one self-contained question naming the title and the episode, never"
+    " the follow-up alone. Never ask the viewer to clarify. Reply with JSON only:"
     ' {"about_screen":true or false,"confidence":0 to 1,"question":"the repaired question","subject":"the title,'
     ' season, episode and episode name the question is about","related":["related episodes"],"asks_future":true or'
     " false}"
@@ -450,6 +456,16 @@ def is_giveup(answer: dict[str, Any]) -> bool:
     texts += [b["markdown"] for b in answer.get("blocks", []) if b["type"] == "text"]
     texts.append((answer.get(DOCUMENT_KEY) or {}).get("markdown") or "")
     return any(GIVEUP_RE.search(text) for text in texts)
+
+
+def stored_giveup(answer: str | None) -> bool:
+    """True when the stored answer of a task is the give-up one: it is never cached, and its follow-up asks it
+    again."""
+    try:
+        doc = json.loads(answer) if answer else {}
+    except (TypeError, ValueError):
+        return False
+    return isinstance(doc, dict) and doc.get(GIVEUP_KEY) is True
 
 
 def wider_queries(state: dict[str, Any], subject: str, related: list[str]) -> list[str]:
@@ -1857,6 +1873,25 @@ class ResearchService:
         text = "\n\n".join(reversed(chain))
         return "Earlier in this conversation:\n" + text[-rc.followup_context_chars :]
 
+    def thread_about_screen(self, row) -> bool:
+        """True when a turn of the chain this one follows was about the screen: it described the scene, or its
+        answer gave up on it. A follow-up inherits the screen of its thread (UTB-1238: the earlier question was
+        lost, the screen was not)."""
+        rc = self.cfg.research
+        parent, seen = row["parent_id"], set()
+        while parent is not None and parent not in seen and len(seen) < rc.followup_depth:
+            seen.add(parent)
+            turn = self.db.one(
+                "SELECT parent_id,scene,answer FROM research_tasks WHERE id=? AND user=?",
+                [parent, row["user"]],
+            )
+            if turn is None:
+                return False
+            if turn["scene"] or stored_giveup(turn["answer"]):
+                return True
+            parent = turn["parent_id"]
+        return False
+
     # -- the pipeline
 
     async def _pipeline(self, user: UserConfig, task_id: int, row) -> dict[str, Any]:
@@ -1876,12 +1911,13 @@ class ResearchService:
         )
         earlier = self.conversation(row)
         fast = refers_to_screen(question) or is_visual(question)
-        about_screen = fast
+        about_screen = fast or (bool(state) and self.thread_about_screen(row))
         resolved_question, subject, related, asks_future = question, "", [], False
-        if state:
+        if state or earlier:
+            before = about_screen
             resolved = await self._resolve(question, row["raw_question"], screen, earlier, state)
             if resolved is not None:
-                about_screen = fast or resolved.about_screen
+                about_screen = about_screen or resolved.about_screen
                 if resolved.question:
                     resolved_question = resolved.question
                 subject, related, asks_future = (
@@ -1889,7 +1925,7 @@ class ResearchService:
                     resolved.related,
                     resolved.asks_future,
                 )
-                if resolved_question != question or subject or resolved.about_screen != fast:
+                if resolved_question != question or subject or about_screen != before:
                     self.step(
                         task_id,
                         STEP_CONTEXT,
@@ -1987,14 +2023,16 @@ class ResearchService:
         earlier: str,
         state: dict[str, Any],
     ) -> Resolved | None:
-        """The spoken question read against the screen (UTB-1238): the repaired question, its subject and its
-        related episodes. None when the model fails; the regex gate then decides as before, and unusable JSON takes
-        the question to the screen when a film or video is on it."""
+        """The spoken question read against the screen and the thread it follows (UTB-1238): the repaired question,
+        its subject and its related episodes. A follow-up is merged with the earlier unanswered question, so the
+        planner never sees it alone. None when the model fails; the regex gate then decides as before, and unusable
+        JSON takes the question to the screen when a film or video is on it."""
         rc = self.cfg.research
         parts = [f"Question: {question}"]
         if raw and raw != question:
             parts.append(f"Spoken: {raw}")
-        parts.append(f"Screen:\n{screen}")
+        if screen:
+            parts.append(f"Screen:\n{screen}")
         if earlier:
             parts.append(earlier)
         messages = [

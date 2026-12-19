@@ -174,9 +174,11 @@ class World:
             reply = self.scene_reply
         elif system.startswith("The viewer is watching what the context shows"):
             # the resolver: without an explicit reply it answers what the regex gate answered before UTB-1238,
-            # so the tests keep the behaviour they were written for
+            # so the tests keep the behaviour they were written for; a callable replies from what it was given
             asked = messages[1]["content"].splitlines()[0].removeprefix("Question: ")
-            if self.resolve_reply is None:
+            if callable(self.resolve_reply):
+                reply = self.resolve_reply(messages)
+            elif self.resolve_reply is None:
                 reply = json.dumps(
                     {"about_screen": refers_to_screen(asked) or is_visual(asked), "question": ""}
                 )

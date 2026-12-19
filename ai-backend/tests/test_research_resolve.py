@@ -86,6 +86,27 @@ GIVEUP_ANSWER = {
         "markdown": "The sources do not tell.",
     },
 }
+FOLLOWUP = "I mean this episode, it continues the 2010 episode"
+NO_DEICTIC_FOLLOWUP = "does the message from the future stop the replicators"
+
+
+def echo_thread(messages):
+    """The resolver that echoes what it was given: the earlier question of the thread under the screen title, so
+    the test sees both what the merge had to work with and what the planner and the writer then get."""
+    lines = messages[1]["content"].splitlines()
+    earlier = next((line[3:] for line in lines if line.startswith("Q: ")), "")
+    asked = lines[0].removeprefix("Question: ")
+    film = next((line[6:] for line in lines if line.startswith("Film: ")), "")
+    return json.dumps(
+        {
+            "about_screen": True,
+            "confidence": 0.9,
+            "question": f"{'In ' + film + ', ' if film else ''}{earlier or asked}",
+            "subject": film,
+            "related": ["Stargate SG-1: Continuity (2010)"],
+            "asks_future": True,
+        }
+    )
 
 
 class ResolveWorld(World):
@@ -243,6 +264,111 @@ async def test_the_episode_fields_of_the_kept_list_join_the_context(env, resolve
     assert "Episode name: 2001" in prompt
     assert "Previous episode: S05E09 Loss" in prompt
     assert "Next episode: S05E11 Haunts" in prompt
+
+
+async def test_a_follow_up_carries_the_earlier_question_and_the_screen(env, resolve_world):
+    resolve_world.resolve_reply = echo_thread
+    resolve_world.marker = "never"
+    await with_tv(env, SG1)
+    resolve_world.replies = [json.dumps(GIVEUP_ANSWER)]
+    resolve_world.queries = ["the message from the future"]
+    first = await finished(env, (await ask(env, QUESTION))["id"])
+    assert first["status"] == "done" and research.is_giveup(first["answer"])
+    resolve_world.marker = "stargate"
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    second = await finished(env, (await ask(env, FOLLOWUP, parent_id=int(first["id"])))["id"])
+    assert second["status"] == "done"
+    resolve_prompt = resolve_world.messages_of["resolve"][1]["content"]
+    assert "Earlier in this conversation" in resolve_prompt
+    assert QUESTION in resolve_prompt
+    assert "Film: Stargate SG-1" in resolve_prompt
+    resolved = f"In Stargate SG-1, {QUESTION}"
+    for kind in ("plan", "write"):
+        line = resolve_world.messages_of[kind][1]["content"].splitlines()[0]
+        assert line == f"Question: {resolved}"
+    queries = searched(resolve_world)
+    assert queries and all("Stargate SG-1" in q for q in queries)
+    answer = second["answer"]
+    assert not research.is_giveup(answer)
+    links = next(b["items"] for b in answer["blocks"] if b["type"] == "links")
+    assert links[0]["url"].endswith("/2001")
+
+
+async def test_a_follow_up_inherits_the_screen_of_its_thread(env, resolve_world):
+    resolve_world.marker = "never"
+    resolve_world.queries = ["the message from the future"]
+    await with_tv(env, SG1)
+    resolve_world.replies = [json.dumps(GIVEUP_ANSWER)]
+    first = await finished(env, (await ask(env, QUESTION))["id"])
+    assert first["status"] == "done" and research.is_giveup(first["answer"])
+    asked = len(searched(resolve_world))
+    resolve_world.marker = "stargate"
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    resolve_world.queries = ["does the message stop the replicators"]
+    second = await finished(
+        env, (await ask(env, NO_DEICTIC_FOLLOWUP, parent_id=int(first["id"])))["id"]
+    )
+    assert second["status"] == "done"
+    plan_prompt = resolve_world.messages_of["plan"][1]["content"]
+    assert "Film: Stargate SG-1" in plan_prompt
+    assert "Position: 14:08 (paused)" in plan_prompt
+    queries = searched(resolve_world)[asked:]
+    assert queries and all("Stargate SG-1" in q for q in queries)
+    assert not research.is_giveup(second["answer"])
+
+
+async def test_a_follow_up_with_no_screen_still_merges_the_thread(env, resolve_world):
+    resolve_world.resolve_reply = echo_thread
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    first = await finished(env, (await ask(env, "who built the harbour bridge"))["id"])
+    assert first["status"] == "done"
+    second = await finished(env, (await ask(env, FOLLOWUP, parent_id=int(first["id"])))["id"])
+    assert second["status"] == "done"
+    resolve_prompt = resolve_world.messages_of["resolve"][1]["content"]
+    assert "who built the harbour bridge" in resolve_prompt
+    assert "Film:" not in resolve_prompt
+    assert resolve_world.messages_of["plan"][1]["content"].splitlines()[0] == (
+        "Question: who built the harbour bridge"
+    )
+
+
+async def test_a_follow_up_inherits_a_screen_a_turn_described(env, resolve_world):
+    resolve_world.resolve_reply = json.dumps(RESOLVED)
+    resolve_world.marker = "stargate"
+    await with_tv(env, SG1)
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    resolve_world.queries = ["the message from the future"]
+    first = await finished(env, (await ask(env, QUESTION))["id"])
+    assert first["status"] == "done" and not research.is_giveup(first["answer"])
+    assert env.svc.db.one("SELECT scene FROM research_tasks WHERE id=?", [int(first["id"])])[
+        "scene"
+    ]
+    asked = len(searched(resolve_world))
+    resolve_world.resolve_reply = None
+    resolve_world.queries = ["does the message stop the replicators"]
+    second = await finished(
+        env, (await ask(env, NO_DEICTIC_FOLLOWUP, parent_id=int(first["id"])))["id"]
+    )
+    assert second["status"] == "done"
+    queries = searched(resolve_world)[asked:]
+    assert queries and all("Stargate SG-1" in q for q in queries)
+
+
+def test_the_resolver_merges_the_thread_and_the_planner_uses_the_resolved_question():
+    assert "Earlier in this conversation" in research.RESOLVE_SYSTEM
+    assert "the earlier unanswered question restated" in research.RESOLVE_SYSTEM
+    assert "one self-contained question naming the title and the episode" in research.RESOLVE_SYSTEM
+    assert "never the follow-up alone" in research.RESOLVE_SYSTEM
+    assert "question's own words" not in research.PLAN_SYSTEM
+    assert "from the resolved question" in research.PLAN_SYSTEM
+
+
+def test_a_stored_give_up_answer_is_the_one_a_follow_up_asks_again():
+    assert research.stored_giveup(json.dumps({**SG_ANSWER, research.GIVEUP_KEY: True}))
+    assert not research.stored_giveup(json.dumps(SG_ANSWER))
+    assert not research.stored_giveup(None)
+    assert not research.stored_giveup("not json")
+    assert not research.stored_giveup("[]")
 
 
 def test_wider_queries_name_the_series_episode_wiki_guide_and_related():
