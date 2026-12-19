@@ -102,6 +102,12 @@ def test_cut_at_file_stops_on_a_file_header():
     assert final_review.cut_at_file(diff, len(diff) + 10) == diff
 
 
+def test_file_count_ignores_the_header_text_inside_a_file():
+    diff = make_diff(2) + "+diff --git a/patch.txt b/patch.txt\n"
+    assert final_review.file_count(diff) == 2
+    assert final_review.file_count(make_diff(1)) == 1
+
+
 def test_a_file_larger_than_the_window_is_cut_straight_at_the_limit():
     huge = "diff --git a/big.json b/big.json\n" + "+{\"key\": \"value\"}\n" * 60_000
     shown = final_review.cut_at_file(huge + make_diff(3), 100_000)

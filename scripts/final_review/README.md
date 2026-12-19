@@ -33,8 +33,9 @@ What changed:
 - `reasoning_effort` is `none`. modelgate maps a reasoning level to a per-model patch and ignores a
   reasoning budget (`reasoning_budget_tokens`, `thinking_budget`), so a level is the only bound; `low`
   was not one on this engine.
-- `MAX_ANSWER_TOKENS` is 24000 (was 16000). The alias window is 100k tokens and the prompt is at most
-  `DIFF_MAX_CHARS` (240000 characters), so the answer still fits.
+- `MAX_ANSWER_TOKENS` is 24000 (was 16000) and `DIFF_MAX_CHARS` is 180000 (was 240000): the alias
+  window is 100k tokens, a diff runs at about 3 characters per token, and 180000 characters is about
+  60k tokens, so the skill, the PR text and the larger answer still fit inside the window.
 - An answer with no verdict is retried once on a smaller diff (`RETRY_DIFF_MAX_CHARS`, 60000
   characters, cut as above) with a note that the previous answer carried no verdict, so a large PR
   still gets a report on the part that fits.
@@ -44,15 +45,16 @@ Reasoning off makes the review shallower than a reasoned one; a review with no v
 the retry keeps a large PR reviewable.
 
 Verified against the alias on 19 Dec 2026 with two real diffs of this repository: 164562 characters
-(26 files, 55314 prompt tokens) answered `VERDICT: CHANGES` with `finish_reason=stop` and 1395
-completion tokens in 8 s; 391417 characters, whose second file alone is 326988, answered
-`VERDICT: CHANGES` in 6 s naming the missing coverage as a blocker.
+(26 files, no cut, 55314 prompt tokens, 2945 completion tokens) answered `VERDICT: CHANGES` with
+`finish_reason=stop` in 11 s; 391417 characters, whose second file alone is 326988, was cut to 2 files
+and answered `VERDICT: CHANGES` in 4 s, naming the missing coverage as a blocker.
 
 ## Tests
 
-`tests/test_final_review.py` (7), offline: the request (alias, reasoning off, answer cap, prompt),
+`tests/test_final_review.py` (8), offline: the request (alias, reasoning off, answer cap, prompt),
 one request when the first answer carries a verdict, the retry on a smaller diff, the file-boundary
-cut, the straight cut of one oversized file, the partial note, and the no-verdict report.
+cut, the straight cut of one oversized file, the header count inside a file, the partial note, and the
+no-verdict report.
 
 ```
 python3 -m pytest -q scripts/final_review/tests

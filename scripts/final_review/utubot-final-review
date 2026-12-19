@@ -25,12 +25,13 @@ MODELGATE_URL = "http://modelgate.tail0fad23.ts.net:8787/v1/chat/completions"
 KEY_FILE = "/home/conduktor-worker/.config/modelgate/utubot-dev.key"
 SKILL_FILE = "/root/.claude/skills/checkpoint-review/SKILL.md"
 MODEL_ALIAS = "utubot"
-# The alias has a 100k-token window: leave room for the skill, the PR text and the answer.
-DIFF_MAX_CHARS = 240_000
+# The alias has a 100k-token window and a diff runs at about 3 characters per token: 180000 characters is
+# about 60k tokens, which leaves the skill, the PR text and the 24000-token answer inside the window.
+DIFF_MAX_CHARS = 180_000
 # 19 Dec 2026, PR 723 (~40k prompt tokens): with reasoning on, the model spent the whole 16000-token
 # answer budget on reasoning and returned no content, so the review ended without a verdict. Reasoning
-# is off, the answer cap is larger, the diff is cut at a file boundary, and an answer with no verdict
-# is retried once on a smaller diff. modelgate ignores a reasoning budget, so a level is the only bound.
+# is off, the answer cap is larger, the diff is cut to fit the window, and an answer with no verdict is
+# retried once on a smaller diff. modelgate ignores a reasoning budget, so a level is the only bound.
 MAX_ANSWER_TOKENS = 24_000
 RETRY_DIFF_MAX_CHARS = 60_000
 REASONING_EFFORT = "none"
@@ -50,6 +51,7 @@ RETRY_NOTE = (
 )
 REQUEST_TIMEOUT_SECONDS = 600
 FILE_HEADER = "diff --git "
+FILE_HEADER_LINE = re.compile(rf"(?m)^{re.escape(FILE_HEADER)}")
 # A cut at a file boundary is kept only when it leaves at least this share of the window: one file larger
 # than the window (a generated index, a lock file) would otherwise throw away the rest of the diff.
 KEEP_FRACTION = 0.5
@@ -75,7 +77,8 @@ def skill_text() -> str:
 
 
 def file_count(diff: str) -> int:
-    return diff.count(FILE_HEADER)
+    """The files of a diff: only a line that starts the header counts, not the same text inside a file."""
+    return len(FILE_HEADER_LINE.findall(diff))
 
 
 def cut_at_file(diff: str, limit: int) -> str:
@@ -128,7 +131,6 @@ def review(repo: str, number: int) -> str:
     pull = json.loads(forge_get(f"/repos/{repo}/pulls/{number}"))
     diff = forge_get(f"/repos/{repo}/pulls/{number}.diff", accept="text/plain")
     whole_files = file_count(diff)
-    text, finish, tokens = "", "unknown", ""
     for attempt, limit in enumerate((DIFF_MAX_CHARS, RETRY_DIFF_MAX_CHARS), start=1):
         shown = cut_at_file(diff, limit)
         files = file_count(shown)
@@ -140,14 +142,14 @@ def review(repo: str, number: int) -> str:
             f"Diff:\n{shown}{note}"
         )
         text, finish, tokens = answer_of(ask(build_body(prompt)))
+        detail = " ".join(part for part in (tokens, f"finish_reason={finish}") if part)
         print(
-            f"final-review: attempt {attempt}: files={files}/{whole_files} {tokens} "
-            f"finish_reason={finish} answer_chars={len(text)}",
+            f"final-review: attempt {attempt}: files={files}/{whole_files} {detail} answer_chars={len(text)}",
             file=sys.stderr,
         )
         if text.startswith("VERDICT:"):
             return text
-    sys.exit(f"the reviewer gave no verdict ({tokens} finish_reason={finish}); raw answer:\n{text[:1500]}")
+    sys.exit(f"the reviewer gave no verdict after {attempt} attempts ({detail}); raw answer:\n{text[:1500]}")
 
 
 def main() -> None:
