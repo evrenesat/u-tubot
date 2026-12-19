@@ -2,8 +2,11 @@
 
 Stored in ``film_prefs.subtitle_json`` (an additive column, ``''`` until the first save) as::
 
-    {"default": {"on": true, "lang": "en", "last": {"kind": "embedded", "lang": "tr", "release": ""}},
+    {"default": {"on": true, "lang": "tr", "last": {"kind": "embedded", "lang": "tr", "release": ""}},
      "titles": {"<title id>": {"on": false, "lang": "", "last": null}}}
+
+An empty ``lang`` is "no language of its own": the TV turns subtitles on in the viewer's subtitle language of
+its settings (English when that is empty), so a document nobody chose keeps following the TV it is read on.
 
 The TV keeps its own copy and sends this document on every change; the server only keeps the newest
 one, validated and bounded. Nothing here names an address: a release is a label, never a URL.
@@ -20,7 +23,8 @@ MAX_TITLE_CHARS = 64
 MAX_RELEASE_CHARS = 200
 LANG_PATTERN = re.compile(r"^[a-z]{2,3}$")
 KINDS = ("embedded", "addon")
-DEFAULT_CHOICE: dict[str, Any] = {"on": True, "lang": "en", "last": None}
+# A user who never chose: on, in no language of its own (the TV turns them on in its subtitle language then)
+DEFAULT_CHOICE: dict[str, Any] = {"on": True, "lang": "", "last": None}
 
 
 class SubtitlePrefsError(ValueError):

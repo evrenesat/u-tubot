@@ -171,6 +171,16 @@ public class UtubotFilmTracksTest {
     }
 
     @Test
+    public void aDocumentPulledFromTheServerWithNoLanguageOfItsOwnUsesTheViewersLanguage() {
+        UtubotFilmSubtitlePrefs prefs = new UtubotFilmSubtitlePrefs(mContext);
+        prefs.replaceWith("{\"default\":{\"on\":true,\"lang\":\"\",\"last\":null},\"titles\":{}}");
+
+        assertEquals("", prefs.defaultEntry().lang);
+        assertEquals("tr", UtubotFilmSubtitlePrefs.plan(prefs.defaultEntry(), "tur").language);
+        assertNull(prefs.titleEntry("tt1")); // no choice of its own: the account default applies
+    }
+
+    @Test
     public void theSubtitlesMenuEntryHasItsOwnWording() {
         assertEquals("Subtitles", mContext.getString(R.string.utubot_films_subtitles_menu));
         assertEquals("Request subtitles", mContext.getString(R.string.utubot_films_subtitles_request));
