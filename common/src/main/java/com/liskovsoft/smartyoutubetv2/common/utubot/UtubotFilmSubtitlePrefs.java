@@ -21,6 +21,8 @@ public final class UtubotFilmSubtitlePrefs {
     private static final String PREFS = "utubot_film_subtitle_prefs";
     private static final String KEY_DOCUMENT = "document";
     public static final String DEFAULT_LANGUAGE = "en";
+    /** What applies when the viewer never chose: on, in no language of their own (the settings' subtitle language then) */
+    private static final Entry UNCHOSEN = new Entry(true, "", null);
 
     private final SharedPreferences mPrefs;
 
@@ -80,9 +82,11 @@ public final class UtubotFilmSubtitlePrefs {
         }
     }
 
-    /** The account default: on, English until the viewer picks a language (the account's subtitle language is used when it is set) */
+    /** The account default: on until the viewer turns it off, in the language they chose (the settings' subtitle language until then) */
     public Entry defaultEntry() {
-        return read().defaultEntry;
+        Entry stored = read().defaultEntry;
+
+        return stored != null ? stored : UNCHOSEN;
     }
 
     /**
@@ -90,14 +94,28 @@ public final class UtubotFilmSubtitlePrefs {
      * viewer's language (English when none) from the file's tracks when nothing was chosen yet.
      */
     public static Plan plan(Entry entry) {
+        return plan(entry, null);
+    }
+
+    /**
+     * The same, with the viewer's subtitle language of the settings as the language to turn on when the entry has none of its own.
+     */
+    public static Plan plan(Entry entry, @Nullable String viewerLanguage) {
         if (!entry.on) {
             return Plan.NONE;
         }
 
-        String language = entry.lang.isEmpty() ? DEFAULT_LANGUAGE : entry.lang;
+        String language = entry.lang.isEmpty() ? preferredLanguage(viewerLanguage) : entry.lang;
         String source = entry.last != null && !entry.last.lang.isEmpty() ? entry.last.kind : UtubotFilmTracks.SOURCE_EMBEDDED;
 
         return new Plan(true, language, source);
+    }
+
+    /** The language to turn on when nothing was remembered for it: the viewer's subtitle language, then {@link #DEFAULT_LANGUAGE} */
+    public static String preferredLanguage(@Nullable String viewerLanguage) {
+        String viewer = UtubotSubtitlePicker.normalize(viewerLanguage);
+
+        return viewer.isEmpty() || "und".equals(viewer) ? DEFAULT_LANGUAGE : viewer;
     }
 
     /** The track to turn on at open: whether subtitles are on, its language and its source */
@@ -122,9 +140,22 @@ public final class UtubotFilmSubtitlePrefs {
 
     /** The choice to use for a title: its own when there is one, else the account default */
     public Entry effective(String titleKey) {
-        Entry own = titleEntry(titleKey);
+        return effective(titleKey, null);
+    }
 
-        return own != null ? own : defaultEntry();
+    /**
+     * The choice to use for a title: its own when there is one, else the choice of its series or film (an episode of a series the
+     * viewer chose for keeps that choice), else the account default.
+     */
+    public Entry effective(String titleKey, @Nullable String seriesKey) {
+        Document document = read();
+        Entry own = document.titles.get(titleKey);
+
+        if (own == null && seriesKey != null && !seriesKey.equals(titleKey)) {
+            own = document.titles.get(seriesKey);
+        }
+
+        return own != null ? own : document.defaultEntry != null ? document.defaultEntry : UNCHOSEN;
     }
 
     public void setDefault(Entry entry) {
@@ -166,7 +197,7 @@ public final class UtubotFilmSubtitlePrefs {
     private static String toJson(Document document) {
         try {
             JSONObject json = new JSONObject();
-            json.put("default", document.defaultEntry.toJson());
+            json.put("default", (document.defaultEntry != null ? document.defaultEntry : UNCHOSEN).toJson());
             JSONObject titles = new JSONObject();
 
             for (Map.Entry<String, Entry> title : document.titles.entrySet()) {
@@ -214,7 +245,8 @@ public final class UtubotFilmSubtitlePrefs {
     }
 
     private static final class Document {
-        Entry defaultEntry = new Entry(true, DEFAULT_LANGUAGE, null);
+        @Nullable
+        Entry defaultEntry; // null until the viewer chose: the settings' subtitle language then
         final HashMap<String, Entry> titles = new HashMap<>();
     }
 }

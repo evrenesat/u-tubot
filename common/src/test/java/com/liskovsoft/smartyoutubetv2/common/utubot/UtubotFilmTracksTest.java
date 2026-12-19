@@ -156,6 +156,21 @@ public class UtubotFilmTracksTest {
     }
 
     @Test
+    public void theSettingsLanguageIsUsedUntilTheViewerChoosesOneAndASeriesChoiceCarriesToItsEpisodes() {
+        UtubotFilmSubtitlePrefs prefs = new UtubotFilmSubtitlePrefs(mContext);
+
+        assertEquals("tr", UtubotFilmSubtitlePrefs.plan(prefs.defaultEntry(), "tur").language);
+        assertEquals("en", UtubotFilmSubtitlePrefs.plan(prefs.defaultEntry(), "").language);
+
+        prefs.setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "de", null));
+        assertEquals("de", UtubotFilmSubtitlePrefs.plan(prefs.defaultEntry(), "tur").language);
+
+        prefs.setTitle("tt1", new UtubotFilmSubtitlePrefs.Entry(true, "tr", null));
+        assertEquals("tr", prefs.effective("tt1:1:4", "tt1").lang);
+        assertEquals("de", prefs.effective("tt2:1:1", "tt2").lang);
+    }
+
+    @Test
     public void theSubtitlesMenuEntryHasItsOwnWording() {
         assertEquals("Subtitles", mContext.getString(R.string.utubot_films_subtitles_menu));
         assertEquals("Request subtitles", mContext.getString(R.string.utubot_films_subtitles_request));
