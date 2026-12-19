@@ -1,0 +1,8 @@
+{"id": 1234, "cast": [
+  {"name": "Richard Dean Anderson", "character": "Jack O'Neill", "profile_path": "/rda.jpg", "order": 0},
+  {"name": "Amanda Tapping", "character": "Samantha Carter", "profile_path": null, "order": 1}
+], "guest_stars": [
+  {"name": "Jay Brazeau", "character": "Harlan", "profile_path": "/jb.jpg", "order": 0},
+  {"name": "Jay Brazeau", "character": "Harlan (again)", "profile_path": "/jb.jpg", "order": 1},
+  {"name": "Tom Example", "character": "Ross", "profile_path": null, "order": 2}
+], "crew": []}

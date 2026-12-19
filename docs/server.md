@@ -179,7 +179,7 @@ settings](#per-user-settings): `models`, `auto_transcribe`, `auto_transcribe_max
 `mark_only`, `summary_panel`, `auto_captions`, `auto_long`.
 
 Environment: `UTUBOT_CONFIG`, the provider key variables you named, `UTUBOT_ASR_API_KEY` and every other variable named by an
-ASR engine's `api_key_env`, `UTUBOT_HF_TOKEN`. Keys never go
+ASR engine's `api_key_env`, `UTUBOT_HF_TOKEN`, `UTUBOT_TMDB_KEY` (the cast of a film or episode, optional). Keys never go
 in the config file.
 
 ## YouTube limits and the transcription fallback
@@ -887,6 +887,11 @@ at each use), `tts_timeout_s`, `tts_retry_wait_s`, `tts_sentence_max_chars`, `tt
 and goes with the task after `keep_days`. A question's picture (`frame`) is cleared after `frame_keep_days` (7) by a daily job; the answer stays. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
 
 Research browser reads (`ai/CONTRACT.md`, UTB-1030 and UTB-1061): a user with `research_browser = true` may have pages read through one of two drivers, chosen in this order. With `RESEARCH_MCP_TOKEN` set and `[research] browser_mcp_url` set, the Playwright MCP server; otherwise, with `[research] browser_gateway_url` set (your own read-only gateway, e.g. the VM104 gateway at `http://gateway.example:8933`, placeholder), `GET <url>/page?url=<page>` with no token and a 30 s timeout. Neither set: browser reads are `unavailable` and the answer falls back to a plain fetch. A gateway `403` "host not allowed" is reported as `not_allowed`, so the caller falls back to the plain fetch. Check a setup with `utubot reader-check <url>`.
+
+Who is on screen: a question like "who is that actor" on a film or episode looks up the credited cast (`ai/CONTRACT.md`, "Who is on screen").
+It uses TMDB when the variable named by `[research] tmdb_key_env` (`UTUBOT_TMDB_KEY`) is set in the server's environment; leave it unset or empty
+to skip TMDB and use Wikidata and Wikimedia Commons (episodes only). Lists are cached `cast_cache_days` (30) and the frame of an answer is
+kept `frame_keep_days` (3). Set the key with the environment of the service, never in `config.toml`.
 
 ## Watch along
 

@@ -1,0 +1,4 @@
+{"query": {"pages": {"12345": {"ns": 6, "title": "File:Richard Dean Anderson 2013.jpg", "imageinfo": [{
+  "thumburl": "https://upload.wikimedia.example/thumb/rda.jpg",
+  "extmetadata": {"Artist": {"value": "<a href=\"//commons.example/u/x\">Gage Skidmore</a>"},
+                  "LicenseShortName": {"value": "CC BY-SA 3.0"}}}]}}}}

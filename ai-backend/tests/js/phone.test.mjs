@@ -104,6 +104,40 @@ test("blocks render in order, pictures only from the proxy, text as text", () =>
   assert.equal(out[6].tagName, "BLOCKQUOTE");
 });
 
+test("a cast_compare block shows the frame on top, a photo row and the credit line as text", () => {
+  const proxy = "/v1/me/research/image?u=" + encodeURIComponent("https://image.tmdb.example/t/p/w185/jb.jpg");
+  const block = {
+    type: "cast_compare",
+    title: "Stargate SG-1 <b>S01E19</b>",
+    frame: "/v1/me/research/12/frame",
+    people: [
+      { name: "Jay Brazeau", character: "Harlan", kind: "guest", image: proxy, credit: "Images: TMDB" },
+      { name: "Tom Example", character: "Ross", kind: "guest", image: "https://evil.example/x.jpg", credit: "" },
+    ],
+  };
+  const [node] = renderBlocks([block], {});
+  assert.equal(node.className, "blk cast-compare");
+  const frame = tags(node, "FIGURE")[0];
+  assert.equal(frame.className, "cast-frame");
+  assert.equal(tags(frame, "IMG")[0].attributes.src, "/v1/me/research/12/frame");
+  const people = tags(node, "LI");
+  assert.equal(people.length, 2);
+  assert.equal(tags(people[0], "IMG")[0].attributes.src, proxy);
+  assert.equal(tags(people[1], "IMG").length, 0);
+  assert.equal(people[1].className, "cast-person no-photo");
+  assert.equal(tags(people[0], "SPAN").find((n) => n.className === "cast-credit").textContent, "Images: TMDB");
+  assert.equal(tags(node, "H4")[0].textContent, "Credited cast");
+  assert.equal(text(people[0]).includes("<"), false);
+});
+
+test("a cast_compare block without a frame, or with a foreign frame address, has no frame", () => {
+  const [node] = renderBlocks([{ type: "cast_compare", title: "E", frame: null, people: [] }], {});
+  assert.equal(tags(node, "FIGURE").length, 0);
+  assert.equal(tags(node, "UL").length, 0);
+  const [foreign] = renderBlocks([{ type: "cast_compare", title: "E", frame: "https://evil.example/f.jpg", people: [] }], {});
+  assert.equal(tags(foreign, "IMG").length, 0);
+});
+
 test("the bridge is optional and queues asks until the page is ready", () => {
   delete globalThis.window.UtubotNative;
   assert.equal(hasVoice(), false);

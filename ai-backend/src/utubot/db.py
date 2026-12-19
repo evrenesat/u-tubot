@@ -375,6 +375,8 @@ CREATE TABLE IF NOT EXISTS research_pages(
 CREATE INDEX IF NOT EXISTS research_pages_created ON research_pages(created_at);
 CREATE TABLE IF NOT EXISTS research_robots(
   host TEXT PRIMARY KEY, body TEXT, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS cast_cache(
+  key TEXT PRIMARY KEY, json TEXT NOT NULL, created_at REAL NOT NULL);
 """
 
 JOB_COLUMNS = {

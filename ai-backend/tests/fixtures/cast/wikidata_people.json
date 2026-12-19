@@ -1,0 +1,6 @@
+{"entities": {
+  "Q224123": {"id": "Q224123", "labels": {"en": {"language": "en", "value": "Richard Dean Anderson"}},
+    "claims": {"P18": [{"mainsnak": {"datavalue": {"value": "Richard Dean Anderson 2013.jpg", "type": "string"}}}]}},
+  "Q242303": {"id": "Q242303", "labels": {"en": {"language": "en", "value": "Amanda Tapping"}},
+    "claims": {}}
+}}
