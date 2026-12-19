@@ -123,7 +123,9 @@ def answer_of(reply: dict) -> tuple[str, str, str]:
     text = ((choice.get("message") or {}).get("content") or "").strip()
     finish = str(choice.get("finish_reason") or "unknown")
     usage = reply.get("usage") or {}
-    tokens = " ".join(f"{key}={value}" for key, value in sorted(usage.items()) if isinstance(value, int))
+    tokens = " ".join(
+        f"{key}={value}" for key, value in sorted(usage.items()) if isinstance(value, int)
+    )
     return text, finish, tokens
 
 
@@ -134,7 +136,9 @@ def review(repo: str, number: int) -> str:
     for attempt, limit in enumerate((DIFF_MAX_CHARS, RETRY_DIFF_MAX_CHARS), start=1):
         shown = cut_at_file(diff, limit)
         files = file_count(shown)
-        note = (PARTIAL_DIFF_NOTE if files < whole_files else "") + (RETRY_NOTE if attempt > 1 else "")
+        note = (PARTIAL_DIFF_NOTE if files < whole_files else "") + (
+            RETRY_NOTE if attempt > 1 else ""
+        )
         prompt = (
             f"Pull request {repo}#{number}: {pull['title']}\n"
             f"Branch {pull['head']['ref']} into {pull['base']['ref']}.\n\n"
@@ -149,7 +153,9 @@ def review(repo: str, number: int) -> str:
         )
         if text.startswith("VERDICT:"):
             return text
-    sys.exit(f"the reviewer gave no verdict after {attempt} attempts ({detail}); raw answer:\n{text[:1500]}")
+    sys.exit(
+        f"the reviewer gave no verdict after {attempt} attempts ({detail}); raw answer:\n{text[:1500]}"
+    )
 
 
 def main() -> None:

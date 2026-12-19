@@ -15,14 +15,21 @@ SPEC = importlib.util.spec_from_loader("final_review", LOADER)
 final_review = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(final_review)
 
-PULL = {"title": "Big change", "head": {"ref": "feat/x"}, "base": {"ref": "main"}, "body": "Does the thing."}
+PULL = {
+    "title": "Big change",
+    "head": {"ref": "feat/x"},
+    "base": {"ref": "main"},
+    "body": "Does the thing.",
+}
 VERDICT = "VERDICT: APPROVE\n- nothing found"
 
 
 def make_diff(files: int, lines_per_file: int = 60) -> str:
     parts = []
     for index in range(files):
-        parts.append(f"diff --git a/file{index}.py b/file{index}.py\n--- a/file{index}.py\n+++ b/file{index}.py\n")
+        parts.append(
+            f"diff --git a/file{index}.py b/file{index}.py\n--- a/file{index}.py\n+++ b/file{index}.py\n"
+        )
         parts.append(f"@@ -1,{lines_per_file} +1,{lines_per_file} @@\n")
         parts.extend(f"+line {row} of file {index}\n" for row in range(lines_per_file))
     return "".join(parts)
@@ -31,7 +38,11 @@ def make_diff(files: int, lines_per_file: int = 60) -> str:
 def reply(text: str, finish: str = "stop", completion: int = 100) -> dict:
     return {
         "choices": [{"message": {"content": text}, "finish_reason": finish}],
-        "usage": {"prompt_tokens": 40_000, "completion_tokens": completion, "total_tokens": 40_000 + completion},
+        "usage": {
+            "prompt_tokens": 40_000,
+            "completion_tokens": completion,
+            "total_tokens": 40_000 + completion,
+        },
     }
 
 
@@ -109,7 +120,7 @@ def test_file_count_ignores_the_header_text_inside_a_file():
 
 
 def test_a_file_larger_than_the_window_is_cut_straight_at_the_limit():
-    huge = "diff --git a/big.json b/big.json\n" + "+{\"key\": \"value\"}\n" * 60_000
+    huge = "diff --git a/big.json b/big.json\n" + '+{"key": "value"}\n' * 60_000
     shown = final_review.cut_at_file(huge + make_diff(3), 100_000)
     assert len(shown) == 100_000
     assert final_review.file_count(shown) == 1
