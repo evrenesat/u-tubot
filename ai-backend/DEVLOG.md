@@ -1,3 +1,11 @@
+## 2026-12-19 (UTB-1231: the cast card of PR 524 lands on the current main; the TMDB key wiring waits on the owner)
+
+- Merge: `conduktor/UTB-737` (PR 524) was CONFLICTING against main (the branch carried the superseded UTB-676 frames work). The merge keeps main's implementation for everything main replaced (film frames, the research pipeline, the language work) and rebuilds the cast integration on it: the who lookup runs after the context is built, `_write` takes `lang` and `cast`, the offender repair and the `cast_compare` card are unchanged in behaviour.
+- Settings: main grew the server-settings schema (UTB-1081) after the branch forked, so `cast_timeout_s` and `cast_cache_days` join `ai/settings/server_schema.json` (new group `research_cast`); `tmdb_key_env` is an env name, never a value, and is excluded like `browser_token_env` (`server_settings.py`, the two schema tests, `docs/server.md`, `ai/CONTRACT.md`).
+- Test stubs follow main's signatures (`_vision(..., local_only=)`, `frames.frame(..., exact=)`); the frame-prune test sets its own `frame_keep_days` window instead of pinning the old default of 3. `docs/server.md` and the CONTRACT addendum say 7.
+- Checks: `uv run pytest` — the only failures are the 20 already red on clean main (18 `test_research_language.py`, one `test_research_tools.py`, one `test_server_settings.py` on the `tool_*`/`transcribe_*` fields, known in the 2026-12-08 entry); the cast tests (69) and the phone JS tests (184) pass; `ruff check` and `ruff format --check` clean.
+- Not done (waits on the owner, question 298 option a): the TMDB key itself. When the Vaultwarden item `tmdb` exists, the key goes into the backend service environment (`UTUBOT_TMDB_KEY`, never in `config.toml` or the tree); PR 524's merge and a redeploy must land first — production (main@6c511f4) has no cast card yet. Then guest-star photos are verified on the deployed backend for a known episode (Stargate SG-1 S01E19), not from tests.
+
 ## 2026-12-08 (UTB-1115: G0a general questions with no TV)
 
 - Cause: research assumed a TV. The writer prompt said "what is on their TV", the cache key always took the screen position (a general question missed the cache every 30 s of playback), and `submit` took the TV's last state with no age limit (yesterday's film became the subject of "who is he").

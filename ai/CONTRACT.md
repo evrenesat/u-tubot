@@ -2529,7 +2529,7 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 ### Server settings (addendum, UTB-1081)
 
 - Plan model: `ai/MCP_CONFIG_PLAN.md` (layers, audit, restart flags). Built here only for `[research]`, admin only, no per-user scopes yet.
-- Schema: `ai/settings/server_schema.json` (one entry per `[research]` field, with `title`, `description`, `apply` `live` or `restart`). The loader is `ai-backend/src/utubot/server_settings.py`. `tts_key_file` and `browser_token_env` are never in the schema, the document or a write (a file path and an env name, not values).
+- Schema: `ai/settings/server_schema.json` (one entry per `[research]` field, with `title`, `description`, `apply` `live` or `restart`). The loader is `ai-backend/src/utubot/server_settings.py`. `tts_key_file`, `browser_token_env` and `tmdb_key_env` are never in the schema, the document or a write (a file path and env names, not values).
 - `GET /v1/admin/server-settings` -> `{"groups","settings":[{key,value,default,from:"config|overlay",apply,restart_needed,...}],"restart_needed"}`.
 - `PUT /v1/admin/server-settings` `{"settings":{key: value | null}}`: all changes validated as one configuration, then one transaction; `null` removes the overlay and the file's value applies again. `400` names the key. Non-admin: `403`.
 - `GET /v1/admin/server-settings/history?limit=` -> `{"entries":[{id,key,old,new,by,token,at}]}` (token is the token id, never the token).

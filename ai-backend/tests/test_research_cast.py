@@ -215,7 +215,7 @@ async def test_the_card_carries_the_frame_only_when_a_frame_exists(env, world, s
 async def test_the_frame_is_null_on_the_card_when_no_picture_was_grabbed(
     env, world, stub, monkeypatch
 ):
-    async def no_frame(state):
+    async def no_frame(state, *, exact=False):
         raise research.FrameUnavailable("no picture")
 
     monkeypatch.setattr(env.svc.research.frames, "frame", no_frame)
@@ -260,7 +260,7 @@ def test_the_spoken_sentence_names_nobody_unless_one_character_clearly_matches()
 async def test_the_spoken_text_says_unsure_when_the_picture_has_no_clear_match(
     env, world, stub, monkeypatch
 ):
-    async def vision(task_id, state, question):
+    async def vision(task_id, state, question, *, local_only=False):
         return "A man in a grey coat with a hat."
 
     monkeypatch.setattr(env.svc.research, "_vision", vision)
@@ -273,7 +273,7 @@ async def test_the_spoken_text_says_unsure_when_the_picture_has_no_clear_match(
 async def test_a_description_that_names_one_character_gives_the_match_sentence(
     env, world, stub, monkeypatch
 ):
-    async def vision(task_id, state, question):
+    async def vision(task_id, state, question, *, local_only=False):
         env.svc.db.execute("UPDATE research_tasks SET frame=? WHERE id=?", [b"jpeg", task_id])
         return "A man in a grey coat. The character Harlan is on screen."
 
@@ -395,6 +395,7 @@ async def test_a_quick_who_question_still_looks_at_the_picture(env, world, stub)
 
 
 async def test_an_old_frame_is_cleared_after_frame_keep_days_and_the_answer_stays(env, world, stub):
+    env.svc.cfg.research.frame_keep_days = 3
     await with_tv(env, FILM)
     accepted = await ask(env, "who is that actor?")
     view = await finished(env, accepted["id"])

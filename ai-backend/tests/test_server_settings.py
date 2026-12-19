@@ -21,7 +21,7 @@ def schema_fields() -> set[str]:
 
 
 def test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer():
-    excluded = {"tts_key_file", "browser_token_env"}
+    excluded = {"tts_key_file", "browser_token_env", "tmdb_key_env"}
     assert set(ResearchConfig.model_fields) - schema_fields() == excluded
 
 
@@ -31,7 +31,7 @@ def test_no_schema_entry_names_a_field_that_does_not_exist():
 
 def test_no_schema_entry_is_a_secret_or_a_path():
     for s in ss.default_schema()["settings"]:
-        assert s["field"] not in {"tts_key_file", "browser_token_env"}
+        assert s["field"] not in {"tts_key_file", "browser_token_env", "tmdb_key_env"}
         assert "key" not in s["field"].split("_")
         assert s["type"] != "secret"
 

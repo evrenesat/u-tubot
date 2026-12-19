@@ -25,7 +25,11 @@ CHECKOUT = Path(__file__).resolve().parents[3] / "ai" / "settings" / "server_sch
 TYPES = ("bool", "int", "float", "string", "model", "list", "list_float", "map")
 APPLY = ("live", "restart")
 SECTION = "research"
-RESEARCH_FIELDS = set(ResearchConfig.model_fields) - {"tts_key_file", "browser_token_env"}
+RESEARCH_FIELDS = set(ResearchConfig.model_fields) - {
+    "tts_key_file",
+    "browser_token_env",
+    "tmdb_key_env",
+}
 
 
 class ServerSettingsError(ValueError):

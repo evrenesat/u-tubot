@@ -301,7 +301,7 @@ async def test_the_cache_table_stores_the_list_as_json(lookup_env, env):
 
 def test_the_research_config_has_the_cast_settings(env):
     cfg = env.svc.cfg.research
-    assert cfg.cast_cache_days == 30 and cfg.frame_keep_days == 3
+    assert cfg.cast_cache_days == 30 and cfg.cast_timeout_s == 10.0
     assert cfg.tmdb_key_env == "UTUBOT_TMDB_KEY"
 
 

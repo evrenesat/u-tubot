@@ -7,7 +7,8 @@
     {"id": "research_pages", "title": "Research: pages and images", "order": 30},
     {"id": "research_answers", "title": "Research: answers and languages", "order": 40},
     {"id": "research_speech", "title": "Research: spoken answers", "order": 50},
-    {"id": "research_vision", "title": "Research: vision and browser", "order": 60}
+    {"id": "research_vision", "title": "Research: vision and browser", "order": 60},
+    {"id": "research_cast", "title": "Research: cast photos", "order": 70}
   ],
   "settings": [
     {"key": "research.search_url", "section": "research", "field": "search_url", "group": "research_search", "type": "string", "default": "", "max_len": 200, "apply": "live", "title": "Search service address", "description": "The SearXNG JSON address research searches. Queries leave this server for it; empty turns search off."},
@@ -85,6 +86,8 @@
     {"key": "research.scene_max_chars", "section": "research", "field": "scene_max_chars", "group": "research_answers", "type": "int", "default": 800, "min": 100, "max": 8000, "apply": "live", "title": "Scene brief length (chars)", "description": "The longest scene brief kept, in characters."},
     {"key": "research.browser_mcp_url", "section": "research", "field": "browser_mcp_url", "group": "research_vision", "type": "string", "default": "", "max_len": 200, "apply": "restart", "title": "Research browser address", "description": "The Playwright MCP address for page reads over the browser; empty uses the gateway or none. Applies at the next restart."},
     {"key": "research.browser_gateway_url", "section": "research", "field": "browser_gateway_url", "group": "research_vision", "type": "string", "default": "", "max_len": 200, "apply": "restart", "title": "Research gateway address", "description": "The read-only page gateway address; used when no browser token is set. Applies at the next restart."},
-    {"key": "research.frames_max_count", "section": "research", "field": "frames_max_count", "group": "research_vision", "type": "int", "default": 6, "min": 1, "max": 8, "apply": "live", "title": "Pictures per vision call", "description": "Most pictures one research frames call takes; a larger request is capped."}
+    {"key": "research.frames_max_count", "section": "research", "field": "frames_max_count", "group": "research_vision", "type": "int", "default": 6, "min": 1, "max": 8, "apply": "live", "title": "Pictures per vision call", "description": "Most pictures one research frames call takes; a larger request is capped."},
+    {"key": "research.cast_timeout_s", "section": "research", "field": "cast_timeout_s", "group": "research_cast", "type": "float", "default": 10.0, "min": 0.1, "max": 60, "apply": "live", "title": "Cast lookup timeout (s)", "description": "How long one request of the cast lookup (TMDB, Wikidata, Commons) may take before it gives up."},
+    {"key": "research.cast_cache_days", "section": "research", "field": "cast_cache_days", "group": "research_cast", "type": "int", "default": 30, "min": 1, "max": 365, "apply": "live", "title": "Cast cache days", "description": "A resolved cast list is kept per title for this many days before it is looked up again."}
   ]
 }

@@ -891,7 +891,7 @@ Research browser reads (`ai/CONTRACT.md`, UTB-1030 and UTB-1061): a user with `r
 Who is on screen: a question like "who is that actor" on a film or episode looks up the credited cast (`ai/CONTRACT.md`, "Who is on screen").
 It uses TMDB when the variable named by `[research] tmdb_key_env` (`UTUBOT_TMDB_KEY`) is set in the server's environment; leave it unset or empty
 to skip TMDB and use Wikidata and Wikimedia Commons (episodes only). Lists are cached `cast_cache_days` (30) and the frame of an answer is
-kept `frame_keep_days` (3). Set the key with the environment of the service, never in `config.toml`.
+kept `frame_keep_days` (7). Set the key with the environment of the service, never in `config.toml`.
 
 ## Watch along
 
@@ -1168,5 +1168,5 @@ Admins change `[research]` settings through `PUT /v1/admin/server-settings` (`{"
 change and the `config.toml` value applies again). `GET /v1/admin/server-settings` lists every key with its value, its source
 (`config` or `overlay`) and whether it needs a restart. Changes are stored in the database, validated together and audited
 (`GET /v1/admin/server-settings/history`, the token id only). A restart key (`workers`, `image_cache_mb`, the browser addresses)
-is saved and marked `restart_needed` until the server restarts. Secrets and file paths (`tts_key_file`, `browser_token_env`) are
-not settings here. Plan and contract: `ai/CONTRACT.md` ("Server settings").
+is saved and marked `restart_needed` until the server restarts. Secrets and file paths (`tts_key_file`, `browser_token_env`,
+`tmdb_key_env`) are not settings here. Plan and contract: `ai/CONTRACT.md` ("Server settings").
