@@ -140,6 +140,11 @@ BELOW_SPOILER_RE = re.compile(
     re.IGNORECASE,
 )
 EVIDENCE_STEP = "No read page names the episode; searching the plot pages again"
+SPOILER_WARNING_DEFAULT = "What happens later in the story"
+SPOILER_SPOKEN_DEFAULT = (
+    "The answer is in the spoiler below, because it happens after where you are."
+)
+SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 CONSISTENCY_SPOILER_PROBLEM = "the answer says the answer is below or behind a spoiler but carries no spoiler or text block with it"
 CONSISTENCY_HEDGE_PROBLEM = (
     "the answer says the sources do not cover the episode, but a page that was read names it; answer from"
@@ -1005,7 +1010,12 @@ def _text(value: Any, limit: int) -> str | None:
 
 
 def validate_answer(
-    doc: Any, cfg: ResearchConfig, found: Found, question: str = "", strict_document: bool = True
+    doc: Any,
+    cfg: ResearchConfig,
+    found: Found,
+    question: str = "",
+    strict_document: bool = True,
+    repair_leaks: bool = False,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """`(answer, [])` for a valid reply, else `(None, problems)`. Only known keys are kept; urls must come from
     the sources and images the writer was given; citations must point at a links item."""
@@ -1056,9 +1066,12 @@ def validate_answer(
         document = document_from_blocks(answer, found, question)
     if document is None:
         problems.extend(doc_problems)
-    problems.extend(spoiler_leaks(answer, document))
     if problems:
         return None, problems
+    if spoiler_leaks(answer, document, question):
+        if not repair_leaks:
+            return None, spoiler_leaks(answer, document, question)
+        answer, document = redact_spoiler_leaks(answer, document, question)
     answer[DOCUMENT_KEY] = document
     return answer, []
 
@@ -1077,14 +1090,23 @@ def _shows(phrases: set[str], text: str) -> bool:
     return any(f" {phrase} " in f" {words} " for phrase in phrases)
 
 
-def spoiler_leaks(answer: dict[str, Any], document: dict[str, Any] | None) -> list[str]:
+def _secret_phrases(answer: dict[str, Any], known: str = "") -> set[str]:
+    """The word runs of the answer's spoiler blocks, less those the viewer already said (the question names the
+    title, the episode and what they ask about, so repeating it outside the spoiler gives nothing away)."""
+    hidden = [b["markdown"] for b in answer["blocks"] if b["type"] == SPOILER_TYPE]
+    secret = {phrase for text in hidden for phrase in _spoiler_phrases(text)}
+    return {phrase for phrase in secret if not _shows({phrase}, known)} if known else secret
+
+
+def spoiler_leaks(
+    answer: dict[str, Any], document: dict[str, Any] | None, known: str = ""
+) -> list[str]:
     """Problems when words of a spoiler block show outside it: in the spoken line, any other block, the article or a
     spoiler warning. A long spoiler counts by its `SPOILER_NGRAM`-word runs, so a short common phrase does not trip
-    it; a short spoiler counts whole."""
-    hidden = [b["markdown"] for b in answer["blocks"] if b["type"] == SPOILER_TYPE]
-    if not hidden:
+    it; a short spoiler counts whole. Runs that `known` (the question) already holds do not count."""
+    secret = _secret_phrases(answer, known)
+    if not secret:
         return []
-    secret = {phrase for text in hidden for phrase in _spoiler_phrases(text)}
     public = [answer["spoken"], (document or {}).get("markdown") or ""]
     for block in answer["blocks"]:
         if block["type"] == SPOILER_TYPE:
@@ -1097,6 +1119,44 @@ def spoiler_leaks(answer: dict[str, Any], document: dict[str, Any] | None) -> li
             " or the warning"
         ]
     return []
+
+
+def _without_leaks(text: str, secret: set[str]) -> str:
+    """The text without the sentences (or, for markdown, the lines' sentences) that show a spoiler run."""
+    kept = [part for part in SENTENCE_SPLIT_RE.split(text) if not _shows(secret, part)]
+    return " ".join(part.strip() for part in kept if part.strip())
+
+
+def redact_spoiler_leaks(
+    answer: dict[str, Any], document: dict[str, Any] | None, known: str = ""
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Keep a good answer whose public parts repeat words of its spoiler: the leaking sentences go, the spoiler block
+    stays, and a block, warning or spoken line left empty is replaced (UTB-1238: rejecting such an answer twice threw
+    the spoiler, the actual answer, away)."""
+    secret = _secret_phrases(answer, known)
+    blocks: list[dict[str, Any]] = []
+    for block in answer["blocks"]:
+        kind = block["type"]
+        if kind == SPOILER_TYPE:
+            if _shows(secret, block["warning"]):
+                block = {**block, "warning": SPOILER_WARNING_DEFAULT}
+        elif kind == "text":
+            markdown = "\n\n".join(
+                cleaned
+                for paragraph in block["markdown"].split("\n\n")
+                if (cleaned := _without_leaks(paragraph, secret))
+            )
+            if not markdown:
+                continue
+            block = {**block, "markdown": markdown}
+        elif kind != "links" and _shows(secret, " ".join(str(v) for v in block.values())):
+            continue
+        blocks.append(block)
+    spoken = _without_leaks(answer["spoken"], secret) or SPOILER_SPOKEN_DEFAULT
+    fixed = {**answer, "spoken": spoken, "blocks": blocks}
+    if document is not None and _shows(secret, document.get("markdown") or ""):
+        document = {**document, "markdown": document_from_blocks(fixed, Found(), "")["markdown"]}
+    return fixed, document
 
 
 def validate_document(
@@ -1369,6 +1429,27 @@ def _validate_block(
     return {"type": "table", "columns": cols, "rows": body}
 
 
+def _kept_spoilers(doc: dict[str, Any] | None, cfg: ResearchConfig) -> list[dict[str, Any]]:
+    """The well-formed spoiler blocks of a reply that failed other checks: they hold the answer to a question about
+    what comes later, so the fallback keeps them hidden instead of dropping them."""
+    blocks = (doc or {}).get("blocks")
+    kept = []
+    for b in blocks if isinstance(blocks, list) else []:
+        if not (isinstance(b, dict) and b.get("type") == SPOILER_TYPE):
+            continue
+        warning, markdown = b.get("warning"), b.get("markdown")
+        if isinstance(warning, str) and isinstance(markdown, str) and markdown.strip():
+            kept.append(
+                {
+                    "type": SPOILER_TYPE,
+                    "warning": re.sub(r"<[^>]+>", "", warning).strip()[:SHORT_MAX_CHARS]
+                    or SPOILER_WARNING_DEFAULT,
+                    "markdown": re.sub(r"<[^>]+>", "", markdown).strip()[: cfg.text_max_chars],
+                }
+            )
+    return kept
+
+
 def fallback_answer(
     raw: str | None, found: Found, cfg: ResearchConfig, question: str = ""
 ) -> dict[str, Any]:
@@ -1399,6 +1480,7 @@ def fallback_answer(
         text = "\n\n".join(safe)
     text = re.sub(r"<[^>]+>", "", text).strip() or FALLBACK_NOTE
     blocks: list[dict[str, Any]] = [{"type": "text", "markdown": text[: cfg.text_max_chars]}]
+    blocks.extend(_kept_spoilers(doc if isinstance(doc, dict) else None, cfg))
     if found.sources:
         blocks.append(
             {
@@ -2872,7 +2954,12 @@ class ResearchService:
                 break
             try:
                 answer, problems = validate_answer(
-                    extract_json(raw), rc, found, question, strict_document=attempt == 0
+                    extract_json(raw),
+                    rc,
+                    found,
+                    question,
+                    strict_document=attempt == 0,
+                    repair_leaks=attempt == 1,
                 )
             except ValueError:
                 answer, problems = None, ["the reply was not valid JSON"]
