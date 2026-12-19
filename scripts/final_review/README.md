@@ -18,8 +18,9 @@ the first 1500 characters of its answer.
 
 The system prompt is `/root/.claude/skills/checkpoint-review/SKILL.md` (front matter stripped) plus a
 note that the review is text only. The user prompt is the PR title, branch pair, description and diff.
-The diff is cut at a file boundary (`diff --git `), never mid-file, and the cut is said in the prompt
-with the number of files shown.
+A diff over `DIFF_MAX_CHARS` is cut at a file boundary (`diff --git `) so no file is shown half, or
+straight at the limit when one file is larger than the window and a boundary would leave most of it
+unused; the prompt then says the diff is partial.
 
 ## 19 Dec 2026: no verdict on a large PR (UTB-1242)
 
@@ -35,18 +36,23 @@ What changed:
 - `MAX_ANSWER_TOKENS` is 24000 (was 16000). The alias window is 100k tokens and the prompt is at most
   `DIFF_MAX_CHARS` (240000 characters), so the answer still fits.
 - An answer with no verdict is retried once on a smaller diff (`RETRY_DIFF_MAX_CHARS`, 60000
-  characters, cut at a file boundary) with a note that the previous answer carried no verdict, so a
-  large PR still gets a report on the part that fits.
+  characters, cut as above) with a note that the previous answer carried no verdict, so a large PR
+  still gets a report on the part that fits.
 - Every attempt logs the `finish_reason` and the usage, and the no-verdict message repeats them.
 
 Reasoning off makes the review shallower than a reasoned one; a review with no verdict is worse, and
 the retry keeps a large PR reviewable.
 
+Verified against the alias on 19 Dec 2026 with two real diffs of this repository: 164562 characters
+(26 files, 55314 prompt tokens) answered `VERDICT: CHANGES` with `finish_reason=stop` and 1395
+completion tokens in 8 s; 391417 characters, whose second file alone is 326988, answered
+`VERDICT: CHANGES` in 6 s naming the missing coverage as a blocker.
+
 ## Tests
 
-`tests/test_final_review.py` (6), offline: the request (alias, reasoning off, answer cap, prompt),
+`tests/test_final_review.py` (7), offline: the request (alias, reasoning off, answer cap, prompt),
 one request when the first answer carries a verdict, the retry on a smaller diff, the file-boundary
-cut, the cut note, and the no-verdict report.
+cut, the straight cut of one oversized file, the partial note, and the no-verdict report.
 
 ```
 python3 -m pytest -q scripts/final_review/tests

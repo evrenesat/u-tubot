@@ -102,13 +102,20 @@ def test_cut_at_file_stops_on_a_file_header():
     assert final_review.cut_at_file(diff, len(diff) + 10) == diff
 
 
+def test_a_file_larger_than_the_window_is_cut_straight_at_the_limit():
+    huge = "diff --git a/big.json b/big.json\n" + "+{\"key\": \"value\"}\n" * 60_000
+    shown = final_review.cut_at_file(huge + make_diff(3), 100_000)
+    assert len(shown) == 100_000
+    assert final_review.file_count(shown) == 1
+
+
 def test_a_diff_over_the_window_is_cut_and_said_so(forge, modelgate):
     forge["diff"] = make_diff(200)
     final_review.review("evrenesat/u-tubot", 723)
     prompt = prompt_of(modelgate["calls"][0])
     shown = final_review.cut_at_file(forge["diff"], final_review.DIFF_MAX_CHARS)
     assert shown in prompt
-    assert "cut at a file boundary" in prompt
+    assert "The diff above is partial" in prompt
 
 
 def test_a_missing_verdict_reports_the_finish_reason_and_the_tokens(forge, modelgate, capsys):

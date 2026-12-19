@@ -41,8 +41,8 @@ NO_TOOLS_NOTE = (
     "text that starts with the VERDICT line."
 )
 PARTIAL_DIFF_NOTE = (
-    "\n\nThe diff above is partial: the pull request is larger than the review window, so it was cut "
-    "at a file boundary. Review the files shown and list the files that are missing under 'not verified'."
+    "\n\nThe diff above is partial: the pull request is larger than the review window, so part of it is "
+    "missing. Review what is shown and list what is missing under 'not verified'."
 )
 RETRY_NOTE = (
     "\n\nA previous answer to this review carried no verdict. Answer again: the first line is "
@@ -50,6 +50,9 @@ RETRY_NOTE = (
 )
 REQUEST_TIMEOUT_SECONDS = 600
 FILE_HEADER = "diff --git "
+# A cut at a file boundary is kept only when it leaves at least this share of the window: one file larger
+# than the window (a generated index, a lock file) would otherwise throw away the rest of the diff.
+KEEP_FRACTION = 0.5
 
 
 def forge_get(path: str, accept: str = "application/json") -> str:
@@ -76,12 +79,13 @@ def file_count(diff: str) -> int:
 
 
 def cut_at_file(diff: str, limit: int) -> str:
-    """The diff up to `limit` characters, stopped at the last whole file header inside it."""
+    """The diff up to `limit` characters: stopped at the last whole file header in it, or straight at the
+    limit when that header leaves most of the window unused."""
     if len(diff) <= limit:
         return diff
     head = diff[:limit]
-    stop = head.rfind(f"\n{FILE_HEADER}")
-    return head if stop < 0 else head[: stop + 1]
+    stop = head.rfind(f"\n{FILE_HEADER}") + 1
+    return head[:stop] if stop >= limit * KEEP_FRACTION else head
 
 
 def build_body(prompt: str) -> dict:
