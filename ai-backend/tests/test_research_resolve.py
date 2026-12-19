@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from tests.test_research import World, ask, finished, with_tv  # noqa: F401
+from tests.test_screens import tv
 from utubot import research
 from utubot.research import wider_queries
 
@@ -107,6 +108,18 @@ def echo_thread(messages):
             "asks_future": True,
         }
     )
+
+
+PLAIN_ANSWER = {
+    "spoken": "Its engineers built it, and the harbour had ferries long before the bridge.",
+    "blocks": [{"type": "text", "markdown": "Its engineers built it."}],
+    "document": {
+        "title": "The harbour bridge",
+        "subtitle": "",
+        "hero_image": "frame",
+        "markdown": "Its engineers built it.",
+    },
+}
 
 
 class ResolveWorld(World):
@@ -315,6 +328,39 @@ async def test_a_follow_up_inherits_the_screen_of_its_thread(env, resolve_world)
     queries = searched(resolve_world)[asked:]
     assert queries and all("Stargate SG-1" in q for q in queries)
     assert not research.is_giveup(second["answer"])
+
+
+async def test_the_inherited_screen_is_found_anywhere_in_the_chain(env, resolve_world):
+    """The rule is any turn of the chain, not only the parent: the parent turn had no screen of its own (the TV
+    had gone away), so the screen of the turn before it is what the follow-up inherits."""
+    resolve_world.marker = "never"
+    resolve_world.queries = ["the message from the future"]
+    await with_tv(env, SG1)
+    resolve_world.replies = [json.dumps(GIVEUP_ANSWER)]
+    first = await finished(env, (await ask(env, QUESTION))["id"])
+    assert first["status"] == "done" and research.is_giveup(first["answer"])
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json={"screen": "away"})
+    resolve_world.replies = [json.dumps(PLAIN_ANSWER)]
+    middle = await finished(
+        env, (await ask(env, "who built the harbour bridge", parent_id=int(first["id"])))["id"]
+    )
+    assert middle["status"] == "done" and not research.is_giveup(middle["answer"])
+    row = env.svc.db.one("SELECT screen FROM research_tasks WHERE id=?", [int(middle["id"])])
+    assert json.loads(row["screen"]) == {}
+    await with_tv(env, SG1)
+    resolve_world.marker = "stargate"
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    resolve_world.queries = ["does the message stop the replicators"]
+    asked = len(searched(resolve_world))
+    last = await finished(
+        env, (await ask(env, NO_DEICTIC_FOLLOWUP, parent_id=int(middle["id"])))["id"]
+    )
+    assert last["status"] == "done"
+    assert "Film: Stargate SG-1" in resolve_world.messages_of["plan"][1]["content"]
+    queries = searched(resolve_world)[asked:]
+    assert queries and all("Stargate SG-1" in q for q in queries)
+    assert not research.is_giveup(last["answer"])
 
 
 async def test_a_follow_up_with_no_screen_still_merges_the_thread(env, resolve_world):
