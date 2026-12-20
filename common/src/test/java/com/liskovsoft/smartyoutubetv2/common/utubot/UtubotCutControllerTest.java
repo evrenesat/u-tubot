@@ -1378,7 +1378,7 @@ public class UtubotCutControllerTest {
         assertTrue(mController.toggle(cut));
         assertTrue(mController.toggleCut()); // off, mLastCut = cut
 
-        mController.open(video("otherVideo"), 240_000); // different video
+        mController.onNewVideo(video("otherVideo")); // different video: clears mLastCut
 
         assertFalse(mController.cutOnActive()); // remembered cut cleared
         assertFalse(mController.toggleCut());   // nothing to toggle
