@@ -1609,6 +1609,13 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     }
 
     @Override
+    public void setCutOnActive(boolean active) {
+        if (mPlayerGlue != null) {
+            mPlayerGlue.setCutOnActive(active);
+        }
+    }
+
+    @Override
     public void setChannelIcon(String iconUrl) {
         if (mPlayerGlue != null) {
             mPlayerGlue.setChannelIcon(iconUrl);

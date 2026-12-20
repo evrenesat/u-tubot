@@ -69,6 +69,12 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
     private final Set<String> mLocalOffs = new HashSet<>();
     @Nullable
     private Cut mCut;
+    /**
+     * The last cut that was applied to this video and then turned off, so the one-press button can turn it back on. Cleared when a
+     * different video starts, when a new cut is applied, and when {@link #turnOff()} runs.
+     */
+    @Nullable
+    private Cut mLastCut;
     @Nullable
     private Cut mOfferingCut;
     @Nullable
@@ -102,6 +108,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         // A pick that never got the backend's confirmation only guarded the open it was made for
         if (mVideo != null && !Helpers.equals(mVideo.videoId, item != null ? item.videoId : null)) {
             mLocalPicks.remove(mVideo.videoId);
+            mLastCut = null;
         }
         mOfferingCut = null;
 
@@ -135,6 +142,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         mVideo = item;
         showMenuCutLabel();
         updateCutSkipButton();
+        updateCutOnButton();
         updateEndingTime();
 
         if (item != null && item.videoId != null && UtubotSettings.instance(getContext()).isConfigured()) {
@@ -422,6 +430,8 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
             UtubotMenu.showCuts(getContext(), video);
         } else if (buttonId == R.id.action_utubot_cut_skip) {
             toggleSkipping();
+        } else if (buttonId == R.id.action_utubot_cut_on) {
+            toggleCut();
         }
     }
 
@@ -495,6 +505,42 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         updateCutSkipButton();
         updateEndingTime();
         return true;
+    }
+
+    /**
+     * The one-press button in the control bar: with a cut applied it turns the cut off (keeping the playback position); with no cut
+     * applied but a last cut remembered it turns that cut back on. Returns false when neither condition holds.
+     *
+     * @return true when the button acted (cut turned off or turned back on)
+     */
+    public boolean toggleCut() {
+        if (mCut != null) {
+            turnOff();
+            return true;
+        }
+
+        if (mLastCut != null && isPlayingVideo(mLastCut)) {
+            long durationMs = getPlayer().getDurationMs();
+
+            if (durationMs <= 0) {
+                mPendingCut = mLastCut;
+                mLastCut = null;
+                startPolling();
+                updateCutOnButton();
+                return true;
+            }
+
+            if (UtubotCutSkipper.matchesDuration(mLastCut, durationMs, UtubotCutSkipper.toleranceFor(getVideo()))) {
+                Cut cut = mLastCut;
+                mLastCut = null;
+                noteLocalPick(cut);
+                rememberCutChoice(cut);
+                apply(cut);
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -678,9 +724,11 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         FilmCache.onCut(mVideo != null ? mVideo.videoId : null, null);
         UtubotCutSeekBar.setCut(mVideo != null ? mVideo.videoId : null, null);
         UtubotCutSeekBar.paint(getPlayer());
+        mLastCut = mCut;
         mCut = null;
         showMenuCutLabel();
         updateCutSkipButton();
+        updateCutOnButton();
         updateEndingTime();
 
         if (mVideo != null && mVideo.videoId != null && UtubotSettings.instance(getContext()).isConfigured()) {
@@ -708,6 +756,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         }
 
         mCut = cut;
+        mLastCut = null;
         mSkipActive = true;
         FilmCache.onCut(cut.videoId, keptRanges(cut));
         mSkipper = new UtubotCutSkipper(cut, activeSponsorSegments(), this::isSponsorSegmentSkipped);
@@ -717,6 +766,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         mLastCutLabel = null;
         refreshCutLabel();
         updateCutSkipButton();
+        updateCutOnButton();
         startPolling();
         showLegendOnce();
 
@@ -1279,6 +1329,21 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         player.setButtonState(R.id.action_utubot_cut_skip, mSkipActive ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
         player.setCutSkipActive(mCut != null);
         updateCutChip();
+    }
+
+    /**
+     * The player's one-press cut on/off button: ON while a cut is applied (label "Cut off"), OFF while no cut is applied but the
+     * last cut is remembered (label "Cut on"). The button is shown in both states; hidden when neither holds.
+     */
+    private void updateCutOnButton() {
+        PlaybackView player = getPlayer();
+
+        if (player == null) {
+            return;
+        }
+
+        player.setButtonState(R.id.action_utubot_cut_on, mCut != null ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
+        player.setCutOnActive(mCut != null || mLastCut != null);
     }
 
     /**

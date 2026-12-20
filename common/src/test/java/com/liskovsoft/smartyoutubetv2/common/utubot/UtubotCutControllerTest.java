@@ -1282,6 +1282,108 @@ public class UtubotCutControllerTest {
         assertEquals(PlayerUI.BUTTON_ON, mController.getButtonState());
     }
 
+    /**
+     * The one-press button is hidden while no cut is applied and none was turned off
+     */
+    @Test
+    public void cutOnButton_HiddenWhenNoCutEverApplied() {
+        mController.open(video(VIDEO), 240_000);
+
+        assertFalse(mController.cutOnActive());
+    }
+
+    /**
+     * Applying a cut turns the one-press button on
+     */
+    @Test
+    public void cutOnButton_ShownWhenCutApplied() {
+        mController.open(video(VIDEO), 240_000);
+        Cut cut = cut(VIDEO);
+        cut.label = "No filler";
+        cut.durationMs = 240_000;
+        cut.keptMs = 210_000;
+        cut.skipRangesMs = Arrays.asList(new long[]{100_000, 150_000});
+
+        assertTrue(mController.toggle(cut));
+        assertTrue(mController.cutOnActive());
+        assertEquals(PlayerUI.BUTTON_ON, mController.getCutOnButtonState());
+    }
+
+    /**
+     * One press of the one-press button turns the cut off; the cut stays out, the button stays visible in the OFF state, and the
+     * position is kept (turnOff does not seek)
+     */
+    @Test
+    public void cutOnButton_OnePressTurnsTheCutOff() {
+        mController.open(video(VIDEO), 240_000);
+        Cut cut = cut(VIDEO);
+        cut.label = "No filler";
+        cut.durationMs = 240_000;
+        cut.keptMs = 210_000;
+        cut.skipRangesMs = Arrays.asList(new long[]{100_000, 150_000});
+
+        assertTrue(mController.toggle(cut));
+        mController.setPosition(50_000);
+
+        assertTrue(mController.toggleCut());
+        assertFalse(mController.isCutActive());
+        assertTrue(mController.cutOnActive());   // button stays visible (can turn it back on)
+        assertEquals(PlayerUI.BUTTON_OFF, mController.getCutOnButtonState());
+        assertEquals(50_000, mController.position()); // position not moved
+    }
+
+    /**
+     * Pressing the button again turns the last cut back on
+     */
+    @Test
+    public void cutOnButton_PressAgainTurnsTheCutBackOn() {
+        mController.open(video(VIDEO), 240_000);
+        Cut cut = cut(VIDEO);
+        cut.label = "No filler";
+        cut.durationMs = 240_000;
+        cut.keptMs = 210_000;
+        cut.skipRangesMs = Arrays.asList(new long[]{100_000, 150_000});
+
+        assertTrue(mController.toggle(cut));
+        assertTrue(mController.toggleCut()); // off
+        assertTrue(mController.toggleCut()); // back on
+
+        assertTrue(mController.isCutActive());
+        assertTrue(mController.cutOnActive());
+        assertEquals(PlayerUI.BUTTON_ON, mController.getCutOnButtonState());
+    }
+
+    /**
+     * When no cut is applied and none was remembered, toggleCut returns false (button not visible)
+     */
+    @Test
+    public void cutOnButton_ToggleCutReturnsFalseWhenNoCutEverApplied() {
+        mController.open(video(VIDEO), 240_000);
+
+        assertFalse(mController.toggleCut());
+    }
+
+    /**
+     * A different video clears the remembered cut
+     */
+    @Test
+    public void cutOnButton_DifferentVideoClearsLastCut() {
+        mController.open(video(VIDEO), 240_000);
+        Cut cut = cut(VIDEO);
+        cut.label = "No filler";
+        cut.durationMs = 240_000;
+        cut.keptMs = 210_000;
+        cut.skipRangesMs = Arrays.asList(new long[]{100_000, 150_000});
+
+        assertTrue(mController.toggle(cut));
+        assertTrue(mController.toggleCut()); // off, mLastCut = cut
+
+        mController.open(video("otherVideo"), 240_000); // different video
+
+        assertFalse(mController.cutOnActive()); // remembered cut cleared
+        assertFalse(mController.toggleCut());   // nothing to toggle
+    }
+
     private static final class TestCutController extends UtubotCutController {
         private Video mVideo;
         private PlaybackView mPlayer;
@@ -1292,6 +1394,8 @@ public class UtubotCutControllerTest {
         private long mLastSeekMs;
         private int mButtonState;
         private boolean mCutSkipActive;
+        private boolean mCutOnActive;
+        private int mCutOnButtonState;
         private boolean mOverlayShown;
         private boolean mSuggestionsShown;
         private boolean mEngineInitialized;
@@ -1382,6 +1486,14 @@ public class UtubotCutControllerTest {
             return mCutSkipActive;
         }
 
+        boolean cutOnActive() {
+            return mCutOnActive;
+        }
+
+        int getCutOnButtonState() {
+            return mCutOnButtonState;
+        }
+
         void setPosition(long positionMs) {
             mPositionMs = positionMs;
         }
@@ -1434,12 +1546,25 @@ public class UtubotCutControllerTest {
                         }
 
                         if ("setButtonState".equals(method.getName())) {
-                            mButtonState = (Integer) args[1];
+                            int buttonId = (Integer) args[0];
+                            int state = (Integer) args[1];
+
+                            if (buttonId == R.id.action_utubot_cut_on) {
+                                mCutOnButtonState = state;
+                            } else {
+                                mButtonState = state;
+                            }
+
                             return null;
                         }
 
                         if ("setCutSkipActive".equals(method.getName())) {
                             mCutSkipActive = (Boolean) args[0];
+                            return null;
+                        }
+
+                        if ("setCutOnActive".equals(method.getName())) {
+                            mCutOnActive = (Boolean) args[0];
                             return null;
                         }
 
