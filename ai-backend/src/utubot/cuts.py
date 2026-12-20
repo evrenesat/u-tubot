@@ -2743,7 +2743,7 @@ class CutService:
         if (
             entry is not None
             and entry["state"] == "ready"
-            and not self._built_by_the_server(user, video_id, last, entry)
+            and not self._built_by_the_server(user, video_id, last)
         ):
             return {
                 "source": "last",
@@ -2756,20 +2756,19 @@ class CutService:
 
         return None
 
-    def _built_by_the_server(
-        self, user: str, video_id: str, preset_id: str, entry: dict[str, Any]
-    ) -> bool:
+    def _built_by_the_server(self, user: str, video_id: str, preset_id: str) -> bool:
         """True when the ready cut of this preset for this video is one the server asked for itself.
 
         Such a cut is offered, never applied on its own (UTB-1251): a cut the server builds by itself
-        plays only when the viewer picks it. The ready request of this preset and video is the record
-        of who asked; a viewer asking for the same cut promotes it, so it stops being automatic.
+        plays only when the viewer picks it. The request row is the record of who asked, so the mode
+        is not read from the cut document (a document's own `mode` need not name the request's mode):
+        any ready background request of this preset and video makes the cut the server's. A viewer
+        asking for the same cut promotes it, so it stops being automatic and stays theirs.
         """
-        mode = (entry.get("cut") or {}).get("mode") or "quick"
         row = self.db.one(
-            "SELECT 1 FROM cut_requests WHERE user=? AND video_id=? AND preset_id=? AND mode=?"
+            "SELECT 1 FROM cut_requests WHERE user=? AND video_id=? AND preset_id=?"
             " AND background=1 AND state='ready' LIMIT 1",
-            [user, video_id, preset_id, mode],
+            [user, video_id, preset_id],
         )
         return row is not None
 
