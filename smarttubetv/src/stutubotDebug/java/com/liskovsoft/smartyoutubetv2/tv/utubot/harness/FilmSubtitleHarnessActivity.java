@@ -29,6 +29,7 @@ import com.liskovsoft.smartyoutubetv2.common.exoplayer.versions.renderer.CustomO
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.versions.selector.RestoreTrackSelector;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptions;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitles;
 
 import java.io.File;
 import java.lang.reflect.Proxy;
@@ -196,18 +197,28 @@ public class FilmSubtitleHarnessActivity extends Activity {
         mController.setFilmSubtitle(null, "", "", "");
     }
 
+    /** A track of the file as the picker lists it: not a subtitle from the internet and not an HQ caption track */
     @Nullable
     private FormatItem fileTrack(int index) {
         List<FormatItem> found = new ArrayList<>();
         List<FormatItem> formats = mController.getSubtitleFormats();
 
         for (FormatItem format : formats == null ? new ArrayList<FormatItem>() : formats) {
-            if (!format.isDefault() && format.getFormatId() != null && !format.getFormatId().startsWith(UtubotCaptions.TRACK_ID_PREFIX)) {
+            String id = format.getFormatId();
+
+            if (!format.isDefault() && id != null && !id.startsWith(UtubotCaptions.TRACK_ID_PREFIX)
+                    && !id.startsWith(UtubotFilmSubtitles.TRACK_PREFIX)) {
                 found.add(format);
             }
         }
 
-        return index < found.size() ? found.get(index) : null;
+        FormatItem track = index < found.size() ? found.get(index) : null;
+
+        if (track != null) {
+            Log.i(TAG, "file track " + index + " is " + track.getFormatId() + " " + track.getTitle());
+        }
+
+        return track;
     }
 
     private void waitTracks(int waitedMs) {
