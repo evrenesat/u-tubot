@@ -28,6 +28,7 @@ import org.robolectric.annotation.Config;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import io.reactivex.Observable;
@@ -262,6 +263,56 @@ public class SearchPresenterGlobalTest {
         mPresenter.onVideoItemClicked(loading);
 
         assertEquals("a loading note does nothing", UtubotFilmsBrowse.TYPE_SEARCH_LOADING, mView.shelf("Videos").get(0).filmCard.type);
+    }
+
+    // UTB-1250: an account whose search is refused (supervised, restricted) gets an answer with no card in it
+
+    @Test
+    public void aYouTubeAnswerWithNothingSaysSoInsteadOfLeavingTheScreenBlank() {
+        mPresenter.startFilmsSearch(false);
+        mPresenter.onSearch("dexter");
+        mYouTube.onComplete();
+
+        Video note = mView.shelf("Videos").get(0);
+        assertEquals(UtubotFilmsBrowse.TYPE_SEARCH_NOTHING, note.filmCard.type);
+        assertEquals("No results", note.title);
+        assertFalse("the rows that hold nothing go", mView.titles().contains("Short videos"));
+        assertFalse(mView.titles().contains("Shorts"));
+        assertFalse(mView.titles().contains("Channels"));
+        assertEquals("the film rows are untouched", Arrays.asList("Dexter", "Dexter: Resurrection"), mView.names("Series"));
+        assertFalse(mView.progressShown);
+    }
+
+    @Test
+    public void aYouTubeAnswerWhoseSectionHoldsNoCardSaysSo() {
+        mPresenter.startFilmsSearch(false);
+        mPresenter.onSearch("dexter");
+        mYouTube.onNext(page());
+        mYouTube.onComplete();
+
+        assertEquals(UtubotFilmsBrowse.TYPE_SEARCH_NOTHING, mView.shelf("Videos").get(0).filmCard.type);
+    }
+
+    @Test
+    public void theNoteGoesToTheRowTheChipKeeps() {
+        mPresenter.startFilmsSearch(false);
+        mPresenter.onSearch("dexter");
+        mPresenter.onChipSelected(Chip.PLAYLISTS);
+        mYouTube.onComplete();
+
+        assertEquals(Collections.singletonList("Playlists"), mView.titles());
+        assertEquals(UtubotFilmsBrowse.TYPE_SEARCH_NOTHING, mView.shelf("Playlists").get(0).filmCard.type);
+    }
+
+    @Test
+    public void anAnswerWithCardsLeavesNoNoteAndATryAgainKeepsTheNoteAway() {
+        mPresenter.startFilmsSearch(false);
+        mPresenter.onSearch("dexter");
+        mYouTube.onNext(page(video("v1", 600)));
+        mYouTube.onComplete();
+
+        assertEquals(Arrays.asList("v1"), mView.names("Videos"));
+        assertEquals("a row that filled has no note", 1, mView.shelf("Videos").size());
     }
 
     private static UtubotYouTubeSearch.Page page(Video... videos) {
