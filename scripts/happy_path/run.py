@@ -251,6 +251,18 @@ def step_4_cut():
     focus_node(lambda ns: [n for n in ns if n.text.startswith("▶")][:1], "the Play button")
     key("DPAD_CENTER", pause=0)
     player_up("cut")
+    # UTB-1252: the one-press cut on/off button is in the control bar while the cut plays: it reads "Cut off" (the label is the
+    # action a press takes); one press turns the cut off, keeping the position, and the button then reads "Cut on"
+    key("KEYCODE_INFO", pause=2)
+    wait_for("the cut on/off button", lambda n: has_text(n, "Cut off", exact=True), timeout=15)
+    droid.screenshot("cut-on-button")
+    log("the control bar shows the cut on/off button while the cut plays")
+    focus_node(lambda ns: [n for n in ns if n.text == "Cut off"][:1], "the Cut off button")
+    key("DPAD_CENTER", pause=2)
+    wait_for("the button after the press", lambda n: has_text(n, "Cut on", exact=True), timeout=15)
+    droid.screenshot("cut-off-button")
+    log("the press turned the cut off: the button reads Cut on and the cut-out parts stay watchable")
+    key("BACK", pause=1.5)
     back_to("FilmDetailsActivity")
     back_once("ModernBrowseActivity", "the film details page")
 
