@@ -2,7 +2,11 @@
 line, a quick or watch-along question does not pay for the resolver it does not need, and a redacted spoiler leak
 never survives across a sentence boundary. The UTB-1243 follow-ups of that review: a give-up and a spoiler pointer
 are read in Turkish too, the lines a repair puts in are in the answer language, and the leak exemption reads the
-viewer's own words and not the resolver's rewrite. Offline fakes only."""
+viewer's own words and not the resolver's rewrite. The PR 725 review round: the Turkish give-up regex reads the
+common give-ups and no good answer, a spelled-out "Season N, Episode N" subject keeps the episode name short, a
+video gets no plot/wiki/guide wider queries, the give-up round searches the film only for a question about it and
+searches new queries each round, the spoiler pointer covers the Turkish shapes it missed, and the leak exemption
+reads the viewer's words of the whole thread. Offline fakes only."""
 
 from __future__ import annotations
 
@@ -12,6 +16,7 @@ import pytest
 
 from tests.test_research import GOOD, PAGE_URL, World, ask, finished, with_tv  # noqa: F401
 from tests.test_research_resolve import (
+    GIVEUP_ANSWER,
     PLOT_URL,
     RESOLVED,
     SG1,
@@ -217,7 +222,8 @@ def test_a_turkish_give_up_and_a_turkish_spoiler_pointer_are_caught():
     assert research.CONSISTENCY_SPOILER_PROBLEM in problems
 
 
-def test_the_lines_a_repair_puts_in_are_in_the_answer_language():
+@pytest.mark.parametrize("lang", ["tr", "de", "fr", "es", "it", "pt", "nl"])
+def test_the_lines_a_repair_puts_in_are_in_the_answer_language(lang):
     reply = {
         "spoken": LEAK,
         "blocks": [
@@ -239,13 +245,17 @@ def test_the_lines_a_repair_puts_in_are_in_the_answer_language():
         SG_QUESTION,
         strict_document=False,
         repair_leaks=True,
-        lang="tr",
+        lang=lang,
     )
     assert problems == [] and ok is not None
-    assert ok["spoken"] == research.SPOILER_SPOKEN_DEFAULTS["tr"]
+    assert ok["spoken"] == research.SPOILER_SPOKEN_DEFAULTS[lang]
     warning = next(b for b in ok["blocks"] if b["type"] == "spoiler")["warning"]
-    assert warning == research.SPOILER_WARNING_DEFAULTS["tr"]
+    assert warning == research.SPOILER_WARNING_DEFAULTS[lang]
+
+
+def test_the_repair_lines_fall_back_to_english():
     assert research.spoiler_spoken_default("xx") == SPOILER_SPOKEN_DEFAULT
+    assert research.spoiler_warning_default("xx") == research.SPOILER_WARNING_DEFAULT
 
 
 def test_the_leak_exemption_uses_the_viewers_own_words():
@@ -308,3 +318,133 @@ async def test_a_leak_the_resolvers_question_would_hide_is_repaired(env, rworld)
     answer = view["answer"]
     assert "loop breaks" not in _public(answer)
     assert any(b["type"] == "spoiler" for b in answer["blocks"])
+
+
+def test_the_episode_name_drops_a_spelled_out_position_and_quotes():
+    subject = 'Stargate SG-1, Season 5, Episode 10, "2001"'
+    assert research.episode_name(SG1, subject) == "2001"
+    assert research.subject_terms(SG1, subject) == ["stargate sg-1", "2001"]
+    assert research.plot_queries(SG1, subject, []) == ["Stargate SG-1 2001 episode plot"]
+
+
+def test_a_youtube_video_gets_no_wider_plot_wiki_or_guide_queries():
+    assert research.wider_queries(VIDEO, "A video", []) == ["A video"]
+
+
+async def test_a_give_up_in_front_of_a_film_the_question_is_not_about_is_not_searched_again(
+    env, rworld
+):
+    rworld.resolve_reply = json.dumps(
+        {"about_screen": False, "question": "what is the weather", "subject": "", "related": []}
+    )
+    rworld.marker = "never"
+    await with_tv(env, SG1)
+    rworld.replies = [json.dumps(GIVEUP_ANSWER)]
+    view = await finished(env, (await ask(env, "what is the weather", mode="accurate"))["id"])
+    assert view["status"] == "done"
+    assert research.GIVEUP_STEP not in [s["text"] for s in view["steps"]]
+    assert rworld.kinds().count("write") == 1
+
+
+async def test_the_give_up_rounds_search_new_queries_and_stop_when_they_run_out(env, rworld):
+    env.cfg.research.accurate_rounds = 3
+    rworld.resolve_reply = json.dumps(RESOLVED)
+    rworld.marker = "never"
+    await with_tv(env, SG1)
+    rworld.replies = [json.dumps(GIVEUP_ANSWER)]
+    view = await finished(env, (await ask(env, SG_QUESTION, mode="accurate"))["id"])
+    assert view["status"] == "done"
+    assert [s["text"] for s in view["steps"]].count(research.GIVEUP_STEP) == 2
+    assert rworld.kinds().count("write") == 3
+    wider = research.wider_queries(SG1, RESOLVED["subject"], RESOLVED["related"])
+    queries = searched(rworld)
+    # each wider query the planner round did not already search is searched exactly once across the two
+    # give-up rounds: the evidence round plus one round (re-searching the whole list each round would
+    # search it twice)
+    for query in (wider[0], *wider[3:]):
+        assert queries.count(query) == 2, query
+
+
+def test_the_turkish_give_up_forms_the_review_named_are_read():
+    for spoken in (
+        "Kaynaklarda bu konuda bilgi yok.",
+        "Kaynaklar bunu söylemiyor.",
+        "Bu kaynaktan bahsetmiyor.",
+        "İnternette bilgi bulamadım.",
+        "Yeterli bilgi bulunmuyor.",
+        "Hangi bölümü kastettiğinizi bilmiyorum.",
+        "Dizinin adını söyler misiniz?",
+    ):
+        assert is_giveup({"spoken": spoken}), spoken
+
+
+def test_a_good_turkish_answer_is_not_read_as_a_give_up():
+    for spoken in (
+        "Onun kim olduğu bilinmiyor ama rolü küçük.",
+        "Nedenini bilmiyorum ama filmi çok seviyorum.",
+        "Bölümü netleştirmek gerekirse yönetmen kendisi açıkladı.",
+        "Filmi söylemek gerekirse senaristler yazmış.",
+        "Kaynaklar bu konuyu işliyor; bölümün adını söylüyorum.",
+        "Film 1999 çıkışlı, yönetmeni David Fincher.",
+    ):
+        assert not is_giveup({"spoken": spoken}), spoken
+
+
+def test_the_turkish_spoiler_pointer_forms_are_all_caught():
+    for spoken in (
+        "Aşağıdaki spoiler bölümünde.",
+        "Cevap spoiler içinde.",
+        "Bilgi spoiler olarak aşağıda.",
+        research.spoiler_spoken_default("tr"),
+    ):
+        assert research.BELOW_SPOILER_RE.search(spoken), spoken
+    problems = consistency_problems({"spoken": "Cevap spoiler içinde.", "blocks": []}, SG_PAGE, [])
+    assert research.CONSISTENCY_SPOILER_PROBLEM in problems
+
+
+async def test_a_spoiler_run_the_viewer_said_in_an_earlier_turn_is_not_a_leak(env, rworld):
+    rworld.resolve_reply = json.dumps(RESOLVED)
+    rworld.marker = "stargate"
+    await with_tv(env, SG1)
+    rworld.replies = [json.dumps(SG_ANSWER)]
+    said = "the warning is enough and the loop breaks for good right"
+    first = await finished(env, (await ask(env, said, mode="accurate"))["id"])
+    assert first["status"] == "done"
+    rworld.replies = [json.dumps(LEAK_REPLY)]
+    second = await finished(
+        env, (await ask(env, "is that right", parent_id=int(first["id"]), mode="accurate"))["id"]
+    )
+    assert second["status"] == "done"
+    answer = second["answer"]
+    assert "loop breaks" in _public(answer)
+    assert any(b["type"] == "spoiler" for b in answer["blocks"])
+
+
+def test_the_current_episode_code_does_not_join_a_query_about_another_episode():
+    related = ["Stargate SG-1: Continuity (2010)"]
+    assert (
+        research.with_screen_names("Stargate SG-1 2010 plot", "Stargate SG-1", "S05E10", related)
+        == "Stargate SG-1 2010 plot"
+    )
+    assert (
+        research.with_screen_names(
+            "Stargate SG-1 Carter actress", "Stargate SG-1", "S05E10", related
+        )
+        == "Stargate SG-1 Carter actress S05E10"
+    )
+    assert (
+        research.with_screen_names("Stargate SG-1 S04E16 2010 plot", "Stargate SG-1", "S05E10", [])
+        == "Stargate SG-1 S04E16 2010 plot"
+    )
+
+
+async def test_a_related_episode_query_is_searched_without_the_current_code(env, rworld):
+    rworld.resolve_reply = json.dumps(RESOLVED)
+    rworld.queries = ["Stargate SG-1 2010 plot"]
+    rworld.replies = [json.dumps(SG_ANSWER)]
+    await with_tv(env, SG1)
+    view = await finished(env, (await ask(env, SG_QUESTION, mode="accurate"))["id"])
+    assert view["status"] == "done"
+    queries = searched(rworld)
+    assert "Stargate SG-1 2010 plot" in queries
+    assert not any("S05E10" in q for q in queries)
