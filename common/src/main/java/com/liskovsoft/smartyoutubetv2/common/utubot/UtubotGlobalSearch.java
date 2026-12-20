@@ -212,6 +212,20 @@ public final class UtubotGlobalSearch {
             return null;
         }
 
+        /**
+         * The first row of a source the chip keeps, whatever its state: where the note of a source that answered with nothing goes when
+         * the chip changes after the answer (the rows beside it then hold nothing, UTB-1250). Null when the chip keeps none.
+         */
+        public Kind noteKind(Source source) {
+            for (Kind kind : order()) {
+                if (kind.source == source && mChip.includes(kind)) {
+                    return kind;
+                }
+            }
+
+            return null;
+        }
+
         /** The rows on screen, top to bottom */
         public List<Kind> shown() {
             List<Kind> result = new ArrayList<>();

@@ -143,6 +143,28 @@ public class UtubotGlobalSearchTest {
     }
 
     @Test
+    public void theNoteKindIsTheFirstRowTheChipKeepsWhateverItsState() {
+        Board board = new Board(UtubotSearchRoute.Target.YOUTUBE, Chip.ALL, BOTH);
+
+        assertEquals(Kind.VIDEOS, board.noteKind(Source.YOUTUBE));
+
+        // The rows of a query answered with nothing hold EMPTY, and the note kind is still the row the chip keeps (UTB-1250)
+        board.set(Kind.VIDEOS, State.EMPTY);
+        board.set(Kind.SHORT_VIDEOS, State.NOTHING);
+        assertEquals(Kind.VIDEOS, board.noteKind(Source.YOUTUBE));
+
+        board.setChip(Chip.SHORTS);
+        assertEquals(Kind.SHORT_VIDEOS, board.noteKind(Source.YOUTUBE));
+
+        board.setChip(Chip.SERIES);
+        assertNull("the chip keeps no YouTube row", board.noteKind(Source.YOUTUBE));
+        assertEquals(Kind.SERIES, board.noteKind(Source.STREMIO));
+
+        board.setChip(Chip.YOUTUBE);
+        assertNull(board.noteKind(Source.STREMIO));
+    }
+
+    @Test
     public void aRowThatAnsweredWithNothingStaysOnScreen() {
         Board board = new Board(UtubotSearchRoute.Target.YOUTUBE, Chip.ALL, BOTH);
 

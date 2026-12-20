@@ -76,6 +76,8 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
     /** What the YouTube source answered with this query: its pages, and the cards of those pages (0: see {@link #noteNothing}) */
     private int mYouTubePages;
     private int mYouTubeCards;
+    /** The YouTube source answered this query with no card at all: the note follows the chip until the next search or retry (UTB-1250) */
+    private boolean mYouTubeNothing;
     private final Set<UtubotGlobalSearch.Source> mRunning = EnumSet.noneOf(UtubotGlobalSearch.Source.class);
     private UtubotYouTubeSearch.Source mYouTubeSource;
     private Scheduler mFilmsIo = Schedulers.io();
@@ -140,6 +142,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         mBoard = null;
         mYouTubePages = 0;
         mYouTubeCards = 0;
+        mYouTubeNothing = false;
     }
 
     @Override
@@ -249,6 +252,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         mYouTubeNext.clear();
         mYouTubePages = 0;
         mYouTubeCards = 0;
+        mYouTubeNothing = false;
         mBoard = new UtubotGlobalSearch.Board(mFilmsMode ? UtubotSearchRoute.Target.FILMS : UtubotSearchRoute.Target.YOUTUBE, mChip,
                 activeSources());
 
@@ -472,33 +476,37 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
     /**
      * The YouTube side answered and held no card (UTB-1250): one row says so, instead of every row going and the screen left blank. An
      * account whose search is refused - a supervised or restricted one - answers this way, and the app cannot tell that from a query with
-     * no matches, so the row says what happened and one line of the player log records whether an account was signed in.
+     * no matches, so the row says what happened and one line of the player log records whether an account was signed in. The note stays
+     * for the whole query: a chip chosen after the answer gets it on its own first YouTube row ({@link #placeNothing}).
      */
     private void noteNothing() {
-        UtubotGlobalSearch.Kind note = mBoard.noteRow(UtubotGlobalSearch.Source.YOUTUBE);
+        mYouTubeNothing = true;
 
         if (UtubotPlayerLog.isEnabled()) {
             UtubotPlayerLog.event("search.empty", "pages=" + mYouTubePages + " cards=0 account="
                     + (MediaServiceManager.instance().getSelectedAccount() != null ? "signed in" : "signed out"));
         }
 
-        if (note == null) {
+        if (mBoard.noteRow(UtubotGlobalSearch.Source.YOUTUBE) == null) {
             settleLoading(UtubotGlobalSearch.Source.YOUTUBE, UtubotGlobalSearch.State.EMPTY, null);
 
             return;
         }
 
-        mBoard.set(note, UtubotGlobalSearch.State.NOTHING);
+        placeNothing();
+        renderSource(UtubotGlobalSearch.Source.YOUTUBE);
+    }
+
+    /**
+     * The note of a query the YouTube side answered with nothing sits on the first row the chip keeps of it, and the kept rows beside it
+     * hold nothing: a chip chosen after the answer shows the note too, and the screen never goes blank (UTB-1250).
+     */
+    private void placeNothing() {
+        UtubotGlobalSearch.Kind note = mBoard.noteKind(UtubotGlobalSearch.Source.YOUTUBE);
 
         for (UtubotGlobalSearch.Kind kind : mBoard.order()) {
-            if (kind.source == UtubotGlobalSearch.Source.YOUTUBE && kind != note) {
-                mBoard.set(kind, UtubotGlobalSearch.State.EMPTY);
-            }
-        }
-
-        for (UtubotGlobalSearch.Kind kind : mBoard.order()) {
-            if (kind.source == UtubotGlobalSearch.Source.YOUTUBE) {
-                render(kind);
+            if (kind.source == UtubotGlobalSearch.Source.YOUTUBE && mBoard.chip().includes(kind)) {
+                mBoard.set(kind, kind == note ? UtubotGlobalSearch.State.NOTHING : UtubotGlobalSearch.State.EMPTY);
             }
         }
     }
@@ -531,7 +539,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
                     break;
                 case NOTHING:
                     cards.add(UtubotFilmsBrowse.searchNoteCard(UtubotFilmsBrowse.TYPE_SEARCH_NOTHING, kind.source.name(),
-                            context.getString(R.string.utubot_search_no_results), context.getString(R.string.utubot_search_no_results_account)));
+                            context.getString(R.string.utubot_search_no_results), context.getString(noResultsSubtitle())));
                     break;
                 case READY:
                     List<Video> row = mRows.get(kind) != null ? mRows.get(kind) : Collections.<Video>emptyList();
@@ -565,6 +573,13 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         getView().updateSearch(group);
     }
 
+    /** The note of a query answered with nothing names the account when one is signed in, as the {@code search.empty} log line does (UTB-1250) */
+    private int noResultsSubtitle() {
+        return MediaServiceManager.instance().getSelectedAccount() != null
+                ? R.string.utubot_search_no_results_signed_in
+                : R.string.utubot_search_no_results_signed_out;
+    }
+
     /** One press on a chip: the rows narrow to its kind, from what the sources already answered (nothing is fetched again) */
     public void onChipSelected(UtubotGlobalSearch.Chip chip) {
         if (mBoard == null || getView() == null || chip == mChip) {
@@ -573,6 +588,11 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
 
         mChip = chip;
         mBoard.setChip(chip);
+
+        // The YouTube side answered this query with nothing: the note goes to the row this chip keeps (UTB-1250)
+        if (mYouTubeNothing) {
+            placeNothing();
+        }
 
         // The rows the chip drops go first, so the others find their place
         for (UtubotGlobalSearch.Kind kind : UtubotGlobalSearch.Kind.values()) {
@@ -623,6 +643,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
             mYouTubeNext.clear();
             mYouTubePages = 0;
             mYouTubeCards = 0;
+            mYouTubeNothing = false;
             startYouTube(mLastText);
         }
     }

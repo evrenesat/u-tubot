@@ -14,12 +14,15 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.TinyHttpServer;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotGlobalSearch;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotGlobalSearch.Chip;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotYouTubeSearch;
 
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
@@ -56,6 +59,9 @@ public class SearchPresenterGlobalTest {
     private PublishSubject<UtubotYouTubeSearch.Page> mYouTube;
     private final List<List<UtubotYouTubeSearch.Page>> mNextPages = new ArrayList<>();
 
+    @Rule
+    public TemporaryFolder mFolder = new TemporaryFolder();
+
     @Before
     public void setUp() throws IOException {
         mServer = new TinyHttpServer();
@@ -71,6 +77,9 @@ public class SearchPresenterGlobalTest {
         mPresenter.setYouTubeSearchForTest(new UtubotYouTubeSearch.Source() {
             @Override
             public Observable<UtubotYouTubeSearch.Page> search(String text, int options) {
+                // A fresh subject per search: the retry of an error searches again (UTB-1250)
+                mYouTube = PublishSubject.create();
+
                 return mYouTube;
             }
 
@@ -276,6 +285,7 @@ public class SearchPresenterGlobalTest {
         Video note = mView.shelf("Videos").get(0);
         assertEquals(UtubotFilmsBrowse.TYPE_SEARCH_NOTHING, note.filmCard.type);
         assertEquals("No results", note.title);
+        assertEquals("YouTube returned nothing", note.secondTitle);
         assertFalse("the rows that hold nothing go", mView.titles().contains("Short videos"));
         assertFalse(mView.titles().contains("Shorts"));
         assertFalse(mView.titles().contains("Channels"));
@@ -305,7 +315,63 @@ public class SearchPresenterGlobalTest {
     }
 
     @Test
-    public void anAnswerWithCardsLeavesNoNoteAndATryAgainKeepsTheNoteAway() {
+    public void theNoteFollowsTheChipAfterTheAnswerSoTheScreenNeverGoesBlank() {
+        mPresenter.startFilmsSearch(false);
+        mPresenter.onSearch("dexter");
+        mPresenter.onChipSelected(Chip.SERIES);
+        mYouTube.onComplete();
+
+        assertEquals("the chip that keeps no YouTube row shows only the film row", Collections.singletonList("Series"), mView.titles());
+
+        mPresenter.onChipSelected(Chip.ALL);
+        assertEquals(UtubotFilmsBrowse.TYPE_SEARCH_NOTHING, mView.shelf("Videos").get(0).filmCard.type);
+
+        mPresenter.onChipSelected(Chip.SHORTS);
+        assertEquals(Collections.singletonList("Short videos"), mView.titles());
+        assertEquals(UtubotFilmsBrowse.TYPE_SEARCH_NOTHING, mView.shelf("Short videos").get(0).filmCard.type);
+
+        mPresenter.onChipSelected(Chip.PLAYLISTS);
+        assertEquals(Collections.singletonList("Playlists"), mView.titles());
+        assertEquals(UtubotFilmsBrowse.TYPE_SEARCH_NOTHING, mView.shelf("Playlists").get(0).filmCard.type);
+
+        mPresenter.onChipSelected(Chip.ALL);
+        assertEquals(UtubotFilmsBrowse.TYPE_SEARCH_NOTHING, mView.shelf("Videos").get(0).filmCard.type);
+    }
+
+    @Test
+    public void aChipThatKeepsNoYouTubeRowShowsNoNoteWhenTheAnswerIsNothing() {
+        mPresenter.startFilmsSearch(false);
+        mPresenter.onSearch("dexter");
+        mPresenter.onChipSelected(Chip.SERIES);
+        mYouTube.onComplete();
+
+        assertEquals(Collections.singletonList("Series"), mView.titles());
+        assertEquals("the film row holds its cards, not a note", Arrays.asList("Dexter", "Dexter: Resurrection"), mView.names("Series"));
+        assertFalse(mView.progressShown);
+    }
+
+    @Test
+    public void theAnswerWithNothingLeavesOneLineInThePlayerLog() {
+        UtubotPlayerLog.useForTesting(UtubotPlayerLog.createForTesting(mFolder.getRoot(), 16, 4096, 1));
+
+        try {
+            mPresenter.startFilmsSearch(false);
+            mPresenter.onSearch("dexter");
+            mYouTube.onComplete();
+
+            boolean logged = false;
+            for (String line : UtubotPlayerLog.tail(10)) {
+                logged |= line.contains("search.empty") && line.contains("cards=0");
+            }
+
+            assertTrue("the empty answer is one line of the player log", logged);
+        } finally {
+            UtubotPlayerLog.useForTesting(null);
+        }
+    }
+
+    @Test
+    public void anAnswerWithCardsLeavesNoNote() {
         mPresenter.startFilmsSearch(false);
         mPresenter.onSearch("dexter");
         mYouTube.onNext(page(video("v1", 600)));
@@ -313,6 +379,23 @@ public class SearchPresenterGlobalTest {
 
         assertEquals(Arrays.asList("v1"), mView.names("Videos"));
         assertEquals("a row that filled has no note", 1, mView.shelf("Videos").size());
+    }
+
+    @Test
+    public void aRetryAfterAnErrorThatAnswersWithNothingNotesIt() {
+        mPresenter.startSearch("lofi");
+        mPresenter.onSearch("lofi");
+        mYouTube.onNext(page(video("v1", 600)));
+        mYouTube.onError(new IOException("YouTube search returned HTTP 503"));
+
+        Video error = mView.shelf("Short videos").get(0);
+        assertEquals(UtubotFilmsBrowse.TYPE_SEARCH_ERROR, error.filmCard.type);
+
+        // The retry takes the counters of the attempt back to zero, so an empty retry ends in the note, not a blank screen
+        mPresenter.onVideoItemClicked(error);
+        mYouTube.onComplete();
+
+        assertEquals(UtubotFilmsBrowse.TYPE_SEARCH_NOTHING, mView.shelf("Videos").get(0).filmCard.type);
     }
 
     private static UtubotYouTubeSearch.Page page(Video... videos) {
