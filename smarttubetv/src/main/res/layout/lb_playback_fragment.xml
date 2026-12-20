@@ -98,7 +98,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|left"
-        android:layout_margin="16sp"
+        android:layout_margin="16dp"
         android:textSize="14sp"
         android:visibility="gone"
         android:textColor="@color/white"
