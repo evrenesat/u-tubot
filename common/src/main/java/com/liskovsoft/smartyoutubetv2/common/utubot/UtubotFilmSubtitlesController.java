@@ -531,6 +531,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
      * Downloads the subtitle if it is not on the TV yet, shifts it by the delay and gives the player the file
      */
     private void applyExternal(Video video, Choice choice, @Nullable Entry entry) {
+        mSubtitleOn = true; // applied once: the late checks do not repeat the same track
         UtubotFilmPlay film = video.film;
         UtubotSettings settings = UtubotSettings.instance(getContext());
         File raw = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice.id, 0);
