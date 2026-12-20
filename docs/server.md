@@ -578,6 +578,8 @@ cut presets of a channel's rule for its new videos (web Settings, Director's cut
 cut a viewer asked for, give their model slot to a waiting viewer between two model calls, hold no build seat and do not count against
 `max_queued_per_user`. New videos are found when a device first shows them (a feed answer or an opened video), because the server never
 polls YouTube; `GET|PUT|DELETE /v1/auto-cuts/channels` edit the rules, `POST /v1/videos/{id}/auto-cuts` asks for a film's Trailer.
+They are generated, not applied (UTB-1251): a cut built by one of them is never the `selection` of a video, so the video starts uncut and
+the cut is offered until the viewer picks it.
 
 - Requests are rows in `cut_requests` (`waiting` → `building`/`needs_transcript` → `ready`/
   `failed`, or `dismissed`); the phone queue is `GET /v1/cut-requests`, the TV long-polls
@@ -588,7 +590,9 @@ polls YouTube; `GET|PUT|DELETE /v1/auto-cuts/channels` edit the rules, `POST /v1
   choice, else with the last-used preset when it has a ready cut here; otherwise
   `GET /v1/videos/{id}/cuts` returns no `selection` and the TV offers the ready cuts. A cut
   request created or filled remembers its preset/request as the choice; the TV records a cut
-  applied from its player or picker with `PUT /v1/videos/{id}/cut-choice`.
+  applied from its player or picker with `PUT /v1/videos/{id}/cut-choice`. A cut a background
+  (automatic) request built is never a selection: the video opens uncut and the cut is offered
+  (UTB-1251).
 - Builds are their own async tasks (never the caption worker's queue) with a per-user cap
   (`[cuts] max_active_per_user`). A missing timed transcript queues a transcript job and the
   build shows `needs_transcript` until it lands (10 min, then it fails with a plain reason).

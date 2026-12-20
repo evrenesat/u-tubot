@@ -184,6 +184,9 @@ Backend (`ai-backend/`) changes in this release:
   from the background job, and a background failure never fails your request.
 - `builtin/answer-title` answers the title's question or curiosity gap first; the transcript condense step keeps the passage that
   answers it. Prompts accept an optional `task` (`summary` or `glance`); existing prompt-set files are unchanged.
+- Fixed: a film whose Trailer cut was built on its own now starts uncut. The cut is still built when the film's details open
+  ("Trailer for films", on by default) and is offered in the Cuts menu and with its Apply prompt; it plays only when you pick it.
+  "Apply ready cuts automatically" (off by default) stays the one switch that applies a ready cut on its own.
 
 ## 0.2.2 (2026-11-12)
 

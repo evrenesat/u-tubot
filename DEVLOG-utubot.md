@@ -1,3 +1,10 @@
+## 2026-12-20 (UTB-1251: a generated Trailer cut is offered, never applied on its own)
+
+- Owner (19 Dec): "By default, for movies, it applies trailer cut. It shouldn't be applied by default. It should be by default generated but not applied."
+- Cause was on the server: `GET /v1/videos/{id}/cuts` says what a video opens with (`selection`) — the viewer's choice, else the preset used last when it has a ready cut. A ready cut built by a background (automatic) request counted as that one, so once the Trailer had been picked once every film whose Trailer the server built by itself opened with the cut applied, past the TV's "Apply ready cuts automatically" (off by default). The backend now answers no `selection` for a cut it built by itself (`ai-backend/DEVLOG.md`, UTB-1251).
+- TV: no code change. With no selection the follower offers the ready cut (`UtubotCutFollower.onCuts` → `UtubotCutController.onCutsReady` → the one-press Apply, `UtubotCutControllerTest.anUnchosenReadyCut_isNotAppliedEvenWithTheAutoSetting`, `aReadyCutFromTheFollower_isOfferedEvenWithTheSettingOn`), the Cuts menu shows the "Trailer" row ready and applies it on a press (`UtubotMenu.applyReadyCut`), and the player's cut button opens that menu. "Trailer for films" (default on) still builds it; "Apply ready cuts automatically" (default off) is still the only switch that applies a ready cut on its own.
+- Test: `ai-backend/tests/test_auto_cuts.py` `TestTheTrailerIsGeneratedButNotApplied` — a film with a generated Trailer cut answers no selection and starts uncut, the row is ready to be picked, one the viewer asked for still opens with it, and the preset used last does not carry it to another release.
+
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
 - Cause: the answer's language was only asked for in the writer's prompt ("in the language of the question"). An English question on a Turkish video with an English screen got a half-Turkish answer, and the spoken answer used the one English voice, so Turkish was read as gibberish.
