@@ -186,6 +186,20 @@ def back_to(activity, presses=5):
         raise StepFailed("Back did not lead to %s (top: %s)" % (activity, droid.top_activity()))
 
 
+def back_once(activity, what):
+    """One Back press and nothing else must land on `activity`: the details screen carries the screen that opened it and goes back
+    there itself, as it was (UTB-1258). A Back left to the system ended the app on the owner's TV."""
+    key("BACK", pause=0)
+
+    try:
+        took = droid.wait_activity(activity, 10)
+    except StepFailed:
+        droid.screenshot("back-from-" + what.replace(" ", "-"))
+        raise StepFailed("one Back from %s did not land on %s (top: %s)" % (what, activity, droid.top_activity()))
+
+    log("Back from %s: %s after %.1f s" % (what, activity, took))
+
+
 def player_up(what):
     droid_wait = droid.wait_activity("ModernPlaybackActivity", PLAYER_START_S)
     log("%s: player after %.1f s" % (what, droid_wait))
@@ -198,11 +212,11 @@ def player_up(what):
 
 
 def step_3_play():
-    """Play: the player opens and the picture runs (position advances)."""
+    """Play: the player opens and the picture runs; Back from the player is the details page, one Back from it the screen it came from."""
     key("DPAD_CENTER", pause=0)
     player_up("film")
     back_to("FilmDetailsActivity")
-    back_to("ModernBrowseActivity")  # the details page too: the next step opens it afresh, as a viewer would
+    back_once("ModernBrowseActivity", "the film details page")  # UTB-1258: the next step opens the film afresh, as a viewer would
     wait_for("the Films rows again", lambda n: [x for x in n if x.rid.endswith("modern_card_title")], timeout=15)
 
 
@@ -238,7 +252,7 @@ def step_4_cut():
     key("DPAD_CENTER", pause=0)
     player_up("cut")
     back_to("FilmDetailsActivity")
-    back_to("ModernBrowseActivity")
+    back_once("ModernBrowseActivity", "the film details page")
 
 
 def details_button(prefix):
@@ -329,7 +343,7 @@ def step_7_settings():
 
 
 STEPS = [("1", "app starts to the main screen", step_1_start), ("2", "film card opens details with streams", step_2_film_details),
-         ("3", "play a stream, the picture runs", step_3_play), ("4", "build a cut, play it", step_4_cut),
+         ("3", "play a stream, Back returns to the browse screen", step_3_play), ("4", "build a cut, play it, Back returns", step_4_cut),
          ("5", "YouTube video opens and plays", step_5_youtube), ("6", "search shows rows", step_6_search),
          ("7", "settings opens", step_7_settings)]
 
