@@ -11,6 +11,8 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import androidx.annotation.Nullable;
+
 import com.google.android.exoplayer2.SimpleExoPlayer;
 import com.google.android.exoplayer2.trackselection.AdaptiveTrackSelection;
 import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
@@ -22,6 +24,7 @@ import com.liskovsoft.smartyoutubetv2.common.exoplayer.controller.ExoPlayerContr
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.ExoPlayerInitializer;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.SubtitleManager;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.TrackSelectorUtil;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.versions.renderer.CustomOverridesRenderersFactory;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.versions.selector.RestoreTrackSelector;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptions;
@@ -39,12 +42,19 @@ import java.util.List;
  * again shows as a gap.
  *
  * <pre>
+ * scripts/make_film_subtitle_fixtures.sh temp/subtitles 180
+ * adb push temp/subtitles/film_two_subtitles.mkv /data/local/tmp/
+ * adb shell run-as dev.utubot.tv cp /data/local/tmp/film_two_subtitles.mkv files/
+ * adb shell run-as dev.utubot.tv sh -c 'cat &gt; files/en.vtt' &lt; temp/subtitles/en.vtt      (and fr.vtt)
  * adb shell am start -n dev.utubot.tv/com.liskovsoft.smartyoutubetv2.tv.utubot.harness.FilmSubtitleHarnessActivity \
- *     --es url file:///data/data/dev.utubot.tv/files/film.mkv \
+ *     --es url file:///data/data/dev.utubot.tv/files/film_two_subtitles.mkv \
  *     --es subs "en=/data/data/dev.utubot.tv/files/en.vtt,fr=/data/data/dev.utubot.tv/files/fr.vtt"
+ * adb logcat -d -s FilmSubtitleHarness
  * </pre>
  *
- * The script: an internet subtitle, another one, the first again, one of the file's own tracks, off.
+ * The script is the picker's own, in the order the picker uses it: an internet subtitle, another one, the first again, a track of the
+ * file, the other one of the file, the first internet subtitle again, off. A step that opens the source again leaves a gap where the
+ * position stands still; a step that only selects a track does not.
  */
 public class FilmSubtitleHarnessActivity extends Activity {
     private static final String TAG = "FilmSubtitleHarness";
@@ -58,6 +68,7 @@ public class FilmSubtitleHarnessActivity extends Activity {
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final List<String[]> mSubs = new ArrayList<>();
     private final List<String> mStepNames = new ArrayList<>();
+    private final List<String> mStepResults = new ArrayList<>();
     private final List<Runnable> mSteps = new ArrayList<>();
     private int mStep = -1;
     private ExoPlayerInitializer mInitializer;
@@ -137,6 +148,7 @@ public class FilmSubtitleHarnessActivity extends Activity {
         super.onDestroy();
     }
 
+    /** The picker's script, in the order the picker uses it (see the class comment) */
     private void buildScript() {
         add("open", () -> { });
 
@@ -146,17 +158,16 @@ public class FilmSubtitleHarnessActivity extends Activity {
             add("internet " + mSubs.get(0)[0] + " again", () -> applyExternal(0));
         }
 
-        add("file track", () -> {
-            mController.setFilmSubtitle(null, "", "", "");
-            FormatItem track = firstFileTrack();
+        add("file track 1", () -> selectFileTrack(0));
+        add("file track 2", () -> selectFileTrack(1));
 
-            if (track != null) {
-                mController.selectFormat(track);
-            }
-        });
+        if (mSubs.size() >= 1) {
+            add("internet " + mSubs.get(0)[0] + " once more", () -> applyExternal(0));
+        }
+
         add("off", () -> {
-            mController.setFilmSubtitle(null, "", "", "");
             mController.selectFormat(FormatItem.SUBTITLE_NONE);
+            mController.setFilmSubtitle(null, "", "", "");
         });
 
         waitTracks(0);
@@ -172,16 +183,31 @@ public class FilmSubtitleHarnessActivity extends Activity {
         mController.setFilmSubtitle(new File(sub[1]), sub[0], sub[0], sub[0]);
     }
 
-    private FormatItem firstFileTrack() {
+    /** A track of the file: selected first, as the picker does, so the words change before the pick of the title is dropped */
+    private void selectFileTrack(int index) {
+        FormatItem track = fileTrack(index);
+
+        if (track != null) {
+            mController.selectFormat(track);
+        } else {
+            Log.w(TAG, "no track of the file at " + index);
+        }
+
+        mController.setFilmSubtitle(null, "", "", "");
+    }
+
+    @Nullable
+    private FormatItem fileTrack(int index) {
+        List<FormatItem> found = new ArrayList<>();
         List<FormatItem> formats = mController.getSubtitleFormats();
 
         for (FormatItem format : formats == null ? new ArrayList<FormatItem>() : formats) {
             if (!format.isDefault() && format.getFormatId() != null && !format.getFormatId().startsWith(UtubotCaptions.TRACK_ID_PREFIX)) {
-                return format;
+                found.add(format);
             }
         }
 
-        return null;
+        return index < found.size() ? found.get(index) : null;
     }
 
     private void waitTracks(int waitedMs) {
@@ -206,7 +232,7 @@ public class FilmSubtitleHarnessActivity extends Activity {
         mStep++;
 
         if (mStep >= mSteps.size()) {
-            Log.i(TAG, "script done");
+            summary();
             return;
         }
 
@@ -222,12 +248,27 @@ public class FilmSubtitleHarnessActivity extends Activity {
         long position = mController.getPositionMs();
 
         if (position >= positionAtSwitch + RESUME_ADVANCE_MS || SystemClock.uptimeMillis() - started > RESUME_LIMIT_MS) {
-            Log.i(TAG, "step " + name + " took " + (SystemClock.uptimeMillis() - started) + " ms");
+            long took = SystemClock.uptimeMillis() - started;
+            FormatItem selected = mController.getSubtitleFormat();
+            String picked = selected == null ? "none" : String.valueOf(selected.getTitle());
+            mStepResults.add(name + "=" + took + " ms");
+            Log.i(TAG, "step " + name + " took " + took + " ms, subtitle now " + picked);
             mHandler.postDelayed(this::nextStep, 500);
             return;
         }
 
         mHandler.postDelayed(() -> waitResume(name, positionAtSwitch, started), 50);
+    }
+
+    /** One line with every switch time, for the report */
+    private void summary() {
+        StringBuilder summary = new StringBuilder();
+
+        for (String result : mStepResults) {
+            summary.append(summary.length() == 0 ? "" : " ").append(result);
+        }
+
+        Log.i(TAG, "summary " + summary);
     }
 
     private void tick() {
@@ -240,7 +281,8 @@ public class FilmSubtitleHarnessActivity extends Activity {
         return (PlayerEventListener) Proxy.newProxyInstance(PlayerEventListener.class.getClassLoader(),
                 new Class<?>[]{PlayerEventListener.class}, (proxy, method, args) -> {
                     Class<?> type = method.getReturnType();
-                    Log.i(TAG, "event " + method.getName());
+                    Log.i(TAG, "event " + (args != null && args.length == 2 && "onPlayerStateChanged".equals(method.getName())
+                            ? "state " + TrackSelectorUtil.stateToString((Integer) args[1]) : method.getName()));
 
                     if (type == boolean.class) {
                         return false;
