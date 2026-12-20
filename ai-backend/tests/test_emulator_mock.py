@@ -268,6 +268,39 @@ def test_processed_items_empty_failure_and_limit(mock):
     assert mock.get("/v1/processed?limit=0").status_code == 400
 
 
+def test_the_films_routes_serve_the_library_and_the_scores(mock):
+    library = mock.get("/v1/films/library").json()
+    assert library["connected"] is True
+    assert [i["title_id"] for i in library["items"]] == [
+        "tt0000001",
+        "tt0000002",
+        "tt0000003",
+        "tt0000004",
+        "tt1000001",
+        "tt1000002",
+    ]
+    assert mock.get("/v1/films/states").json() == {"seq": 0, "more": False, "items": []}
+    assert (
+        mock.put(
+            "/v1/films/states", json={"title_id": "tt0000003", "state": "watched", "on": True}
+        ).json()["ok"]
+        is True
+    )
+    assert mock.get("/v1/films/catalogs").json() == {"connected": False, "rows": []}
+
+    scores = mock.get("/v1/films/ratings", params={"ids": "tt0000003,tt9999999"}).json()
+    assert scores["enabled"] is True
+    assert scores["items"][0]["imdb"] == 7.9
+    assert scores["items"][0]["rt_critics"] == 92 and scores["items"][0]["rt_audience"] == 85
+    assert scores["items"][1]["imdb"] is None and scores["items"][1]["error"]
+
+    mock.get("/__mock/ratings?on=0")
+    assert mock.get("/v1/films/ratings", params={"ids": "tt0000003"}).json() == {
+        "enabled": False,
+        "items": [],
+    }
+
+
 def test_defaults_still_answer_as_before(mock):
     setup = mock.get("/setup.json").json()
     assert setup["utubot_setup"] == 1

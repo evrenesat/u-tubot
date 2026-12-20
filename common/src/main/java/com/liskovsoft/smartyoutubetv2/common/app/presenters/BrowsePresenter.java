@@ -1881,8 +1881,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         UtubotSettings settings = UtubotSettings.instance(appContext);
         UtubotStremioClient client = new UtubotStremioClient(settings.getUrl(), settings.getToken());
         Map<String, UtubotFilmRatings.Score> before = UtubotFilmRatings.load(appContext);
-        List<String> ids = filmsTitleIds(appContext);
-        Disposable fetch = UtubotRx.fromCallable(() -> UtubotFilmRatings.refresh(appContext, client, ids))
+        Disposable fetch = UtubotRx.fromCallable(() -> UtubotFilmRatings.refresh(appContext, client, filmsTitleIds(appContext)))
                 .subscribeOn(io.reactivex.schedulers.Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(scores -> {

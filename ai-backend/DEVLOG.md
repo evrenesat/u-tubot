@@ -1,3 +1,13 @@
+## 2026-12-20 (UTB-1256: the scores of a title, asked by IMDb id and kept on the server)
+
+- Owner ask: the IMDb and Rotten Tomatoes scores on every film and series. The backend fetches and caches; the clients only read.
+- `film_ratings.py`: one public ratings service by IMDb id (`[films.ratings] url`, OMDb by default), asked at `?apikey=<key>&i=<id>&plot=no` through the address guard. The key is the environment variable `[films.ratings] api_key_env` names: never in the tree, never logged, never in an answer, never sent to a client, and only to that host. `imdbRating` is the IMDb score; the `Ratings` entries whose source names a tomato are the Rotten Tomatoes ones (the critics' score, and an audience one when a source names one - the service names the critics' score today).
+- `film_ratings(title_id, type, imdb, imdb_votes, rt_critics, rt_audience, year, runtime, fetched_ms, ok_ms, error)`, one row per title, additive. A score is kept `ttl_s` (a month); a title the service does not know, or a failed fetch, is asked again after `retry_s` (a day), so no row is fetched twice in a row. One call fetches at most `max_ids` (120) titles, `max_parallel` (6) at a time.
+- `GET /v1/films/ratings?ids=` (signed in) -> `{"enabled","items":[...]}`; `400` for an id that is not an IMDb id and for more ids than `max_ids`. Without the key: `{"enabled":false,"items":[]}` and no fetch at all.
+- Tests: `tests/test_film_ratings.py` (14: the parse and its ranges, the audience apart from the critics, a title with no score, the cache, a month-old score asked again, an unknown title asked once, a failure kept and retried after the wait, the key only to our host, no key no ask, the route's order and dedupe, both 400s, anonymous 401) and the conftest guard `no_films_ratings_network` (a test without its own transport gets a refusing one, like the episode lists).
+- Docs: `ai/CONTRACT.md` ("Scores of a title: IMDb and Rotten Tomatoes"), `docs/server.md`, `config.example.toml`.
+- Verified: `uv run pytest -q` (the 8 failures of `tests/test_research_language.py` are this sandbox: `lingua` is not installed), `ruff check`, `ruff format --check`.
+
 ## 2026-12-19 (research: final-review fixes, UTB-1238)
 
 - Fable's final review of PR 723 found the plot machinery firing outside films. Fixed: canonical plot queries, the evidence round and the subject-first order run only for a film or an episode on screen (`is_film_screen`), never for a YouTube video; the planner always keeps at least one query slot; a question that is not about the screen drops the resolver's subject.

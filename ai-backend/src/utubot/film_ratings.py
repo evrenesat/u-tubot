@@ -166,7 +166,14 @@ class FilmRatings:
                 async with gate:
                     await self.refresh(title_id)
 
-            await asyncio.gather(*(one(title_id) for title_id in pending))
+            try:
+                # one call never waits longer than the service's own timeout: the titles left are answered
+                # from what is stored and asked again at the next open
+                await asyncio.wait_for(
+                    asyncio.gather(*(one(title_id) for title_id in pending)), self.cfg.timeout_s
+                )
+            except asyncio.TimeoutError:
+                pass
 
         return [item for item in (self.stored(title_id) for title_id in wanted) if item]
 

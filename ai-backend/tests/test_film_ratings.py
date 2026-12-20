@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 import pytest
 
@@ -158,6 +160,19 @@ class TestCache:
         fake.status = 200
         assert (await found.items([TITLE]))[0]["imdb"] == 8.9
         assert fake.asked() == [TITLE, TITLE]
+
+    async def test_a_slow_service_does_not_hold_the_call(self, keyed):
+        async def slow(request):
+            await asyncio.sleep(0.5)
+            return httpx.Response(200, json=ANSWER)
+
+        cfg = FilmRatingsConfig(url="https://ratings.test", api_key_env=KEY_VAR, timeout_s=0.05)
+        found = FilmRatings(Database(":memory:"), cfg, httpx.MockTransport(slow), public, Clock())
+
+        assert await found.items([TITLE]) == []
+        assert found.stored(TITLE) is None, (
+            "a fetch that did not finish is asked again at the next open"
+        )
 
     async def test_the_key_goes_only_to_the_ratings_host(self, keyed):
         fake = Ratings(answers={TITLE: ANSWER, OTHER: ANSWER})
