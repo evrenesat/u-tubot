@@ -2213,7 +2213,8 @@ off and every answer says `enabled: false`.
 - Kept in `film_ratings(title_id, type, imdb, imdb_votes, rt_critics, rt_audience, year, runtime, fetched_ms, ok_ms, error)`, one row per
   title, additive. A score is kept `[films.ratings] ttl_s` (a month); a title the service does not know, or one whose fetch failed, is
   asked again after `retry_s` (a day), so a row is never fetched twice in a row. One call fetches at most `max_ids` titles, `max_parallel`
-  at a time; the rest are answered from what is stored.
+  at a time; the rest are answered from what is stored. One call never waits longer than `timeout_s`: the fetches that
+  did not finish are asked again at the next open.
 - The service is asked at `[films.ratings] url` with `?apikey=<key>&i=<imdb id>&plot=no`, through the address guard like every other
   outside call. The Rotten Tomatoes scores are the entries of the answer's `Ratings` list whose source names a tomato: the critics' one,
   and an audience one when a source names an audience (the service names the critics' score today; the field is kept for when it does).
@@ -2225,7 +2226,6 @@ off and every answer says `enabled: false`.
 - Clients: the TV app and the server. The browser extension shows no films section (films are IMDb titles, not a YouTube video), so its row
   `film-ratings` in the plan's parity matrix is Not applicable. The web UI's Films page lists the titles the server keeps and their states;
   it shows no score.
-
 
 ### Sidebar hide by use (addendum, 2026-12-05, UTB-859)
 
