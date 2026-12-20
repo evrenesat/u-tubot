@@ -1,7 +1,15 @@
 package com.liskovsoft.smartyoutubetv2.common.exoplayer.controller;
 
 import android.content.Context;
+import android.net.Uri;
 
+import com.google.android.exoplayer2.C;
+import com.google.android.exoplayer2.Format;
+import com.google.android.exoplayer2.source.MediaSource;
+import com.google.android.exoplayer2.source.MergingMediaSource;
+import com.google.android.exoplayer2.source.SingleSampleMediaSource;
+import com.google.android.exoplayer2.upstream.DefaultDataSourceFactory;
+import com.google.android.exoplayer2.util.MimeTypes;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.listener.PlayerEventListener;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.controller.ExoPlayerController.FilmSubtitle;
@@ -34,7 +42,7 @@ import static org.junit.Assert.assertTrue;
 /**
  * A subtitle switch of a film must not open its source again: that drops the buffer and is the stall on the TV (UTB-1247, after
  * UTB-1017). The rules below say when the open source already carries the subtitle (then selecting its track is enough), what the list
- * of the carried ones keeps, and which subtitle a film carries from its first source.
+ * of the carried ones keeps, which subtitle a film carries from its first source, and which open source the track selector filters.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
@@ -243,6 +251,23 @@ public class FilmSubtitleSwitchTest {
         mController.setFilmSubtitle(null, "", "", "");
 
         assertNull(carried());
+    }
+
+    /** The parts of a live source are filtered by codec and bitrate; a film's source with a subtitle merged in must not be */
+    @Test
+    public void aMergedLiveSource_isTheOneTheSelectorFilters() {
+        MediaSource merged = merged();
+
+        assertTrue(ExoPlayerController.isMergedLiveSource(merged, false));
+        assertFalse(ExoPlayerController.isMergedLiveSource(merged, true));
+        assertFalse(ExoPlayerController.isMergedLiveSource(null, false));
+        assertFalse(ExoPlayerController.isMergedLiveSource(null, true));
+    }
+
+    private MediaSource merged() {
+        return new MergingMediaSource(new SingleSampleMediaSource.Factory(new DefaultDataSourceFactory(mContext, "utubot"))
+                .createMediaSource(Uri.fromFile(FIRST), Format.createTextSampleFormat("t", MimeTypes.TEXT_VTT, Format.NO_VALUE, null),
+                        C.TIME_UNSET));
     }
 
     private static List<FilmSubtitle> attached(FilmSubtitle... subtitles) {

@@ -641,6 +641,15 @@ public class ExoPlayerController implements Player.EventListener {
     }
 
     /**
+     * Whether an open source is a merged live source (a video stream next to an audio one). The track selector drops every track
+     * without a codec and a bitrate there, which a text track has none of, so a film's source with subtitles merged in is not one
+     * (UTB-1247).
+     */
+    static boolean isMergedLiveSource(@Nullable MediaSource mediaSource, boolean textMerge) {
+        return mediaSource instanceof MergingMediaSource && !textMerge;
+    }
+
+    /**
      * A film's subtitle from the internet: merged with the file's source as a text track and selected. A subtitle the open source
      * already carries is only selected; a file that is not there yet is fetched in the background and the source is opened once more
      * with every subtitle it carries, at the same position (the way the HQ captions of a video are added while it plays). Opening the
@@ -747,7 +756,7 @@ public class ExoPlayerController implements Player.EventListener {
         resetPlayerState(); // fixes occasional video artifacts and problems with quality switching
         setQualityInfo("");
 
-        boolean isMerged = mediaSource instanceof MergingMediaSource && !textMerge;
+        boolean isMerged = isMergedLiveSource(mediaSource, textMerge);
         mediaSource = attachUtubotCaptions(mediaSource);
         mTrackSelectorManager.setMergedSource(isMerged);
         mTrackSelectorManager.invalidate();
