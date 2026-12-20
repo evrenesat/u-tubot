@@ -9,7 +9,10 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.net.Proxy;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.ConnectionPool;
@@ -26,7 +29,7 @@ import okhttp3.Response;
  * The Stremio auth key never passes through here: the server logs in with it, imports on the
  * owner's behalf, and returns only the mapped titles.
  */
-public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
+public class UtubotStremioClient implements UtubotFilmStatesSync.Source, UtubotFilmRatings.Source {
     public static final String TYPE_MOVIE = "movie";
     public static final String TYPE_SERIES = "series";
     private static final String LIBRARY_PATH = "/v1/films/library";
@@ -34,6 +37,7 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
     private static final String CATALOG_PATH = "/v1/films/catalog";
     private static final String STATES_PATH = "/v1/films/states";
     private static final String SEARCH_PATH = "/v1/films/search";
+    private static final String RATINGS_PATH = "/v1/films/ratings";
     private static final String API_PREFIX = "/v1/films/stremio";
     private static final int TIMEOUT_MS = 20_000;
     private static final int POOL_MAX_IDLE = 5;
@@ -142,6 +146,47 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source {
                 }
 
                 result.add(new SearchRow(row.optString("title", ""), posters));
+            }
+
+            return result;
+        } catch (JSONException e) {
+            throw new IOException("The backend answer is not readable");
+        }
+    }
+
+    /**
+     * The scores of titles (`GET /v1/films/ratings`): what the server has and what it fetches, keyed by IMDb id.
+     * Empty when the server holds no key of its ratings service, so the screens show no score and ask no more.
+     */
+    @Override
+    public Map<String, UtubotFilmRatings.Score> ratings(List<String> ids) throws IOException {
+        HttpUrl url = HttpUrl.parse(mBaseUrl + RATINGS_PATH);
+
+        if (url == null) {
+            throw new IOException("The backend address is not a valid web address");
+        }
+
+        Request request = new Request.Builder().url(url.newBuilder()
+                .addQueryParameter("ids", String.join(",", ids)).build()).get().build();
+
+        try {
+            JSONObject root = new JSONObject(send(request));
+
+            if (!root.optBoolean("enabled", false)) {
+                return Collections.emptyMap();
+            }
+
+            JSONArray items = root.optJSONArray("items");
+            Map<String, UtubotFilmRatings.Score> result = new LinkedHashMap<>();
+            long now = System.currentTimeMillis();
+
+            for (int i = 0; items != null && i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                String id = item == null ? "" : item.optString("id", "");
+
+                if (!id.isEmpty()) {
+                    result.put(id, UtubotFilmRatings.parse(item, now));
+                }
             }
 
             return result;

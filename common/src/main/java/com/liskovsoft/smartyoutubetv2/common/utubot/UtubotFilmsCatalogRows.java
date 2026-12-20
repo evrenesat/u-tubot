@@ -74,13 +74,21 @@ public final class UtubotFilmsCatalogRows {
      * is the error. Blocking: call it off the main thread, and pass each result on as it comes ({@code onRow}).
      */
     public static List<Loaded> loadAll(Source source, java.util.function.Consumer<Loaded> onRow) throws IOException {
+        return loadAll(source, onRow, java.util.Collections.emptyMap());
+    }
+
+    /**
+     * The same, with the scores of the titles ({@link UtubotFilmRatings}) on the badges of their posters.
+     */
+    public static List<Loaded> loadAll(Source source, java.util.function.Consumer<Loaded> onRow,
+                                       java.util.Map<String, UtubotFilmRatings.Score> scores) throws IOException {
         List<Loaded> loaded = new ArrayList<>();
 
         for (CatalogRow info : source.rows()) {
             try {
                 CatalogPage page = source.page(info.key, 0);
                 Row row = new Row(info, groupId(info.key), page.hasMore);
-                List<Video> cards = cards(page.items);
+                List<Video> cards = cards(page.items, scores);
 
                 if (cards.isEmpty()) {
                     continue;
@@ -100,6 +108,12 @@ public final class UtubotFilmsCatalogRows {
 
     /** The next page of a row, or null when the row has no more or one is already loading. Blocking. */
     public static Loaded nextPage(Source source, Row row) throws IOException {
+        return nextPage(source, row, java.util.Collections.emptyMap());
+    }
+
+    /** The same, with the scores of the titles on the badges of their posters. */
+    public static Loaded nextPage(Source source, Row row, java.util.Map<String, UtubotFilmRatings.Score> scores)
+            throws IOException {
         synchronized (row) {
             if (!row.mHasMore || row.mLoading) {
                 return null;
@@ -110,7 +124,7 @@ public final class UtubotFilmsCatalogRows {
 
         try {
             CatalogPage page = source.page(row.key, row.mLoaded);
-            List<Video> cards = cards(page.items);
+            List<Video> cards = cards(page.items, scores);
 
             synchronized (row) {
                 row.mLoaded += page.items.size();
@@ -125,12 +139,12 @@ public final class UtubotFilmsCatalogRows {
         }
     }
 
-    private static List<Video> cards(List<ImportedItem> items) {
+    private static List<Video> cards(List<ImportedItem> items, java.util.Map<String, UtubotFilmRatings.Score> scores) {
         List<Video> cards = new ArrayList<>();
 
         for (ImportedItem item : items) {
             cards.add(UtubotFilmsBrowse.card(item.type, item.titleId, item.name, item.poster,
-                    UtubotStremioClient.TYPE_SERIES.equals(item.type) ? "Series" : "Film", 0f));
+                    UtubotStremioClient.TYPE_SERIES.equals(item.type) ? "Series" : "Film", 0f, scores.get(item.titleId)));
         }
 
         return cards;

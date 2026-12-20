@@ -36,6 +36,8 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotAutoCuts;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmProgressSync;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmRatings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStreamPick;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamChoice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamKeeper;
@@ -79,6 +81,10 @@ public class FilmDetailsActivity extends Activity {
     private String mName;
     private String mPoster;
     private Item mItem;
+    /** The scores of this title as the server states them (see {@link UtubotFilmRatings}), null until they land */
+    private java.util.Map<String, UtubotFilmRatings.Score> mScores;
+    private TextView mFacts;
+    private LinearLayout mScoresRow;
     private int mSeason = 1;
     private boolean mFocusEpisode; // the first view of a series: focus the current or next episode, not the first
     private View mSelectedEpisodeCard;
@@ -155,6 +161,54 @@ public class FilmDetailsActivity extends Activity {
 
         buildHeader(null);
         loadMeta();
+        loadScores();
+    }
+
+    /**
+     * The scores of this title (IMDb, Rotten Tomatoes) from the server, kept on this TV; the facts line and the
+     * score chips are drawn again when they land. A server that cannot be reached or holds no key leaves the
+     * catalogue's own IMDb score in the facts line and no chips.
+     */
+    private void loadScores() {
+        mIo.execute(() -> {
+            try {
+                UtubotStremioClient client = new UtubotStremioClient(mSettings.getUrl(), mSettings.getToken());
+                mScores = UtubotFilmRatings.refresh(this, client, java.util.Collections.singletonList(mId));
+            } catch (Exception e) {
+                com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.failed("film scores", null, e);
+            }
+
+            mHandler.post(this::drawScores);
+        });
+    }
+
+    /** The facts line and the Rotten Tomatoes chips of the scores this title has */
+    private void drawScores() {
+        if (mDestroyed || mItem == null || mFacts == null) {
+            return;
+        }
+
+        UtubotFilmRatings.Score score = mScores == null ? null : mScores.get(mId);
+        mFacts.setText(mItem.facts(score));
+        mScoresRow.removeAllViews();
+
+        if (score == null) {
+            mScoresRow.setVisibility(View.GONE);
+            return;
+        }
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setClipChildren(false);
+
+        for (String text : new String[]{score.criticsText(), score.audienceText()}) {
+            if (!text.isEmpty()) {
+                row.addView(FilmsUi.chip(this, text, false));
+            }
+        }
+
+        mScoresRow.setVisibility(row.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        mScoresRow.addView(row);
     }
 
     private void loadMeta() {
@@ -203,6 +257,7 @@ public class FilmDetailsActivity extends Activity {
         mItem = item;
         mContent.removeAllViews();
         buildHeader(item);
+        drawScores();
 
         if (!item.background.isEmpty()) {
             Glide.with(getApplicationContext()).load(item.background).into(mBackdrop);
@@ -244,9 +299,15 @@ public class FilmDetailsActivity extends Activity {
         info.addView(FilmsUi.text(this, item != null ? item.name : mName == null ? "" : mName, 30, FilmsUi.TEXT, true));
 
         if (item != null) {
-            TextView facts = FilmsUi.text(this, item.facts(), FilmsUi.BODY_SP, FilmsUi.TEXT_DIM, false);
-            facts.setPadding(0, FilmsUi.dp(this, 4), 0, FilmsUi.dp(this, 10));
-            info.addView(facts);
+            mFacts = FilmsUi.text(this, item.facts(), FilmsUi.BODY_SP, FilmsUi.TEXT_DIM, false);
+            mFacts.setPadding(0, FilmsUi.dp(this, 4), 0, FilmsUi.dp(this, 10));
+            info.addView(mFacts);
+            mScoresRow = new LinearLayout(this);
+            mScoresRow.setOrientation(LinearLayout.HORIZONTAL);
+            mScoresRow.setClipChildren(false);
+            mScoresRow.setVisibility(View.GONE);
+            info.addView(mScoresRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
 
             TextView plot = FilmsUi.text(this, item.plot, FilmsUi.BODY_SP, FilmsUi.TEXT, false);
             plot.setMaxLines(PLOT_LINES);
