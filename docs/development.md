@@ -307,7 +307,8 @@ each asserting something visible (uiautomator text, the activity on top, a pictu
 tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
 
 1. the app starts and shows the main screen (top bar, clock, the left rail);
-2. Films: OK on a film card opens the details page; the title and the streams show within 2 s;
+2. Films: OK on a film card opens the details page; the title and the streams show within 2 s, and the title's scores follow
+   (the IMDb score on the facts line, the Rotten Tomatoes ones as chips, from `fixtures.SCORES` of the stub);
 3. Play: the player opens, its state is PLAYING and the picture changes between two screenshots;
 4. Cuts: pick the stream, the Director's cut menu opens, "Highlights in 5 min" builds with the stubbed editor model (real backend) until the row says
    "N:NN of 5:00", the cut is applied and Play starts the player again;
