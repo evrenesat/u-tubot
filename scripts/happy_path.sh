@@ -109,15 +109,21 @@ curl -sf -X POST -H "Authorization: Bearer happy-path-token" -H 'content-type: a
   || { echo "the Stremio fixture login failed"; exit 1; }
 echo "stubs up after $(( $(ts) - START )) s"
 
-# --- the emulator, as uid nobody
-env "${EMU_ENV[@]}" setpriv --reuid=$NOBODY --regid=$NOBODY --groups="$(getent group kvm | cut -d: -f3)" \
-  $SDK/emulator/emulator -avd tv -port "$EMU_PORT" -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim \
-  -memory 2048 -cores 2 -dns-server 127.0.0.1 -gpu swiftshader_indirect >"$RUN/emulator.log" 2>&1 & PIDS+=($!)
+# --- the emulator, as uid nobody (one retry on boot timeout)
 SERIAL=emulator-$EMU_PORT
-for _ in $(seq 240); do
-  [ "$(adb -s $SERIAL shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 1
+EMU_BOOTED=0
+for attempt in 1 2; do
+  [ $attempt -gt 1 ] && echo "emulator retry attempt 2 after boot timeout" \
+    && { adb -s $SERIAL emu kill >/dev/null 2>&1; sleep 5; }
+  env "${EMU_ENV[@]}" setpriv --reuid=$NOBODY --regid=$NOBODY --groups="$(getent group kvm | cut -d: -f3)" \
+    $SDK/emulator/emulator -avd tv -port "$EMU_PORT" -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim \
+    -memory 2048 -cores 2 -dns-server 127.0.0.1 -gpu swiftshader_indirect >"$RUN/emulator.log" 2>&1 & PIDS+=($!)
+  for _ in $(seq 240); do
+    [ "$(adb -s $SERIAL shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { EMU_BOOTED=1; break; }; sleep 1
+  done
+  [ $EMU_BOOTED = 1 ] && break
 done
-[ "$(adb -s $SERIAL shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] || { echo "emulator did not boot"; exit 1; }
+[ $EMU_BOOTED = 1 ] || { echo "emulator did not boot"; exit 1; }
 echo "emulator booted after $(( $(ts) - START )) s"
 adb -s $SERIAL shell settings put global window_animation_scale 0
 adb -s $SERIAL shell settings put global transition_animation_scale 0

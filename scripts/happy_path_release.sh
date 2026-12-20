@@ -19,10 +19,14 @@ rm -rf "${WT:?}" 2>/dev/null || true
 git -C "$HERE" worktree prune
 git -C "$HERE" worktree add -q --detach "$WT" "$TAG"
 trap 'git -C "$HERE" worktree remove --force "$WT" >/dev/null 2>&1 || true' EXIT
-flock /tmp/utubot-android.lock bash -c '
-  cd "$1" && export JAVA_HOME=/opt/jdk-25 ANDROID_HOME=/opt/android-sdk UTUBOT_VERSION_NAME="$2"
-  ./gradlew --console=plain :smarttubetv:assembleStutubotDebug > "$3/build.log" 2>&1
-' _ "$WT" "$VERSION" "$OUT" || { echo "build of $TAG failed, see $OUT/build.log"; exit 6; }
+if [ -z "${HP_LOCKED:-}" ]; then
+  export HP_LOCKED=1
+  exec flock /tmp/utubot-android.lock "$0" "$VERSION"
+fi
+(
+  cd "$WT" && export JAVA_HOME=/opt/jdk-25 ANDROID_HOME=/opt/android-sdk UTUBOT_VERSION_NAME="$VERSION"
+  ./gradlew --console=plain :smarttubetv:assembleStutubotDebug > "$OUT/build.log" 2>&1
+) || { echo "build of $TAG failed, see $OUT/build.log"; exit 6; }
 APK=$(ls "$WT"/smarttubetv/build/outputs/apk/stutubot/debug/u-tubot_"$VERSION"_x86.apk)
 rc=0
 "$WT/scripts/happy_path.sh" "$APK" || rc=$?
