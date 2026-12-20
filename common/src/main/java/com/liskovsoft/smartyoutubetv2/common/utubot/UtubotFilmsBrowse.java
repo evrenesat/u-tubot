@@ -29,6 +29,8 @@ public final class UtubotFilmsBrowse {
     public static final String EXTRA_ID = "id";
     public static final String EXTRA_NAME = "name";
     public static final String EXTRA_POSTER = "poster";
+    /** The screen that opened a film screen (its class name): Back goes back to it, as it was (UTB-1258) */
+    public static final String EXTRA_PARENT = "parent";
     /** The types of the notes of the one search: a row still loading, a row that failed, the end of a row cut short in All */
     public static final String TYPE_SEARCH_LOADING = "search_loading";
     public static final String TYPE_SEARCH_ERROR = "search_error";
@@ -134,7 +136,7 @@ public final class UtubotFilmsBrowse {
         return video;
     }
 
-    /** Opens the film details screen of a poster card, in the task of the screen that opened it (see {@link #start}) */
+    /** Opens the film details screen of a poster card (see {@link #start}) */
     public static void open(Context context, Video card) {
         UtubotFilmCard film = card.filmCard;
 
@@ -150,22 +152,44 @@ public final class UtubotFilmsBrowse {
     }
 
     /**
-     * Starts a film screen in the task of the screen that opened it (UTB-1258), so its Back is the system's own and lands on that
-     * screen with its row and position. A task of its own left Back to the system, which ended the app on the TV. A context with no
-     * activity in it (a service, the application) has no task to join and still gets one of its own.
+     * Starts a film screen: in a task of its own, as every screen of the app is, and carrying the screen that opened it, so its Back
+     * goes back there and not to the system (UTB-1258: a Back left to the system ended the app on the owner's TV). A context with no
+     * activity in it (a service, the application) carries no screen and its Back is the system's own.
      */
     public static void start(Context context, Intent intent) {
         Activity activity = activityOf(context);
 
+        if (activity != null && Utils.checkActivity(activity)) {
+            intent.putExtra(EXTRA_PARENT, activity.getClass().getName());
+        }
+
         try {
-            if (activity != null && Utils.checkActivity(activity)) {
-                activity.startActivity(intent);
-            } else {
-                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            }
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (RuntimeException e) {
             UtubotFilmLog.failed("film details start", null, e);
             throw e;
+        }
+    }
+
+    /**
+     * Back from a film screen: the screen that opened it, brought to the front as it is (its row and position kept, nothing recreated)
+     * and this one finished, the way the player has gone back to the details screen since #310. {@code false} when there is no screen
+     * to go back to or it could not be started, and then Back is the system's own.
+     */
+    public static boolean goBack(Activity activity, @Nullable String parent) {
+        if (parent == null || parent.isEmpty()) {
+            return false;
+        }
+
+        try {
+            activity.startActivity(new Intent().setClassName(activity.getPackageName(), parent)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+            activity.finish();
+
+            return true;
+        } catch (RuntimeException e) {
+            UtubotFilmLog.failed("film details back", null, e);
+            return false;
         }
     }
 
