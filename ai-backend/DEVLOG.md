@@ -1,3 +1,8 @@
+## 2026-12-20 (UTB-1256 review round: `enabled: false` answers no items)
+
+- Final review of PR 734: `film_ratings.items()` answered the stored items even when the feature was off, so a server that had run once with the key and then lost it returned `{"enabled":false,"items":[{...}]}` — against the route docstring, `ai/CONTRACT.md` and the emulator mock, all of which say `items` is empty when `enabled` is false. The TV ignores `items` when `enabled` is false, so no visible bug, but the contract and the mock disagreed with the server.
+- Fix: `items()` returns `[]` when `not self.enabled()`. Pinned by `tests/test_film_ratings.py::TestCache::test_a_stored_score_is_not_answered_once_the_key_is_gone` and `TestRoute::test_the_key_removed_after_a_score_was_kept_answers_no_items`. `ruff check`/`ruff format --check` green.
+
 ## 2026-12-20 (UTB-1256: the scores of a title, asked by IMDb id and kept on the server)
 
 - Owner ask: the IMDb and Rotten Tomatoes scores on every film and series. The backend fetches and caches; the clients only read.

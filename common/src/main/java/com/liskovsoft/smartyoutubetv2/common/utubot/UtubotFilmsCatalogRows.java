@@ -149,4 +149,20 @@ public final class UtubotFilmsCatalogRows {
 
         return cards;
     }
+
+    /**
+     * Puts the scores this TV knows now on a loaded row's badges: a screen that drew the row before the scores
+     * arrived redraws it with these, so the posters carry their score without the section being reopened.
+     */
+    public static void restamp(Loaded loaded, java.util.Map<String, UtubotFilmRatings.Score> scores) {
+        for (Video card : loaded.cards) {
+            if (card == null || card.filmCard == null) {
+                continue;
+            }
+
+            UtubotFilmRatings.Score score = scores.get(card.filmCard.id);
+            String badge = score == null ? "" : score.badge();
+            card.badge = badge.isEmpty() ? null : badge;
+        }
+    }
 }

@@ -34,6 +34,8 @@ public final class UtubotFilmRatings {
     public static final long STALE_MS = 24 * 3600 * 1000L;
     private static final double MAX_IMDB = 10.0;
     private static final int MAX_PERCENT = 100;
+    /** One read-modify-write of the store at a time: Browse, Search and the details screen refresh from their own threads */
+    private static final Object STORE_LOCK = new Object();
 
     /** Where the scores come from: the backend client in the app, a fake in tests */
     public interface Source {
@@ -116,10 +118,22 @@ public final class UtubotFilmRatings {
     }
 
     public static void save(Context context, Map<String, Score> scores) {
+        write(context, scores, Long.MIN_VALUE);
+    }
+
+    /**
+     * Writes the store, dropping the titles asked about before {@code keepFromMs} (the store does not grow forever;
+     * a dropped title is asked again when a screen shows it).
+     */
+    private static void write(Context context, Map<String, Score> scores, long keepFromMs) {
         JSONArray stored = new JSONArray();
 
         for (Map.Entry<String, Score> entry : scores.entrySet()) {
             Score score = entry.getValue();
+
+            if (score.at < keepFromMs) {
+                continue;
+            }
 
             try {
                 stored.put(new JSONObject().put("id", entry.getKey()).put("imdb", score.imdb)
@@ -135,39 +149,42 @@ public final class UtubotFilmRatings {
     /**
      * Asks the server for the titles whose score this TV does not have (or has not for a day), keeps what came
      * back and answers what it now knows. Blocking: call it off the main thread. A server that cannot be reached
-     * or holds no key leaves what was known as it is.
+     * or holds no key leaves what was known as it is. Two screens refreshing at once take the store one after
+     * the other, so neither drops the other's scores.
      */
     public static Map<String, Score> refresh(Context context, Source source, Collection<String> ids) throws IOException {
-        Map<String, Score> kept = load(context);
-        long now = System.currentTimeMillis();
-        List<String> missing = new ArrayList<>();
+        synchronized (STORE_LOCK) {
+            Map<String, Score> kept = load(context);
+            long now = System.currentTimeMillis();
+            List<String> missing = new ArrayList<>();
 
-        for (String id : new LinkedHashSet<>(ids)) {
-            if (id == null || id.isEmpty()) {
-                continue;
+            for (String id : new LinkedHashSet<>(ids)) {
+                if (id == null || id.isEmpty()) {
+                    continue;
+                }
+
+                Score score = kept.get(id);
+
+                if (score == null || now - score.at >= STALE_MS) {
+                    missing.add(id);
+                }
             }
 
-            Score score = kept.get(id);
-
-            if (score == null || now - score.at >= STALE_MS) {
-                missing.add(id);
+            if (missing.isEmpty()) {
+                return kept;
             }
-        }
 
-        if (missing.isEmpty()) {
+            Map<String, Score> fresh = source.ratings(missing);
+
+            if (fresh == null || fresh.isEmpty()) {
+                return kept;
+            }
+
+            kept.putAll(fresh);
+            write(context, kept, now - STALE_MS);
+
             return kept;
         }
-
-        Map<String, Score> fresh = source.ratings(missing);
-
-        if (fresh == null || fresh.isEmpty()) {
-            return kept;
-        }
-
-        kept.putAll(fresh);
-        save(context, kept);
-
-        return kept;
     }
 
     /** Whether two readings of the store show the same scores (the day a title was asked about is not a score) */

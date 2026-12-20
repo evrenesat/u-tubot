@@ -191,6 +191,14 @@ class TestCache:
         assert await found.items([TITLE]) == []
         assert fake.requests == []
 
+    async def test_a_stored_score_is_not_answered_once_the_key_is_gone(self, keyed, monkeypatch):
+        fake = Ratings()
+        found = service(fake)
+        assert await found.items([TITLE])
+        monkeypatch.delenv(KEY_VAR, raising=False)
+        assert await found.items([TITLE]) == [], "enabled: false answers no items, stored or not"
+        assert fake.asked() == [TITLE]
+
 
 class TestRoute:
     async def test_the_ids_of_a_screen_come_back_in_the_order_asked(self, env, keyed):
@@ -211,6 +219,20 @@ class TestRoute:
         body = (await env.client.get("/v1/films/ratings", params={"ids": TITLE})).json()
         assert body == {"enabled": False, "items": []}
         assert fake.requests == []
+
+    async def test_the_key_removed_after_a_score_was_kept_answers_no_items(
+        self, env, keyed, monkeypatch
+    ):
+        fake = Ratings()
+        env.svc.film_ratings = service(fake, env.svc.db)
+        assert (await env.client.get("/v1/films/ratings", params={"ids": TITLE})).json()[
+            "enabled"
+        ] is True
+        monkeypatch.delenv(KEY_VAR, raising=False)
+        body = (await env.client.get("/v1/films/ratings", params={"ids": TITLE})).json()
+        assert body == {"enabled": False, "items": []}, (
+            "what is stored is not answered when the feature is off"
+        )
 
     async def test_an_id_that_is_not_a_title_is_a_bad_request(self, env, keyed):
         env.svc.film_ratings = service(Ratings(), env.svc.db)

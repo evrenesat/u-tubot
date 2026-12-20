@@ -108,6 +108,20 @@ public class UtubotFilmsCatalogRowsTest {
     }
 
     @Test
+    public void aRowDrawnBeforeTheScoresArrivedCarriesThemOnTheNextDraw() throws IOException {
+        Loaded first = UtubotFilmsCatalogRows.loadAll(source(), row -> { }).get(0);
+        assertNull(first.cards.get(0).badge);
+
+        Map<String, UtubotFilmRatings.Score> scores = new LinkedHashMap<>();
+        scores.put("tt0", new UtubotFilmRatings.Score(8.9, 91, 87, 0));
+
+        UtubotFilmsCatalogRows.restamp(first, scores);
+
+        assertEquals("IMDb 8.9 · RT 91%", first.cards.get(0).badge);
+        assertNull("a title whose score is not known keeps its badge empty", first.cards.get(1).badge);
+    }
+
+    @Test
     public void aRowThatFailsIsLeftOutAndTheOthersStay() throws IOException {
         FakeSource source = source();
         source.failing = "0:series:top";

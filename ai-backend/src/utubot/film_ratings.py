@@ -153,10 +153,12 @@ class FilmRatings:
 
         At most ``max_ids`` are fetched by one call; the rest are answered from what is stored. A title
         that cannot be read answers its error and no score, and is not asked again before ``retry_s``.
+        Without the key the feature is off: no items at all, what is stored is not answered (the wire
+        contract and the clients read `enabled: false` as "no scores anywhere").
         """
         wanted = list(dict.fromkeys(ids))[: self.cfg.max_ids]
         if not self.enabled():
-            return [item for item in (self.stored(title_id) for title_id in wanted) if item]
+            return []
 
         pending = [title_id for title_id in wanted if self.due(title_id)]
         if pending:

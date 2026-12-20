@@ -20,6 +20,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -181,6 +182,68 @@ public class UtubotFilmRatingsTest {
         } catch (IOException expected) {
             assertTrue(UtubotFilmRatings.load(mContext).isEmpty());
         }
+    }
+
+    @Test
+    public void aTitleNotShownForADayIsDroppedFromTheStore() throws IOException {
+        FakeSource source = new FakeSource();
+        source.answers.put("tt_new", new Score(8.0, 80, 0, NOW));
+        long yesterday = System.currentTimeMillis() - UtubotFilmRatings.STALE_MS - 60_000;
+        mContext.getSharedPreferences("utubot_films_ratings", Context.MODE_PRIVATE).edit()
+                .putString("scores", "[{\"id\":\"tt_old\",\"imdb\":7.0,\"critics\":70,\"audience\":0,\"at\":"
+                        + yesterday + "}]").commit();
+
+        UtubotFilmRatings.refresh(mContext, source, Collections.singletonList("tt_new"));
+
+        Map<String, Score> store = UtubotFilmRatings.load(mContext);
+        assertTrue(store.containsKey("tt_new"));
+        assertFalse("the entry of a title older than a day is dropped when the store is written",
+                store.containsKey("tt_old"));
+    }
+
+    @Test
+    public void twoScreensRefreshingAtOnceKeepBothScores() throws Exception {
+        AtomicReference<IOException> failure = new AtomicReference<>();
+        UtubotFilmRatings.Source slow = ids -> {
+            try {
+                Thread.sleep(120);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+
+            Map<String, Score> result = new LinkedHashMap<>();
+
+            for (String id : ids) {
+                result.put(id, new Score(8.0, 80, 0, System.currentTimeMillis()));
+            }
+
+            return result;
+        };
+        Thread browse = new Thread(() -> {
+            try {
+                UtubotFilmRatings.refresh(mContext, slow, Collections.singletonList("tt_browse"));
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        Thread details = new Thread(() -> {
+            try {
+                UtubotFilmRatings.refresh(mContext, slow, Collections.singletonList("tt_details"));
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+
+        browse.start();
+        Thread.sleep(20);
+        details.start();
+        browse.join(10_000);
+        details.join(10_000);
+
+        assertNull(failure.get());
+        Map<String, Score> store = UtubotFilmRatings.load(mContext);
+        assertTrue(store.containsKey("tt_browse"));
+        assertTrue("the second screen's scores survive the first screen's write", store.containsKey("tt_details"));
     }
 
     @Test

@@ -301,6 +301,25 @@ def test_the_films_routes_serve_the_library_and_the_scores(mock):
     }
 
 
+def test_a_post_body_is_read_only_by_its_own_route(mock):
+    # A body that is not JSON must not stop a POST from reaching its handler (the films router reads no body first)
+    assert mock.post("/v1/pair", data=b"not json").status_code == 200
+    # The Stremio account routes are not films routes: the films router does not answer them
+    # (an unknown PUT lands on the mock's own catch-all, an unknown POST on its 404)
+    assert (
+        mock.post("/v1/films/stremio/login", json={"email": "a@b.c", "password": "x"}).status_code
+        == 404
+    )
+    assert mock.put("/v1/films/stremio/sync", json={"enabled": True}).json() == {"ok": True}
+    # The progress route still reads a JSON body
+    assert mock.put("/v1/films/progress", json={"items": [{"title_id": "tt0000003"}]}).json() == {
+        "ok": True,
+        "stored": 1,
+        "ignored": 0,
+        "seq": 1,
+    }
+
+
 def test_defaults_still_answer_as_before(mock):
     setup = mock.get("/setup.json").json()
     assert setup["utubot_setup"] == 1

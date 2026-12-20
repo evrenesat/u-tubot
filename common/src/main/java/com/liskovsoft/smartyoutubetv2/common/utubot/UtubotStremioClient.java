@@ -11,9 +11,12 @@ import java.net.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import okhttp3.ConnectionPool;
 import okhttp3.Dns;
@@ -42,6 +45,10 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source, UtubotF
     private static final int TIMEOUT_MS = 20_000;
     private static final int POOL_MAX_IDLE = 5;
     private static final int POOL_KEEP_ALIVE_SEC = 30;
+    /** The ids one ratings call carries: the server refuses a longer list (400 "too many titles", its own max is 120) */
+    private static final int RATINGS_BATCH = 100;
+    /** The ids the ratings server knows: IMDb ids only; anything else would fail the whole call */
+    private static final Pattern IMDB_ID = Pattern.compile("tt\\d+");
 
     private final String mBaseUrl;
     private final String mToken;
@@ -157,9 +164,31 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source, UtubotF
     /**
      * The scores of titles (`GET /v1/films/ratings`): what the server has and what it fetches, keyed by IMDb id.
      * Empty when the server holds no key of its ratings service, so the screens show no score and ask no more.
+     * Only IMDb ids are asked (the server refuses any other with the whole call) and they go in batches the
+     * server accepts, so a screen with more titles than one batch, or with an add-on id among them, still gets
+     * the scores of the ones it can have.
      */
     @Override
     public Map<String, UtubotFilmRatings.Score> ratings(List<String> ids) throws IOException {
+        Set<String> wanted = new LinkedHashSet<>();
+
+        for (String id : ids) {
+            if (id != null && IMDB_ID.matcher(id).matches()) {
+                wanted.add(id);
+            }
+        }
+
+        List<String> only = new ArrayList<>(wanted);
+        Map<String, UtubotFilmRatings.Score> result = new LinkedHashMap<>();
+
+        for (int start = 0; start < only.size(); start += RATINGS_BATCH) {
+            result.putAll(ratingsBatch(only.subList(start, Math.min(start + RATINGS_BATCH, only.size()))));
+        }
+
+        return result;
+    }
+
+    private Map<String, UtubotFilmRatings.Score> ratingsBatch(List<String> ids) throws IOException {
         HttpUrl url = HttpUrl.parse(mBaseUrl + RATINGS_PATH);
 
         if (url == null) {

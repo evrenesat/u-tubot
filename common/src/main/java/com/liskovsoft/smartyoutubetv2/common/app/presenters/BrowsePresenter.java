@@ -2117,10 +2117,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         List<UtubotFilmsCatalogRows.Loaded> kept = new ArrayList<>(mFilmsCatalogRows);
 
         Disposable draw = UtubotRx.fromCallable(() -> {
+            Map<String, UtubotFilmRatings.Score> scores = UtubotFilmRatings.load(appContext);
             List<VideoGroup> groups = new ArrayList<>();
             List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(appContext),
                     new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis(),
-                    UtubotFilmRatings.load(appContext));
+                    scores);
 
             for (UtubotFilmsBrowse.RowData data : rows) {
                 VideoGroup row = VideoGroup.from(new ArrayList<>(data.cards), section, -1);
@@ -2132,6 +2133,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             Set<String> hidden = UtubotFilmStates.hiddenIds(appContext);
 
             for (UtubotFilmsCatalogRows.Loaded loaded : kept) {
+                UtubotFilmsCatalogRows.restamp(loaded, scores);
                 groups.add(filmsCatalogGroup(section, loaded, hidden));
             }
 

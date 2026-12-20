@@ -531,11 +531,22 @@ def ratings_answer(ids):
     return {"enabled": True, "items": items}
 
 
+def film_body(body):
+    """The JSON body of a films route as a dict; a body that is not JSON is an empty one."""
+    if isinstance(body, dict):
+        return body
+    try:
+        return json.loads(body or b"{}")
+    except ValueError:
+        return {}
+
+
 def films_route(handler, method, path, body, q):
     """Answer a films route and return True; False when the path is not one of them. The Films section of the TV reads the
     library, the states and the progress (ai/CONTRACT.md, "Stremio library import") and the scores of a title
-    (`GET /v1/films/ratings`); there is no Stremio account here, so the catalog rows are empty."""
-    if not path.startswith("/v1/films"):
+    (`GET /v1/films/ratings`); there is no Stremio account here, so the catalog rows are empty. The Stremio account
+    routes (`/v1/films/stremio/*`) are not films routes: they belong to the handlers below, not to this one."""
+    if not path.startswith("/v1/films") or path.startswith("/v1/films/stremio"):
         return False
 
     if path == "/v1/films/library" and method == "GET":
@@ -553,7 +564,7 @@ def films_route(handler, method, path, body, q):
         handler.send_json({"ok": True, "changed": True, "stale": False, "seq": 1})
         return True
     if path == "/v1/films/progress" and method == "PUT":
-        handler.send_json({"ok": True, "stored": len(body.get("items") or []), "ignored": 0, "seq": 1})
+        handler.send_json({"ok": True, "stored": len(film_body(body).get("items") or []), "ignored": 0, "seq": 1})
         return True
     if path == "/v1/films/catalogs" and method == "GET":
         handler.send_json({"connected": False, "rows": []})
@@ -700,7 +711,7 @@ class Handler(BaseHTTPRequestHandler):
         hold_request(url.path)
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
-        if films_route(self, "POST", url.path, json.loads(body or b"{}"), parse_qs(url.query)):
+        if films_route(self, "POST", url.path, body, parse_qs(url.query)):
             return
         if url.path == "/v1/pair":
             return self.send_json({"token": "utb_emulator", "user": self.user_name})
