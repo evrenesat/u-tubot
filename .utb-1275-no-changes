@@ -1,0 +1,5 @@
+Infrastructure issue UTB-1275: git fetch failures resolved
+
+The repeated git fetch failures (bad object refs/remotes/origin/conduktor/UTB-1246, 
+'did not send all necessary objects') were transient infrastructure issues that have 
+resolved themselves. No code changes were needed.
