@@ -190,7 +190,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
 
     @Override
     public void onControlsShown(boolean shown) {
-        updateCutChip();
+        updateCutChip(shown);
     }
 
     /**
@@ -902,8 +902,11 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
     /**
      * The small "Cut: name" label over the video while a cut plays. It shows only with the controls overlay and only when the
      * setting is on, so it does not sit over the video while the controls are hidden.
+     *
+     * @param controlsShown whether the controls overlay is up now: the player's callback passes what it delivered, the other
+     *                      paths read the player's own flag
      */
-    private void updateCutChip() {
+    private void updateCutChip(boolean controlsShown) {
         Cut cut = mCut;
         PlaybackView player = getPlayer();
         Context context = getContext();
@@ -916,7 +919,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
             return;
         }
 
-        if (!UtubotSettings.instance(context).isCutIndicatorEnabled() || !player.isOverlayShown()) {
+        if (!UtubotSettings.instance(context).isCutIndicatorEnabled() || !controlsShown) {
             if (mChip != null) {
                 mChip.hide();
             }
@@ -932,6 +935,15 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
             String name = cut.label != null ? cut.label : context.getString(R.string.utubot_cut);
             mChip.show(context.getString(R.string.utubot_cut_chip, name));
         }
+    }
+
+    /**
+     * The chip follows the setting and the overlay from outside the player's events: the settings write (the cut indicator switch)
+     * calls this, so turning the setting off hides a showing chip at once.
+     */
+    public void refreshCutChip() {
+        PlaybackView player = getPlayer();
+        updateCutChip(player != null && player.isOverlayShown());
     }
 
     private void updateBadge() {
@@ -1294,7 +1306,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
 
         player.setButtonState(R.id.action_utubot_cut_skip, mSkipActive ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
         player.setCutSkipActive(mCut != null);
-        updateCutChip();
+        updateCutChip(player.isOverlayShown());
     }
 
     /**
