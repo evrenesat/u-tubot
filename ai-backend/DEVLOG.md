@@ -6,7 +6,8 @@
 - `GET /v1/films/ratings?ids=` (signed in) -> `{"enabled","items":[...]}`; `400` for an id that is not an IMDb id and for more ids than `max_ids`. Without the key: `{"enabled":false,"items":[]}` and no fetch at all.
 - Tests: `tests/test_film_ratings.py` (14: the parse and its ranges, the audience apart from the critics, a title with no score, the cache, a month-old score asked again, an unknown title asked once, a failure kept and retried after the wait, the key only to our host, no key no ask, the route's order and dedupe, both 400s, anonymous 401) and the conftest guard `no_films_ratings_network` (a test without its own transport gets a refusing one, like the episode lists).
 - Docs: `ai/CONTRACT.md` ("Scores of a title: IMDb and Rotten Tomatoes"), `docs/server.md`, `config.example.toml`.
-- Verified: `uv run pytest -q` (the 8 failures of `tests/test_research_language.py` are this sandbox: `lingua` is not installed), `ruff check`, `ruff format --check`.
+- Verified: `uv run pytest -q` 3668 passed (the 19 failures are this sandbox and the base: 18 in `tests/test_research_language.py`, `lingua` is not installed, and 1 in `tests/test_research_tools.py`, which fails at base `f2496eb90` too), `ruff check`, `ruff format --check`.
+- Lint fix after the push: the timeout guard of `items()` catches the builtin `TimeoutError`, not the `asyncio` alias (`ruff` UP041; the two are the same class since 3.11, so `test_a_slow_service_does_not_hold_the_call` still pins the call's bound).
 
 ## 2026-12-19 (research: final-review fixes, UTB-1238)
 

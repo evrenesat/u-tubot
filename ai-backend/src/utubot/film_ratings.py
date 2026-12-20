@@ -172,7 +172,7 @@ class FilmRatings:
                 await asyncio.wait_for(
                     asyncio.gather(*(one(title_id) for title_id in pending)), self.cfg.timeout_s
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
         return [item for item in (self.stored(title_id) for title_id in wanted) if item]
