@@ -197,22 +197,10 @@ public class FilmDetailsActivity extends Activity {
         }
     }
 
-    /**
-     * Back returns to the screen that opened this one (a Films row, the one search, the developer entry) and never closes the app: the
-     * screen runs in a task of its own, so the system's Back would end it (UTB-1257). With no opener recorded it goes to the app's
-     * previous screen instead.
-     */
+    /** Back returns to the screen that opened this one (a Films row, the one search, the developer entry), never closes the app (UTB-1257) */
     @Override
     public void onBackPressed() {
-        Intent back = UtubotFilmBack.backTo(this, getIntent());
-
-        if (back == null) {
-            ViewManager.instance(this).startDefaultView();
-        } else {
-            startActivity(back);
-        }
-
-        finish();
+        UtubotFilmBack.back(this);
     }
 
     private void onMeta(Item item) {

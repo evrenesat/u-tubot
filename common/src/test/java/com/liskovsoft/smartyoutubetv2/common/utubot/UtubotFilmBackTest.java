@@ -1,7 +1,11 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.app.Activity;
+import android.app.Application;
 import android.content.Intent;
+import android.view.ContextThemeWrapper;
+
+import com.liskovsoft.smartyoutubetv2.common.app.views.ViewManager;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -27,14 +31,30 @@ public class UtubotFilmBackTest {
     public static class Screen extends Activity {
     }
 
+    /** The details screen itself: an empty one, the back of it is what is under test */
+    public static class Details extends Activity {
+    }
+
     private static Intent openedFrom(Screen screen) {
         UtubotFilmsBrowse.open(screen, UtubotFilmsBrowse.card("movie", "tt1", "One", "", "Film", 0f));
 
-        return Shadows.shadowOf(screen).getNextStartedActivity();
+        return started();
+    }
+
+    /** One queue of the screens that were started, shared by every test of the run: what an earlier one left is out of the way */
+    private static void drained() {
+        while (started() != null) {
+            // nothing
+        }
+    }
+
+    private static Intent started() {
+        return Shadows.shadowOf(RuntimeEnvironment.getApplication()).getNextStartedActivity();
     }
 
     @Test
     public void theScreenThatOpensTheDetailsIsKeptInItsIntent() {
+        drained();
         Screen screen = Robolectric.buildActivity(Screen.class).setup().get();
         Intent opened = openedFrom(screen);
 
@@ -43,8 +63,19 @@ public class UtubotFilmBackTest {
         assertEquals(Screen.class.getName(), opened.getStringExtra(UtubotFilmBack.EXTRA_PARENT));
     }
 
+    /** The context of a card is a wrapper of its screen: the screen is still the one Back returns to */
+    @Test
+    public void aScreenBehindAWrapperIsTheOpener() {
+        Screen screen = Robolectric.buildActivity(Screen.class).setup().get();
+        Intent opened = UtubotFilmBack.withParent(new Intent().setClassName(screen, UtubotFilmsBrowse.DETAILS_ACTIVITY),
+                new ContextThemeWrapper(screen, 0));
+
+        assertEquals(Screen.class.getName(), opened.getStringExtra(UtubotFilmBack.EXTRA_PARENT));
+    }
+
     @Test
     public void backReturnsToTheScreenThatOpenedTheDetails() {
+        drained();
         Screen screen = Robolectric.buildActivity(Screen.class).setup().get();
         Intent back = UtubotFilmBack.backTo(screen, openedFrom(screen));
 
@@ -52,6 +83,43 @@ public class UtubotFilmBackTest {
         assertEquals(Screen.class.getName(), back.getComponent().getClassName());
         assertTrue((back.getFlags() & Intent.FLAG_ACTIVITY_REORDER_TO_FRONT) != 0);
         assertTrue((back.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) != 0);
+    }
+
+    /** Back on the details screen ends it and shows the screen that opened it */
+    @Test
+    public void backEndsTheDetailsScreenAndShowsItsOpener() {
+        drained();
+        Screen screen = Robolectric.buildActivity(Screen.class).setup().get();
+        Details details = Robolectric.buildActivity(Details.class, openedFrom(screen)).setup().get();
+
+        UtubotFilmBack.back(details);
+
+        assertTrue(details.isFinishing());
+        Intent back = started();
+        assertNotNull("Back must show the screen that opened the details, not close the app", back);
+        assertEquals(Screen.class.getName(), back.getComponent().getClassName());
+    }
+
+    /** Nobody recorded an opener (a launcher, a debug harness, an intent from an older build): the app's own screen is shown */
+    @Test
+    public void backWithoutAnOpenerEndsTheDetailsScreenAndShowsTheAppsOwn() {
+        drained();
+        Application app = RuntimeEnvironment.getApplication();
+        ViewManager.instance(app).setRoot(Screen.class);
+        Details details = Robolectric.buildActivity(Details.class, new Intent()).setup().get();
+
+        ViewManager manager = ViewManager.instance(app);
+        System.out.println("DIAG3 stack=" + ((java.util.Stack<?>) org.robolectric.util.ReflectionHelpers.getField(manager, "mActivityStack")).size()
+                + " top=" + org.robolectric.util.ReflectionHelpers.getField(manager, "mDefaultTop")
+                + " root=" + manager.getRootActivity()
+                + " engineBlocked=" + com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter.instance(app).isEngineBlocked()
+                + " vmContextIsApp=" + (org.robolectric.util.ReflectionHelpers.getField(manager, "mContext") == app));
+        UtubotFilmBack.back(details);
+
+        assertTrue(details.isFinishing());
+        Intent shown = started();
+        assertNotNull("Back must show a screen of the app, not close it", shown);
+        assertEquals(Screen.class.getName(), shown.getComponent().getClassName());
     }
 
     @Test
@@ -71,9 +139,9 @@ public class UtubotFilmBackTest {
         assertEquals(Screen.class.getName(), back.getComponent().getClassName());
     }
 
-    /** Nobody recorded an opener (a launcher, a debug harness, an intent from an older build): the caller goes to the app's own screen */
+    /** Nobody recorded an opener (a launcher, a debug harness, an intent from an older build): there is no screen to bring to the front */
     @Test
-    public void backWithoutAnOpenerIsLeftToTheAppsOwnScreen() {
+    public void noOpenerMeansNoScreenToReturnTo() {
         Screen screen = Robolectric.buildActivity(Screen.class).setup().get();
 
         assertNull(UtubotFilmBack.backTo(screen, null));
