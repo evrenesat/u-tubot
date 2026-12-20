@@ -4,6 +4,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClockPolicy;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCaptions;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMeta;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerClockPolicy;
 import android.media.session.PlaybackState;
 import android.os.Build.VERSION;
 import android.content.Context;
@@ -149,6 +150,7 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     private Boolean mIsControlsShownPreviously;
     private Video mPendingFocus;
     private String mSelectedVideoId;
+    private android.widget.TextView mPlayerClock;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -1512,6 +1514,8 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
             mPlaybackPresenter.onControlsShown(true);
         }
 
+        updatePlayerClock(true);
+
         mIsControlsShownPreviously = true;
     }
 
@@ -1531,6 +1535,8 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
         if (mPlaybackPresenter != null) {
             mPlaybackPresenter.onControlsShown(false);
         }
+
+        updatePlayerClock(false);
 
         mIsControlsShownPreviously = false;
     }
@@ -1951,5 +1957,24 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
 
     private PlayerTweaksData getPlayerTweaksData() {
         return PlayerTweaksData.instance(getContext());
+    }
+
+    private void updatePlayerClock(boolean controlsVisible) {
+        if (getView() == null) {
+            return;
+        }
+
+        if (mPlayerClock == null) {
+            mPlayerClock = getView().findViewById(R.id.player_clock);
+        }
+
+        if (mPlayerClock != null) {
+            boolean shouldShow = UtubotPlayerClockPolicy.shouldShowClock(controlsVisible);
+            mPlayerClock.setVisibility(shouldShow ? View.VISIBLE : View.GONE);
+            
+            if (shouldShow) {
+                mPlayerClock.setText(UtubotPlayerClockPolicy.getCurrentTime());
+            }
+        }
     }
 }

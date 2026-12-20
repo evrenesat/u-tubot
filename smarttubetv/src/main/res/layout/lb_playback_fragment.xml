@@ -92,6 +92,22 @@
             style="?attr/playbackControlsTimeStyle"/>
     </LinearLayout>
 
+    <!-- Small player clock (visible only when controls are shown) -->
+    <TextView
+        android:id="@+id/player_clock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|left"
+        android:layout_margin="16sp"
+        android:textSize="14sp"
+        android:visibility="gone"
+        android:textColor="@color/white"
+        android:shadowColor="@color/black"
+        android:shadowDx="1.5"
+        android:shadowDy="1.3"
+        android:shadowRadius="1.6"
+        android:textStyle="normal"/>
+
     <!-- Add debug view -->
     <FrameLayout android:id="@+id/debug_view_group"
                  android:layout_width="wrap_content"
