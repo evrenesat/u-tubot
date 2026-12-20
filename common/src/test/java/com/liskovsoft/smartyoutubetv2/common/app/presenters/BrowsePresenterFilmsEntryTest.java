@@ -121,8 +121,8 @@ public class BrowsePresenterFilmsEntryTest {
         assertEquals("tt1", started.getStringExtra(UtubotFilmsBrowse.EXTRA_ID));
         assertEquals("movie", started.getStringExtra(UtubotFilmsBrowse.EXTRA_TYPE));
         assertEquals("One", started.getStringExtra(UtubotFilmsBrowse.EXTRA_NAME));
-        assertEquals("the details screen joins this screen's task, so its Back comes back here (UTB-1258)",
-                0, started.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK);
+        assertEquals("Back from the details screen goes back to this screen, as it was (UTB-1258)",
+                mView.getClass().getName(), started.getStringExtra(UtubotFilmsBrowse.EXTRA_PARENT));
     }
 
     private void settle() {

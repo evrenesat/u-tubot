@@ -187,8 +187,8 @@ def back_to(activity, presses=5):
 
 
 def back_once(activity, what):
-    """One Back press and nothing else must land on `activity`: the film details screen opens in the task of the screen that opened
-    it, so Back is the system's own and comes back there with its rows (UTB-1258). A task of its own ended the app on the TV."""
+    """One Back press and nothing else must land on `activity`: the details screen carries the screen that opened it and goes back
+    there itself, as it was (UTB-1258). A Back left to the system ended the app on the owner's TV."""
     key("BACK", pause=0)
 
     try:
