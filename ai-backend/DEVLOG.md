@@ -1,3 +1,9 @@
+## 2026-12-19 (UTB-1246: a user who never chose has no subtitle language of their own)
+
+- Cause (owner, 19 Dec): the TV opens a film with subtitles on in the language of the remembered choice, and `DEFAULT_CHOICE` pinned a new user to `"en"`, so the viewer's subtitle language of the TV's settings never applied until they picked a track by hand.
+- Now: `DEFAULT_CHOICE` is `{"on": true, "lang": "", "last": null}`. An empty `lang` is "no language of its own": the TV turns subtitles on in its own subtitle language (English when that is empty). `_choice` already keeps an empty `lang`, so no validation change; an older TV resolves `""` to English as before, and a document the TV PUTs keeps the empty language instead of being filled in.
+- Tests: `tests/test_film_subtitle_prefs.py` (7): the new user reads the empty language, an empty `lang` survives a PUT and a GET, an unreadable stored document still reads as the default. `ruff check`/`ruff format --check` clean.
+
 ## 2026-12-19 (research: final-review fixes, UTB-1238)
 
 - Fable's final review of PR 723 found the plot machinery firing outside films. Fixed: canonical plot queries, the evidence round and the subject-first order run only for a film or an episode on screen (`is_film_screen`), never for a YouTube video; the planner always keeps at least one query slot; a question that is not about the screen drops the resolver's subject.
