@@ -26,11 +26,10 @@ public final class UtubotFilmsBrowse {
     public static final String EXTRA_ID = "id";
     public static final String EXTRA_NAME = "name";
     public static final String EXTRA_POSTER = "poster";
-    /** The types of the notes of the one search: a row still loading, a row that failed, the end of a row cut short in All, a source that answered with nothing */
+    /** The types of the notes of the one search: a row still loading, a row that failed, the end of a row cut short in All */
     public static final String TYPE_SEARCH_LOADING = "search_loading";
     public static final String TYPE_SEARCH_ERROR = "search_error";
     public static final String TYPE_SEARCH_MORE = "search_more";
-    public static final String TYPE_SEARCH_NOTHING = "search_nothing";
     public static final String ROW_CONTINUE = "Continue watching";
     public static final String ROW_MOVIES = "Library: Movies";
     public static final String ROW_SERIES = "Library: Series";
@@ -221,8 +220,7 @@ public final class UtubotFilmsBrowse {
     /** Whether a card is a note of the one search (see {@link #searchNoteCard}) and not a title */
     public static boolean isSearchNote(Video card) {
         return card != null && card.filmCard != null && (TYPE_SEARCH_LOADING.equals(card.filmCard.type)
-                || TYPE_SEARCH_ERROR.equals(card.filmCard.type) || TYPE_SEARCH_MORE.equals(card.filmCard.type)
-                || TYPE_SEARCH_NOTHING.equals(card.filmCard.type));
+                || TYPE_SEARCH_ERROR.equals(card.filmCard.type) || TYPE_SEARCH_MORE.equals(card.filmCard.type));
     }
 
     /** A click on a card: the details screen, or the films search for the search tile */

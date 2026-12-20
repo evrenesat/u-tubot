@@ -2,7 +2,6 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotGlobalSearch.Board;
@@ -121,34 +120,5 @@ public class UtubotGlobalSearchTest {
         assertEquals("HTTP 503", UtubotGlobalSearch.reasonOf("YouTube search returned HTTP 503"));
         assertEquals("No answer", UtubotGlobalSearch.reasonOf("The backend could not be reached (SocketTimeoutException)"));
         assertEquals("No answer", UtubotGlobalSearch.reasonOf(null));
-    }
-
-    @Test
-    public void theRowThatCarriesTheNoteOfASourceThatAnsweredWithNothing() {
-        Board board = new Board(UtubotSearchRoute.Target.YOUTUBE, Chip.ALL, BOTH);
-
-        // The first YouTube row of the order, the film rows are not it
-        assertEquals(Kind.VIDEOS, board.noteRow(Source.YOUTUBE));
-        assertEquals(Kind.FILMS, board.noteRow(Source.STREMIO));
-
-        // A chip keeps one kind: the note goes to the row that is on screen
-        board.setChip(Chip.SHORTS);
-        assertEquals(Kind.SHORT_VIDEOS, board.noteRow(Source.YOUTUBE));
-        assertNull("the chip keeps no film row", board.noteRow(Source.STREMIO));
-
-        // A row that went (its source is off) carries no note
-        board.setChip(Chip.ALL);
-        board.set(Kind.VIDEOS, State.EMPTY);
-        assertEquals(Kind.SHORT_VIDEOS, board.noteRow(Source.YOUTUBE));
-    }
-
-    @Test
-    public void aRowThatAnsweredWithNothingStaysOnScreen() {
-        Board board = new Board(UtubotSearchRoute.Target.YOUTUBE, Chip.ALL, BOTH);
-
-        board.set(Kind.VIDEOS, State.NOTHING);
-
-        assertTrue(board.isShown(Kind.VIDEOS));
-        assertTrue(board.shown().contains(Kind.VIDEOS));
     }
 }

@@ -90,11 +90,7 @@ public final class UtubotGlobalSearch {
         }
     }
 
-    /**
-     * {@code EMPTY}: the row has no place (its source is off, or it answered with nothing and no note carries it).
-     * {@code NOTHING}: the source answered and held no card, so one row says so instead of the screen going blank (UTB-1250).
-     */
-    public enum State { LOADING, READY, EMPTY, NOTHING, ERROR }
+    public enum State { LOADING, READY, EMPTY, ERROR }
 
     private UtubotGlobalSearch() {
     }
@@ -196,20 +192,6 @@ public final class UtubotGlobalSearch {
         /** Whether the row is on screen: the chip keeps its kind and its source has not said "nothing" */
         public boolean isShown(Kind kind) {
             return mChip.includes(kind) && mStates.get(kind) != State.EMPTY;
-        }
-
-        /**
-         * The one row that carries the note of a source that answered with nothing: its first row on screen, or null when the chip keeps
-         * none of them. Asked while the rows of the source are still {@link State#LOADING} (see {@code SearchPresenter}).
-         */
-        public Kind noteRow(Source source) {
-            for (Kind kind : order()) {
-                if (kind.source == source && isShown(kind)) {
-                    return kind;
-                }
-            }
-
-            return null;
         }
 
         /** The rows on screen, top to bottom */

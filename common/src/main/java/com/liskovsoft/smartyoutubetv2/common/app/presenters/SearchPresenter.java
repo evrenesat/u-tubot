@@ -73,9 +73,6 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
     private final Map<UtubotGlobalSearch.Kind, String> mErrors = new EnumMap<>(UtubotGlobalSearch.Kind.class);
     /** The pages after the ones shown, as the sources gave them, for the chip that pages */
     private final List<Object> mYouTubeNext = new ArrayList<>();
-    /** What the YouTube source answered with this query: its pages, and the cards of those pages (0: see {@link #noteNothing}) */
-    private int mYouTubePages;
-    private int mYouTubeCards;
     private final Set<UtubotGlobalSearch.Source> mRunning = EnumSet.noneOf(UtubotGlobalSearch.Source.class);
     private UtubotYouTubeSearch.Source mYouTubeSource;
     private Scheduler mFilmsIo = Schedulers.io();
@@ -138,8 +135,6 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         mVoicePending = false;
         mChip = UtubotGlobalSearch.Chip.ALL;
         mBoard = null;
-        mYouTubePages = 0;
-        mYouTubeCards = 0;
     }
 
     @Override
@@ -247,8 +242,6 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         mRows.clear();
         mErrors.clear();
         mYouTubeNext.clear();
-        mYouTubePages = 0;
-        mYouTubeCards = 0;
         mBoard = new UtubotGlobalSearch.Board(mFilmsMode ? UtubotSearchRoute.Target.FILMS : UtubotSearchRoute.Target.YOUTUBE, mChip,
                 activeSources());
 
@@ -360,12 +353,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
                             }
 
                             // What no page held is not there
-                            if (mYouTubeCards == 0) {
-                                noteNothing();
-                            } else {
-                                settleLoading(UtubotGlobalSearch.Source.YOUTUBE, UtubotGlobalSearch.State.EMPTY, null);
-                            }
-
+                            settleLoading(UtubotGlobalSearch.Source.YOUTUBE, UtubotGlobalSearch.State.EMPTY, null);
                             sourceDone(UtubotGlobalSearch.Source.YOUTUBE);
                         }
                 );
@@ -380,8 +368,6 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         Map<UtubotGlobalSearch.Kind, List<Video>> sorted = new EnumMap<>(UtubotGlobalSearch.Kind.class);
         List<Video> videos = page.group.getVideos();
 
-        mYouTubePages++;
-
         for (Video video : videos != null ? videos : Collections.<Video>emptyList()) {
             boolean isPlaylist = video.videoId == null && video.playlistId != null;
             UtubotGlobalSearch.Kind kind = UtubotGlobalSearch.classify(video.isChannel(), isPlaylist, video.isShorts, video.getDurationMs());
@@ -391,10 +377,6 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
             }
 
             sorted.get(kind).add(video);
-        }
-
-        for (List<Video> row : sorted.values()) {
-            mYouTubeCards += row.size();
         }
 
         if (page.next != null) {
@@ -469,40 +451,6 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         sourceDone(source);
     }
 
-    /**
-     * The YouTube side answered and held no card (UTB-1250): one row says so, instead of every row going and the screen left blank. An
-     * account whose search is refused - a supervised or restricted one - answers this way, and the app cannot tell that from a query with
-     * no matches, so the row says what happened and one line of the player log records whether an account was signed in.
-     */
-    private void noteNothing() {
-        UtubotGlobalSearch.Kind note = mBoard.noteRow(UtubotGlobalSearch.Source.YOUTUBE);
-
-        if (UtubotPlayerLog.isEnabled()) {
-            UtubotPlayerLog.event("search.empty", "pages=" + mYouTubePages + " cards=0 account="
-                    + (MediaServiceManager.instance().getSelectedAccount() != null ? "signed in" : "signed out"));
-        }
-
-        if (note == null) {
-            settleLoading(UtubotGlobalSearch.Source.YOUTUBE, UtubotGlobalSearch.State.EMPTY, null);
-
-            return;
-        }
-
-        mBoard.set(note, UtubotGlobalSearch.State.NOTHING);
-
-        for (UtubotGlobalSearch.Kind kind : mBoard.order()) {
-            if (kind.source == UtubotGlobalSearch.Source.YOUTUBE && kind != note) {
-                mBoard.set(kind, UtubotGlobalSearch.State.EMPTY);
-            }
-        }
-
-        for (UtubotGlobalSearch.Kind kind : mBoard.order()) {
-            if (kind.source == UtubotGlobalSearch.Source.YOUTUBE) {
-                render(kind);
-            }
-        }
-    }
-
     private void renderSource(UtubotGlobalSearch.Source source) {
         for (UtubotGlobalSearch.Kind kind : mBoard.order()) {
             if (kind.source == source) {
@@ -528,10 +476,6 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
                 case ERROR:
                     cards.add(UtubotFilmsBrowse.searchNoteCard(UtubotFilmsBrowse.TYPE_SEARCH_ERROR, kind.source.name(),
                             context.getString(R.string.utubot_search_failed), UtubotGlobalSearch.reasonOf(mErrors.get(kind))));
-                    break;
-                case NOTHING:
-                    cards.add(UtubotFilmsBrowse.searchNoteCard(UtubotFilmsBrowse.TYPE_SEARCH_NOTHING, kind.source.name(),
-                            context.getString(R.string.utubot_search_no_results), context.getString(R.string.utubot_search_no_results_account)));
                     break;
                 case READY:
                     List<Video> row = mRows.get(kind) != null ? mRows.get(kind) : Collections.<Video>emptyList();
@@ -621,8 +565,6 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
             startFilms(mLastText);
         } else {
             mYouTubeNext.clear();
-            mYouTubePages = 0;
-            mYouTubeCards = 0;
             startYouTube(mLastText);
         }
     }
