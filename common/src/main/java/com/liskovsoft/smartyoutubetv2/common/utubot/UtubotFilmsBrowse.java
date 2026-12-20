@@ -1,5 +1,6 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 
@@ -131,7 +132,11 @@ public final class UtubotFilmsBrowse {
         return video;
     }
 
-    /** Opens the film details screen of a poster card */
+    /**
+     * Opens the film details screen of a poster card. It opens in the task of the screen that opened it (UTB-1258), so Back is the
+     * system's own and lands on that screen with its row and position; a task of its own left Back to the system, which ended the
+     * app on the TV. Only a context outside an activity has no task to join, and then it needs one of its own.
+     */
     public static void open(Context context, Video card) {
         UtubotFilmCard film = card.filmCard;
 
@@ -140,12 +145,17 @@ public final class UtubotFilmsBrowse {
         }
 
         try {
-            context.startActivity(new Intent().setClassName(context, DETAILS_ACTIVITY)
+            Intent intent = new Intent().setClassName(context, DETAILS_ACTIVITY)
                     .putExtra(EXTRA_TYPE, film.type)
                     .putExtra(EXTRA_ID, film.id)
                     .putExtra(EXTRA_NAME, film.name)
-                    .putExtra(EXTRA_POSTER, film.poster)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    .putExtra(EXTRA_POSTER, film.poster);
+
+            if (!(context instanceof Activity)) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            }
+
+            context.startActivity(intent);
         } catch (RuntimeException e) {
             UtubotFilmLog.failed("film details start", null, e);
             throw e;
