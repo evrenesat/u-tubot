@@ -97,6 +97,27 @@ public class CardImageStateTest {
     }
 
     @Test
+    public void aFallbackImageOfTheSameCardIsStillItsPoster() {
+        CardImageState state = new CardImageState();
+        Video one = film("tt1", "One", "http://p/one.jpg");
+        String key = CardImageState.keyOf(one);
+
+        state.bind(VIEW, key);
+        state.markShown(VIEW, key, "http://p/one.jpg", "http://p/fallback-one.jpg");
+
+        assertTrue(state.isShown(VIEW, key, "http://p/fallback-one.jpg"));
+        assertFalse("another film's fallback is not this card's poster", state.isShown(VIEW, key, "http://p/fallback-two.jpg"));
+    }
+
+    @Test
+    public void aMovieAndASeriesWithTheSameIdAreDifferentCards() {
+        Video movie = UtubotFilmsBrowse.card("movie", "tt1", "One", "http://p/one.jpg", "Film", 0f);
+        Video series = UtubotFilmsBrowse.card("series", "tt1", "One", "http://p/one.jpg", "Series", 0f);
+
+        assertNotEquals(CardImageState.keyOf(movie), CardImageState.keyOf(series));
+    }
+
+    @Test
     public void aVideoCardIsKeyedByItsVideoId() {
         Video video = new Video();
         video.videoId = "dQw4w9WgXcQ";
