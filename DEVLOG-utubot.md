@@ -13,7 +13,7 @@
   - a track of the file: 713 / 303 and 807 / 304, rebuffer before, none after
   - the first internet subtitle once more: 879 / 327, rebuffer before, none after
   - off: 855 / 302
-  - `onBuffering` per run: 8 before, 3 after (the open, and the two switches that bring a file the source did not carry)
+  - `onBuffering` per run: 8 before, 3 after (the open, and the two switches that bring a file the source did not carry). Every step of the run before opened the source again, the last one included; after, only those three. Each step logs the track it selected (`onTrackSelected`), so the two file-track steps were switches to another track and not no-ops.
 - Tests: `FilmSubtitleSwitchTest` (18): what the open source carries and how the list keeps it (a new delay takes the place of its track, the oldest goes past four, the pick just made is never dropped), the film's first source with its pick (on the TV, shifted, not downloaded, a track of the file, off, nothing stored, not a film, another video drops it), the pick kept while there is no player. `FilmSubtitleReattachTest` (5) and `ExoPlayerControllerCaptionsTest` (4) still pass; the whole `:common:testStutubotDebugUnitTest` is green (2833 tests). The Rx chain of `UtubotFilmSubtitlesController` and the player itself are the emulator run above.
 - Harness and fixtures for the next report: `FilmSubtitleHarnessActivity` (debug builds) and `scripts/make_film_subtitle_fixtures.sh`, in docs/development.md "Checking a film's subtitle switches".
 - Parity: n/a, the extension plays no films (`ai/CONTRACT.md` "Clients"); the wire contract and the picker's rows are unchanged.
