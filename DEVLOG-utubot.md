@@ -1,3 +1,24 @@
+## 2026-12-20 (UTB-1247: a film's subtitle switch no longer opens the source again)
+
+- Owner (19 Dec): "when I switch subtitles, player hiccups too long. Other players immediately apply subtitle."
+- Cause: every pick of a film's subtitle went through `ExoPlayerController.setFilmSubtitle`, which merged the pick into the film's source and called `prepare` again. Opening a source drops its buffer, so the player rebuffered where it stood (the same cause as UTB-1017's late subtitle checks). The UTB-1017 guard only skipped the re-prepare when the *same* file and track were already attached: a switch to another internet subtitle, to a track of the file, or to off still opened the source once more.
+- Now: the open source carries the subtitles from the internet the film has (`ExoPlayerController.mFilmAttached`, the four most recent, a new delay taking the place of its track). A subtitle it carries is only selected — a track selection, no prepare. A file the source does not carry is still fetched in the background by `UtubotFilmSubtitlesController` and merged in once, at the playing position. Switching to a track of the file or to off selects the track and leaves the source alone, so an internet subtitle is one selection away again.
+- A film opens with its own pick when that is an internet subtitle whose file is on the TV already (`rememberedFilmSubtitle` in `setVideo`, through `UtubotFilmSubtitles.storedExternal`), so the first source carries it and `UtubotFilmSubtitlesController.onVideoLoaded` does not open the source a second time a moment later.
+- The text merge is not a merged live source: `openMediaSource(..., textMerge)` keeps the track selector's merged-source rule (which drops every track without a codec and a bitrate) away from it, so the subtitle tracks stay in the picker and can be selected.
+- No screen changed: the picker's rows, the player's subtitle view and its messages are as they were; the fix is in what the player does with a pick.
+- Measured (x86 TV emulator 1920x1080, a local MKV with two subtitle tracks of its own and two WebVTT files, `FilmSubtitleHarnessActivity`, no backend, the guest's DNS pointed at an unreachable address so nothing was contacted): milliseconds from the switch until the position moved 300 ms on, the harness's own floor being 300 ms. Before = the build of `f2496eb90`, after = this change; the same file, the same run script.
+  - an internet subtitle whose file is not on the TV yet: 606 / 588, one rebuffer both (the fetch and the one merge are still needed)
+  - a second internet subtitle, file not on the TV yet: 615 / 599, one rebuffer both
+  - the first internet subtitle again: 665 / 327, rebuffer before, none after
+  - a track of the file: 713 / 303 and 807 / 304, rebuffer before, none after
+  - the first internet subtitle once more: 879 / 327, rebuffer before, none after
+  - off: 855 / 302
+  - `onBuffering` per run: 8 before, 3 after (the open, and the two switches that bring a file the source did not carry)
+- Tests: `FilmSubtitleSwitchTest` (18): what the open source carries and how the list keeps it (a new delay takes the place of its track, the oldest goes past four, the pick just made is never dropped), the film's first source with its pick (on the TV, shifted, not downloaded, a track of the file, off, nothing stored, not a film, another video drops it), the pick kept while there is no player. `FilmSubtitleReattachTest` (5) and `ExoPlayerControllerCaptionsTest` (4) still pass; the whole `:common:testStutubotDebugUnitTest` is green (2833 tests). The Rx chain of `UtubotFilmSubtitlesController` and the player itself are the emulator run above.
+- Harness and fixtures for the next report: `FilmSubtitleHarnessActivity` (debug builds) and `scripts/make_film_subtitle_fixtures.sh`, in docs/development.md "Checking a film's subtitle switches".
+- Parity: n/a, the extension plays no films (`ai/CONTRACT.md` "Clients"); the wire contract and the picker's rows are unchanged.
+- Assumption: a subtitle the source does not carry yet is merged in with one open of the source (the fetch itself stays in the background), which is what the ticket asks for; carrying every subtitle of a title up front would download files the viewer may never pick.
+
 ## 2026-12-06 (UTB-1026: one language end to end, answer language, speech voice per language)
 
 - Cause: the answer's language was only asked for in the writer's prompt ("in the language of the question"). An English question on a Turkish video with an English screen got a half-Turkish answer, and the spoken answer used the one English voice, so Turkish was read as gibberish.
