@@ -1,6 +1,8 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 
 import androidx.annotation.Nullable;
@@ -8,6 +10,7 @@ import androidx.annotation.Nullable;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Row;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient.ImportedItem;
 
@@ -26,6 +29,8 @@ public final class UtubotFilmsBrowse {
     public static final String EXTRA_ID = "id";
     public static final String EXTRA_NAME = "name";
     public static final String EXTRA_POSTER = "poster";
+    /** The screen that opened a film screen (its class name): Back goes back to it, as it was (UTB-1258) */
+    public static final String EXTRA_PARENT = "parent";
     /** The types of the notes of the one search: a row still loading, a row that failed, the end of a row cut short in All, a source that answered with nothing */
     public static final String TYPE_SEARCH_LOADING = "search_loading";
     public static final String TYPE_SEARCH_ERROR = "search_error";
@@ -132,7 +137,7 @@ public final class UtubotFilmsBrowse {
         return video;
     }
 
-    /** Opens the film details screen of a poster card */
+    /** Opens the film details screen of a poster card (see {@link #start}) */
     public static void open(Context context, Video card) {
         UtubotFilmCard film = card.filmCard;
 
@@ -140,17 +145,65 @@ public final class UtubotFilmsBrowse {
             return;
         }
 
+        start(context, new Intent().setClassName(context, DETAILS_ACTIVITY)
+                .putExtra(EXTRA_TYPE, film.type)
+                .putExtra(EXTRA_ID, film.id)
+                .putExtra(EXTRA_NAME, film.name)
+                .putExtra(EXTRA_POSTER, film.poster));
+    }
+
+    /**
+     * Starts a film screen: in a task of its own, as every screen of the app is, and carrying the screen that opened it, so its Back
+     * goes back there and not to the system (UTB-1258: a Back left to the system ended the app on the owner's TV). A context with no
+     * activity in it (a service, the application) carries no screen and its Back is the system's own.
+     */
+    public static void start(Context context, Intent intent) {
+        Activity activity = activityOf(context);
+
+        if (activity != null && Utils.checkActivity(activity)) {
+            intent.putExtra(EXTRA_PARENT, activity.getClass().getName());
+        }
+
         try {
-            context.startActivity(new Intent().setClassName(context, DETAILS_ACTIVITY)
-                    .putExtra(EXTRA_TYPE, film.type)
-                    .putExtra(EXTRA_ID, film.id)
-                    .putExtra(EXTRA_NAME, film.name)
-                    .putExtra(EXTRA_POSTER, film.poster)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (RuntimeException e) {
             UtubotFilmLog.failed("film details start", null, e);
             throw e;
         }
+    }
+
+    /**
+     * Back from a film screen: the screen that opened it, brought to the front as it is (its row and position kept, nothing recreated)
+     * and this one finished, the way the player has gone back to the details screen since #310. {@code false} when there is no screen
+     * to go back to or it could not be started, and then Back is the system's own.
+     */
+    public static boolean goBack(Activity activity, @Nullable String parent) {
+        if (parent == null || parent.isEmpty()) {
+            return false;
+        }
+
+        try {
+            activity.startActivity(new Intent().setClassName(activity.getPackageName(), parent)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+            activity.finish();
+
+            return true;
+        } catch (RuntimeException e) {
+            UtubotFilmLog.failed("film details back", null, e);
+            return false;
+        }
+    }
+
+    /** The activity a context belongs to, through its wrappers, or null when there is none */
+    @Nullable
+    private static Activity activityOf(Context context) {
+        Context current = context;
+
+        while (current instanceof ContextWrapper && !(current instanceof Activity)) {
+            current = ((ContextWrapper) current).getBaseContext();
+        }
+
+        return current instanceof Activity ? (Activity) current : null;
     }
 
     /** The one tile that opens the search of the films screen */
