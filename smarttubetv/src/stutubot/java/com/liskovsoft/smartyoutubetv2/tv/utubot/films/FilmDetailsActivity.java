@@ -25,6 +25,7 @@ import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmDevice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.EpisodeTitle;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClient;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog.Episode;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog.Item;
@@ -246,6 +247,17 @@ public class FilmDetailsActivity extends Activity {
 
         if (mItem != null) {
             refreshMarks();
+        }
+    }
+
+    /**
+     * Back goes to the screen that opened this one, as it was (UTB-1258): left to the system it ended the app on the owner's TV, the
+     * way the player's did before #310. With no screen to go back to it is the system's own.
+     */
+    @Override
+    public void onBackPressed() {
+        if (!UtubotFilmsBrowse.goBack(this, getIntent().getStringExtra(UtubotFilmsBrowse.EXTRA_PARENT))) {
+            super.onBackPressed();
         }
     }
 
