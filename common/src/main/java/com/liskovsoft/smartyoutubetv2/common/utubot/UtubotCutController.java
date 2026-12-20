@@ -70,8 +70,8 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
     @Nullable
     private Cut mCut;
     /**
-     * The last cut that was applied to this video and then turned off, so the one-press button can turn it back on. Cleared when a
-     * different video starts, when a new cut is applied, and when {@link #turnOff()} runs.
+     * The last cut that was applied to this video and then turned off, so the one-press button can turn it back on. {@link #turnOff()}
+     * remembers it; a different video ({@link #onNewVideo}) or a new apply ({@link #apply}) clears it.
      */
     @Nullable
     private Cut mLastCut;
@@ -509,9 +509,11 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
 
     /**
      * The one-press button in the control bar: with a cut applied it turns the cut off (keeping the playback position); with no cut
-     * applied but a last cut remembered it turns that cut back on. Returns false when neither condition holds.
+     * applied but a last cut remembered it turns that cut back on. The remembered cut waits for the length like any pending cut and
+     * stays remembered until it applies or the video changes; a length that no longer matches drops it and hides the button. Returns
+     * false when the button cannot act.
      *
-     * @return true when the button acted (cut turned off or turned back on)
+     * @return true when the button acted (cut turned off, turned back on, or waiting for the length)
      */
     public boolean toggleCut() {
         if (mCut != null) {
@@ -523,21 +525,26 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
             long durationMs = getPlayer().getDurationMs();
 
             if (durationMs <= 0) {
+                // Length not known yet: the remembered cut waits for it, the button stays visible until the cut applies (apply
+                // clears mLastCut) or the video changes (onNewVideo clears it)
                 mPendingCut = mLastCut;
-                mLastCut = null;
                 startPolling();
-                updateCutOnButton();
                 return true;
             }
 
             if (UtubotCutSkipper.matchesDuration(mLastCut, durationMs, UtubotCutSkipper.toleranceFor(getVideo()))) {
                 Cut cut = mLastCut;
-                mLastCut = null;
                 noteLocalPick(cut);
                 rememberCutChoice(cut);
-                apply(cut);
+                apply(cut); // clears mLastCut once the cut is on; a player gone by then keeps it for a retry
                 return true;
             }
+
+            // The video plays another length now: the remembered cut can never come back, so the button goes away instead of a
+            // press that does nothing
+            mLastCut = null;
+            updateCutOnButton();
+            MessageHelpers.showLongMessage(getContext(), getContext().getString(R.string.utubot_cut_other_length));
         }
 
         return false;
@@ -720,6 +727,11 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
     }
 
     private void turnOff() {
+        if (mCut == null) {
+            // Nothing applied: no off to write and no cut to remember; a stray call must not wipe mLastCut either
+            return;
+        }
+
         stopSkipping();
         FilmCache.onCut(mVideo != null ? mVideo.videoId : null, null);
         UtubotCutSeekBar.setCut(mVideo != null ? mVideo.videoId : null, null);

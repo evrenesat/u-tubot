@@ -1384,6 +1384,61 @@ public class UtubotCutControllerTest {
         assertFalse(mController.toggleCut());   // nothing to toggle
     }
 
+    /**
+     * The remembered cut no longer matches the length the playback reports: the press turns nothing back on, the button goes away
+     * instead of staying a dead press, and the length message says why
+     */
+    @Test
+    public void cutOnButton_ReEnableWithAnotherLengthTurnsItOffAndHidesTheButton() {
+        mController.open(video(VIDEO), 240_000);
+        Cut cut = cut(VIDEO);
+        cut.label = "No filler";
+        cut.durationMs = 240_000;
+        cut.keptMs = 210_000;
+        cut.skipRangesMs = Arrays.asList(new long[]{100_000, 150_000});
+
+        assertTrue(mController.toggle(cut));
+        assertTrue(mController.toggleCut()); // off, remembered
+
+        mController.setDuration(300_000); // the playback reports another length
+
+        assertFalse(mController.toggleCut()); // the remembered cut cannot come back
+        assertFalse(mController.cutOnActive()); // the button is hidden, not a dead press
+        assertFalse(mController.isCutActive());
+        assertEquals(mContext.getString(R.string.utubot_cut_other_length), ShadowToast.getTextOfLatestToast());
+    }
+
+    /**
+     * The length is not known when the remembered cut is pressed: the cut waits for it like any pending cut, the button stays visible
+     * while it waits (it does not blink away), and the watcher applies the cut once the length is known
+     */
+    @Test
+    public void cutOnButton_ReEnableWaitsForTheLengthAndTheButtonStays() {
+        mController.open(video(VIDEO), 240_000);
+        Cut cut = cut(VIDEO);
+        cut.label = "No filler";
+        cut.durationMs = 240_000;
+        cut.keptMs = 210_000;
+        cut.skipRangesMs = Arrays.asList(new long[]{100_000, 150_000});
+
+        assertTrue(mController.toggle(cut));
+        assertTrue(mController.toggleCut()); // off, remembered
+
+        mController.setDuration(0); // the length is not known (yet)
+        assertTrue(mController.toggleCut()); // the cut waits for it
+        assertNotNull(getPendingCut());
+        assertTrue(mController.cutOnActive()); // the button stays visible while the cut waits
+        assertEquals(PlayerUI.BUTTON_OFF, mController.getCutOnButtonState());
+
+        mController.setDuration(240_000);
+        mController.tick(); // the watcher applies the cut once the length is known
+
+        assertTrue(mController.isCutActive());
+        assertNull(getPendingCut());
+        assertTrue(mController.cutOnActive());
+        assertEquals(PlayerUI.BUTTON_ON, mController.getCutOnButtonState());
+    }
+
     private static final class TestCutController extends UtubotCutController {
         private Video mVideo;
         private PlaybackView mPlayer;
@@ -1413,6 +1468,13 @@ public class UtubotCutControllerTest {
             mSuggestionsShown = false;
             mEngineInitialized = true;
             mPlayer = player();
+        }
+
+        /**
+         * The playback reports another length than at the open (a live restart, a re-resolved stream)
+         */
+        void setDuration(long durationMs) {
+            mDurationMs = durationMs;
         }
 
         /**
