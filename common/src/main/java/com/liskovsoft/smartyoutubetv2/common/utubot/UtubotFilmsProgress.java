@@ -375,7 +375,7 @@ public class UtubotFilmsProgress {
 
         for (UtubotFilmsCatalog.Episode episode : episodes) {
             list.put(new JSONArray().put(episode.season).put(episode.number).put(episode.title == null ? "" : episode.title)
-                    .put(episode.releasedMs));
+                    .put(episode.releasedMs).put(episode.synopsis).put(episode.runtimeMin).put(episode.still));
         }
 
         mEpisodes.edit().putString(titleId, list.toString()).apply();
@@ -415,7 +415,8 @@ public class UtubotFilmsProgress {
 
             for (int i = 0; i < list.length(); i++) {
                 JSONArray item = list.getJSONArray(i);
-                episodes.add(new UtubotFilmsCatalog.Episode(item.getInt(0), item.getInt(1), item.optString(2, ""), item.optLong(3, 0)));
+                episodes.add(new UtubotFilmsCatalog.Episode(item.getInt(0), item.getInt(1), item.optString(2, ""), item.optLong(3, 0),
+                        item.optString(4, ""), "", item.optInt(5, 0), item.optString(6, "")));
             }
         } catch (JSONException e) {
             episodes.clear();

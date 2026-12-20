@@ -87,16 +87,32 @@ public class UtubotFilmsCatalog {
         public final String title;
         /** When it first aired (epoch ms), 0 when the catalogue does not say */
         public final long releasedMs;
+        /** A short synopsis of this episode, "" when the catalogue has none */
+        public final String synopsis;
+        /** The episode's own IMDb id, "" when the catalogue has none */
+        public final String imdbId;
+        /** Its runtime in minutes, 0 when the catalogue does not say */
+        public final int runtimeMin;
+        /** A still image of this episode, "" when the catalogue has none */
+        public final String still;
 
         public Episode(int season, int number, String title) {
             this(season, number, title, 0);
         }
 
         public Episode(int season, int number, String title, long releasedMs) {
+            this(season, number, title, releasedMs, "", "", 0, "");
+        }
+
+        public Episode(int season, int number, String title, long releasedMs, String synopsis, String imdbId, int runtimeMin, String still) {
             this.season = season;
             this.number = number;
             this.title = title;
             this.releasedMs = releasedMs;
+            this.synopsis = synopsis == null ? "" : synopsis;
+            this.imdbId = imdbId == null ? "" : imdbId;
+            this.runtimeMin = runtimeMin;
+            this.still = still == null ? "" : still;
         }
 
         /** An episode with no known air date counts as aired */
@@ -114,6 +130,32 @@ public class UtubotFilmsCatalog {
         /** The Stremio id of the episode's streams, e.g. tt0944947:1:2 */
         public String videoId(String seriesId) {
             return seriesId + ":" + season + ":" + number;
+        }
+
+        /** A date as "Jan 3, 2026" (the screen shows it as is), "" when the date is missing or unreadable */
+        public String airDate() {
+            if (releasedMs <= 0) {
+                return "";
+            }
+
+            return new java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US)
+                    .format(new java.util.Date(releasedMs));
+        }
+
+        /** The runtime as "45 min", "" when unknown */
+        public String runtime() {
+            return runtimeMin > 0 ? runtimeMin + " min" : "";
+        }
+
+        /** An https address the screen may load on its own; "" for anything else (an http address is not loaded) */
+        public static String httpsOnly(@Nullable String address) {
+            if (address == null || !address.startsWith("https://")) {
+                return "";
+            }
+
+            java.net.URI uri = java.net.URI.create(address);
+
+            return uri.getHost() != null && !uri.getHost().isEmpty() ? address : "";
         }
     }
 
@@ -199,13 +241,15 @@ public class UtubotFilmsCatalog {
 
             if (season > 0 && number > 0) {
                 episodes.add(new Episode(season, number, video.optString("title", video.optString("name", "")),
-                        parseDate(video.optString("released", ""))));
+                        parseDate(video.optString("released", "")), video.optString("description", video.optString("overview", "")),
+                        video.optString("imdb_id", ""), runtimeMinutes(video.opt("runtime")),
+                        Episode.httpsOnly(video.optString("thumb", video.optString("thumbnail", "")))));
             }
         }
 
         return new Item(meta.optString("type", fallbackType), meta.optString("id", ""), meta.optString("name", ""), year,
                 meta.optString("poster", ""), meta.optString("background", ""), meta.optString("imdbRating", ""),
-                runtime(meta.optString("runtime", "")), meta.optString("description", ""), episodes);
+                runtimeText(meta.optString("runtime", "")), meta.optString("description", ""), episodes);
     }
 
     /** An ISO date or date-time ("2026-03-01", "2026-03-01T00:00:00.000Z") in epoch ms, 0 when it is missing or unreadable */
@@ -224,12 +268,44 @@ public class UtubotFilmsCatalog {
         }
     }
 
+    /** The runtime of a catalogue video in whole minutes: "45", 45, "45 min" and "1h 5min" work, 0 when it says nothing readable */
+    static int runtimeMinutes(@Nullable Object value) {
+        if (value instanceof Number) {
+            double minutes = ((Number) value).doubleValue();
+
+            return minutes > 0 ? (int) minutes : 0;
+        }
+
+        String text = value == null ? "" : value.toString().trim().toLowerCase(java.util.Locale.US);
+
+        if (text.isEmpty()) {
+            return 0;
+        }
+
+        java.util.regex.Matcher hours = java.util.regex.Pattern.compile("(\\d+)\\s*h").matcher(text);
+        java.util.regex.Matcher mins = java.util.regex.Pattern.compile("(\\d+)\\s*m(?:in)?").matcher(text);
+        boolean hasHours = hours.find();
+        boolean hasMins = mins.find();
+
+        if (!hasHours && !hasMins) {
+            try {
+                return Integer.parseInt(text);
+            } catch (NumberFormatException e) {
+                return 0;
+            }
+        }
+
+        long total = hasHours ? Long.parseLong(hours.group(1)) * 60 : 0;
+
+        return (int) (total + (hasMins ? Long.parseLong(mins.group(1)) : 0));
+    }
+
     /** "148 min" or "2h 28min" as the catalogue gives it, kept as is; empty when unknown */
-    private static String runtime(String text) {
+    private static String runtimeText(String text) {
         return text == null ? "" : text.trim();
     }
 
-    /** The runtime of {@link #runtime} in milliseconds: "148 min", "2h 28min" and a bare "148" work, 0 when it says nothing readable */
+    /** The runtime of {@link #runtimeText} in milliseconds: "148 min", "2h 28min" and a bare "148" work, 0 when it says nothing readable */
     public static long runtimeMs(@Nullable String text) {
         if (text == null) {
             return 0;

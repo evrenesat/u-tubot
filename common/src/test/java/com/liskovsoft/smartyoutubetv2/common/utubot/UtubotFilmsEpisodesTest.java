@@ -117,6 +117,32 @@ public class UtubotFilmsEpisodesTest {
     }
 
     @Test
+    public void theDetailsOfAnEpisodeSurviveTheKeptList() throws Exception {
+        mProgress.rememberEpisodes("tt9", Arrays.asList(
+                new Episode(1, 1, "A", 0, "A synopsis", "", 45, "https://images.example.com/a.jpg")), NOW);
+
+        String stored = RuntimeEnvironment.application.getSharedPreferences("utubot_films_episodes", Context.MODE_PRIVATE).getString("tt9", null);
+        org.json.JSONArray list = new org.json.JSONArray(stored);
+        org.json.JSONArray first = list.getJSONArray(0);
+
+        assertEquals("A synopsis", first.optString(4));
+        assertEquals(45, first.optInt(5));
+        assertEquals("https://images.example.com/a.jpg", first.optString(6));
+    }
+
+    @Test
+    public void anEpisodeListWithoutDetailsStillReads() {
+        String plain = new org.json.JSONArray()
+                .put(new org.json.JSONArray().put(1).put(1).put("A").put(0))
+                .put(new org.json.JSONArray().put(1).put(2).put("B").put(0)).toString();
+        RuntimeEnvironment.application.getSharedPreferences("utubot_films_episodes", Context.MODE_PRIVATE)
+                .edit().putString("tt9", plain).commit();
+
+        assertEquals(0, mProgress.episodesStoredAt("tt9"));
+        assertEquals("Next: S01E02 B", mProgress.continueRow(NOW).get(0).subtitle());
+    }
+
+    @Test
     public void theWrappedListOfAnEarlierBuildIsReadAndMigrated() throws Exception {
         String wrapped = new org.json.JSONObject().put("at", NOW).put("episodes", new org.json.JSONArray()
                 .put(new org.json.JSONArray().put(1).put(1).put("A").put(0))

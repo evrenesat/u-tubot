@@ -88,6 +88,34 @@ public class UtubotFilmsCatalogTest {
     }
 
     @Test
+    public void anEpisodeCarriesItsDetailsFromTheCatalogue() throws Exception {
+        JSONObject meta = new JSONObject("{\"id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\",\"videos\":["
+                + "{\"season\":1,\"episode\":1,\"title\":\"Pilot\",\"released\":\"2020-03-01T00:00:00.000Z\","
+                + "\"description\":\"A made-up synopsis.\",\"imdb_id\":\"tt9000101\",\"runtime\":\"45 min\","
+                + "\"thumb\":\"https://images.example.com/still.jpg\"},"
+                + "{\"season\":1,\"episode\":2,\"name\":\"Second\",\"runtime\":\"1h 5min\","
+                + "\"thumb\":\"http://insecure.example.com/still.jpg\"},"
+                + "{\"season\":1,\"episode\":3,\"name\":\"Third\",\"overview\":\"An overview.\",\"runtime\":52}]}");
+
+        Item show = UtubotFilmsCatalog.parseItem(meta, "series");
+        List<Episode> first = UtubotFilmsCatalog.episodesOf(show.episodes, 1);
+
+        assertEquals("A made-up synopsis.", first.get(0).synopsis);
+        assertEquals("tt9000101", first.get(0).imdbId);
+        assertEquals(45, first.get(0).runtimeMin);
+        assertEquals("45 min", first.get(0).runtime());
+        assertEquals("Mar 1, 2020", first.get(0).airDate());
+        assertEquals("https://images.example.com/still.jpg", first.get(0).still);
+        assertEquals(65, first.get(1).runtimeMin);
+        assertEquals("", first.get(1).still);
+        assertEquals("", first.get(1).airDate());
+        assertEquals("An overview.", first.get(2).synopsis);
+        assertEquals(52, first.get(2).runtimeMin);
+        assertEquals("", UtubotFilmsCatalog.Episode.httpsOnly("http://x.example.com/a.jpg"));
+        assertEquals("", UtubotFilmsCatalog.Episode.httpsOnly("https:///no-host"));
+    }
+
+    @Test
     public void theNeighborEpisodeGoesInSeasonOrder() {
         List<Episode> episodes = Arrays.asList(
                 new Episode(2, 1, "S2E1"),
