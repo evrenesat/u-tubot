@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 
 import androidx.annotation.Nullable;
@@ -9,6 +10,7 @@ import androidx.annotation.Nullable;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Row;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient.ImportedItem;
 
@@ -132,11 +134,7 @@ public final class UtubotFilmsBrowse {
         return video;
     }
 
-    /**
-     * Opens the film details screen of a poster card. It opens in the task of the screen that opened it (UTB-1258), so Back is the
-     * system's own and lands on that screen with its row and position; a task of its own left Back to the system, which ended the
-     * app on the TV. Only a context outside an activity has no task to join, and then it needs one of its own.
-     */
+    /** Opens the film details screen of a poster card, in the task of the screen that opened it (see {@link #start}) */
     public static void open(Context context, Video card) {
         UtubotFilmCard film = card.filmCard;
 
@@ -144,22 +142,43 @@ public final class UtubotFilmsBrowse {
             return;
         }
 
+        start(context, new Intent().setClassName(context, DETAILS_ACTIVITY)
+                .putExtra(EXTRA_TYPE, film.type)
+                .putExtra(EXTRA_ID, film.id)
+                .putExtra(EXTRA_NAME, film.name)
+                .putExtra(EXTRA_POSTER, film.poster));
+    }
+
+    /**
+     * Starts a film screen in the task of the screen that opened it (UTB-1258), so its Back is the system's own and lands on that
+     * screen with its row and position. A task of its own left Back to the system, which ended the app on the TV. A context with no
+     * activity in it (a service, the application) has no task to join and still gets one of its own.
+     */
+    public static void start(Context context, Intent intent) {
+        Activity activity = activityOf(context);
+
         try {
-            Intent intent = new Intent().setClassName(context, DETAILS_ACTIVITY)
-                    .putExtra(EXTRA_TYPE, film.type)
-                    .putExtra(EXTRA_ID, film.id)
-                    .putExtra(EXTRA_NAME, film.name)
-                    .putExtra(EXTRA_POSTER, film.poster);
-
-            if (!(context instanceof Activity)) {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (activity != null && Utils.checkActivity(activity)) {
+                activity.startActivity(intent);
+            } else {
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             }
-
-            context.startActivity(intent);
         } catch (RuntimeException e) {
             UtubotFilmLog.failed("film details start", null, e);
             throw e;
         }
+    }
+
+    /** The activity a context belongs to, through its wrappers, or null when there is none */
+    @Nullable
+    private static Activity activityOf(Context context) {
+        Context current = context;
+
+        while (current instanceof ContextWrapper && !(current instanceof Activity)) {
+            current = ((ContextWrapper) current).getBaseContext();
+        }
+
+        return current instanceof Activity ? (Activity) current : null;
     }
 
     /** The one tile that opens the search of the films screen */
