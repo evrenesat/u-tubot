@@ -395,6 +395,12 @@ the video menu's picker, the list's picker, the player's cut button and the dimm
 The mock backend serves no browse content, and the app's list and player screens play YouTube videos only, which no check may contact, so an
 emulator cannot fill a list or open a YouTube video for these entry points.
 
+A film whose Trailer the server built by itself (UTB-1251) is checked the same way, on the Films screen instead of the harness: the real
+backend of the checkout (`scripts/happy_path/backend.py`, `[youtube] offline`, the stub editor model) with `scripts/emulator_mock_films.py`,
+one x86 TV emulator and one app build. The viewer picks the Trailer once on one film, another film's details page has the server build its
+Trailer, and that film is played. The pair in `docs/screenshots/cuts/` is that film's player with its controls, the same run against the
+backend of `main` (the cut applied by itself: 1:48, inside the cut) and against the fix (uncut: 0:00, the Cuts menu row ready).
+
 ### Private builds with a baked backend
 
 A build for your own devices may carry defaults: `-PutubotUrl=https://utubot.example.com -PutubotToken=...` or a gitignored
