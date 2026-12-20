@@ -127,6 +127,7 @@ public class UtubotFilmBackTest {
         assertEquals(Screen.class.getName(), shown.getComponent().getClassName());
     }
 
+    /** The developer entry keeps the settings screen it was opened from; the settings it needs are put back, the next test reads none */
     @Test
     public void theDeveloperEntryKeepsTheSettingsScreen() {
         if (!UtubotSettings.isBuiltIn()) {
@@ -135,13 +136,21 @@ public class UtubotFilmBackTest {
 
         Screen screen = Robolectric.buildActivity(Screen.class).setup().get();
         UtubotSettings settings = UtubotSettings.instance(screen);
-        settings.setFilmsAddonUrl("https://addon.example/realdebrid={token}");
-        settings.setFilmsImdbId("tt0944947");
+        String url = settings.getFilmsAddonUrl();
+        String id = settings.getFilmsImdbId();
 
-        Intent back = UtubotFilmBack.backTo(screen, UtubotFilmsDeveloperPresenter.instance(screen).filmsIntent());
+        try {
+            settings.setFilmsAddonUrl("https://addon.example/realdebrid={token}");
+            settings.setFilmsImdbId("tt0944947");
 
-        assertNotNull(back);
-        assertEquals(Screen.class.getName(), back.getComponent().getClassName());
+            Intent back = UtubotFilmBack.backTo(screen, UtubotFilmsDeveloperPresenter.instance(screen).filmsIntent());
+
+            assertNotNull(back);
+            assertEquals(Screen.class.getName(), back.getComponent().getClassName());
+        } finally {
+            settings.setFilmsAddonUrl(url);
+            settings.setFilmsImdbId(id);
+        }
     }
 
     /** Nobody recorded an opener (a launcher, a debug harness, an intent from an older build): there is no screen to bring to the front */
