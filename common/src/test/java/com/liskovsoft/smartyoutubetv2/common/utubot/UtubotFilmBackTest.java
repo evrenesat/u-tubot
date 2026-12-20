@@ -14,6 +14,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -39,6 +40,16 @@ public class UtubotFilmBackTest {
         UtubotFilmsBrowse.open(screen, UtubotFilmsBrowse.card("movie", "tt1", "One", "", "Film", 0f));
 
         return started();
+    }
+
+    /**
+     * The ViewManager is a singleton of the process, made with the context of the test that reached it first: a fresh one, so the screen
+     * Back starts is the one this test watches.
+     */
+    private static ViewManager freshViewManager(Application app) {
+        ReflectionHelpers.setStaticField(ViewManager.class, "sInstance", null);
+
+        return ViewManager.instance(app);
     }
 
     /** One queue of the screens that were started, shared by every test of the run: what an earlier one left is out of the way */
@@ -105,15 +116,9 @@ public class UtubotFilmBackTest {
     public void backWithoutAnOpenerEndsTheDetailsScreenAndShowsTheAppsOwn() {
         drained();
         Application app = RuntimeEnvironment.getApplication();
-        ViewManager.instance(app).setRoot(Screen.class);
+        freshViewManager(app).setRoot(Screen.class);
         Details details = Robolectric.buildActivity(Details.class, new Intent()).setup().get();
 
-        ViewManager manager = ViewManager.instance(app);
-        System.out.println("DIAG3 stack=" + ((java.util.Stack<?>) org.robolectric.util.ReflectionHelpers.getField(manager, "mActivityStack")).size()
-                + " top=" + org.robolectric.util.ReflectionHelpers.getField(manager, "mDefaultTop")
-                + " root=" + manager.getRootActivity()
-                + " engineBlocked=" + com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter.instance(app).isEngineBlocked()
-                + " vmContextIsApp=" + (org.robolectric.util.ReflectionHelpers.getField(manager, "mContext") == app));
         UtubotFilmBack.back(details);
 
         assertTrue(details.isFinishing());
