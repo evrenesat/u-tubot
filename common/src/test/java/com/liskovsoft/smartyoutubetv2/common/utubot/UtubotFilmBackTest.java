@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.view.ContextThemeWrapper;
 
@@ -34,6 +35,14 @@ public class UtubotFilmBackTest {
 
     /** The details screen itself: an empty one, the back of it is what is under test */
     public static class Details extends Activity {
+    }
+
+    /** The details screen whose opener cannot be started (its class is not in this build) */
+    public static class StaleOpenerDetails extends Activity {
+        @Override
+        public void startActivity(Intent intent) {
+            throw new ActivityNotFoundException("no such screen");
+        }
     }
 
     private static Intent openedFrom(Screen screen) {
@@ -124,6 +133,23 @@ public class UtubotFilmBackTest {
         assertTrue(details.isFinishing());
         Intent shown = started();
         assertNotNull("Back must show a screen of the app, not close it", shown);
+        assertEquals(Screen.class.getName(), shown.getComponent().getClassName());
+    }
+
+    /** The opener is a screen this build does not have (an extra of an older one): Back shows the app's own screen, it does not fail */
+    @Test
+    public void anOpenerThisBuildCannotStartShowsTheAppsOwnScreen() {
+        drained();
+        Application app = RuntimeEnvironment.getApplication();
+        freshViewManager(app).setRoot(Screen.class);
+        Intent opened = new Intent().putExtra(UtubotFilmBack.EXTRA_PARENT, "com.liskovsoft.smartyoutubetv2.tv.utubot.films.Gone");
+        StaleOpenerDetails details = Robolectric.buildActivity(StaleOpenerDetails.class, opened).setup().get();
+
+        UtubotFilmBack.back(details);
+
+        assertTrue(details.isFinishing());
+        Intent shown = started();
+        assertNotNull("Back must show a screen of the app, not fail on the opener", shown);
         assertEquals(Screen.class.getName(), shown.getComponent().getClassName());
     }
 

@@ -35,19 +35,30 @@ public final class UtubotFilmBack {
     }
 
     /**
-     * Back on the details screen: the screen that opened it comes to the front, and with no opener recorded the app's own screen does.
-     * The details screen ends either way, so the app is never left without a screen of its own.
+     * Back on the details screen: the screen that opened it comes to the front, and with no opener recorded (or an opener this build
+     * cannot start) the app's own screen does. The details screen ends either way, so the app is never left without a screen of its own.
      */
     public static void back(Activity screen) {
         Intent back = backTo(screen, screen.getIntent());
 
-        if (back == null) {
+        if (back == null || !broughtToFront(screen, back)) {
             ViewManager.instance(screen).startDefaultView();
-        } else {
-            screen.startActivity(back);
         }
 
         screen.finish();
+    }
+
+    /** The opener comes to the front; false when it cannot be started (its class is not in this build: an extra of an older one) */
+    private static boolean broughtToFront(Activity screen, Intent back) {
+        try {
+            screen.startActivity(back);
+
+            return true;
+        } catch (RuntimeException e) {
+            UtubotFilmLog.failed("film details back", null, e);
+
+            return false;
+        }
     }
 
     /**
