@@ -146,22 +146,6 @@ public final class UtubotFilmSubtitles {
         return String.format(java.util.Locale.US, "%02d:%02d:%02d.%03d", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000);
     }
 
-    /**
-     * The title's own pick when it is a subtitle from the internet: the film can carry it in its first source, so the player does not
-     * have to open the source again a moment later (UTB-1247). Null for off, for a track of the file, for nothing stored, and for a
-     * film that is null (the caller checks the file with {@link #file}).
-     */
-    @Nullable
-    public static Choice storedExternal(Context context, @Nullable UtubotFilmPlay film) {
-        if (context == null || film == null || film.progressId.isEmpty()) {
-            return null;
-        }
-
-        Choice choice = new Store(context).get(film.progressId);
-
-        return choice != null && Choice.EXTERNAL.equals(choice.kind) ? choice : null;
-    }
-
     /** Where a subtitle of a release is kept after it was downloaded, with its delay applied */
     public static File file(Context context, String releaseId, String subtitleId, long delayMs) {
         File dir = new File(new File(context.getCacheDir(), DIR), releaseId);
