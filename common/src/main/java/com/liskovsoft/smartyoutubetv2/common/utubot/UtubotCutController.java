@@ -188,6 +188,11 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         updateEndingTime();
     }
 
+    @Override
+    public void onControlsShown(boolean shown) {
+        updateCutChip();
+    }
+
     /**
      * A seek of the user wins and plays, but stays in the kept parts: it moves in cut time and never lands in a cut-out part, so one
      * inside a dropped range snaps to the range's edge in the direction of the move. With the skipping off the seek lands where the
@@ -895,12 +900,23 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
     }
 
     /**
-     * The small "Cut: name" label over the video while a cut plays, so the state shows without opening the menu
+     * The small "Cut: name" label over the video while a cut plays. It shows only with the controls overlay and only when the
+     * setting is on, so it does not sit over the video while the controls are hidden.
      */
     private void updateCutChip() {
         Cut cut = mCut;
+        PlaybackView player = getPlayer();
+        Context context = getContext();
 
-        if (cut == null || !mSkipActive || getPlayer() == null || getContext() == null) {
+        if (cut == null || !mSkipActive || player == null || context == null) {
+            if (mChip != null) {
+                mChip.hide();
+            }
+
+            return;
+        }
+
+        if (!UtubotSettings.instance(context).isCutIndicatorEnabled() || !player.isOverlayShown()) {
             if (mChip != null) {
                 mChip.hide();
             }
@@ -909,12 +925,12 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         }
 
         if (mChip == null) {
-            mChip = UtubotCutBadge.attachTopEnd(getContext());
+            mChip = UtubotCutBadge.attachTopEnd(context);
         }
 
         if (mChip != null) {
-            String name = cut.label != null ? cut.label : getContext().getString(R.string.utubot_cut);
-            mChip.show(getContext().getString(R.string.utubot_cut_chip, name));
+            String name = cut.label != null ? cut.label : context.getString(R.string.utubot_cut);
+            mChip.show(context.getString(R.string.utubot_cut_chip, name));
         }
     }
 
