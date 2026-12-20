@@ -399,7 +399,9 @@ A film whose Trailer the server built by itself (UTB-1251) is checked the same w
 backend of the checkout (`scripts/happy_path/backend.py`, `[youtube] offline`, the stub editor model) with `scripts/emulator_mock_films.py`,
 one x86 TV emulator and one app build. The viewer picks the Trailer once on one film, another film's details page has the server build its
 Trailer, and that film is played. The pair in `docs/screenshots/cuts/` is that film's player with its controls, the same run against the
-backend of `main` (the cut applied by itself: 1:48, inside the cut) and against the fix (uncut: 0:00, the Cuts menu row ready).
+backend of `main` (the cut applied by itself: 1:48, inside the cut) and against the fix (uncut: 0:00, the Cuts menu row ready). Where a
+network namespace and root are not available (an agent's own worker, for one) the emulator runs as its own uid with a blackhole DNS server
+(`-dns-server 192.0.2.1`) instead: the backend stays `[youtube] offline`, the stubs are local and no screen of the run opens YouTube.
 
 ### Private builds with a baked backend
 
