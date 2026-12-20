@@ -6,6 +6,7 @@ import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -58,6 +59,13 @@ public class PlayerOverlayLayoutTest {
 
         assertTrue(root instanceof FrameLayout);
         assertEquals(root.getId(), R.id.playback_fragment_root);
+    }
+
+    @Test
+    public void theClockIsDrawnLastSoTheScrimAndTheDockDoNotCoverIt() {
+        ViewGroup root = (ViewGroup) overlay(themed(RuntimeEnvironment.getApplication()));
+
+        assertEquals("the clock must be the last child of the root", R.id.player_clock, root.getChildAt(root.getChildCount() - 1).getId());
     }
 
     @Test
