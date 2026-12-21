@@ -462,6 +462,20 @@ max_tokens = 2000
 # fps_tolerance = 0.01             # subtitle and stream frame rates may differ by this fraction
 # apply_tolerance_ms = 30000       # a film cut applies to a stream this close in length
 
+# The scores of a title (IMDb out of ten, Rotten Tomatoes in percent) shown on the films cards and details,
+# asked by IMDb id from one public ratings service and kept on the server. The service needs an API key:
+# `api_key_env` names the environment variable that holds it (never the key itself, and never in this file).
+# Without that variable the feature is off: `GET /v1/films/ratings` answers `enabled: false` and no scores.
+# [films.ratings]
+# url = "https://www.omdbapi.com"
+# api_key_env = "UTUBOT_OMDB_API_KEY"
+# ttl_s = 2592000                  # a score is kept this long (a month)
+# retry_s = 86400                  # a title the service does not know is asked again after this wait
+# max_ids = 120                    # at most this many titles one request asks for
+# max_parallel = 6                 # ... and this many are fetched at a time
+# max_bytes = 65536
+# timeout_s = 10.0
+
 # The owner's Stremio account: log in (api/login) and read the library (datastoreGet on libraryItem)
 # to import the watchlist and the resume/watched state into the films screens. The server keeps only
 # the returned auth key (encrypted, secretstore); the password never leaves the login call.

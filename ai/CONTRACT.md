@@ -1833,6 +1833,15 @@ All routes take a user token or browser session (a state-changing call from a se
 - Tests: `tests/test_research_queries.py` (the canonical plot query is built from the fields and searched; the plot page is read and cited while the junk social page is not; the evidence round fires when no read page names the episode; `rank_sources`, `subject_first`, `consistency_problems`; an answer that points at a missing spoiler and a hedge that a read page contradicts are each rewritten once).
 - Clients: phone only (the TV does not ask questions). Browser extension: n/a; the `phone-research` row of the parity matrix covers it.
 
+### Phone research: the review follow-ups of the spoiler repair (addendum, 2026-12-19, UTB-1243)
+
+- Two follow-ups of the UTB-1238 final review (PR 723), both server side, no wire change: the answer shape, the task view and the steps are as UTB-1241 left them.
+- Language: `GIVEUP_RE` and `BELOW_SPOILER_RE` were English only, so a Turkish give-up ("Kaynaklar ... bilgi vermiyor", "yeterli bilgi yok", "hangi film olduğunu bilemiyorum") was neither searched again nor kept out of the cache (`_reuse`, `thread_about_screen`), and a Turkish pointer at a spoiler the answer does not carry ("spoiler'ın arkasında") was not a consistency problem. Both regexes carry Turkish forms next to the English ones (as `DEICTIC_RE`, `VAGUE_RE` and `MULTI_CUE_RE` already do); the other answer languages keep the English shapes until a card names them. The Turkish give-up shapes read the common give-ups ("Kaynaklarda bu konuda bilgi yok", "Kaynaklar bunu söylemiyor", "bundan bahsetmiyor", "bilgi bulamadım", "yeterli bilgi bulunmuyor", "hangi bölümü kastettiğinizi", "dizinin adını söyler misiniz"); "bilinmiyor/bilmiyorum/bilemiyorum/söylemiyor" count only with a source or subject word near them (a bare one is a fact of a good answer) and the verbs the viewer is asked to act with reject their infinitive ("filmi söylemek gerekirse" is no give-up). The Turkish pointer shapes cover "spoiler içinde", "spoiler olarak aşağıda" and "spoiler bölümünde". The two lines a spoiler repair puts in are in the answer language: `SPOILER_WARNING_DEFAULTS` and `SPOILER_SPOKEN_DEFAULTS` (one per answer language, informal, the English as the fallback, the shape of `CHATTER_ANSWERS`), and `validate_answer`, `redact_spoiler_leaks`, `fallback_answer` and `_kept_spoilers` take the language.
+- The leak exemption reads the viewer's own words: a run of a spoiler that the viewer already said is not a leak, and the words meant are the `research_tasks.raw_question` of this turn and of the earlier turns it follows, never the resolver's rewrite, which names the subject and the topic and would exempt a real leak. `validate_answer` takes them as `known` and falls back to `question`.
+- The PR 725 review round, server side only: a give-up is searched again only for a question about the screen (never for a paused film the question is not about), each extra round searches queries no earlier round searched and stops when none are left, a YouTube video gets no plot/wiki/episode-guide wider queries, and the episode name drops a spelled-out "Season N, Episode N" and the quotes so the canonical plot query and the subject terms stay short.
+- Tests: `tests/test_research_final_review.py` (a Turkish give-up and a Turkish pointer; the review's Turkish give-ups read and the good Turkish answers not; the repair lines in every answer language and the English fallback; the exemption on the viewer's words of the thread and not on the rewrite; a Turkish give-up searched again and not cached; a leak the rewrite would hide is repaired end to end; the give-up round rules above), `tests/test_research_resolve.py` (the give-up answer is searched again and never cached).
+- Clients: phone only (the TV does not ask questions). Browser extension: n/a; the `phone-research` row of the parity matrix covers it.
+
 ### Phone research: general questions (addendum, 2026-12-08, UTB-1115)
 
 - A research question is a general assistant question when the TV has no usable screen: no report, a report older than `[research] screen_max_age_s` (default 600 s), or screen `away`. The answer then comes from the question and the sources alone; the steps say `No screen is in use; answering from the question alone`. The writer is a research assistant; the screen context is optional and is given only to a question that points at the screen (`refers_to_screen` or a visual question).
@@ -2199,6 +2208,36 @@ Design: `/var/tmp/utubot-plans/watch-progress-stable-design.md`, rules R5 and R9
 - R3 anchor: the started or finished live row with the largest `(updated_ms, seq)`; a row under the floor is never the anchor. R4 card: a started anchor is `resume`; a finished film leaves (`film_finished`); a finished series anchor gives `next` (the first aired, unfinished episode after the anchor in season and episode order), or leaves (`series_complete`, `waiting_for_air_date`); a missing list, or an anchor absent from it, or a season-0 anchor with no other, gives `finished_unknown` with reason `episodes_unknown` and is never dropped.
 - R5: a title-level removal (id equal to title_id) hides the title while no anchor is newer than it; dismissals (`dismissals`, title id to ms) hide it the same way. R6 order: `updated_ms` descending, then `seq`, then `title_id`. R8: every other title with a live row is in `hidden` with a reason from `HIDDEN_REASONS` (`dismissed`, `film_finished`, `series_complete`, `waiting_for_air_date`, `below_floor`, `unsupported_id`).
 - Tests: `tests/test_film_continue_table.py` on the synthetic fixtures in `tests/fixtures/film_continue/` (titles and names invented, times fixed by `now_ms`).
+
+### Scores of a title: IMDb and Rotten Tomatoes (addendum, 2026-12-20, UTB-1256)
+
+The score of a film or series (IMDb out of ten, Rotten Tomatoes in percent) is asked by IMDb id from one public ratings service
+(`[films.ratings] url`, OMDb by default) and kept on the server, so the films cards and the details screen only read it. The service needs
+an API key: `[films.ratings] api_key_env` names the environment variable that holds it (never the key itself, never in the tree, never in a
+log line and never in an answer); the key is read when a title is fetched and goes only to that host. Without the variable the feature is
+off and every answer says `enabled: false`.
+
+- `GET /v1/films/ratings?ids=<comma-separated IMDb ids>` (any signed-in user; at most `[films.ratings] max_ids` ids, a title asked twice
+  once, an id that is not an IMDb id `400 {"error":"unknown title"}`, more ids `400 {"error":"too many titles"}`) ->
+  `{"enabled","items":[{"id","type","imdb","imdb_votes","rt_critics","rt_audience","year","runtime","fetched_ms","ok_ms","error"}]}`.
+  `imdb` is the IMDb score out of ten and `rt_critics`/`rt_audience` whole percents; each is null when the service names none and `error`
+  says why a title has none. Only the IMDb id leaves the server: no user, no title name, nothing about the viewer.
+- Kept in `film_ratings(title_id, type, imdb, imdb_votes, rt_critics, rt_audience, year, runtime, fetched_ms, ok_ms, error)`, one row per
+  title, additive. A score is kept `[films.ratings] ttl_s` (a month); a title the service does not know, or one whose fetch failed, is
+  asked again after `retry_s` (a day), so a row is never fetched twice in a row. One call fetches at most `max_ids` titles, `max_parallel`
+  at a time; the rest are answered from what is stored. One call never waits longer than `timeout_s`: the fetches that
+  did not finish are asked again at the next open.
+- The service is asked at `[films.ratings] url` with `?apikey=<key>&i=<imdb id>&plot=no`, through the address guard like every other
+  outside call. The Rotten Tomatoes scores are the entries of the answer's `Ratings` list whose source names a tomato: the critics' one,
+  and an audience one when a source names an audience (the service names the critics' score today; the field is kept for when it does).
+- TV: `UtubotFilmRatings` reads the scores and keeps what the server answered on this TV (`utubot_films_ratings`, asked again after a day),
+  so a poster shows its score at once. The Films rows and the films search build their posters with the scores this TV knows (the card's
+  badge, which both skins draw) and ask for the rest off the main thread, drawing the rows again only when a score changed; the details
+  screen asks for its own title, puts the IMDb score on the facts line (the catalogue's own is never shown next to it) and the Rotten
+  Tomatoes ones as chips.
+- Clients: the TV app and the server. The browser extension shows no films section (films are IMDb titles, not a YouTube video), so its row
+  `film-ratings` in the plan's parity matrix is Not applicable. The web UI's Films page lists the titles the server keeps and their states;
+  it shows no score.
 
 ### Sidebar hide by use (addendum, 2026-12-05, UTB-859)
 

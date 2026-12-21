@@ -15,7 +15,9 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress.Row;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient.ImportedItem;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 
 /**
@@ -64,6 +66,12 @@ public final class UtubotFilmsBrowse {
 
     /** The same, plus the rows of the library states (Want to watch, Watched, Liked) after Continue watching; {@code states} may be null */
     public static List<RowData> libraryRows(UtubotFilmsProgress progress, UtubotFilmsWatchlist watchlist, @Nullable UtubotFilmStates states, long nowMs) {
+        return libraryRows(progress, watchlist, states, nowMs, Collections.emptyMap());
+    }
+
+    /** The same, with the scores of the titles ({@link UtubotFilmRatings}) on the badges of their posters */
+    public static List<RowData> libraryRows(UtubotFilmsProgress progress, UtubotFilmsWatchlist watchlist, @Nullable UtubotFilmStates states, long nowMs,
+                                            Map<String, UtubotFilmRatings.Score> scores) {
         List<RowData> rows = new ArrayList<>();
         List<Video> continueCards = new ArrayList<>();
         List<String> seen = new ArrayList<>();
@@ -72,14 +80,15 @@ public final class UtubotFilmsBrowse {
 
         for (Row row : progress.continueRow(nowMs)) {
             String subtitle = conflicts.get(row.entry.id) != null ? UtubotProgressConflicts.BADGE + " " + row.subtitle() : row.subtitle();
-            continueCards.add(card(row.type, row.titleId, row.name, row.poster, subtitle, row.share()));
+            continueCards.add(card(row.type, row.titleId, row.name, row.poster, subtitle, row.share(), scores.get(row.titleId)));
             seen.add(row.titleId);
         }
 
         // Stremio's own Continue watching, as the server keeps it
         for (ImportedItem item : watchlist.resume()) {
             if (!seen.contains(item.titleId) && !progress.dismissedAfter(item.titleId, item.lastWatched)) {
-                continueCards.add(card(item.type, item.titleId, item.name, item.poster, item.episodeLabel(), item.share()));
+                continueCards.add(card(item.type, item.titleId, item.name, item.poster, item.episodeLabel(), item.share(),
+                        scores.get(item.titleId)));
                 seen.add(item.titleId);
             }
         }
@@ -87,9 +96,9 @@ public final class UtubotFilmsBrowse {
         add(rows, ROW_CONTINUE, continueCards);
 
         if (states != null) {
-            add(rows, ROW_WANT, stateCards(states.titles(UtubotFilmStates.WANT_TO_WATCH)));
-            add(rows, ROW_WATCHED, stateCards(states.titles(UtubotFilmStates.WATCHED)));
-            add(rows, ROW_LIKED, stateCards(states.titles(UtubotFilmStates.LIKED)));
+            add(rows, ROW_WANT, stateCards(states.titles(UtubotFilmStates.WANT_TO_WATCH), scores));
+            add(rows, ROW_WATCHED, stateCards(states.titles(UtubotFilmStates.WATCHED), scores));
+            add(rows, ROW_LIKED, stateCards(states.titles(UtubotFilmStates.LIKED), scores));
         }
 
         List<Video> movies = new ArrayList<>();
@@ -97,7 +106,8 @@ public final class UtubotFilmsBrowse {
 
         for (ImportedItem item : watchlist.titles()) {
             boolean isSeries = UtubotStremioClient.TYPE_SERIES.equals(item.type);
-            (isSeries ? series : movies).add(card(item.type, item.titleId, item.name, item.poster, isSeries ? "Series" : "Film", 0f));
+            (isSeries ? series : movies).add(card(item.type, item.titleId, item.name, item.poster, isSeries ? "Series" : "Film", 0f,
+                    scores.get(item.titleId)));
         }
 
         add(rows, ROW_MOVIES, movies);
@@ -106,11 +116,12 @@ public final class UtubotFilmsBrowse {
         return rows;
     }
 
-    private static List<Video> stateCards(List<UtubotFilmStates.Title> titles) {
+    private static List<Video> stateCards(List<UtubotFilmStates.Title> titles, Map<String, UtubotFilmRatings.Score> scores) {
         List<Video> cards = new ArrayList<>();
 
         for (UtubotFilmStates.Title title : titles) {
-            cards.add(card(title.type, title.id, title.name, title.poster, UtubotStremioClient.TYPE_SERIES.equals(title.type) ? "Series" : "Film", 0f));
+            cards.add(card(title.type, title.id, title.name, title.poster, UtubotStremioClient.TYPE_SERIES.equals(title.type) ? "Series" : "Film", 0f,
+                    scores.get(title.id)));
         }
 
         return cards;
@@ -124,6 +135,16 @@ public final class UtubotFilmsBrowse {
 
     /** A poster card: it opens the details screen of the title */
     public static Video card(String type, String id, String name, String poster, @Nullable String subtitle, float share) {
+        return card(type, id, name, poster, subtitle, share, null);
+    }
+
+    /**
+     * The same poster with its scores on the badge of the picture (IMDb out of ten, then the Rotten Tomatoes
+     * one; see {@link UtubotFilmRatings.Score#badge()}). A title whose score this TV does not know keeps its
+     * badge empty, as a card of a video without a duration does.
+     */
+    public static Video card(String type, String id, String name, String poster, @Nullable String subtitle, float share,
+                             @Nullable UtubotFilmRatings.Score score) {
         Video video = new Video();
         video.filmCard = new UtubotFilmCard(type, id, name, poster);
         video.videoId = "film:" + id;
@@ -132,6 +153,8 @@ public final class UtubotFilmsBrowse {
         video.cardImageUrl = poster;
         video.bgImageUrl = poster;
         video.percentWatched = share > 0 ? share * 100f : -1;
+        String badge = score == null ? "" : score.badge();
+        video.badge = badge.isEmpty() ? null : badge;
 
         return video;
     }
@@ -235,6 +258,12 @@ public final class UtubotFilmsBrowse {
      * match comes first in the answer, so the first row decides which of the two stands above the other (Dexter: the series).
      */
     public static SearchCards searchCards(List<UtubotStremioClient.SearchRow> found, Predicate<String> hidden) {
+        return searchCards(found, hidden, Collections.emptyMap());
+    }
+
+    /** The same, with the scores of the titles this TV knows on the badges of their posters */
+    public static SearchCards searchCards(List<UtubotStremioClient.SearchRow> found, Predicate<String> hidden,
+                                          Map<String, UtubotFilmRatings.Score> scores) {
         SearchCards result = new SearchCards();
         java.util.Set<String> seen = new java.util.HashSet<>();
         boolean decided = false;
@@ -252,7 +281,8 @@ public final class UtubotFilmsBrowse {
                     decided = true;
                 }
 
-                (isSeries ? result.series : result.films).add(card(item.type, item.titleId, item.name, item.poster, isSeries ? "Series" : "Film", 0f));
+                (isSeries ? result.series : result.films).add(card(item.type, item.titleId, item.name, item.poster,
+                        isSeries ? "Series" : "Film", 0f, scores.get(item.titleId)));
             }
         }
 

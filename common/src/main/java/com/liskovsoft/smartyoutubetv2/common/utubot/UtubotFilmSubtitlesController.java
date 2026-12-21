@@ -442,12 +442,15 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         } else if (Choice.EMBEDDED.equals(entry.kind) && entry.handle instanceof FormatItem) {
             Choice choice = new Choice(Choice.EMBEDDED, entry.id, entry.lang, 0);
             remember(store, film, choice);
-            getPlayer().setFilmSubtitle(null, "", "", "");
+            // The track of the file is selected first, so the words change without the source being opened again; the subtitle from
+            // the internet is then no longer the one selected and is only dropped from the pick of this title
             getPlayer().setFormat((FormatItem) entry.handle);
+            getPlayer().setFilmSubtitle(null, "", "", "");
         } else {
             Choice choice = new Choice(Choice.OFF, "", "", 0);
             remember(store, film, choice);
             getPlayer().setFormat(FormatItem.SUBTITLE_NONE);
+            getPlayer().setFilmSubtitle(null, "", "", "");
         }
     }
 
