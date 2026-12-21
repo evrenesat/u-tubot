@@ -106,10 +106,12 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         mReadyCuts = null;
 
         // A pick that never got the backend's confirmation only guarded the open it was made for
-        if (mVideo != null && !Helpers.equals(mVideo.videoId, item != null ? item.videoId : null)) {
+        boolean newVideo = mVideo != null && !Helpers.equals(mVideo.videoId, item != null ? item.videoId : null);
+
+        if (newVideo) {
             mLocalPicks.remove(mVideo.videoId);
-            mLastCut = null;
         }
+
         mOfferingCut = null;
 
         // A cut that waits to be applied is re-armed too: stopSkipping clears it, and a reload of the same video comes before the length
@@ -140,6 +142,13 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         }
 
         mVideo = item;
+
+        // After the old video's cut is disposed of above: a turnOff on the way out would otherwise remember it for the video that
+        // just ended, and the one-press button would show "Cut on" for a cut that is not this video's
+        if (newVideo) {
+            mLastCut = null;
+        }
+
         showMenuCutLabel();
         updateCutSkipButton();
         updateCutOnButton();
@@ -521,7 +530,22 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
             return true;
         }
 
-        if (mLastCut != null && isPlayingVideo(mLastCut)) {
+        if (mLastCut != null) {
+            Video video = getVideo();
+
+            if (video == null || !Helpers.equals(video.videoId, mLastCut.videoId)) {
+                // The remembered cut is not the video that plays: the button must not stay a press that does nothing
+                mLastCut = null;
+                updateCutOnButton();
+                return false;
+            }
+
+            if (!isLivePlayer()) {
+                // The engine is released for a moment (a format change, the fixer's restart): the video is the same, so the memory
+                // stays and the press works once the engine is back
+                return false;
+            }
+
             long durationMs = getPlayer().getDurationMs();
 
             if (durationMs <= 0) {
@@ -532,7 +556,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
                 return true;
             }
 
-            if (UtubotCutSkipper.matchesDuration(mLastCut, durationMs, UtubotCutSkipper.toleranceFor(getVideo()))) {
+            if (UtubotCutSkipper.matchesDuration(mLastCut, durationMs, UtubotCutSkipper.toleranceFor(video))) {
                 Cut cut = mLastCut;
                 noteLocalPick(cut);
                 rememberCutChoice(cut);
@@ -541,8 +565,9 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
             }
 
             // The video plays another length now: the remembered cut can never come back, so the button goes away instead of a
-            // press that does nothing
+            // press that does nothing, and the cut that waited for the length goes with it
             mLastCut = null;
+            mPendingCut = null;
             updateCutOnButton();
             MessageHelpers.showLongMessage(getContext(), getContext().getString(R.string.utubot_cut_other_length));
         }
@@ -769,6 +794,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
 
         mCut = cut;
         mLastCut = null;
+        mPendingCut = null; // the cut is on: a press that waited for the length must not apply it a second time
         mSkipActive = true;
         FilmCache.onCut(cut.videoId, keptRanges(cut));
         mSkipper = new UtubotCutSkipper(cut, activeSponsorSegments(), this::isSponsorSegmentSkipped);
