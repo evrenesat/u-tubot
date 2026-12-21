@@ -140,8 +140,8 @@ def _repo_with_github_remote(tmp_path):
     _git(src, "commit", "-qm", "release")
     _git(src, "remote", "add", "github", str(bare))
     _git(src, "push", "-q", "github", "main")
-    _git(src, "tag", "utubot-v9.9.9")  # lightweight tag
-    _git(src, "push", "-q", "github", "utubot-v9.9.9")
+    _git(src, "tag", "utubot-v8.8.8")  # lightweight tag
+    _git(src, "push", "-q", "github", "utubot-v8.8.8")
     subprocess.run(["git", "clone", "-q", "-o", "github", str(bare), str(work)], check=True)
     return bare, work, _git(src, "rev-parse", "HEAD")
 
@@ -154,9 +154,9 @@ def _run_emitted_gate(monkeypatch, tmp_path, work, commit):
     monkeypatch.setattr(watchdog, "UTUBOT_REPO_DIR", str(work))
     monkeypatch.setattr(watchdog, "TV_INSTALL", "true")
     monkeypatch.setattr(watchdog, "GATE_LOG", str(tmp_path / "gate.log"))
-    facts = {"forge": {"releases": [{"tag": "utubot-v9.9.9", "commit": commit, "published_at": "x"}]},
+    facts = {"forge": {"releases": [{"tag": "utubot-v8.8.8", "commit": commit, "published_at": "x"}]},
              "gate": {"gate_or_install_running": [], "pass_versions": []}, "host": {"p100_free_gib": 1000}}
-    assert watchdog.act({"action": "run_release_gate", "version": "9.9.9"}, facts, [], {}) == "started gate for 9.9.9"
+    assert watchdog.act({"action": "run_release_gate", "version": "8.8.8"}, facts, [], {}) == "started gate for 8.8.8"
     result = subprocess.run(["bash", "-c", emitted[0]], capture_output=True, text=True)
     return result.returncode, (tmp_path / "gate.log").read_text()
 
@@ -164,22 +164,22 @@ def _run_emitted_gate(monkeypatch, tmp_path, work, commit):
 def test_emitted_gate_runs_with_a_lightweight_tag_on_github(monkeypatch, tmp_path):
     _, work, sha = _repo_with_github_remote(tmp_path)
     rc, log = _run_emitted_gate(monkeypatch, tmp_path, work, sha)
-    assert rc == 0 and "GATE-RAN 9.9.9" in log
+    assert rc == 0 and "GATE-RAN 8.8.8" in log
 
 
 def test_emitted_gate_recreates_a_missing_tag_from_the_release_commit(monkeypatch, tmp_path):
     bare, work, sha = _repo_with_github_remote(tmp_path)
-    _git(bare, "tag", "-d", "utubot-v9.9.9")
-    _git(work, "tag", "-d", "utubot-v9.9.9")
+    _git(bare, "tag", "-d", "utubot-v8.8.8")
+    _git(work, "tag", "-d", "utubot-v8.8.8")
     rc, log = _run_emitted_gate(monkeypatch, tmp_path, work, sha)
-    assert rc == 0 and "GATE-RAN 9.9.9" in log
-    assert _git(work, "rev-parse", "utubot-v9.9.9^{commit}") == sha
+    assert rc == 0 and "GATE-RAN 8.8.8" in log
+    assert _git(work, "rev-parse", "utubot-v8.8.8^{commit}") == sha
 
 
 def test_emitted_gate_fails_when_the_tag_is_missing_and_the_commit_unknown(monkeypatch, tmp_path):
     bare, work, _ = _repo_with_github_remote(tmp_path)
-    _git(bare, "tag", "-d", "utubot-v9.9.9")
-    _git(work, "tag", "-d", "utubot-v9.9.9")
+    _git(bare, "tag", "-d", "utubot-v8.8.8")
+    _git(work, "tag", "-d", "utubot-v8.8.8")
     rc, log = _run_emitted_gate(monkeypatch, tmp_path, work, "main")
     assert rc != 0 and "GATE-RAN" not in log
 

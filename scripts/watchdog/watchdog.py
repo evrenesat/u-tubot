@@ -296,7 +296,7 @@ def act(a, facts, found, state):
             fetch = f"git fetch -q github tag {tag} && "
         cmd = (f"set -o pipefail; cd {UTUBOT_REPO_DIR} && {{ echo \"$(date -Is) watchdog gate {ver}\"; "
                f"{fetch}"
-               f"git show {tag}:scripts/happy_path_release.sh > {script} && "
+               f"git show {tag}:scripts/happy_path_release.sh > {script} && chmod +x {script} && "
                f"bash {script} {ver} && {TV_INSTALL} --require-pass {ver}; }} >> {GATE_LOG} 2>&1")
         systemd_run(f"utubot-gate-{ver.replace('.', '-')}", cmd)
         automation_candidate(state, "run_release_gate",
