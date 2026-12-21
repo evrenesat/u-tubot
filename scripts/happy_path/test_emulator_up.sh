@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Tests of scripts/happy_path/emulator_up.sh with a stub emulator and adb (no emulator, no network, no root):
+#     scripts/happy_path/test_emulator_up.sh
+# shellcheck disable=SC2034 # the HP_EMU_* variables belong to the sourced helper
+set -uo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+T=$(mktemp -d)
+trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$T"' EXIT
+. "$HERE/emulator_up.sh"
+
+FAILS=0
+check() { # NAME EXPECTED ACTUAL
+  if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$2] got [$3]"; FAILS=$((FAILS + 1)); fi
+}
+starts() { local n; n=$(grep -c '^start ' "$STUB_LOG" 2>/dev/null); echo "${n:-0}"; }
+second_start() { grep '^start ' "$STUB_LOG" 2>/dev/null | sed -n 2p; }
+
+# A stub emulator: records that it started and whether the emulator before it was still alive, holds the console
+# port when asked to, and dies on the signal the suite sends. A stub adb answers the boot property only for a
+# live emulator, and on `emu kill` it stops the recorded one (and, when asked, lets the next one boot).
+mkdir -p "$T/bin"
+cat >"$T/bin/fake-emulator" <<'PY'
+#!/usr/bin/env python3
+import os, socket, sys, time
+log, pidfile, port = sys.argv[1], sys.argv[2], sys.argv[3]
+prev = open(pidfile).read().strip() if os.path.exists(pidfile) else ""
+alive = 0
+if prev:
+    try:
+        os.kill(int(prev), 0)
+        alive = 1
+    except OSError:
+        pass
+with open(log, "a") as f:
+    f.write("start pid=%d prev=%s prev_alive=%d\n" % (os.getpid(), prev or "-", alive))
+with open(pidfile, "w") as f:
+    f.write(str(os.getpid()))
+print("fake emulator %d started" % os.getpid(), flush=True)
+if port:
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("127.0.0.1", int(port)))
+    s.listen(1)
+time.sleep(300)
+PY
+cat >"$T/bin/adb" <<'SH'
+#!/usr/bin/env bash
+case " $* " in
+  *" getprop sys.boot_completed "*)
+    boot=$(cat "$STUB_BOOT_FILE" 2>/dev/null || echo 0)
+    kill -0 "$(cat "$STUB_PIDFILE" 2>/dev/null)" 2>/dev/null || boot=0
+    echo "$boot"; exit 0 ;;
+  *" emu kill "*)
+    echo "emu kill" >>"$STUB_KILLS"; [ "${STUB_BOOT_AFTER_KILL:-0}" = 1 ] && echo 1 >"$STUB_BOOT_FILE"
+    [ "${STUB_EMU_KILL_FAILS:-0}" = 1 ] && exit 1
+    kill "$(cat "$STUB_PIDFILE" 2>/dev/null)" 2>/dev/null; exit 0 ;;
+esac
+exit 0
+SH
+chmod +x "$T/bin/fake-emulator" "$T/bin/adb"
+export PATH="$T/bin:$PATH"
+export STUB_LOG="$T/starts.log" STUB_PIDFILE="$T/emu.pid" STUB_BOOT_FILE="$T/boot" STUB_KILLS="$T/kills.log"
+export STUB_BOOT_AFTER_KILL=0
+restart() { rm -f "$STUB_LOG" "$STUB_PIDFILE" "$STUB_KILLS"; echo 0 >"$STUB_BOOT_FILE"; }
+HP_EMU_STOP_TIMEOUT_S=2
+HP_EMU_BOOT_TIMEOUT_S=1
+HP_EMU_LAUNCH=("$T/bin/fake-emulator" "$STUB_LOG" "$STUB_PIDFILE" "")
+
+# --- the lock: one emulator at a time on this host, refused at once rather than waited out
+HP_EMU_LOCK="$T/taken.lock"
+hp_emu_lock
+check "a free emulator lock is taken" 0 $?
+check "the run knows it holds the lock" 1 "$HP_EMU_LOCKED"
+HP_EMU_LOCK="$T/free.lock" HP_EMU_LOCKED=0
+( HP_EMU_LOCK="$T/free.lock"; hp_emu_lock && sleep 3 ) & HOLDER=$!
+sleep 0.5
+start=$(date +%s)
+hp_emu_lock 2>"$T/refused.err"
+check "a held emulator lock is refused" 1 $?
+check "the refusal does not wait it out" 1 "$(( $(date +%s) - start <= 2 ))"
+check "the refusal names the lock" 1 "$(grep -c "$T/free.lock" "$T/refused.err")"
+check "the run does not claim the lock" 0 "$HP_EMU_LOCKED"
+kill $HOLDER 2>/dev/null; wait $HOLDER 2>/dev/null
+
+# --- a boot timeout: one retry, and the failed emulator is gone before the next one starts
+HP_EMU_LOCK="$T/retry.lock" HP_EMU_RETRIES=1
+restart
+hp_emu_lock
+hp_emu_up emulator-5554 "$T/run-retry"
+check "a boot that never completes fails" 1 $?
+check "the boot is tried twice" 2 "$(starts)"
+check "the failed emulator is dead before the retry" 1 "$(second_start | grep -c 'prev_alive=0')"
+check "each failed attempt is killed through adb" 2 "$(grep -c '^emu kill' "$STUB_KILLS")"
+check "the first attempt keeps its own log" 1 "$(test -s "$T/run-retry/emulator-1.log" && echo 1 || echo 0)"
+check "the retry logs to its own file" 1 "$(test -s "$T/run-retry/emulator-2.log" && echo 1 || echo 0)"
+
+# --- without the lock there is no retry: a contended host fails once, not twice as long
+HP_EMU_LOCK="$T/nolock.lock" HP_EMU_LOCKED=0 HP_EMU_RETRIES=1
+restart
+hp_emu_up emulator-5554 "$T/run-nolock"
+check "a boot that never completes fails without the lock" 1 $?
+check "no retry happens without the emulator lock" 1 "$(starts)"
+
+# --- the shared suite waits once by default; only the gate asks for the retry
+check "the suite's default is a single boot attempt" 0 "$(env -u HP_EMU_RETRIES bash -c ". '$HERE/emulator_up.sh'; echo \$HP_EMU_RETRIES")"
+HP_EMU_LOCKED=1 HP_EMU_RETRIES=0
+restart
+hp_emu_up emulator-5554 "$T/run-once"
+check "HP_EMU_RETRIES=0 starts the emulator once" 1 "$(starts)"
+
+# --- a boot that succeeds on the retry, on a port the previous instance still held
+HP_EMU_LOCK="$T/second.lock" HP_EMU_RETRIES=1 HP_EMU_PORT=25831 HP_EMU_BOOT_TIMEOUT_S=3
+export STUB_BOOT_AFTER_KILL=1
+HP_EMU_LAUNCH=("$T/bin/fake-emulator" "$STUB_LOG" "$STUB_PIDFILE" "$HP_EMU_PORT")
+restart
+hp_emu_lock
+hp_emu_up emulator-5554 "$T/run-second"
+check "a boot that completes on the retry passes" 0 $?
+check "the emulator was started twice" 2 "$(starts)"
+check "the second instance found the port free" 1 "$(second_start | grep -c 'prev_alive=0')"
+hp_emu_stop "$HP_EMU_PID" emulator-5554
+check "the stopped emulator leaves its port" 0 $?
+
+# --- `emu kill` that fails changes nothing: the suite kills the emulator it started and waits for it
+HP_EMU_LOCK="$T/unkillable.lock" HP_EMU_RETRIES=1 HP_EMU_PORT=25832 HP_EMU_BOOT_TIMEOUT_S=1
+export STUB_EMU_KILL_FAILS=1 STUB_BOOT_AFTER_KILL=0
+HP_EMU_LAUNCH=("$T/bin/fake-emulator" "$STUB_LOG" "$STUB_PIDFILE" "$HP_EMU_PORT")
+restart
+hp_emu_lock
+hp_emu_up emulator-5554 "$T/run-unkillable"
+check "a boot that never completes fails" 1 $?
+check "the emulator is dead although emu kill failed" 1 "$(second_start | grep -c 'prev_alive=0')"
+check "the port is free although emu kill failed" 0 $?
+
+[ "$FAILS" = 0 ] && echo "all passed" || { echo "$FAILS failed"; exit 1; }

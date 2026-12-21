@@ -9,11 +9,15 @@
 #   - scripts/emulator_mock_films.py: the catalogue, the streams add-on, subtitles, the film file and YouTube's search;
 #   - an Android TV emulator as uid nobody, with the loopback-only firewall rule of that uid (added if missing, removed again only
 #     when this run added it).
-# Everything runs under the Android lock (/tmp/utubot-android.lock). Exit 0 and a pass file only when every step passed.
+# Everything runs under the Android lock (/tmp/utubot-android.lock) and the emulator lock (/tmp/utubot-emulator.lock,
+# taken before the emulator and held for the run: one emulator at a time on this host). Exit 0 and a pass file only when
+# every step passed; 5 when another run holds the emulator lock; 1 when the emulator did not boot, a step failed, or the
+# Android lock stayed held past HP_LOCK_WAIT_S.
 #
-#   HP_WORK     working directory (default /tmp/utubot-happy-path): logs, screenshots, data, the emulator's home
-#   HP_RESULTS  where the signed-off pass file goes (default /root/code/temp/happy-path)
-#   HP_AVD_PORT console port of the emulator (default 5554; adb serial emulator-<port>)
+#   HP_WORK        working directory (default /tmp/utubot-happy-path): logs, screenshots, data, the emulator's home
+#   HP_RESULTS     where the signed-off pass file goes (default /root/code/temp/happy-path)
+#   HP_AVD_PORT    console port of the emulator (default 5554; adb serial emulator-<port>)
+#   HP_EMU_RETRIES boot attempts after the first (default 0; the release gate asks for one, scripts/happy_path/emulator_up.sh)
 set -uo pipefail
 
 APK=${1:-}
@@ -33,8 +37,12 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 LOCK=/tmp/utubot-android.lock
 if [ -z "${HP_LOCKED:-}" ]; then
   export HP_LOCKED=1
-  exec flock "$LOCK" "$0" "$APK" ${ONLY:+--only "$ONLY"} $([ "$KEEP" = 1 ] && echo --keep)
+  exec flock -w "${HP_LOCK_WAIT_S:-3600}" "$LOCK" "$0" "$APK" ${ONLY:+--only "$ONLY"} $([ "$KEEP" = 1 ] && echo --keep)
 fi
+. "$REPO/scripts/happy_path/emulator_up.sh"
+# The emulator lock is taken before any work: a host that already runs an emulator fails at once instead of
+# racing it for memory (UTB-1272). Order is always the Android lock, then this one.
+hp_emu_lock || { echo "this suite needs the emulator ($HP_EMU_LOCK is held by another run)"; exit 5; }
 
 W=${HP_WORK:-/tmp/utubot-happy-path}
 RESULTS=${HP_RESULTS:-/root/code/temp/happy-path}
@@ -89,7 +97,8 @@ if [ ! -d "$W/avdhome/tv.avd" ]; then
   echo no | ANDROID_AVD_HOME="$W/avdhome" JAVA_HOME=${JAVA_HOME:-/opt/jdk-25} $SDK/cmdline-tools/latest/bin/avdmanager create avd \
     -n tv -k "system-images;android-34;android-tv;x86" -d tv_1080p --force >/dev/null 2>&1 || { echo "cannot create the AVD"; exit 1; }
 fi
-adb kill-server >/dev/null 2>&1; adb start-server >/dev/null 2>&1
+# The adb server must not inherit the emulator lock fd: a kept server would hold it after this run (UTB-1272).
+adb kill-server >/dev/null 2>&1; adb start-server >/dev/null 2>&1 9>&-
 chown -R $NOBODY:nogroup "$W/uhome" "$W/avdhome"
 
 # --- backend, model, film stubs (all on loopback)
@@ -109,21 +118,14 @@ curl -sf -X POST -H "Authorization: Bearer happy-path-token" -H 'content-type: a
   || { echo "the Stremio fixture login failed"; exit 1; }
 echo "stubs up after $(( $(ts) - START )) s"
 
-# --- the emulator, as uid nobody (one retry on boot timeout)
+# --- the emulator, as uid nobody, under the emulator lock (one emulator at a time on this host)
 SERIAL=emulator-$EMU_PORT
-EMU_BOOTED=0
-for attempt in 1 2; do
-  [ $attempt -gt 1 ] && echo "emulator retry attempt 2 after boot timeout" \
-    && { adb -s $SERIAL emu kill >/dev/null 2>&1; sleep 5; }
-  env "${EMU_ENV[@]}" setpriv --reuid=$NOBODY --regid=$NOBODY --groups="$(getent group kvm | cut -d: -f3)" \
-    $SDK/emulator/emulator -avd tv -port "$EMU_PORT" -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim \
-    -memory 2048 -cores 2 -dns-server 127.0.0.1 -gpu swiftshader_indirect >"$RUN/emulator.log" 2>&1 & PIDS+=($!)
-  for _ in $(seq 240); do
-    [ "$(adb -s $SERIAL shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { EMU_BOOTED=1; break; }; sleep 1
-  done
-  [ $EMU_BOOTED = 1 ] && break
-done
-[ $EMU_BOOTED = 1 ] || { echo "emulator did not boot"; exit 1; }
+HP_EMU_PORT=$EMU_PORT
+HP_EMU_LAUNCH=(env "${EMU_ENV[@]}" setpriv --reuid=$NOBODY --regid=$NOBODY --groups="$(getent group kvm | cut -d: -f3)"
+  "$SDK/emulator/emulator" -avd tv -port "$EMU_PORT" -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim
+  -memory 2048 -cores 2 -dns-server 127.0.0.1 -gpu swiftshader_indirect)
+hp_emu_up "$SERIAL" "$RUN" || { echo "emulator did not boot"; exit 1; }
+PIDS+=("$HP_EMU_PID")
 echo "emulator booted after $(( $(ts) - START )) s"
 adb -s $SERIAL shell settings put global window_animation_scale 0
 adb -s $SERIAL shell settings put global transition_animation_scale 0

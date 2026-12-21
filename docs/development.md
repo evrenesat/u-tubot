@@ -142,11 +142,14 @@ Unit tests cover the logic (`UtubotPanelModelTest`, `PanelCoordinatorTest`, `Utu
 they can't: the real skins, focus and the framework's own refocusing.
 
 Run the emulator as a non-root user: it crashes (SIGSEGV) when started as root. Create the AVDs once with the installed system image
-and start one in the background:
+and start one in the background. One emulator runs at a time on a host: every start takes `/tmp/utubot-emulator.lock` with `flock -n`,
+so a start that finds it held fails at once instead of racing the holder for memory. The happy-path suite and the release gate take the
+same lock; the gate used to wait for "no qemu process" (`pgrep`) and a worker's emulator could start inside that window, which is the
+20 Dec gate failure (UTB-1272):
 
 ```sh
 avdmanager create avd -n tv -k "system-images;android-34;android-tv;x86" -b x86
-emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 &
+flock -n /tmp/utubot-emulator.lock emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 &
 ```
 
 Wait for `Boot completed` in the emulator log and `adb -s emulator-5554 devices` to list `emulator-5554`; the first cold boot of a fresh
@@ -183,7 +186,7 @@ hw.screen = multi-touch
 Then start it on its own port and use `-s emulator-5556` on the `adb` calls above:
 
 ```sh
-emulator -avd tablet -port 5556 -no-window -no-audio -memory 2048 -cores 2 &
+flock -n /tmp/utubot-emulator.lock emulator -avd tablet -port 5556 -no-window -no-audio -memory 2048 -cores 2 &
 ```
 
 That is a 10.1" tablet (1920×1200 at 240 dpi, multi-touch).
@@ -287,7 +290,7 @@ ffmpeg -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -
 unshare -n sleep 14400 &  NS="nsenter -t $! -n"   # (pid of the sleep: pgrep -n -x sleep)
 $NS ip link set lo up
 $NS python3 scripts/emulator_mock_backend.py --port 18790 --vtt temp/captions.vtt --media temp/media &
-$NS emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 &
+$NS flock -n /tmp/utubot-emulator.lock emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 &
 ADB="$NS adb -P 5038 -s emulator-5554"      # never the shared adb server on 5037
 $ADB install -r smarttubetv/build/outputs/apk/stutubot/debug/u-tubot_<ver>_x86.apk       # prefs as above (url, token)
 $NS curl "localhost:18790/__mock/captions?video=harnessCapA&state=running&after=25"        # a job that finishes while it plays
@@ -321,8 +324,11 @@ tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
 Stubs: the real `ai-backend` of the checkout (`scripts/happy_path/backend.py`) with Stremio's HTTP replaced by `scripts/happy_path/fixtures.py`, the editor
 model by the backend tests' mock OpenAI server, `[youtube] offline`; `scripts/emulator_mock_films.py` is the catalogue, add-on, subtitles, film file
 (byte ranges, `/__mock/media?latency=S`) and YouTube search. The emulator runs as uid nobody under the loopback-only firewall rule of that uid (added if
-missing and removed again only when the run added it). The whole run holds `/tmp/utubot-android.lock`. `HP_WORK`, `HP_RESULTS` and `HP_AVD_PORT` change
-the working directory, the pass-file directory and the emulator port; `--only 2,3` runs some steps (never signs off); `--keep` leaves the emulator up.
+missing and removed again only when the run added it). The whole run holds `/tmp/utubot-android.lock` and, from before the emulator starts,
+`/tmp/utubot-emulator.lock` (the one emulator of this host; a run that finds it held exits 5 at once instead of racing it, UTB-1272).
+`HP_WORK`, `HP_RESULTS` and `HP_AVD_PORT` change
+the working directory, the pass-file directory and the emulator port; `--only 2,3` runs some steps (never signs off); `--keep` leaves the emulator up,
+and with it the emulator lock, until that emulator is stopped.
 
 Sign-off: a run that passes every step writes `/root/code/temp/happy-path/pass-<versionName of the apk>.json` (version, result, apk SHA-256, commit,
 steps and seconds); a failed run writes `last-fail-<version>.json`. The owner's TV only gets a release that has such a file: `tv-install --require-pass
@@ -370,7 +376,7 @@ the mode-specific preset labels and states, and a failed Watched preset's Retry 
 ffmpeg -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 240 -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart temp/media/test.mp4
 unshare -n sleep 14400 &  NS="nsenter -t $! -n"; $NS ip link set lo up     # no internet for the emulator
 $NS python3 scripts/emulator_mock_backend.py --port 18790 --cuts-delay 6 --media temp/media &
-$NS emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 &
+$NS flock -n /tmp/utubot-emulator.lock emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 &
 ADB="$NS adb -P 5038 -s emulator-5554"      # never the shared adb server on 5037
 $ADB install -r smarttubetv/build/outputs/apk/stutubot/debug/u-tubot_<ver>_x86.apk       # prefs as above (url, token)
 $ADB logcat -c
