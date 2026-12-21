@@ -33,6 +33,16 @@ public class UtubotFilmsCatalogTest {
     }
 
     @Test
+    public void theServerScoreReplacesTheCataloguesOneOnTheFactsLine() throws Exception {
+        String body = "{\"metas\":[{\"id\":\"tt1\",\"type\":\"movie\",\"name\":\"One\",\"releaseInfo\":\"2020\",\"imdbRating\":\"7.8\"}]}";
+        Item item = UtubotFilmsCatalog.parseList(body, "movie").get(0);
+
+        assertEquals("2020  |  IMDb 7.8", item.facts());
+        assertEquals("2020  |  IMDb 9.1", item.facts(new UtubotFilmRatings.Score(9.1, 0, 0, 0)));
+        assertEquals("2020  |  IMDb 7.8", item.facts(new UtubotFilmRatings.Score(0, 91, 87, 0)));
+    }
+
+    @Test
     public void readsASeriesWithItsEpisodes() throws Exception {
         JSONObject meta = new JSONObject("{\"id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\",\"runtime\":\"45 min\",\"videos\":["
                 + "{\"season\":2,\"episode\":1,\"title\":\"B\"},{\"season\":1,\"episode\":2,\"title\":\"A2\"},{\"season\":1,\"episode\":1,\"title\":\"A1\"},"
