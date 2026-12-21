@@ -761,6 +761,16 @@ above cover them. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode lis
 
 `GET /v1/films/continue` is the Continue watching list of the signed-in user, computed on the server by `derive_continue` (`ai-backend/src/utubot/film_continue.py`) from the progress rows, the watched states and the stored episode lists. It returns the newest 100 cards (`more` is true when others are left out) and the titles it hides, each with its reason. `seq` and a strong `ETag` let a client skip an unchanged list with `If-None-Match`. A series whose list is missing starts a background fetch and is shown as `finished_unknown` until the list exists. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Continue watching on the server".
 
+## Scores of a film or series
+
+`GET /v1/films/ratings?ids=<IMDb ids>` answers the IMDb score (out of ten) and the Rotten Tomatoes ones (whole percents) of the titles a
+screen shows, read from one public ratings service (`[films.ratings] url`, OMDb by default) by IMDb id and kept in `film_ratings` for
+`ttl_s` (a month); a title the service does not know, or one whose fetch failed, is asked again after `retry_s` (a day). The service needs
+an API key: `[films.ratings] api_key_env` names the environment variable that holds it (`UTUBOT_OMDB_API_KEY` by default) — the key is
+never in the config, never logged and never sent to a client, and without it the route answers `{"enabled":false,"items":[]}` and the films
+screens show no score. Only the IMDb id leaves the server. Tunables: `[films.ratings] max_ids` (120 per call), `max_parallel` (6 at a
+time), `timeout_s` (10 s). Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Scores of a title: IMDb and Rotten Tomatoes".
+
 ## Web settings
 
 `[settings_sync] enabled = true` switches on the Settings page of the web UI and the TV's settings sync (plan

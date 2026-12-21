@@ -33,6 +33,16 @@ public class UtubotFilmsCatalogTest {
     }
 
     @Test
+    public void theServerScoreReplacesTheCataloguesOneOnTheFactsLine() throws Exception {
+        String body = "{\"metas\":[{\"id\":\"tt1\",\"type\":\"movie\",\"name\":\"One\",\"releaseInfo\":\"2020\",\"imdbRating\":\"7.8\"}]}";
+        Item item = UtubotFilmsCatalog.parseList(body, "movie").get(0);
+
+        assertEquals("2020  |  IMDb 7.8", item.facts());
+        assertEquals("2020  |  IMDb 9.1", item.facts(new UtubotFilmRatings.Score(9.1, 0, 0, 0)));
+        assertEquals("2020  |  IMDb 7.8", item.facts(new UtubotFilmRatings.Score(0, 91, 87, 0)));
+    }
+
+    @Test
     public void readsASeriesWithItsEpisodes() throws Exception {
         JSONObject meta = new JSONObject("{\"id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\",\"runtime\":\"45 min\",\"videos\":["
                 + "{\"season\":2,\"episode\":1,\"title\":\"B\"},{\"season\":1,\"episode\":2,\"title\":\"A2\"},{\"season\":1,\"episode\":1,\"title\":\"A1\"},"
@@ -182,5 +192,36 @@ public class UtubotFilmsCatalogTest {
         assertEquals(null, UtubotFilmsCatalog.neighborEpisode(episodes, 2, 1, true));
         // a missing episode has no neighbor
         assertEquals(null, UtubotFilmsCatalog.neighborEpisode(episodes, 1, 9, true));
+    }
+
+    /**
+     * The details of a title are asked for — and so kept — by its own id: nothing on the details path goes by the title, the poster
+     * or the position of the card that opened it (two titles named alike are two titles).
+     */
+    @Test
+    public void theDetailsOfATitleAreAskedForByIdAndNotByItsName() throws Exception {
+        TinyHttpServer http = new TinyHttpServer();
+        java.util.Queue<String> asked = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+        try {
+            http.on("/meta/", request -> {
+                asked.add(request.path);
+                String id = request.path.substring("/meta/movie/".length(), request.path.length() - ".json".length());
+
+                return new TinyHttpServer.Response(200, "{\"meta\":{\"id\":\"" + id + "\",\"type\":\"movie\",\"name\":\"Dune\"}}");
+            });
+
+            UtubotFilmsCatalog catalog = new UtubotFilmsCatalog("http://127.0.0.1:" + http.getPort());
+            Item first = catalog.meta("movie", "tt1");
+            Item second = catalog.meta("movie", "tt2");
+
+            assertEquals("each title's details are asked for by its own id",
+                    Arrays.asList("/meta/movie/tt1.json", "/meta/movie/tt2.json"), new java.util.ArrayList<>(asked));
+            assertEquals("tt1", first.id);
+            assertEquals("tt2", second.id);
+            assertEquals("both are named Dune, and each answer is the one of its id", first.name, second.name);
+        } finally {
+            http.stop();
+        }
     }
 }

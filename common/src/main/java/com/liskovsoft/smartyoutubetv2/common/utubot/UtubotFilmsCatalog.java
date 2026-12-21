@@ -65,10 +65,19 @@ public class UtubotFilmsCatalog {
 
         /** The line under the title: year, runtime, rating */
         public String facts() {
+            return facts(null);
+        }
+
+        /**
+         * The same line with the IMDb score of the server ({@link UtubotFilmRatings.Score}) when it has one, and
+         * the catalogue's own otherwise: one IMDb score is shown, never two that may disagree.
+         */
+        public String facts(@Nullable UtubotFilmRatings.Score score) {
             StringBuilder text = new StringBuilder();
             append(text, year);
             append(text, runtime);
-            append(text, rating.isEmpty() ? "" : "IMDb " + rating);
+            append(text, score != null && !score.imdbText().isEmpty() ? score.imdbText()
+                    : rating.isEmpty() ? "" : "IMDb " + rating);
 
             return text.toString();
         }

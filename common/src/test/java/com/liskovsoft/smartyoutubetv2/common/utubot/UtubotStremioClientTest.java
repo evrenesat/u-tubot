@@ -11,7 +11,12 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
@@ -268,5 +273,75 @@ public class UtubotStremioClientTest {
 
         assertEquals(0, result.items.size());
         assertTrue(result.items.isEmpty());
+    }
+
+    @Test
+    public void theScoresOfAScreenGoInBatchesOfImdbIdsOnly() throws Exception {
+        List<String> asked = Collections.synchronizedList(new ArrayList<>());
+        mServer.on("/v1/films/ratings", request -> {
+            asked.add(request.query);
+
+            StringBuilder items = new StringBuilder("{\"enabled\":true,\"items\":[");
+            String ids = idsAsked(request.query);
+            boolean first = true;
+
+            for (String id : ids.split(",")) {
+                if (!first) {
+                    items.append(',');
+                }
+                first = false;
+                items.append("{\"id\":\"").append(id).append("\",\"imdb\":8.9}");
+            }
+
+            return new TinyHttpServer.Response(200, items.append("]}").toString());
+        });
+
+        List<String> ids = new ArrayList<>();
+
+        for (int n = 1; n <= 250; n++) {
+            ids.add(String.format(Locale.US, "tt%07d", n));
+        }
+
+        ids.add("kitsu:1");
+        ids.add("tt0000001");
+
+        Map<String, UtubotFilmRatings.Score> scores = client().ratings(ids);
+
+        assertEquals("one score per IMDb id, the duplicate asked once", 250, scores.size());
+        assertFalse(scores.containsKey("kitsu:1"));
+        assertEquals("the ids go in batches the server accepts", 3, asked.size());
+
+        for (String query : asked) {
+            String[] batch = idsAsked(query).split(",");
+            assertTrue("a batch is not longer than the server's max", batch.length <= 100);
+
+            for (String id : batch) {
+                assertTrue(id.startsWith("tt"));
+            }
+        }
+    }
+
+    @Test
+    public void noImdbIdAsksTheServerNothing() throws Exception {
+        AtomicReference<Boolean> called = new AtomicReference<>(false);
+        mServer.on("/v1/films/ratings", request -> {
+            called.set(true);
+            return new TinyHttpServer.Response(200, "{\"enabled\":true,\"items\":[]}");
+        });
+
+        assertTrue(client().ratings(Arrays.asList("kitsu:1", "tmdb:5", "")).isEmpty());
+        assertFalse(called.get());
+    }
+
+    private static String idsAsked(String query) {
+        String decoded;
+
+        try {
+            decoded = java.net.URLDecoder.decode(query, "UTF-8");
+        } catch (java.io.UnsupportedEncodingException e) {
+            throw new AssertionError(e);
+        }
+
+        return decoded.substring(decoded.indexOf('=') + 1);
     }
 }
