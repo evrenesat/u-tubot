@@ -204,6 +204,8 @@ extension's tests use these controls (all are local, no real service is contacte
 | `GET /__mock/set?panel=ok\|400\|404` | the status of a `prompt=panel` summary; `?reason=private` adds that reason to a `failed` answer |
 | `POST /v1/prompts/import {"url"}`, `POST /v1/prompts/refresh`, `PUT /v1/prompts/default {"key"}` | an imported set (id = the URL's last path part), `{"ok":true}`, the changed default (`404` for an unknown key) |
 | `GET /__mock/processed?state=items\|empty\|fail` | `GET /v1/processed?limit=N` answers two canned videos with loopback thumbnails, nothing, or an error |
+| `GET /v1/films/library`, `/v1/films/states`, `/v1/films/progress`, `/v1/films/catalogs`, `/v1/films/ratings?ids=` | the Films section: six made-up titles (posters from `--films`, `scripts/emulator_mock_films.py`), empty states and progress, no Stremio account (no catalog rows), and the made-up scores of a title — the ratings service is never contacted |
+| `GET /__mock/ratings?on=1\|0` | the scores on or off; off answers what a server without the ratings service's key answers (`{"enabled":false,"items":[]}`), so no score is shown anywhere |
 
 `OPTIONS` answers `405` and is logged. The tests of the controls are in `ai-backend/tests/test_emulator_mock.py`; the TV recipes above
 replay the same defaults.
@@ -305,7 +307,8 @@ each asserting something visible (uiautomator text, the activity on top, a pictu
 tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
 
 1. the app starts and shows the main screen (top bar, clock, the left rail);
-2. Films: OK on a film card opens the details page; the title and the streams show within 2 s;
+2. Films: OK on a film card opens the details page; the title and the streams show within 2 s, and the title's scores follow
+   (the IMDb score on the facts line, the Rotten Tomatoes ones as chips, from `fixtures.SCORES` of the stub);
 3. Play: the player opens, its state is PLAYING and the picture changes between two screenshots; one Back from the player is the details page and
    one Back from it is the browse screen the film was opened from, with its rows (UTB-1258);
 4. Cuts: pick the stream, the Director's cut menu opens, "Highlights in 5 min" builds with the stubbed editor model (real backend) until the row says
