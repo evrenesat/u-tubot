@@ -6,6 +6,7 @@
 - No emulator was free for the before/after shots (the only adb device is the owner's TV), so this round is verified by the unit tests and the builds below.
 - Verified: `:common:testStutubotDebugUnitTest` green (296 classes, 2870 tests, 7 skipped pre-existing) and `:smarttubetv:assembleStutubotDebug` green. Each new test fails without its fix (checked by reverting the fix and the reordering, then restoring them).
 - Parity: n/a — unchanged from the first round (TV only, `ai/CONTRACT.md`, the film's subtitles).
+- Assumption: the review file ends mid-sentence at finding 2(d) ("the `UtubotFilmSubtitlesController` reordering ("); it is read as that reordering (`setFormat` before `setFilmSubtitle(null)`) lacking a test, and pinned at both levels. The task branch `conduktor/UTB-1290` mirrors the PR branch `conduktor/UTB-1247` (no new PR): the review fixes land on the PR branch the task names, and the mirror lets the task's delivery check see them.
 
 ## 2026-12-20 (UTB-1247: a film's subtitle switch no longer opens the source again)
 
