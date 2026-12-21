@@ -198,6 +198,10 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     }
 
     private void applyEmbedded(Video video, Choice choice) {
+        if (getPlayer() == null || video != getVideo()) {
+            return; // the error path of the internet ask can land after the viewer has left the film
+        }
+
         FormatItem track = findEmbeddedTrack(choice);
 
         if (track != null) {
