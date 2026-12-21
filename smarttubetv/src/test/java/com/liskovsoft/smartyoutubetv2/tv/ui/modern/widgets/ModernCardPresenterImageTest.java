@@ -2,10 +2,12 @@ package com.liskovsoft.smartyoutubetv2.tv.ui.modern.widgets;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.ContextThemeWrapper;
+import android.view.View;
 import android.widget.FrameLayout;
 
 import androidx.leanback.widget.Presenter;
@@ -21,6 +23,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
 
@@ -131,5 +134,24 @@ public class ModernCardPresenterImageTest {
 
         assertFalse("the picture of the card the view shows is applied",
                 current.onResourceReady(new ColorDrawable(Color.GREEN), "http://p/two.jpg", null, DataSource.MEMORY_CACHE, false));
+    }
+
+    @Test
+    public void aFilmReboundOverAVideoCardHidesTheSummaryControl() {
+        Shadows.shadowOf(RuntimeEnvironment.getApplication().getPackageManager())
+                .setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN, true);
+
+        bind(video("vid1"));
+        assertEquals("a video card of a touch screen carries the Summary control",
+                View.VISIBLE, summaryControl().getVisibility());
+
+        bind(film("tt1", "http://p/one.jpg"));
+
+        assertEquals("a film poster keeps no Summary control of the video it replaced",
+                View.GONE, summaryControl().getVisibility());
+    }
+
+    private View summaryControl() {
+        return mCard.findViewById(R.id.modern_card_utubot_summary);
     }
 }
