@@ -6,6 +6,7 @@
 - Minors: the `UtubotFilmSubtitlesOpenTest` class comment no longer says no backend is configured (the internet tests point the settings at their own stub); `mSubtitleOn` is renamed `mSubtitleSettled`, because it means "a subtitle state is settled for this video, the late checks stay quiet", not "subtitles are on" (it is also set for off).
 - Verified: `:common:testStutubotDebugUnitTest` for the subtitle classes is green — `UtubotFilmSubtitlesOpenTest` (17), `UtubotFilmSubtitlesChooseTest` (2), `UtubotFilmSubtitlesTest` (5), `UtubotSubtitlePickerTest` (10), and 737's `FilmSubtitleSwitchTest` (19) and `FilmSubtitleLiveSwitchTest` (4). No emulator was run (the TV release gate shares the machine).
 - Parity: n/a — TV only, the film's subtitles (`ai/CONTRACT.md`); the wire contract, the picker's rows and the screens are unchanged.
+- Assumption: the task branch `conduktor/UTB-1296` mirrors the PR branch `conduktor/UTB-1246` (no new PR): the review fixes land on the PR branch the task names, and the mirror lets the task's delivery check see them.
 
 ## 2026-12-21 (UTB-1247 review round: the stale pending pick is dropped, and the switch is tested with a player attached)
 
