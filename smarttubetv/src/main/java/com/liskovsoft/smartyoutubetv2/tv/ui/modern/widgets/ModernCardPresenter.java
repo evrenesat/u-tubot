@@ -229,8 +229,12 @@ public class ModernCardPresenter extends LongClickPresenter {
 
     /**
      * Notes the image the card shows, and shows the held card when it's in. Only the failure of the last url counts.
+     * <p>
+     * A callback that arrives after the view was bound to another card (a recycled holder) is dropped and reported as handled, so
+     * Glide does not put the previous title's picture or placeholder on it. Package private for the tests (see
+     * {@code ModernCardPresenterImageTest}).
      */
-    private final class ImageListener implements RequestListener<Drawable> {
+    final class ImageListener implements RequestListener<Drawable> {
         private final ModernVideoCard mCard;
         private final String mCardKey;
         private final String mImageUrl;
@@ -251,7 +255,11 @@ public class ModernCardPresenter extends LongClickPresenter {
                 VideoCardPresenter.getImageUrls().setMissing((String) model);
             }
 
-            if (mImageState.wasBoundTo(mCard, mCardKey) && mIsLast && mIsHeld) {
+            if (!mImageState.wasBoundTo(mCard, mCardKey)) {
+                return true;
+            }
+
+            if (mIsLast && mIsHeld) {
                 mHold.ready(mCard);
             }
 
@@ -260,12 +268,14 @@ public class ModernCardPresenter extends LongClickPresenter {
 
         @Override
         public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
-            if (mImageState.wasBoundTo(mCard, mCardKey)) {
-                mImageState.markShown(mCard, mCardKey, mImageUrl, model instanceof String ? (String) model : null);
+            if (!mImageState.wasBoundTo(mCard, mCardKey)) {
+                return true;
+            }
 
-                if (mIsHeld) {
-                    mHold.ready(mCard);
-                }
+            mImageState.markShown(mCard, mCardKey, mImageUrl, model instanceof String ? (String) model : null);
+
+            if (mIsHeld) {
+                mHold.ready(mCard);
             }
 
             return false;
@@ -291,8 +301,9 @@ public class ModernCardPresenter extends LongClickPresenter {
 
         @Override
         public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
+            // A callback of a card the view is bound to no more: no tint of it, and the picture is not applied either
             if (!mImageState.wasBoundTo(mCard, mCardKey)) {
-                return false;
+                return true;
             }
 
             if (resource instanceof BitmapDrawable) {

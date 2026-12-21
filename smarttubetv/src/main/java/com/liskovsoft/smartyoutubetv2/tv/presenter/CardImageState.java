@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.presenter;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCard;
 
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -32,10 +33,27 @@ public final class CardImageState {
         }
 
         if (video.filmCard != null) {
-            return "film:" + video.filmCard.type + ":" + video.filmCard.id;
+            return "film:" + video.filmCard.type + ":" + filmIdOf(video);
         }
 
         return "video:" + (video.videoId != null ? video.videoId : String.valueOf(video.getId()));
+    }
+
+    /**
+     * What tells a film card from another one: its own id, or — when it carries none (the search tile, a catalog entry the server
+     * answers without one) — its poster, its video id, its title. Two cards that differ in none of these are the same card, and a
+     * view bound from one to the other is bound in place.
+     */
+    private static String filmIdOf(Video video) {
+        UtubotFilmCard film = video.filmCard;
+
+        for (String candidate : new String[]{film.id, film.poster, video.videoId, video.getTitle()}) {
+            if (candidate != null && !candidate.isEmpty()) {
+                return candidate;
+            }
+        }
+
+        return "";
     }
 
     public boolean wasBoundTo(Object card, String cardKey) {

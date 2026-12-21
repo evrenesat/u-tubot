@@ -97,6 +97,22 @@ public class CardImageStateTest {
     }
 
     @Test
+    public void twoFilmCardsWithoutAnIdAreNotTheSameCard() {
+        Video one = UtubotFilmsBrowse.card("movie", "", "One", "http://p/one.jpg", "Film", 0f);
+        Video none = UtubotFilmsBrowse.card("movie", null, "Two", "http://p/two.jpg", "Film", 0f);
+        Video three = UtubotFilmsBrowse.card("movie", "", "Three", "http://p/three.jpg", "Film", 0f);
+
+        assertNotEquals("a card that carries no id is not the card after it", CardImageState.keyOf(one), CardImageState.keyOf(none));
+        assertNotEquals(CardImageState.keyOf(one), CardImageState.keyOf(three));
+
+        CardImageState state = new CardImageState();
+        state.bind(VIEW, CardImageState.keyOf(one));
+
+        assertFalse("a view bound from one to the other is bound to another card, and drops its poster",
+                state.wasBoundTo(VIEW, CardImageState.keyOf(three)));
+    }
+
+    @Test
     public void aFallbackImageOfTheSameCardIsStillItsPoster() {
         CardImageState state = new CardImageState();
         Video one = film("tt1", "One", "http://p/one.jpg");
