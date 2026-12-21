@@ -87,6 +87,11 @@ import java.util.Set;
 
 public class ExoPlayerController implements Player.EventListener {
     private static final String TAG = ExoPlayerController.class.getSimpleName();
+    /**
+     * How many subtitles from the internet the open source carries: the ones picked last, so a title whose viewer tries several does
+     * not keep every file of it in memory (UTB-1247).
+     */
+    private static final int FILM_SUBTITLE_LIMIT = 4;
     private final Context mContext;
     private final ExoMediaSourceFactory mMediaSourceFactory;
     private boolean mUtubotCaptionsSelectPending;
@@ -103,6 +108,12 @@ public class ExoPlayerController implements Player.EventListener {
     private MediaSource mUtubotBaseSource;
     /** The film's own source, before a subtitle from the internet is merged in */
     private MediaSource mFilmBaseSource;
+    /**
+     * The subtitles from the internet the open source carries, oldest first. Switching between them is a track selection: opening the
+     * source again drops its buffer, which is the stall of a subtitle switch on the TV (UTB-1247).
+     */
+    private final List<FilmSubtitle> mFilmAttached = new ArrayList<>();
+    /** The subtitle the film carries: its own pick when its file is on the TV, else what the viewer chose while it played */
     private FilmSubtitle mFilmSubtitle;
     private String mFilmSelectPendingId;
     private boolean mUtubotCaptionsAttached;
@@ -501,6 +512,28 @@ public class ExoPlayerController implements Player.EventListener {
     }
 
     /**
+     * The subtitle a film carries from its first source: its own pick when that is a subtitle from the internet whose file is on the
+     * TV already (the rest of the choice is applied by UtubotFilmSubtitlesController once the tracks are there). Null for any other
+     * video, and for a pick whose file is not there: it is fetched while the film plays and then merged in (UTB-1247).
+     */
+    @Nullable
+    private FilmSubtitle rememberedFilmSubtitle(@Nullable Video video) {
+        if (video == null || !video.isFilm()) {
+            return null;
+        }
+
+        UtubotFilmSubtitles.Choice choice = UtubotFilmSubtitles.storedExternal(mContext, video.film);
+
+        if (choice == null) {
+            return null;
+        }
+
+        File file = UtubotFilmSubtitles.file(mContext, video.film.videoId(), choice.id, choice.delayMs);
+
+        return file.isFile() ? FilmSubtitle.of(file, choice.id, choice.lang) : null;
+    }
+
+    /**
      * A single progressive stream (a Real-Debrid direct link, a muxed MP4/MKV): one extractor source, next to {@link #openUrlList}. The
      * codec check reads what decoder ExoPlayer picks from it (FormatAttempts, PlaybackHealth).
      */
@@ -518,25 +551,40 @@ public class ExoPlayerController implements Player.EventListener {
                 film != null ? upstream -> FilmCache.instance(mContext).open(film, upstream) : null);
         mFilmBaseSource = mediaSource;
         mFilmSelectPendingId = null;
+        mFilmAttached.clear();
         FilmSubtitle subtitle = mFilmSubtitle;
+        boolean carriesSubtitle = false;
 
         if (subtitle != null && subtitle.file.isFile()) { // the one the viewer picked for this title (see UtubotFilmSubtitlesController)
-            mediaSource = withFilmSubtitle(mediaSource, subtitle);
+            attachFilmSubtitle(mFilmAttached, subtitle, FILM_SUBTITLE_LIMIT);
+            mediaSource = withFilmSubtitles(mediaSource, mFilmAttached);
             mFilmSelectPendingId = subtitle.format.id;
+            carriesSubtitle = true;
         } else {
             mFilmSubtitle = null;
         }
 
-        openMediaSource(mediaSource);
+        openMediaSource(mediaSource, carriesSubtitle);
     }
 
-    private static final class FilmSubtitle {
+    /** One subtitle from the internet as the player carries it: its file and the text track built from it */
+    static final class FilmSubtitle {
         final File file;
+        /** The id of its track, so the selector picks it by id and not by the language it shares with a track of the file */
+        final String id;
         final Format format;
 
-        FilmSubtitle(File file, Format format) {
+        FilmSubtitle(File file, String id, Format format) {
             this.file = file;
+            this.id = id;
             this.format = format;
+        }
+
+        static FilmSubtitle of(File file, String subtitleId, String lang) {
+            String trackId = UtubotFilmSubtitles.TRACK_PREFIX + subtitleId;
+
+            return new FilmSubtitle(file, trackId, Format.createTextSampleFormat(trackId, MimeTypes.TEXT_VTT, Format.NO_VALUE,
+                    lang == null || lang.isEmpty() ? null : lang));
         }
     }
 
@@ -547,38 +595,106 @@ public class ExoPlayerController implements Player.EventListener {
                 && attachedId.equals(nextId) && attachedFile.equals(nextFile);
     }
 
-    private MediaSource withFilmSubtitle(MediaSource base, FilmSubtitle subtitle) {
-        MediaSource text = new SingleSampleMediaSource.Factory(new DefaultDataSourceFactory(mContext, "utubot"))
-                .createMediaSource(Uri.fromFile(subtitle.file), subtitle.format, C.TIME_UNSET);
+    /** The subtitle of the list that is the same file and track, null when the open source does not carry it */
+    @Nullable
+    static FilmSubtitle findFilmSubtitle(List<FilmSubtitle> attached, @Nullable File file, @Nullable String id) {
+        for (FilmSubtitle subtitle : attached) {
+            if (isFilmSubtitleAttached(file, id, subtitle.file, subtitle.id)) {
+                return subtitle;
+            }
+        }
 
-        return new MergingMediaSource(base, text);
+        return null;
     }
 
     /**
-     * A film's subtitle from the internet: merged with the file's source as a text track and selected. The source is opened again at the
-     * same position (the way the HQ captions of a video are added while it plays).
+     * Puts {@code subtitle} at the end of the list of the subtitles the open source carries: it takes the place of the same track with
+     * another file (a new delay of a subtitle is another file of the same track, and the source carries one file per track) and, past
+     * {@code limit}, the oldest one goes.
+     */
+    static void attachFilmSubtitle(List<FilmSubtitle> attached, FilmSubtitle subtitle, int limit) {
+        for (int i = attached.size() - 1; i >= 0; i--) {
+            if (attached.get(i).id.equals(subtitle.id)) {
+                attached.remove(i);
+            }
+        }
+
+        attached.add(subtitle);
+
+        while (attached.size() > limit) {
+            attached.remove(0);
+        }
+    }
+
+    /** The film's source with the subtitles from the internet merged in as text tracks next to the ones of the file */
+    private MediaSource withFilmSubtitles(MediaSource base, List<FilmSubtitle> subtitles) {
+        MediaSource[] sources = new MediaSource[subtitles.size() + 1];
+        sources[0] = base;
+
+        for (int i = 0; i < subtitles.size(); i++) {
+            FilmSubtitle subtitle = subtitles.get(i);
+            sources[i + 1] = new SingleSampleMediaSource.Factory(new DefaultDataSourceFactory(mContext, "utubot"))
+                    .createMediaSource(Uri.fromFile(subtitle.file), subtitle.format, C.TIME_UNSET);
+        }
+
+        return new MergingMediaSource(sources);
+    }
+
+    /**
+     * Whether an open source is a merged live source (a video stream next to an audio one). The track selector drops every track
+     * without a codec and a bitrate there, which a text track has none of, so a film's source with subtitles merged in is not one
+     * (UTB-1247).
+     */
+    static boolean isMergedLiveSource(@Nullable MediaSource mediaSource, boolean textMerge) {
+        return mediaSource instanceof MergingMediaSource && !textMerge;
+    }
+
+    /**
+     * A film's subtitle from the internet: merged with the file's source as a text track and selected. A subtitle the open source
+     * already carries is only selected; a file that is not there yet is fetched in the background and the source is opened once more
+     * with every subtitle it carries, at the same position (the way the HQ captions of a video are added while it plays). Opening the
+     * source again drops its buffer, so it happens only for a file the source does not carry yet (UTB-1247).
      */
     public void setFilmSubtitle(@Nullable File file, String id, String lang, String label) {
-        FilmSubtitle previous = mFilmSubtitle;
-        mFilmSubtitle = file == null ? null : new FilmSubtitle(file, Format.createTextSampleFormat(UtubotFilmSubtitles.TRACK_PREFIX + id,
-                MimeTypes.TEXT_VTT, Format.NO_VALUE, lang.isEmpty() ? null : lang));
+        mFilmSubtitle = file == null ? null : FilmSubtitle.of(file, id, lang);
 
         if (mPlayer == null || mFilmBaseSource == null || mPlayer.getPlaybackState() == Player.STATE_IDLE) {
             return;
         }
 
-        if (mFilmSubtitle != null && isFilmSubtitleAttached(previous != null ? previous.file : null,
-                previous != null ? previous.format.id : null, file, mFilmSubtitle.format.id)) {
-            mFilmSelectPendingId = mFilmSubtitle.format.id;
-            selectFilmSubtitle();
+        FilmSubtitle subtitle = mFilmSubtitle;
+
+        if (subtitle == null) {
+            // Another track is the pick now (one of the file's, or none): the source stays as it is and keeps carrying what it has,
+            // so a subtitle from the internet is one selection away again. Its words go off when its track is the one selected.
+            // A pick that is not from the internet drops a pending selection, so the next prepare that changes the tracks (a quality
+            // switch, an audio-track switch, a retry) does not put the old internet subtitle back over it.
+            mFilmSelectPendingId = null;
+
+            if (isFilmSubtitleSelected()) {
+                selectFormat(FormatItem.SUBTITLE_NONE);
+            }
+
             return;
         }
 
-        FilmSubtitle subtitle = mFilmSubtitle;
-        MediaSource source = subtitle != null ? withFilmSubtitle(mFilmBaseSource, subtitle) : mFilmBaseSource;
-        mFilmSelectPendingId = subtitle != null ? subtitle.format.id : null;
-        mTrackSelectorManager.invalidate();
-        mPlayer.prepare(source, false, false);
+        mFilmSelectPendingId = subtitle.format.id;
+
+        if (findFilmSubtitle(mFilmAttached, file, subtitle.id) == null) {
+            attachFilmSubtitle(mFilmAttached, subtitle, FILM_SUBTITLE_LIMIT);
+            mTrackSelectorManager.invalidate();
+            mPlayer.prepare(withFilmSubtitles(mFilmBaseSource, mFilmAttached), false, false);
+            return; // selected when the source announces its tracks (onTracksChanged)
+        }
+
+        selectFilmSubtitle();
+    }
+
+    /** Whether the track selected now is one of the subtitles from the internet */
+    private boolean isFilmSubtitleSelected() {
+        FormatItem selected = getSubtitleFormat();
+
+        return selected != null && selected.getFormatId() != null && selected.getFormatId().startsWith(UtubotFilmSubtitles.TRACK_PREFIX);
     }
 
     /**
@@ -619,6 +735,16 @@ public class ExoPlayerController implements Player.EventListener {
     }
 
     private void openMediaSource(MediaSource mediaSource) {
+        openMediaSource(mediaSource, false);
+    }
+
+    /**
+     * @param textMerge whether {@code mediaSource} is the film's own source with subtitles from the internet merged in. The track
+     * selector's merged-source rule drops every track without a codec and a bitrate, which a text track has none of (see
+     * {@link #attachUtubotCaptions}), so such a merge must not look like a merged live source: its subtitle tracks would disappear
+     * from the picker and could not be selected (UTB-1247).
+     */
+    private void openMediaSource(MediaSource mediaSource, boolean textMerge) {
         if (mPlayer == null) { // released (the view is gone, or the engine failed): nothing to open it with
             UtubotPlayerLog.event("player.open.refused", "no player");
             return;
@@ -634,7 +760,7 @@ public class ExoPlayerController implements Player.EventListener {
         resetPlayerState(); // fixes occasional video artifacts and problems with quality switching
         setQualityInfo("");
 
-        boolean isMerged = mediaSource instanceof MergingMediaSource;
+        boolean isMerged = isMergedLiveSource(mediaSource, textMerge);
         mediaSource = attachUtubotCaptions(mediaSource);
         mTrackSelectorManager.setMergedSource(isMerged);
         mTrackSelectorManager.invalidate();
@@ -829,6 +955,7 @@ public class ExoPlayerController implements Player.EventListener {
 
         mUtubotBaseSource = null;
         mFilmBaseSource = null;
+        mFilmAttached.clear(); // the source is gone: what it carried is gone with it (the pick itself stays for the next open)
         mTrackSelectorManager.release();
         mMediaSourceFactory.release();
         releasePlayer();
@@ -904,9 +1031,12 @@ public class ExoPlayerController implements Player.EventListener {
     }
     
     public void setVideo(Video video) {
-        mFilmSubtitle = null; // another video: its own choice is applied by UtubotFilmSubtitlesController
+        // Another video: the subtitle it carries from its first source is its own pick when its file is on the TV already, the rest
+        // of its choice is applied by UtubotFilmSubtitlesController once the tracks are there
+        mFilmSubtitle = rememberedFilmSubtitle(video);
         mFilmBaseSource = null;
         mFilmSelectPendingId = null;
+        mFilmAttached.clear();
 
         Video previous = getVideo();
         mVideo = new WeakReference<>(video);
