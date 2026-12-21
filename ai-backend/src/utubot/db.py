@@ -298,6 +298,10 @@ CREATE TABLE IF NOT EXISTS film_episodes(
 CREATE TABLE IF NOT EXISTS film_episode_lists(
    title_id TEXT PRIMARY KEY, fetched_ms INTEGER NOT NULL DEFAULT 0, ok_ms INTEGER,
    episode_count INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS film_ratings(
+   title_id TEXT PRIMARY KEY, type TEXT NOT NULL DEFAULT '', imdb REAL, imdb_votes INTEGER,
+   rt_critics INTEGER, rt_audience INTEGER, year TEXT NOT NULL DEFAULT '', runtime TEXT NOT NULL DEFAULT '',
+   fetched_ms INTEGER NOT NULL DEFAULT 0, ok_ms INTEGER, error TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS film_states(
    user TEXT NOT NULL, title_id TEXT NOT NULL, video_id TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
    value INTEGER NOT NULL DEFAULT 0, changed_ms INTEGER NOT NULL DEFAULT 0,

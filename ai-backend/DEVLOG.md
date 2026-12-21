@@ -1,3 +1,18 @@
+## 2026-12-20 (UTB-1256 review round: `enabled: false` answers no items)
+
+- Final review of PR 734: `film_ratings.items()` answered the stored items even when the feature was off, so a server that had run once with the key and then lost it returned `{"enabled":false,"items":[{...}]}` — against the route docstring, `ai/CONTRACT.md` and the emulator mock, all of which say `items` is empty when `enabled` is false. The TV ignores `items` when `enabled` is false, so no visible bug, but the contract and the mock disagreed with the server.
+- Fix: `items()` returns `[]` when `not self.enabled()`. Pinned by `tests/test_film_ratings.py::TestCache::test_a_stored_score_is_not_answered_once_the_key_is_gone` and `TestRoute::test_the_key_removed_after_a_score_was_kept_answers_no_items`. `ruff check`/`ruff format --check` green.
+
+## 2026-12-20 (UTB-1256: the scores of a title, asked by IMDb id and kept on the server)
+
+- Owner ask: the IMDb and Rotten Tomatoes scores on every film and series. The backend fetches and caches; the clients only read.
+- `film_ratings.py`: one public ratings service by IMDb id (`[films.ratings] url`, OMDb by default), asked at `?apikey=<key>&i=<id>&plot=no` through the address guard. The key is the environment variable `[films.ratings] api_key_env` names: never in the tree, never logged, never in an answer, never sent to a client, and only to that host. `imdbRating` is the IMDb score; the `Ratings` entries whose source names a tomato are the Rotten Tomatoes ones (the critics' score, and an audience one when a source names one - the service names the critics' score today).
+- `film_ratings(title_id, type, imdb, imdb_votes, rt_critics, rt_audience, year, runtime, fetched_ms, ok_ms, error)`, one row per title, additive. A score is kept `ttl_s` (a month); a title the service does not know, or a failed fetch, is asked again after `retry_s` (a day), so no row is fetched twice in a row. One call fetches at most `max_ids` (120) titles, `max_parallel` (6) at a time.
+- `GET /v1/films/ratings?ids=` (signed in) -> `{"enabled","items":[...]}`; `400` for an id that is not an IMDb id and for more ids than `max_ids`. Without the key: `{"enabled":false,"items":[]}` and no fetch at all.
+- Tests: `tests/test_film_ratings.py` (14: the parse and its ranges, the audience apart from the critics, a title with no score, the cache, a month-old score asked again, an unknown title asked once, a failure kept and retried after the wait, the key only to our host, no key no ask, the route's order and dedupe, both 400s, anonymous 401) and the conftest guard `no_films_ratings_network` (a test without its own transport gets a refusing one, like the episode lists).
+- Docs: `ai/CONTRACT.md` ("Scores of a title: IMDb and Rotten Tomatoes"), `docs/server.md`, `config.example.toml`.
+- Verified: `uv run pytest -q` 3668 passed (the 19 failures are this sandbox and the base: 18 in `tests/test_research_language.py`, `lingua` is not installed, and 1 in `tests/test_research_tools.py`, which fails at base `f2496eb90` too), `ruff check`, `ruff format --check`.
+- Lint fix after the push: the timeout guard of `items()` catches the builtin `TimeoutError`, not the `asyncio` alias (`ruff` UP041; the two are the same class since 3.11, so `test_a_slow_service_does_not_hold_the_call` still pins the call's bound).
 ## 2026-12-20 (research: the PR 725 review fixes, UTB-1243)
 
 - Fable's final review of PR 725 (the UTB-1243 branch on pre-squash PR 723 commits): rebase first, then five scope items, the Turkish give-up regex misses and false positives, and three minors. All fixed here, backend only, offline fakes only.

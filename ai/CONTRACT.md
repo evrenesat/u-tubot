@@ -2206,6 +2206,36 @@ Design: `/var/tmp/utubot-plans/watch-progress-stable-design.md`, rules R5 and R9
 - R5: a title-level removal (id equal to title_id) hides the title while no anchor is newer than it; dismissals (`dismissals`, title id to ms) hide it the same way. R6 order: `updated_ms` descending, then `seq`, then `title_id`. R8: every other title with a live row is in `hidden` with a reason from `HIDDEN_REASONS` (`dismissed`, `film_finished`, `series_complete`, `waiting_for_air_date`, `below_floor`, `unsupported_id`).
 - Tests: `tests/test_film_continue_table.py` on the synthetic fixtures in `tests/fixtures/film_continue/` (titles and names invented, times fixed by `now_ms`).
 
+### Scores of a title: IMDb and Rotten Tomatoes (addendum, 2026-12-20, UTB-1256)
+
+The score of a film or series (IMDb out of ten, Rotten Tomatoes in percent) is asked by IMDb id from one public ratings service
+(`[films.ratings] url`, OMDb by default) and kept on the server, so the films cards and the details screen only read it. The service needs
+an API key: `[films.ratings] api_key_env` names the environment variable that holds it (never the key itself, never in the tree, never in a
+log line and never in an answer); the key is read when a title is fetched and goes only to that host. Without the variable the feature is
+off and every answer says `enabled: false`.
+
+- `GET /v1/films/ratings?ids=<comma-separated IMDb ids>` (any signed-in user; at most `[films.ratings] max_ids` ids, a title asked twice
+  once, an id that is not an IMDb id `400 {"error":"unknown title"}`, more ids `400 {"error":"too many titles"}`) ->
+  `{"enabled","items":[{"id","type","imdb","imdb_votes","rt_critics","rt_audience","year","runtime","fetched_ms","ok_ms","error"}]}`.
+  `imdb` is the IMDb score out of ten and `rt_critics`/`rt_audience` whole percents; each is null when the service names none and `error`
+  says why a title has none. Only the IMDb id leaves the server: no user, no title name, nothing about the viewer.
+- Kept in `film_ratings(title_id, type, imdb, imdb_votes, rt_critics, rt_audience, year, runtime, fetched_ms, ok_ms, error)`, one row per
+  title, additive. A score is kept `[films.ratings] ttl_s` (a month); a title the service does not know, or one whose fetch failed, is
+  asked again after `retry_s` (a day), so a row is never fetched twice in a row. One call fetches at most `max_ids` titles, `max_parallel`
+  at a time; the rest are answered from what is stored. One call never waits longer than `timeout_s`: the fetches that
+  did not finish are asked again at the next open.
+- The service is asked at `[films.ratings] url` with `?apikey=<key>&i=<imdb id>&plot=no`, through the address guard like every other
+  outside call. The Rotten Tomatoes scores are the entries of the answer's `Ratings` list whose source names a tomato: the critics' one,
+  and an audience one when a source names an audience (the service names the critics' score today; the field is kept for when it does).
+- TV: `UtubotFilmRatings` reads the scores and keeps what the server answered on this TV (`utubot_films_ratings`, asked again after a day),
+  so a poster shows its score at once. The Films rows and the films search build their posters with the scores this TV knows (the card's
+  badge, which both skins draw) and ask for the rest off the main thread, drawing the rows again only when a score changed; the details
+  screen asks for its own title, puts the IMDb score on the facts line (the catalogue's own is never shown next to it) and the Rotten
+  Tomatoes ones as chips.
+- Clients: the TV app and the server. The browser extension shows no films section (films are IMDb titles, not a YouTube video), so its row
+  `film-ratings` in the plan's parity matrix is Not applicable. The web UI's Films page lists the titles the server keeps and their states;
+  it shows no score.
+
 ### Sidebar hide by use (addendum, 2026-12-05, UTB-859)
 
 TV only, no wire change. The setting `ui.sidebarHideAfterDays` (0 Off, 1, 2, 3, 7, 14, 30, 60; 14 by default; a stored 7, 14, 30 or 60 keeps its value) is synced like the other UI settings. The usage is per device (`utubot_sidebar_usage`, not synced) and never reaches the server.
