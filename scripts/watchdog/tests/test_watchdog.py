@@ -155,11 +155,23 @@ def _run_emitted_gate(monkeypatch, tmp_path, work, commit):
     monkeypatch.setattr(watchdog, "UTUBOT_REPO_DIR", str(work))
     monkeypatch.setattr(watchdog, "TV_INSTALL", "true")
     monkeypatch.setattr(watchdog, "GATE_LOG", str(tmp_path / "gate.log"))
+    # the extracted script goes where this test owns it, not into a fixed /tmp name another run may hold
+    script_dir = tmp_path / "gate-scripts"
+    script_dir.mkdir()
+    monkeypatch.setattr(watchdog, "GATE_SCRIPT_DIR", str(script_dir))
     facts = {"forge": {"releases": [{"tag": "utubot-v9.9.9", "commit": commit, "published_at": "x"}]},
              "gate": {"gate_or_install_running": [], "pass_versions": []}, "host": {"p100_free_gib": 1000}}
     assert watchdog.act({"action": "run_release_gate", "version": "9.9.9"}, facts, [], {}) == "started gate for 9.9.9"
     result = subprocess.run(["bash", "-c", emitted[0]], capture_output=True, text=True)
     return result.returncode, (tmp_path / "gate.log").read_text()
+
+
+def test_emitted_gate_writes_the_extracted_script_under_its_own_directory(monkeypatch, tmp_path):
+    """The gate script path is the watchdog's, so a run never writes over a file another run holds (UTB-1272)."""
+    _, work, sha = _repo_with_github_remote(tmp_path)
+    rc, log = _run_emitted_gate(monkeypatch, tmp_path, work, sha)
+    assert rc == 0 and "GATE-RAN 9.9.9" in log
+    assert (tmp_path / "gate-scripts" / "happy_path_release.9.9.9.sh").is_file()
 
 
 def test_emitted_gate_runs_with_a_lightweight_tag_on_github(monkeypatch, tmp_path):

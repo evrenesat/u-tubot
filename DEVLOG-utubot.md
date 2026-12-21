@@ -1,3 +1,10 @@
+## 2026-12-21 (UTB-1272 second round: the gate writes its extracted script where its own run owns it)
+
+- The round above left the branch's tests check red (2 failed, 8 passed) and the two failures are on `main` too: `test_emitted_gate_*` run the command the watchdog emits, which extracts the release script to the fixed name `/tmp/happy_path_release.<version>.sh`. On a shared host that name can already be a file another run owns, so the redirect fails with "Permission denied", the emitted command exits 1 and both tests fail — nothing to do with the emulator lock.
+- Fix: `watchdog.GATE_SCRIPT_DIR` (env `WATCHDOG_GATE_SCRIPT_DIR`, default `/tmp`, like `WATCHDOG_STATE_DIR`) is where the extracted script goes, so the path belongs to the run that emits it. The tests point it at their own temp directory; on p100 the watchdog runs as root and the file is its own either way.
+- Pinned by `test_emitted_gate_writes_the_extracted_script_under_its_own_directory` (the script lands in the directory the run chose). Taking the change out again turns it and the two `test_emitted_gate_*` red (3 failed, 8 passed).
+- Verified: `scripts/watchdog/tests` 11 passed, `scripts/happy_path/test_emulator_up.sh` and `test_backend_up.sh` all passed, `bash -n` on the four scripts. No before/after TV screenshot: another run's Gradle daemon is up on this host, so the one emulator is not free, and this round changes no screen.
+
 ## 2026-12-21 (UTB-1272 review round: one emulator lock for the gate, the suite and a worker run)
 
 - Second review of PR 745 said CHANGES: two blockers, three majors and four minors. The blockers and the majors are fixed here, each with a test that fails without the fix; the minors are fixed too except the screenshot (see the last line).
