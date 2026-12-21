@@ -125,8 +125,14 @@ def image(name):
 
 
 def episode_image(name):
-    """A generated still of one episode: the series name and the episode's season and number."""
-    id_, season, number = name.rsplit("-", 2)
+    """A generated still of one episode: the series name and the episode's season and number. None when the name is not
+    "e-<series id>-<season>-<number>", so an address that is not a still gets no picture of the wrong shape."""
+    parts = name.removeprefix("e-").rsplit("-", 2)
+    id_, season, number = parts if len(parts) == 3 else ("", "", "")
+
+    if not season.isdigit() or not number.isdigit():
+        return None
+
     row = next((r for r in SERIES if r[0] == id_), None)
     index = next((i for i, r in enumerate(SERIES) if r[0] == id_), 0)
     colour = COLOURS[index % len(COLOURS)]
@@ -242,13 +248,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(b"{}", code=503)
             time.sleep(Handler.youtube_delay_s)
             return self.send(json.dumps({"rows": yt_rows(text, port)}).encode())
-        if parts[0] == "img" and len(parts) == 2 and parts[1].startswith("yt-"):
-            return self.send(yt_thumb(parts[1].removeprefix("yt-").removesuffix(".png")), "image/png")
         if parts[0] == "img" and len(parts) == 2:
-            kind, id_ = parts[1].split("-", 1) if "-" in parts[1] else ("", parts[1][:-4])
+            name = parts[1]
+            kind = name.split("-", 1)[0] if "-" in name else ""
+
+            if name.startswith("yt-"):
+                return self.send(yt_thumb(name.removeprefix("yt-").removesuffix(".png")), "image/png")
             if kind in ("p", "b"):
-                return self.send(image(parts[1]), "image/png")
-            return self.send(episode_image(parts[1][:-4]), "image/png")
+                return self.send(image(name), "image/png")
+
+            # an episode still, or nothing at all: an address that is not one of the mock's answers 404, never a 500
+            picture = episode_image(name.removesuffix(".png")) if kind == "e" else None
+            return self.send(picture, "image/png") if picture else self.send(b"{}", code=404)
         if parts[0] == "__mock" and parts[-1] == "media":
             latency = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("latency", ["0"])[0]
             Handler.media_latency_s = float(latency)

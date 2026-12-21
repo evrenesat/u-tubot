@@ -10,7 +10,7 @@ from tests.conftest import anon_client
 from tests.test_films import public
 from utubot.config import FilmsConfig
 from utubot.db import Database
-from utubot.film_episodes import FilmEpisodes
+from utubot.film_episodes import FilmEpisodes, _episode_rows, _runtime_min
 
 TITLE = "tt9000001"
 OTHER = "tt9000002"
@@ -428,6 +428,32 @@ def test_the_synopsis_is_cut_to_the_configured_characters():
 
     episodes = {e["episode"]: e for e in found.list_of(TITLE)["episodes"]}
     assert episodes[1]["synopsis"] == "A made-up "
+
+
+def test_a_runtime_that_runs_into_seconds_is_whole_minutes():
+    # "1h 5min 30s": the "min" leaves its "in" behind the "m", and "in 30" is not a number (UTB-1255 review)
+    assert _runtime_min("1h 5min 30s") == 65
+    assert _runtime_min("1h 5min") == 65
+    assert _runtime_min("45 min") == 45
+    assert _runtime_min("52") == 52
+    assert _runtime_min("soon") is None
+
+
+def test_the_synopsis_is_cut_to_its_own_length_and_not_to_the_name_cut():
+    # clean_name cuts a name to 200 characters; a synopsis of up to episode_synopsis_chars must survive that,
+    # and 0 keeps it whole (UTB-1255 review)
+    long = " ".join(f"word{index}" for index in range(120))
+    video = {"season": 1, "episode": 1, "name": "Pilot", "description": long}
+
+    assert len(long) > 500
+    assert _episode_rows([video], 500)[0][4] == long[:500]
+    assert _episode_rows([video], 0)[0][4] == long
+    assert (
+        _episode_rows(
+            [{"season": 1, "episode": 1, "name": "Pilot", "description": "  a\n b  "}], 500
+        )[0][4]
+        == "a b"
+    )
 
 
 async def test_the_route_answers_the_details_with_the_list(env):

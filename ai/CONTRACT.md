@@ -2085,7 +2085,9 @@ All routes take a user token or browser session (a state-changing call from a se
   most `[films] episodes_kick_max` (5) background fetches; the rest wait for the daily pass.
 - A failed or empty answer (HTTP error, not JSON, no episode) never replaces a good list: it stores `error` and `fetched_ms`, and keeps
   `ok_ms` and the episodes.
-- Clients: the server half (the route) and the TV (the details screen reads the kept list for its episode details, UTB-1255). Parity: not applicable to the browser extension (no Continue watching, no film player).
+- Clients: the server half (the route) only. The TV's series screens show the same four details, but they read them from the catalogue answer
+  themselves ("Episode details on the TV" below), as they have done since UTB-772; no client reads `synopsis`, `imdb_id`, `runtime_min` and `still`
+  from this route yet. Parity: not applicable to the browser extension (no Continue watching, no film player).
 
 ### Episode details on the TV (addendum, 2026-12-20, UTB-1255)
 
@@ -2095,9 +2097,11 @@ All routes take a user token or browser session (a state-changing call from a se
 - The data is the series' episode list the TV already keeps (`UtubotFilmsProgress.rememberEpisodes`, prefs `utubot_films_episodes`), extended to
   `[[season,number,title,releasedMs,synopsis,runtimeMin,still],...]`; a list stored by an older build (4 items) reads with empty details. The list comes from
   `UtubotFilmsCatalog.meta("series", id)` (`meta.videos[]` with `description`/`overview`, `released`, `runtime`, `thumb`), the same catalogue the server's
-  `GET /v1/films/episodes/{title_id}` reads; the server keeps the details too (`film_episodes` columns `synopsis`, `imdb_id`, `runtime_min`, `still`, additive).
-- A still is loaded only from an https address with a host (`Episode.httpsOnly`); an http address is not shown. No new endpoint and no new request: the screen
-  reads what the catalogue answer already carried.
+  `GET /v1/films/episodes/{title_id}` reads; the server keeps the same details too (`film_episodes` columns `synopsis`, `imdb_id`, `runtime_min`, `still`,
+  additive), and no client reads them from that route yet.
+- A still is loaded only from an https address with a host (`Episode.httpsOnly`); an http address is not shown, and an address that is not a readable web
+  address is dropped without costing the rest of the episode list. The air date is the catalogue's day (UTC), never the device's. No new endpoint and no new
+  request: the screen reads what the catalogue answer already carried.
 - Clients: TV only (films and series play in the TV app). Parity: not applicable to the browser extension (no film player, no series screen); the row is in the
   plan's parity matrix (`ai/BROWSER_EXTENSION_PLAN.md`).
 

@@ -132,14 +132,17 @@ public class UtubotFilmsCatalog {
             return seriesId + ":" + season + ":" + number;
         }
 
-        /** A date as "Jan 3, 2026" (the screen shows it as is), "" when the date is missing or unreadable */
+        /** A date as "Jan 3, 2026" (the screen shows it as is), "" when the date is missing or unreadable. The catalogue's dates are
+         * midnight UTC, so the format is UTC too: on a device west of it the day would otherwise read one day earlier. */
         public String airDate() {
             if (releasedMs <= 0) {
                 return "";
             }
 
-            return new java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US)
-                    .format(new java.util.Date(releasedMs));
+            java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US);
+            format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+
+            return format.format(new java.util.Date(releasedMs));
         }
 
         /** The runtime as "45 min", "" when unknown */
@@ -147,13 +150,20 @@ public class UtubotFilmsCatalog {
             return runtimeMin > 0 ? runtimeMin + " min" : "";
         }
 
-        /** An https address the screen may load on its own; "" for anything else (an http address is not loaded) */
+        /** An https address the screen may load on its own; "" for anything else (an http address is not loaded, and an address that
+         * is not a readable web address at all is dropped here rather than thrown: one bad still must not cost the episode list) */
         public static String httpsOnly(@Nullable String address) {
-            if (address == null || !address.startsWith("https://")) {
+            if (address == null || !address.toLowerCase(java.util.Locale.US).startsWith("https://")) {
                 return "";
             }
 
-            java.net.URI uri = java.net.URI.create(address);
+            java.net.URI uri;
+
+            try {
+                uri = java.net.URI.create(address);
+            } catch (IllegalArgumentException e) {
+                return "";
+            }
 
             return uri.getHost() != null && !uri.getHost().isEmpty() ? address : "";
         }
@@ -225,10 +235,10 @@ public class UtubotFilmsCatalog {
     }
 
     static Item parseItem(JSONObject meta, String fallbackType) {
-        String year = meta.optString("year", "");
+        String year = text(meta, "year");
 
         if (year.isEmpty()) {
-            year = meta.optString("releaseInfo", "");
+            year = text(meta, "releaseInfo");
         }
 
         List<Episode> episodes = new ArrayList<>();
@@ -240,16 +250,30 @@ public class UtubotFilmsCatalog {
             int number = video == null ? 0 : video.optInt("episode", video.optInt("number", 0));
 
             if (season > 0 && number > 0) {
-                episodes.add(new Episode(season, number, video.optString("title", video.optString("name", "")),
-                        parseDate(video.optString("released", "")), video.optString("description", video.optString("overview", "")),
-                        video.optString("imdb_id", ""), runtimeMinutes(video.opt("runtime")),
-                        Episode.httpsOnly(video.optString("thumb", video.optString("thumbnail", "")))));
+                episodes.add(new Episode(season, number, text(video, "title", "name"),
+                        parseDate(text(video, "released")), text(video, "description", "overview"),
+                        text(video, "imdb_id"), runtimeMinutes(video.opt("runtime")),
+                        Episode.httpsOnly(text(video, "thumb", "thumbnail"))));
             }
         }
 
-        return new Item(meta.optString("type", fallbackType), meta.optString("id", ""), meta.optString("name", ""), year,
-                meta.optString("poster", ""), meta.optString("background", ""), meta.optString("imdbRating", ""),
-                runtimeText(meta.optString("runtime", "")), meta.optString("description", ""), episodes);
+        String type = text(meta, "type");
+
+        return new Item(type.isEmpty() ? fallbackType : type, text(meta, "id"), text(meta, "name"), year,
+                text(meta, "poster"), text(meta, "background"), text(meta, "imdbRating"),
+                runtimeText(text(meta, "runtime")), text(meta, "description"), episodes);
+    }
+
+    /** The first of the given keys the object carries as a string, "" when it carries none of them. A key that is there with JSON
+     * `null` counts as missing: `optString` answers the word "null" for it and the screen would show that word. */
+    private static String text(JSONObject object, String... keys) {
+        for (String key : keys) {
+            if (object.has(key) && !object.isNull(key)) {
+                return object.optString(key, "");
+            }
+        }
+
+        return "";
     }
 
     /** An ISO date or date-time ("2026-03-01", "2026-03-01T00:00:00.000Z") in epoch ms, 0 when it is missing or unreadable */

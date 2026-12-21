@@ -116,6 +116,55 @@ public class UtubotFilmsCatalogTest {
     }
 
     @Test
+    public void theAirDateIsTheCatalogueDayOnADeviceWestOfUtc() throws Exception {
+        // "2020-03-01T00:00:00.000Z" is 29 Feb in every zone west of UTC; the screen must still read the catalogue's day
+        java.util.TimeZone previous = java.util.TimeZone.getDefault();
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/Los_Angeles"));
+
+        try {
+            assertEquals("Mar 1, 2020", episodeOf("{\"season\":1,\"episode\":1,\"released\":\"2020-03-01T00:00:00.000Z\"}").airDate());
+            assertEquals("", episodeOf("{\"season\":1,\"episode\":1}").airDate());
+        } finally {
+            java.util.TimeZone.setDefault(previous);
+        }
+    }
+
+    @Test
+    public void aStillThatIsNotAReadableWebAddressIsDroppedAndNotThrown() throws Exception {
+        // one address the catalogue cannot spell must not cost the whole episode list: URI.create throws on a space
+        JSONObject meta = new JSONObject("{\"id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\",\"videos\":["
+                + "{\"season\":1,\"episode\":1,\"title\":\"Pilot\",\"thumb\":\"https://images.example.com/still 1.jpg\"},"
+                + "{\"season\":1,\"episode\":2,\"title\":\"Second\",\"thumb\":\"HTTPS://images.example.com/b.jpg\"},"
+                + "{\"season\":1,\"episode\":3,\"title\":\"Third\",\"thumb\":\"https://[broken/a.jpg\"}]}");
+
+        List<Episode> first = UtubotFilmsCatalog.episodesOf(UtubotFilmsCatalog.parseItem(meta, "series").episodes, 1);
+
+        assertEquals(3, first.size());
+        assertEquals("", first.get(0).still);
+        assertEquals("HTTPS://images.example.com/b.jpg", first.get(1).still);
+        assertEquals("", first.get(2).still);
+        assertEquals("", UtubotFilmsCatalog.Episode.httpsOnly("https://images.example.com/still 1.jpg"));
+        assertEquals("HTTPS://images.example.com/b.jpg", UtubotFilmsCatalog.Episode.httpsOnly("HTTPS://images.example.com/b.jpg"));
+    }
+
+    @Test
+    public void aFieldTheCatalogueLeavesNullIsMissingNotTheWordNull() throws Exception {
+        Episode episode = episodeOf("{\"season\":1,\"episode\":1,\"title\":\"Pilot\",\"description\":null,\"thumb\":null,\"imdb_id\":null}");
+
+        assertEquals("Pilot", episode.title);
+        assertEquals("", episode.synopsis);
+        assertEquals("", episode.still);
+        assertEquals("", episode.imdbId);
+    }
+
+    private static Episode episodeOf(String video) throws Exception {
+        JSONObject meta = new JSONObject("{\"id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\",\"videos\":["
+                + video + "]}");
+
+        return UtubotFilmsCatalog.episodesOf(UtubotFilmsCatalog.parseItem(meta, "series").episodes, 1).get(0);
+    }
+
+    @Test
     public void theNeighborEpisodeGoesInSeasonOrder() {
         List<Episode> episodes = Arrays.asList(
                 new Episode(2, 1, "S2E1"),

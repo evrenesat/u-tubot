@@ -1099,7 +1099,7 @@ class FilmsConfig(BaseModel):
     episodes_retry_s: float = Field(default=3600.0, gt=0.0)
     # At most this many episode lists are fetched in the background by one progress write; the rest wait for the daily pass.
     episodes_kick_max: int = Field(default=5, ge=0)
-    # The characters a kept episode synopsis is cut to (the details screen shows a few lines of it).
+    # The characters a kept episode synopsis is cut to (the details screen shows a few lines of it); 0 keeps it whole.
     episode_synopsis_chars: int = Field(default=500, ge=0)
     # Hosts besides the add-on's own that subtitle files may be downloaded from even when they
     # resolve to a private address (an add-on on the LAN serving its own files). Empty by default:

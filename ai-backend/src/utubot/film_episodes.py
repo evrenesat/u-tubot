@@ -42,7 +42,7 @@ def _released_ms(value: Any) -> int | None:
 
 
 def _runtime_min(value: Any) -> int | None:
-    """The catalogue's `runtime` as whole minutes: "45", 45, "45 min" and "1h 5min" work; anything else is None."""
+    """The catalogue's `runtime` as whole minutes: "45", 45, "45 min", "1h 5min" and "1h 5min 30s" work; anything else is None."""
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):
@@ -65,8 +65,10 @@ def _runtime_min(value: Any) -> int | None:
             return None
     if "s" in text:
         head, _, text = text.partition("s")
+        # "min" leaves its "in" behind the "m", so the seconds field of "1h 5min 30s" starts after it
+        head = head.removeprefix("in").strip()
         try:
-            seconds = int(head.strip())
+            seconds = int(head)
         except ValueError:
             return None
     if hours == 0 and minutes == 0 and seconds == 0:
@@ -108,7 +110,10 @@ def _episode_rows(
         if season < 1 or number < 1:
             continue
         name = clean_name(video.get("name")) or clean_name(video.get("title"))
-        synopsis = clean_name(video.get("description") or video.get("overview") or "")
+        # A synopsis is not a name: its whitespace is flattened, but the name's 200-character cut does not apply,
+        # else episode_synopsis_chars (500) could never be reached
+        description = video.get("description") or video.get("overview") or ""
+        synopsis = " ".join(description.split()) if isinstance(description, str) else ""
         if synopsis_chars > 0:
             synopsis = synopsis[:synopsis_chars]
         own = str(video.get("imdb_id") or video.get("id") or "")

@@ -300,12 +300,13 @@ public class FilmDetailsActivity extends Activity {
         mSeasonSlot = new LinearLayout(this);
         mSeasonSlot.setOrientation(LinearLayout.VERTICAL);
         mContent.addView(mSeasonSlot);
-        mEpisodeDetail = new LinearLayout(this);
-        mEpisodeDetail.setOrientation(LinearLayout.VERTICAL);
-        mContent.addView(mEpisodeDetail);
         mEpisodeSlot = new LinearLayout(this);
         mEpisodeSlot.setOrientation(LinearLayout.VERTICAL);
         mContent.addView(mEpisodeSlot);
+        // The details of the selected episode sit under the episode pickers, as the docs say
+        mEpisodeDetail = new LinearLayout(this);
+        mEpisodeDetail.setOrientation(LinearLayout.VERTICAL);
+        mContent.addView(mEpisodeDetail);
 
         // A film has no pickers, so its streams sit beside the poster, under the Play button; a series lists them below the episodes
         LinearLayout streamHost = UtubotRealDebridClient.TYPE_SERIES.equals(mType) ? mContent : info;
@@ -342,7 +343,7 @@ public class FilmDetailsActivity extends Activity {
 
         mEpisodeDetail.setVisibility(View.VISIBLE);
 
-                LinearLayout seasonRow = new LinearLayout(this);
+        LinearLayout seasonRow = new LinearLayout(this);
         seasonRow.setClipChildren(false);
         seasonRow.setPadding(FilmsUi.dp(this, 4), FilmsUi.dp(this, 14), 0, 0);
 
