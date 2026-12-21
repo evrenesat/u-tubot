@@ -70,6 +70,21 @@ public class UtubotFilmsBrowseTest {
     }
 
     @Test
+    public void theDetailsScreenIsOpenedWithTheFilmsOwnIdNotItsTitle() {
+        Screen screen = Robolectric.buildActivity(Screen.class).setup().get();
+
+        UtubotFilmsBrowse.open(screen, UtubotFilmsBrowse.card("movie", "tt1", "Dune", "http://p/shared.png", "Film", 0f));
+
+        assertEquals("the details screen is opened with the id of the card that was clicked",
+                "tt1", started(screen).getStringExtra(UtubotFilmsBrowse.EXTRA_ID));
+
+        UtubotFilmsBrowse.open(screen, UtubotFilmsBrowse.card("movie", "tt2", "Dune", "http://p/shared.png", "Film", 0f));
+
+        assertEquals("a card of the same title and poster opens its own id, never the one before it",
+                "tt2", started(screen).getStringExtra(UtubotFilmsBrowse.EXTRA_ID));
+    }
+
+    @Test
     public void aScreenBehindItsWrappersIsTheScreenToo() {
         Screen screen = Robolectric.buildActivity(Screen.class).setup().get();
         Context wrapped = new ContextThemeWrapper(new ContextThemeWrapper(screen, android.R.style.Theme), android.R.style.Theme);
