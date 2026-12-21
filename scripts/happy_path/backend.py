@@ -1,5 +1,6 @@
 """The real ai-backend of this checkout for the happy-path suite, with only its outside world replaced:
-Stremio's HTTP by fixtures.py, the editor model by the mock OpenAI server of the backend tests, YouTube by `[youtube] offline`.
+Stremio's HTTP and the ratings service of the films scores by fixtures.py, the editor model by the mock OpenAI server of the
+backend tests, YouTube by `[youtube] offline`.
 
     uv run python scripts/happy_path/backend.py serve CONFIG.toml PORT
     uv run python scripts/happy_path/backend.py model PORT [DELAY_S]
@@ -27,6 +28,8 @@ def cut_answer(system, user):
 def serve(config, port):
     import os
     os.environ["UTUBOT_CONFIG"] = config
+    # the ratings service needs a key of its own; the fixture transport below answers it, so the key is a fixture too
+    os.environ.setdefault("UTUBOT_OMDB_API_KEY", "fixture-key")
     from utubot.app import create_app
     from utubot.config import load_config
     import fixtures
@@ -35,6 +38,8 @@ def serve(config, port):
         return ["93.184.216.34"]
 
     app = create_app(load_config(), stremio_transport=fixtures.TRANSPORT, stremio_resolver=public)
+    app.state.svc.film_ratings.transport = fixtures.TRANSPORT
+    app.state.svc.film_ratings.resolver = public
     uvicorn.run(app, host="127.0.0.1", port=port, proxy_headers=False, log_level="warning")
 
 

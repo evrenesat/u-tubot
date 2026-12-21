@@ -140,7 +140,7 @@ def step_1_start():
 
 
 def step_2_film_details():
-    """Films: the posters show; OK on a film card opens its details page with the title and the streams within 2 s."""
+    """Films: the posters show; OK on a film card opens its details page with the title, the scores and the streams within 2 s."""
     go_to_films()
     nodes = dump()
     cards = [n for n in nodes if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE]
@@ -173,6 +173,14 @@ def step_2_film_details():
         raise StepFailed("the details page took %.1f s to show title and streams (budget %.1f s)" % (deadline_ok[0], DETAILS_BUDGET_S))
     if "FilmDetailsActivity" not in droid.top_activity():
         raise StepFailed("the details screen is not on top")
+    # the scores of the title: the IMDb one on the facts line, the Rotten Tomatoes ones as chips (fixtures.SCORES)
+    wait_for("the scores of %s" % FILM_TITLE, lambda n: [x for x in n if x.text == "RT 92%"] or None, timeout=15)
+    nodes = dump()
+    if not any("IMDb 7.9" in x.text for x in nodes):
+        raise StepFailed("the facts line of %s carries no IMDb score: %s" % (FILM_TITLE, [x.text for x in nodes][:14]))
+    if not any(x.text == "audience 85%" for x in nodes):
+        raise StepFailed("the details page of %s shows no audience score: %s" % (FILM_TITLE, [x.text for x in nodes][:14]))
+    log("the scores of %s are on the details page" % FILM_TITLE)
 
 
 def back_to(activity, presses=5):

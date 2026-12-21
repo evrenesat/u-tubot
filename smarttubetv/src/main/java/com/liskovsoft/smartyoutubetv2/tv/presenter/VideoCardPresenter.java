@@ -23,8 +23,6 @@ import android.widget.TextView;
 
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.WeakHashMap;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.leanback.widget.Presenter;
@@ -82,8 +80,8 @@ public class VideoCardPresenter extends LongClickPresenter {
     private float mTitleSizePx;
     private float mContentSizePx;
     private CardHold mHold;
-    // The image a card shows: the url asked for, and the one it came from (the original, when that one failed)
-    private final Map<View, Pair<String, String>> mShownImages = new WeakHashMap<>();
+    // What each card view is bound to and the image it shows, keyed by the card's own id (not the recycled view)
+    private final CardImageState mImageState = new CardImageState();
 
     /**
      * A new card shows when its image is in, together with the others bound with it (see CardHold)
@@ -242,9 +240,7 @@ public class VideoCardPresenter extends LongClickPresenter {
 
         // A touch device has no Info or Menu key: the u·tubot symbol on the card opens the Summary view (a long press opens the menu),
         // the same code path as the key
-        if (video.filmCard == null) { // a film poster has no Summary: it is for YouTube videos
-            setupUtubotSummaryControl(cardView, video, context);
-        }
+        setupUtubotSummaryControl(cardView, video, context);
 
         cardView.setTitleText(video.getTitle());
         cardView.setContentText(getContentText(context, video, cardView.isSelected()));
@@ -269,10 +265,14 @@ public class VideoCardPresenter extends LongClickPresenter {
             return;
         }
 
+        String cardKey = CardImageState.keyOf(video);
+        boolean sameCard = mImageState.wasBoundTo(cardView, cardKey);
+        mImageState.bind(cardView, cardKey);
+
         // A note of the one search (loading, failed, "More") is no picture: a plain panel, never an address asked for
         if (UtubotFilmsBrowse.isSearchNote(video)) {
+            mImageState.forgetShown(cardView);
             Glide.with(context).clear(cardView.getMainImageView());
-            mShownImages.remove(cardView);
             cardView.getMainImageView().setImageDrawable(new ColorDrawable(ContextCompat.getColor(context, R.color.modern_white_20)));
             return;
         }
@@ -280,11 +280,19 @@ public class VideoCardPresenter extends LongClickPresenter {
         String imageUrl = getCardImageUrl(video, mThumbQuality);
 
         // Bound again in place (e.g. synced): the image it shows stays, rather than blinking while it's loaded again
-        if (isImageShown(cardView, imageUrl)) {
+        if (mImageState.isShown(cardView, cardKey, imageUrl) && cardView.getMainImageView().getDrawable() != null) {
             return;
         }
 
-        mShownImages.remove(cardView);
+        mImageState.forgetShown(cardView);
+
+        // A view bound to another card (a recycled holder, e.g. on a new row) must not keep the previous title's poster.
+        // One bound again in place (e.g. synced) keeps the image it shows till the new one is in.
+        Drawable shownImage = sameCard ? copyOfShownImage(cardView) : null;
+
+        // Cancel any previous load into this view and drop the old image (or put back the same card's copy)
+        Glide.with(context).clear(cardView.getMainImageView());
+        cardView.getMainImageView().setImageDrawable(shownImage);
 
         // A new or recycled card has no image (see onUnbindViewHolder). One bound again in place (e.g. synced) has it, so it isn't hidden.
         boolean isHeld = mHold != null && cardView.getMainImageView().getDrawable() == null;
@@ -292,9 +300,6 @@ public class VideoCardPresenter extends LongClickPresenter {
         if (isHeld) {
             mHold.hold(cardView);
         }
-
-        // A new image of a card bound again in place (e.g. DeArrow's): the one it shows stays till the new one is in
-        Drawable shownImage = isHeld ? null : copyOfShownImage(cardView);
 
         // Each failed url falls back to the next one, the last to the placeholder
         List<String> urls = sImageUrls.get(imageUrl, video.cardImageUrl, video.videoId);
@@ -318,7 +323,7 @@ public class VideoCardPresenter extends LongClickPresenter {
                     // Cache makes app crashing on old android versions
                     .diskCacheStrategy(VERSION.SDK_INT > 21 ? getDiskCacheStrategy(url) : DiskCacheStrategy.NONE)
                     .listener(mErrorListener)
-                    .addListener(new ImageListener(cardView, imageUrl, isHeld, fallback == null));
+                    .addListener(new ImageListener(cardView, cardKey, imageUrl, isHeld, fallback == null));
 
             request = fallback != null ? request.error(fallback) : request.error(R.drawable.card_placeholder); // R.color.lb_grey
         }
@@ -341,7 +346,7 @@ public class VideoCardPresenter extends LongClickPresenter {
             mHold.drop(cardView);
         }
 
-        mShownImages.remove(cardView);
+        mImageState.remove(cardView);
 
         // Remove references to images so that the garbage collector can free up memory.
         cardView.setBadgeImage(null);
@@ -367,11 +372,14 @@ public class VideoCardPresenter extends LongClickPresenter {
      * request so the view behaves exactly as when the Info key or the menu opens it. Hidden on a D-pad screen, where the key is the entry.
      */
     private void setupUtubotSummaryControl(ComplexImageCardView card, Video video, Context context) {
-        if (!Helpers.isTouchSupported(context)) {
-            View existing = card.findViewWithTag(UTUBOT_SUMMARY_TAG);
-            if (existing != null && existing.getParent() instanceof ViewGroup) {
-                ((ViewGroup) existing.getParent()).removeView(existing);
-            }
+        // A rebound card keeps the control of the previous video unless it is replaced: remove it first so its listener always
+        // belongs to this card's video (and a film poster never keeps a YouTube Summary control)
+        View existing = card.findViewWithTag(UTUBOT_SUMMARY_TAG);
+        if (existing != null && existing.getParent() instanceof ViewGroup) {
+            ((ViewGroup) existing.getParent()).removeView(existing);
+        }
+
+        if (!Helpers.isTouchSupported(context) || video.filmCard != null) { // a film poster has no Summary: it is for YouTube videos
             return;
         }
 
@@ -380,10 +388,6 @@ public class VideoCardPresenter extends LongClickPresenter {
         ViewGroup thumb = card.findViewById(R.id.main_image_wrapper);
         if (thumb == null) {
             return;
-        }
-
-        if (card.findViewWithTag(UTUBOT_SUMMARY_TAG) != null) {
-            return; // already added, e.g. a rebound card
         }
 
         ImageView control = new ImageView(context);
@@ -714,25 +718,25 @@ public class VideoCardPresenter extends LongClickPresenter {
         return state != null ? state.newDrawable(cardView.getResources()) : null;
     }
 
-    private boolean isImageShown(ComplexImageCardView cardView, String imageUrl) {
-        Pair<String, String> shown = mShownImages.get(cardView);
-
-        return imageUrl != null && shown != null && cardView.getMainImageView().getDrawable() != null &&
-                (imageUrl.equals(shown.first) || imageUrl.equals(shown.second));
-    }
 
     /**
      * Notes the image the card shows, and shows the held card when it's in. Each url falls back to the next one
      * (see onBindViewHolder), so only the failure of the last counts.
+     * <p>
+     * A callback that arrives after the view was bound to another card (a recycled holder) is dropped and reported as handled, so
+     * Glide does not put the previous title's picture or placeholder on it. Package private for the tests (see
+     * {@code VideoCardPresenterImageTest}).
      */
-    private final class ImageListener implements RequestListener<Drawable> {
+    final class ImageListener implements RequestListener<Drawable> {
         private final ComplexImageCardView mCard;
+        private final String mCardKey;
         private final String mImageUrl;
         private final boolean mIsHeld;
         private final boolean mIsLast;
 
-        ImageListener(ComplexImageCardView card, String imageUrl, boolean isHeld, boolean isLast) {
+        ImageListener(ComplexImageCardView card, String cardKey, String imageUrl, boolean isHeld, boolean isLast) {
             mCard = card;
+            mCardKey = cardKey;
             mImageUrl = imageUrl;
             mIsHeld = isHeld;
             mIsLast = isLast;
@@ -740,6 +744,10 @@ public class VideoCardPresenter extends LongClickPresenter {
 
         @Override
         public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
+            if (!mImageState.wasBoundTo(mCard, mCardKey)) {
+                return true;
+            }
+
             if (mIsLast && mIsHeld) {
                 mHold.ready(mCard);
             }
@@ -749,7 +757,11 @@ public class VideoCardPresenter extends LongClickPresenter {
 
         @Override
         public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
-            mShownImages.put(mCard, new Pair<>(mImageUrl, model instanceof String ? (String) model : null));
+            if (!mImageState.wasBoundTo(mCard, mCardKey)) {
+                return true;
+            }
+
+            mImageState.markShown(mCard, mCardKey, mImageUrl, model instanceof String ? (String) model : null);
 
             if (mIsHeld) {
                 mHold.ready(mCard);
