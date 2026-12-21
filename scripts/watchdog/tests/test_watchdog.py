@@ -182,3 +182,150 @@ def test_emitted_gate_fails_when_the_tag_is_missing_and_the_commit_unknown(monke
     _git(work, "tag", "-d", "utubot-v9.9.9")
     rc, log = _run_emitted_gate(monkeypatch, tmp_path, work, "main")
     assert rc != 0 and "GATE-RAN" not in log
+
+
+# PR automation tests (UTB-1286)
+
+
+def test_findings_detects_pr_needing_final_review():
+    """PR on a worker branch with no reviews needs final review."""
+    facts = {
+        "forge": {
+            "open_prs": [{
+                "number": 123,
+                "title": "fix/feature: do something",
+                "head_ref": "conduktor/UTB-1000",
+                "draft": False,
+                "labels": [],
+                "review_decision": "REVIEW_REQUIRED",
+                "reviews": [],
+                "mergeable": True
+            }]
+        },
+        "gate": {"gate_or_install_running": [], "pass_versions": []},
+        "host": {"p100_free_gib": 100},
+        "backend": {"health_http": 200},
+    }
+    state = {}
+    findings = watchdog.findings(facts, state)
+    assert any(f["id"] == "pr_needs_review:123" for f in findings)
+
+
+def test_findings_detects_pr_ready_to_merge():
+    """Approved PR on a worker branch is ready to merge."""
+    facts = {
+        "forge": {
+            "open_prs": [{
+                "number": 123,
+                "title": "fix/feature: do something",
+                "head_ref": "conduktor/UTB-1000",
+                "draft": False,
+                "labels": ["utubot-final-review"],
+                "review_decision": "APPROVED",
+                "reviews": [{"user": "reviewer", "state": "APPROVED"}],
+                "mergeable": True
+            }]
+        },
+        "gate": {"gate_or_install_running": [], "pass_versions": []},
+        "host": {"p100_free_gib": 100},
+        "backend": {"health_http": 200},
+    }
+    state = {}
+    findings = watchdog.findings(facts, state)
+    assert any(f["id"] == "pr_ready_to_merge:123" for f in findings)
+
+
+def test_findings_detects_pr_changes_requested():
+    """PR with CHANGES_REQUESTED needs a fix round."""
+    facts = {
+        "forge": {
+            "open_prs": [{
+                "number": 123,
+                "title": "fix/feature: do something",
+                "head_ref": "conduktor/UTB-1000",
+                "draft": False,
+                "labels": ["utubot-final-review"],
+                "review_decision": "CHANGES_REQUESTED",
+                "reviews": [{"user": "reviewer", "state": "CHANGES_REQUESTED"}],
+                "mergeable": False
+            }]
+        },
+        "gate": {"gate_or_install_running": [], "pass_versions": []},
+        "host": {"p100_free_gib": 100},
+        "backend": {"health_http": 200},
+    }
+    state = {}
+    findings = watchdog.findings(facts, state)
+    assert any(f["id"] == "pr_changes_requested:123" for f in findings)
+
+
+def test_findings_escalates_pr_after_two_fix_rounds():
+    """PR with 2+ rounds of CHANGES_REQUESTED should be escalated."""
+    facts = {
+        "forge": {
+            "open_prs": [{
+                "number": 123,
+                "title": "fix/feature: do something",
+                "head_ref": "conduktor/UTB-1000",
+                "draft": False,
+                "labels": ["utubot-final-review"],
+                "review_decision": "CHANGES_REQUESTED",
+                "reviews": [{"user": "reviewer", "state": "CHANGES_REQUESTED"}],
+                "mergeable": False
+            }]
+        },
+        "gate": {"gate_or_install_running": [], "pass_versions": []},
+        "host": {"p100_free_gib": 100},
+        "backend": {"health_http": 200},
+    }
+    state = {"pr_changes_requested": {"123": 2}}
+    findings = watchdog.findings(facts, state)
+    assert any(f["id"] == "pr_needs_escalation:123" for f in findings)
+
+
+def test_findings_ignores_non_worker_prs():
+    """PRs not on conduktor/UTB-* branches are ignored."""
+    facts = {
+        "forge": {
+            "open_prs": [{
+                "number": 123,
+                "title": "dependabot: bump something",
+                "head_ref": "dependabot/npm_and_yarn/foo-1.0.0",
+                "draft": False,
+                "labels": [],
+                "review_decision": "REVIEW_REQUIRED",
+                "reviews": [],
+                "mergeable": True
+            }]
+        },
+        "gate": {"gate_or_install_running": [], "pass_versions": []},
+        "host": {"p100_free_gib": 100},
+        "backend": {"health_http": 200},
+    }
+    state = {}
+    findings = watchdog.findings(facts, state)
+    assert not any(f["id"].startswith("pr_") for f in findings)
+
+
+def test_findings_ignores_draft_prs():
+    """Draft PRs are ignored."""
+    facts = {
+        "forge": {
+            "open_prs": [{
+                "number": 123,
+                "title": "WIP: fix/feature: do something",
+                "head_ref": "conduktor/UTB-1000",
+                "draft": True,
+                "labels": [],
+                "review_decision": "REVIEW_REQUIRED",
+                "reviews": [],
+                "mergeable": False
+            }]
+        },
+        "gate": {"gate_or_install_running": [], "pass_versions": []},
+        "host": {"p100_free_gib": 100},
+        "backend": {"health_http": 200},
+    }
+    state = {}
+    findings = watchdog.findings(facts, state)
+    assert not any(f["id"].startswith("pr_") for f in findings)

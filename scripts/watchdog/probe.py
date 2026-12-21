@@ -108,6 +108,31 @@ def gh_json(args):
     return json.loads(run(["gh", *args]))
 
 
+def pr_detail_github(pr_number):
+    """Fetch detailed PR state from GitHub: reviews, checks, labels, merge state."""
+    try:
+        # Get PR with reviews and checks
+        pr_data = gh_json(["pr", "view", str(pr_number), "-R", REPO, "--json",
+                          "number,title,state,isDraft,labels,reviewDecision,statusCheckRollup,headRefName,mergeStateStatus"])
+        # Get reviews
+        reviews = gh_json(["api", f"repos/{REPO}/pulls/{pr_number}/reviews",
+                          "--jq", '[.[] | {user: .user.login, state: .state, submitted_at: .submitted_at}]'])
+        return {
+            "number": pr_number,
+            "title": pr_data.get("title"),
+            "draft": pr_data.get("isDraft"),
+            "labels": [l.get("name") for l in pr_data.get("labels", [])],
+            "review_decision": pr_data.get("reviewDecision"),  # APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED
+            "mergeable": pr_data.get("mergeStateStatus") == "CLEAN",
+            "head_ref": pr_data.get("headRefName"),
+            "reviews": reviews or [],
+            "checks": [{"name": c.get("name"), "conclusion": c.get("conclusion")}
+                      for c in (pr_data.get("statusCheckRollup") or []) if c.get("conclusion")]
+        }
+    except Exception as e:
+        return {"number": pr_number, "error": str(e)[:200]}
+
+
 def forge_facts():
     repo = forgejo_get(f"/repos/{REPO}")
     if repo is not None and not repo.get("mirror"):
@@ -128,15 +153,31 @@ def forge_facts():
         }
     releases = gh_json(["api", f"repos/{REPO}/releases?per_page={RELEASES_SHOWN}"])
     prs = gh_json(["pr", "list", "-R", REPO, "--limit", str(OPEN_PRS_SHOWN),
-                   "--json", "number,title,isDraft,updatedAt"])
+                   "--json", "number,title,isDraft,updatedAt,headRefName,labels"])
     runs = gh_json(["run", "list", "-R", REPO, "-b", "main", "-L", str(CI_RUNS_SHOWN),
                     "--json", "workflowName,status,conclusion,createdAt,headSha"])
+    
+    # Enrich PRs with detailed review state (limit to avoid rate limit)
+    detailed_prs = []
+    for pr in prs[:10]:  # top 10 for detail
+        detail = pr_detail_github(pr["number"])
+        detailed_prs.append(detail)
+    # Keep basic info for the rest
+    for pr in prs[10:]:
+        detailed_prs.append({
+            "number": pr["number"],
+            "title": pr["title"],
+            "draft": pr["isDraft"],
+            "updated_at": pr["updatedAt"],
+            "head_ref": pr.get("headRefName"),
+            "labels": [l.get("name") for l in pr.get("labels", [])]
+        })
+    
     return {
         "source": "github-readonly-fallback (u-tubot is not on Forgejo yet: EVR-7)",
         "releases": [{"tag": r["tag_name"], "commit": r.get("target_commitish"),
                       "published_at": r["published_at"]} for r in releases],
-        "open_prs": [{"number": p["number"], "title": p["title"], "draft": p["isDraft"],
-                      "updated_at": p["updatedAt"]} for p in prs],
+        "open_prs": detailed_prs,
         "main_ci": [{"name": r["workflowName"], "status": r["status"], "conclusion": r["conclusion"],
                      "created_at": r["createdAt"], "sha": r["headSha"][:10]} for r in runs],
     }

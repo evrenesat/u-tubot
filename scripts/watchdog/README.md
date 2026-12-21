@@ -30,11 +30,15 @@ anything it cannot fix. Owner request: 1 Dec 2026, Conduktor record UTB-572.
    | `tv_install` | `tv-install --require-pass VERSION` | version passed, newer than the TV, nothing running |
    | `storage_cleanup` | `storage-apt-autoclean` + `storage-docker-cache` services | disk under 25 GiB |
    | `comment` | a short note on an open UTB record | open UTB record, max once per 6 h per record |
+   | `pr_final_review` | runs the final review chain on a worker PR (UTB-1286) | worker branch, not draft, no review yet |
+   | `merge_pr` | merges an approved worker PR with `forge_merge.py` (UTB-1286) | worker branch, approved, mergeable |
+   | `queue_fix_round` | queues a fix round on the same branch for a PR with CHANGES_REQUESTED (UTB-1286) | worker branch, changes requested, tracked per PR |
+   | `escalate_pr` | creates a held record for the coordinator after 2 fix rounds (UTB-1286) | worker branch, 2+ rounds of CHANGES_REQUESTED |
 
-   Long actions start as transient systemd units (`utubot-gate-*`, `utubot-tv-install-*`), so a
-   run never blocks. After it starts one, the next run calls the model again, so a failed action
-   is seen within 30 minutes. The gate runs at most twice per release; after that the finding
-   becomes `gate_failing:VERSION` and is escalated.
+   Long actions start as transient systemd units (`utubot-gate-*`, `utubot-tv-install-*`,
+   `utubot-pr-*`), so a run never blocks. After it starts one, the next run calls the model again,
+   so a failed action is seen within 30 minutes. The gate runs at most twice per release; after
+   that the finding becomes `gate_failing:VERSION` and is escalated.
 5. Every executed action other than `comment` adds a comment to the held record
    "Automation candidate (watchdog): ACTION" (created on first use). These records list what the
    pipeline should do by itself; fix the pipeline, then close the record.

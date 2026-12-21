@@ -50,7 +50,8 @@ COMMENT_COOLDOWN_H = 6
 COMMENT_MAX_CHARS = 1500
 RUN_LOG_KEEP_LINES = 2000
 DRY_RUN = "--dry-run" in sys.argv
-ACTIONS = ("run_release_gate", "tv_install", "storage_cleanup", "comment")
+ACTIONS = ("run_release_gate", "tv_install", "storage_cleanup", "comment", 
+           "pr_final_review", "merge_pr", "queue_fix_round", "escalate_pr")
 
 
 def now():
@@ -169,6 +170,44 @@ def findings(facts, state):
     free = (facts.get("host") or {}).get("p100_free_gib")
     if free is not None and free < MIN_FREE_GIB:
         add("disk_low", "act", f"p100 free disk {free} GiB is under the {MIN_FREE_GIB} GiB reserve")
+    
+    # PR review automation findings (UTB-1286)
+    for pr in ((facts.get("forge") or {}).get("open_prs") or []):
+        pr_num = pr.get("number")
+        if not pr_num:
+            continue
+        
+        # Detect PRs from conduktor worker branches that need final review
+        head_ref = pr.get("head_ref") or ""
+        if not head_ref.startswith("conduktor/UTB-"):
+            continue
+        
+        # Skip WIP/draft PRs
+        if pr.get("draft"):
+            continue
+        
+        # PR has utubot-final-review label: review is done
+        labels = pr.get("labels") or []
+        if "utubot-final-review" in labels:
+            # Review is done, check if it can be merged
+            review_decision = pr.get("review_decision")
+            if review_decision == "APPROVED":
+                add(f"pr_ready_to_merge:{pr_num}", "act", 
+                    f"PR #{pr_num} ({head_ref}) is approved and ready to merge: {pr.get('title')}")
+            elif review_decision == "CHANGES_REQUESTED":
+                # Check how many times we've requested changes
+                changes_count = state.get("pr_changes_requested", {}).get(str(pr_num), 0)
+                if changes_count >= 2:
+                    add(f"pr_needs_escalation:{pr_num}", "escalate",
+                        f"PR #{pr_num} ({head_ref}) has {changes_count} rounds of CHANGES_REQUESTED, needs coordinator: {pr.get('title')}")
+                else:
+                    add(f"pr_changes_requested:{pr_num}", "act",
+                        f"PR #{pr_num} ({head_ref}) needs fixes (round {changes_count + 1}): {pr.get('title')}")
+            elif review_decision == "REVIEW_REQUIRED" and not pr.get("reviews"):
+                # No reviews yet, needs final review
+                add(f"pr_needs_review:{pr_num}", "act",
+                    f"PR #{pr_num} ({head_ref}) needs final review: {pr.get('title')}")
+    
     return out
 
 
@@ -290,6 +329,134 @@ def act(a, facts, found, state):
         ck("comment", rec, "Watchdog: " + text[:COMMENT_MAX_CHARS])
         state["comment_times"][rec] = now().isoformat(timespec="seconds")
         return f"commented on {rec}"
+    
+    # PR automation actions (UTB-1286)
+    if kind == "pr_final_review":
+        pr_num = int(a.get("pr", 0))
+        pr_title = str(a.get("title", ""))
+        # Find the PR in the facts to get its head ref
+        pr_data = None
+        for pr in ((facts.get("forge") or {}).get("open_prs") or []):
+            if pr.get("number") == pr_num:
+                pr_data = pr
+                break
+        if not pr_data:
+            return f"refused: PR #{pr_num} not found in open PRs"
+        
+        head_ref = pr_data.get("head_ref", "")
+        if not head_ref.startswith("conduktor/UTB-"):
+            return f"refused: PR #{pr_num} is not a worker branch ({head_ref})"
+        
+        # Run the final review using the coordinator's review chain
+        # This would call the final review script/chain
+        review_script = "/root/code/temp/reviews-final.sh"  # Placeholder - needs to exist
+        if not os.path.exists(review_script):
+            return f"refused: final review script {review_script} not found"
+        
+        cmd = f"bash {shlex.quote(review_script)} {pr_num} {shlex.quote(head_ref)}"
+        systemd_run(f"utubot-pr-review-{pr_num}", 
+                    f"{cmd} >> /root/code/temp/utubot-watchdog/pr-reviews.log 2>&1")
+        automation_candidate(state, "pr_final_review", 
+                           f"Started final review for PR #{pr_num} ({head_ref}): {pr_title}")
+        return f"started final review for PR #{pr_num}"
+    
+    if kind == "merge_pr":
+        pr_num = int(a.get("pr", 0))
+        # Find the PR in the facts
+        pr_data = None
+        for pr in ((facts.get("forge") or {}).get("open_prs") or []):
+            if pr.get("number") == pr_num:
+                pr_data = pr
+                break
+        if not pr_data:
+            return f"refused: PR #{pr_num} not found in open PRs"
+        
+        head_ref = pr_data.get("head_ref", "")
+        if not head_ref.startswith("conduktor/UTB-"):
+            return f"refused: PR #{pr_num} is not a worker branch ({head_ref})"
+        
+        if pr_data.get("review_decision") != "APPROVED":
+            return f"refused: PR #{pr_num} is not approved (review: {pr_data.get('review_decision')})"
+        
+        if not pr_data.get("mergeable"):
+            return f"refused: PR #{pr_num} is not mergeable"
+        
+        # Call forge_merge.py to merge it
+        merge_script = "/root/code/temp/forge_merge.py"  # Placeholder - needs to exist
+        if not os.path.exists(merge_script):
+            return f"refused: merge script {merge_script} not found"
+        
+        cmd = f"python3 {shlex.quote(merge_script)} {pr_num}"
+        systemd_run(f"utubot-pr-merge-{pr_num}",
+                    f"{cmd} >> /root/code/temp/utubot-watchdog/pr-merges.log 2>&1")
+        automation_candidate(state, "merge_pr",
+                           f"Started merge for PR #{pr_num} ({head_ref}) - approved and ready")
+        return f"started merge for PR #{pr_num}"
+    
+    if kind == "queue_fix_round":
+        pr_num = int(a.get("pr", 0))
+        pr_data = None
+        for pr in ((facts.get("forge") or {}).get("open_prs") or []):
+            if pr.get("number") == pr_num:
+                pr_data = pr
+                break
+        if not pr_data:
+            return f"refused: PR #{pr_num} not found in open PRs"
+        
+        head_ref = pr_data.get("head_ref", "")
+        if not head_ref.startswith("conduktor/UTB-"):
+            return f"refused: PR #{pr_num} is not a worker branch ({head_ref})"
+        
+        if pr_data.get("review_decision") != "CHANGES_REQUESTED":
+            return f"refused: PR #{pr_num} does not need fixes (review: {pr_data.get('review_decision')})"
+        
+        # Track the number of times we've queued fixes for this PR
+        changes_count = state.setdefault("pr_changes_requested", {}).get(str(pr_num), 0)
+        state["pr_changes_requested"][str(pr_num)] = changes_count + 1
+        
+        # Queue a fix round on the SAME branch (not a new PR)
+        # This would notify the worker to push fixes to the same branch
+        fix_script = "/root/code/temp/queue-fix-round.sh"  # Placeholder - needs to exist
+        if not os.path.exists(fix_script):
+            return f"refused: fix round script {fix_script} not found"
+        
+        cmd = f"bash {shlex.quote(fix_script)} {pr_num} {shlex.quote(head_ref)}"
+        systemd_run(f"utubot-pr-fix-{pr_num}",
+                    f"{cmd} >> /root/code/temp/utubot-watchdog/pr-fixes.log 2>&1")
+        automation_candidate(state, "queue_fix_round",
+                           f"Queued fix round {changes_count + 1} for PR #{pr_num} ({head_ref}) on the same branch")
+        return f"queued fix round {changes_count + 1} for PR #{pr_num}"
+    
+    if kind == "escalate_pr":
+        pr_num = int(a.get("pr", 0))
+        pr_data = None
+        for pr in ((facts.get("forge") or {}).get("open_prs") or []):
+            if pr.get("number") == pr_num:
+                pr_data = pr
+                break
+        if not pr_data:
+            return f"refused: PR #{pr_num} not found in open PRs"
+        
+        head_ref = pr_data.get("head_ref", "")
+        title = pr_data.get("title", "")
+        changes_count = state.get("pr_changes_requested", {}).get(str(pr_num), 0)
+        
+        # Create a held record for the coordinator
+        out = ck("task", "new", "--project", "UTB", "--hold", 
+                f"PR #{pr_num} needs coordinator attention after {changes_count} fix rounds")
+        rec = probe.record_key(out)
+        ck("comment", rec, 
+           f"PR #{pr_num} ({head_ref}) has been through {changes_count} rounds of CHANGES_REQUESTED and still needs work.\n\n"
+           f"Title: {title}\n\n"
+           f"The watchdog cannot fix this automatically. The coordinator should:\n"
+           f"1. Review the PR and the review comments\n"
+           f"2. Decide if the PR can be closed, merged as-is, or needs manual fixes\n"
+           f"3. Update the worker task if needed")
+        
+        automation_candidate(state, "escalate_pr",
+                           f"Escalated PR #{pr_num} ({head_ref}) to coordinator after {changes_count} fix rounds")
+        return f"escalated PR #{pr_num} to coordinator as {rec}"
+    
     return "refused"
 
 
