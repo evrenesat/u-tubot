@@ -116,4 +116,35 @@ public class UtubotFilmsCatalogTest {
         // a missing episode has no neighbor
         assertEquals(null, UtubotFilmsCatalog.neighborEpisode(episodes, 1, 9, true));
     }
+
+    /**
+     * The details of a title are asked for — and so kept — by its own id: nothing on the details path goes by the title, the poster
+     * or the position of the card that opened it (two titles named alike are two titles).
+     */
+    @Test
+    public void theDetailsOfATitleAreAskedForByIdAndNotByItsName() throws Exception {
+        TinyHttpServer http = new TinyHttpServer();
+        java.util.Queue<String> asked = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+        try {
+            http.on("/meta/", request -> {
+                asked.add(request.path);
+                String id = request.path.substring("/meta/movie/".length(), request.path.length() - ".json".length());
+
+                return new TinyHttpServer.Response(200, "{\"meta\":{\"id\":\"" + id + "\",\"type\":\"movie\",\"name\":\"Dune\"}}");
+            });
+
+            UtubotFilmsCatalog catalog = new UtubotFilmsCatalog("http://127.0.0.1:" + http.getPort());
+            Item first = catalog.meta("movie", "tt1");
+            Item second = catalog.meta("movie", "tt2");
+
+            assertEquals("each title's details are asked for by its own id",
+                    Arrays.asList("/meta/movie/tt1.json", "/meta/movie/tt2.json"), new java.util.ArrayList<>(asked));
+            assertEquals("tt1", first.id);
+            assertEquals("tt2", second.id);
+            assertEquals("both are named Dune, and each answer is the one of its id", first.name, second.name);
+        } finally {
+            http.stop();
+        }
+    }
 }
