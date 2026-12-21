@@ -667,6 +667,10 @@ public class ExoPlayerController implements Player.EventListener {
         if (subtitle == null) {
             // Another track is the pick now (one of the file's, or none): the source stays as it is and keeps carrying what it has,
             // so a subtitle from the internet is one selection away again. Its words go off when its track is the one selected.
+            // A pick that is not from the internet drops a pending selection, so the next prepare that changes the tracks (a quality
+            // switch, an audio-track switch, a retry) does not put the old internet subtitle back over it.
+            mFilmSelectPendingId = null;
+
             if (isFilmSubtitleSelected()) {
                 selectFormat(FormatItem.SUBTITLE_NONE);
             }
