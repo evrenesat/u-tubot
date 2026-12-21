@@ -49,7 +49,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     private Disposable mAction;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private boolean mChosenForVideo;
-    private boolean mSubtitleOn;
+    private boolean mSubtitleSettled;
     private boolean mAskedInternet;
 
     @Override
@@ -66,7 +66,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         RxHelper.disposeActions(mAction);
         mHandler.removeCallbacksAndMessages(null);
         mChosenForVideo = false;
-        mSubtitleOn = false;
+        mSubtitleSettled = false;
         mAskedInternet = false;
     }
 
@@ -91,7 +91,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
         for (long delay : LATE_TRACK_CHECKS_MS) {
             mHandler.postDelayed(() -> {
-                if (video == getVideo() && getPlayer() != null && !mChosenForVideo && !mSubtitleOn) {
+                if (video == getVideo() && getPlayer() != null && !mChosenForVideo && !mSubtitleSettled) {
                     open(video, "late");
                 }
             }, delay);
@@ -147,7 +147,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
      */
     private void apply(Video video, Choice choice) {
         if (Choice.OFF.equals(choice.kind)) {
-            mSubtitleOn = true;
+            mSubtitleSettled = true;
             getPlayer().setFormat(FormatItem.SUBTITLE_NONE);
             return;
         }
@@ -160,7 +160,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         FormatItem track = findEmbeddedTrack(choice);
 
         if (track != null) {
-            mSubtitleOn = true;
+            mSubtitleSettled = true;
             getPlayer().setFormat(track);
             return;
         }
@@ -205,7 +205,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         FormatItem track = findEmbeddedTrack(choice);
 
         if (track != null) {
-            mSubtitleOn = true;
+            mSubtitleSettled = true;
             getPlayer().setFormat(track);
         }
     }
@@ -427,7 +427,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
         UtubotFilmPlay film = video.film;
         mChosenForVideo = true;
-        mSubtitleOn = !Choice.OFF.equals(entry.kind);
+        mSubtitleSettled = !Choice.OFF.equals(entry.kind);
         rememberChoice(video, entry);
         long delay = current != null && Choice.EXTERNAL.equals(current.kind) ? current.delayMs : 0;
 
@@ -454,12 +454,13 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         }
     }
 
-    /** The choice of this release and of its series or film, so the next episode of the series keeps it */
+    /** The choice of this release with its id and delay; the series keeps the language only, so the next episode picks by language */
     private static void remember(UtubotFilmSubtitles.Store store, UtubotFilmPlay film, Choice choice) {
         store.set(film.progressId, choice);
 
         if (!film.titleId.equals(film.progressId)) {
-            store.set(film.titleId, choice);
+            // The backend does not offer one episode's id or delay for the next, so the series names the language only (apply picks by it)
+            store.set(film.titleId, new Choice(choice.kind, "", choice.lang, 0));
         }
     }
 
@@ -538,7 +539,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
      * Downloads the subtitle if it is not on the TV yet, shifts it by the delay and gives the player the file
      */
     private void applyExternal(Video video, Choice choice, @Nullable Entry entry) {
-        mSubtitleOn = true; // applied once: the late checks do not repeat the same track
+        mSubtitleSettled = true; // applied once: the late checks do not repeat the same track
         UtubotFilmPlay film = video.film;
         UtubotSettings settings = UtubotSettings.instance(getContext());
         File raw = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice.id, 0);
