@@ -6,6 +6,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -182,3 +183,37 @@ def test_emitted_gate_fails_when_the_tag_is_missing_and_the_commit_unknown(monke
     _git(work, "tag", "-d", "utubot-v9.9.9")
     rc, log = _run_emitted_gate(monkeypatch, tmp_path, work, "main")
     assert rc != 0 and "GATE-RAN" not in log
+
+
+def test_gate_facts_reports_a_held_emulator_lock(monkeypatch, tmp_path):
+    """The emulator lock of scripts/happy_path/emulator_up.sh is part of what stalls a gate (UTB-1272)."""
+    real_run = subprocess.run
+    android, emulator = tmp_path / "android.lock", tmp_path / "emulator.lock"
+    monkeypatch.setattr(probe, "PASS_DIR", str(tmp_path))
+    monkeypatch.setattr(probe, "TV_INSTALL_LOG", str(tmp_path / "absent.log"))
+    monkeypatch.setattr(probe, "ANDROID_LOCK", str(android))
+    monkeypatch.setattr(probe, "EMULATOR_LOCK", str(emulator))
+
+    class FakeSubprocess:
+        @staticmethod
+        def run(cmd, **kw):
+            if cmd[:2] == ["flock", "-n"]:
+                return real_run(["flock", "-n", cmd[2], "-c", "true"], capture_output=True)
+            return real_run(["true" if cmd[0] == "pgrep" else "false"], capture_output=True)
+
+    monkeypatch.setattr(probe, "subprocess", FakeSubprocess)
+    # the holder says so once it has the lock, so the check below is not a race against its start-up
+    marker = tmp_path / "held"
+    holder = subprocess.Popen(["flock", "-n", str(emulator), "-c", f"touch '{marker}'; sleep 5"])
+    try:
+        for _ in range(50):
+            if marker.exists():
+                break
+            time.sleep(0.1)
+        assert marker.exists(), "the holder never took the emulator lock"
+        running = probe.gate_facts()["gate_or_install_running"]
+    finally:
+        holder.kill()
+        holder.wait()
+    assert any(line.startswith(f"emulator lock {emulator}") for line in running), running
+    assert not any("android lock" in line for line in running), running

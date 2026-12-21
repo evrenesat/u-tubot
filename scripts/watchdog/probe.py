@@ -28,6 +28,7 @@ TV = os.environ.get("TV", "192.168.1.195:5555")
 TV_PACKAGE = "dev.utubot.tv"
 PASS_DIR = "/root/code/temp/happy-path"
 ANDROID_LOCK = "/tmp/utubot-android.lock"
+EMULATOR_LOCK = "/tmp/utubot-emulator.lock"
 TV_INSTALL_LOG = "/root/code/temp/tv-install/log.txt"
 TV_INSTALL_LOG_TAIL_LINES = 6
 RELEASES_SHOWN = 3
@@ -151,6 +152,8 @@ def gate_facts():
     running = []
     if subprocess.run(["flock", "-n", ANDROID_LOCK, "true"], capture_output=True).returncode != 0:
         running.append(f"android lock {ANDROID_LOCK} held (happy-path suite or another emulator job)")
+    if subprocess.run(["flock", "-n", EMULATOR_LOCK, "true"], capture_output=True).returncode != 0:
+        running.append(f"emulator lock {EMULATOR_LOCK} held (a suite or a worker run has the one emulator)")
     units = subprocess.run(["systemctl", "list-units", "--state=active,activating", "--no-legend", "--plain",
                             "utubot-gate-*", "utubot-tv-install-*"], capture_output=True, text=True).stdout
     running += [l.split()[0] for l in units.splitlines() if l.strip()]
