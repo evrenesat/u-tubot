@@ -159,6 +159,22 @@ async def no_films_meta_resolver(host, port):
 
 
 @pytest.fixture(autouse=True)
+def no_films_ratings_network(monkeypatch):
+    """The scores of a title are asked from a public ratings service: a test that does not set its own
+    answer gets a refusing one, so no test can spend the owner's key or reach the service by accident."""
+    from utubot.film_ratings import FilmRatings
+
+    original = FilmRatings.__init__
+
+    def init(self, db, cfg, transport=None, resolver=None, clock=None):
+        if transport is None:
+            transport = httpx.MockTransport(lambda request: httpx.Response(503))
+        original(self, db, cfg, transport, resolver or no_films_meta_resolver, clock or time.time)
+
+    monkeypatch.setattr(FilmRatings, "__init__", init)
+
+
+@pytest.fixture(autouse=True)
 def no_research_network(monkeypatch):
     """Research reaches a search engine, pages and pictures: a test that does not set its own mock gets a refusing one."""
     from utubot.research import ResearchService

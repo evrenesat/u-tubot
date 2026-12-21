@@ -128,4 +128,21 @@
             android:transitionGroup="true"
             android:layout_height="match_parent"
             android:layout_width="match_parent"/>
+
+    <!-- Small player clock (visible only when controls are shown). Last, so the scrim and the controls dock
+         below it in the file do not cover it. -->
+    <TextView
+        android:id="@+id/player_clock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|left"
+        android:layout_margin="16dp"
+        android:textSize="14sp"
+        android:visibility="gone"
+        android:textColor="@color/white"
+        android:shadowColor="@color/black"
+        android:shadowDx="1.5"
+        android:shadowDy="1.3"
+        android:shadowRadius="1.6"
+        android:textStyle="normal"/>
 </FrameLayout>

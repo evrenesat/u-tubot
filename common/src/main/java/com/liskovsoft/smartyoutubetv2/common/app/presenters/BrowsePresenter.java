@@ -70,6 +70,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProgressConflictDialog
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsLibrarySync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmRatings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
@@ -1844,6 +1845,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         mActions.add(sync);
         loadFilmsCatalogs(section, appContext);
+        loadFilmsRatings(section, appContext);
     }
 
     /** Fetches the episode lists the Continue watching row lacks, then draws the row again when one arrived */
@@ -1865,6 +1867,46 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                 }, error -> Log.e(TAG, "Continue episodes failed: %s", error.getMessage()));
 
         mActions.add(fetch);
+    }
+
+    /**
+     * Asks the server for the scores (IMDb, Rotten Tomatoes) of the titles on screen and draws the rows again when one arrived.
+     * The rows are already drawn from what this TV knows (see {@link UtubotFilmRatings}); this only fills the rest in.
+     */
+    private void loadFilmsRatings(BrowseSection section, Context appContext) {
+        if (!UtubotSettings.instance(appContext).isConfigured()) {
+            return;
+        }
+
+        UtubotSettings settings = UtubotSettings.instance(appContext);
+        UtubotStremioClient client = new UtubotStremioClient(settings.getUrl(), settings.getToken());
+        Map<String, UtubotFilmRatings.Score> before = UtubotFilmRatings.load(appContext);
+        Disposable fetch = UtubotRx.fromCallable(() -> UtubotFilmRatings.refresh(appContext, client, filmsTitleIds(appContext)))
+                .subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(scores -> {
+                    if (getView() != null && !mIsViewPaused && isFilmsSectionShown() && !UtubotFilmRatings.same(before, scores)) {
+                        showFilmsRows(section);
+                    }
+                }, error -> Log.e(TAG, "Film scores failed: %s", error.getMessage()));
+
+        mActions.add(fetch);
+    }
+
+    /** The titles of the Films rows on screen: this TV's copy of the library and the add-on rows kept from an earlier open */
+    private List<String> filmsTitleIds(Context appContext) {
+        List<Video> cards = new ArrayList<>();
+
+        for (UtubotFilmsBrowse.RowData row : UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(appContext),
+                new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis())) {
+            cards.addAll(row.cards);
+        }
+
+        for (UtubotFilmsCatalogRows.Loaded loaded : new ArrayList<>(mFilmsCatalogRows)) {
+            cards.addAll(loaded.cards);
+        }
+
+        return UtubotFilmRatings.idsOf(cards);
     }
 
     /** The search key on the settings screen: searches the settings (see SettingsSearchPresenter) */
@@ -1959,7 +2001,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                     if (!emitter.isDisposed()) {
                         emitter.onNext(loaded);
                     }
-                });
+                }, UtubotFilmRatings.load(appContext));
             } catch (Throwable error) {
                 if (!emitter.isDisposed()) {
                     emitter.onError(error);
@@ -2066,6 +2108,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         search.setId(search.hashCode());
         search.setTitle(UtubotFilmsBrowse.ROW_SEARCH);
         getView().updateSection(search);
+        loadFilmsRatings(section, getContext().getApplicationContext());
     }
 
     /** The library rows and the kept catalog rows are built on the Films worker; the main thread only draws them */
@@ -2074,9 +2117,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         List<UtubotFilmsCatalogRows.Loaded> kept = new ArrayList<>(mFilmsCatalogRows);
 
         Disposable draw = UtubotRx.fromCallable(() -> {
+            Map<String, UtubotFilmRatings.Score> scores = UtubotFilmRatings.load(appContext);
             List<VideoGroup> groups = new ArrayList<>();
             List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(appContext),
-                    new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis());
+                    new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis(),
+                    scores);
 
             for (UtubotFilmsBrowse.RowData data : rows) {
                 VideoGroup row = VideoGroup.from(new ArrayList<>(data.cards), section, -1);
@@ -2088,6 +2133,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             Set<String> hidden = UtubotFilmStates.hiddenIds(appContext);
 
             for (UtubotFilmsCatalogRows.Loaded loaded : kept) {
+                UtubotFilmsCatalogRows.restamp(loaded, scores);
                 groups.add(filmsCatalogGroup(section, loaded, hidden));
             }
 
@@ -2128,7 +2174,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         Context appContext = getContext().getApplicationContext();
         BrowseSection section = group.getSection();
         Disposable next = UtubotRx.fromCallable(() -> {
-            UtubotFilmsCatalogRows.Loaded loaded = UtubotFilmsCatalogRows.nextPage(filmsCatalogSource(appContext), row);
+            UtubotFilmsCatalogRows.Loaded loaded = UtubotFilmsCatalogRows.nextPage(filmsCatalogSource(appContext), row,
+                    UtubotFilmRatings.load(appContext));
 
             if (loaded == null || loaded.cards.isEmpty()) {
                 return VideoGroup.from(section);
