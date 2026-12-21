@@ -186,11 +186,16 @@ def findings(facts, state):
         if pr.get("draft"):
             continue
         
-        # PR has utubot-final-review label: review is done
         labels = pr.get("labels") or []
-        if "utubot-final-review" in labels:
-            # Review is done, check if it can be merged
-            review_decision = pr.get("review_decision")
+        review_decision = pr.get("review_decision")
+        reviews = pr.get("reviews") or []
+        
+        # Check if PR needs final review (no reviews yet, no label)
+        if not reviews and "utubot-final-review" not in labels:
+            add(f"pr_needs_review:{pr_num}", "act",
+                f"PR #{pr_num} ({head_ref}) needs final review: {pr.get('title')}")
+        # PR has utubot-final-review label: review is done
+        elif "utubot-final-review" in labels:
             if review_decision == "APPROVED":
                 add(f"pr_ready_to_merge:{pr_num}", "act", 
                     f"PR #{pr_num} ({head_ref}) is approved and ready to merge: {pr.get('title')}")
@@ -203,10 +208,6 @@ def findings(facts, state):
                 else:
                     add(f"pr_changes_requested:{pr_num}", "act",
                         f"PR #{pr_num} ({head_ref}) needs fixes (round {changes_count + 1}): {pr.get('title')}")
-            elif review_decision == "REVIEW_REQUIRED" and not pr.get("reviews"):
-                # No reviews yet, needs final review
-                add(f"pr_needs_review:{pr_num}", "act",
-                    f"PR #{pr_num} ({head_ref}) needs final review: {pr.get('title')}")
     
     return out
 
