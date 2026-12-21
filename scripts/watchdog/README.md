@@ -13,7 +13,8 @@ anything it cannot fix. Owner request: 1 Dec 2026, Conduktor record UTB-572.
    - Forge: releases, open PRs, latest main CI runs. Forgejo first (vault item `forgejo-ci-read`);
      while u-tubot is not on Forgejo yet (EVR-7), GitHub read-only through `gh` is the fallback.
    - Release gate: happy-path pass files (`/root/code/temp/happy-path`), the tv-install log tail,
-     running gate or install processes.
+     running gate or install processes, and the two locks the suite takes (`/tmp/utubot-android.lock`,
+     `/tmp/utubot-emulator.lock`), so a stall says which of the two is held (UTB-1272).
    - TV (adb): installed u-tubot version. Backend: `https://svc.tail0fad23.ts.net/v1/health`.
    - p100: free disk, load, heavy processes (emulator, Gradle).
 2. `watchdog.py` turns the facts into findings with fixed rules (gate missing for the newest
@@ -74,6 +75,7 @@ the waiter replays unseen lines from its offset file on the next start.
 | `/root/code/temp/utubot-watchdog/state.json` | counters, cooldowns, candidate record keys |
 | `/root/code/temp/utubot-watchdog/runs.jsonl` | one line per run (findings, assessment, results, token use); last 2,000 kept |
 | `/root/code/temp/utubot-watchdog/escalations.jsonl` | escalations, read by the waiter |
+| `/tmp/happy_path_release.<version>.sh` | the release script a `run_release_gate` extracts from its tag and runs (`GATE_SCRIPT_DIR`, env `WATCHDOG_GATE_SCRIPT_DIR`, default `/tmp`) |
 | CT 310 `/var/lib/conduktor/tokens/utubot-watchdog` | Conduktor actor token (also vault item `conduktor-actor-utubot-watchdog`) |
 
 ## Configuration
