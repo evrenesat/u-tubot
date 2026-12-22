@@ -10,9 +10,10 @@
 #   - an Android TV emulator as uid nobody, with the loopback-only firewall rule of that uid (added if missing, removed again only
 #     when this run added it).
 # Everything runs under the Android lock (/tmp/utubot-android.lock) and the emulator lock (/tmp/utubot-emulator.lock,
-# taken before the emulator and held for the run: one emulator at a time on this host). Exit 0 and a pass file only when
-# every step passed; 5 when the emulator lock is held by another run or cannot be opened; 7 when the Android lock stayed
-# held past HP_LOCK_WAIT_S; 1 when the emulator did not boot or a step failed.
+# taken before the emulator and held for the run: one emulator at a time on this host). Both are taken before any work
+# and held on fds the children inherit. Exit 0 and a pass file only when every step passed; 5 when the emulator lock is
+# held by another run or cannot be opened; 7 when the Android lock is held past HP_LOCK_WAIT_S or cannot be opened;
+# 1 when the emulator did not boot or a step failed.
 #
 #   HP_WORK        working directory (default /tmp/utubot-happy-path): logs, screenshots, data, the emulator's home
 #   HP_RESULTS     where the signed-off pass file goes (default /root/code/temp/happy-path)
@@ -20,6 +21,9 @@
 #   HP_EMU_RETRIES boot attempts after the first (default 0; the release gate asks for one, scripts/happy_path/emulator_up.sh)
 #   HP_EMU_LOCKED  1 when the caller already holds the emulator lock on an inherited fd (the release gate does, and runs
 #                  the suite with it): the suite then keeps that lock instead of taking it again
+#   HP_LOCKED      1 when the caller already holds the Android lock on an inherited fd (the release gate does, and runs
+#                  the suite with it): the suite then keeps that lock instead of taking it again
+#   HP_LOCK_WAIT_S how long the Android lock may be waited for (default 3600)
 set -uo pipefail
 
 APK=${1:-}
@@ -36,12 +40,14 @@ while [ $# -gt 0 ]; do
 done
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-LOCK=/tmp/utubot-android.lock
-if [ -z "${HP_LOCKED:-}" ]; then
-  export HP_LOCKED=1
-  exec flock -E 7 -w "${HP_LOCK_WAIT_S:-3600}" "$LOCK" "$0" "$APK" ${ONLY:+--only "$ONLY"} $([ "$KEEP" = 1 ] && echo --keep)
-fi
 . "$REPO/scripts/happy_path/emulator_up.sh"
+LOCK=/tmp/utubot-android.lock
+# The Android lock is taken before any work and held for the run, on an fd the children inherit; the release gate
+# takes it before its build and hands it over (HP_LOCKED=1), so the suite keeps that lock instead of taking it a
+# second time. It is waited for, bounded: this is the run that may wait for the host.
+if [ -z "${HP_LOCKED:-}" ]; then
+  hp_lock 8 "$LOCK" "${HP_LOCK_WAIT_S:-3600}" || exit 7
+fi
 # The emulator lock is taken before any work: a host that already runs an emulator fails at once instead of
 # racing it for memory (UTB-1272). Order is always the Android lock, then this one. The release gate takes it
 # before its build and hands it over (HP_EMU_LOCKED=1 on the inherited fd 9), so hp_emu_lock keeps that instead.
@@ -100,8 +106,8 @@ if [ ! -d "$W/avdhome/tv.avd" ]; then
   echo no | ANDROID_AVD_HOME="$W/avdhome" JAVA_HOME=${JAVA_HOME:-/opt/jdk-25} $SDK/cmdline-tools/latest/bin/avdmanager create avd \
     -n tv -k "system-images;android-34;android-tv;x86" -d tv_1080p --force >/dev/null 2>&1 || { echo "cannot create the AVD"; exit 1; }
 fi
-# The adb server must not inherit the emulator lock fd: a kept server would hold it after this run (UTB-1272).
-adb kill-server >/dev/null 2>&1; adb start-server >/dev/null 2>&1 9>&-
+# The adb server must not inherit the two lock fds: a kept server would hold them after this run (UTB-1272).
+adb kill-server >/dev/null 2>&1; adb start-server >/dev/null 2>&1 8>&- 9>&-
 chown -R $NOBODY:nogroup "$W/uhome" "$W/avdhome"
 
 # --- backend, model, film stubs (all on loopback)

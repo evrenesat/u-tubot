@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests of scripts/happy_path/emulator_up.sh with a stub emulator and adb (no emulator, no network, no root):
+# Tests of scripts/happy_path/emulator_up.sh with a stub emulator and adb (no emulator, no network). Runs as any uid:
+# the checks that need a file this uid may not open are skipped as root, which opens every file.
 #     scripts/happy_path/test_emulator_up.sh
 # shellcheck disable=SC2034 # the HP_EMU_* variables belong to the sourced helper
 set -uo pipefail
@@ -85,16 +86,48 @@ out=$( HP_EMU_LOCK="$T/free.lock"; HP_EMU_LOCKED=1; hp_emu_lock; echo "rc=$?" )
 check "a lock handed over by the gate is kept, not taken again" "rc=0" "$out"
 kill $HOLDER 2>/dev/null; wait $HOLDER 2>/dev/null
 
-# --- the lock file of another uid: a shared /tmp with fs.protected_regular=2 refuses the write open of a
-# regular file this uid does not own, so the lock is opened read-only and never truncated. A file this uid
-# may not write stands in for it here (no root needed); the write open is what fails either way.
+# --- the shared helper both scripts take their locks with: hp_lock FD PATH WAIT_S, and WAIT_S 0 refuses at once
+hp_lock 7 "$T/hp-free.lock" 0
+check "hp_lock takes a free lock on the fd it is given" 0 $?
+exec 7>&-
+( hp_lock 7 "$T/hp-taken.lock" 0 >/dev/null 2>&1 && sleep 3 ) & HP_HOLDER=$!
+sleep 0.5
+start=$(date +%s)
+hp_lock 7 "$T/hp-taken.lock" 0 2>"$T/hp-refused.err"
+check "hp_lock refuses at once when WAIT_S is 0" 3 $?
+check "the refusal does not wait it out" 1 "$(( $(date +%s) - start <= 2 ))"
+check "the refusal names the lock" 1 "$(grep -c "$T/hp-taken.lock" "$T/hp-refused.err")"
+start=$(date +%s)
+hp_lock 7 "$T/hp-taken.lock" 1 2>"$T/hp-wait.err"
+check "hp_lock gives up after WAIT_S" 3 $?
+check "hp_lock waited for the lock, up to WAIT_S" 1 "$(( $(date +%s) - start >= 1 ))"
+check "the timeout says the lock stayed held" 1 "$(grep -c 'stayed held' "$T/hp-wait.err")"
+kill $HP_HOLDER 2>/dev/null; wait $HP_HOLDER 2>/dev/null
+
+# --- the lock file of another uid. fs.protected_regular=2 refuses a write open (and any O_CREAT open) of a regular
+# file in a sticky world-writable directory that this uid does not own — root included — so the lock has to be taken
+# with a read-only open. As root the file is given to another uid for real; otherwise a file this uid may not write
+# stands in, and the open that fails is the same one.
+foreign_lock() { # PATH: a lock file this run may not write
+  local path=$1 uid
+  echo keep >"$path"
+  if [ "$(id -u)" = 0 ]; then
+    uid=$(awk -F: '$3 != 0 { print $3; exit }' /etc/passwd)
+    chown "$uid" "$path" 2>/dev/null && return 0
+  fi
+  chmod 0444 "$path"
+}
 HP_EMU_LOCK="$T/foreign.lock" HP_EMU_LOCKED=0
-echo keep >"$T/foreign.lock"; chmod 0444 "$T/foreign.lock"
+foreign_lock "$T/foreign.lock"
 hp_emu_lock 2>"$T/foreign.err"
 check "a lock file this run may not write is taken" 0 $?
 check "the taken lock is not emptied" 1 "$(grep -c keep "$T/foreign.lock")"
 check "the run knows it holds it" 1 "$HP_EMU_LOCKED"
-chmod 0644 "$T/foreign.lock"
+if [ "$(id -u)" != 0 ]; then
+  ( : >>"$T/foreign.lock" ) 2>/dev/null
+  check "the stand-in really refuses a write open" 1 $?
+fi
+chmod 0644 "$T/foreign.lock" 2>/dev/null
 HP_EMU_LOCK="$T/existing.lock" HP_EMU_LOCKED=0
 echo keep >"$T/existing.lock"
 hp_emu_lock
@@ -105,14 +138,17 @@ rm -f "$T/fresh.lock"
 ( umask 077; HP_EMU_LOCK="$T/fresh.lock"; HP_EMU_LOCKED=0; hp_emu_lock )
 check "a missing lock is created world read-write" 666 "$(stat -c %a "$T/fresh.lock")"
 
-# --- a lock that cannot be opened at all is not reported as held (the probe tells the two apart too)
-HP_EMU_LOCK="$T/closed.lock" HP_EMU_LOCKED=0
-: >"$T/closed.lock"; chmod 000 "$T/closed.lock"
-hp_emu_lock 2>"$T/closed.err"
-check "a lock that cannot be opened is not a held lock" 2 $?
-check "the failure says it cannot be opened" 1 "$(grep -c 'cannot be opened' "$T/closed.err")"
-check "the failure does not call it held" 0 "$(grep -c 'held by another run' "$T/closed.err")"
-chmod 0644 "$T/closed.lock"
+# --- a lock that cannot be opened at all is not reported as held (the probe tells the two apart too). Root opens
+# every file, so a mode that refuses it cannot be set up as root (as scripts/watchdog/tests/test_watchdog.py does).
+if [ "$(id -u)" != 0 ]; then
+  HP_EMU_LOCK="$T/closed.lock" HP_EMU_LOCKED=0
+  : >"$T/closed.lock"; chmod 000 "$T/closed.lock"
+  hp_emu_lock 2>"$T/closed.err"
+  check "a lock that cannot be opened is not a held lock" 2 $?
+  check "the failure says it cannot be opened" 1 "$(grep -c 'cannot be opened' "$T/closed.err")"
+  check "the failure does not call it held" 0 "$(grep -c 'held by another run' "$T/closed.err")"
+  chmod 0644 "$T/closed.lock"
+fi
 
 # --- a boot timeout: one retry, and the failed emulator is gone before the next one starts
 # (every block runs on its own port: the host may have a real emulator on the default 5554)

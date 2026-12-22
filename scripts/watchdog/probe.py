@@ -148,9 +148,12 @@ def forge_facts():
 def lock_state(path):
     """'free', 'held' or 'cannot-open (<why>)' for a flock lock file.
 
-    Read-only and never creating: `flock -n FILE true` creates a missing FILE as this uid (root on p100), and with
-    fs.protected_regular=2 on a shared /tmp no other uid could then open it for writing, so the suite and the gate
-    would fail on a lock that is not held. A missing file means nobody has it (UTB-1300).
+    Read-only and never creating. With fs.protected_regular=2 on a shared /tmp a regular file this uid does not own
+    cannot be opened for writing at all, root included, so `flock FILE ...` and `exec 9>FILE` answer "Permission
+    denied" (flock exits 66). The case that bites is a lock file a non-root run created first — a worker suite, after
+    a reboot or after the 30-day /tmp cleanup — which then locks the root gate out of a lock that is not held.
+    flock(2) needs no write permission, so every run takes the lock with a read-only open. A missing file means
+    nobody has it (UTB-1300, UTB-1302).
     """
     try:
         fd = os.open(path, os.O_RDONLY)

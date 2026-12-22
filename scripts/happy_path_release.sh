@@ -5,33 +5,37 @@
 #
 #     scripts/happy_path_release.sh 0.3.119        run from any checkout of the repository (it only reads tags and adds a worktree)
 #
-# Exit codes: 0 pass, 1 a step failed, 5 the emulator lock stayed held past HP_LOCK_WAIT_S (or cannot be opened),
-# 6 the build failed, 7 the Android lock stayed held past HP_LOCK_WAIT_S (`flock -E`).
+# Exit codes: 0 pass, 1 a step failed, 5 the emulator lock is held past HP_LOCK_WAIT_S (or cannot be opened),
+# 6 the build failed, 7 the Android lock is held past HP_LOCK_WAIT_S (or cannot be opened).
 # Both locks are taken before anything else and held for the whole build and suite, in that order: the Android lock
 # (/tmp/utubot-android.lock) against another suite or gate, the emulator lock (/tmp/utubot-emulator.lock) against a
-# worker's emulator, which the suite used to take only after the several-minute Gradle build (UTB-1300). The gate is
-# the caller that asks for an emulator retry (HP_EMU_RETRIES, one attempt after the first).
+# worker's emulator, which the suite used to take only after the several-minute Gradle build (UTB-1300). Both are
+# taken with hp_lock (scripts/happy_path/emulator_up.sh) on fds the children inherit: a read-only open of a lock
+# file, which fs.protected_regular=2 allows for every uid, instead of `flock PATH ...`, which it refuses to any uid
+# that does not own the file (UTB-1302). The gate is the caller that asks for an emulator retry (HP_EMU_RETRIES,
+# one attempt after the first).
 set -euo pipefail
 VERSION=${1:?usage: happy_path_release.sh <version, e.g. 0.3.119>}
 shift
 TAG=utubot-v$VERSION
 HERE=$(git rev-parse --show-toplevel)
+# The gate asks the suite for one boot retry after the first (the shared suite waits once); the helper's own default
+# is 0, so this is set before it is sourced.
+export HP_EMU_RETRIES=${HP_EMU_RETRIES:-1}
+. "$HERE/scripts/happy_path/emulator_up.sh"
 WT=/root/code/worktrees/happy-path-release-$VERSION
 OUT=/tmp/utubot-happy-path/release-$VERSION
 LOCK=/tmp/utubot-android.lock
 EMU_LOCK=/tmp/utubot-emulator.lock
 WAIT=${HP_LOCK_WAIT_S:-3600}
 if [ -z "${HP_LOCKED:-}" ]; then
-  export HP_LOCKED=1 HP_EMU_RETRIES=${HP_EMU_RETRIES:-1}
-  exec flock -E 7 -w "$WAIT" "$LOCK" "$0" "$VERSION" "$@"
+  hp_lock 8 "$LOCK" "$WAIT" || exit 7
 fi
+export HP_LOCKED=1
 # The emulator lock is taken here, before the build, and handed to the suite on the inherited fd 9 (HP_EMU_LOCKED=1
-# makes scripts/happy_path/emulator_up.sh keep it instead of taking it again). It is opened read-only and never
-# created over an existing file: on a shared /tmp with fs.protected_regular=2 a lock file of another uid cannot be
-# opened for writing, and a missing one is created world read-write so no uid is locked out (UTB-1300).
-[ -e "$EMU_LOCK" ] || (umask 000; : >>"$EMU_LOCK") 2>/dev/null
-exec 9<"$EMU_LOCK" || { echo "the emulator lock $EMU_LOCK cannot be opened by this run"; exit 5; }
-flock -w "$WAIT" 9 || { echo "the emulator lock $EMU_LOCK stayed held past ${WAIT}s"; exit 5; }
+# makes scripts/happy_path/emulator_up.sh keep it instead of taking it again: a second open of the same file is a
+# second lock description, which the first one already excludes).
+hp_lock 9 "$EMU_LOCK" "$WAIT" || exit 5
 export HP_EMU_LOCKED=1
 mkdir -p "$OUT"
 git -C "$HERE" fetch -q github "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || git -C "$HERE" fetch -q origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || git -C "$HERE" rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { echo "no tag $TAG"; exit 2; }
@@ -41,8 +45,8 @@ git -C "$HERE" worktree add -q --detach "$WT" "$TAG"
 trap 'git -C "$HERE" worktree remove --force "$WT" >/dev/null 2>&1 || true' EXIT
 (
   cd "$WT" && export JAVA_HOME=/opt/jdk-25 ANDROID_HOME=/opt/android-sdk UTUBOT_VERSION_NAME="$VERSION"
-  # 9>&- : the Gradle daemon must not inherit the emulator lock fd, or a kept daemon holds it after this run
-  ./gradlew --console=plain :smarttubetv:assembleStutubotDebug > "$OUT/build.log" 2>&1 9>&-
+  # 8>&- 9>&- : the Gradle daemon must not inherit the two lock fds, or a kept daemon holds them after this run
+  ./gradlew --console=plain :smarttubetv:assembleStutubotDebug > "$OUT/build.log" 2>&1 8>&- 9>&-
 ) || { echo "build of $TAG failed, see $OUT/build.log"; exit 6; }
 APK=$(ls "$WT"/smarttubetv/build/outputs/apk/stutubot/debug/u-tubot_"$VERSION"_x86.apk)
 rc=0

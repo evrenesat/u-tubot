@@ -1,4 +1,6 @@
-# Sourced by scripts/happy_path.sh and scripts/happy_path/test_emulator_up.sh: one emulator at a time on this host.
+# Sourced by scripts/happy_path.sh, scripts/happy_path_release.sh and scripts/happy_path/test_emulator_up.sh: the
+# two /tmp locks of this host (one emulator at a time, one suite or gate at a time) and the emulator that starts
+# under them.
 #
 #   HP_EMU_LOCK           the emulator lock every start takes (default /tmp/utubot-emulator.lock); the same file
 #                         the gate, a worker run and the manual commands of docs/development.md take
@@ -18,24 +20,46 @@ HP_EMU_STOP_TIMEOUT_S=${HP_EMU_STOP_TIMEOUT_S:-30}
 HP_EMU_LOCKED=${HP_EMU_LOCKED:-0}
 HP_EMU_PID=
 
+# hp_lock FD PATH WAIT_S: hold PATH's flock on FD for as long as this shell lives; WAIT_S is how long to wait for
+# the lock, and 0 refuses at once. Children inherit the fd, so a caller that hands it on (the release gate to the
+# suite, with HP_LOCKED=1 or HP_EMU_LOCKED=1) keeps one lock and not two: a second open of the same file is a
+# second lock description, which the first one already excludes.
+#
+# The file is created world read-write (0666) when it is missing and opened read-only otherwise, never for writing
+# and never truncated. On a shared /tmp with fs.protected_regular=2 a regular file this uid does not own cannot be
+# opened for writing at all, root included, so `flock PATH ...` and `exec 9>PATH` answer "Permission denied" (flock
+# exits 66) to whichever uid did not create the file — a worker suite that ran first, after a reboot or after the
+# 30-day /tmp cleanup — while flock(2) needs no write permission, so the read-only open takes the same lock for
+# every uid (UTB-1302).
+# Returns 0 when held, 3 when another run holds it (or it stayed held past WAIT_S), 4 when it cannot be opened.
+hp_lock() {
+  local fd=$1 path=$2 wait_s=$3
+  [ -e "$path" ] || (umask 000; : >>"$path") 2>/dev/null
+  if ! eval "exec $fd<\"\$path\""; then
+    echo "the lock $path cannot be opened by this run (see the error above); that is not a held lock" >&2
+    return 4
+  fi
+  if [ "$wait_s" = 0 ]; then
+    flock -n "$fd" && return 0
+    echo "the lock $path is held by another run (holder: $(fuser "$path" 2>/dev/null | tr -s ' '))" >&2
+    return 3
+  fi
+  flock -w "$wait_s" "$fd" && return 0
+  echo "the lock $path stayed held past ${wait_s}s" >&2
+  return 3
+}
+
 # hp_emu_lock: take the emulator lock for as long as this shell lives, so no second emulator starts beside ours.
 # Refuses at once when another run holds it: waiting would only race the other run for memory.
-#
-# The lock file is opened read-only and never created or truncated by an existing file: on a shared /tmp with
-# fs.protected_regular=2 a regular file of another uid cannot be opened for writing at all, so `exec 9>` fails
-# with "Permission denied" for whichever uid did not create it (and it would empty the file besides). A missing
-# lock is created world read-write (0666), so no uid is locked out of the one emulator of the host (UTB-1300).
 # Returns 0 when held, 1 when another run holds it, 2 when the file cannot be opened at all.
 hp_emu_lock() {
+  local rc
   [ "$HP_EMU_LOCKED" = 1 ] && return 0
   HP_EMU_LOCKED=0
-  [ -e "$HP_EMU_LOCK" ] || (umask 000; : >>"$HP_EMU_LOCK") 2>/dev/null
-  if ! exec 9<"$HP_EMU_LOCK"; then
-    echo "the emulator lock $HP_EMU_LOCK cannot be opened by this run (see the error above); that is not a held lock" >&2
-    return 2
-  fi
-  flock -n 9 && { HP_EMU_LOCKED=1; return 0; }
-  echo "the emulator lock $HP_EMU_LOCK is held by another run; no second emulator starts (holder: $(fuser "$HP_EMU_LOCK" 2>/dev/null | tr -s ' '))" >&2
+  hp_lock 9 "$HP_EMU_LOCK" 0
+  rc=$?
+  [ "$rc" = 0 ] && { HP_EMU_LOCKED=1; return 0; }
+  [ "$rc" = 4 ] && return 2
   return 1
 }
 
