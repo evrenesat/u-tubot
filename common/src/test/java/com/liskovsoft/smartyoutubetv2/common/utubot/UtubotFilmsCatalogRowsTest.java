@@ -103,7 +103,7 @@ public class UtubotFilmsCatalogRowsTest {
 
         List<Loaded> loaded = UtubotFilmsCatalogRows.loadAll(source(), row -> { }, scores);
 
-        assertEquals("IMDb 8.9 · RT 91%", loaded.get(0).cards.get(0).badge);
+        assertEquals("IMDb 8.9 · 91%", loaded.get(0).cards.get(0).badge);
         assertNull("a title whose score is not known keeps its badge empty", loaded.get(0).cards.get(1).badge);
     }
 
@@ -117,7 +117,7 @@ public class UtubotFilmsCatalogRowsTest {
 
         UtubotFilmsCatalogRows.restamp(first, scores);
 
-        assertEquals("IMDb 8.9 · RT 91%", first.cards.get(0).badge);
+        assertEquals("IMDb 8.9 · 91%", first.cards.get(0).badge);
         assertNull("a title whose score is not known keeps its badge empty", first.cards.get(1).badge);
     }
 

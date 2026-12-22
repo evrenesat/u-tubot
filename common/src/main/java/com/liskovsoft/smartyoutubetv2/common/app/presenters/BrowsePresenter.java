@@ -168,6 +168,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private static final io.reactivex.Scheduler FILMS_WORK = io.reactivex.schedulers.Schedulers.from(java.util.concurrent.Executors.newSingleThreadExecutor());
     private final List<UtubotFilmsCatalogRows.Loaded> mFilmsCatalogRows = new ArrayList<>();
     private final Map<Integer, UtubotFilmsCatalogRows.Row> mFilmsCatalogByGroup = new HashMap<>();
+    /** The Films rows as they stand on screen now, in order: every page of an add-on row included (see restampFilmsScores) */
+    private final List<VideoGroup> mFilmsDrawn = new ArrayList<>();
     private long mFilmsCatalogsLoadedAtMs;
     private boolean mFilmsCatalogsDone;
     private Video mCurrentVideo;
@@ -1870,8 +1872,9 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     }
 
     /**
-     * Asks the server for the scores (IMDb, Rotten Tomatoes) of the titles on screen and draws the rows again when one arrived.
-     * The rows are already drawn from what this TV knows (see {@link UtubotFilmRatings}); this only fills the rest in.
+     * Asks the server for the scores (IMDb, Rotten Tomatoes) of the titles on screen and puts them on the posters
+     * already drawn when one arrived. The rows are already drawn from what this TV knows (see {@link UtubotFilmRatings});
+     * this only fills the rest in, where the rows stand.
      */
     private void loadFilmsRatings(BrowseSection section, Context appContext) {
         if (!UtubotSettings.instance(appContext).isConfigured()) {
@@ -1886,16 +1889,63 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(scores -> {
                     if (getView() != null && !mIsViewPaused && isFilmsSectionShown() && !UtubotFilmRatings.same(before, scores)) {
-                        showFilmsRows(section);
+                        restampFilmsScores(section);
                     }
                 }, error -> Log.e(TAG, "Film scores failed: %s", error.getMessage()));
 
         mActions.add(fetch);
     }
 
-    /** The titles of the Films rows on screen: this TV's copy of the library and the add-on rows kept from an earlier open */
+    /**
+     * The scores that just landed, on the posters already drawn: every row keeps its place and its cards. A redraw
+     * of the whole section would do the opposite — it clears the rows, so the page a viewer scrolled to is gone,
+     * and it puts the focus back at the top of the section.
+     */
+    private void restampFilmsScores(BrowseSection section) {
+        Map<String, UtubotFilmRatings.Score> scores = UtubotFilmRatings.load(getContext().getApplicationContext());
+
+        for (VideoGroup drawn : new ArrayList<>(mFilmsDrawn)) {
+            if (drawn.getVideos() == null) {
+                continue;
+            }
+
+            boolean poster = false;
+
+            for (Video card : drawn.getVideos()) {
+                if (card.filmCard == null) {
+                    continue;
+                }
+
+                poster = true;
+                UtubotFilmsBrowse.rebadge(card, scores.get(card.filmCard.id));
+            }
+
+            // The search tile and any row without a poster have no score to carry
+            if (!poster) {
+                continue;
+            }
+
+            VideoGroup row = VideoGroup.from(drawn.getVideos(), section, drawn.getPosition());
+            row.setId(drawn.getId());
+            row.setTitle(drawn.getTitle());
+            row.setAction(VideoGroup.ACTION_SYNC);
+            getView().updateSection(row);
+        }
+    }
+
+    /**
+     * The titles of the Films rows on screen: the posters drawn now, every page of an add-on row included, and the
+     * library rows and the add-on rows kept from an earlier open, so the first ask — before the rows are drawn —
+     * covers what this TV can already fill in.
+     */
     private List<String> filmsTitleIds(Context appContext) {
         List<Video> cards = new ArrayList<>();
+
+        for (VideoGroup drawn : mFilmsDrawn) {
+            if (drawn.getVideos() != null) {
+                cards.addAll(drawn.getVideos());
+            }
+        }
 
         for (UtubotFilmsBrowse.RowData row : UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(appContext),
                 new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis())) {
@@ -2090,11 +2140,20 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(group -> {
                     if (getView() != null && isFilmsSectionShown()) {
-                        getView().updateSection(group);
+                        drawFilmsRow(group);
                     }
                 }, error -> Log.e(TAG, "Films row failed: %s", error.getMessage()));
 
         mActions.add(draw);
+    }
+
+    /**
+     * Hands a row to the view and keeps it among the rows on screen: the scores that land later are put on its
+     * cards there, and the next page of the same add-on row is kept beside it (both are drawn, in one row).
+     */
+    private void drawFilmsRow(VideoGroup group) {
+        mFilmsDrawn.add(group);
+        getView().updateSection(group);
     }
 
     /** The search tile closes the section, after the last add-on row */
@@ -2107,7 +2166,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         VideoGroup search = VideoGroup.from(new ArrayList<>(Collections.singletonList(UtubotFilmsBrowse.searchCard(getContext()))), section, -1);
         search.setId(search.hashCode());
         search.setTitle(UtubotFilmsBrowse.ROW_SEARCH);
-        getView().updateSection(search);
+        drawFilmsRow(search);
         loadFilmsRatings(section, getContext().getApplicationContext());
     }
 
@@ -2150,8 +2209,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                     clear.setAction(VideoGroup.ACTION_REPLACE);
                     getView().updateSection(clear);
 
+                    // The rows on screen are these now: the page a viewer scrolled to is gone with the clear
+                    mFilmsDrawn.clear();
+
                     for (VideoGroup group : groups) {
-                        getView().updateSection(group);
+                        drawFilmsRow(group);
                     }
 
                     if (mFilmsCatalogsDone || !UtubotSettings.instance(getContext()).isConfigured()) {
@@ -2163,7 +2225,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         mActions.add(draw);
     }
 
-    /** The next page of an add-on catalog row, when its last poster is reached. False when the group is no such row. */
+    /**
+     * The next page of an add-on catalog row, when its last poster is reached: its posters are drawn like the
+     * first page's and the server is asked for their scores, so a scrolled-to page is not left without them.
+     * False when the group is no such row.
+     */
     private boolean continueFilmsCatalog(VideoGroup group) {
         UtubotFilmsCatalogRows.Row row = mFilmsCatalogByGroup.get(group.getId());
 
@@ -2190,7 +2256,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                         return;
                     }
 
-                    getView().updateSection(page);
+                    drawFilmsRow(page);
+                    loadFilmsRatings(section, appContext);
                 }, error -> Log.e(TAG, "Films catalog page failed: %s", error.getMessage()));
 
         mActions.add(next);

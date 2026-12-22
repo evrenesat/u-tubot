@@ -43,8 +43,8 @@ public class SearchPresenterFilmsTest {
     public void setUp() throws IOException {
         mServer = new TinyHttpServer();
         mServer.on("/v1/films/search", request -> new TinyHttpServer.Response(200,
-                "{\"connected\":true,\"rows\":[{\"title\":\"Movies\",\"items\":[{\"id\":\"tt1\",\"type\":\"movie\",\"name\":\"Night Harbour\",\"poster\":\"\"}]},"
-                        + "{\"title\":\"Series\",\"items\":[{\"id\":\"tt2\",\"type\":\"series\",\"name\":\"Harbour Lights\",\"poster\":\"\"}]}]}"));
+                "{\"connected\":true,\"rows\":[{\"title\":\"Movies\",\"items\":[{\"id\":\"tt0000001\",\"type\":\"movie\",\"name\":\"Night Harbour\",\"poster\":\"\"}]},"
+                        + "{\"title\":\"Series\",\"items\":[{\"id\":\"tt0000002\",\"type\":\"series\",\"name\":\"Harbour Lights\",\"poster\":\"\"}]}]}"));
         mView = Robolectric.buildActivity(RecordingView.class).setup().get();
         mPresenter = SearchPresenter.instance(mView);
         mPresenter.onFinish();
@@ -110,13 +110,13 @@ public class SearchPresenterFilmsTest {
     public void theSearchedTitlesCarryTheScoresTheServerAnswers() {
         mView.getSharedPreferences("utubot_films_ratings", android.content.Context.MODE_PRIVATE).edit().clear().commit();
         mServer.on("/v1/films/ratings", request -> new TinyHttpServer.Response(200,
-                "{\"enabled\":true,\"items\":[{\"id\":\"tt1\",\"type\":\"movie\",\"imdb\":8.9,\"rt_critics\":91,\"rt_audience\":87},"
-                        + "{\"id\":\"tt2\",\"type\":\"series\",\"imdb\":7.4,\"rt_critics\":0,\"rt_audience\":0}]}"));
+                "{\"enabled\":true,\"items\":[{\"id\":\"tt0000001\",\"type\":\"movie\",\"imdb\":8.9,\"rt_critics\":91,\"rt_audience\":87},"
+                        + "{\"id\":\"tt0000002\",\"type\":\"series\",\"imdb\":7.4,\"rt_critics\":0,\"rt_audience\":0}]}"));
 
         mPresenter.startFilmsSearch(false);
         mPresenter.onSearch("harbour");
 
-        assertEquals("IMDb 8.9 · RT 91%", badgeOf("Night Harbour"));
+        assertEquals("IMDb 8.9 · 91%", badgeOf("Night Harbour"));
         assertEquals("IMDb 7.4", badgeOf("Harbour Lights"));
     }
 

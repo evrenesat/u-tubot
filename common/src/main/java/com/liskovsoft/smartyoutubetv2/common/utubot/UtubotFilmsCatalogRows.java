@@ -156,13 +156,7 @@ public final class UtubotFilmsCatalogRows {
      */
     public static void restamp(Loaded loaded, java.util.Map<String, UtubotFilmRatings.Score> scores) {
         for (Video card : loaded.cards) {
-            if (card == null || card.filmCard == null) {
-                continue;
-            }
-
-            UtubotFilmRatings.Score score = scores.get(card.filmCard.id);
-            String badge = score == null ? "" : score.badge();
-            card.badge = badge.isEmpty() ? null : badge;
+            UtubotFilmsBrowse.rebadge(card, card == null || card.filmCard == null ? null : scores.get(card.filmCard.id));
         }
     }
 }

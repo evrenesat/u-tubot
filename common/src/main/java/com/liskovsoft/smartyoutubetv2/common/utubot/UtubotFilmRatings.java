@@ -74,9 +74,19 @@ public final class UtubotFilmRatings {
             return audience > 0 ? "audience " + audience + "%" : "";
         }
 
-        /** The badge on a poster: the IMDb score and the Rotten Tomatoes one, whichever the server named */
+        /** The Rotten Tomatoes score as it fits on a poster: the percent, its name left to the details screen */
+        public String badgeText() {
+            return critics > 0 ? critics + "%" : "";
+        }
+
+        /**
+         * The badge on a poster: the IMDb score and the Rotten Tomatoes one, whichever the server named, and short
+         * enough for the width of a poster (a poster is half a video card, and its badge ends in an ellipsis when
+         * it does not fit: "IMDb 8.9 · RT 91%" lost its percent, so the badge carries the percent and no name for
+         * it). The details screen names both in full.
+         */
         public String badge() {
-            return join(" · ", imdbText(), criticsText());
+            return join(" · ", imdbText(), badgeText());
         }
     }
 
@@ -150,41 +160,52 @@ public final class UtubotFilmRatings {
      * Asks the server for the titles whose score this TV does not have (or has not for a day), keeps what came
      * back and answers what it now knows. Blocking: call it off the main thread. A server that cannot be reached
      * or holds no key leaves what was known as it is. Two screens refreshing at once take the store one after
-     * the other, so neither drops the other's scores.
+     * the other, so neither drops the other's scores; the ask itself goes out with the store free, so a screen
+     * waiting on its server never holds up the store of another.
      */
     public static Map<String, Score> refresh(Context context, Source source, Collection<String> ids) throws IOException {
-        synchronized (STORE_LOCK) {
-            Map<String, Score> kept = load(context);
-            long now = System.currentTimeMillis();
-            List<String> missing = new ArrayList<>();
+        Map<String, Score> kept = load(context);
+        List<String> missing = missingOf(kept, ids);
 
-            for (String id : new LinkedHashSet<>(ids)) {
-                if (id == null || id.isEmpty()) {
-                    continue;
-                }
-
-                Score score = kept.get(id);
-
-                if (score == null || now - score.at >= STALE_MS) {
-                    missing.add(id);
-                }
-            }
-
-            if (missing.isEmpty()) {
-                return kept;
-            }
-
-            Map<String, Score> fresh = source.ratings(missing);
-
-            if (fresh == null || fresh.isEmpty()) {
-                return kept;
-            }
-
-            kept.putAll(fresh);
-            write(context, kept, now - STALE_MS);
-
+        if (missing.isEmpty()) {
             return kept;
         }
+
+        Map<String, Score> fresh = source.ratings(missing);
+
+        synchronized (STORE_LOCK) {
+            // Read again: another screen may have written while this one waited on the server
+            Map<String, Score> store = load(context);
+
+            if (fresh == null || fresh.isEmpty()) {
+                return store;
+            }
+
+            store.putAll(fresh);
+            write(context, store, System.currentTimeMillis() - STALE_MS);
+
+            return store;
+        }
+    }
+
+    /** The ids this TV has no score of, or has not for a day (the titles worth asking the server about) */
+    private static List<String> missingOf(Map<String, Score> kept, Collection<String> ids) {
+        long now = System.currentTimeMillis();
+        List<String> missing = new ArrayList<>();
+
+        for (String id : new LinkedHashSet<>(ids)) {
+            if (id == null || id.isEmpty()) {
+                continue;
+            }
+
+            Score score = kept.get(id);
+
+            if (score == null || now - score.at >= STALE_MS) {
+                missing.add(id);
+            }
+        }
+
+        return missing;
     }
 
     /** Whether two readings of the store show the same scores (the day a title was asked about is not a score) */

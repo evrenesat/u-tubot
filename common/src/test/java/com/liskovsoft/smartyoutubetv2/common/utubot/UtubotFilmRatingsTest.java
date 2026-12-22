@@ -20,6 +20,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
@@ -77,10 +79,14 @@ public class UtubotFilmRatingsTest {
 
     @Test
     public void theBadgeOfAPosterIsTheImdbAndTheRottenTomatoesScore() {
-        assertEquals("IMDb 8.9 · RT 91%", new Score(8.9, 91, 0, NOW).badge());
-        assertEquals("RT 91%", new Score(0, 91, 87, NOW).badge());
+        // A poster is half a video card and its badge ends in an ellipsis when it does not fit, so the badge
+        // carries the percent and no name for it: "IMDb 8.9 · RT 91%" lost its percent on the add-on rows
+        assertEquals("IMDb 8.9 · 91%", new Score(8.9, 91, 0, NOW).badge());
+        assertEquals("91%", new Score(0, 91, 87, NOW).badge());
         assertEquals("IMDb 8.9", new Score(8.9, 0, 87, NOW).badge());
         assertEquals("", new Score(0, 0, 0, NOW).badge());
+        assertTrue("the badge of a score a poster shows stays inside the poster",
+                new Score(8.9, 91, 87, NOW).badge().length() <= 14);
     }
 
     @Test
@@ -141,7 +147,7 @@ public class UtubotFilmRatingsTest {
 
         assertEquals(Collections.singletonList(Arrays.asList("tt1", "tt2")), source.asked);
         assertEquals(8.9, first.get("tt1").imdb, 0.0001);
-        assertEquals("IMDb 8.9 · RT 91%", UtubotFilmRatings.load(mContext).get("tt1").badge());
+        assertEquals("IMDb 8.9 · 91%", UtubotFilmRatings.load(mContext).get("tt1").badge());
         assertTrue("a title the server knows nothing about is kept as asked", first.get("tt2").isEmpty());
     }
 
@@ -247,6 +253,57 @@ public class UtubotFilmRatingsTest {
     }
 
     @Test
+    public void aScreenWaitingOnItsServerDoesNotHoldUpAnotherScreensStore() throws Exception {
+        CountDownLatch asking = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<IOException> failure = new AtomicReference<>();
+        AtomicReference<Map<String, Score>> second = new AtomicReference<>();
+        UtubotFilmRatings.Source slow = ids -> {
+            asking.countDown();
+
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+
+            Map<String, Score> result = new LinkedHashMap<>();
+            result.put("tt_slow", new Score(8.0, 80, 0, System.currentTimeMillis()));
+
+            return result;
+        };
+        FakeSource fast = new FakeSource();
+        fast.answers.put("tt_fast", new Score(7.0, 70, 0, NOW));
+        Thread waiting = new Thread(() -> {
+            try {
+                UtubotFilmRatings.refresh(mContext, slow, Collections.singletonList("tt_slow"));
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        Thread quick = new Thread(() -> {
+            try {
+                second.set(UtubotFilmRatings.refresh(mContext, fast, Collections.singletonList("tt_fast")));
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+
+        waiting.start();
+        assertTrue(asking.await(5, TimeUnit.SECONDS));
+        quick.start();
+        quick.join(5_000);
+        assertTrue("the store is free while a screen waits on its server", !quick.isAlive());
+        release.countDown();
+        waiting.join(5_000);
+
+        assertNull(failure.get());
+        assertTrue(second.get().containsKey("tt_fast"));
+        assertTrue("the scores of the screen that waited are kept beside the other's",
+                UtubotFilmRatings.load(mContext).containsKey("tt_slow"));
+    }
+
+    @Test
     public void onlyAChangedScoreIsWorthDrawingTheRowsAgain() {
         Map<String, Score> before = new LinkedHashMap<>();
         before.put("tt1", new Score(8.9, 91, 0, NOW));
@@ -278,7 +335,7 @@ public class UtubotFilmRatingsTest {
         Video nothingKnown = UtubotFilmsBrowse.card("movie", "tt3", "Three", "http://p/tt3.jpg", "Film", 0f,
                 new Score(0, 0, 0, NOW));
 
-        assertEquals("IMDb 8.9 · RT 91%", withScore.badge);
+        assertEquals("IMDb 8.9 · 91%", withScore.badge);
         assertNull(withoutScore.badge);
         assertNull(nothingKnown.badge);
         assertEquals("Film", withScore.secondTitle);

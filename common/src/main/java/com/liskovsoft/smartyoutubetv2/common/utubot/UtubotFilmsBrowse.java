@@ -153,10 +153,23 @@ public final class UtubotFilmsBrowse {
         video.cardImageUrl = poster;
         video.bgImageUrl = poster;
         video.percentWatched = share > 0 ? share * 100f : -1;
-        String badge = score == null ? "" : score.badge();
-        video.badge = badge.isEmpty() ? null : badge;
+        rebadge(video, score);
 
         return video;
+    }
+
+    /**
+     * The badge of a poster card from the score this TV knows, set on the card where it is: a card drawn before
+     * the scores arrived carries them without the row being drawn again. A card with no score keeps no badge, as
+     * a card of a video without a duration does.
+     */
+    public static void rebadge(Video card, @Nullable UtubotFilmRatings.Score score) {
+        if (card == null || card.filmCard == null) {
+            return;
+        }
+
+        String badge = score == null ? "" : score.badge();
+        card.badge = badge.isEmpty() ? null : badge;
     }
 
     /** Opens the film details screen of a poster card (see {@link #start}) */

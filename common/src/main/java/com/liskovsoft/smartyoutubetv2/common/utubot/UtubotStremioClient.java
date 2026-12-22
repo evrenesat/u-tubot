@@ -9,7 +9,6 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.net.Proxy;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -47,8 +46,12 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source, UtubotF
     private static final int POOL_KEEP_ALIVE_SEC = 30;
     /** The ids one ratings call carries: the server refuses a longer list (400 "too many titles", its own max is 120) */
     private static final int RATINGS_BATCH = 100;
-    /** The ids the ratings server knows: IMDb ids only; anything else would fail the whole call */
-    private static final Pattern IMDB_ID = Pattern.compile("tt\\d+");
+    /**
+     * The ids the ratings server takes: the IMDb ids it accepts and no other (its own rule is {@code ^tt\d{5,10}$},
+     * `ai/CONTRACT.md`; an id outside it makes the server refuse the whole call with 400 "unknown title"). A
+     * looser pattern here would let an id through that loses the scores of every title in its batch.
+     */
+    private static final Pattern IMDB_ID = Pattern.compile("tt\\d{5,10}");
 
     private final String mBaseUrl;
     private final String mToken;
@@ -202,7 +205,9 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source, UtubotF
             JSONObject root = new JSONObject(send(request));
 
             if (!root.optBoolean("enabled", false)) {
-                return Collections.emptyMap();
+                // The server holds no key of its ratings service: the answer is kept like any other, so no screen
+                // asks again on every redraw (the contract: enabled false means no client asks again)
+                return unnamed(ids);
             }
 
             JSONArray items = root.optJSONArray("items");
@@ -222,6 +227,18 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source, UtubotF
         } catch (JSONException e) {
             throw new IOException("The backend answer is not readable");
         }
+    }
+
+    /** An answer with no score for every id asked: what the server states when it holds no key of its ratings service */
+    private static Map<String, UtubotFilmRatings.Score> unnamed(List<String> ids) {
+        Map<String, UtubotFilmRatings.Score> result = new LinkedHashMap<>();
+        long now = System.currentTimeMillis();
+
+        for (String id : ids) {
+            result.put(id, UtubotFilmRatings.parse(null, now));
+        }
+
+        return result;
     }
 
     /** One row of search results: its title ("Series", "Movies", an add-on's own) and the titles in the add-on's order */
