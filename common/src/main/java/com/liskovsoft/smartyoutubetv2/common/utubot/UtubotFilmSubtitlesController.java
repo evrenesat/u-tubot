@@ -100,22 +100,16 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
     /** One attempt at the choice of this title (see {@link #remembered}) */
     private void open(Video video, String when) {
-        Choice choice = remembered(video.film);
-
-        if (choice == null) {
-            return;
-        }
-
         logTracks(video, when);
-        apply(video, choice);
+        apply(video, remembered(video.film));
     }
 
     /**
      * What to turn on for this title: the track the viewer chose for this release, else for its series or film, else the account
      * default — on in the language the entry names, the viewer's subtitle language of the settings when it names none, from the
-     * file's own track and then from the internet. Off when the viewer turned subtitles off for it.
+     * file's own track and then from the internet. Off when the viewer turned subtitles off for it: a decision every time, never
+     * "nothing known yet".
      */
-    @Nullable
     private Choice remembered(UtubotFilmPlay film) {
         UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
         Choice own = store.get(film.progressId);
@@ -183,7 +177,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(list -> {
-                    if (getPlayer() == null || video != getVideo()) {
+                    if (stale(video)) {
                         return;
                     }
 
@@ -197,9 +191,17 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
                 }, error -> applyEmbedded(video, choice));
     }
 
+    /**
+     * The answer of the internet ask landed after the player was released, after the viewer moved to another video, or after the
+     * viewer picked a track for this one: nothing of the answer may reach the player then (the pick wins, the review's minor 2).
+     */
+    private boolean stale(Video video) {
+        return getPlayer() == null || video != getVideo() || mChosenForVideo;
+    }
+
     private void applyEmbedded(Video video, Choice choice) {
-        if (getPlayer() == null || video != getVideo()) {
-            return; // the error path of the internet ask can land after the viewer has left the film
+        if (stale(video)) {
+            return; // the ask can land after the viewer has left the film or picked a track of its own
         }
 
         FormatItem track = findEmbeddedTrack(choice);
