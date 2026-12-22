@@ -47,10 +47,14 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     private static final long[] LATE_TRACK_CHECKS_MS = {5_000, 20_000};
     private static final long[] DELAY_STEPS_MS = {-5_000, -2_000, -1_000, -500, -250, 0, 250, 500, 1_000, 2_000, 5_000};
     private Disposable mAction;
+    /** The picker's list request, on its own: opening the picker must not cancel the default-on ask or the download of this film */
+    private Disposable mPicker;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private boolean mChosenForVideo;
     private boolean mSubtitleSettled;
     private boolean mAskedInternet;
+    /** The viewer's choice is a track of the file and the internet path settled before it was announced: the late checks still look for it */
+    private boolean mFileTrackPending;
 
     @Override
     public void onButtonClicked(int buttonId, int buttonState) {
@@ -63,22 +67,24 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
     @Override
     public void onNewVideo(Video item) {
-        RxHelper.disposeActions(mAction);
+        RxHelper.disposeActions(mAction, mPicker);
         mHandler.removeCallbacksAndMessages(null);
         mChosenForVideo = false;
         mSubtitleSettled = false;
         mAskedInternet = false;
+        mFileTrackPending = false;
     }
 
     @Override
     public void onEngineReleased() {
-        RxHelper.disposeActions(mAction);
+        RxHelper.disposeActions(mAction, mPicker);
         mHandler.removeCallbacksAndMessages(null);
     }
 
     /**
      * The tracks are there: the remembered choice goes back on. A file announces its tracks as it reads them (MKV and MP4), so the
-     * choice is looked for again at 5 s and 20 s while nothing is on and the viewer has not chosen for this film.
+     * choice is looked for again at 5 s and 20 s while nothing is on and the viewer has not chosen for this film — and again after
+     * the subtitles from the internet settled, when the choice was a track of the file that the file had not announced yet.
      */
     @Override
     public void onVideoLoaded(Video video) {
@@ -91,7 +97,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
         for (long delay : LATE_TRACK_CHECKS_MS) {
             mHandler.postDelayed(() -> {
-                if (video == getVideo() && getPlayer() != null && !mChosenForVideo && !mSubtitleSettled) {
+                if (video == getVideo() && getPlayer() != null && !mChosenForVideo && (!mSubtitleSettled || mFileTrackPending)) {
                     open(video, "late");
                 }
             }, delay);
@@ -137,7 +143,9 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
     /**
      * The choice on the player: the file's track by its id and then by its language, else the subtitles from the internet in that
-     * language (the file often has none). The id of an internet subtitle the viewer chose is used as it is.
+     * language (the file often has none). The id of an internet subtitle the viewer chose is used as it is. When the file has not
+     * announced the track the choice names, the ask of the internet settles the film and the late checks look for the file's own
+     * track again ({@link #mFileTrackPending}).
      */
     private void apply(Video video, Choice choice) {
         if (Choice.OFF.equals(choice.kind)) {
@@ -155,10 +163,12 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
         if (track != null) {
             mSubtitleSettled = true;
+            mFileTrackPending = false;
             getPlayer().setFormat(track);
             return;
         }
 
+        mFileTrackPending = !Choice.EXTERNAL.equals(choice.kind); // the choice names a track of the file, which is not there yet
         fromInternet(video, choice);
     }
 
@@ -242,7 +252,8 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
     /**
      * "Request subtitles": asks the server to look again with every source (the add-on's list is not taken from its cache) and shows the
-     * picker again with one line saying what was found, or none and why. The film keeps playing.
+     * picker again with one line saying what was found, or none and why. The film keeps playing. The list request is the picker's own
+     * ({@link #mPicker}), so the default-on ask of this film and a download in flight are not cancelled by it.
      */
     public void requestSubtitles(Video video) {
         UtubotFilmPlay film = video.film;
@@ -255,8 +266,8 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
         film.setSubtitleLanguage(com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData.instance(getContext()).getSubtitleLanguage());
         MessageHelpers.showMessage(getContext(), R.string.utubot_films_subtitles_requesting);
-        RxHelper.disposeActions(mAction);
-        mAction = UtubotRx.fromCallable(() -> UtubotFilmSubtitles.parse(new UtubotClient(settings.getUrl(), settings.getToken()).quiet()
+        RxHelper.disposeActions(mPicker);
+        mPicker = UtubotRx.fromCallable(() -> UtubotFilmSubtitles.parse(new UtubotClient(settings.getUrl(), settings.getToken()).quiet()
                         .filmSubtitles(film, TIMEOUT_MS, true)))
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
@@ -288,8 +299,8 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         }
 
         MessageHelpers.showMessage(getContext(), R.string.utubot_films_subtitles_loading);
-        RxHelper.disposeActions(mAction);
-        mAction = UtubotRx.fromCallable(() -> UtubotFilmSubtitles.parse(new UtubotClient(settings.getUrl(), settings.getToken()).quiet()
+        RxHelper.disposeActions(mPicker);
+        mPicker = UtubotRx.fromCallable(() -> UtubotFilmSubtitles.parse(new UtubotClient(settings.getUrl(), settings.getToken()).quiet()
                         .filmSubtitles(film, TIMEOUT_MS)))
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
