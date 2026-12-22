@@ -23,6 +23,8 @@ TRAILER_ANSWER = {
 }
 SECOND_RELEASE = "The.Movie.1994.2160p.WEB-DL-GROUP.mkv|9000000"
 SECOND_FID = film_video_id(KEY, SECOND_RELEASE)
+OTHER_KEY = "imdb:tt0000999"  # another title: where the viewer picked the Trailer once
+OTHER_FID = film_video_id(OTHER_KEY, RELEASE)
 EPISODE_KEY = "imdb:tt0944947:S1E2"
 EPISODE_FID = film_video_id(EPISODE_KEY, RELEASE)
 
@@ -157,6 +159,134 @@ class TestFilmTrailer:
     async def test_a_wrong_release_id_is_refused(self, film_env):
         r = await details_opened(film_env, "fffffffffff")
         assert r.status_code == 400
+
+
+class TestTheTrailerIsGeneratedButNotApplied:
+    """UTB-1251: a cut the server built by itself is offered, never what the film opens with."""
+
+    async def cuts_of(self, env, video_id=FID, **params):
+        return (
+            await env.client.get(f"/v1/videos/{video_id}/cuts", params=film_params(**params))
+        ).json()
+
+    async def picked_once_elsewhere(self, env):
+        """The viewer's own state that starts the bug: the Trailer is the preset used last."""
+        env.llm.cut_answer = TRAILER_ANSWER
+        first = await post_film(
+            env, video_id=OTHER_FID, params=film_params(key=OTHER_KEY), preset=TRAILER
+        )
+        doc = await wait_ready(env, first.json()["request_id"])
+        assert doc["state"] == "ready", doc.get("error")
+        assert env.svc.cuts._last_preset("owner") == TRAILER
+
+    async def test_a_film_with_a_generated_trailer_cut_starts_uncut(self, film_env):
+        """The owner's case: with the Trailer picked once, a film the server builds one for opens uncut."""
+        await self.picked_once_elsewhere(film_env)
+
+        r = await details_opened(film_env)
+        doc = await wait_ready(film_env, r.json()["requested"][0]["request_id"])
+        assert doc["state"] == "ready", doc.get("error")
+
+        state = await self.cuts_of(film_env)
+
+        assert state["selection"] is None  # nothing is applied on its own: the film opens uncut
+        trailer = next(p for p in state["presets"] if p["id"] == TRAILER)
+        assert trailer["state"] == "ready" and trailer["cut"]  # and it is there to be picked
+
+    async def test_a_trailer_the_viewer_asked_for_still_opens_with_the_cut(self, film_env):
+        film_env.llm.cut_answer = TRAILER_ANSWER
+        r = await post_film(film_env, preset=TRAILER)
+        doc = await wait_ready(film_env, r.json()["request_id"])
+        assert doc["state"] == "ready", doc.get("error")
+
+        state = await self.cuts_of(film_env)
+
+        assert state["selection"]["source"] == "chosen"
+        assert state["selection"]["preset_id"] == TRAILER
+
+    async def test_the_trailer_used_last_is_not_applied_to_another_release(self, film_env):
+        """The viewer picked the Trailer on one release: another release's generated one is an offer."""
+        film_env.llm.cut_answer = TRAILER_ANSWER
+        first = await post_film(film_env, preset=TRAILER)
+        doc = await wait_ready(film_env, first.json()["request_id"])
+        assert doc["state"] == "ready", doc.get("error")
+        assert film_env.svc.cuts._last_preset("owner") == TRAILER
+
+        again = await details_opened(film_env, SECOND_FID, release=SECOND_RELEASE)
+        generated = await wait_ready(film_env, again.json()["requested"][0]["request_id"])
+        assert generated["state"] == "ready", generated.get("error")
+
+        state = await self.cuts_of(film_env, SECOND_FID, release=SECOND_RELEASE)
+
+        assert state["selection"] is None
+        trailer = next(p for p in state["presets"] if p["id"] == TRAILER)
+        assert trailer["state"] == "ready" and trailer["cut"]
+        # the release the viewer asked for is still theirs: their choice is untouched
+        mine = await self.cuts_of(film_env)
+        assert mine["selection"]["source"] == "chosen"
+        assert mine["selection"]["preset_id"] == TRAILER
+
+    async def test_a_generated_cut_remembers_nothing_for_the_viewer(self, film_env):
+        """A background request is the server's: no choice for the video, no preset used last."""
+        film_env.llm.cut_answer = TRAILER_ANSWER
+        r = await details_opened(film_env)
+        doc = await wait_ready(film_env, r.json()["requested"][0]["request_id"])
+        assert doc["state"] == "ready", doc.get("error")
+
+        assert film_env.svc.cuts._choice("owner", FID) is None
+        assert film_env.svc.cuts._last_preset("owner") is None
+        assert (await self.cuts_of(film_env))["selection"] is None
+
+    async def test_a_generated_cut_is_offered_whatever_mode_its_request_carries(self, film_env):
+        """The request row is the record of who asked, not the mode on the cut document (review)."""
+        film_env.llm.cut_answer = TRAILER_ANSWER
+        r = await details_opened(film_env)
+        doc = await wait_ready(film_env, r.json()["requested"][0]["request_id"])
+        assert doc["state"] == "ready", doc.get("error")
+        film_env.svc.cuts._remember_preset("owner", TRAILER)
+        # a mode name the cut document does not carry: the document of this build says "quick"
+        film_env.svc.db.execute("UPDATE cut_requests SET mode=? WHERE id=?", ["watched", doc["id"]])
+
+        state = await self.cuts_of(film_env)
+
+        assert state["selection"] is None
+        assert next(p for p in state["presets"] if p["id"] == TRAILER)["state"] == "ready"
+
+    async def test_a_channel_rule_cut_is_not_applied_on_its_own(self, cut_env):
+        set_transcript(cut_env.fetcher)
+        cut_env.llm.cut_answer = ANSWER
+        await cut_env.client.put(
+            f"/v1/auto-cuts/channels/{CHANNEL}", json={"presets": ["cut-demo"]}
+        )
+        await cut_env.client.post(
+            "/v1/assess",
+            json={
+                "videos": [
+                    {
+                        "video_id": VID,
+                        "title": "A new video",
+                        "channel": "The Channel",
+                        "channel_id": CHANNEL,
+                        "duration_s": 600,
+                        "published": "3 hours ago",
+                    }
+                ],
+                "wait_ms": 0,
+            },
+        )
+        row = requests_of(cut_env)[0]
+        doc = await wait_ready(cut_env, row["id"], wait_ms=10000)
+        assert doc["state"] == "ready", doc.get("error")
+        # The preset used last, from another video: this one has no choice of its own.
+        r = await cut_env.client.put(
+            "/v1/videos/lmnopqrstuv/cut-choice", json={"preset": "cut-demo"}
+        )
+        assert r.status_code == 200, r.text
+
+        state = (await cut_env.client.get(f"/v1/videos/{VID}/cuts")).json()
+
+        assert state["selection"] is None
+        assert next(p for p in state["presets"] if p["id"] == "cut-demo")["state"] == "ready"
 
 
 class TestChannelRules:

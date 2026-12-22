@@ -57,6 +57,8 @@ from .feature import feature_run
 from .film_continue_routes import install_film_continue_routes
 from .film_episodes import FilmEpisodes
 from .film_progress_routes import install_film_progress_routes
+from .film_ratings import FilmRatings
+from .film_ratings_routes import install_film_ratings_routes
 from .film_state_routes import install_film_state_routes
 from .filmroutes import install_film_routes
 from .films import SOURCE_KIND_FILM, FilmSubtitles, film_source, legacy_film_video_ids
@@ -274,6 +276,7 @@ class Services:
     cuts: CutService
     episode_titles: EpisodeTitles
     film_episodes: FilmEpisodes
+    film_ratings: FilmRatings
     processed: ProcessedService
     shelf: ShelfService
     inbox: InboxService
@@ -395,6 +398,7 @@ def build_services(
             db, cfg.films.meta_url, cfg.films.timeout_s, films_transport, films_resolver
         ),
         film_episodes=FilmEpisodes(db, cfg.films, films_transport, films_resolver),
+        film_ratings=FilmRatings(db, cfg.films.ratings, films_transport, films_resolver),
         processed=ProcessedService(db, transcripts, prompts),
         shelf=ShelfService(db, transcripts),
         inbox=inbox,
@@ -2227,6 +2231,7 @@ def create_app(
     install_film_state_routes(app, deps)
     install_film_progress_routes(app, deps)
     install_film_continue_routes(app, deps)
+    install_film_ratings_routes(app, deps)
     install_studio_routes(app, deps)
     return app
 

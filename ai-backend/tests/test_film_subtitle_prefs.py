@@ -21,17 +21,28 @@ SAVED = {
 }
 
 
-async def test_the_prefs_round_trip_and_the_default_is_on_for_a_new_user(picker_env):
+async def test_the_prefs_round_trip_and_a_new_user_is_on_with_no_language_of_their_own(picker_env):
     before = await picker_env.client.get("/v1/films/prefs/subtitles")
 
     assert before.status_code == 200
-    assert before.json() == {"default": {"on": True, "lang": "en", "last": None}, "titles": {}}
+    assert before.json() == {"default": {"on": True, "lang": "", "last": None}, "titles": {}}
 
     put = await picker_env.client.put("/v1/films/prefs/subtitles", json=SAVED)
     after = await picker_env.client.get("/v1/films/prefs/subtitles")
 
     assert put.status_code == 200, put.text
     assert after.json() == SAVED
+
+    unchosen = await picker_env.client.put(
+        "/v1/films/prefs/subtitles",
+        json={"default": {"on": True, "lang": "", "last": None}, "titles": {}},
+    )
+
+    assert unchosen.status_code == 200, unchosen.text
+    assert (await picker_env.client.get("/v1/films/prefs/subtitles")).json() == {
+        "default": {"on": True, "lang": "", "last": None},
+        "titles": {},
+    }
 
 
 async def test_a_series_choice_does_not_change_the_default(picker_env):
@@ -68,7 +79,7 @@ def test_validation_limits_codes_kinds_and_sizes():
         validate({"titles": {f"t{i}": {} for i in range(501)}})
     with pytest.raises(SubtitlePrefsError):
         validate([])
-    assert validate({}) == {"default": {"on": True, "lang": "en", "last": None}, "titles": {}}
+    assert validate({}) == {"default": {"on": True, "lang": "", "last": None}, "titles": {}}
 
 
 def test_a_stored_document_that_is_not_valid_reads_as_the_default(picker_env):
@@ -77,7 +88,7 @@ def test_a_stored_document_that_is_not_valid_reads_as_the_default(picker_env):
     )
 
     assert SubtitlePrefs(picker_env.svc.db).get("someone") == {
-        "default": {"on": True, "lang": "en", "last": None},
+        "default": {"on": True, "lang": "", "last": None},
         "titles": {},
     }
 

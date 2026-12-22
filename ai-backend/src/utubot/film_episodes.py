@@ -3,12 +3,18 @@
 One list per series, the same catalogue the TV reads (`[films] meta_url`, Cinemeta by default). It is refreshed when a series
 progress row is written and its list is missing or a day old, and by the daily pass of `FilmsLibrary.run`. A failed or empty
 answer keeps the list that was there and records the attempt and its error. Only the IMDb id of the series leaves the server.
+
+Each row keeps what one episode's details show (UTB-1255): its name, a short synopsis, the air date, the episode's own IMDb id
+and runtime, and a still image address. A field the catalogue leaves empty is kept empty; an address is kept only from an https
+host (a screen may load it on its own).
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import math
+import re
 import time
 from datetime import datetime
 from typing import Any
@@ -19,12 +25,14 @@ import httpx
 from .config import FilmsConfig
 from .db import Database
 from .episode_titles import MAX_NAME_CHARS, META_LIMIT_BYTES, clean_name
-from .film_states import WATCHED
+from .film_states import IMDB_RE, WATCHED
 from .films import FilmRefused, meta_series_url
 from .urlguard import Resolver, UrlRejected, guarded_get, system_resolver
 
 MS_PER_S = 1000
 SERIES = "series"
+# A runtime past this is junk, not a long film: read as unknown (the same bound the TV's reader uses)
+MAX_RUNTIME_MIN = 100_000
 
 
 def _released_ms(value: Any) -> int | None:
@@ -37,8 +45,55 @@ def _released_ms(value: Any) -> int | None:
     return int(parsed.timestamp() * MS_PER_S)
 
 
-def _episode_rows(videos: Any) -> list[tuple[int, int, str, int | None]]:
-    rows: dict[tuple[int, int], tuple[int, int, str, int | None]] = {}
+_RUNTIME_HOURS = re.compile(r"(\d{1,9})\s*h")
+_RUNTIME_MINS = re.compile(r"(\d{1,9})\s*m(?:in)?")
+
+
+def _runtime_min(value: Any) -> int | None:
+    """The catalogue's `runtime` as whole minutes: "45", 45, "45 min", "90 minutes", "1h 5min", "1 hr 5 min",
+    "2 hours 5 minutes" and "1h 5min 30s" work; anything else is None. The TV's reader (`UtubotFilmsCatalog.runtimeMinutes`)
+    reads the same shapes; a runtime past MAX_RUNTIME_MIN minutes or not a number at all reads as nothing here and 0 there."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value) or value <= 0:
+            return None
+        minutes = int(value)
+        return minutes if minutes <= MAX_RUNTIME_MIN else None
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    hours = _RUNTIME_HOURS.search(text)
+    minutes = _RUNTIME_MINS.search(text)
+    if hours is None and minutes is None:
+        try:
+            total = int(text)
+        except ValueError:
+            return None
+    else:
+        total = (int(hours.group(1)) if hours else 0) * 60 + (
+            int(minutes.group(1)) if minutes else 0
+        )
+    return total if 0 < total <= MAX_RUNTIME_MIN else None
+
+
+def _still(value: Any) -> str:
+    """An image address a screen can load on its own: only an https address is kept, empty otherwise."""
+    if not isinstance(value, str):
+        return ""
+    address = value.strip()
+    if not address.lower().startswith("https://"):
+        return ""
+    try:
+        return address if urlsplit(address).netloc else ""
+    except ValueError:
+        return ""
+
+
+def _episode_rows(
+    videos: Any, synopsis_chars: int = 0
+) -> list[tuple[int, int, str, int | None, str, str, int | None, str]]:
+    rows: dict[tuple[int, int], tuple[int, int, str, int | None, str, str, int | None, str]] = {}
     for video in videos if isinstance(videos, list) else []:
         if not isinstance(video, dict):
             continue
@@ -52,11 +107,24 @@ def _episode_rows(videos: Any) -> list[tuple[int, int, str, int | None]]:
         if season < 1 or number < 1:
             continue
         name = clean_name(video.get("name")) or clean_name(video.get("title"))
+        # A synopsis is not a name: its whitespace is flattened, but the name's 200-character cut does not apply,
+        # else episode_synopsis_chars (500) could never be reached
+        description = video.get("description") or video.get("overview") or ""
+        synopsis = " ".join(description.split()) if isinstance(description, str) else ""
+        if synopsis_chars > 0:
+            synopsis = synopsis[:synopsis_chars]
+        own = str(video.get("imdb_id") or video.get("id") or "")
+        if not IMDB_RE.match(own):
+            own = ""
         rows[(season, number)] = (
             season,
             number,
             name[:MAX_NAME_CHARS],
             _released_ms(video.get("released")),
+            synopsis,
+            own,
+            _runtime_min(video.get("runtime")),
+            _still(video.get("thumb") or video.get("thumbnail")),
         )
     return [rows[key] for key in sorted(rows)]
 
@@ -87,7 +155,8 @@ class FilmEpisodes:
         if head is None:
             return None
         episodes = self.db.all(
-            "SELECT season, episode, name, released_ms FROM film_episodes WHERE title_id=? ORDER BY season, episode",
+            "SELECT season, episode, name, released_ms, synopsis, imdb_id, runtime_min, still"
+            " FROM film_episodes WHERE title_id=? ORDER BY season, episode",
             [title_id],
         )
         return {
@@ -102,6 +171,10 @@ class FilmEpisodes:
                     "episode": row["episode"],
                     "name": row["name"],
                     "released_ms": row["released_ms"],
+                    "synopsis": row["synopsis"] or "",
+                    "imdb_id": row["imdb_id"] or "",
+                    "runtime_min": row["runtime_min"],
+                    "still": row["still"] or "",
                 }
                 for row in episodes
             ],
@@ -159,17 +232,18 @@ class FilmEpisodes:
         except FilmRefused as exc:
             self._note_failure(title_id, now, exc.message)
             return False
-        rows = _episode_rows(videos)
+        rows = _episode_rows(videos, self.cfg.episode_synopsis_chars)
         if not rows:
             self._note_failure(title_id, now, "The meta service names no episode.")
             return False
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM film_episodes WHERE title_id=?", [title_id])
             conn.executemany(
-                "INSERT INTO film_episodes(title_id,season,episode,name,released_ms) VALUES(?,?,?,?,?)",
+                "INSERT INTO film_episodes(title_id,season,episode,name,released_ms,synopsis,imdb_id,runtime_min,still)"
+                " VALUES(?,?,?,?,?,?,?,?,?)",
                 [
-                    (title_id, season, number, name, released)
-                    for season, number, name, released in rows
+                    (title_id, season, number, name, released, synopsis, own, runtime, still)
+                    for season, number, name, released, synopsis, own, runtime, still in rows
                 ],
             )
             conn.execute(
