@@ -352,6 +352,11 @@ Proof it catches the failure it was written for (UTB-525, 0.3.118 where film det
 request of the details page, which `catch (Exception)` let through, fails step 2 (the app dies and returns to the Films rows); the fix (#411) and every other build
 passes.
 
+The suite's own machinery is tested without an emulator, a network or root: `scripts/happy_path/test_emulator_up.sh` (the two locks and the boot retry, with a
+stub emulator and adb), `scripts/happy_path/test_backend_up.sh`, `scripts/happy_path/test_release_gate.sh` (the gate's two locks, with a stub `flock` and `git`)
+and `scripts/watchdog/tests` (pytest, the probe's facts). Run each as `./scripts/happy_path/test_emulator_up.sh`; all of them take under a minute and none
+contacts a real service. They run as any uid, root included: as root the checks that need a file the run may not open are skipped, because root opens every file.
+
 ### Checking a film's audio tracks
 
 `FilmAudioHarnessActivity` (debug builds, next to the other harnesses) plays an MKV as a film of the app (real `ExoPlayerController`,
