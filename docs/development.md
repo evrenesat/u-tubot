@@ -359,6 +359,31 @@ $ADB logcat -d -s UtubotFilmAudioHarness
 `FilmOpenHarnessActivity` (same arguments) opens the file as a film in the app's own player screen: Center shows the controls, the HQ button opens
 "Advanced playback settings", and "Audio formats" there is the real audio list (use a long file, a 30 s one ends and leaves the screen).
 
+### Checking a film's subtitle switches
+
+`FilmSubtitleHarnessActivity` (debug builds, next to the other harnesses) opens a local file as a film of the app (the real `ExoPlayerController`,
+progressive source, track selector and subtitle view) and runs the picker's own script of switches: an internet subtitle, another one, the first
+again, a track of the file, the other one of the file, the first internet subtitle once more, off. Every step logs how long the player took to move
+on after it and whether it buffered, so a switch that opens the source again shows as a gap (tag `FilmSubtitleHarness`, one `summary` line at the
+end). `scripts/make_film_subtitle_fixtures.sh OUTDIR [SECONDS]` makes the files: an MKV with two subtitle tracks of its own and two WebVTT files as
+the subtitles from the internet are kept on the TV.
+
+```sh
+scripts/make_film_subtitle_fixtures.sh temp/subtitles 180
+$ADB push temp/subtitles/film_two_subtitles.mkv /data/local/tmp/; $ADB shell run-as dev.utubot.tv sh -c \
+    'cp /data/local/tmp/film_two_subtitles.mkv /data/local/tmp/en.vtt /data/local/tmp/fr.vtt /data/data/dev.utubot.tv/files/'
+$ADB logcat -c
+$ADB shell am start -n dev.utubot.tv/com.liskovsoft.smartyoutubetv2.tv.utubot.harness.FilmSubtitleHarnessActivity \
+    --es url file:///data/data/dev.utubot.tv/files/film_two_subtitles.mkv \
+    --es subs "en=/data/data/dev.utubot.tv/files/en.vtt,fr=/data/data/dev.utubot.tv/files/fr.vtt"
+$ADB logcat -d -s FilmSubtitleHarness        # step <name> took <n> ms; the summary line of the whole run
+```
+
+What the numbers mean (UTB-1247, 0.3.0 dev on an x86 TV emulator): a step that only selects a track costs the harness's floor (300 ms, the position
+has to move 300 ms on); a step that opens the source again costs 300 ms more and logs `onBuffering`. A subtitle whose file the source does not carry
+yet is merged in with one open of the source, so its step buffers in every build — the fetch itself stays in the background
+(`UtubotFilmSubtitlesController`). The rules themselves are unit-tested (`FilmSubtitleSwitchTest`); the harness shows the real player.
+
 ### Checking the director's cuts
 
 `CutsHarnessActivity` (debug builds, next to `CaptionsHarnessActivity`) plays a media file through the real engine AND the real playback
