@@ -13,9 +13,12 @@ anything it cannot fix. Owner request: 1 Dec 2026, Conduktor record UTB-572.
    - Forge: releases, open PRs, latest main CI runs. Forgejo first (vault item `forgejo-ci-read`);
      while u-tubot is not on Forgejo yet (EVR-7), GitHub read-only through `gh` is the fallback.
    - Release gate: happy-path pass files (`/root/code/temp/happy-path`), the tv-install log tail,
-     running gate or install processes, and the state of the two locks the suite takes
+     running gate or install processes, and the state of the two locks the suite and the gate take
      (`/tmp/utubot-android.lock`, `/tmp/utubot-emulator.lock`): `free`, `held` or `cannot-open`, read
-     only, so a missing lock file is never created by the probe. Only a held Android lock means a gate
+     only, so a missing lock file is never created by the probe. Both scripts take them through one helper
+     (`hp_lock`, `scripts/happy_path/emulator_up.sh`): a read-only open of the lock file on an fd, created
+     world read-write when missing, because `fs.protected_regular=2` refuses an `O_CREAT` or write open of a
+     regular file another, non-root uid owns (UTB-1302). Only a held Android lock means a gate
      or an install is running; a worker's emulator holding the emulator lock is normal and blocks
      neither (UTB-1272, UTB-1300).
    - TV (adb): installed u-tubot version. Backend: `https://svc.tail0fad23.ts.net/v1/health`.
