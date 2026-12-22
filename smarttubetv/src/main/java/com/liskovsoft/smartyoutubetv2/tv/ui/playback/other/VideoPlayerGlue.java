@@ -61,6 +61,7 @@ import com.liskovsoft.smartyoutubetv2.tv.ui.playback.actions.VideoSpeedAction;
 import com.liskovsoft.smartyoutubetv2.tv.ui.playback.actions.VideoStatsAction;
 import com.liskovsoft.smartyoutubetv2.tv.ui.playback.actions.VideoZoomAction;
 import com.liskovsoft.smartyoutubetv2.tv.utubot.UtubotCutAction;
+import com.liskovsoft.smartyoutubetv2.tv.utubot.UtubotCutOnAction;
 import com.liskovsoft.smartyoutubetv2.tv.utubot.UtubotCutSkipAction;
 import com.liskovsoft.smartyoutubetv2.tv.util.ViewUtil;
 
@@ -153,6 +154,7 @@ public class VideoPlayerGlue extends MaxControlsVideoPlayerGlue<PlayerAdapter> i
         if (UtubotCutAction.isAvailable(context)) {
             putAction(new UtubotCutAction(context));
             putAction(new UtubotCutSkipAction(context));
+            putAction(new UtubotCutOnAction(context));
         }
     }
 
@@ -412,6 +414,32 @@ public class VideoPlayerGlue extends MaxControlsVideoPlayerGlue<PlayerAdapter> i
      */
     public void setCutSkipActive(boolean active) {
         Action action = mActions.get(R.id.action_utubot_cut_skip);
+
+        if (action == null) {
+            return;
+        }
+
+        ArrayObjectAdapter adapter = (ArrayObjectAdapter) getControlsRow().getSecondaryActionsAdapter();
+
+        if (adapter != null) {
+            int index = adapter.indexOf(action);
+
+            if (active && index < 0) {
+                adapter.add(action);
+            } else if (!active && index >= 0) {
+                adapter.remove(action);
+            }
+        }
+
+        invalidateUi(action);
+    }
+
+    /**
+     * The one-press cut on/off button is shown while a cut is applied or was last turned off: add it to the secondary row, take it
+     * away when neither holds
+     */
+    public void setCutOnActive(boolean active) {
+        Action action = mActions.get(R.id.action_utubot_cut_on);
 
         if (action == null) {
             return;
