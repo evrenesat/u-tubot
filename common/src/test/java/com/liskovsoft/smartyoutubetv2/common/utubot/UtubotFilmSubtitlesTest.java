@@ -70,22 +70,19 @@ public class UtubotFilmSubtitlesTest {
     }
 
     @Test
-    public void lastChoiceIsGlobalAndATitlesOwnChoiceStaysSeparate() {
+    public void aTitleHasItsOwnChoiceAndTheSeriesOneIsKeptApart() {
         android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
         UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(context);
-        org.junit.Assert.assertNull(store.getLast());
+        org.junit.Assert.assertNull(store.get("tt1:1:1"));
 
         store.set("tt1:1:1", new Choice(Choice.EXTERNAL, "n1", "tr", 1500));
-        store.setLast(new Choice(Choice.EXTERNAL, "n1", "tr", 1500));
-        assertEquals("tr", store.getLast().lang);
-        assertEquals(Choice.EXTERNAL, store.getLast().kind);
-        assertEquals(0, store.getLast().delayMs); // the delay belongs to the title
-        org.junit.Assert.assertNull(store.get("tt1:1:2")); // the next episode has no choice of its own, so the last one applies
+        assertEquals("tr", store.get("tt1:1:1").lang);
+        assertEquals(Choice.EXTERNAL, store.get("tt1:1:1").kind);
+        assertEquals(1500, store.get("tt1:1:1").delayMs);
+        org.junit.Assert.assertNull(store.get("tt1:1:2")); // the next episode has no choice of its own, so the series' and the account's apply
+        org.junit.Assert.assertNull(store.get("tt1"));
 
-        store.set("tt1:1:2", new Choice(Choice.OFF, "", "", 0)); // its own choice wins and does not need the last one
-        assertEquals(Choice.OFF, store.get("tt1:1:2").kind);
-
-        store.setLast(new Choice(Choice.OFF, "", "", 0));
-        assertEquals(Choice.OFF, store.getLast().kind);
+        store.set("tt1", new Choice(Choice.OFF, "", "", 0));
+        assertEquals(Choice.OFF, store.get("tt1").kind);
     }
 }

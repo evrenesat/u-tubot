@@ -26,7 +26,7 @@ public final class UtubotFilmPlay {
     /** The key in {@link UtubotFilmsProgress}: a film's IMDb id, an episode's {@code tt0000000:season:episode} */
     public final String progressId;
     public final String type;
-    /** The film or series id the entry belongs to */
+    /** The film or series id the entry belongs to; never null: a film with no title id of its own carries its {@link #progressId} */
     public final String titleId;
     public final String name;
     @Nullable
