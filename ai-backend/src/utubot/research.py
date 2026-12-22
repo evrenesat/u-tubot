@@ -311,7 +311,7 @@ TR_SOURCE = r"(?:kaynak|bilgi|delil|kan[ıi]t|film|b[öo]l[üu]m|dizi|yap[ıi]m)
 # through ("söyleyen karakter"), so the request form is required.
 TR_REQUEST = (
     r"(?:s[öo]yle|belirt|adland[ıi]r|netle[şs]tir|tan[ıi]mla|a[çc][ıi]kla)"
-    r"(?:y[ıi]n|[a-zçğıöşü]{0,10}(?:mel?i|bil[a-zçğıöşü]*|(?:men|mesi|meniz|meniz)\s+(?:gerek|laz[ıi]m))"
+    r"(?:y[ıi]n|[a-zçğıöşü]{0,10}(?:mel?i|bil[a-zçğıöşü]*|(?:men|mesi|meniz)\s+(?:gerek|laz[ıi]m))"
     r"|[a-zçğıöşü]{0,10}\s+mis[ıi]n)"
 )
 GIVEUP_RE = re.compile(
