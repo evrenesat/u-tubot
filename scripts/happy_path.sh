@@ -11,13 +11,15 @@
 #     when this run added it).
 # Everything runs under the Android lock (/tmp/utubot-android.lock) and the emulator lock (/tmp/utubot-emulator.lock,
 # taken before the emulator and held for the run: one emulator at a time on this host). Exit 0 and a pass file only when
-# every step passed; 5 when another run holds the emulator lock; 1 when the emulator did not boot, a step failed, or the
-# Android lock stayed held past HP_LOCK_WAIT_S.
+# every step passed; 5 when the emulator lock is held by another run or cannot be opened; 7 when the Android lock stayed
+# held past HP_LOCK_WAIT_S; 1 when the emulator did not boot or a step failed.
 #
 #   HP_WORK        working directory (default /tmp/utubot-happy-path): logs, screenshots, data, the emulator's home
 #   HP_RESULTS     where the signed-off pass file goes (default /root/code/temp/happy-path)
 #   HP_AVD_PORT    console port of the emulator (default 5554; adb serial emulator-<port>)
 #   HP_EMU_RETRIES boot attempts after the first (default 0; the release gate asks for one, scripts/happy_path/emulator_up.sh)
+#   HP_EMU_LOCKED  1 when the caller already holds the emulator lock on an inherited fd (the release gate does, and runs
+#                  the suite with it): the suite then keeps that lock instead of taking it again
 set -uo pipefail
 
 APK=${1:-}
@@ -37,12 +39,13 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 LOCK=/tmp/utubot-android.lock
 if [ -z "${HP_LOCKED:-}" ]; then
   export HP_LOCKED=1
-  exec flock -w "${HP_LOCK_WAIT_S:-3600}" "$LOCK" "$0" "$APK" ${ONLY:+--only "$ONLY"} $([ "$KEEP" = 1 ] && echo --keep)
+  exec flock -E 7 -w "${HP_LOCK_WAIT_S:-3600}" "$LOCK" "$0" "$APK" ${ONLY:+--only "$ONLY"} $([ "$KEEP" = 1 ] && echo --keep)
 fi
 . "$REPO/scripts/happy_path/emulator_up.sh"
 # The emulator lock is taken before any work: a host that already runs an emulator fails at once instead of
-# racing it for memory (UTB-1272). Order is always the Android lock, then this one.
-hp_emu_lock || { echo "this suite needs the emulator ($HP_EMU_LOCK is held by another run)"; exit 5; }
+# racing it for memory (UTB-1272). Order is always the Android lock, then this one. The release gate takes it
+# before its build and hands it over (HP_EMU_LOCKED=1 on the inherited fd 9), so hp_emu_lock keeps that instead.
+hp_emu_lock || { echo "this suite needs the emulator lock $HP_EMU_LOCK (the reason is above)"; exit 5; }
 
 W=${HP_WORK:-/tmp/utubot-happy-path}
 RESULTS=${HP_RESULTS:-/root/code/temp/happy-path}

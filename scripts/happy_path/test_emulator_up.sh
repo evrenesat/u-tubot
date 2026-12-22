@@ -81,10 +81,43 @@ check "a held emulator lock is refused" 1 $?
 check "the refusal does not wait it out" 1 "$(( $(date +%s) - start <= 2 ))"
 check "the refusal names the lock" 1 "$(grep -c "$T/free.lock" "$T/refused.err")"
 check "the run does not claim the lock" 0 "$HP_EMU_LOCKED"
+out=$( HP_EMU_LOCK="$T/free.lock"; HP_EMU_LOCKED=1; hp_emu_lock; echo "rc=$?" )
+check "a lock handed over by the gate is kept, not taken again" "rc=0" "$out"
 kill $HOLDER 2>/dev/null; wait $HOLDER 2>/dev/null
 
+# --- the lock file of another uid: a shared /tmp with fs.protected_regular=2 refuses the write open of a
+# regular file this uid does not own, so the lock is opened read-only and never truncated. A file this uid
+# may not write stands in for it here (no root needed); the write open is what fails either way.
+HP_EMU_LOCK="$T/foreign.lock" HP_EMU_LOCKED=0
+echo keep >"$T/foreign.lock"; chmod 0444 "$T/foreign.lock"
+hp_emu_lock 2>"$T/foreign.err"
+check "a lock file this run may not write is taken" 0 $?
+check "the taken lock is not emptied" 1 "$(grep -c keep "$T/foreign.lock")"
+check "the run knows it holds it" 1 "$HP_EMU_LOCKED"
+chmod 0644 "$T/foreign.lock"
+HP_EMU_LOCK="$T/existing.lock" HP_EMU_LOCKED=0
+echo keep >"$T/existing.lock"
+hp_emu_lock
+check "taking a lock does not empty the file" 1 "$(grep -c keep "$T/existing.lock")"
+
+# --- a missing lock is created world read-write, so no uid is locked out of the one emulator of the host
+rm -f "$T/fresh.lock"
+( umask 077; HP_EMU_LOCK="$T/fresh.lock"; HP_EMU_LOCKED=0; hp_emu_lock )
+check "a missing lock is created world read-write" 666 "$(stat -c %a "$T/fresh.lock")"
+
+# --- a lock that cannot be opened at all is not reported as held (the probe tells the two apart too)
+HP_EMU_LOCK="$T/closed.lock" HP_EMU_LOCKED=0
+: >"$T/closed.lock"; chmod 000 "$T/closed.lock"
+hp_emu_lock 2>"$T/closed.err"
+check "a lock that cannot be opened is not a held lock" 2 $?
+check "the failure says it cannot be opened" 1 "$(grep -c 'cannot be opened' "$T/closed.err")"
+check "the failure does not call it held" 0 "$(grep -c 'held by another run' "$T/closed.err")"
+chmod 0644 "$T/closed.lock"
+
 # --- a boot timeout: one retry, and the failed emulator is gone before the next one starts
-HP_EMU_LOCK="$T/retry.lock" HP_EMU_RETRIES=1
+# (every block runs on its own port: the host may have a real emulator on the default 5554)
+HP_EMU_LOCK="$T/retry.lock" HP_EMU_RETRIES=1 HP_EMU_PORT=25833
+HP_EMU_LAUNCH=("$T/bin/fake-emulator" "$STUB_LOG" "$STUB_PIDFILE" "$HP_EMU_PORT")
 restart
 hp_emu_lock
 hp_emu_up emulator-5554 "$T/run-retry"
@@ -96,7 +129,7 @@ check "the first attempt keeps its own log" 1 "$(test -s "$T/run-retry/emulator-
 check "the retry logs to its own file" 1 "$(test -s "$T/run-retry/emulator-2.log" && echo 1 || echo 0)"
 
 # --- without the lock there is no retry: a contended host fails once, not twice as long
-HP_EMU_LOCK="$T/nolock.lock" HP_EMU_LOCKED=0 HP_EMU_RETRIES=1
+HP_EMU_LOCK="$T/nolock.lock" HP_EMU_LOCKED=0 HP_EMU_RETRIES=1 HP_EMU_PORT=25834
 restart
 hp_emu_up emulator-5554 "$T/run-nolock"
 check "a boot that never completes fails without the lock" 1 $?
@@ -104,7 +137,8 @@ check "no retry happens without the emulator lock" 1 "$(starts)"
 
 # --- the shared suite waits once by default; only the gate asks for the retry
 check "the suite's default is a single boot attempt" 0 "$(env -u HP_EMU_RETRIES bash -c ". '$HERE/emulator_up.sh'; echo \$HP_EMU_RETRIES")"
-HP_EMU_LOCKED=1 HP_EMU_RETRIES=0
+HP_EMU_LOCKED=1 HP_EMU_RETRIES=0 HP_EMU_PORT=25835
+HP_EMU_LAUNCH=("$T/bin/fake-emulator" "$STUB_LOG" "$STUB_PIDFILE" "$HP_EMU_PORT")
 restart
 hp_emu_up emulator-5554 "$T/run-once"
 check "HP_EMU_RETRIES=0 starts the emulator once" 1 "$(starts)"
@@ -131,6 +165,7 @@ hp_emu_lock
 hp_emu_up emulator-5554 "$T/run-unkillable"
 check "a boot that never completes fails" 1 $?
 check "the emulator is dead although emu kill failed" 1 "$(second_start | grep -c 'prev_alive=0')"
-check "the port is free although emu kill failed" 0 $?
+hp_emu_port_busy "$HP_EMU_PORT"   # 0 when something still listens, 1 when the port is free
+check "the port is free although emu kill failed" 1 $?
 
 [ "$FAILS" = 0 ] && echo "all passed" || { echo "$FAILS failed"; exit 1; }

@@ -8,19 +8,32 @@
 #                         for more), and only ever when this run holds the lock
 #   HP_EMU_STOP_TIMEOUT_S how long a stopped emulator may take to die and leave its port (default 30)
 #   HP_EMU_LAUNCH         the command that starts the emulator (an array, set by the caller)
+#   HP_EMU_LOCKED         1 when the caller already holds the lock on an inherited fd (the release gate takes it
+#                         before its build and hands it to the suite); hp_emu_lock then does nothing
 HP_EMU_LOCK=${HP_EMU_LOCK:-/tmp/utubot-emulator.lock}
 HP_EMU_PORT=${HP_EMU_PORT:-5554}
 HP_EMU_BOOT_TIMEOUT_S=${HP_EMU_BOOT_TIMEOUT_S:-240}
 HP_EMU_RETRIES=${HP_EMU_RETRIES:-0}
 HP_EMU_STOP_TIMEOUT_S=${HP_EMU_STOP_TIMEOUT_S:-30}
-HP_EMU_LOCKED=0
+HP_EMU_LOCKED=${HP_EMU_LOCKED:-0}
 HP_EMU_PID=
 
 # hp_emu_lock: take the emulator lock for as long as this shell lives, so no second emulator starts beside ours.
 # Refuses at once when another run holds it: waiting would only race the other run for memory.
+#
+# The lock file is opened read-only and never created or truncated by an existing file: on a shared /tmp with
+# fs.protected_regular=2 a regular file of another uid cannot be opened for writing at all, so `exec 9>` fails
+# with "Permission denied" for whichever uid did not create it (and it would empty the file besides). A missing
+# lock is created world read-write (0666), so no uid is locked out of the one emulator of the host (UTB-1300).
+# Returns 0 when held, 1 when another run holds it, 2 when the file cannot be opened at all.
 hp_emu_lock() {
+  [ "$HP_EMU_LOCKED" = 1 ] && return 0
   HP_EMU_LOCKED=0
-  exec 9>"$HP_EMU_LOCK" || return 1
+  [ -e "$HP_EMU_LOCK" ] || (umask 000; : >>"$HP_EMU_LOCK") 2>/dev/null
+  if ! exec 9<"$HP_EMU_LOCK"; then
+    echo "the emulator lock $HP_EMU_LOCK cannot be opened by this run (see the error above); that is not a held lock" >&2
+    return 2
+  fi
   flock -n 9 && { HP_EMU_LOCKED=1; return 0; }
   echo "the emulator lock $HP_EMU_LOCK is held by another run; no second emulator starts (holder: $(fuser "$HP_EMU_LOCK" 2>/dev/null | tr -s ' '))" >&2
   return 1

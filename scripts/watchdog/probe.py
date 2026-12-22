@@ -6,6 +6,8 @@ reported under "errors" and the rest still comes back. Forgejo is read first; Gi
 read-only fallback while u-tubot is not on Forgejo yet (UTB-574, EVR-7).
 """
 import datetime as dt
+import errno
+import fcntl
 import glob
 import json
 import os
@@ -143,23 +145,47 @@ def forge_facts():
     }
 
 
+def lock_state(path):
+    """'free', 'held' or 'cannot-open (<why>)' for a flock lock file.
+
+    Read-only and never creating: `flock -n FILE true` creates a missing FILE as this uid (root on p100), and with
+    fs.protected_regular=2 on a shared /tmp no other uid could then open it for writing, so the suite and the gate
+    would fail on a lock that is not held. A missing file means nobody has it (UTB-1300).
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError as e:
+        return "free" if e.errno == errno.ENOENT else f"cannot-open ({e.strerror})"
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        state = "held"
+    else:
+        state = "free"
+    finally:
+        os.close(fd)
+    return state
+
+
 def gate_facts():
     passes = sorted(os.path.basename(p)[len("pass-"):-len(".json")] for p in glob.glob(f"{PASS_DIR}/pass-*.json"))
     tail = []
     if os.path.exists(TV_INSTALL_LOG):
         with open(TV_INSTALL_LOG, errors="replace") as f:
             tail = [l.rstrip() for l in f.readlines()[-TV_INSTALL_LOG_TAIL_LINES:]]
+    android, emulator = lock_state(ANDROID_LOCK), lock_state(EMULATOR_LOCK)
+    # Only what means a gate or an install is going blocks one: a worker's emulator holding the emulator lock is
+    # normal and says nothing about the gate or about the owner's TV (UTB-1300).
     running = []
-    if subprocess.run(["flock", "-n", ANDROID_LOCK, "true"], capture_output=True).returncode != 0:
+    if android == "held":
         running.append(f"android lock {ANDROID_LOCK} held (happy-path suite or another emulator job)")
-    if subprocess.run(["flock", "-n", EMULATOR_LOCK, "true"], capture_output=True).returncode != 0:
-        running.append(f"emulator lock {EMULATOR_LOCK} held (a suite or a worker run has the one emulator)")
     units = subprocess.run(["systemctl", "list-units", "--state=active,activating", "--no-legend", "--plain",
                             "utubot-gate-*", "utubot-tv-install-*"], capture_output=True, text=True).stdout
     running += [l.split()[0] for l in units.splitlines() if l.strip()]
     if subprocess.run(["pgrep", "-x", "tv-install"], capture_output=True).returncode == 0:
         running.append("tv-install process")
-    return {"pass_versions": passes, "tv_install_log_tail": tail, "gate_or_install_running": running}
+    return {"pass_versions": passes, "tv_install_log_tail": tail, "gate_or_install_running": running,
+            "android_lock": android, "emulator_lock": emulator}
 
 
 def tv_facts():

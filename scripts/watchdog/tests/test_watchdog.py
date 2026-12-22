@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import time
@@ -198,7 +199,8 @@ def test_emitted_gate_fails_when_the_tag_is_missing_and_the_commit_unknown(monke
 
 
 def test_gate_facts_reports_a_held_emulator_lock(monkeypatch, tmp_path):
-    """The emulator lock of scripts/happy_path/emulator_up.sh is part of what stalls a gate (UTB-1272)."""
+    """The emulator lock of scripts/happy_path/emulator_up.sh is a fact of its own: a worker's emulator holding it
+    is normal and must not block a gate or the owner's TV install (UTB-1272, UTB-1300)."""
     real_run = subprocess.run
     android, emulator = tmp_path / "android.lock", tmp_path / "emulator.lock"
     monkeypatch.setattr(probe, "PASS_DIR", str(tmp_path))
@@ -209,8 +211,6 @@ def test_gate_facts_reports_a_held_emulator_lock(monkeypatch, tmp_path):
     class FakeSubprocess:
         @staticmethod
         def run(cmd, **kw):
-            if cmd[:2] == ["flock", "-n"]:
-                return real_run(["flock", "-n", cmd[2], "-c", "true"], capture_output=True)
             return real_run(["true" if cmd[0] == "pgrep" else "false"], capture_output=True)
 
     monkeypatch.setattr(probe, "subprocess", FakeSubprocess)
@@ -223,9 +223,56 @@ def test_gate_facts_reports_a_held_emulator_lock(monkeypatch, tmp_path):
                 break
             time.sleep(0.1)
         assert marker.exists(), "the holder never took the emulator lock"
-        running = probe.gate_facts()["gate_or_install_running"]
+        facts = probe.gate_facts()
     finally:
         holder.kill()
         holder.wait()
-    assert any(line.startswith(f"emulator lock {emulator}") for line in running), running
-    assert not any("android lock" in line for line in running), running
+    assert facts["emulator_lock"] == "held", facts
+    assert facts["android_lock"] == "free", facts
+    assert not any("emulator lock" in line for line in facts["gate_or_install_running"]), facts
+    assert not any("android lock" in line for line in facts["gate_or_install_running"]), facts
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root opens every file")
+def test_gate_facts_tells_a_lock_it_cannot_open_from_a_held_one(monkeypatch, tmp_path):
+    """A lock file this probe cannot open (another uid's, or a mode that refuses us) is not a held lock: reporting
+    it as held made the watchdog refuse every gate forever (UTB-1300)."""
+    closed = tmp_path / "closed.lock"
+    closed.write_text("x")
+    closed.chmod(0o000)
+    missing = tmp_path / "missing.lock"
+    assert probe.lock_state(closed).startswith("cannot-open"), probe.lock_state(closed)
+    assert probe.lock_state(missing) == "free", "a lock nobody took is free"
+    assert not missing.exists(), "the probe must not create the lock file: a root-created 0644 file locks every " \
+                                "other uid out of the one emulator of the host under fs.protected_regular=2"
+
+
+def test_gate_facts_reports_a_held_android_lock(monkeypatch, tmp_path):
+    """The android lock means a suite or a gate is running, so it still blocks one (UTB-1272)."""
+    real_run = subprocess.run
+    android, emulator = tmp_path / "android.lock", tmp_path / "emulator.lock"
+    monkeypatch.setattr(probe, "PASS_DIR", str(tmp_path))
+    monkeypatch.setattr(probe, "TV_INSTALL_LOG", str(tmp_path / "absent.log"))
+    monkeypatch.setattr(probe, "ANDROID_LOCK", str(android))
+    monkeypatch.setattr(probe, "EMULATOR_LOCK", str(emulator))
+
+    class FakeSubprocess:
+        @staticmethod
+        def run(cmd, **kw):
+            return real_run(["true" if cmd[0] == "pgrep" else "false"], capture_output=True)
+
+    monkeypatch.setattr(probe, "subprocess", FakeSubprocess)
+    marker = tmp_path / "held"
+    holder = subprocess.Popen(["flock", "-n", str(android), "-c", f"touch '{marker}'; sleep 5"])
+    try:
+        for _ in range(50):
+            if marker.exists():
+                break
+            time.sleep(0.1)
+        assert marker.exists(), "the holder never took the android lock"
+        facts = probe.gate_facts()
+    finally:
+        holder.kill()
+        holder.wait()
+    assert facts["android_lock"] == "held", facts
+    assert any(line.startswith(f"android lock {android}") for line in facts["gate_or_install_running"]), facts
