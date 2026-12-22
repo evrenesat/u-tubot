@@ -9,6 +9,8 @@
 - Minor (the PR description): updated with the changed files and this round's summary.
 - Not run: no emulator, no suite, no build — this host has another run's emulator on 5554 and the change is about locks, not screens, so there is no before/after shot. Verified: `scripts/happy_path/test_emulator_up.sh` (32 checks), `test_backend_up.sh` (12) , `test_release_gate.sh` (15) and `scripts/watchdog/tests` (13 passed) all green, `bash -n` on the six scripts, `shellcheck -S warning` on `happy_path.sh` unchanged from before this round and clean on the rest but for the known SC2148 on the sourced helper, `ruff` on `probe.py` unchanged (the same 3 pre-existing errors).
 - Assumption: "cannot open" is reported by the probe as a fact and does not block a gate or an install — the review's complaint was a false "held" blocking every gate, and a lock the probe cannot open is no evidence that a run is going (the `utubot-gate-*` units still are).
+- Assumption: a lock file of another uid cannot be made without root, so the test stands in a file this uid may not write (mode 0444): the open that fails is the same write open `fs.protected_regular=2` refuses.
+- The branch was merged with the current `origin/main` (`00d3c4842`, UTB-1265 review fixes) and the checks above re-run after that merge. The task branch `conduktor/UTB-1300` mirrors the PR branch `conduktor/UTB-1272` (same commits), so the delivery is visible on both.
 
 ## 2026-12-21 (UTB-1272 second round: the gate writes its extracted script where its own run owns it)
 
