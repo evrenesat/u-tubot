@@ -2103,8 +2103,9 @@ All routes take a user token or browser session (a state-changing call from a se
 - The series details screen (`FilmDetailsActivity`) shows, for the selected episode, its name (the card's title without its own "Episode N:"), its air date
   (`released_ms` as "Mar 1, 2020"), its runtime ("45 min"), a short synopsis (at most 4 lines) and a still, each shown only when the catalogue has it. The episode
   picker cards carry the same air date and runtime under the title.
-- The data is the series' episode list the TV already keeps (`UtubotFilmsProgress.rememberEpisodes`, prefs `utubot_films_episodes`), extended to
-  `[[season,number,title,releasedMs,synopsis,runtimeMin,still],...]`; a list stored by an older build (4 items) reads with empty details. The list comes from
+- The data is the series' episode list the TV already keeps (`UtubotFilmsProgress.rememberEpisodes`, prefs `utubot_films_episodes`), which stays
+  `[[season,number,title,releasedMs],...]`: the episode details are not kept in the prefs (nothing reads them back and the list is never pruned); a list
+  an earlier build of this feature stored with details reads as well. The details come from
   `UtubotFilmsCatalog.meta("series", id)` (`meta.videos[]` with `description`/`overview`, `released`, `runtime`, `thumb`), the same catalogue the server's
   `GET /v1/films/episodes/{title_id}` reads; the server keeps the same details too (`film_episodes` columns `synopsis`, `imdb_id`, `runtime_min`, `still`,
   additive), and no client reads them from that route yet.

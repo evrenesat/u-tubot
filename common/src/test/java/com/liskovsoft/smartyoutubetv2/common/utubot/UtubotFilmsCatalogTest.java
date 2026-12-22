@@ -76,6 +76,39 @@ public class UtubotFilmsCatalogTest {
     }
 
     @Test
+    public void theRuntimeReaderReadsTheShapesTheServerReads() {
+        // the server's `_runtime_min` reads the same shapes (UTB-1299)
+        assertEquals(90, UtubotFilmsCatalog.runtimeMinutes("90 minutes"));
+        assertEquals(125, UtubotFilmsCatalog.runtimeMinutes("2 hours 5 minutes"));
+        assertEquals(65, UtubotFilmsCatalog.runtimeMinutes("1 hr 5 min"));
+        assertEquals(45, UtubotFilmsCatalog.runtimeMinutes("45 min"));
+        assertEquals(65, UtubotFilmsCatalog.runtimeMinutes("1h 5min"));
+        assertEquals(65, UtubotFilmsCatalog.runtimeMinutes("1h 5min 30s"));
+        assertEquals(45, UtubotFilmsCatalog.runtimeMinutes("45"));
+        assertEquals(52, UtubotFilmsCatalog.runtimeMinutes(52));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("soon"));
+    }
+
+    @Test
+    public void aRuntimeThatIsNotAMinuteCountReadsAsNothingAndNotAsAThrow() throws Exception {
+        // an over-long digit string overflows the long parse, and that throw cost the whole episode list (UTB-1299)
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("99999999999999999999"));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("99999999999999999999h"));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("99999999999999999999 min"));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes(Double.POSITIVE_INFINITY));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes(Double.NaN));
+
+        JSONObject meta = new JSONObject("{\"id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\",\"videos\":["
+                + "{\"season\":1,\"episode\":1,\"title\":\"Pilot\",\"runtime\":\"99999999999999999999h\"},"
+                + "{\"season\":1,\"episode\":2,\"title\":\"Second\",\"runtime\":\"45 min\"}]}");
+        List<Episode> first = UtubotFilmsCatalog.episodesOf(UtubotFilmsCatalog.parseItem(meta, "series").episodes, 1);
+
+        assertEquals(2, first.size());
+        assertEquals(0, first.get(0).runtimeMin);
+        assertEquals(45, first.get(1).runtimeMin);
+    }
+
+    @Test
     public void detailsOpenOnTheFirstUnfinishedAiredEpisode() {
         java.util.List<UtubotFilmsCatalog.Episode> episodes = new java.util.ArrayList<>();
         for (int season = 1; season <= 2; season++) {

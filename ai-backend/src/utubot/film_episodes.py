@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
+import re
 import time
 from datetime import datetime
 from typing import Any
@@ -29,6 +31,8 @@ from .urlguard import Resolver, UrlRejected, guarded_get, system_resolver
 
 MS_PER_S = 1000
 SERIES = "series"
+# A runtime past this is junk, not a long film: read as unknown (the same bound the TV's reader uses)
+MAX_RUNTIME_MIN = 100_000
 
 
 def _released_ms(value: Any) -> int | None:
@@ -41,43 +45,34 @@ def _released_ms(value: Any) -> int | None:
     return int(parsed.timestamp() * MS_PER_S)
 
 
+_RUNTIME_HOURS = re.compile(r"(\d{1,9})\s*h")
+_RUNTIME_MINS = re.compile(r"(\d{1,9})\s*m(?:in)?")
+
+
 def _runtime_min(value: Any) -> int | None:
-    """The catalogue's `runtime` as whole minutes: "45", 45, "45 min", "1h 5min" and "1h 5min 30s" work; anything else is None."""
+    """The catalogue's `runtime` as whole minutes: "45", 45, "45 min", "90 minutes", "1h 5min", "1 hr 5 min",
+    "2 hours 5 minutes" and "1h 5min 30s" work; anything else is None. The TV's reader (`UtubotFilmsCatalog.runtimeMinutes`)
+    reads the same shapes; a runtime past MAX_RUNTIME_MIN minutes or not a number at all reads as nothing here and 0 there."""
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):
-        return int(value) if value > 0 else None
+        if not math.isfinite(value) or value <= 0:
+            return None
+        minutes = int(value)
+        return minutes if minutes <= MAX_RUNTIME_MIN else None
     text = str(value).strip().lower()
     if not text:
         return None
-    hours = minutes = seconds = 0
-    if "h" in text:
-        head, _, text = text.partition("h")
+    hours = _RUNTIME_HOURS.search(text)
+    minutes = _RUNTIME_MINS.search(text)
+    if hours is None and minutes is None:
         try:
-            hours = int(head.strip())
+            total = int(text)
         except ValueError:
             return None
-    if "m" in text:
-        head, _, text = text.partition("m")
-        try:
-            minutes = int(head.strip())
-        except ValueError:
-            return None
-    if "s" in text:
-        head, _, text = text.partition("s")
-        # "min" leaves its "in" behind the "m", so the seconds field of "1h 5min 30s" starts after it
-        head = head.removeprefix("in").strip()
-        try:
-            seconds = int(head)
-        except ValueError:
-            return None
-    if hours == 0 and minutes == 0 and seconds == 0:
-        try:
-            return int(text)
-        except ValueError:
-            return None
-    total = hours * 60 + minutes
-    return total if total > 0 else None
+    else:
+        total = (int(hours.group(1)) if hours else 0) * 60 + (int(minutes.group(1)) if minutes else 0)
+    return total if 0 < total <= MAX_RUNTIME_MIN else None
 
 
 def _still(value: Any) -> str:

@@ -24,6 +24,8 @@ public class UtubotFilmsCatalog {
     public static final String POPULAR = "top";
     public static final String TRENDING = "year";
     private static final int TIMEOUT_MS = 20_000;
+    /** A runtime past this is junk, not a long film: read as unknown (the same bound the server's `_runtime_min` uses) */
+    static final int MAX_RUNTIME_MIN = 100_000;
 
     private final String mBaseUrl;
 
@@ -301,12 +303,14 @@ public class UtubotFilmsCatalog {
         }
     }
 
-    /** The runtime of a catalogue video in whole minutes: "45", 45, "45 min" and "1h 5min" work, 0 when it says nothing readable */
+    /** The runtime of a catalogue video in whole minutes: "45", 45, "45 min", "90 minutes", "1h 5min", "1 hr 5 min",
+     * "2 hours 5 minutes" and "1h 5min 30s" work, 0 when it says nothing readable. The server's `_runtime_min` reads the same
+     * shapes; a runtime past {@link #MAX_RUNTIME_MIN} minutes is junk and reads as nothing (0) here and None there. */
     static int runtimeMinutes(@Nullable Object value) {
         if (value instanceof Number) {
             double minutes = ((Number) value).doubleValue();
 
-            return minutes > 0 ? (int) minutes : 0;
+            return minutes > 0 && minutes <= MAX_RUNTIME_MIN ? (int) minutes : 0;
         }
 
         String text = value == null ? "" : value.toString().trim().toLowerCase(java.util.Locale.US);
@@ -315,22 +319,25 @@ public class UtubotFilmsCatalog {
             return 0;
         }
 
-        java.util.regex.Matcher hours = java.util.regex.Pattern.compile("(\\d+)\\s*h").matcher(text);
-        java.util.regex.Matcher mins = java.util.regex.Pattern.compile("(\\d+)\\s*m(?:in)?").matcher(text);
+        // at most 9 digits per field, so a long digit string cannot overflow the parse and cost the whole episode list
+        java.util.regex.Matcher hours = java.util.regex.Pattern.compile("(\\d{1,9})\\s*h").matcher(text);
+        java.util.regex.Matcher mins = java.util.regex.Pattern.compile("(\\d{1,9})\\s*m(?:in)?").matcher(text);
         boolean hasHours = hours.find();
         boolean hasMins = mins.find();
 
         if (!hasHours && !hasMins) {
-            try {
-                return Integer.parseInt(text);
-            } catch (NumberFormatException e) {
+            if (!text.matches("\\d{1,9}")) {
                 return 0;
             }
+
+            int bare = Integer.parseInt(text);
+
+            return bare <= MAX_RUNTIME_MIN ? bare : 0;
         }
 
-        long total = hasHours ? Long.parseLong(hours.group(1)) * 60 : 0;
+        long total = (hasHours ? Long.parseLong(hours.group(1)) : 0) * 60 + (hasMins ? Long.parseLong(mins.group(1)) : 0);
 
-        return (int) (total + (hasMins ? Long.parseLong(mins.group(1)) : 0));
+        return total <= MAX_RUNTIME_MIN ? (int) total : 0;
     }
 
     /** "148 min" or "2h 28min" as the catalogue gives it, kept as is; empty when unknown */

@@ -431,12 +431,41 @@ def test_the_synopsis_is_cut_to_the_configured_characters():
 
 
 def test_a_runtime_that_runs_into_seconds_is_whole_minutes():
-    # "1h 5min 30s": the "min" leaves its "in" behind the "m", and "in 30" is not a number (UTB-1255 review)
+    # the seconds of "1h 5min 30s" do not round the minute up (UTB-1255 review)
     assert _runtime_min("1h 5min 30s") == 65
     assert _runtime_min("1h 5min") == 65
     assert _runtime_min("45 min") == 45
     assert _runtime_min("52") == 52
     assert _runtime_min("soon") is None
+
+
+def test_the_runtime_reader_and_the_tv_read_the_same_shapes():
+    # the server and the TV's reader (UtubotFilmsCatalog.runtimeMinutes) agree on these (UTB-1299)
+    assert _runtime_min("90 minutes") == 90
+    assert _runtime_min("2 hours 5 minutes") == 125
+    assert _runtime_min("1 hr 5 min") == 65
+    assert _runtime_min("45 min") == 45
+    assert _runtime_min("1h 5min") == 65
+    assert _runtime_min("1h 5min 30s") == 65
+    assert _runtime_min(52) == 52
+    assert _runtime_min("52") == 52
+    assert _runtime_min("soon") is None
+
+
+def test_a_runtime_that_is_not_a_number_of_minutes_is_nothing_and_raises_nothing():
+    # json.loads("1e999") is float infinity: int(inf) raises OverflowError, and one bad runtime
+    # cost the whole episode list (UTB-1299)
+    videos = [
+        {"season": 1, "episode": 1, "name": "Pilot", "runtime": float("inf")},
+        {"season": 1, "episode": 2, "name": "Second", "runtime": float("nan")},
+        {"season": 1, "episode": 3, "name": "Third", "runtime": 1e308},
+        {"season": 1, "episode": 4, "name": "Fourth", "runtime": "99999999999999999999h"},
+        {"season": 1, "episode": 5, "name": "Fifth", "runtime": "45 min"},
+    ]
+
+    rows = _episode_rows(videos)
+
+    assert [row[6] for row in rows] == [None, None, None, None, 45]
 
 
 def test_the_synopsis_is_cut_to_its_own_length_and_not_to_the_name_cut():

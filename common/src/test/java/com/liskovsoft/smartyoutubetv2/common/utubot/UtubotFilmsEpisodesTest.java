@@ -117,7 +117,8 @@ public class UtubotFilmsEpisodesTest {
     }
 
     @Test
-    public void theDetailsOfAnEpisodeSurviveTheKeptList() throws Exception {
+    public void theKeptListCarriesNoEpisodeDetails() throws Exception {
+        // nothing reads the details back and the list is never pruned, so they are not kept (UTB-1299)
         mProgress.rememberEpisodes("tt9", Arrays.asList(
                 new Episode(1, 1, "A", 0, "A synopsis", "", 45, "https://images.example.com/a.jpg")), NOW);
 
@@ -125,9 +126,22 @@ public class UtubotFilmsEpisodesTest {
         org.json.JSONArray list = new org.json.JSONArray(stored);
         org.json.JSONArray first = list.getJSONArray(0);
 
-        assertEquals("A synopsis", first.optString(4));
-        assertEquals(45, first.optInt(5));
-        assertEquals("https://images.example.com/a.jpg", first.optString(6));
+        assertEquals(4, first.length());
+        assertEquals(1, first.getInt(0));
+        assertEquals(1, first.getInt(1));
+        assertEquals("A", first.optString(2));
+        assertEquals(0, first.optLong(3));
+    }
+
+    @Test
+    public void aKeptListWithDetailsFromAnEarlierBuildStillReads() {
+        String withDetails = new org.json.JSONArray()
+                .put(new org.json.JSONArray().put(1).put(1).put("A").put(0).put("A synopsis").put(45).put("https://images.example.com/a.jpg"))
+                .put(new org.json.JSONArray().put(1).put(2).put("B").put(0)).toString();
+        RuntimeEnvironment.application.getSharedPreferences("utubot_films_episodes", Context.MODE_PRIVATE)
+                .edit().putString("tt9", withDetails).commit();
+
+        assertEquals("Next: S01E02 B", mProgress.continueRow(NOW).get(0).subtitle());
     }
 
     @Test

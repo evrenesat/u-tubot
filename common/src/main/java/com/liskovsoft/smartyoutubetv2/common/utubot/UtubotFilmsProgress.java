@@ -373,9 +373,11 @@ public class UtubotFilmsProgress {
 
         JSONArray list = new JSONArray();
 
+        // The kept list carries no episode details: nothing reads them back (the details screen parses the catalogue itself)
+        // and the list is never pruned, so synopsis, runtime and still would only grow the prefs
         for (UtubotFilmsCatalog.Episode episode : episodes) {
             list.put(new JSONArray().put(episode.season).put(episode.number).put(episode.title == null ? "" : episode.title)
-                    .put(episode.releasedMs).put(episode.synopsis).put(episode.runtimeMin).put(episode.still));
+                    .put(episode.releasedMs));
         }
 
         mEpisodes.edit().putString(titleId, list.toString()).apply();
