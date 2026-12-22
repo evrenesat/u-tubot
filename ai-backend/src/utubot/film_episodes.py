@@ -71,7 +71,9 @@ def _runtime_min(value: Any) -> int | None:
         except ValueError:
             return None
     else:
-        total = (int(hours.group(1)) if hours else 0) * 60 + (int(minutes.group(1)) if minutes else 0)
+        total = (int(hours.group(1)) if hours else 0) * 60 + (
+            int(minutes.group(1)) if minutes else 0
+        )
     return total if 0 < total <= MAX_RUNTIME_MIN else None
 
 
