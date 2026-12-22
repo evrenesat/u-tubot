@@ -36,6 +36,10 @@ public interface PlayerUI {
      * Whether the applied cut's toggle button is shown: only while a cut is applied.
      */
     void setCutSkipActive(boolean active);
+    /**
+     * Whether the one-press cut on/off button is shown: while a cut is applied or was last turned off for this video.
+     */
+    void setCutOnActive(boolean active);
     void setChannelIcon(String iconUrl);
     void setSeekPreviewTitle(String title);
     void setNextTitle(Video nextVideo);

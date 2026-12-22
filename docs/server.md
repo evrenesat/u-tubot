@@ -751,14 +751,29 @@ player's cut controller, as at any video start).
 ## Episode lists of a series
 
 The server keeps the episode list of each series it is asked about (`GET /v1/films/episodes/{title_id}`), read from the same
-catalogue as the TV (`[films] meta_url`). It is refreshed when a series progress row is written and the list is missing or a day
-old, and by the daily pass that also refreshes the library. A failed fetch keeps the list that was there. Tunables:
+catalogue as the TV (`[films] meta_url`). Each row carries the episode's name, air date, a short synopsis, its own IMDb id, its
+runtime in minutes and a still address (the synopsis is cut to `[films] episode_synopsis_chars`, 500, and 0 keeps it whole; a still is
+kept only as an https address). The TV's series screens show the same details, but they read them from the catalogue answer itself
+([../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode details on the TV"); no client reads the four detail fields of this route yet. The
+list is refreshed when a series progress
+row is written and the list is missing or a day old, and by the daily pass that also refreshes the library. A failed fetch keeps the
+list that was there. Tunables:
 `[films] episodes_max_age_s` (a day), `episodes_retry_s` (an hour) and `episodes_kick_max` (5 background fetches per progress write). The tables are in the one database file, so the backups
 above cover them. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode lists on the server".
 
 ## Continue watching
 
 `GET /v1/films/continue` is the Continue watching list of the signed-in user, computed on the server by `derive_continue` (`ai-backend/src/utubot/film_continue.py`) from the progress rows, the watched states and the stored episode lists. It returns the newest 100 cards (`more` is true when others are left out) and the titles it hides, each with its reason. `seq` and a strong `ETag` let a client skip an unchanged list with `If-None-Match`. A series whose list is missing starts a background fetch and is shown as `finished_unknown` until the list exists. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Continue watching on the server".
+
+## Scores of a film or series
+
+`GET /v1/films/ratings?ids=<IMDb ids>` answers the IMDb score (out of ten) and the Rotten Tomatoes ones (whole percents) of the titles a
+screen shows, read from one public ratings service (`[films.ratings] url`, OMDb by default) by IMDb id and kept in `film_ratings` for
+`ttl_s` (a month); a title the service does not know, or one whose fetch failed, is asked again after `retry_s` (a day). The service needs
+an API key: `[films.ratings] api_key_env` names the environment variable that holds it (`UTUBOT_OMDB_API_KEY` by default) — the key is
+never in the config, never logged and never sent to a client, and without it the route answers `{"enabled":false,"items":[]}` and the films
+screens show no score. Only the IMDb id leaves the server. Tunables: `[films.ratings] max_ids` (120 per call), `max_parallel` (6 at a
+time), `timeout_s` (10 s). Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Scores of a title: IMDb and Rotten Tomatoes".
 
 ## Web settings
 

@@ -130,20 +130,67 @@ PLOT_EPISODE_FORM = "{series} {name} episode plot"
 PLOT_FILM_FORM = "{series} {year} film plot"
 PLOT_RELATED_FORM = "{series} {name} plot"
 SEASON_EPISODE_RE = re.compile(r"\bS\d{1,2}E\d{1,2}\b", re.IGNORECASE)
+# the resolver's subject can spell the position out ("Season 5, Episode 10") and quote the episode name
+# ('Stargate SG-1, Season 5, Episode 10, "2001"'); neither belongs in the name the plot queries and the
+# subject terms are built from (UTB-1243 review)
+SEASON_WORDS_RE = re.compile(r"\bseason\s+\d+\b", re.IGNORECASE)
+EPISODE_WORDS_RE = re.compile(r"\bepisode\s+\d+\b", re.IGNORECASE)
+EPISODE_QUOTE_RE = re.compile(r"[\"“”]")
 YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
-# an answer that points at its own hidden content ("behind a spoiler", "the spoiler is below", "hidden behind")
-# must carry that spoiler block; a bare "see below" is left to the text blocks and does not trip this
+# an answer that points at its own hidden content ("behind a spoiler", "the spoiler is below", "hidden behind",
+# Turkish "spoiler'ın arkasında") must carry that spoiler block; a bare "see below" is left to the text blocks and
+# does not trip this. The Turkish half carries the postpositions, which Turkish writes as suffixes, and the shapes
+# that point into or below the block ("spoiler içinde", "spoiler olarak aşağıda", "spoiler bölümünde").
 BELOW_SPOILER_RE = re.compile(
     r"(?:behind|under|below)\s+(?:the|a|an|this|that|my|your|its)?\s*(?:spoiler|spoilers|hidden)"
     r"|(?:spoiler|spoilers|hidden)\s+(?:block\s+)?(?:is|are|sits|lies|waits|remains)?\s*(?:below|behind|under|hidden)"
-    r"|hidden\s+(?:behind|below|under)",
+    r"|hidden\s+(?:behind|below|under)"
+    r"|(?:spoiler|gizli|gizil|sakl[ıi]|kapal[ıi])[\w’'`]*\s*"
+    r"(?:olarak\s*)?"
+    r"(?:(?:k[ıi]sm[ıi]|b[öo]l[üu]m)[\w’'`]*\s*)?"
+    r"(?:arkas[ıi]nd|alt[ıi]nd|ard[ıi]nd|gerisind|sonras[ıi]nd|a[şs]a[ğg][ıi]d|i[çc]inde"
+    r"|(?:k[ıi]sm[ıi]|b[öo]l[üu]m)[\w’'`]*)",
     re.IGNORECASE,
 )
 EVIDENCE_STEP = "No read page names the episode; searching the plot pages again"
+# the lines a repair puts where a leaked sentence was: one per answer language, English when the language has none
+# (the same shape as CHATTER_ANSWERS)
 SPOILER_WARNING_DEFAULT = "What happens later in the story"
 SPOILER_SPOKEN_DEFAULT = (
     "The answer is in the spoiler below, because it happens after where you are."
 )
+SPOILER_WARNING_DEFAULTS = {
+    "en": SPOILER_WARNING_DEFAULT,
+    "tr": "Hikâyede sonra olanlar",
+    "de": "Was später in der Geschichte passiert",
+    "fr": "Ce qui se passe plus loin dans l'histoire",
+    "es": "Lo que pasa más adelante en la historia",
+    "it": "Quello che succede più avanti nella storia",
+    "pt": "O que acontece mais adiante na história",
+    "nl": "Wat later in het verhaal gebeurt",
+}
+SPOILER_SPOKEN_DEFAULTS = {
+    "en": SPOILER_SPOKEN_DEFAULT,
+    "tr": "Cevap aşağıdaki spoiler'ın içinde; çünkü olay senin durduğun yerden sonra.",
+    "de": "Die Antwort steht im Spoiler unten, denn sie passiert nach deiner Stelle.",
+    "fr": "La réponse est dans le spoiler ci-dessous, car elle se passe après votre position.",
+    "es": "La respuesta está en el spoiler de abajo, porque pasa después de donde estás.",
+    "it": "La risposta è nello spoiler qui sotto, perché succede dopo il punto in cui sei.",
+    "pt": "A resposta está no spoiler abaixo, porque acontece depois de onde você está.",
+    "nl": "Het antwoord staat in de spoiler hieronder, omdat het gebeurt na jouw plek.",
+}
+
+
+def spoiler_warning_default(lang: str) -> str:
+    """The one-line warning of a spoiler block whose warning is empty, in the answer's language."""
+    return SPOILER_WARNING_DEFAULTS.get(lang, SPOILER_WARNING_DEFAULT)
+
+
+def spoiler_spoken_default(lang: str) -> str:
+    """The spoken line a repair puts where a leak was, in the answer's language."""
+    return SPOILER_SPOKEN_DEFAULTS.get(lang, SPOILER_SPOKEN_DEFAULT)
+
+
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 CONSISTENCY_SPOILER_PROBLEM = "the answer says the answer is below or behind a spoiler but carries no spoiler or text block with it"
 CONSISTENCY_HEDGE_PROBLEM = (
@@ -218,14 +265,29 @@ VAGUE_RE = re.compile(
     r"|bu|şu|neden|niye|adam|kadın)(?!\w)",
     re.IGNORECASE,
 )
-# an answer that gives up: the sources "do not tell", or the viewer is asked to name the film or episode
+# an answer that gives up: the sources "do not tell", or the viewer is asked to name the film or episode. The Turkish
+# half mirrors the English shapes (a give-up in the answer language), so a Turkish give-up is searched again and is
+# not cached like a good answer; the other answer languages keep the English shapes until a card names them. The
+# Turkish "bilinmiyor/bilmiyorum/bilemiyorum/söylemiyor" count only with a source or subject word near them (a bare
+# one is a fact of a good answer), the verbs the viewer is asked to act with reject their infinitive ("filmi
+# söylemek gerekirse" is no give-up), and "netle(?:ş|ştir)" is two shapes, not a character class.
 GIVEUP_RE = re.compile(
     r"(?:do(?:es)?n['’]?t\s+(?:really\s+)?tell|do(?:es)?\s+not\s+(?:really\s+)?tell"
     r"|can\s*not\s+(?:really\s+)?(?:tell|determine|identify|know)|cannot\s+(?:really\s+)?(?:tell|determine|identify|know)"
     r"|unable\s+to\s+(?:tell|determine|identify|know)"
     r"|(?:name|tell)\s+(?:me\s+)?(?:the|which)\s+(?:film|movie|episode|series|show)"
     r"|which\s+(?:film|movie|episode|series|show)\s+(?:you|it|we)\s+(?:are|is)\s+(?:referring|meant)"
-    r"|not\s+enough\s+(?:information|evidence|sources|details))",
+    r"|not\s+enough\s+(?:information|evidence|sources|details)"
+    r"|bilgi\s+ver(?:miyor|miyorum|emiyor|emiyorum|ilemiyor|ilmemekte)"
+    r"|\bbilgi\b\s+(?:yok|eksik|olmaz|bulunmuyor|bulunmamakta|bulamad[ıi][mk])"
+    r"|s[öo]yleyemiyorum|s[öo]yleyemiyor|belirleyemiyorum|belirlenemiyor"
+    r"|tan[ıi]mlayam[ıi]yorum|tan[ıi]mlanam[ıi]yor"
+    r"|(?:kaynak|bilgi|delil|kan[ıi]t|film|b[öo]l[üu]m|dizi|yap[ıi]m|ad[ıi]|konu)\w*(?:\s+\S+){0,3}\s+(?:bilinmiyor|bilmiyorum|bilemiyorum|s[öo]ylemiyor)"
+    r"|(?:kaynak|bu|şu|konu|film|b[öo]l[üu]m|dizi|yap[ıi]m)\w*(?:\s+\S+){0,2}\s+bahsetmi(?:yorum|yor)"
+    r"|(?:film|b[öo]l[üu]m|dizi|yap[ıi]m)[\w]{0,2}?n\s+ad[ıi]n[ıi]\s+(?:s[öo]yle(?!(?:mek|mak))|belirt(?!mek)|adland[ıi]r(?!mek))"
+    r"|(?:film|b[öo]l[üu]m|dizi|yap[ıi]m)y?[ıiuü]\s+(?:belirt(?!mek)|adland[ıi]r(?!mek)|s[öo]yle(?!(?:mek|mak))|netle(?:ştir(?!mek|mak)|ş(?!(?:tir)?(?:mek|mak))))"
+    r"|hangi\s+(?:film|b[öo]l[üu]m|dizi)\w*\s+(?:kastetti|belirtmi|ad[ıi]n[ıi])"
+    r"|yeterli\s+(?:bilgi|kan[ıi]t|kaynak|delil|detay)\w*\s+(?:yok|olmaz|eksik|bulunmamakta|bulunmuyor))",
     re.IGNORECASE,
 )
 SHORT_QUESTION_WORDS = 3
@@ -510,11 +572,15 @@ def stored_giveup(answer: str | None) -> bool:
 
 def wider_queries(state: dict[str, Any], subject: str, related: list[str]) -> list[str]:
     """The broader queries of one more accurate round: the subject as the resolver named it, the canonical plot
-    queries (the episode and the related episodes), its wiki page and its episode guide. Short and plain (UTB-1238)."""
+    queries (the episode and the related episodes), its wiki page and its episode guide. Short and plain (UTB-1238).
+    A YouTube video has no plot page, wiki page or episode guide: only the subject itself is searched wider
+    (UTB-1243 review)."""
     name, tag = screen_names(state)
     base = subject.strip() or " ".join(part for part in (name, tag) if part)
     if not base:
         return []
+    if state.get("video_id"):
+        return [" ".join(base.split())]
     label = (
         " ".join(part for part in (series_name(state), episode_name(state, subject)) if part)
         or base
@@ -540,8 +606,9 @@ def series_name(state: dict[str, Any]) -> str:
 
 
 def episode_name(state: dict[str, Any], subject: str) -> str:
-    """The episode name of the subject, from the resolver's subject or the screen title, without the series name and
-    the SxxExx code (UTB-1238). Empty when neither names one."""
+    """The episode name of the subject, from the resolver's subject or the screen title, without the series name,
+    the SxxExx code, a spelled-out "Season N, Episode N" and the quotes around the name (UTB-1238, UTB-1243
+    review). Empty when neither names one."""
     series = series_name(state)
     low = series.lower()
     words = r"\s+".join(re.escape(part) for part in low.split()) if low else ""
@@ -550,8 +617,11 @@ def episode_name(state: dict[str, Any], subject: str) -> str:
         if not text:
             continue
         rest = SEASON_EPISODE_RE.sub(" ", text)
+        rest = SEASON_WORDS_RE.sub(" ", rest)
+        rest = EPISODE_WORDS_RE.sub(" ", rest)
         if words:
             rest = re.sub(words, " ", rest, flags=re.IGNORECASE)
+        rest = EPISODE_QUOTE_RE.sub("", rest)
         rest = re.sub(r"[·|]+", " ", rest)
         rest = " ".join(rest.split()).strip(" -–—:,.·|")
         if rest:
@@ -1035,9 +1105,13 @@ def validate_answer(
     question: str = "",
     strict_document: bool = True,
     repair_leaks: bool = False,
+    known: str = "",
+    lang: str = "en",
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """`(answer, [])` for a valid reply, else `(None, problems)`. Only known keys are kept; urls must come from
-    the sources and images the writer was given; citations must point at a links item."""
+    the sources and images the writer was given; citations must point at a links item. `known` is the viewer's own
+    words, the runs a spoiler may repeat outside its block; it defaults to `question`, the resolved one. `lang` is
+    the answer language, for the line a repair puts where a leak was."""
     problems: list[str] = []
     if not isinstance(doc, dict):
         return None, ["the reply must be a JSON object with spoken and blocks"]
@@ -1087,10 +1161,11 @@ def validate_answer(
         problems.extend(doc_problems)
     if problems:
         return None, problems
-    if spoiler_leaks(answer, document, question):
+    secret_known = known or question
+    if spoiler_leaks(answer, document, secret_known):
         if not repair_leaks:
-            return None, spoiler_leaks(answer, document, question)
-        answer, document = redact_spoiler_leaks(answer, document, question)
+            return None, spoiler_leaks(answer, document, secret_known)
+        answer, document = redact_spoiler_leaks(answer, document, secret_known, lang)
     answer[DOCUMENT_KEY] = document
     return answer, []
 
@@ -1147,18 +1222,21 @@ def _without_leaks(text: str, secret: set[str]) -> str:
 
 
 def redact_spoiler_leaks(
-    answer: dict[str, Any], document: dict[str, Any] | None, known: str = ""
+    answer: dict[str, Any],
+    document: dict[str, Any] | None,
+    known: str = "",
+    lang: str = "en",
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Keep a good answer whose public parts repeat words of its spoiler: the leaking sentences go, the spoiler block
     stays, and a block, warning or spoken line left empty is replaced (UTB-1238: rejecting such an answer twice threw
-    the spoiler, the actual answer, away)."""
+    the spoiler, the actual answer, away). The replacements are in `lang`, the answer's language."""
     secret = _secret_phrases(answer, known)
     blocks: list[dict[str, Any]] = []
     for block in answer["blocks"]:
         kind = block["type"]
         if kind == SPOILER_TYPE:
             if _shows(secret, block["warning"]):
-                block = {**block, "warning": SPOILER_WARNING_DEFAULT}
+                block = {**block, "warning": spoiler_warning_default(lang)}
         elif kind == "text":
             markdown = "\n\n".join(
                 cleaned
@@ -1171,7 +1249,7 @@ def redact_spoiler_leaks(
         elif kind != "links" and _shows(secret, " ".join(str(v) for v in block.values())):
             continue
         blocks.append(block)
-    spoken = _without_leaks(answer["spoken"], secret) or SPOILER_SPOKEN_DEFAULT
+    spoken = _without_leaks(answer["spoken"], secret) or spoiler_spoken_default(lang)
     fixed = {**answer, "spoken": spoken, "blocks": blocks}
     if document is not None and _shows(secret, document.get("markdown") or ""):
         document = {**document, "markdown": document_from_blocks(fixed, Found(), "")["markdown"]}
@@ -1179,7 +1257,7 @@ def redact_spoiler_leaks(
         # a run that crosses a sentence or paragraph boundary survives the per-sentence cut: then nothing public
         # that still shows it stays
         if _shows(secret, fixed["spoken"]):
-            fixed["spoken"] = SPOILER_SPOKEN_DEFAULT
+            fixed["spoken"] = spoiler_spoken_default(lang)
         fixed["blocks"] = [
             b
             for b in fixed["blocks"]
@@ -1464,7 +1542,9 @@ def _validate_block(
     return {"type": "table", "columns": cols, "rows": body}
 
 
-def _kept_spoilers(doc: dict[str, Any] | None, cfg: ResearchConfig) -> list[dict[str, Any]]:
+def _kept_spoilers(
+    doc: dict[str, Any] | None, cfg: ResearchConfig, lang: str = "en"
+) -> list[dict[str, Any]]:
     """The well-formed spoiler blocks of a reply that failed other checks: they hold the answer to a question about
     what comes later, so the fallback keeps them hidden instead of dropping them."""
     blocks = (doc or {}).get("blocks")
@@ -1478,7 +1558,7 @@ def _kept_spoilers(doc: dict[str, Any] | None, cfg: ResearchConfig) -> list[dict
                 {
                     "type": SPOILER_TYPE,
                     "warning": re.sub(r"<[^>]+>", "", warning).strip()[:SHORT_MAX_CHARS]
-                    or SPOILER_WARNING_DEFAULT,
+                    or spoiler_warning_default(lang),
                     "markdown": re.sub(r"<[^>]+>", "", markdown).strip()[: cfg.text_max_chars],
                 }
             )
@@ -1486,7 +1566,7 @@ def _kept_spoilers(doc: dict[str, Any] | None, cfg: ResearchConfig) -> list[dict
 
 
 def fallback_answer(
-    raw: str | None, found: Found, cfg: ResearchConfig, question: str = ""
+    raw: str | None, found: Found, cfg: ResearchConfig, question: str = "", lang: str = "en"
 ) -> dict[str, Any]:
     """One text block from whatever the model wrote, with the sources that were read listed under it."""
     text = (raw or "").strip()
@@ -1515,7 +1595,7 @@ def fallback_answer(
         text = "\n\n".join(safe)
     text = re.sub(r"<[^>]+>", "", text).strip() or FALLBACK_NOTE
     blocks: list[dict[str, Any]] = [{"type": "text", "markdown": text[: cfg.text_max_chars]}]
-    blocks.extend(_kept_spoilers(doc if isinstance(doc, dict) else None, cfg))
+    blocks.extend(_kept_spoilers(doc if isinstance(doc, dict) else None, cfg, lang))
     if found.sources:
         blocks.append(
             {
@@ -2157,6 +2237,26 @@ class ResearchService:
         text = "\n\n".join(reversed(chain))
         return "Earlier in this conversation:\n" + text[-rc.followup_context_chars :]
 
+    def known_words(self, row) -> str:
+        """The viewer's own words of the whole thread, this turn first: the raw question of this turn and of the
+        earlier turns it follows, so a spoiler run the viewer already said is not a leak in any turn of the thread
+        (UTB-1243 review)."""
+        rc = self.cfg.research
+        parts = [row["raw_question"] or row["question"]]
+        parent, seen, turns = row["parent_id"], set(), 0
+        while parent is not None and parent not in seen and turns < rc.followup_depth:
+            seen.add(parent)
+            earlier = self.db.one(
+                "SELECT parent_id,question,raw_question FROM research_tasks WHERE id=? AND user=?",
+                [parent, row["user"]],
+            )
+            if earlier is None:
+                break
+            parts.append(earlier["raw_question"] or earlier["question"])
+            parent = earlier["parent_id"]
+            turns += 1
+        return " ".join(part for part in parts if part)
+
     def thread_about_screen(self, row) -> bool:
         """True when a turn of the chain this one follows was about the screen: it described the scene, or its
         answer gave up on it. A follow-up inherits the screen of its thread (UTB-1238: the earlier question was
@@ -2182,6 +2282,9 @@ class ResearchService:
         rc = self.cfg.research
         state = json.loads(row["screen"])
         question, quick = row["question"], row["mode"] == QUICK
+        # the viewer's own words: a spoiler run they already said in this turn or an earlier one is not a leak, a
+        # run only the resolver's rewrite added is (UTB-1243 final review follow-up)
+        known = self.known_words(row)
         CALL_PRIORITY.set(BACKGROUND if row["background"] else INTERACTIVE)
         if is_chatter(question, rc.chatter_phrases):
             self.step(
@@ -2306,20 +2409,23 @@ class ResearchService:
             quick,
             row["answer_lang"],
             terms,
+            known,
         )
         if not quick:
-            # a give-up in front of a paused film searches the film again even when the question did not name it;
-            # with no screen (or a video the question is not about) there is nothing wider to search
-            wider = (
-                wider_queries(state, subject, related)
-                if about_screen or is_film_screen(state)
-                else []
-            )
-            for _round in range(rc.accurate_rounds - 1):
-                if not wider or not is_giveup(answer):
+            # a give-up in front of a paused film and a question about it searches the film again even when the
+            # question did not name it; a question not about the screen has nothing wider to search. Each round
+            # searches queries no earlier round searched and stops when none are left (UTB-1243 review).
+            wider = wider_queries(state, subject, related) if about_screen else []
+            rounds = min(rc.accurate_rounds - 1, len(wider))
+            pieces = [
+                wider[i * len(wider) // rounds : (i + 1) * len(wider) // rounds]
+                for i in range(rounds)
+            ]
+            for piece in pieces:
+                if not piece or not is_giveup(answer):
                     break
                 self.step(task_id, STEP_SEARCH, GIVEUP_STEP)
-                more = await self._search(task_id, wider)
+                more = await self._search(task_id, piece)
                 if rc.read_pages:
                     await self._read(task_id, more)
                 found = merge_found(found, more)
@@ -2333,6 +2439,7 @@ class ResearchService:
                     quick,
                     row["answer_lang"],
                     terms,
+                    known,
                 )
         if is_giveup(answer):
             answer[GIVEUP_KEY] = True
@@ -2806,7 +2913,7 @@ class ResearchService:
             queries = [question]
         queries = queries[:count]
         if names is not None:
-            queries = [with_screen_names(q, *names) for q in queries]
+            queries = [with_screen_names(q, *names, related) for q in queries]
         return queries
 
     async def _search(self, task_id: int, queries: list[str]) -> Found:
@@ -2987,6 +3094,7 @@ class ResearchService:
         quick: bool,
         lang: str | None = None,
         terms: list[str] | None = None,
+        known: str = "",
     ):
         rc = self.cfg.research
         lang = lang or rc.answer_default_lang
@@ -3032,6 +3140,8 @@ class ResearchService:
                     question,
                     strict_document=attempt == 0,
                     repair_leaks=attempt == 1,
+                    known=known,
+                    lang=lang,
                 )
             except ValueError:
                 answer, problems = None, ["the reply was not valid JSON"]
@@ -3074,7 +3184,7 @@ class ResearchService:
                     "content": note.format(problems="\n".join(f"- {p}" for p in problems)),
                 },
             ]
-        fallback = fallback_answer(raw, found, rc, question)
+        fallback = fallback_answer(raw, found, rc, question, lang)
         if language_problems(fallback, lang, languages):
             return conform_language(fallback, lang, languages, rc, found, question)
         return fallback
@@ -3260,13 +3370,36 @@ def _title_id(film_id: Any) -> str | None:
         return None
 
 
-def with_screen_names(query: str, name: str, tag: str) -> str:
+def with_screen_names(query: str, name: str, tag: str, related: list[str] | None = None) -> str:
+    """The query with the screen title and the current episode code, unless it already carries one of them or
+    names another episode (UTB-1243 review: the code of the episode on screen must not join a query that names a
+    related one)."""
     text = query
     if name and name.casefold() not in text.casefold():
         text = f"{name} {text}"
-    if tag and tag.casefold() not in text.casefold():
+    if (
+        tag
+        and tag.casefold() not in text.casefold()
+        and not _names_another_episode(text, name, related)
+    ):
         text = f"{text} {tag}"
     return text
+
+
+def _names_another_episode(text: str, name: str, related: list[str] | None) -> bool:
+    """True when the query already names an episode that is not the one on screen: an SxxExx code, or the name of
+    a related episode (its entry without the series name and its code)."""
+    if SEASON_EPISODE_RE.search(text):
+        return True
+    low = text.casefold()
+    for entry in related or []:
+        rest = SEASON_EPISODE_RE.sub(" ", str(entry))
+        if name:
+            rest = re.sub(re.escape(name), " ", rest, flags=re.IGNORECASE)
+        for word in WORD_RE.findall(rest.casefold()):
+            if len(word) > 2 and re.search(rf"(?<!\w){re.escape(word)}(?!\w)", low):
+                return True
+    return False
 
 
 def is_vague(question: str) -> bool:

@@ -1077,6 +1077,27 @@ class StremioConfig(BaseModel):
     refresh_check_s: float = Field(default=3600.0, gt=0.0)
 
 
+class FilmRatingsConfig(BaseModel):
+    """The scores of a title (IMDb, Rotten Tomatoes), asked by IMDb id from one public ratings service.
+
+    The service needs an API key. Its *name* is a config field; the key itself is read from the
+    environment when a title is fetched, never stored, never logged and never sent to a client.
+    Without the variable the feature is off and every answer says so (`film_ratings.py`).
+    """
+
+    url: str = "https://www.omdbapi.com"
+    api_key_env: str = "UTUBOT_OMDB_API_KEY"
+    # A score of a title changes with a new season or a re-release, so it is kept for a month.
+    ttl_s: float = Field(default=30 * 24 * 3600.0, gt=0.0)
+    # A title the service does not know (or an outage) is asked again after this wait, not on every open.
+    retry_s: float = Field(default=24 * 3600.0, gt=0.0)
+    # At most this many titles one request asks for, and this many fetched at a time.
+    max_ids: int = Field(default=120, ge=1, le=500)
+    max_parallel: int = Field(default=6, ge=1, le=16)
+    max_bytes: int = Field(default=64 * 1024, ge=1024)
+    timeout_s: float = Field(default=10.0, gt=0.0)
+
+
 class FilmsConfig(BaseModel):
     """Film cuts: the transcript of a film comes from its subtitles, found by IMDb id.
 
@@ -1099,6 +1120,8 @@ class FilmsConfig(BaseModel):
     episodes_retry_s: float = Field(default=3600.0, gt=0.0)
     # At most this many episode lists are fetched in the background by one progress write; the rest wait for the daily pass.
     episodes_kick_max: int = Field(default=5, ge=0)
+    # The characters a kept episode synopsis is cut to (the details screen shows a few lines of it); 0 keeps it whole.
+    episode_synopsis_chars: int = Field(default=500, ge=0)
     # Hosts besides the add-on's own that subtitle files may be downloaded from even when they
     # resolve to a private address (an add-on on the LAN serving its own files). Empty by default:
     # a subtitle address in an add-on's answer is otherwise held to the public-address rules.
@@ -1129,6 +1152,8 @@ class FilmsConfig(BaseModel):
     # Stremio account: log in (api/auth) and read the library (datastoreGet on libraryItem). The
     # server keeps only the returned auth key; the password never leaves this call.
     stremio: StremioConfig = Field(default_factory=StremioConfig)
+    # The scores of a title (IMDb, Rotten Tomatoes) shown on the films cards and details (`film_ratings.py`).
+    ratings: FilmRatingsConfig = Field(default_factory=FilmRatingsConfig)
 
     def source_urls(self) -> list[str]:
         """Every subtitles source in the order it is asked, without repeats: `subtitles_url` first."""
