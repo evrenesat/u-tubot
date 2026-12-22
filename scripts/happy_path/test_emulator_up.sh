@@ -138,6 +138,13 @@ rm -f "$T/fresh.lock"
 ( umask 077; HP_EMU_LOCK="$T/fresh.lock"; HP_EMU_LOCKED=0; hp_emu_lock )
 check "a missing lock is created world read-write" 666 "$(stat -c %a "$T/fresh.lock")"
 
+# --- the path is quoted and not expanded twice: a lock file whose name holds a space and a $ is the file it names
+mkdir -p "$T/lock dir"
+HP_EMU_LOCK="$T/lock dir/a\$b.lock" HP_EMU_LOCKED=0
+hp_emu_lock
+check 'a lock path with a space and a $ is taken' 0 $?
+check 'the lock it took is the file it named' 666 "$(stat -c %a "$T/lock dir/a\$b.lock")"
+
 # --- a lock that cannot be opened at all is not reported as held (the probe tells the two apart too). Root opens
 # every file, so a mode that refuses it cannot be set up as root (as scripts/watchdog/tests/test_watchdog.py does).
 if [ "$(id -u)" != 0 ]; then

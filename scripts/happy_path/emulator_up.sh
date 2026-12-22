@@ -33,9 +33,10 @@ HP_EMU_PID=
 # permission, so the read-only open takes the same lock for every uid (UTB-1302).
 # Returns 0 when held, 3 when another run holds it (or it stayed held past WAIT_S), 4 when it cannot be opened.
 hp_lock() {
-  local fd=$1 path=$2 wait_s=$3
+  local fd=$1 path=$2 wait_s=$3 quoted
   [ -e "$path" ] || (umask 000; : >>"$path") 2>/dev/null
-  if ! eval "exec $fd<\"\$path\""; then
+  printf -v quoted '%q' "$path"
+  if ! eval "exec $fd< $quoted"; then
     echo "the lock $path cannot be opened by this run (see the error above); that is not a held lock" >&2
     return 4
   fi
