@@ -77,6 +77,16 @@ public class UtubotSubtitlePickerTest {
         assertEquals("", UtubotSubtitlePicker.languageName(null));
     }
 
+    /** Both sides of a language match are normalized, so the case of a stored choice and of a track never decides the match */
+    @Test
+    public void matchingIgnoresTheCaseOfBothSidesOfALanguage() {
+        assertEquals("en", UtubotSubtitlePicker.normalize("EnG"));
+        assertEquals("f2", UtubotSubtitlePicker.rememberedEmbedded(FILE, new Choice(Choice.EMBEDDED, "", "ENG", 0)).id);
+        assertEquals("f3", UtubotSubtitlePicker.rememberedEmbedded(FILE, new Choice(Choice.EMBEDDED, "", "TUR", 0)).id);
+        assertEquals("n1", UtubotSubtitlePicker.rememberedExternal(NET, new Choice(Choice.EXTERNAL, "", "TUR", 0)).id);
+        assertEquals("f2", UtubotSubtitlePicker.rememberedEmbedded(FILE, new Choice(Choice.EMBEDDED, "", "en", 0)).id);
+    }
+
     @Test
     public void aTitleThatOnlyRepeatsTheLanguageIsLeftOut() {
         List<Entry> entries = UtubotSubtitlePicker.build(Arrays.asList(new Embedded("a", "en", "en", null), new Embedded("b", "tr", "Forced", null)),
