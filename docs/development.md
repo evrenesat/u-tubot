@@ -145,13 +145,16 @@ Run the emulator as a non-root user: it crashes (SIGSEGV) when started as root. 
 and start one in the background. One emulator runs at a time on a host: every start takes `/tmp/utubot-emulator.lock` with `flock -n`,
 so a start that finds it held fails at once instead of racing the holder for memory. The happy-path suite and the release gate take the
 same lock; the gate used to wait for "no qemu process" (`pgrep`) and a worker's emulator could start inside that window, which is the
-20 Dec gate failure (UTB-1272). The lock file is created world read-write (0666) when it is missing and opened read-only afterwards: on a
-shared `/tmp` with `fs.protected_regular=2` a regular file of another uid cannot be opened for writing at all, so a write open would lock
-every other uid out of the one emulator of the host (UTB-1300):
+20 Dec gate failure (UTB-1272). The lock is never opened for writing, by a run or by a command line: on a shared `/tmp` with
+`fs.protected_regular=2` a regular file this uid does not own cannot be opened for writing at all — root included — so `flock PATH …`
+(which opens with `O_CREAT`) and `exec 9>PATH` answer "Permission denied" to whichever uid did not create the file, while `flock(2)` on a
+read-only open needs no write permission and takes the same lock for every uid. A missing lock file is created world read-write (0666), so
+the uid that creates it first does not lock the others out of the one emulator of the host (UTB-1300, UTB-1302):
 
 ```sh
 avdmanager create avd -n tv -k "system-images;android-34;android-tv;x86" -b x86
-flock -n /tmp/utubot-emulator.lock emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 &
+. scripts/happy_path/emulator_up.sh    # hp_emu_lock: the lock file 0666 when missing, opened read-only on fd 9
+( hp_emu_lock && exec emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 ) &
 ```
 
 Wait for `Boot completed` in the emulator log and `adb -s emulator-5554 devices` to list `emulator-5554`; the first cold boot of a fresh
@@ -188,7 +191,8 @@ hw.screen = multi-touch
 Then start it on its own port and use `-s emulator-5556` on the `adb` calls above:
 
 ```sh
-flock -n /tmp/utubot-emulator.lock emulator -avd tablet -port 5556 -no-window -no-audio -memory 2048 -cores 2 &
+. scripts/happy_path/emulator_up.sh
+( hp_emu_lock && exec emulator -avd tablet -port 5556 -no-window -no-audio -memory 2048 -cores 2 ) &
 ```
 
 That is a 10.1" tablet (1920×1200 at 240 dpi, multi-touch).
@@ -292,7 +296,8 @@ ffmpeg -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -
 unshare -n sleep 14400 &  NS="nsenter -t $! -n"   # (pid of the sleep: pgrep -n -x sleep)
 $NS ip link set lo up
 $NS python3 scripts/emulator_mock_backend.py --port 18790 --vtt temp/captions.vtt --media temp/media &
-$NS flock -n /tmp/utubot-emulator.lock emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 &
+. scripts/happy_path/emulator_up.sh
+( hp_emu_lock && exec $NS emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 ) &
 ADB="$NS adb -P 5038 -s emulator-5554"      # never the shared adb server on 5037
 $ADB install -r smarttubetv/build/outputs/apk/stutubot/debug/u-tubot_<ver>_x86.apk       # prefs as above (url, token)
 $NS curl "localhost:18790/__mock/captions?video=harnessCapA&state=running&after=25"        # a job that finishes while it plays
@@ -336,8 +341,10 @@ Sign-off: a run that passes every step writes `/root/code/temp/happy-path/pass-<
 steps and seconds); a failed run writes `last-fail-<version>.json`. The owner's TV only gets a release that has such a file: `tv-install --require-pass
 <version>` refuses otherwise (exit 5, reason in `/root/code/temp/tv-install/log.txt`). `scripts/happy_path_release.sh <version>` produces the file for a
 published release: it takes both locks first (the Android lock, then the emulator lock, each waited for up to `HP_LOCK_WAIT_S`, exit 7 and 5 on a
-timeout), keeps them across the build of the tag's commit as a debug x86 APK under that version name (`UTUBOT_VERSION_NAME`) and the suite that follows,
-and hands the emulator lock to the suite on its inherited fd, so no worker's emulator can start between the build and the suite (UTB-1300). p100's merge helper
+timeout, both with `hp_lock`: a read-only open of the lock file on an fd, never a write open, which `fs.protected_regular=2` refuses to any uid
+that does not own the file), keeps them across the build of the tag's commit as a debug x86 APK under that version name (`UTUBOT_VERSION_NAME`) and
+the suite that follows, and hands both to the suite on their inherited fds (8 and 9, `HP_LOCKED=1` and `HP_EMU_LOCKED=1`), so no worker's emulator
+can start between the build and the suite (UTB-1300, UTB-1302). p100's merge helper
 runs both after the release workflow finishes. CI does not run the suite: the self-hosted runner (VM 108) has 2 cores and 1 GB and no Android SDK, too little
 for an emulator.
 
@@ -405,7 +412,8 @@ the mode-specific preset labels and states, and a failed Watched preset's Retry 
 ffmpeg -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 240 -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart temp/media/test.mp4
 unshare -n sleep 14400 &  NS="nsenter -t $! -n"; $NS ip link set lo up     # no internet for the emulator
 $NS python3 scripts/emulator_mock_backend.py --port 18790 --cuts-delay 6 --media temp/media &
-$NS flock -n /tmp/utubot-emulator.lock emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 &
+. scripts/happy_path/emulator_up.sh
+( hp_emu_lock && exec $NS emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 ) &
 ADB="$NS adb -P 5038 -s emulator-5554"      # never the shared adb server on 5037
 $ADB install -r smarttubetv/build/outputs/apk/stutubot/debug/u-tubot_<ver>_x86.apk       # prefs as above (url, token)
 $ADB logcat -c
