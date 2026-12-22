@@ -16,8 +16,8 @@ so the backend must refuse it), one for the whole film, one that stops halfway. 
 
 It also stands in for YouTube's search of the one search screen (#392): /youtube/search?q=TEXT answers a few rows of videos, short
 videos, shorts, playlists and channels made up from the text (generated thumbnails, /img/yt-NAME.png). The word "failyt" in the text
-makes it answer HTTP 503; `/__mock/youtube?delay=SECONDS` delays every later answer of it (0 turns it off). The app reads it from the
-developer entry's `search_fixture_url` preference (http://10.0.2.2:18791).
+makes it answer HTTP 503 and "nobody" an answer with no row at all (UTB-1250); `/__mock/youtube?delay=SECONDS` delays every later
+answer of it (0 turns it off). The app reads it from the developer entry's `search_fixture_url` preference (http://10.0.2.2:18791).
 """
 import argparse
 import io
@@ -246,6 +246,9 @@ class Handler(BaseHTTPRequestHandler):
             text = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("q", [""])[0]
             if "failyt" in text:
                 return self.send(b"{}", code=503)
+            # An answer with no row at all, what an account whose search is refused gets (UTB-1250)
+            if "nobody" in text:
+                return self.send(json.dumps({"rows": []}).encode())
             time.sleep(Handler.youtube_delay_s)
             return self.send(json.dumps({"rows": yt_rows(text, port)}).encode())
         if parts[0] == "img" and len(parts) == 2:
