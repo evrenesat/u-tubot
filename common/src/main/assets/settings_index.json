@@ -20046,6 +20046,18 @@
       ]
     },
     {
+      "title": "Cut indicator",
+      "help": "Shows the \"Cut: name\" label over the video while the controls are shown",
+      "path": "AI features",
+      "dialog": "AI features",
+      "steps": [
+        [
+          7,
+          12
+        ]
+      ]
+    },
+    {
       "title": "Share what's on screen with my phone",
       "help": "The phone app and the web page can see what this TV shows: the screen, the focused card and the playing video.",
       "path": "AI features",
