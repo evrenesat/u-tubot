@@ -1889,7 +1889,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(scores -> {
                     if (getView() != null && !mIsViewPaused && isFilmsSectionShown() && !UtubotFilmRatings.same(before, scores)) {
-                        restampFilmsScores(section);
+                        restampFilmsScores(section, scores);
                     }
                 }, error -> Log.e(TAG, "Film scores failed: %s", error.getMessage()));
 
@@ -1901,9 +1901,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      * of the whole section would do the opposite — it clears the rows, so the page a viewer scrolled to is gone,
      * and it puts the focus back at the top of the section.
      */
-    private void restampFilmsScores(BrowseSection section) {
-        Map<String, UtubotFilmRatings.Score> scores = UtubotFilmRatings.load(getContext().getApplicationContext());
-
+    private void restampFilmsScores(BrowseSection section, Map<String, UtubotFilmRatings.Score> scores) {
         for (VideoGroup drawn : new ArrayList<>(mFilmsDrawn)) {
             if (drawn.getVideos() == null) {
                 continue;
