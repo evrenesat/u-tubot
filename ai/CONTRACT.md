@@ -2229,9 +2229,13 @@ off and every answer says `enabled: false`.
   and an audience one when a source names an audience (the service names the critics' score today; the field is kept for when it does).
 - TV: `UtubotFilmRatings` reads the scores and keeps what the server answered on this TV (`utubot_films_ratings`, asked again after a day),
   so a poster shows its score at once. The Films rows and the films search build their posters with the scores this TV knows (the card's
-  badge, which both skins draw) and ask for the rest off the main thread, drawing the rows again only when a score changed; the details
-  screen asks for its own title, puts the IMDb score on the facts line (the catalogue's own is never shown next to it) and the Rotten
-  Tomatoes ones as chips.
+  badge, `IMDb 8.9 · 91%` — short enough for a poster's width, which ends a longer badge in an ellipsis — and which both skins draw) and
+  ask for the rest off the main thread. Every title on screen is asked for, the pages a scroll brings into an add-on row included, and only
+  the ids this endpoint takes (`tt` + 5 to 10 digits) go out, so one id outside it cannot fail the batch of the others. The scores that
+  changed are put on the rows already drawn and nowhere else: drawing the section again would drop the page a viewer scrolled to and move
+  the focus back to its top. The store is free while a screen waits on the server, and an answer with no score (`enabled: false`) is kept
+  like any other, so no screen asks again on every redraw. The details screen asks for its own title, puts the IMDb score on the facts line
+  (the catalogue's own is never shown next to it) and the Rotten Tomatoes ones as chips.
 - Clients: the TV app and the server. The browser extension shows no films section (films are IMDb titles, not a YouTube video), so its row
   `film-ratings` in the plan's parity matrix is Not applicable. The web UI's Films page lists the titles the server keeps and their states;
   it shows no score.

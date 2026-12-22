@@ -20,6 +20,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
@@ -154,6 +155,27 @@ public class ShelfListModelTest {
         model.apply(remove);
 
         assertEquals(1, model.get(0).getAdapter().size());
+    }
+
+    @Test
+    public void sync_updatesTheShelfInPlaceAndMovesNothing() {
+        RecordingListener listener = new RecordingListener();
+        ShelfListModel model = new ShelfListModel(NO_PRESENTER, listener);
+        VideoGroup drawn = group(1, -1, "a", "b");
+        model.apply(drawn);
+
+        // The card a shelf shows is the one the presenter holds, so a score put on it is what a rebind draws
+        drawn.get(1).badge = "IMDb 8.9 · 91%";
+        VideoGroup sync = group(1, -1, "a", "b");
+        sync.setAction(VideoGroup.ACTION_SYNC);
+        model.apply(sync);
+
+        assertEquals("no shelf is cleared, inserted or removed: the viewer stays where they are",
+                Arrays.asList("ins0"), listener.events);
+        assertEquals(1, model.size());
+        assertEquals(2, model.get(0).getAdapter().size());
+        assertSame(drawn.get(1), model.get(0).getAdapter().get(1));
+        assertEquals("IMDb 8.9 · 91%", ((Video) model.get(0).getAdapter().get(1)).badge);
     }
 
     @Test

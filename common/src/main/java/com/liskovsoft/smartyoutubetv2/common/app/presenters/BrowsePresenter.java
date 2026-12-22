@@ -2209,7 +2209,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                     clear.setAction(VideoGroup.ACTION_REPLACE);
                     getView().updateSection(clear);
 
-                    // The rows on screen are these now: the page a viewer scrolled to is gone with the clear
+                    // The rows on screen are these now, the pages a scroll brought of the add-on rows included
                     mFilmsDrawn.clear();
 
                     for (VideoGroup group : groups) {
@@ -2239,6 +2239,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         Context appContext = getContext().getApplicationContext();
         BrowseSection section = group.getSection();
+        java.util.concurrent.atomic.AtomicReference<UtubotFilmsCatalogRows.Loaded> kept =
+                new java.util.concurrent.atomic.AtomicReference<>();
         Disposable next = UtubotRx.fromCallable(() -> {
             UtubotFilmsCatalogRows.Loaded loaded = UtubotFilmsCatalogRows.nextPage(filmsCatalogSource(appContext), row,
                     UtubotFilmRatings.load(appContext));
@@ -2246,6 +2248,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             if (loaded == null || loaded.cards.isEmpty()) {
                 return VideoGroup.from(section);
             }
+
+            kept.set(loaded);
 
             return filmsCatalogGroup(section, loaded, UtubotFilmStates.hiddenIds(appContext));
         })
@@ -2256,6 +2260,10 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                         return;
                     }
 
+                    if (kept.get() != null) {
+                        keepFilmsCatalogPage(kept.get());
+                    }
+
                     drawFilmsRow(page);
                     loadFilmsRatings(section, appContext);
                 }, error -> Log.e(TAG, "Films catalog page failed: %s", error.getMessage()));
@@ -2263,6 +2271,23 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         mActions.add(next);
 
         return true;
+    }
+
+    /**
+     * Keeps a page a scroll brought beside the first page of its add-on row, so a row drawn again — the library
+     * changed, the episode lists arrived — shows the whole row and not only what was loaded at the open.
+     */
+    private void keepFilmsCatalogPage(UtubotFilmsCatalogRows.Loaded loaded) {
+        int after = mFilmsCatalogRows.size();
+
+        for (int i = mFilmsCatalogRows.size() - 1; i >= 0; i--) {
+            if (mFilmsCatalogRows.get(i).row == loaded.row) {
+                after = i + 1;
+                break;
+            }
+        }
+
+        mFilmsCatalogRows.add(after, loaded);
     }
 
     /**
