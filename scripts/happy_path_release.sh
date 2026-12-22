@@ -18,6 +18,8 @@
 # fds the children inherit: a read-only open of a lock file, which fs.protected_regular=2 allows for every uid,
 # instead of `flock PATH ...`, which it refuses when the lock file belongs to another, non-root uid (UTB-1302). The
 # gate is the caller that asks for an emulator retry (HP_EMU_RETRIES, one attempt after the first).
+# WT overrides the build worktree path (the test points it at its scratch dir, so no run of a test removes a
+# live /root/code/worktrees/happy-path-release-<version>).
 set -euo pipefail
 VERSION=${1:?usage: happy_path_release.sh <version, e.g. 0.3.119>}
 shift
@@ -30,7 +32,7 @@ git -C "$HERE" cat-file -e "$TAG:scripts/happy_path/emulator_up.sh" 2>/dev/null 
 export HP_EMU_RETRIES=${HP_EMU_RETRIES:-1}
 # shellcheck source=/dev/null
 . <(git -C "$HERE" show "$TAG:scripts/happy_path/emulator_up.sh")
-WT=/root/code/worktrees/happy-path-release-$VERSION
+WT=${WT:-/root/code/worktrees/happy-path-release-$VERSION}
 OUT=${OUT:-/tmp/utubot-happy-path/release-$VERSION}
 LOCK=${LOCK:-/tmp/utubot-android.lock}
 # The emulator lock is the suite's HP_EMU_LOCK (the helper's variable), so both sides of the handover take the same file.

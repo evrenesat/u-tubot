@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Tests of the release gate (scripts/happy_path_release.sh) with a stub flock and git: no build, no worktree, no
-# network. Hermetic: the gate's LOCK, EMU_LOCK and OUT point at this test's scratch directory, so no run of this
-# test touches a live /tmp/utubot-*.lock. The stub --show-toplevel answers a tree without scripts/happy_path/ (the
-# watchdog runs the gate extracted from the tag in a clone that may sit on an old detached HEAD) and the stub git
-# serves the lock helper the way the fetched tag would ($STUB_HELPER), so the gate reads nothing from the checkout.
+# network. Hermetic: the gate's LOCK, EMU_LOCK, OUT and WT point at this test's scratch directory, so no run of
+# this test touches a live /tmp/utubot-*.lock or removes a live /root/code/worktrees/happy-path-release-9.9.9. The
+# stub --show-toplevel answers a tree without scripts/happy_path/ (the watchdog runs the gate extracted from the tag
+# in a clone that may sit on an old detached HEAD) and the stub git serves the lock helper the way the fetched tag
+# would ($STUB_HELPER), so the gate reads nothing from the checkout.
 #     scripts/happy_path/test_release_gate.sh
 set -uo pipefail
 
@@ -50,7 +51,7 @@ SH
 chmod +x "$T/bin/flock" "$T/bin/git"
 export PATH="$T/bin:$PATH" STUB_GATE_LOG="$T/gate.log" STUB_REPO="$T/empty"
 export STUB_HELPER="$REPO/scripts/happy_path/emulator_up.sh"
-export LOCK="$T/android.lock" EMU_LOCK="$T/emulator.lock" OUT="$T/out"
+export LOCK="$T/android.lock" EMU_LOCK="$T/emulator.lock" OUT="$T/out" WT="$T/worktree"
 run_gate() { # OUTFILE [ANDROID_RC] [EMU_RC]
   STUB_ANDROID_RC=${2:-0} STUB_EMU_RC=${3:-0} HP_LOCK_WAIT_S=42 "$GATE" 9.9.9 --only 2 --keep >"$1" 2>&1
 }
@@ -113,8 +114,8 @@ check "the gate does not source the helper from the checkout" 0 "$(grep -cF '. "
 check "the gate does not re-exec itself under a flock over a path" 0 "$(grep -c 'exec flock' "$GATE")"
 check "the build inherits neither lock fd" 1 "$(grep -c 'gradlew.*8>&- 9>&-' "$GATE")"
 check "the suite is run with every argument the gate was given" 1 "$(grep -c 'happy_path.sh" "$APK" "$@"' "$GATE")"
-check "the lock paths and the output directory keep their live defaults" 3 \
-  "$(( $(grep -cF 'LOCK=${LOCK:-/tmp/utubot-android.lock}' "$GATE") + $(grep -cF 'EMU_LOCK=${EMU_LOCK:-$HP_EMU_LOCK}' "$GATE") + $(grep -cF 'OUT=${OUT:-/tmp/utubot-happy-path/release-$VERSION}' "$GATE") ))"
+check "the lock paths, the output directory and the worktree keep their live defaults" 4 \
+  "$(( $(grep -cF 'LOCK=${LOCK:-/tmp/utubot-android.lock}' "$GATE") + $(grep -cF 'EMU_LOCK=${EMU_LOCK:-$HP_EMU_LOCK}' "$GATE") + $(grep -cF 'OUT=${OUT:-/tmp/utubot-happy-path/release-$VERSION}' "$GATE") + $(grep -cF 'WT=${WT:-/root/code/worktrees/happy-path-release-$VERSION}' "$GATE") ))"
 
 # --- the suite takes the android lock the same way: the same helper, on an fd, and no flock over a path
 check "the suite takes the android lock with the shared helper" 1 "$(grep -c 'hp_lock 8 "$LOCK"' "$SUITE")"
