@@ -1,10 +1,13 @@
 # shellcheck shell=bash
 # Sourced by scripts/happy_path.sh, scripts/happy_path_release.sh and scripts/happy_path/test_emulator_up.sh: the
 # two /tmp locks of this host (one emulator at a time, one suite or gate at a time) and the emulator that starts
-# under them.
+# under them. The live lock paths are the defaults; every test and ad-hoc run sets HP_EMU_LOCK (and the gate's
+# LOCK, EMU_LOCK, OUT, WT) to its own scratch dir, so none of them ever creates a stray /tmp/utubot-*.lock.
 #
 #   HP_EMU_LOCK           the emulator lock every start takes (default /tmp/utubot-emulator.lock); the same file
-#                         the gate, a worker run and the manual commands of docs/development.md take
+#                         the gate, a worker run and the manual commands of docs/development.md take. A test or an
+#                         ad-hoc run points it at its own scratch dir (and HP_LOCKED/HP_EMU_LOCKED at 0) so it
+#                         never creates or locks the live /tmp/utubot-*.lock files of this host
 #   HP_EMU_PORT           the console port of the emulator (default 5554)
 #   HP_EMU_BOOT_TIMEOUT_S how long one boot attempt may take (default 240)
 #   HP_EMU_RETRIES        boot attempts after the first (default 0: the shared suite waits once, the gate asks

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests of scripts/happy_path/backend_up.sh with a fake uv (no network, no emulator): run as
 #     scripts/happy_path/test_backend_up.sh
+# Hermetic: everything lives in this test's scratch dir, never a live /tmp/utubot-*.lock.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)

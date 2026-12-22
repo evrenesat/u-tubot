@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests of scripts/happy_path/emulator_up.sh with a stub emulator and adb (no emulator, no network). Runs as any uid:
-# the checks that need a file this uid may not open are skipped as root, which opens every file.
+# the checks that need a file this uid may not open are skipped as root, which opens every file. Hermetic: every
+# lock the test takes lives in its scratch dir (HP_EMU_LOCK is set before each block), never a live /tmp/utubot-*.lock.
 #     scripts/happy_path/test_emulator_up.sh
 # shellcheck disable=SC2034 # the HP_EMU_* variables belong to the sourced helper
 set -uo pipefail
