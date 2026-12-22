@@ -24,6 +24,7 @@ import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AccountsData;
 import com.liskovsoft.smartyoutubetv2.common.utils.AppDialogUtil;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmRatings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotGlobalSearch;
@@ -66,6 +67,9 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
     /** A mic press waits for the screen to be shown: the recording never starts in the screen the press came from */
     private boolean mVoicePending;
     private Disposable mFilmsAction;
+    /** The scores of the titles the films search found, as the server states them (see {@link UtubotFilmRatings}) */
+    private Disposable mFilmsScores;
+    private List<UtubotStremioClient.SearchRow> mFilmsFound = new ArrayList<>();
     private UtubotGlobalSearch.Chip mChip = UtubotGlobalSearch.Chip.ALL;
     private UtubotGlobalSearch.Board mBoard;
     private String mLastText;
@@ -306,11 +310,13 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
 
         sourceStarted(UtubotGlobalSearch.Source.STREMIO);
 
+        mFilmsFound = new ArrayList<>();
         mFilmsAction = Observable.fromCallable(() -> {
                     List<UtubotStremioClient.SearchRow> found = client.search(searchText);
                     java.util.Set<String> hidden = UtubotFilmStates.hiddenIds(context);
+                    mFilmsFound = found != null ? found : new ArrayList<UtubotStremioClient.SearchRow>();
 
-                    return UtubotFilmsBrowse.searchCards(found != null ? found : new ArrayList<UtubotStremioClient.SearchRow>(), hidden::contains);
+                    return UtubotFilmsBrowse.searchCards(mFilmsFound, hidden::contains, UtubotFilmRatings.load(context));
                 })
                 .subscribeOn(mFilmsIo)
                 .observeOn(mFilmsMain)
@@ -327,6 +333,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
                             mBoard.setSeriesFirst(cards.seriesFirst);
                             renderSource(UtubotGlobalSearch.Source.STREMIO);
                             sourceDone(UtubotGlobalSearch.Source.STREMIO);
+                            loadFilmsScores(context, client);
                         },
                         error -> {
                             com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.failed("films search", null, error);
@@ -334,6 +341,32 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
                             fail(UtubotGlobalSearch.Source.STREMIO, error);
                         }
                 );
+    }
+
+    /**
+     * Asks the server for the scores (IMDb, Rotten Tomatoes) of the titles the search found and draws the two rows again when one
+     * arrived. The rows are already drawn from what this TV knows; a server that cannot be reached leaves them as they are.
+     */
+    private void loadFilmsScores(Context context, UtubotStremioClient client) {
+        List<String> ids = new ArrayList<>(UtubotFilmRatings.idsOf(mRows.get(UtubotGlobalSearch.Kind.FILMS)));
+        ids.addAll(UtubotFilmRatings.idsOf(mRows.get(UtubotGlobalSearch.Kind.SERIES)));
+        Map<String, UtubotFilmRatings.Score> before = UtubotFilmRatings.load(context);
+
+        mFilmsScores = Observable.fromCallable(() -> UtubotFilmRatings.refresh(context, client, ids))
+                .subscribeOn(mFilmsIo)
+                .observeOn(mFilmsMain)
+                .subscribe(scores -> {
+                    if (getView() == null || mBoard == null || UtubotFilmRatings.same(before, scores)) {
+                        return;
+                    }
+
+                    UtubotFilmsBrowse.SearchCards drawn = UtubotFilmsBrowse.searchCards(mFilmsFound,
+                            UtubotFilmStates.hiddenIds(context)::contains, scores);
+                    mRows.put(UtubotGlobalSearch.Kind.FILMS, drawn.films);
+                    mRows.put(UtubotGlobalSearch.Kind.SERIES, drawn.series);
+                    mBoard.setSeriesFirst(drawn.seriesFirst);
+                    renderSource(UtubotGlobalSearch.Source.STREMIO);
+                }, error -> Log.e(TAG, "films scores error: %s", error.getMessage()));
     }
 
     // YouTube: videos, short videos, shorts, playlists, channels, sorted out of what the media service answers
@@ -828,7 +861,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
     }
 
     public void disposeActions() {
-        RxHelper.disposeActions(mLoadAction, mScrollAction, mPreloadAction, mFilmsAction);
+        RxHelper.disposeActions(mLoadAction, mScrollAction, mPreloadAction, mFilmsAction, mFilmsScores);
         mRunning.clear();
         if (getView() != null) {
             getView().showProgressBar(false);

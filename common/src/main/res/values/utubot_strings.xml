@@ -324,6 +324,8 @@
     <string name="utubot_cut_skip_show">Show cut-out parts</string>
     <string name="utubot_cut_skip_skip">Skip cut-out parts</string>
     <string name="utubot_cut_skip_hint">The cut skips its cut-out parts. Turn skipping off to watch them, and it resumes when you turn it back on. Seeking stays inside the kept parts.</string>
+    <string name="utubot_cut_on_off">Cut off</string>
+    <string name="utubot_cut_off_on">Cut on</string>
     <string name="utubot_cut_force_off">Transcribe with u·tubot</string>
     <string name="utubot_cut_force_on">Transcribe with u·tubot (on)</string>
     <string name="utubot_cut_describe_on_phone">Describe on phone…</string>

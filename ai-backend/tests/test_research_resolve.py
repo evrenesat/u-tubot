@@ -148,7 +148,8 @@ class ResolveWorld(World):
                 ]
             )
             return httpx.Response(200, json={"results": results})
-        if request.url.host == "wiki.example" and request.url.path == "/2001":
+        host = request.headers.get("host", request.url.host)
+        if host == "wiki.example" and request.url.path == "/2001":
             return httpx.Response(
                 200, text=PLOT_HTML, headers={"content-type": "text/html; charset=utf-8"}
             )
@@ -227,6 +228,9 @@ async def test_a_resolver_that_answers_no_json_still_uses_a_paused_film(env, res
 
 async def test_a_give_up_answer_is_searched_again_and_never_cached(env, resolve_world):
     resolve_world.marker = "never"
+    # the give-up round searches the film only for a question about it (UTB-1243 review), so the resolver
+    # has to say so for this question
+    resolve_world.resolve_reply = json.dumps(RESOLVED)
     await with_tv(env, SG1)
     resolve_world.replies = [json.dumps(GIVEUP_ANSWER)]
     first = await finished(env, (await ask(env, QUESTION))["id"])
