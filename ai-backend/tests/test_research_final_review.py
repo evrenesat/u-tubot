@@ -6,7 +6,12 @@ viewer's own words and not the resolver's rewrite. The PR 725 review round: the 
 common give-ups and no good answer, a spelled-out "Season N, Episode N" subject keeps the episode name short, a
 video gets no plot/wiki/guide wider queries, the give-up round searches the film only for a question about it and
 searches new queries each round, the spoiler pointer covers the Turkish shapes it missed, and the leak exemption
-reads the viewer's words of the whole thread. Offline fakes only."""
+reads the viewer's words of the whole thread. The PR 744 follow-up (UTB-1294): the Turkish give-up regex takes no
+bare "ad", "bu" or "konu" as a subject and reads the asked verbs in their request forms only, the shapes it missed
+are read and the facts of a good answer are not, the episode name drops every position shape and only the quotes
+around it, a related episode named with a plot word no longer hides the code of the episode on screen, a hidden
+episode is no spoiler pointer, and the lines a repair puts in are informal in every answer language. Offline fakes
+only."""
 
 from __future__ import annotations
 
@@ -42,6 +47,10 @@ from utubot.research import (
 @pytest.fixture
 def rworld(env, monkeypatch):
     return ResolveWorld(env, monkeypatch)
+
+
+# the formal address of the answer languages the repair lines exist in: none of them may carry it (UTB-1294)
+FORMAL_PRONOUNS = ("votre", "vous", "ihre", "ihnen", "usted", "leur", "senhor", "senhora")
 
 
 VIDEO = {"screen": "player", "video_id": "aaaaaaaaaaa", "title": "A video", "position_s": 5}
@@ -388,6 +397,75 @@ def test_a_good_turkish_answer_is_not_read_as_a_give_up():
         "Film 1999 çıkışlı, yönetmeni David Fincher.",
     ):
         assert not is_giveup({"spoken": spoken}), spoken
+
+
+def test_the_turkish_give_up_shapes_the_follow_up_named_are_read():
+    for spoken in (
+        "Kaynaklar bu bilgiyi içermiyor.",
+        "Bir şey bulamadım.",
+        "Hiçbir şey bulamadım.",
+        "Kaynaklar bunu açıklamıyor.",
+        "Hangi bölümden bahsettiğinizi bilmiyorum.",
+        "Hangi diziyi izliyorsunuz?",
+        "Film adını söyleyebilirsiniz mi?",
+        "Bölüm adını söylemen gerekiyor.",
+    ):
+        assert is_giveup({"spoken": spoken}), spoken
+
+
+def test_a_turkish_fact_is_not_read_as_a_give_up():
+    # the subject group takes no bare "ad", "bu" or "konu", and the asked verbs count in their request forms only
+    for spoken in (
+        "Aschen gezegeninin adı bilinmiyor, ama rolü kısa.",
+        "O'Neill bundan kimseye bahsetmiyor.",
+        "Filmin adını söyleyen karakter Daniel.",
+        "Yönetmen bunu açıklamıyor.",
+        "Bölümün adını belirten karakter yok.",
+    ):
+        assert not is_giveup({"spoken": spoken}), spoken
+
+
+def test_a_hidden_episode_is_no_spoiler_pointer():
+    # "gizli bölüme giriyor" is a bonus scene, not a pointer at a block the answer does not carry
+    assert not research.BELOW_SPOILER_RE.search(
+        "Film gizli bölüme giriyor ve sonunda her şey çözülür."
+    )
+    problems = consistency_problems(
+        {"spoken": "Film gizli bölüme giriyor.", "blocks": []}, SG_PAGE, []
+    )
+    assert research.CONSISTENCY_SPOILER_PROBLEM not in problems
+
+
+def test_the_episode_name_drops_every_position_shape_and_only_the_quotes_around_it():
+    for subject in (
+        'Stargate SG-1, Season 5, Episode 10, "2001"',
+        "Stargate SG-1 S5 E10 '2001'",
+        "Stargate SG-1 5. Sezon 10. Bölüm '2001'",
+        "Stargate SG-1 Season Five Episode Ten 2001",
+    ):
+        assert research.episode_name(SG1, subject) == "2001", subject
+        assert research.subject_terms(SG1, subject) == ["stargate sg-1", "2001"], subject
+    assert research.episode_name(SG1, "Stargate SG-1, Season 5, Episode 10, O'Neill") == "O'Neill"
+
+
+def test_a_related_episode_named_with_a_plot_word_does_not_hide_the_current_code():
+    related = ["Stargate SG-1: The Lost Episode"]
+    assert (
+        research.with_screen_names(
+            "Stargate SG-1 2001 episode plot", "Stargate SG-1", "S05E10", related
+        )
+        == "Stargate SG-1 2001 episode plot S05E10"
+    )
+    assert (
+        research.with_screen_names("Stargate SG-1 lost plot", "Stargate SG-1", "S05E10", related)
+        == "Stargate SG-1 lost plot"
+    )
+
+
+@pytest.mark.parametrize("lang", sorted(research.SPOILER_SPOKEN_DEFAULTS))
+def test_the_spoken_repair_line_is_informal_in_every_answer_language(lang):
+    line = research.SPOILER_SPOKEN_DEFAULTS[lang].casefold()
+    assert not [formal for formal in FORMAL_PRONOUNS if formal in line], lang
 
 
 def test_the_turkish_spoiler_pointer_forms_are_all_caught():

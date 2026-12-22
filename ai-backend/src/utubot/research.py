@@ -129,27 +129,57 @@ WIDE_RELATED_MAX = 2
 PLOT_EPISODE_FORM = "{series} {name} episode plot"
 PLOT_FILM_FORM = "{series} {year} film plot"
 PLOT_RELATED_FORM = "{series} {name} plot"
-SEASON_EPISODE_RE = re.compile(r"\bS\d{1,2}E\d{1,2}\b", re.IGNORECASE)
-# the resolver's subject can spell the position out ("Season 5, Episode 10") and quote the episode name
+# words that are no episode name: the articles, conjunctions and prepositions, and the words every canonical plot
+# query carries. A related episode whose name holds one of them no longer hides the code of the episode on screen
+# ("Stargate SG-1 2001 episode plot" is not a query about another episode) (UTB-1294).
+GENERIC_QUERY_WORDS = frozenset(
+    """a an the and or of in on at to for with from into over under this that these those it its is are was were
+    be been episode episodes season series part film movie movies plot wiki guide guides trailer trailers recap
+    reviews review title names name ve ile bir bu şu için gibi sonra önce yeni eski""".split()
+)
+SEASON_EPISODE_RE = re.compile(r"\bS\d{1,2}\s*E\d{1,2}\b", re.IGNORECASE)
+# the resolver's subject can spell the position out ("Season 5, Episode 10", "S5 E10", "5. Sezon 10. Bölüm",
+# "Season Five Episode Ten", in the answer's own language) and quote the episode name
 # ('Stargate SG-1, Season 5, Episode 10, "2001"'); neither belongs in the name the plot queries and the
-# subject terms are built from (UTB-1243 review)
-SEASON_WORDS_RE = re.compile(r"\bseason\s+\d+\b", re.IGNORECASE)
-EPISODE_WORDS_RE = re.compile(r"\bepisode\s+\d+\b", re.IGNORECASE)
-EPISODE_QUOTE_RE = re.compile(r"[\"“”]")
+# subject terms are built from (UTB-1243 review, UTB-1294)
+NUMBER_WORDS = (
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+    r"|bir|iki|[üu][çc]|d[öo]rt|be[şs]|alt[ıi]|yedi|sekiz|dokuz|on)"
+)
+POSITION_WORDS_RE = re.compile(
+    rf"\b(?:(?:season|sezon|b[öo]l[üu]m|episode)\s*\.?\s*(?:\d{{1,2}}|{NUMBER_WORDS})"
+    rf"|(?:\d{{1,2}}|{NUMBER_WORDS})\s*\.\s*(?:season|sezon|b[öo]l[üu]m|episode))\b",
+    re.IGNORECASE,
+)
+# the quotes around the name, not an apostrophe inside it ("O'Neill" keeps its apostrophe)
+EPISODE_QUOTE_RE = re.compile(r"[\"“”]|(?<!\w)['‘’](?=\S)|['‘’](?!\w)")
 YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
 # an answer that points at its own hidden content ("behind a spoiler", "the spoiler is below", "hidden behind",
 # Turkish "spoiler'ın arkasında") must carry that spoiler block; a bare "see below" is left to the text blocks and
 # does not trip this. The Turkish half carries the postpositions, which Turkish writes as suffixes, and the shapes
-# that point into or below the block ("spoiler içinde", "spoiler olarak aşağıda", "spoiler bölümünde").
+# that point into or below the block ("spoiler içinde", "spoiler olarak aşağıda", "spoiler bölümünde"). The word
+# "spoiler" may end the shape with the block it names ("spoiler bölümünde"); an adjectival head ("gizli", "saklı")
+# needs a real postposition, so "gizli bölüme giriyor" (a bonus scene, not a pointer) is no consistency problem
+# (UTB-1294).
+BELOW_SPOILER_SPOILER = (
+    r"(?:spoiler)[\w’'`]*\s*"
+    r"(?:olarak\s*)?"
+    r"(?:(?:k[ıi]sm[ıi]|b[öo]l[üu]m)[\w’'`]*\s*)?"
+    r"(?:arkas[ıi]nd|alt[ıi]nd|ard[ıi]nd|gerisind|sonras[ıi]nd|a[şs]a[ğg][ıi]d|i[çc]inde"
+    r"|(?:k[ıi]sm[ıi]|b[öo]l[üu]m)[\w’'`]*)"
+)
+BELOW_SPOILER_HIDDEN = (
+    r"(?:gizli|gizil|sakl[ıi]|kapal[ıi])[\w’'`]*\s*"
+    r"(?:olarak\s*)?"
+    r"(?:(?:k[ıi]sm[ıi]|b[öo]l[üu]m)[\w’'`]*\s*)?"
+    r"(?:arkas[ıi]nd|alt[ıi]nd|ard[ıi]nd|gerisind|sonras[ıi]nd|a[şs]a[ğg][ıi]d|i[çc]inde)"
+)
 BELOW_SPOILER_RE = re.compile(
     r"(?:behind|under|below)\s+(?:the|a|an|this|that|my|your|its)?\s*(?:spoiler|spoilers|hidden)"
     r"|(?:spoiler|spoilers|hidden)\s+(?:block\s+)?(?:is|are|sits|lies|waits|remains)?\s*(?:below|behind|under|hidden)"
     r"|hidden\s+(?:behind|below|under)"
-    r"|(?:spoiler|gizli|gizil|sakl[ıi]|kapal[ıi])[\w’'`]*\s*"
-    r"(?:olarak\s*)?"
-    r"(?:(?:k[ıi]sm[ıi]|b[öo]l[üu]m)[\w’'`]*\s*)?"
-    r"(?:arkas[ıi]nd|alt[ıi]nd|ard[ıi]nd|gerisind|sonras[ıi]nd|a[şs]a[ğg][ıi]d|i[çc]inde"
-    r"|(?:k[ıi]sm[ıi]|b[öo]l[üu]m)[\w’'`]*)",
+    rf"|{BELOW_SPOILER_SPOILER}"
+    rf"|{BELOW_SPOILER_HIDDEN}",
     re.IGNORECASE,
 )
 EVIDENCE_STEP = "No read page names the episode; searching the plot pages again"
@@ -173,7 +203,7 @@ SPOILER_SPOKEN_DEFAULTS = {
     "en": SPOILER_SPOKEN_DEFAULT,
     "tr": "Cevap aşağıdaki spoiler'ın içinde; çünkü olay senin durduğun yerden sonra.",
     "de": "Die Antwort steht im Spoiler unten, denn sie passiert nach deiner Stelle.",
-    "fr": "La réponse est dans le spoiler ci-dessous, car elle se passe après votre position.",
+    "fr": "La réponse est dans le spoiler ci-dessous, car elle se passe après ta position.",
     "es": "La respuesta está en el spoiler de abajo, porque pasa después de donde estás.",
     "it": "La risposta è nello spoiler qui sotto, perché succede dopo il punto in cui sei.",
     "pt": "A resposta está no spoiler abaixo, porque acontece depois de onde você está.",
@@ -269,8 +299,21 @@ VAGUE_RE = re.compile(
 # half mirrors the English shapes (a give-up in the answer language), so a Turkish give-up is searched again and is
 # not cached like a good answer; the other answer languages keep the English shapes until a card names them. The
 # Turkish "bilinmiyor/bilmiyorum/bilemiyorum/söylemiyor" count only with a source or subject word near them (a bare
-# one is a fact of a good answer), the verbs the viewer is asked to act with reject their infinitive ("filmi
-# söylemek gerekirse" is no give-up), and "netle(?:ş|ştir)" is two shapes, not a character class.
+# one is a fact of a good answer), and the verbs the viewer is asked to act with count in their request forms only
+# ("adını söyleyin", "söyler misiniz"), never as a participle or an infinitive ("Filmin adını söyleyen karakter
+# Daniel", "filmi söylemek gerekirse").
+# the words a Turkish give-up is read from: a source or the subject of the answer. A bare "ad", "bu" or "konu" is no
+# subject ("Aschen gezegeninin adı bilinmiyor, ama", "O'Neill bundan kimseye bahsetmiyor" are facts of a good
+# answer), and the (?<!\w) keeps a subject word from being the tail of a longer one.
+TR_SOURCE = r"(?:kaynak|bilgi|delil|kan[ıi]t|film|b[öo]l[üu]m|dizi|yap[ıi]m)"
+# the verbs the viewer is asked to act with, in their request forms only: "söyleyin", "söyler misiniz",
+# "belirtmelisiniz", "netleştirebilirsiniz", "söylemen gerekiyor". Rejecting only the infinitive left the participle
+# through ("söyleyen karakter"), so the request form is required.
+TR_REQUEST = (
+    r"(?:s[öo]yle|belirt|adland[ıi]r|netle[şs]tir|tan[ıi]mla|a[çc][ıi]kla)"
+    r"(?:y[ıi]n|[a-zçğıöşü]{0,10}(?:mel?i|bil[a-zçğıöşü]*|(?:men|mesi|meniz|meniz)\s+(?:gerek|laz[ıi]m))"
+    r"|[a-zçğıöşü]{0,10}\s+mis[ıi]n)"
+)
 GIVEUP_RE = re.compile(
     r"(?:do(?:es)?n['’]?t\s+(?:really\s+)?tell|do(?:es)?\s+not\s+(?:really\s+)?tell"
     r"|can\s*not\s+(?:really\s+)?(?:tell|determine|identify|know)|cannot\s+(?:really\s+)?(?:tell|determine|identify|know)"
@@ -279,14 +322,16 @@ GIVEUP_RE = re.compile(
     r"|which\s+(?:film|movie|episode|series|show)\s+(?:you|it|we)\s+(?:are|is)\s+(?:referring|meant)"
     r"|not\s+enough\s+(?:information|evidence|sources|details)"
     r"|bilgi\s+ver(?:miyor|miyorum|emiyor|emiyorum|ilemiyor|ilmemekte)"
-    r"|\bbilgi\b\s+(?:yok|eksik|olmaz|bulunmuyor|bulunmamakta|bulamad[ıi][mk])"
+    r"|\bbilgi\w*\s+(?:yok|eksik|olmaz|bulunmuyor|bulunmamakta|bulamad[ıi][mk]|içermiyor|içermez|içermiyorum)"
     r"|s[öo]yleyemiyorum|s[öo]yleyemiyor|belirleyemiyorum|belirlenemiyor"
     r"|tan[ıi]mlayam[ıi]yorum|tan[ıi]mlanam[ıi]yor"
-    r"|(?:kaynak|bilgi|delil|kan[ıi]t|film|b[öo]l[üu]m|dizi|yap[ıi]m|ad[ıi]|konu)\w*(?:\s+\S+){0,3}\s+(?:bilinmiyor|bilmiyorum|bilemiyorum|s[öo]ylemiyor)"
-    r"|(?:kaynak|bu|şu|konu|film|b[öo]l[üu]m|dizi|yap[ıi]m)\w*(?:\s+\S+){0,2}\s+bahsetmi(?:yorum|yor)"
-    r"|(?:film|b[öo]l[üu]m|dizi|yap[ıi]m)[\w]{0,2}?n\s+ad[ıi]n[ıi]\s+(?:s[öo]yle(?!(?:mek|mak))|belirt(?!mek)|adland[ıi]r(?!mek))"
-    r"|(?:film|b[öo]l[üu]m|dizi|yap[ıi]m)y?[ıiuü]\s+(?:belirt(?!mek)|adland[ıi]r(?!mek)|s[öo]yle(?!(?:mek|mak))|netle(?:ştir(?!mek|mak)|ş(?!(?:tir)?(?:mek|mak))))"
-    r"|hangi\s+(?:film|b[öo]l[üu]m|dizi)\w*\s+(?:kastetti|belirtmi|ad[ıi]n[ıi])"
+    rf"|(?<!\w){TR_SOURCE}\w*(?:\s+\S+){{0,3}}\s+(?:bilinmiyor|bilmiyorum|bilemiyorum|s[öo]ylemiyor)"
+    r"|(?<!\w)(?:kaynak|şu|film|b[öo]l[üu]m|dizi|yap[ıi]m)\w*(?:\s+\S+){0,2}\s+bahsetmi(?:yorum|yor)"
+    rf"|(?<!\w)(?:film|b[öo]l[üu]m|dizi|yap[ıi]m)(?:[\w]{{0,2}}?n)?\s+ad[ıi]n[ıi]\s+{TR_REQUEST}"
+    rf"|(?<!\w)(?:film|b[öo]l[üu]m|dizi|yap[ıi]m)y?[ıiuü]\s+{TR_REQUEST}"
+    rf"|(?<!\w){TR_SOURCE}\w*(?:\s+\S+){{0,2}}\s+(?:a[çc][ıi]klam[ıi]yor|anlatm[ıi]yor|belirtmiyor|s[öo]ylemiyor)"
+    r"|(?:bir|hi[çc]bir)\s+[şs]ey\s+(?:bulamad[ıi][mk]|bulam[ıi]yorum|bulunam[ıi]yor|bulunmamakta|eksik)"
+    r"|hangi\s+(?:film|b[öo]l[üu]m|dizi|sezon|karakter)\w*\s+(?:kastetti|kastetmi|belirtmi|belirli|ad[ıi]n[ıi]|bahsetti|izli|anlat|s[öo]yle)"
     r"|yeterli\s+(?:bilgi|kan[ıi]t|kaynak|delil|detay)\w*\s+(?:yok|olmaz|eksik|bulunmamakta|bulunmuyor))",
     re.IGNORECASE,
 )
@@ -607,8 +652,9 @@ def series_name(state: dict[str, Any]) -> str:
 
 def episode_name(state: dict[str, Any], subject: str) -> str:
     """The episode name of the subject, from the resolver's subject or the screen title, without the series name,
-    the SxxExx code, a spelled-out "Season N, Episode N" and the quotes around the name (UTB-1238, UTB-1243
-    review). Empty when neither names one."""
+    the SxxExx code (also "S5 E10"), a spelled-out position in the answer's language ("Season 5, Episode 10",
+    "5. Sezon 10. Bölüm", "Season Five Episode Ten") and the quotes around the name (UTB-1238, UTB-1243 review,
+    UTB-1294). Empty when neither names one."""
     series = series_name(state)
     low = series.lower()
     words = r"\s+".join(re.escape(part) for part in low.split()) if low else ""
@@ -617,8 +663,7 @@ def episode_name(state: dict[str, Any], subject: str) -> str:
         if not text:
             continue
         rest = SEASON_EPISODE_RE.sub(" ", text)
-        rest = SEASON_WORDS_RE.sub(" ", rest)
-        rest = EPISODE_WORDS_RE.sub(" ", rest)
+        rest = POSITION_WORDS_RE.sub(" ", rest)
         if words:
             rest = re.sub(words, " ", rest, flags=re.IGNORECASE)
         rest = EPISODE_QUOTE_RE.sub("", rest)
@@ -3387,8 +3432,9 @@ def with_screen_names(query: str, name: str, tag: str, related: list[str] | None
 
 
 def _names_another_episode(text: str, name: str, related: list[str] | None) -> bool:
-    """True when the query already names an episode that is not the one on screen: an SxxExx code, or the name of
-    a related episode (its entry without the series name and its code)."""
+    """True when the query already names an episode that is not the one on screen: an SxxExx code (also "S5 E10"),
+    or the name of a related episode (its entry without the series name, its code and the words every plot query
+    carries)."""
     if SEASON_EPISODE_RE.search(text):
         return True
     low = text.casefold()
@@ -3397,7 +3443,11 @@ def _names_another_episode(text: str, name: str, related: list[str] | None) -> b
         if name:
             rest = re.sub(re.escape(name), " ", rest, flags=re.IGNORECASE)
         for word in WORD_RE.findall(rest.casefold()):
-            if len(word) > 2 and re.search(rf"(?<!\w){re.escape(word)}(?!\w)", low):
+            if (
+                len(word) > 2
+                and word not in GENERIC_QUERY_WORDS
+                and re.search(rf"(?<!\w){re.escape(word)}(?!\w)", low)
+            ):
                 return True
     return False
 
