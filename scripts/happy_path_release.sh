@@ -11,8 +11,8 @@
 # (/tmp/utubot-android.lock) against another suite or gate, the emulator lock (/tmp/utubot-emulator.lock) against a
 # worker's emulator, which the suite used to take only after the several-minute Gradle build (UTB-1300). Both are
 # taken with hp_lock (scripts/happy_path/emulator_up.sh) on fds the children inherit: a read-only open of a lock
-# file, which fs.protected_regular=2 allows for every uid, instead of `flock PATH ...`, which it refuses to any uid
-# that does not own a non-root-owned file (UTB-1302). The gate is the caller that asks for an emulator retry
+# file, which fs.protected_regular=2 allows for every uid, instead of `flock PATH ...`, which it refuses when the lock
+# file belongs to another, non-root uid (UTB-1302). The gate is the caller that asks for an emulator retry
 # (HP_EMU_RETRIES, one attempt after the first).
 set -euo pipefail
 VERSION=${1:?usage: happy_path_release.sh <version, e.g. 0.3.119>}

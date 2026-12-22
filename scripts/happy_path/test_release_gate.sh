@@ -19,7 +19,7 @@ check() { # NAME EXPECTED ACTUAL
 # The stub takes the place of the real flock. Both locks are taken on an fd ("flock -w N FD", hp_lock): the stub
 # records the command and the environment of the run and answers the STUB_*_RC of that fd, so with 1 the gate stops
 # at that lock and with 0 it goes on. A lock taken over a path is refused here: with fs.protected_regular=2 the
-# kernel answers "Permission denied" to any uid that does not own the file, root included (UTB-1302).
+# kernel answers "Permission denied" to an O_CREAT or write open of a regular file another, non-root uid owns (UTB-1302).
 mkdir -p "$T/bin"
 cat >"$T/bin/flock" <<'SH'
 #!/usr/bin/env bash
