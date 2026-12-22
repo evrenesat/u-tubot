@@ -9,6 +9,7 @@
 - Minor: `# shellcheck shell=bash` on `emulator_up.sh` and a `source=/dev/null` directive on the gate's process-substitution source; `shellcheck -S warning` is clean on the changed scripts.
 - Minor (the description and this file): the pull request description is a short what/why with the technical detail collapsed, without review rounds, reviewer or model names; the model name is out of the UTB-1302 entry below.
 - Verified: `test_release_gate.sh` (36), `test_emulator_up.sh` (42), `test_backend_up.sh` (12) and `scripts/watchdog/tests` (13 passed); `bash -n` on the changed scripts and the two real-git runs above. Not run: no emulator, no suite, no build — scripts only, and this host has another run's emulator on 5554.
+- The task branch `conduktor/UTB-1304` mirrors the PR branch `conduktor/UTB-1272` (same commits), so the delivery is visible on both.
 - Assumption: exit 2 (already the code for a missing tag) also answers a tag without the lock helper; no other exit code changes.
 
 ## 2026-12-22 (UTB-1302 review of PR 745: the Android lock survives another uid, and one helper for both locks)
