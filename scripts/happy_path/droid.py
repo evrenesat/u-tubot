@@ -54,10 +54,12 @@ class Node:
         return "<%s %r f=%s @%d,%d>" % (self.cls.rsplit(".", 1)[-1], self.label()[:40], self.focused, self.cx, self.cy)
 
 
-def dump(retries=4):
-    """All nodes of the screen; uiautomator fails while the screen is busy, so it is tried again."""
+def dump(retries=5):
+    """All nodes of the screen; uiautomator fails while the screen is busy, so it is tried again. The file is removed first and the
+    dump's own success gates the cat: a dump that fails must never be answered with the previous screen's file, which reads as the
+    screen it replaced (a player screen that never goes idle then looks like the page behind it)."""
     for _ in range(retries):
-        out = shell("uiautomator dump --compressed /sdcard/hp.xml >/dev/null 2>&1; cat /sdcard/hp.xml", timeout=40)
+        out = shell("rm -f /sdcard/hp.xml; uiautomator dump --compressed /sdcard/hp.xml >/dev/null 2>&1 && cat /sdcard/hp.xml", timeout=40)
         i = out.find("<?xml")
         if i >= 0:
             try:
